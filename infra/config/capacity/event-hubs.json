@@ -1,0 +1,31 @@
+{
+  "$schema": "./capacity.schema.json",
+  "$comment": "本文監査の Event Hubs。prod は 90 日、stg/dev は 7 日の再取得期間を確保します。",
+  "common": {},
+  "profiles": {
+    "prod": {
+      "auditEventHubs": {
+        "sku": "Premium",
+        "units": 6,
+        "partitions": 64,
+        "retentionDays": 90
+      }
+    },
+    "stg": {
+      "auditEventHubs": {
+        "sku": "Premium",
+        "units": 1,
+        "partitions": 16,
+        "retentionDays": 7
+      }
+    },
+    "dev": {
+      "auditEventHubs": {
+        "sku": "Standard",
+        "units": 1,
+        "partitions": 8,
+        "retentionDays": 7
+      }
+    }
+  }
+}

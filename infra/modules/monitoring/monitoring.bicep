@@ -47,6 +47,7 @@ param enableAuditCollection bool = false
 param existingWorkspaceDataCollectionRuleResourceId string = ''
 @description('設定済みのエージェント本文テーブルのエクスポートを再配備で保持します。標準構築でエージェントは作りません。')
 param preserveAgentContentExport bool = false
+param payloadAuditEnabled bool = false
 
 // 長期保存へ転送するテーブルを明示。Linux の認証は Syslog、アプリ監視は App* の各テーブルです。
 var privacy = loadJsonContent('log-privacy.json')
@@ -66,7 +67,8 @@ var auditAccounts = [
   { key: 'collectFoundry', name: 'st${compactName}${archive.collectors.collectFoundry.storageSuffix}', location: foundryLocation }
 ]
 var platformContainers = concat(archive.directContainers.collectPlatform,
-  map(concat(exportTables, [archive.agentContentTable]), tableName => 'am-${toLower(tableName)}'))
+  map(concat(exportTables, [archive.agentContentTable]), tableName => 'am-${toLower(tableName)}'),
+  payloadAuditEnabled ? ['gateway-audit-payload'] : [])
 var containerDefinitions = concat(
   map(platformContainers, containerName => { accountIndex: 0, name: containerName }),
   map(archive.directContainers.collectFoundry, containerName => { accountIndex: 1, name: containerName })
@@ -243,6 +245,48 @@ resource containers 'Microsoft.Storage/storageAccounts/blobServices/containers@2
   properties: { publicAccess: 'None' }
 }]
 
+resource payloadSupportContainers 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = [for containerName in (payloadAuditEnabled ? ['gateway-audit-index', 'gateway-audit-state'] : []): {
+  parent: blobServices[0]
+  name: containerName
+  properties: { publicAccess: 'None' }
+}]
+
+resource payloadLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = if (payloadAuditEnabled) {
+  parent: accounts[0]
+  name: 'default'
+  properties: {
+    policy: {
+      rules: concat([
+        {
+          name: 'GatewayPayloadIndexRetention'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: { blobTypes: ['blockBlob'], prefixMatch: ['gateway-audit-index/'] }
+            actions: { baseBlob: { delete: { daysAfterCreationGreaterThan: auditRetentionDays } } }
+          }
+        }
+      ], auditRetentionDays > 1095 ? [
+        {
+          name: 'GatewayPayloadTiers'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: { blobTypes: ['blockBlob'], prefixMatch: ['gateway-audit-payload/'] }
+            actions: {
+              baseBlob: {
+                tierToCold: { daysAfterCreationGreaterThan: 1 }
+                tierToArchive: { daysAfterModificationGreaterThan: 1095, daysAfterLastTierChangeGreaterThan: 30 }
+              }
+            }
+          }
+        }
+      ] : [])
+    }
+  }
+  dependsOn: [payloadSupportContainers]
+}
+
 // Lock is an explicit storage action, not a writable ARM property. It is performed
 // after compatibility checks by the common deployment workflow for production.
 // WORM 保存保護。Locked は保持期間中に撤去できないため、利用者の設定どおりにのみ構成します。
@@ -317,6 +361,6 @@ output storage object = {
   }
   immutabilityMode: auditImmutabilityMode
   retentionInDays: auditRetentionDays
-  containerIds: containerIds
+  containerIds: payloadAuditEnabled ? concat(containerIds, [payloadSupportContainers[0].id]) : containerIds
   immutabilityPolicyIds: policyIds
 }

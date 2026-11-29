@@ -64,7 +64,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
         result = {key: copy.deepcopy(value['defaultValue'])
                   for key, value in self.template['parameters'].items() if 'defaultValue' in value}
         result.update(productName='fixture', environmentName=profile, resourceStem=profile + '-fixture',
-                      location='japaneast', foundryLocation='eastus2')
+                      location='japaneast', foundryLocation='eastus2', payloadAuditEnabled=True)
         options = profile_options(profile, CORE)['monitoring']
         result.update({key: options[key] for key in ('auditImmutabilityMode', 'auditRetentionDays', 'auditStorageSku')})
         result.update(overrides)
@@ -90,7 +90,8 @@ class ApimAuditRetentionTests(unittest.TestCase):
         params = self.parameters()
         definitions = self.definitions(params)
         platform = {item['name'] for item in definitions if item['accountIndex'] == 0}
-        self.assertEqual(platform, ARCHIVE_CONTAINERS['collectPlatform'])
+        self.assertEqual(platform, ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'})
+        self.assertIn('gateway-audit-payload', self.selected(params))
         self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == 1}, ARCHIVE_CONTAINERS['collectFoundry'])
         self.assertTrue(APIM_CONTAINERS <= platform)
         self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
@@ -111,6 +112,28 @@ class ApimAuditRetentionTests(unittest.TestCase):
                 self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
                 self.assertEqual(params['auditImmutabilityMode'], 'Locked')
                 self.assertEqual(self.evaluate(self.policy['properties']['immutabilityPeriodSinceCreationInDays'], params), days)
+
+    def test_payload_tiers_apply_to_platform_block_blobs_in_long_retention_profiles(self):
+        policy = next(resource for resource in self.template['resources']
+                      if resource['type'].endswith('/managementPolicies'))
+        expression = AuditExpression(policy['name'], self.template['variables'])
+        for profile in ('prod', 'stg', 'dev'):
+            with self.subTest(profile=profile):
+                params = self.parameters(profile)
+                self.assertEqual(expression.evaluate(params), f'st{profile}fixtureplat/default')
+                rules = expression.resolve(policy['properties']['policy']['rules'], params)
+                tiers = next((rule for rule in rules if rule['name'] == 'GatewayPayloadTiers'), None)
+                if profile == 'dev':
+                    self.assertIsNone(tiers)
+                    continue
+                self.assertEqual(tiers['definition'], {
+                    'filters': {'blobTypes': ['blockBlob'], 'prefixMatch': ['gateway-audit-payload/']},
+                    'actions': {'baseBlob': {
+                        'tierToCold': {'daysAfterCreationGreaterThan': 1},
+                        'tierToArchive': {'daysAfterModificationGreaterThan': 1095,
+                                          'daysAfterLastTierChangeGreaterThan': 30},
+                    }},
+                })
 
     def test_retained_container_policies_only_add_two_missing_apim_categories(self):
         params = self.parameters()

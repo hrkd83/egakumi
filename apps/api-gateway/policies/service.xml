@@ -9,7 +9,8 @@
   <inbound>
     <!-- ========== STEP1 要求情報の準備（core-request-context） ========== -->
     <!-- 目的：いつ、どのAPI・操作に来た要求かを、監査ログで追跡できるようにします。 -->
-    <!-- 処理：要求ID・受信時刻・API／操作ID・接続元と相関情報を取得・整形し、gatewayRequestContextへ格納します。本文や資格情報は記録しません。 -->
+    <!-- 処理：要求ID・受信時刻・API／操作ID・接続元と相関情報を gatewayRequestContext へ格納します。
+         中継の監査IDも照合候補として取り込みます。本文や資格情報は記録しません。 -->
     <include-fragment id="core-request-context" fragment-id="core-request-context" />
     <!-- === -->
     <!-- ========== STEP2 信頼したHTTP入口の確認（core-trusted-ingress） ========== -->
@@ -33,6 +34,8 @@
     <!-- 目的：共通認証で確認できた購読または社員を、各APIの利用許可とは別に監査ログで追跡できるようにします。 -->
     <!-- 処理：認証結果から識別情報をgatewayAuthenticatedSubjectへ格納し、ブラウザー受付の例外は共通認証で本人を未確認として区別します。 -->
     <include-fragment id="core-audit-authenticated-subject" fragment-id="core-audit-authenticated-subject" />
+    <!-- 中継の監査IDはここまでで取り込み済みです。バックエンドへの転送には使用しません。 -->
+    <set-header id="audit-strip-correlation-id" name="X-Gateway-Audit-Id" exists-action="delete" />
   </inbound>
   <!-- 転送段階の共通の既定処理です。inboundを通過した要求を設定済みのバックエンドへ送ります。
        各APIが継承・上書きするbackendポリシーと、inboundで選んだ接続先の設定が適用されます。 -->

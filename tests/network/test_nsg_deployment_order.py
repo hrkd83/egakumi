@@ -9,7 +9,7 @@ from tests.network.test_nsg_rule_priorities import FixedExpression
 
 MODULES = ('portal-network', 'portal-network-bindings', 'credential-broker-network')
 NSG_NAMES = {name: 'nsg-synthetic-' + name for name in (
-    'agwNsgName', 'apimNsgName', 'pepNsgName', 'managementNsgName', 'portalNsgName', 'brokerNsgName')}
+    'agwNsgName', 'apimNsgName', 'pepNsgName', 'managementNsgName', 'portalNsgName', 'brokerNsgName', 'auditNsgName')}
 
 
 def ancestors(resources, name):
@@ -102,6 +102,11 @@ class NsgDeploymentOrderTests(unittest.TestCase):
                 ingress, egress = group + 'IngressDeny', group + 'EgressDeny'
                 self.assertIn(ingress, ancestors(resources, egress))
                 self.assertTrue({group + 'SqlOut', 'sqlIn', 'rules'} <= ancestors(resources, ingress))
+
+    def test_audit_terminal_rules_follow_the_private_registry_allow(self):
+        resources = self.templates['portal-network']['resources']
+        self.assertIn('auditRegistryOut', ancestors(resources, 'auditInboundDeny'))
+        self.assertIn('auditInboundDeny', ancestors(resources, 'auditOutboundDeny'))
 
     def test_modules_writing_to_the_same_nsg_are_ordered(self):
         graph, nodes = dependency_graph(self.main)

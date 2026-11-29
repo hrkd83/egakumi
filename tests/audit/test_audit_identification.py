@@ -17,6 +17,7 @@ TENANT = "11111111-1111-4111-8111-111111111111"
 PERSON = "22222222-2222-4222-8222-222222222222"
 CLIENT = "33333333-3333-4333-8333-333333333333"
 TRACE = "44444444-4444-4444-8444-444444444444"
+PAYLOAD_AUDIT = "55555555555545558555555555555555"
 CALLER = "user:" + TENANT + ":" + PERSON
 FIELDS = {"requestId", "apiId", "operationId", "requestReceivedAt", "httpMethod",
           "operationTemplate", "apimPeerIp", "reportedUserAgent", "appGatewayTraceId"}
@@ -206,6 +207,9 @@ class AuditIdentificationTests(unittest.TestCase):
             {"id": "bounds", "auth": "key", "template": "/" + "t" * 600 + "?PRIVATE_QUERY=value", "headers": {"User-Agent": "u" * 100000}},
             {"id": "sanitized", "headers": {"User-Agent": "Synthetic\r\nClient\u0000/1.0", "x-appgw-trace-id": "invalid PRIVATE_TRACE"}, "peer": "PRIVATE_PEER"},
             {"id": "duplicates", "headers": {"User-Agent": ["one", "two"], "x-appgw-trace-id": [TRACE, TRACE]}},
+            {"id": "payload-audit", "headers": {"x-gateway-audit-id": PAYLOAD_AUDIT.upper()}},
+            {"id": "duplicate-payload-audit", "headers": {"X-Gateway-Audit-Id": [PAYLOAD_AUDIT, PAYLOAD_AUDIT]}},
+            {"id": "invalid-payload-audit", "headers": {"X-Gateway-Audit-Id": TRACE}},
             {"id": "date-agent", "headers": {"User-Agent": "2026-01-02T03:04:05.123+09:00"}},
             {"id": "null-routing", "nullApi": True, "nullOperation": True},
         ])
@@ -233,6 +237,12 @@ class AuditIdentificationTests(unittest.TestCase):
             self.assertEqual(gateway["event"], "gateway-request")
             self.assertEqual(gateway["schemaVersion"], 1)
             self.assertEqual(gateway["auditSchemaVersion"], 2)
+
+    def test_payload_audit_correlation_is_projected_only_for_a_valid_single_id(self):
+        self.assertEqual(self.results["payload-audit"]["gateway"]["requestContext"]["payloadAuditId"], PAYLOAD_AUDIT)
+        for name in ("duplicate-payload-audit", "invalid-payload-audit"):
+            with self.subTest(case=name):
+                self.assertNotIn("payloadAuditId", self.results[name]["gateway"]["requestContext"])
 
     def test_early_denial_does_not_erase_verified_subject(self):
         for record in self.results["user"].values():

@@ -1,0 +1,34 @@
+// App Gateway saw a response from the relay, or APIM logged the request.
+// The relay records this receipt only after Event Hubs acknowledges the terminal event.
+let start = ago(30m);
+let settled = ago(10m);
+let receipts = materialize(AuditConsole
+| where TimeGenerated >= ago(6h) and Log contains 'audit_response_accepted '
+| extend TraceId = tostring(toguid(extract(@'audit_response_accepted ([0-9a-fA-F-]{36}) ', 1, Log)))
+| where isnotempty(TraceId)
+| distinct TraceId);
+let edge = union isfuzzy=true AGWAccessLogs, datatable(TimeGenerated:datetime, _ResourceId:string, TransactionId:string, BackendPoolName:string, ServerStatus:int)[]
+| where _ResourceId =~ EdgeResource and TimeGenerated between (start .. settled)
+| where BackendPoolName =~ 'bepool-apim' or BackendPoolName endswith '/bepool-apim'
+| where toint(ServerStatus) >= 100
+| extend TraceId = tostring(toguid(tostring(TransactionId)))
+| project TraceId;
+let api = union isfuzzy=true ApiManagementGatewayLogs, datatable(TimeGenerated:datetime, _ResourceId:string, RequestHeaders:dynamic, TraceRecords:dynamic, Timestamp:datetime, TotalTime:long, ResponseCode:int)[]
+| where _ResourceId =~ ApiResource and TimeGenerated >= ago(6h)
+| where ResponseCode >= 200
+| extend CompletedAt = max_of(TimeGenerated, coalesce(Timestamp, TimeGenerated) + coalesce(TotalTime, long(0)) * 1ms)
+| where CompletedAt between (start .. settled)
+| extend RawTrace = RequestHeaders['x-appgw-trace-id']
+| extend NativeTrace = case(gettype(RawTrace) == 'array' and array_length(RawTrace) == 1, tostring(RawTrace[0]),
+    gettype(RawTrace) in ('string', 'guid'), tostring(RawTrace), '')
+| extend traces = iff(array_length(TraceRecords) > 0, TraceRecords, dynamic([{}]))
+| mv-expand trace = traces
+| extend body = parse_json(coalesce(tostring(trace.message), tostring(trace.Message)))
+| extend TraceId = tostring(toguid(coalesce(NativeTrace, tostring(body.requestContext.appGatewayTraceId))))
+| project TraceId;
+union edge, api
+| where isnotempty(TraceId)
+| distinct TraceId
+| join kind=leftanti receipts on TraceId
+| summarize MissingReceipts = count()
+| where MissingReceipts > 0

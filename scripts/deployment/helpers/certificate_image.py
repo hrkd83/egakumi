@@ -1,17 +1,10 @@
 """証明書Jobの公開ソースを、既存の管理VMから非公開ACRへ投入する。"""
 from __future__ import annotations
 
-import base64
-import gzip
-import hashlib
-import io
 from pathlib import Path
 import re
-import tarfile
 import time
 import uuid
-
-from operations.management_client import IMDS_ORIGIN
 
 from . import credential_image, image_build
 from .paths import REPOSITORY
@@ -22,25 +15,15 @@ IMAGE_REPOSITORY = 'certificate-jobs'
 REGISTRY_API = '2025-11-01'
 
 
-def source_bundle(root=REPOSITORY):
-    """Workerに必要な固定ファイルだけを梱包し、VMへソースを配布する。"""
+def _sources(root):
     root = Path(root).resolve()
-    common = root / 'apps/certificate-jobs'
-    sources = [common / name for name in ('Dockerfile', 'job.py', 'certificate-job.ps1', 'staging-ca.crt')]
-    sources += [root / 'infra/guest' / name for name in ('certificate.ps1', 'portal-auth-certificate.ps1')]
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode='w') as archive:
-        for path in sources:
-            if (path.resolve() != path or not path.is_file() or path.stat().st_size > 400_000):
-                raise ValueError('Certificate image source is not an approved regular file')
-            data = path.read_bytes().replace(b'\r\n', b'\n')
-            item = tarfile.TarInfo(path.name)
-            item.size, item.mode, item.mtime = len(data), 0o600, 0
-            archive.addfile(item, io.BytesIO(data))
-    data = gzip.compress(raw.getvalue(), mtime=0)
-    if len(data) > 400_000:
-        raise ValueError('Certificate image archive exceeds the inline build limit')
-    return data, hashlib.sha256(data).hexdigest()
+    sources = [root / 'apps/certificate-jobs' / name
+               for name in ('Dockerfile', 'job.py', 'certificate-job.ps1', 'staging-ca.crt')]
+    return sources + [root / 'infra/guest' / name for name in ('certificate.ps1', 'portal-auth-certificate.ps1')]
+
+
+def source_bundle(root=REPOSITORY):
+    return image_build.source_bundle(_sources(root))
 
 
 def ensure_private_registry(registry):
@@ -62,23 +45,12 @@ def targets(config, state):
 
 
 def render_build_script(config, target, data, source_hash, build_tag, root=REPOSITORY):
-    if (not re.fullmatch(r'[a-z0-9]+\.azurecr\.io', target['registryServer'])
-            or not re.fullmatch(r'[0-9a-fA-F-]{36}', config['azureTenantId'])
-            or not re.fullmatch(r'[0-9a-f]{64}', source_hash)
-            or not re.fullmatch(r'build-[0-9a-f]{32}', build_tag)):
-        raise ValueError('Invalid certificate image build inputs')
-    path = Path(root).resolve() / 'apps/certificate-jobs/deploy/build-image.sh'
-    if not path.is_file() or path.resolve() != path:
-        raise ValueError('Certificate image build script is not an approved regular file')
-    script = path.read_text(encoding='utf-8').replace('\r\n', '\n')
-    values = {'__REGISTRY__': target['registryServer'], '__TENANT__': config['azureTenantId'],
-              '__SOURCE_BASE64__': base64.b64encode(data).decode(), '__SOURCE_SHA256__': source_hash,
-              '__BUILD_TAG__': build_tag, '__IMDS_ORIGIN__': IMDS_ORIGIN}
-    for key, value in values.items():
-        if key not in script:
-            raise ValueError('Certificate image build script is missing a protected template marker')
-        script = script.replace(key, value)
-    return script
+    check = Path(root).resolve() / 'apps/certificate-jobs/deploy/check-image.sh'
+    if not check.is_file() or check.resolve() != check:
+        raise ValueError('Certificate image check is not an approved regular file')
+    return image_build.render_private_build_script(
+        root, config, target, data, source_hash, build_tag, repository=IMAGE_REPOSITORY, marker=MARKER,
+        names=[path.name for path in _sources(root)], startup_check=check.read_text(encoding='utf-8'))
 
 
 def parse_build_result(view, source_hash):
@@ -87,7 +59,7 @@ def parse_build_result(view, source_hash):
     return image_build.parse_build_result(view, source_hash, marker=MARKER, label='Certificate')
 
 
-def _reconcile_build(config, target, prior, transport, record, *, sleep=time.sleep, monotonic=time.monotonic):
+def _reconcile_build(config, target, prior, transport, record, *, parser=parse_build_result, sleep=time.sleep, monotonic=time.monotonic):
     """中断した始動を別実行へ読み替えず、今回保存したビルドと一時権限を回収する。"""
     command = prior.get('commandId')
     role = prior.get('temporaryRoleId')
@@ -129,7 +101,7 @@ def _reconcile_build(config, target, prior, transport, record, *, sleep=time.sle
         if state not in ('Succeeded', 'Failed', 'Canceled', 'TimedOut'):
             raise ValueError('The saved certificate build is still pending; no additional build was started')
         try:
-            digest = parse_build_result(instances, prior['sourceSha256'])
+            digest = parser(instances, prior['sourceSha256'])
         except ValueError:
             prior.update(status='failed', imageDigest=None)
         else:

@@ -62,6 +62,10 @@ var location = configuration.location
 var tags = union(configuration.tags, { product: product, environment: environmentName, 'azd-env-name': environmentName })
 var groupKinds = ['id', 'nw', 'monitor', 'svc', 'maint']
 var deployCore = phase == 'core'
+var capacityProfile = configuration.?capacityProfile ?? 'dev'
+var payloadAuditEnabled = contains(configuration.network.subnetPrefixes, 'audit')
+var eventHubCapacity = loadJsonContent('config/capacity/event-hubs.json').profiles[capacityProfile].auditEventHubs
+var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').profiles[capacityProfile].auditRelay
 var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
@@ -165,6 +169,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     retainedAuditImmutabilityPolicyIds: retainedAuditImmutabilityPolicyIds
     enableAuditCollection: deployCore || preserveAuditCollection
     preserveAgentContentExport: preserveAgentContentExport
+    payloadAuditEnabled: payloadAuditEnabled
     existingWorkspaceDataCollectionRuleResourceId: existingWorkspaceDataCollectionRuleResourceId
   }
 }
@@ -308,6 +313,47 @@ module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints
   }
 }
 
+module payloadEnvironment 'modules/audit/environment.bicep' = if (deployCore && payloadAuditEnabled) {
+  name: '${stem}-payload-environment'
+  scope: svcGroup
+  params: {
+    stem: stem
+    location: location
+    tags: tags
+    subnetId: network!.outputs.subnetIds.audit
+    registryName: portalRegistry!.outputs.name
+    diagnosticSettingProperties: diagnosticSettingProperties['audit-aca']
+  }
+}
+
+module payloadEventHubs 'modules/audit/event-hubs.bicep' = if (deployCore && payloadAuditEnabled) {
+  name: '${stem}-payload-events'
+  scope: monitorGroup
+  params: {
+    stem: stem
+    location: location
+    tags: tags
+    capacity: eventHubCapacity
+    storageAccountName: monitoring.outputs.storage.collectPlatform.name
+    relayPrincipalId: payloadEnvironment!.outputs.plan.relay.principalId
+    indexPrincipalId: payloadEnvironment!.outputs.plan.indexer.principalId
+    diagnosticSettingProperties: diagnosticSettingProperties['audit-event-hubs']
+  }
+}
+
+module payloadEventHubEndpoint 'modules/network/audit-event-hub-private-endpoint.bicep' = if (deployCore && payloadAuditEnabled) {
+  name: '${stem}-payload-event-pe'
+  scope: nwGroup
+  params: {
+    resourcePrefix: stem
+    location: location
+    tags: tags
+    pepSubnetId: network!.outputs.subnetIds.pep
+    vnetId: network!.outputs.vnetId
+    eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
+  }
+}
+
 // 実 IP を使って NSG・UDR を仕上げ、AppGW → Firewall → APIM と PE 接続を許可します。
 module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore) {
   name: '${stem}-network-bindings'
@@ -324,6 +370,8 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     firewallPublicIpAddress: network!.outputs.firewallPublicIpAddress
     appGatewayPublicIpAddress: network!.outputs.appGatewayPublicIpAddress
     apimPrivateIp: services!.outputs.apimPrivateIpAddresses[0]
+    auditPrivateIp: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.staticIp : ''
+    eventHubPrivateIps: payloadAuditEnabled ? payloadEventHubEndpoint!.outputs.privateIps : []
     apimGatewayFqdn: services!.outputs.apimGatewayHost
     foundryPrivateIps: endpoints!.outputs.foundryPrivateIps
     keyVaultPrivateIps: endpoints!.outputs.keyVaultPrivateIps
@@ -499,6 +547,8 @@ module portalNetwork 'modules/network/portal-network.bicep' = if (deployCore) {
     portalPrefix: network!.outputs.subnetPrefixes.portal
     brokerNsgName: network!.outputs.nsgNames.broker
     brokerPrefix: network!.outputs.subnetPrefixes.broker
+    auditPrefix: payloadAuditEnabled ? network!.outputs.subnetPrefixes.audit : ''
+    auditNsgName: payloadAuditEnabled ? network!.outputs.nsgNames.audit : ''
     firewallPolicyName: network!.outputs.firewallPolicyName
     pepNsgName: network!.outputs.nsgNames.pep
   }
@@ -562,6 +612,9 @@ module portalNetworkBindings 'modules/network/portal-network-bindings.bicep' = i
     firewallPolicyName: network!.outputs.firewallPolicyName
     apimGatewayFqdn: services!.outputs.apimGatewayHost
     portalBackendHost: portal!.outputs.appHost
+    auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.appHost : ''
+    auditDefaultDomain: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.defaultDomain : ''
+    auditStaticIp: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.staticIp : ''
   }
 }
 
@@ -715,6 +768,8 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
   portalBackendIp: portal!.outputs.staticIp
   portalBackendHost: portal!.outputs.appHost
   apimHostName: services!.outputs.apimGatewayHost
+  auditBackendIp: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.staticIp : ''
+  auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.appHost : ''
   keyVaultCertificateSecretId: certificateSecretUri
   certificateIdentityId: identity.outputs.id
 }) : {}
@@ -733,7 +788,26 @@ output ingressMonitoringPlan object = deployCore ? {
   apimSkuName: servicesConfig.apimSkuName
   appInsightsIngestionWarningGb: monitoringConfig.appInsightsIngestionWarningGb
   telemetryPublisherPrincipalIds: [services!.outputs.principalIds.project]
+  payloadAuditMonitoring: payloadAuditEnabled ? { environmentName: payloadEnvironment!.outputs.plan.environmentName, eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId } : {}
   certificateMonitoring: { environmentName: certificateEnvironment!.outputs.name, jobName: certificateJobName, checkEveryHours: certConfig.checkEveryHours }
+} : {}
+output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
+  resourceGroup: svcGroup.name
+  registryId: portalRegistry!.outputs.id
+  registryName: portalRegistry!.outputs.name
+  registryServer: portalRegistry!.outputs.server
+  plan: union(payloadEnvironment!.outputs.plan, {
+    location: location
+    tags: tags
+    capacity: auditRelayCapacity
+    registryServer: portalRegistry!.outputs.server
+    eventHubNamespace: payloadEventHubs!.outputs.namespaceName
+    eventHubHost: payloadEventHubs!.outputs.namespaceHost
+    eventHubName: payloadEventHubs!.outputs.name
+    replayDays: eventHubCapacity.retentionDays
+    storageUrl: monitoring.outputs.storage.collectPlatform.blobEndpoint
+    apimGatewayHost: services!.outputs.apimGatewayHost
+  })
 } : {}
 output certificateBootstrap object = deployCore ? {
   resourceGroup: svcGroup.name

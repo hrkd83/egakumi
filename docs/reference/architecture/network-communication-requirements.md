@@ -10,10 +10,10 @@
 
 | 判断 | 採用する設計 | 理由と境界 |
 | --- | --- | --- |
-| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACAへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
+| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACAへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
 | 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。`stg`は管理者の接続元IPv4 CIDRに限定。`prod`と`dev`の初期範囲は`0.0.0.0/0` |
-| AppGWのバックエンド | APIMとPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
+| AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
 | APIMからの接続 | Foundry・Key Vault PE、BrokerのACA入口等へHTTPS443 | AppGWのバックエンド設定とは別接続。サービスのHTTPS契約と認証を維持する |
 | L7入口保護 | AppGWが`X-Core-L7-Ingress`を上書きし、APIMが検査 | 入口の証明は公開文書・paramsへ記載しない。業務APIの認可には別途Bearerまたは例外発行の購読キーを使う |
 | 標準DNS | VNetとFirewallの上流DNSをAzure提供DNSへ固定。Firewall DNS proxyを保持 | DNS変更入力と初期カスタムDNS用NSG規則を設けない。Azure提供DNSのNSG例外を、他のDNSや全宛先53番へ一般化しない |
@@ -33,7 +33,8 @@
 flowchart LR
     Client[利用端末] -->|HTTPS443| GW[AppGW]
     GW -->|HTTPS443| FW[Azure Firewall Premium / TLS inspection]
-    FW -->|HTTPS443| APIM[Internal APIM]
+    FW -->|HTTPS443| Audit[本文監査中継 / 専用ACA]
+    Audit -->|HTTPS443・直接| APIM[Internal APIM]
     FW -->|HTTPS443| Portal[公開Portal / Portal用ACA]
     APIM -->|HTTPS443・直接| Foundry[Foundry PE]
     APIM -->|HTTPS443・Broker内部VIP| Broker[Broker / 専用ACA]
@@ -45,7 +46,7 @@ flowchart LR
     FW -->|HTTPS443・送信元変換後| GW
 ```
 
-AppGWは構築APIM VIPとPortal用ACA VIPの`/32`宛UDRでFirewallを経由する。APIMとPortal用ACAからAppGWへの復路もFirewallへ向ける。Brokerの内部VIPにはAPIMが直接接続する。
+AppGWは監査中継とPortal用ACAの内部VIPの `/32` 宛UDRでFirewallを経由する。FirewallのApplication RuleがSNATするため、監査中継のTLS応答はFirewallのIPへVNet経路で戻る。監査中継はVNet内でAPIMの内部VIPへ、APIMはBrokerの内部VIPへ直接接続する。
 
 APIM、管理VM、ACAの外部向け通信は各デフォルトUDRでFirewallを経由する。ただしVNet内・PE宛などの、より具体的なシステム経路が優先される区間と、APIM管理用`ApiManagement → Internet`のUDRは別扱いである。PEサブネットにルートテーブルは関連付けず、`privateEndpointNetworkPolicies: NetworkSecurityGroupEnabled`で対向NSGを評価する。経路とNSGのどちらか一方だけで成立を判定しない。
 
@@ -60,7 +61,9 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-client-http"></a>`FLOW-CLIENT-HTTP` | 公開クライアント → AppGW | TCP80 / HTTP | HTTPS入口へのリダイレクト | AppGW Inbound NSG。`stg`では承認済み接続元のみ。FW非通過 |
 | <a id="flow-client-https"></a>`FLOW-CLIENT-HTTPS` | 公開クライアント → AppGW | TCP443 / HTTPS、WSS | API、SSE、WebSocket、MCP、Portal | AppGW Inbound NSGとWAF。`stg`では承認済み接続元のみ |
 | <a id="flow-firewall-public-appgw"></a>`FLOW-FIREWALL-PUBLIC-APPGW` | 構築Firewallのpublic IP → AppGW | TCP443 / HTTPS | Portalや管理VMから公開Gatewayを呼ぶ際のFirewall送信元変換 | AppGW Inbound NSG。`stg`でもこの基盤自身のFirewall IPを許可し、PortalのサインインとAPI呼出しでは引き続きそれぞれの認可を適用する |
-| <a id="flow-appgw-apim"></a>`FLOW-APPGW-APIM` | AppGW → APIM内部VIP | TCP443 / HTTPS | API転送とAPIM health probe | VIP宛UDRでFWへ送り、標準Gateway FQDNでTLS検査。APIM Inboundの送信元はFirewallサブネット |
+| <a id="flow-appgw-apim"></a>`FLOW-APPGW-APIM` | AppGW → Firewall → 本文監査中継 | TCP443 / HTTPS、WSS | API転送と監査中継のhealth probe | 監査ACA VIP宛UDRでFWへ送り、ACA FQDNでTLS検査。監査ACA Inboundの送信元はFirewallサブネット |
+| `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接、APIM業務443の受信元は監査サブネット |
+| `FLOW-AUDIT-STORAGE` | 監査ACA → Event Hubs・監査Blob PE | TCP443 / AMQP over WebSockets、HTTPS | 本文イベントの送信、索引と状態の入出力 | PE直接、用途別のマネージドIDと権限 |
 | <a id="flow-appgw-aca"></a>`FLOW-APPGW-ACA` | AppGW → Portal用ACAの内部VIP | TCP443 / HTTPS。ACA NSGは443と31443 | Portal転送と`/api/health`のprobe | VIP宛UDRでFWへ送り、Portal FQDNでTLS検査。PortalのACA Inboundの送信元はFirewallサブネット |
 | <a id="flow-appgw-kv"></a>`FLOW-APPGW-KV` | AppGW → 公開TLS用Key Vault PE | TCP443 / HTTPS | 公開リスナー証明書のPFX secretを参照 | PE直接。AppGW Outbound、PE Inbound、対象secretの読取 |
 | <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | モデル、音声、PII、文書解析等の上流API | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
@@ -71,7 +74,7 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-aca-acr"></a>`FLOW-ACA-ACR` | ACA → 構築ACR PEの全IP | TCP443 / HTTPS | App/Jobイメージ取得 | PE直接。login/dataのPE全IPを両NSGへ設定 |
 | <a id="flow-aca-appgw"></a>`FLOW-ACA-APPGW` | Portal用ACA → 構築AppGW public IP | TCP443 / HTTPS、WSS | Portalサーバーから公開Gateway APIを呼ぶ | FW経由。Portal用ACA Outbound、AppGW Inbound |
 
-AppGWは公開TLSを終端してWAFで検査し、Firewall経由でAPIMとPortalへHTTPS 443で転送する。Firewallはその2経路で復号・検査し、それぞれのバックエンドとTLSを確立する。APIMから上流への通信およびACAの外部接続は、それぞれのルートと認証に従う。 [FirewallのTLS検査設計](firewall-policy-design.md)
+AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継とPortalへHTTPS 443で転送する。Firewallはその2経路で復号・検査し、それぞれのバックエンドとTLSを確立する。中継からAPIMへはVNet内で直接TLSを確立する。APIMから上流への通信およびACAの外部接続は、それぞれのルートと認証に従う。 [FirewallのTLS検査設計](firewall-policy-design.md)
 
 証明書用ACAの専用経路は[証明書Job](../../operations/certificate-jobs.md)、監査の送信先は[監査設計](../audit/audit-log-design.md)を参照する。
 
@@ -83,7 +86,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由でAPIMとPortal
 | <a id="flow-mgmt-foundry"></a>`FLOW-MGMT-FOUNDRY` | 管理VM → Foundry PE群 | TCP443 / HTTPS | Foundryデータ面の保守 | PE直接。管理VM Outbound、PE Inbound。ARM管理は別接続 |
 | <a id="flow-mgmt-acr"></a>`FLOW-MGMT-ACR` | 管理VM → ACR PEの全IP | TCP443 / HTTPS | イメージ配備・取得の保守 | PE直接。管理VM Outbound、PE Inbound |
 | <a id="flow-mgmt-sql"></a>`FLOW-MGMT-SQL` | 管理VM → SQL PE群 | TCP1433、SQL接続時のTLS | 構築Gateway/PortalのDB直接保守 | PE直接。管理VM Outbound、PE Inbound。担当者本人のEntra認証、作業期間中の対象DB内の権限、ODBC clientが必要 |
-| <a id="flow-mgmt-apim"></a>`FLOW-MGMT-APIM` | 管理VM → APIMサブネット | TCP443 / HTTPS | private Gateway側の保守確認 | VNet直接。管理VM Outbound、APIM Inbound。APIM管理用ARMとは別 |
+| <a id="flow-mgmt-apim"></a>`FLOW-MGMT-APIM` | 管理VM → 公開Gateway、APIM管理用ARM | TCP443 / HTTPS | 業務APIの保守確認とAPIMの管理 | Gatewayの業務疎通はAppGW・Firewall・中継を経由する。APIM管理操作はAzureの管理面を使う |
 | <a id="flow-mgmt-aca-https"></a>`FLOW-MGMT-ACA-HTTPS` | 管理VM → Portal用ACAの内部VIP | TCP443 / HTTPS。Portal用ACA NSGは443と31443 | Portalのprivate HTTPS入口確認 | VNet直接。Brokerの保守ログ・execは対象環境に許可されたDev APIを使う |
 | <a id="flow-mgmt-audit-platform"></a>`FLOW-MGMT-AUDIT-PLATFORM` | 管理VM → 基盤監査Storage（`collectPlatform`）のBlob PE群 | TCP443 / HTTPS | APIM、Firewall、WAFなどの基盤監査Blobの閲覧 | PE直接。管理VM Outbound227、PE Inbound229。構築コンテナー単位の読取権限 |
 | <a id="flow-mgmt-audit-foundry"></a>`FLOW-MGMT-AUDIT-FOUNDRY` | 管理VM → collectFoundry監査StorageのBlob PE群 | TCP443 / HTTPS | Foundry側監査Blobの閲覧 | PE直接。管理VM Outbound228、PE Inbound230。Foundry APIへの接続とは別 |

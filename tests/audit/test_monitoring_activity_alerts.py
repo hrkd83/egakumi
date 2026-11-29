@@ -69,7 +69,8 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         alerts = next(item for item in self.template["resources"]
                       if item["type"] == "Microsoft.Insights/scheduledQueryRules")
         self.assertEqual(alerts["identity"], {"type": "SystemAssigned"})
-        self.assertEqual(alerts["properties"]["enabled"], "[parameters('enableLogAlerts')]")
+        self.assertIn("parameters('enableLogAlerts')", alerts["properties"]["enabled"])
+        self.assertIn("'payload-'", alerts["properties"]["enabled"])
         self.assertIs(alerts["properties"]["skipQueryValidation"], True)
         grants = next(item for item in self.template["resources"]
                       if item.get("copy", {}).get("name") == "queryReaderGrants")

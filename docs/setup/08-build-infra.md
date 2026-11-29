@@ -41,7 +41,7 @@ azd auth login --tenant-id "$DEPLOY_AZURE_TENANT_ID"
 azd auth login --check-status
 ```
 
-表示されたTenant／Subscriptionがparamsと一致することを確認します。Azure CLIのログインだけでazdのログインを省略しません。`DEPLOY_LOCATION`はネットワーク等の配置先で、Foundryの配置先はparamsの別項目です。
+`az` と `azd` の両方に同じ配備者アカウントでログインし、Tenant／Subscriptionがparamsと一致することを確認します。Event Hubs Captureを作成する際に必要な監査Storageの権限は `az` にログインした配備者を対象に確認し、実際の構築では `azd` の認証情報を使います。`DEPLOY_LOCATION`はネットワーク等の配置先で、Foundryの配置先はparamsの別項目です。
 
 ## 8-3. azd環境を作る
 
@@ -126,6 +126,12 @@ echo "終了コード: $?"
 後続の章でも同じ環境のparams・state・公開証明書を使います。同じ環境に対する構築・配備は順に実行します。基盤が完了したら[09. Entraに証明書を登録](09-egakumi-portal.md)へ進みます。
 
 モデルの実処理能力を試験する前に、対象サブスクリプションの承認済みクォータに応じて必要な配備の容量を調整します。基盤を再実行した場合は、配備名・モデル・版・SKUが一致し正常と確認できた既存配備の容量を保持します。既存配備を照合できない場合は原因を確認してから再開します。 [配備容量の変更手順](../operations/foundry.md#容量だけを変更する)
+
+### 本文監査の初回構築
+
+1. 空の環境で `azd up` を実行すると、最初に監視リソースとプラットフォーム監査Storageが作成されます。Captureの作成時には、Azure配備に使う本人またはサービスプリンシパルへ、そのStorageアカウントに限って **Storage Blob Data Owner** を一時付与します。権限不足の案内が出たときは、Azure Portalで対象を確認して付与し、反映後に同じ環境で `azd up` を再開します。 [Captureの配備者に必要な権限](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-capture-overview#azure-storage-account-as-a-destination)
+2. コマンドの完了後、`state/latest.json` の `payloadAuditBootstrap` に中継と索引Jobの配備結果があること、App Gatewayが監査中継の実プローブを `Healthy` と確認してから公開DNSを登録したことを確認し、一時付与したロールを回収します。中継、Capture、索引JobはAzure側の用途別マネージドIDで稼働します。再度 `azd up` する場合も、Captureの更新には配備者へ同じ権限を一時付与します。
+3. APIの個別配備後に、[監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件)に沿って通常HTTP、長時間SSE、拒否応答、索引と復元、欠落通知を合成データで確認します。確定した製品用の検査ワーカーは、後日別途配備する構成です。
 
 ### 基盤構築時の補足
 

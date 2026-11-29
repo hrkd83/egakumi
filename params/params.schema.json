@@ -303,9 +303,10 @@
             "firewall",
             "apim",
             "management",
-            "portal"
+            "portal",
+            "audit"
           ],
-          "description": "Portal、Credential Broker、証明書Job用の委任サブネットを、VNetのaddressSpaces内へ重複なく割り当てます。",
+          "description": "Portal、Credential Broker、証明書Job、本文監査用の委任サブネットをVNet内へ重複なく割り当てます。",
           "properties": {
             "agw": {
               "type": "string",
@@ -361,6 +362,13 @@
               "description": "証明書専用ACAの委任サブネット。アドレス範囲は/27以上。",
               "examples": [
                 "10.40.3.128/27"
+              ]
+            },
+            "audit": {
+              "type": "string",
+              "description": "本文監査中継用ACA環境の委任サブネット。/26以上。",
+              "examples": [
+                "10.40.3.192/26"
               ]
             }
           }

@@ -49,9 +49,10 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 
 | 確認 | 通信・設定との対応 | 合格条件と限界 |
 | --- | --- | --- |
-| NSG全件読戻し | 基本構成と証明書用ACAの規則 | 名前・方向・priority・protocol・両port・全address集合・Allow/Denyが正本に一致する。各ACAの専用サブネット・NSG関連付け、両方向の終端Deny、Azure既定規則、PEのNSGポリシー、管理VM／APIMの時刻通信を確認する。 |
+| NSG全件読戻し | 基本構成、証明書用ACA、本文監査用ACAの規則 | 名前・方向・priority・protocol・両port・全address集合・Allow/Denyが正本に一致する。各ACAの専用サブネット・NSG関連付け、両方向の終端Deny、Azure既定規則、PEのNSGポリシー、管理VM／APIMの時刻通信を確認する。 |
 | FW全件読戻し | 初期構成、証明書JobのRCGとcollection | 優先度、action、種別、送信元・宛先、プロトコル・ポート、TLS検査対象が資材と一致する。APIMのUDP123許可とPremiumのIDPSモードも照合する。 |
 | 公開入口 | CLIENT、APPGW-APIM、APPGW-ACA | 公開TLS、HTTPリダイレクト、APIM正常API、Portalのhealthと画面、L7入口保護を確認。両バックエンドのHTTPSプローブとFirewallのTLS検査・非対象経路の拒否も確認。healthだけを全APIの認可確認にしない |
+| 本文監査経路 | AppGW → Firewall → YARP → APIM | AppGWの監査VIPへの経路、FirewallのTLS検査、YARPからAPIMへの直接HTTPSを確認する。監査以外のサブネットからAPIM業務443への直通を拒否し、監査用ACAからEvent Hubs・Blob・ACRの各PEへの接続を照合する。 |
 | PortalとGateway | ACA-APIM、ACA-SQL | Portalの試用は公開Gatewayを経由する。Portal用実行IDのAPIM管理API呼出しが拒否されることも確認 |
 | Broker分離 | APIM-BROKER、ACA-KV、ACA-SQL、ACA-ACR、ACA-ARM、ACA-ENTRA | APIMからBrokerへの許可、Portal用ACA・AppGW・管理VMからの拒否、Brokerの起動・SQL・CM・OBO・監査、PortalとBrokerが別々のACA環境を使うことを確認する。 |
 | PE接続 | APIM/ACA/管理VMとFoundry/KV/SQL/ACR/監査Blob | DNS回答とPE全IP、往復制御、サービスTLSと認可を照合する。 |
@@ -77,7 +78,7 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 | 優先度・到達点 | ソースで確認した境界と残る影響 | 対応と新規構築後の確認 |
 | --- | --- | --- |
 | 高・管理VMから共用資源 | 担当者本人への一時RBAC・DB権限と、無人の証明書Jobの実行IDを用途別にする。 | 付与前・回収後に保守操作を拒否し、付与中に対象だけを操作できることを確かめる。証明書Jobは初回発行・自動更新と対象外secretの読取拒否を確認する。 [管理VMの一時権限](../operations/management-vm-access.md) |
-| 高・公開入口の迂回 | AppGWが再暗号化し、Firewall経由のHTTPSがAPIM／ACAの許可元になる。APIMにもAppGWの信頼済み入口確認がある。別経路からの到達や信頼情報の漏えいで境界が弱くなる | 有効なNSG・ルート・SNIを読戻し、外部入口、バックエンドの直接接続、許可されていないサブネットからの到達を確認する。AppGWとAPIMの監査を要求IDで照合する |
+| 高・公開入口の迂回 | AppGWが再暗号化し、Firewall経由で監査中継・PortalのACAへ送る。APIMは監査サブネットからの業務HTTPSを許可する。APIMにもAppGWの信頼済み入口確認がある。別経路からの到達や信頼情報の漏えいで境界が弱くなる | 有効なNSG・ルート・SNIを読戻し、外部入口、バックエンドの直接接続、許可されていないサブネットからの到達を確認する。AppGWとAPIMの監査を要求IDで照合する |
 | 高・TLS検査とログ | 検査したURLはFirewallのApplication Rule／Threat Intelログの`TargetUrl`に含まれる可能性があり、OAuthの戻り先には一回限りの値が含まれ得る | URLを記録するカテゴリには取り込み時の削除を適用し、加工前のStorage直送を分ける。合成マーカーのある要求でWorkspace・Storageの双方を確認する。 [Application Ruleログの項目](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwapplicationrule) · [Threat Intelログの項目](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwthreatintel) |
 | 高・Portalと接続所有者 | Portalのプロセスは、同じアプリに割り当てた認証SQL用IDとトークン暗号鍵用IDを使う。侵害時は両方に影響し得る。Entraは同じPortalクライアントで同意済みの別用途にも更新トークンを交換できる | 固定鍵版、期限、認証世代、SQLセッションを照合する。別本人、失効、更新競合、複数レプリカでの停止、インシデント時のセッション失効と鍵更新を受け入れる。 [PortalのID割当](../../apps/portal/deploy/application.bicep) · [Entra追加認証と残る影響](../setup/09-egakumi-portal.md#一度の登録依頼に含める設定) |
 | 高・公開Portalへの権限集中 | APIM購読は基盤管理者がAzureポータルで管理する。Portalの実行IDは認証・試用のSQLとKey Vaultを使用する | [PortalとAPIMの管理境界](#portalとapimの管理境界)を確認する |

@@ -219,7 +219,9 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("fw-dns-logs", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-dns-logs",
         logs=["AZFWDnsQuery", "AZFWFqdnResolveFailure"], dedicated=True)
     add("fw-metrics", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-metrics", metrics=["AllMetrics"])
-    for suffix in ("agw", "apim", "pep", "vm", "portal", "broker", "certificate"):
+    payload_audit = "audit" in config["network"].get("subnetPrefixes", {})
+    nsg_suffixes = ("agw", "apim", "pep", "vm", "portal", "broker", "certificate")
+    for suffix in (*nsg_suffixes, *(("audit",) if payload_audit else ())):
         nsg = resource("nw", "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-{suffix}")
         add(f"nsg-{suffix}", nsg, "Microsoft.Network/networkSecurityGroups", "2025-01-01", "core-audit",
             logs=NSG_LOGS, storage=platform_storage)
@@ -271,6 +273,16 @@ def canonical_settings(config, phase, preserve_collection=False):
         "Microsoft.App/managedEnvironments", "2025-07-01", "broker-logs", logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
     add("certificate-logs", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-certificate"),
         "Microsoft.App/managedEnvironments", "2025-01-01", "certificate-jobs", logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
+    if payload_audit:
+        add("audit-aca", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit"),
+            "Microsoft.App/managedEnvironments", "2025-07-01", "gateway-audit",
+            logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
+        event_categories = ["ArchiveLogs", "OperationalLogs", "DiagnosticErrorLogs", "EventHubVNetConnectionEvent"]
+        if config.get("capacityProfile") in ("prod", "stg"):
+            event_categories.append("RuntimeAuditLogs")
+        add("audit-event-hubs", resource("monitor", "Microsoft.EventHub/namespaces", "ehns-" + stem + "-audit"),
+            "Microsoft.EventHub/namespaces", "2024-01-01", "gateway-audit",
+            logs=event_categories, metrics=["AllMetrics"], dedicated=True)
     management = config.get("management", {})
     if "AutomaticByPlatform" in (management.get("patchAssessmentMode"), management.get("patchMode")):
         vm = resource("maint", "Microsoft.Compute/virtualMachines", f"vm-{stem}-mgmt")

@@ -43,7 +43,7 @@
 | 2倍を15分・接続時間の延長 | 1,000 RPS・同時24,000 SSEと、500 RPS・平均60秒で同時24,000 SSEを別々に試験。通常ピークと同じ応答・監査基準で余力を測る |
 | 長時間SSE | 標準HTTPS 443の経路で、イベントが継続する240秒超と15分の応答を完走。イベント間隔、最初のイベント、途中の無通信区間、終了時の切断を確認する。無通信の許容時間は使用するモデルの実測と合わせて決める |
 | 監査の照合 | 正常時は相関ID、連番、合成本文のハッシュでBlobまで照合し、説明できない欠損や重複を0件とする。圧縮や分割がある場合も復元して照合する |
-| スケール・更新・障害 | 通常ピークで中継1レプリカ停止・リビジョン更新を試験。Event Hubsが受理したデータは保存停止からの復旧後に照合し、受理前の欠損は通知できることを確認する。検査サービスの停止も別途注入し、業務応答への影響と監査の遅延・欠損を計測する |
+| スケール・更新・障害 | 通常ピークで中継1レプリカ停止・リビジョン更新を試験。Event Hubsが受理したデータは保存停止からの復旧後に照合し、受理前の欠損は通知できることを確認する。第三者製品の接続後は検査サービスの停止も試験し、業務応答への影響と検査の遅延・欠損を計測する |
 
 HTTP完了時間、SSEの最初のイベントと以降のイベント間隔はp50・p95・p99を記録する。WebSocketはアップグレード、同時接続、切断・再接続を別試験で測る。長時間SSEを試す際は、App Gateway、Firewall、ACA、YARP、APIMを含めて切断地点を特定する。ACAの標準HTTP ingressは公式記載が240秒で、APIMの `forward-request` の `timeout` はバックエンドから応答ヘッダーが来るまでの待機時間。SSEの継続中と開始前の待ち時間を分けて確認する。 [ACA ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview) · [APIMの転送ポリシー](https://learn.microsoft.com/en-us/azure/api-management/forward-request-policy)
 
@@ -52,6 +52,6 @@ HTTP完了時間、SSEの最初のイベントと以降のイベント間隔はp
 - **ACAとYARP**。単一レプリカから始め、CPU、メモリ、送受信バイト数、同時接続、負荷分散の偏り、起動と終了時の接続処理を測る。Azureの通し試験で標準HTTPS ingressの処理能力を確認して、普段確保するレプリカ数と最大数を決める。
 - **App Gateway、Firewall、APIM**。現行経路と中継経路を比べ、どの区間が先に飽和するかを確認する。本番公開例はAPIM Classic Premium 12ユニット。単一のFoundryホストにHTTP/1.1で転送し、全SSEが同時にバックエンド接続を占有する場合、公式上限は接続先あたり2,048本/ユニットなので、12,000本で6ユニット、24,000本で12ユニットが理論下限になる。接続先ごとの内訳、短いHTTP、ユニット間の偏り、停止時の縮退を加味して実測する。 [容量の入力項目](../reference/configuration/parameters.md#環境ごとに確定する容量) · [APIMの実行時上限](https://learn.microsoft.com/en-us/azure/api-management/api-management-gateways-overview#gateway-runtime-limits)
 - **Foundry**。Gateway自体は合成バックエンドで計測する。モデルの供給能力は、試験するサブスクリプションの承認済みクォータから必要な容量を割り当て、配備単位で別に確かめる。通常ピークの400モデルRPSは24,000 RPM。仮に1回あたり入力8,000・出力1,000トークンなら、合算で入力1億9,200万 TPM、出力2,400万 TPM相当。モデルごとの利用割合と、キャッシュを含むクォータの数え方で見直す。 [配備容量の変更手順](../operations/foundry.md#容量だけを変更する) · [Azure OpenAIのクォータ](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota) · [FoundryのClaudeのクォータ](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models-quotas-limits)
-- **監査経路**。キューの滞留量、Event Hubsの受理・制限、保存までの遅延、再処理、検査結果の着信を計測する。第三者製品の検査能力は合成入力で個別に測り、非同期処理が追いつくかを確認する。
+- **監査経路**。キューの滞留量、Event Hubsの受理・制限、保存までの遅延、再処理を計測する。第三者製品の接続後は合成入力で検査結果の受信までを測り、非同期処理が追いつくかを確認する。
 
 先行利用で、1人日あたりのモデル・ツール呼び出し数、秒・分単位のピーク、同時SSE、応答時間、本文サイズ、再試行、クライアントごとの接続方式を集計する。計測値で仮定を更新し、Azureの通し試験に合格した構成を展開時の容量として採用する。 [現行の利用量観測](subscription-limits.md)

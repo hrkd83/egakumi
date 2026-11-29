@@ -34,8 +34,9 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         parameters = self.defaults("gateway")
         parameters.update(resourceStem="test-fixture", wafPolicyIdentifier="abc123", location="japaneast",
                           publicHostName="api.example.com", portalHostName="portal.example.com",
-                          apimPrivateIp="192.0.2.11", portalBackendIp="192.0.2.12",
+                          apimPrivateIp="192.0.2.11", portalBackendIp="192.0.2.12", auditBackendIp="192.0.2.13",
                           apimHostName="apim.example.com", portalBackendHost="backend.example.com",
+                          auditBackendHost="relay.example.com",
                           firewallRootCaData="SYNTHETIC_PUBLIC_ROOT_CA",
                           l7IngressSecret="SYNTHETIC_PRIVATE_INPUT")
         parameters.update(changes)
@@ -50,11 +51,19 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
             self.assertEqual(properties[collection], [])
         self.assertIs(properties["enableHttp2"], True)
         backends = {item["name"]: item["properties"] for item in properties["backendHttpSettingsCollection"]}
-        for name, host in (("behttp-apim", "apim.example.com"), ("behttp-portal", "backend.example.com")):
+        for name, host in (("behttp-apim", "relay.example.com"), ("behttp-portal", "backend.example.com")):
             self.assertEqual((backends[name]["protocol"], backends[name]["port"]), ("Https", 443))
             self.assertEqual(backends[name]["hostName"], host)
             root, = backends[name]["trustedRootCertificates"]
             self.assertTrue(root["id"].endswith("/trustedRootCertificates/firewall-inspection-root"))
+
+        pools = {item["name"]: item["properties"]["backendAddresses"] for item in properties["backendAddressPools"]}
+        self.assertEqual(pools["bepool-apim"], [{"ipAddress": "192.0.2.13"}])
+        probes = {item["name"]: item["properties"] for item in properties["probes"]}
+        self.assertEqual(probes["probe-apim"]["host"], "relay.example.com")
+        self.assertEqual(probes["probe-apim"]["path"], "/__egakumi_audit_health")
+        self.assertEqual(probes["probe-apim"]["match"], {"statusCodes": ["200"]})
+        self.assertIs(properties["globalConfiguration"]["enableResponseBuffering"], False)
 
     def test_all_apim_gateway_routes_keep_trusted_rewrite_with_each_waf_mode(self):
         for changes in ({}, {"skuName": "Standard_v2"}):
@@ -72,19 +81,35 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
                     for path in pathmap["pathRules"]:
                         self.assertEqual(path["properties"]["rewriteRuleSet"], pathmap["defaultRewriteRuleSet"])
 
-    def test_nsg_bindings_allow_https_between_management_and_apim(self):
+    def test_nsg_bindings_allow_https_on_relay_and_private_audit_endpoints(self):
         template = self.templates["network"]
         parameters = self.defaults("network")
-        parameters.update(config={}, subnetPrefixes={"agw": "192.0.2.0/26", "apim": "198.51.100.0/26", "management": "203.0.113.0/26", "pep": "192.0.2.128/26", "portal": "198.51.100.128/26", "broker": "203.0.113.128/26"},
+        parameters.update(config={}, subnetPrefixes={"agw": "192.0.2.0/26", "apim": "198.51.100.0/26", "management": "203.0.113.0/26", "pep": "192.0.2.128/26", "portal": "198.51.100.128/26", "broker": "203.0.113.128/26", "audit": "203.0.113.192/26"},
                           foundryPrivateIps=["192.0.2.132"], keyVaultPrivateIps=["192.0.2.133"],
-                          publicTlsVaultPrivateIps=["192.0.2.134"],
+                          auditPlatformBlobPrivateIps=["192.0.2.134"], auditFoundryBlobPrivateIps=["192.0.2.135"],
+                          auditPrivateIp="203.0.113.196", eventHubPrivateIps=["192.0.2.136", "192.0.2.137"],
+                          firewallPrivateIp="192.0.2.252",
                           managementPrivateIp="203.0.113.4", firewallPublicIpAddress="192.0.2.250", appGatewayPublicIpAddress="192.0.2.251", apimPrivateIp="198.51.100.4")
         resolver = NetworkArmExpression("[true()]", template)
         groups = resolver.resolve("[variables('rulesByNsg')]", parameters)
-        for index, name in ((1, "allow-mgmt-vm-https-ingress"), (3, "allow-apim-https-egress")):
+        for index, name, destination in (
+            (0, "allow-audit-https-egress", "203.0.113.196/32"),
+            (6, "allow-apim-https-egress", "198.51.100.4/32"),
+            (6, "allow-audit-platform-blob-https-egress", "192.0.2.134/32"),
+        ):
             rule = next(item["properties"] for item in groups[index] if item["name"] == name)
             self.assertEqual(rule["access"], "Allow")
             self.assertEqual(rule["destinationPortRange"], "443")
+            self.assertEqual(rule["destinationAddressPrefix"], destination)
+        for index, name in ((6, "allow-event-hubs-https-egress"), (2, "allow-audit-event-hubs-https-ingress")):
+            rule = next(item["properties"] for item in groups[index] if item["name"] == name)
+            self.assertEqual(rule["sourceAddressPrefix"], "203.0.113.192/26")
+            self.assertEqual(rule["destinationAddressPrefixes"], ["192.0.2.136/32", "192.0.2.137/32"])
+            self.assertEqual(rule["destinationPortRange"], "443")
+        route = next(item for item in self.resources("network") if item["type"] == "Microsoft.Network/routeTables/routes")
+        self.assertEqual(resolver.resolve(route["properties"], parameters),
+                         {"addressPrefix": "203.0.113.196/32", "nextHopType": "VirtualAppliance",
+                          "nextHopIpAddress": "192.0.2.252"})
 
     def test_apim_server_http2_is_string_false_and_l7_is_always_enabled(self):
         template = self.templates["services"]

@@ -12,6 +12,7 @@ ARCHIVE_COLLECTORS = ARCHIVE["collectors"]
 EXPORT_TABLES = (*ARCHIVE["exportTables"], *PRIVACY["transforms"])
 ARCHIVE_CONTAINERS = {collector: frozenset(names) for collector, names in ARCHIVE["directContainers"].items()}
 ARCHIVE_CONTAINERS["collectPlatform"] |= frozenset(f"am-{table.lower()}" for table in (*EXPORT_TABLES, ARCHIVE["agentContentTable"]))
+ARCHIVE_CONTAINERS["collectPlatform"] |= {"gateway-audit-payload", "gateway-audit-index"}
 WORKSPACE_API = "2023-09-01"
 DCR_API = "2023-03-11"
 

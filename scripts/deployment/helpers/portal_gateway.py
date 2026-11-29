@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import json
 import re
+import shutil
+import subprocess
 import time
 
 from .paths import REPOSITORY
@@ -50,8 +53,11 @@ def require_appgw_backend_tls_ready(config, transport, *, allow_new=False):
     certificate_id = (expected + "/trustedRootCertificates/" + certificate_name).casefold()
     if sum(item.get("name") == certificate_name for item in properties.get("trustedRootCertificates", [])) != 1:
         raise ValueError("Existing App Gateway requires a separate migration to the Firewall TLS inspection root")
-    for backend, probe_path, statuses in (("apim", "/status-0123456789abcdef", ["200-399"]),
-                                          ("portal", "/api/health", ["200"])):
+    if "audit" in config.get("network", {}).get("subnetPrefixes", {}):
+        api_probe = ("apim", "/__egakumi_audit_health", ["200"])
+    else:
+        api_probe = ("apim", "/status-0123456789abcdef", ["200-399"])
+    for backend, probe_path, statuses in (api_probe, ("portal", "/api/health", ["200"])):
         settings = [item["properties"] for item in properties.get("backendHttpSettingsCollection", [])
                     if item.get("name") == "behttp-" + backend]
         probes = [item["properties"] for item in properties.get("probes", []) if item.get("name") == "probe-" + backend]
@@ -68,6 +74,65 @@ def require_appgw_backend_tls_ready(config, transport, *, allow_new=False):
                 or probe.get("match", {}).get("statusCodes") != statuses):
             raise ValueError("Existing App Gateway requires a separate migration to the inspected HTTPS backend contract")
     return {"newGateway": False, "protocol": "Https", "port": 443, "portalProbe": "/api/health"}
+
+
+def _read_backend_health(config, *, timeout):
+    # Azure CLI handles the backend health operation's asynchronous ARM response.
+    executable = shutil.which("az")
+    if executable is None:
+        raise ValueError("Azure CLI is required to read App Gateway backend health")
+    command = [executable, "network", "application-gateway", "show-backend-health",
+               "--subscription", config["subscriptionId"], "--resource-group", config["resourceGroupNames"]["nw"],
+               "--name", "agw-" + config["resourceStem"], "--output", "json", "--only-show-errors"]
+    try:
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=timeout, check=True)
+        report = json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        return {}
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        raise ValueError("App Gateway backend health could not be read") from None
+    if not isinstance(report, dict):
+        raise ValueError("App Gateway backend health response is invalid")
+    return report
+
+
+def require_audit_backend_healthy(config, transport, *, read_health=_read_backend_health,
+                                  timeout=300, sleep=time.sleep, monotonic=time.monotonic):
+    """公開DNSの反映前に、監査用VIPへのApp Gatewayプローブ成功を確認する。"""
+    audit_prefix = config.get("network", {}).get("subnetPrefixes", {}).get("audit")
+    if not audit_prefix:
+        return
+    identity = gateway_id(config)
+    pool_id = (identity + "/backendAddressPools/bepool-apim").casefold()
+    setting_id = (identity + "/backendHttpSettingsCollection/behttp-apim").casefold()
+    gateway = _ok(transport.request("GET", identity + "?api-version=" + NETWORK_API), "read audit backend pool")
+    if str(gateway.get("id", "")).casefold() != identity.casefold():
+        raise ValueError("App Gateway audit backend belongs to another resource")
+    try:
+        pool, = (pool for pool in gateway["properties"]["backendAddressPools"]
+                 if str(pool.get("id", "")).casefold() == pool_id)
+        address, = pool["properties"]["backendAddresses"]
+        target = ipaddress.IPv4Address(address["ipAddress"])
+        if target not in ipaddress.IPv4Network(audit_prefix):
+            raise ValueError()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError("App Gateway audit backend must identify one VIP in the audit subnet") from None
+
+    deadline = monotonic() + timeout
+    while (remaining := deadline - monotonic()) > 0:
+        report = read_health(config, timeout=min(45, remaining))
+        pools = [pool for pool in report.get("backendAddressPools", [])
+                 if str(pool.get("backendAddressPool", {}).get("id", "")).casefold() == pool_id]
+        if len(pools) == 1:
+            settings = [setting for setting in pools[0].get("backendHttpSettingsCollection", [])
+                        if str(setting.get("backendHttpSettings", {}).get("id", "")).casefold() == setting_id]
+            if len(settings) == 1:
+                servers = settings[0].get("servers", [])
+                if servers and all(server.get("address") == str(target) and server.get("health") in ("Up", "Healthy")
+                                   for server in servers):
+                    return
+        sleep(min(15, max(0, deadline - monotonic())))
+    raise ValueError("App Gateway audit backend is not healthy; public DNS was not advanced")
 
 
 def _probe(body, expected):

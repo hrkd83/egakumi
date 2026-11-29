@@ -4,7 +4,7 @@
 
 Brokerの最小・最大レプリカ数はparamsの `capacity.credentialBroker` で指定し、CPU・メモリは[サービス別config](../../../../infra/config/capacity/container-apps.json)で管理する。 [容量の入力項目](../parameters.md#環境ごとに確定する容量)
 
-CPU・メモリは1レプリカあたり。レプリカ数の範囲は常駐アプリの最小〜最大。Jobは実行ごとの並列度を示す。Portal・Broker・証明書はそれぞれ専用のWorkload Profiles環境でConsumptionプロファイルを使う。監査の2行は今後の実装時に使う負荷試験の候補値。 [ACAのスケーリング](https://learn.microsoft.com/en-us/azure/container-apps/scale-app) · [ACA Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs)
+CPU・メモリは1レプリカあたり。レプリカ数の範囲は常駐アプリの最小〜最大。Jobは実行ごとの並列度を示す。Portal・Broker・証明書・監査はそれぞれ専用のWorkload Profiles環境でConsumptionプロファイルを使う。 [ACAのスケーリング](https://learn.microsoft.com/en-us/azure/container-apps/scale-app) · [ACA Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs)
 
 | 機能 | `prod` | `stg` | `dev` | 容量を決める試験 |
 | --- | --- | --- | --- | --- |
@@ -16,7 +16,8 @@ CPU・メモリは1レプリカあたり。レプリカ数の範囲は常駐ア�
 | Brokerの照合・回収Job | 0.5 vCPU・1 GiB、毎時、並列1、上限1,800秒 | 同左 | 同左 | 本番想定の登録数で定期照合が完了し、業務APIとSQLが同時に動作することを確認 |
 | 公開TLSの発行・更新Job | 1 vCPU・2 GiB、並列1、上限3,300秒 | 同左 | 同左 | 初回発行、DNS待ち、更新、再実行時の排他 |
 | Portal認証・Gateway OBOの署名証明書Job | 1 vCPU・2 GiB、並列1、上限900秒 | 同左 | 同左 | 用途別に実行。初回作成と更新。公開TLSとは別Job |
-| 監査中継のYARP（将来） | 2 vCPU・4 GiB、**25〜50**を試験候補にする | 同CPU・メモリ、平時1〜2 | 同CPU・メモリ、1〜2 | 業務経路全体で500／1,000 RPS、同時SSE 12,000／24,000本、15分SSE、監査キューの個別検証 |
+| 監査中継のYARP | 2 vCPU・4 GiB、**25〜50** | 1 vCPU・2 GiB、1〜2 | 同左 | 業務経路全体で500／1,000 RPS、同時SSE 12,000／24,000本、15分SSE、監査キューの個別検証 |
+| 監査Blobの索引Job | 1 vCPU・2 GiB、5分間隔、並列1、上限290秒 | 同左 | 同左 | Capture着信の検索用索引・遅着の再走査 |
 | 非同期の検査ワーカー（将来） | 1 vCPU・2 GiBの常駐アプリ、**2〜16**を試験候補にする | 同CPU・メモリ、平時1〜2 | 同CPU・メモリ、1〜2 | Event Hubsのバイト数・イベント数、検査サービスの並列・利用枠、滞留の回復。長期保管の第一候補はEvent Hubs Capture |
 
 現行のアプリ・Jobの値は資材を参照する。Portalと各Jobは表に示す固定値を使う。Brokerの最大レプリカ数はスケール上限のため、負荷試験前に必要数の起動を確認する。 [Portalの初期アプリ](../../../../infra/modules/container-apps/portal-platform.bicep) · [Portalの配備](../../../../apps/portal/deploy/application.bicep) · [Portal認証SQL Job](../../../../apps/portal/deploy/schema-job.bicep) · [BrokerのアプリとJob](../../../../apps/credential-broker/deploy/broker.bicep) · [証明書Jobs](../../../../infra/modules/certificates/certificate-jobs.bicep)
@@ -29,4 +30,4 @@ Brokerの試験開始値は、1レプリカが50 RPSで応答時間と成功率�
 
 **監査中継**は1レプリカの試験から始める。1レプリカあたり同時SSE 500本を検証用の仮値に置くと、通常12,000本で24と予備1、ストレス24,000本で48と予備1になる。RPS・帯域・監査処理が先に上限へ達する場合は、計測した処理能力で再計算する。アプリのレプリカに加え、ACAの管理ingress自体の処理能力と長時間SSEを測る。負荷試験では必要数を事前に起動し、同時SSEの実数を計測する。検査ワーカーは受信23／45 MB/sを起点とし、1レプリカの処理量、パーティションの並列度、製品のAPI利用枠、障害復旧時の滞留から必要数を決める。 [ACA ingressの構成](https://learn.microsoft.com/en-us/azure/container-apps/ingress-environment-configuration) · [Event Hubsの容量](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-scalability)
 
-中継と検査ワーカーを同じ環境でConsumptionに置く場合、表の最大値でアプリ合計116 vCPU。リビジョン切替で新旧を同時に動かす分も含め、環境ごとのコア割当とサブネットを確認する。 [ACA環境のクォータ](https://learn.microsoft.com/en-us/azure/container-apps/quotas)
+中継の本番値は最小50／最大100 vCPU。索引Jobの1 vCPUと、リビジョン切替で新旧が同時に動く分も含め、配備前に環境のvCPU割当を確認する。監査の `/26` はConsumptionの最大250レプリカに対応する。 [中継の初期容量](../../../../infra/config/capacity/audit-relay.json) [ACA環境のクォータ](https://learn.microsoft.com/en-us/azure/container-apps/quotas)

@@ -36,6 +36,7 @@ param appInsightsIngestionWarningGb int = 80
 param telemetryPublisherPrincipalIds array = []
 @description('Optional verified certificate worker monitoring scope.')
 param certificateMonitoring object = {}
+param payloadAuditMonitoring object = {}
 // 検索先 Workspace を既存資源として参照します。
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: monitoring.workspaceName
@@ -153,7 +154,23 @@ var metrics = [
     dimensions: []
   }
 ]
-var metricDefinitions = concat(metrics, apimSkuName == 'Premium' ? [{
+var payloadAuditEnabled = !empty(payloadAuditMonitoring)
+var captureBacklogMetrics = payloadAuditEnabled ? [{
+  key: 'payload-capture-backlog'
+  scope: payloadAuditMonitoring.eventHubNamespaceId
+  resourceType: 'Microsoft.EventHub/namespaces'
+  region: location
+  namespace: 'Microsoft.EventHub/namespaces'
+  metricName: 'CaptureBacklog'
+  aggregation: 'Minimum'
+  operator: 'GreaterThan'
+  threshold: 0
+  window: 'PT30M'
+  frequency: 'PT5M'
+  severity: 3
+  dimensions: []
+}] : []
+var metricDefinitions = concat(metrics, captureBacklogMetrics, apimSkuName == 'Premium' ? [{
   key: 'apim-capacity-high'
   scope: apimId
   resourceType: 'Microsoft.ApiManagement/service'
@@ -216,7 +233,55 @@ var baseQueryDefinitions = [
   { key: 'appi-ingestion-high', query: ingestionQuery, range: 'P1D', aggregation: 'Maximum', measure: 'IngestedGB', threshold: appInsightsIngestionWarningGb, severity: 3 }
   { key: 'api-failure-rate', query: failureRateQuery, range: 'PT15M', aggregation: 'Maximum', measure: 'FailureRate', threshold: 5, severity: 2 }
 ]
-var queryDefinitions = concat(baseQueryDefinitions, certificateMonitoringEnabled ? [
+var payloadAuditLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string)[]\n| where EnvironmentName =~ "${payloadAuditMonitoring.environmentName}"' : ''
+var payloadAuditQueries = payloadAuditEnabled ? [
+  {
+    key: 'payload-audit-loss'
+    query: '${payloadAuditLogs}\n| where Log contains "audit_loss "'
+    range: 'PT30M'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 1
+  }
+  {
+    key: 'payload-capture-failed'
+    query: 'union isfuzzy=true AZMSArchiveLogs, datatable(TimeGenerated:datetime, _ResourceId:string)[]\n| where _ResourceId =~ "${payloadAuditMonitoring.eventHubNamespaceId}"'
+    range: 'PT30M'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 2
+  }
+  {
+    key: 'payload-audit-gap'
+    query: 'let AuditConsole = (${payloadAuditLogs});\nlet EdgeResource = "${appGatewayId}";\nlet ApiResource = "${apimId}";\n${loadTextContent('./payload-audit-gap.kql')}'
+    range: 'PT6H'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 1
+  }
+  {
+    key: 'payload-index-stale'
+    query: '${payloadAuditLogs}\n| where TimeGenerated > ago(30m)\n| extend record = parse_json(Log)\n| summarize Runs = countif(isnotnull(toint(record.primaryLagSeconds))), Lag = max(toint(record.primaryLagSeconds))\n| where Runs == 0 or Lag > 1800'
+    range: 'PT30M'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 3
+  }
+  {
+    key: 'payload-index-failed'
+    query: '${payloadAuditLogs}\n| extend record = parse_json(Log)\n| where toint(record.auditIndexFailure) > 0 or toint(record.missingCaptureBlob) > 0 or toint(record.unreadableCaptureBlob) > 0 or toint(record.invalidAuditRecord) > 0'
+    range: 'PT30M'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 2
+  }
+] : []
+var queryDefinitions = concat(baseQueryDefinitions, payloadAuditQueries, certificateMonitoringEnabled ? [
   {
     key: 'certificate-worker-failed'
     query: '${certificateLogs}\n| where Log startswith "certificate-job-failed" or Log startswith "certificate-job-service-error:"'
@@ -254,7 +319,7 @@ resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for de
   identity: { type: 'SystemAssigned' }
   properties: {
     displayName: definition.key
-    enabled: enableLogAlerts
+    enabled: enableLogAlerts || startsWith(definition.key, 'payload-')
     autoMitigate: true
     severity: definition.severity
     scopes: [workspace.id]

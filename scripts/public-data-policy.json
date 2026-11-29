@@ -274,6 +274,18 @@
     },
     {
       "rule": "nonpublic-ip",
+      "value": "10.41.3.192",
+      "reason": "Synthetic address in the public AuditSubnet allocation example.",
+      "paths": ["params/stg.example.json"]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.3.192",
+      "reason": "Synthetic address in the public AuditSubnet allocation example.",
+      "paths": ["params/dev.example.json"]
+    },
+    {
+      "rule": "nonpublic-ip",
       "value": "10.40.3.192",
       "reason": "Independently synthesized address in the public VNet allocation example; exact path/value only.",
       "paths": [

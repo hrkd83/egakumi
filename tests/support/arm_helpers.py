@@ -161,11 +161,7 @@ class PolicyExpression(ArmExpression):
             function = next(item for item in self.functions if item['namespace'] == namespace)['members'][member]
             values = [self.evaluate(parameters, index, argument, bindings) for argument in arguments]
             supplied = dict(zip((item['name'] for item in function['parameters']), values))
-            output = function['output']['value']
-            if isinstance(output, dict):
-                return {key: PolicyExpression(value, self.variables, self.cache, self.functions).evaluate(supplied)
-                        if isinstance(value, str) and value.startswith('[') else value for key, value in output.items()}
-            return PolicyExpression(output, self.variables, self.cache, self.functions).evaluate(supplied)
+            return self.resolve(function['output']['value'], supplied)
         if name in ("true", "false"): return name == "true"
         if name == "or": return any(self.evaluate(parameters, index, argument, bindings) for argument in arguments)
         if name == "and":

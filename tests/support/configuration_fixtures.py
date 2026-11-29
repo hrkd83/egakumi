@@ -60,6 +60,7 @@ def fixture():
     value.pop("capacityProfile")
     value["environmentName"] = "test"
     value["network"].update(reference["network"])
+    value["network"]["subnetPrefixes"].pop("audit", None)
     for key in ("snatPrivateRanges", "idpsPrivateRanges"):
         value["network"]["firewall"].pop(key, None)
     value["gateway"]["publicHostName"] = reference["gateway"]["publicHostName"]

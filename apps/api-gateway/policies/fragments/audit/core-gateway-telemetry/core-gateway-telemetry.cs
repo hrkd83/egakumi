@@ -34,6 +34,12 @@
               // 説明：その他は512文字以内の文字列だけ採用し、条件外はnull（値なし）にします。
               else { requestContext[field] = value?.Type == JTokenType.String && ((string)value).Length <= 512 ? value : null; }
             }
+            var payloadAudit = stored["payloadAuditId"] as JValue;
+            Guid payloadAuditId;
+            if (payloadAudit?.Type == JTokenType.String && ((string)payloadAudit).Length == 32
+                && Guid.TryParseExact((string)payloadAudit, "N", out payloadAuditId) && payloadAuditId != Guid.Empty) {
+              requestContext["payloadAuditId"] = payloadAuditId.ToString("N");
+            }
           }
         } catch { }
       }

@@ -25,6 +25,7 @@
 | `network.subnetPrefixes.portal` | VNet内IPv4 CIDR | Portal用ACA |
 | `network.subnetPrefixes.broker` | VNet内IPv4 CIDR | Credential Broker専用ACA |
 | `network.subnetPrefixes.certificate` | VNet内IPv4 CIDR | 証明書Job専用ACA |
+| `network.subnetPrefixes.audit` | VNet内IPv4 CIDR、/26以上 | 本文監査中継・索引Job専用ACA |
 | `services.publisherName` | 独立した架空例`Example Corporation` | API提供組織・部門・運用チームの表示名 |
 | `services.publisherEmail` | `example.com`の架空メール | APIM発行者連絡先 |
 | `services.apimInstanceId` | 初回prepare生成、6文字 | APIM・用途別WAF・戻り先・所有確認で保持 |
@@ -70,7 +71,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 4 | `broker` | `10.40.3.64/26` | `CredentialBrokerSubnet` |
 | 4 | `certificate` | `10.40.3.128/27` | `CertificateJobSubnet` |
 | 4 | 予備 | `10.40.3.160/27` | 割り当てなし |
-| 4 | 予備 | `10.40.3.192/26` | 割り当てなし |
+| 4 | `audit` | `10.40.3.192/26` | `AuditSubnet` |
 | 5 | 予備 | `10.40.4.0/24` | 割り当てなし |
 
 各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
@@ -82,14 +83,15 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Portal | `cae-<stem>` | `PortalSubnet` |
 | Credential Broker | `cae-<stem>-broker` | `CredentialBrokerSubnet` |
 | 証明書Job | `cae-<stem>-certificate` | `CertificateJobSubnet` |
+| 本文監査中継・索引Job | `cae-<stem>-audit` | `AuditSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
-3つ目にはFirewall・APIM・管理VMを配置し、4つ目はPortal、Broker、証明書Jobの順に割り当てます。この順序を別のアドレス空間に適用する場合も、3つのCIDRを `network.subnetPrefixes` に明示します。5つ目はVNetのアドレス空間に含まれるため、ピアリング先との重複確認にも含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview)
+3つ目にはFirewall・APIM・管理VMを配置し、4つ目はPortal、Broker、証明書Job、本文監査の順に割り当てます。この順序を別のアドレス空間に適用する場合も、4つのCIDRを `network.subnetPrefixes` に明示します。5つ目はVNetのアドレス空間に含まれるため、ピアリング先との重複確認にも含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)
-- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを、証明書用の `/27` は証明書Jobを収容します。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
+- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを、証明書用の `/27` は証明書Job、監査用の `/26` は中継（本番50レプリカが初期上限）と索引Jobを収容します。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
 
 全サブネットをVNet範囲内へ重複なく割り当てます。SNAT・IDPS private範囲・bypass、監査公開IP、証明書DNS名を独立したparamsに追加しません。実効経路や適用範囲は[通信要件](../architecture/network-communication-requirements.md)、[NSG判断記録](../architecture/network-security-design.md)、[Firewall判断記録](../architecture/firewall-policy-design.md)、[ネットワーク受入](../../testing/network-security-validation.md)を参照してください。
 

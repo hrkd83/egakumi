@@ -5,6 +5,7 @@
 
 targetScope = 'resourceGroup'
 
+import { acaPlatformNetworkRules, acaPlatformApplicationRules } from './aca-platform-firewall-rules.bicep'
 import { allowRule } from './nsg/rule-properties.bicep'
 
 @minLength(3)
@@ -40,6 +41,7 @@ param diagnosticSettingProperties object
 // route-table,private-dns-zone,azure-firewall,firewall-policy}.
 // Portal, Credential Broker and certificate jobs use separate delegated ACA subnets.
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
+var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
 var subnetNames = loadJsonContent('subnet-names.json')
 var clientIngressPrefixes = config.?stagingClientAddressPrefixes ?? ['0.0.0.0/0']
 
@@ -55,6 +57,7 @@ var subnetPrefixes = config.?subnetPrefixes ?? {
 }
 // The validated infrastructure input defines the dedicated certificate subnet.
 var certificateEnabled = contains(subnetPrefixes, 'certificate')
+var auditEnabled = contains(subnetPrefixes, 'audit')
 // Initial VNet and Firewall upstream DNS use Azure-provided resolution.
 var dnsServers = []
 var firewallSettings = config.?firewall ?? {}
@@ -83,7 +86,9 @@ var nsgDefinitions = [
     key: 'apim'
     suffix: 'apim'
     rules: [
-      allowRule('allow-firewall-https-ingress', nsgPriorities.groups.apim.rules['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.apim], ['443'])
+      auditEnabled
+        ? allowRule('allow-audit-https-ingress', auditPriorities.apim['allow-audit-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.audit], [subnetPrefixes.apim], ['443'])
+        : allowRule('allow-firewall-https-ingress', nsgPriorities.groups.apim.rules['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.apim], ['443'])
       allowRule('allow-api-management-ingress', nsgPriorities.groups.apim.rules['allow-api-management-ingress'].priority, 'Inbound', 'Tcp', ['ApiManagement'], [subnetPrefixes.apim], ['3443'])
       allowRule('allow-apim-ratelimits-counter-sync-ingress', nsgPriorities.groups.apim.rules['allow-apim-ratelimits-counter-sync-ingress'].priority, 'Inbound', 'Udp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['4290'])
       allowRule('allow-apim-internal-cache-ingress', nsgPriorities.groups.apim.rules['allow-apim-internal-cache-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['6381-6383'])
@@ -152,7 +157,21 @@ var nsgDefinitions = [
     ]
   }
 ]
-var activeNsgDefinitions = concat(nsgDefinitions, certificateEnabled ? [{ key: 'certificate', suffix: 'certificate', rules: [] }] : [])
+var activeNsgDefinitions = concat(nsgDefinitions, auditEnabled ? [{
+  key: 'audit'
+  suffix: 'audit'
+  rules: [
+    allowRule('allow-firewall-https-ingress', auditPriorities.audit['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.audit], ['443', '31443'])
+    allowRule('allow-azure-load-balancer-ingress', auditPriorities.audit['allow-azure-load-balancer-ingress'].priority, 'Inbound', 'Tcp', ['AzureLoadBalancer'], [subnetPrefixes.audit], ['30000-32767'])
+    allowRule('allow-aca-internal-ingress', auditPriorities.audit['allow-aca-internal-ingress'].priority, 'Inbound', '*', [subnetPrefixes.audit], [subnetPrefixes.audit], ['*'])
+    allowRule('allow-aca-internal-egress', auditPriorities.audit['allow-aca-internal-egress'].priority, 'Outbound', '*', [subnetPrefixes.audit], [subnetPrefixes.audit], ['*'])
+    allowRule('allow-entra-egress', auditPriorities.audit['allow-entra-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureActiveDirectory'], ['443'])
+    allowRule('allow-monitor-egress', auditPriorities.audit['allow-monitor-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureMonitor'], ['443'])
+    allowRule('allow-mcr-egress', auditPriorities.audit['allow-mcr-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['MicrosoftContainerRegistry'], ['443'])
+    allowRule('allow-afd-first-party-egress', auditPriorities.audit['allow-afd-first-party-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureFrontDoor.FirstParty'], ['443'])
+    allowRule('allow-firewall-routed-public-https-egress', auditPriorities.audit['allow-firewall-routed-public-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['Internet'], ['443'])
+  ]
+}] : [], certificateEnabled ? [{ key: 'certificate', suffix: 'certificate', rules: [] }] : [])
 
 // 同じNSGを「作成」と「既存参照」の両方へ宣言しないよう、先に名前を分けます。
 // 各ループの宣言名を重複させず、初回・再up・途中再開を同じ仕組みで扱います。
@@ -202,7 +221,7 @@ resource nsgTagUpdates 'Microsoft.Resources/tags@2021-04-01' = [for (nsgName, i)
 }]
 
 // 構築入力はAzure提供DNSに固定します。この基盤通信にNSGの明示Allowは不要です。
-var staticNsgRules = flatten(map(range(0, length(nsgDefinitions)), i => map(nsgDefinitions[i].rules,
+var staticNsgRules = flatten(map(range(0, length(activeNsgDefinitions)), i => map(activeNsgDefinitions[i].rules,
   rule => { nsgIndex: i, rule: rule })))
 
 // IP 確定を待たずに設定できる Azure 基盤向け通信の許可を登録します。
@@ -215,16 +234,16 @@ resource staticSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRu
   dependsOn: [createdNsgs, nsgTagUpdates]
 }]
 
-var routeTableDefinitions = [
+var routeTableDefinitions = concat([
   { key: 'agw', suffix: 'agw' }
   { key: 'apim', suffix: 'apim' }
   { key: 'management', suffix: 'vm' }
   { key: 'broker', suffix: 'broker' }
-]
+], auditEnabled ? [{ key: 'audit', suffix: 'audit' }] : [])
 
 // 親ルート表の PUT は routes を省略しても既存経路を消すため、azd が読み取った
 // 書込可能な既存経路を明示して保持します。初回だけ空の配列になります。
-// AppGW → APIM の実 VIP /32 等は後続の子リソースで追加・更新します。
+// AppGW → 内部 HTTPS バックエンドの実 VIP /32 は、後続で追加します。
 // 本体の更新は省略せず、タグや BGP 伝搬設定の変更も同時に反映します。
 // true=伝搬という利用者設定を ARM の disable... へここだけで反転します。
 resource routeTables 'Microsoft.Network/routeTables@2025-01-01' = [for table in routeTableDefinitions: {
@@ -235,7 +254,7 @@ resource routeTables 'Microsoft.Network/routeTables@2025-01-01' = [for table in 
     // User settings are affirmative: true propagates, false suppresses.
     // Azure's native property is negative, so invert only at this boundary.
     // An independent VNet has no gateway routes; propagation defaults to true.
-    disableBgpRoutePropagation: table.key == 'broker' ? true : !(config.?bgpRoutePropagation[table.key] ?? true)
+    disableBgpRoutePropagation: contains(['audit', 'broker'], table.key) ? true : !(config.?bgpRoutePropagation[table.key] ?? true)
     routes: existingRouteTableRoutes[?'rt-${resourcePrefix}-${table.suffix}'] ?? []
   }
 }]
@@ -273,7 +292,7 @@ resource certificateRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = if
   properties: { addressPrefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance', nextHopIpAddress: firewall.properties.ipConfigurations[0].properties.privateIPAddress }
 }
 
-// Portal、Broker、証明書Jobの各ACA環境に委任サブネットを用意します。
+// Portal、Broker、本文監査、証明書Jobの各ACA環境に委任サブネットを用意します。
 resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
   name: 'vnet-${resourcePrefix}'
   location: location
@@ -348,7 +367,16 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
           defaultOutboundAccess: false
         }
       }
-    ], certificateEnabled ? [{
+    ], auditEnabled ? [{
+      name: subnetNames.audit
+      properties: {
+        addressPrefix: subnetPrefixes.audit
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-audit') }
+        routeTable: { id: routeTables[4].id }
+        delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
+        defaultOutboundAccess: false
+      }
+    }] : [], certificateEnabled ? [{
       name: subnetNames.certificate
       properties: {
         addressPrefix: subnetPrefixes.certificate
@@ -703,6 +731,32 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
 }
 
 // ポリシーが完成してから Firewall を作成。割り当てられたプライベート IP を UDR に渡します。
+// ACA の環境作成時から管理通信を許可します。アプリ用 PE 規則は IP 確定後に加えます。
+resource auditPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = if (auditEnabled) {
+  parent: firewallPolicy
+  name: 'rcg-audit-aca'
+  properties: {
+    priority: 340
+    ruleCollections: [
+      {
+        name: 'audit-aca-platform-network'
+        priority: 150
+        ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
+        action: { type: 'Allow' }
+        rules: acaPlatformNetworkRules([subnetPrefixes.audit])
+      }
+      {
+        name: 'audit-aca-platform-https'
+        priority: 200
+        ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
+        action: { type: 'Allow' }
+        rules: acaPlatformApplicationRules([subnetPrefixes.audit], split(az.environment().authentication.loginEndpoint, '/')[2])
+      }
+    ]
+  }
+  dependsOn: [egressRules]
+}
+
 resource firewall 'Microsoft.Network/azureFirewalls@2025-01-01' = {
   name: 'afw-${resourcePrefix}'
   location: location
@@ -722,16 +776,16 @@ resource firewall 'Microsoft.Network/azureFirewalls@2025-01-01' = {
   }
 }
 
-// 宛先がサブネットで決まる経路は先に用意します。APIM の実 VIP を
-// 必要とする往路だけを、作成後の network-bindings.bicep で追加します。
-// 往路だけ FW に向けると戻りが別経路になるため APIM→AppGW も FW へ戻します。PE 宛は細かい VNet 経路を保持します。
-var initialRoutes = [
-  { tableIndex: 1, name: 'agw-return-via-firewall', prefix: subnetPrefixes.agw, nextHopType: 'VirtualAppliance' }
+// AppGW 側の /32 は実 VIP が確定してから追加します。
+// Firewall の Application Rule は SNAT を行います。監査中継から APIM へは VNet 内の直接経路を使います。
+var initialRoutes = concat([
   { tableIndex: 1, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
   { tableIndex: 1, name: 'apim-management-direct', prefix: 'ApiManagement', nextHopType: 'Internet' }
   { tableIndex: 2, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
   { tableIndex: 3, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
-]
+], auditEnabled
+  ? [{ tableIndex: 4, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }]
+  : [{ tableIndex: 1, name: 'agw-return-via-firewall', prefix: subnetPrefixes.agw, nextHopType: 'VirtualAppliance' }])
 
 // APIM と VM の外向き通信を Firewall へ送り、APIM の管理通信には必要な直接経路を残します。
 @batchSize(1)
@@ -755,10 +809,10 @@ output subnetIds object = union({
   management: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.management)
   portal: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.portal)
   broker: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.broker)
-}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {})
+}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {})
 output subnetPrefixes object = subnetPrefixes
-output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, certificateEnabled ? { certificate: nsgResourceNames[6] } : {})
-output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, certificateEnabled ? { certificate: certificateRouteTable!.name } : {})
+output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { audit: 'nsg-${resourcePrefix}-audit' } : {}, certificateEnabled ? { certificate: 'nsg-${resourcePrefix}-certificate' } : {})
+output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { audit: routeTables[4].name } : {}, certificateEnabled ? { certificate: certificateRouteTable!.name } : {})
 output privateDnsZoneIds object = {
   foundryCognitive: privateDnsZones[0].id
   foundryOpenAi: privateDnsZones[1].id

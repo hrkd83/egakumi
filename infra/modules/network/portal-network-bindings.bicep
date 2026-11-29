@@ -15,6 +15,16 @@ param agwNsgName string
 param managementNsgName string
 param agwPrefix string
 param managementPrivateIp string
+param auditBackendHost string = ''
+param auditDefaultDomain string = ''
+param auditStaticIp string = ''
+
+var auditEnabled = !empty(auditBackendHost)
+
+module auditDns '../container-apps/container-app-private-dns.bicep' = if (auditEnabled) {
+  name: '${stem}-audit-dns'
+  params: { defaultDomain: auditDefaultDomain, staticIp: auditStaticIp, stem: stem, vnetId: vnetId }
+}
 
 module appDns '../container-apps/container-app-private-dns.bicep' = {
   name: '${stem}-portal-dns'
@@ -48,7 +58,9 @@ resource ingressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2
       ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
       action: { type: 'Allow' }
       rules: map([
-        { name: 'allow-appgw-apim-https', fqdn: apimGatewayFqdn }
+        auditEnabled
+          ? { name: 'allow-appgw-audit-https', fqdn: auditBackendHost }
+          : { name: 'allow-appgw-apim-https', fqdn: apimGatewayFqdn }
         { name: 'allow-appgw-portal-https', fqdn: portalBackendHost }
       ], backend => {
         name: backend.name
@@ -60,7 +72,7 @@ resource ingressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2
       })
     }]
   }
-  dependsOn: [appDns, ingressRoute]
+  dependsOn: [appDns, auditDns, ingressRoute]
 }
 
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')

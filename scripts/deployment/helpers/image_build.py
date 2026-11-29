@@ -1,10 +1,62 @@
 """Portalと資格情報窓口に共通する、イメージ構築前後の照合。"""
 from __future__ import annotations
 
+import base64
+import gzip
+import hashlib
+import io
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import tarfile
+
+from operations.management_client import IMDS_ORIGIN
+
+
+def source_bundle(sources):
+    """公開ビルド入力として指定した通常ファイルだけを梱包する。"""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as archive:
+        for path in sources:
+            if path.resolve() != path or not path.is_file() or path.stat().st_size > 400_000:
+                raise ValueError("Image source is not an approved regular file")
+            data = path.read_bytes().replace(b"\r\n", b"\n")
+            entry = tarfile.TarInfo(path.name)
+            entry.size, entry.mode, entry.mtime = len(data), 0o600, 0
+            archive.addfile(entry, io.BytesIO(data))
+    data = gzip.compress(raw.getvalue(), mtime=0)
+    if len(data) > 400_000:
+        raise ValueError("Image source archive exceeds the inline build limit")
+    return data, hashlib.sha256(data).hexdigest()
+
+
+def render_private_build_script(root, config, target, data, source_hash, build_tag, *,
+                                repository, marker, names, startup_check):
+    if (not re.fullmatch(r"[a-z0-9]+\.azurecr\.io", target["registryServer"])
+            or not re.fullmatch(r"[0-9a-fA-F-]{36}", config["azureTenantId"])
+            or not re.fullmatch(r"[0-9a-f]{64}", source_hash)
+            or not re.fullmatch(r"build-[0-9a-f]{32}", build_tag)
+            or not re.fullmatch(r"[a-z0-9-]+", repository)
+            or not re.fullmatch(r"[A-Z_]+=", marker)
+            or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in names)):
+        raise ValueError("Invalid private image build inputs")
+    path = Path(root).resolve() / "infra/guest/build-private-image.sh"
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError("Image build script is not an approved regular file")
+    script = path.read_text(encoding="utf-8")
+    values = {
+        "__REGISTRY__": target["registryServer"], "__TENANT__": config["azureTenantId"],
+        "__SOURCE_BASE64__": base64.b64encode(data).decode(), "__SOURCE_SHA256__": source_hash,
+        "__BUILD_TAG__": build_tag, "__IMDS_ORIGIN__": IMDS_ORIGIN, "__IMAGE_REPOSITORY__": repository,
+        "__RESULT_MARKER__": marker, "__REQUIRED_SOURCE_NAMES__": repr(tuple(sorted(names))),
+        "__STARTUP_CHECK__": startup_check,
+    }
+    for key, value in values.items():
+        if key not in script:
+            raise ValueError("Image build script is missing a protected template marker")
+        script = script.replace(key, value)
+    return script
 
 
 def build_targets(config, state, *, output, command):

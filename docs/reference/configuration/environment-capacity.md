@@ -24,6 +24,7 @@
 | [Key Vault](capacity/key-vault.md) | Standard。公開TLS用、業務用、OBO署名用の3用途を分離。 | 同左 | 同左 |
 | [ACR](capacity/acr.md) | Premium 1個・Private Endpoint・公開アクセス無効 | 同左 | 同左 |
 | [標準監査ストレージ](capacity/storage.md) | 用途別2アカウントのStorageV2 `Standard_GRS`、Locked WORM 2,557日 | 同左 | 同じ保全・復元機能を用意し、Locked WORMは合成データで7日の初期値。StorageV2 `Standard_GRS` |
+| [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、90日 | Premium 1 PU、16パーティション、7日 | Standard 1 TU、8パーティション、7日 |
 | [Azure Monitor](capacity/azure-monitor.md) | Log Analytics `PerGB2018` 1つ・90日、ワークスペース型Application Insights、診断・Data Export。ワークスペースは日次上限なし。Application Insightsは100 GB/日、80 GBで警報 | 同左 | 同じ収集・検索・エクスポートを検証 |
 | [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB、閉域保守・ACRビルド | 同左 | 同じ保守・ビルド手順を維持する初期値として同左 |
 | [ネットワークとDNS](capacity/network.md) | VNet、サブネット、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS。公開Azure DNSゾーンは事前準備 | 同じネットワーク機能、入口は管理者用の接続元に限定 | 同じネットワーク機能、環境別の接続先 |
@@ -42,4 +43,4 @@
 
 1. [新規構築手順](../../../README.md#新規クローンから構築する)で共用基盤を構築し、GatewayとPortalを個別に配備する。対象リージョンでSKU、ゾーン、容量枠を確認し、`stg` では接続元とアプリロールの許可・拒否も確認する。
 2. 合成バックエンドで通常・ストレス負荷をかけ、RPS、同時SSE、99.9%以上の正常完了、15分のSSE、縮退時の余力を計測する。Foundry・認証・ツールは各サービスの実クォータと実測で確認する。 [負荷試験の判定基準](../../testing/gateway-capacity.md#azureでの受入目標)
-3. 本文監査を追加した段階で、監査中継、[Event Hubs](capacity/event-hubs.md)、検査ワーカーを含む経路に同じ業務負荷をかける。
+3. 監査中継、[Event Hubs](capacity/event-hubs.md)、Capture、索引Jobを含む標準経路で同じ業務負荷をかける。第三者製品を接続した後は、検査の遅れと追いつく時間も測る。
