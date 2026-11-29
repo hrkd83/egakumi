@@ -31,7 +31,7 @@ NETWORK_INPUTS = {
                        "firewall": "10.40.2.0/26", "apim": "10.40.2.64/26",
                        "management": "10.40.2.128/26",
                        "portal": "10.40.3.0/26", "broker": "10.40.3.64/26",
-                       "certificate": "10.40.3.128/27"},
+                       "certificate": "10.40.3.128/27", "audit": "10.40.3.192/26"},
 }
 FIREWALL_INPUTS = {
     "snatPrivateRanges": ["IANAPrivateRanges"],
@@ -374,7 +374,10 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
 
     def resolver(self, module, config):
         template = self.templates[module]
-        management = ip_network(config["network"]["subnetPrefixes"]["management"])
+        subnets = config["network"]["subnetPrefixes"]
+        management = ip_network(subnets["management"])
+        audit = ip_network(subnets["audit"])
+        private_endpoints = ip_network(subnets["pep"])
         parameters = {"config": config["network"], "location": config["location"], "resourcePrefix": "test-fixture", "subnetPrefixes": config["network"]["subnetPrefixes"],
             "firewallTlsInspection": {"managedIdentityResourceId": "/synthetic/uami", "intermediateCaSecretId": "https://fixture.example.com/secrets/ca"},
             "generatedApimServiceFqdns": config["generatedApimServiceFqdns"],
@@ -382,12 +385,14 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             "portalPublicHostName": config["portal"]["publicHostName"],
             "foundryPrivateIps": ["10.70.1.4"], "keyVaultPrivateIps": ["10.70.1.5"],
             "auditPlatformBlobPrivateIps": ["10.70.1.12"], "auditFoundryBlobPrivateIps": ["10.70.1.14"],
+            "auditPrivateIp": str(audit[4]), "eventHubPrivateIps": [str(private_endpoints[16])],
             "managementPrivateIp": str(management.network_address + 4), "firewallPublicIpAddress": "192.0.2.10",
             "apimPrivateIp": "10.70.2.68", "appGatewayPublicIpAddress": "198.51.100.10",
             "existingNetworkSecurityGroupNames": [],
             "nsgNames": {key: "nsg-test-fixture-" + suffix
                          for key, suffix in (("agw", "agw"), ("apim", "apim"), ("pep", "pep"),
-                                             ("management", "vm"), ("portal", "portal"), ("broker", "broker"))}}
+                                             ("management", "vm"), ("portal", "portal"), ("broker", "broker"),
+                                             ("audit", "audit"))}}
         return NetworkArmExpression("[createObject()]", template), parameters
 
     def test_custom_vnet_address_spaces_and_subnets_are_in_compiled_arm(self):
@@ -409,6 +414,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             ("portal", "PortalSubnet", "portal"),
             ("broker", "CredentialBrokerSubnet", "broker"),
             ("certificate", "CertificateJobSubnet", "certificate"),
+            ("audit", "AuditSubnet", "audit"),
         )
         self.assertEqual(len(declared), len(expected))
         self.assertEqual(set(subnets), {name for _, name, _ in expected})
@@ -432,7 +438,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 else:
                     self.assertEqual(subnet["routeTable"]["id"],
                                      "/mock/Microsoft.Network/routeTables/rt-test-fixture-" + suffix)
-                if role in ("portal", "broker", "certificate"):
+                if role in ("portal", "broker", "certificate", "audit"):
                     self.assertEqual(subnet["delegations"][0]["properties"]["serviceName"],
                                      "Microsoft.App/environments")
         self.assertEqual(subnets["PrivateEndpointSubnet"]["privateEndpointNetworkPolicies"],
@@ -441,7 +447,6 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         reserved_networks = (
             ip_network("10.70.2.192/26"),
             ip_network((certificate.broadcast_address + 1, certificate.prefixlen)),
-            ip_network((certificate.supernet().broadcast_address + 1, 26)),
             ip_network(address_spaces[-1]),
         )
         for reserved in reserved_networks:
@@ -483,7 +488,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         expression, parameters = self.resolver("network", config)
         resources = self.templates["network"]["resources"]
         subnets = expression.resolve(resources["vnet"]["properties"]["subnets"], parameters)
-        self.assertEqual(len(subnets), 8)
+        self.assertEqual(len(subnets), len(config["network"]["subnetPrefixes"]))
         portal = next(item["properties"] for item in subnets if item["name"] == "PortalSubnet")
         self.assertEqual(portal["addressPrefix"], config["network"]["subnetPrefixes"]["portal"])
         self.assertEqual(portal["delegations"][0]["properties"]["serviceName"], "Microsoft.App/environments")
@@ -511,8 +516,8 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 self.assertEqual(rule["sourceAddressPrefix"], "0.0.0.0/0")
                 self.assertEqual(rule["destinationAddressPrefix"], "10.70.0.0/24")
                 self.assertEqual((rule["priority"], rule["destinationPortRange"]), (priority, port))
-        self.assertEqual(rules[1, "allow-firewall-https-ingress"]["sourceAddressPrefix"], config["network"]["subnetPrefixes"]["firewall"])
-        self.assertEqual(rules[1, "allow-firewall-https-ingress"]["destinationAddressPrefix"], "10.70.2.64/26")
+        self.assertEqual(rules[1, "allow-audit-https-ingress"]["sourceAddressPrefix"], config["network"]["subnetPrefixes"]["audit"])
+        self.assertEqual(rules[1, "allow-audit-https-ingress"]["destinationAddressPrefix"], "10.70.2.64/26")
         self.assertNotIn((3, "allow-time-sync-egress"), rules)
         self.assertEqual(rules[1, "allow-time-sync-egress"]["sourceAddressPrefix"], "10.70.2.64/26")
         self.assertEqual(rules[1, "allow-time-sync-egress"]["destinationAddressPrefix"], "Internet")
@@ -523,26 +528,23 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         dynamic = {(entry["nsgIndex"], entry["rule"]["name"]): entry["rule"]["properties"] for entry in entries}
         self.assertEqual(dynamic[0, "allow-firewall-public-https-ingress"]["sourceAddressPrefix"], "192.0.2.10/32")
         self.assertEqual(dynamic[0, "allow-firewall-public-https-ingress"]["priority"], 120)
-        self.assertEqual(dynamic[0, "allow-apim-https-egress"]["destinationAddressPrefix"], "10.70.2.68/32")
-        management_host = parameters["managementPrivateIp"] + "/32"
-        self.assertEqual(dynamic[1, "allow-mgmt-vm-https-ingress"]["sourceAddressPrefix"], management_host)
-        self.assertEqual(dynamic[1, "allow-mgmt-vm-https-ingress"]["destinationAddressPrefix"], "10.70.2.64/26")
-        self.assertEqual(dynamic[3, "allow-apim-https-egress"]["sourceAddressPrefix"], management_host)
-        self.assertEqual(dynamic[3, "allow-apim-https-egress"]["destinationAddressPrefix"], "10.70.2.64/26")
+        self.assertEqual(dynamic[0, "allow-audit-https-egress"]["destinationAddressPrefix"], parameters["auditPrivateIp"] + "/32")
+        self.assertEqual(dynamic[6, "allow-apim-https-egress"]["sourceAddressPrefix"], config["network"]["subnetPrefixes"]["audit"])
+        self.assertEqual(dynamic[6, "allow-apim-https-egress"]["destinationAddressPrefix"], "10.70.2.68/32")
         self.assertEqual(dynamic[4, "allow-appgw-https-egress"]["destinationAddressPrefix"], "198.51.100.10/32")
 
     def test_app_gateway_firewall_uses_only_the_two_https_backend_names(self):
         template = self.templates["portal-network-bindings"]
         collection = template["resources"]["ingressRules"]["properties"]["ruleCollections"]
-        apim_host, portal_host = "gateway.example.com", "portal-backend.example.com"
+        audit_host, portal_host = "relay.example.com", "portal-backend.example.com"
         gateway_subnet = "192.0.2.0/24"
-        parameters = {"agwPrefix": gateway_subnet, "apimGatewayFqdn": apim_host, "portalBackendHost": portal_host}
+        parameters = {"agwPrefix": gateway_subnet, "auditBackendHost": audit_host, "portalBackendHost": portal_host}
         resolved, = NetworkArmExpression("[createObject()]", template).resolve(collection, parameters)
         self.assertEqual(resolved["action"], {"type": "Allow"})
         self.assertEqual(resolved["rules"], [
             {"name": name, "ruleType": "ApplicationRule", "sourceAddresses": [gateway_subnet],
              "protocols": [{"protocolType": "Https", "port": 443}], "targetFqdns": [host], "terminateTLS": True}
-            for name, host in (("allow-appgw-apim-https", apim_host), ("allow-appgw-portal-https", portal_host))
+            for name, host in (("allow-appgw-audit-https", audit_host), ("allow-appgw-portal-https", portal_host))
         ])
 
     def test_platform_certificate_update_and_diagnostics_egress_match_the_required_scope(self):

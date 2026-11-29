@@ -390,7 +390,7 @@ def _network(raw: Any) -> dict:
         "appGatewayZones", "dnsTtl", "stagingClientAddressPrefixes",
     })
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
-    subnet_kinds = (*SUBNET_KINDS, "certificate")
+    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
         _fail("network.subnetPrefixes", "must define agw, firewall, apim, pep, management and portal")
@@ -1089,6 +1089,8 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     profile = c.get("capacityProfile")
     if "capacityProfile" in c:
         _choice(profile, "capacityProfile", STANDARD_CONFIG_PROFILES)
+        if "audit" not in c["network"]["subnetPrefixes"]:
+            _fail("network.subnetPrefixes.audit", "a dedicated /26 or larger is required for the gateway audit environment")
     source_ranges = "network.stagingClientAddressPrefixes"
     if profile == "stg":
         ranges = _cidrs(c["network"].get("stagingClientAddressPrefixes"), source_ranges, minimum=1)
@@ -1161,7 +1163,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     if (not re.fullmatch(r"[A-Za-z0-9-]+", key_header)
             or key_header.casefold().startswith("x-core-connection-")
             or key_header.casefold() in ("authorization", "host", "content-type", "cookie", "x-core-l7-ingress",
-                                        "x-ms-client-request-id", "x-appgw-trace-id",
+                                        "x-ms-client-request-id", "x-appgw-trace-id", "x-gateway-audit-id",
                                         "x-core-caller-id", "x-core-subscription-id")):
         _fail("gateway.authentication.subscriptionKeyHeader", "must be a dedicated HTTP header name")
     if "entra" in authentication:
@@ -1248,6 +1250,11 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     _choice(mon.setdefault("auditStorageSku", "Standard_GRS"), "monitoring.auditStorageSku", ("Standard_LRS", "Standard_GRS", "Standard_RAGRS", "Standard_ZRS", "Standard_GZRS", "Standard_RAGZRS"))
     _choice(mon.setdefault("auditImmutabilityMode", "Locked"), "monitoring.auditImmutabilityMode", ("Disabled", "Unlocked", "Locked"))
     _integer(mon.setdefault("auditRetentionDays", 2557), "monitoring.auditRetentionDays", 1, 146000)
+    if "audit" in c["network"]["subnetPrefixes"]:
+        if mon["auditImmutabilityMode"] != "Locked":
+            _fail("monitoring.auditImmutabilityMode", "gateway body audit requires Locked retention")
+        if mon["auditRetentionDays"] > 1095 and mon["auditStorageSku"] not in ("Standard_LRS", "Standard_GRS", "Standard_RAGRS"):
+            _fail("monitoring.auditStorageSku", "the gateway body audit Archive tier requires LRS, GRS, or RA-GRS")
     _cidrs(mon.setdefault("auditAllowedIpAddresses", []), "monitoring.auditAllowedIpAddresses")
     seen_readers = set()
     for reader in _list(mon.setdefault("auditReaders", []), "monitoring.auditReaders"):

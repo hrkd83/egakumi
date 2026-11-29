@@ -9,10 +9,10 @@
 ## 設計前提と評価順序
 
 - 初期構築は独立VNet、Azure提供DNSを使用する。VNetのDNSサーバーとFirewallの上流DNSは空配列に固定し、FirewallのDNS proxyは有効にする。VNetのclientが自動的にFirewall DNS proxyを問い合わせる設定にはしない。
-- AppGW→APIM内部VIP、AppGW→ACA共有VIPには、構築後に判明する各VIP `/32` を対象とするUDRを設定する。AppGWのInternet向けdefault route全体をFirewallへ変更しない。
-- APIM、管理VM、ACAのInternet向け送信は構築資材のUDRでFirewallへ送る。ACA→AppGWサブネットのreturn routeもFirewallへ送る。
+- AppGW→監査ACA内部VIP、AppGW→Portal内部VIPには、構築後に判明する各VIP `/32` を対象とするUDRを設定する。AppGWのInternet向けdefault route全体をFirewallへ変更しない。
+- APIM、管理VM、ACAのInternet向け送信は構築資材のUDRでFirewallへ送る。Portal→AppGWサブネットのreturn routeもFirewallへ送る。監査ACAはApplication RuleのSNATアドレスへVNet経路で応答する。
 - APIM→ACA、ACA→SQL／Key Vault PE、管理VM→PEなど、同一VNet内のより具体的な直接経路にはFirewall規則を置かない。PE側のNSG評価は[NSG設計](network-security-design.md)で記録する。
-- AppGWからAPIMとPortalに向かう2規則でTLSを検査する。表に記載するその他のApplication Ruleは `terminateTLS: false` を設定する。
+- AppGWから監査中継とPortalに向かう2規則でTLSを検査する。表に記載するその他のApplication Ruleは `terminateTLS: false` を設定する。
 - 独自のAny宛Internet Network Ruleや、独自の末尾Deny collectionは追加しない。許可されない通信にはFirewallの暗黙Denyが適用される。
 
 Firewallは規則種別を含む評価順序を持ち、Network RuleがApplication Ruleに先行する。小さいRCG／collection優先度は同種の評価順を整理するものであり、NSGの優先度とは独立している。各規則にNSGのような個別priorityはない。同じ通信がサービスタグのNetwork RuleとFQDNのApplication Ruleの両方に一致する場合、後段のFQDN規則へ必ずhitするとは記録しない。[公式の規則処理](https://learn.microsoft.com/en-us/azure/firewall/rule-processing)
@@ -41,10 +41,10 @@ NSGの `allow-internet-egress` がTCP80／443を許可していても、Firewall
 
 | 規則名 | 種別・通信 | 送信元 → 宛先 | 通信ID・用途 | 対応NSG・採用理由 |
 | --- | --- | --- | --- | --- |
-| `allow-appgw-apim-https` | A・HTTPS443、TLS検査 | AppGW → 構築APIMの既定Gateway FQDN | [`FLOW-APPGW-APIM`](network-communication-requirements.md#flow-appgw-apim)。通常API、SSE、WebSocket等とプローブ | AppGW `allow-apim-https-egress`、APIM `allow-firewall-https-ingress` |
+| `allow-appgw-audit-https` | A・HTTPS443、TLS検査 | AppGW → 監査ACAのFQDN | [`FLOW-APPGW-APIM`](network-communication-requirements.md#flow-appgw-apim)。通常API、SSE、WebSocket等とプローブ | AppGW `allow-audit-https-egress`、監査ACA `allow-firewall-https-ingress` |
 | `allow-appgw-portal-https` | A・HTTPS443、TLS検査 | AppGW → Portal ACAのアプリFQDN | [`FLOW-APPGW-ACA`](network-communication-requirements.md#flow-appgw-aca)。Portalとヘルスプローブ | AppGW `allow-aca-https-egress`、ACA `allow-firewall-https-ingress` |
 
-宛先はAPIMとPortalの構築出力から取得し、Private DNSで内部VIPへ解決する。
+宛先は監査ACAとPortalの構築出力から取得し、Private DNSで内部VIPへ解決する。
 
 ### rcg-platform / allow-apim-platform
 
@@ -156,7 +156,7 @@ ACME directoryは業務の証明書発行設定と共有する。productionで�
 | 入力・出力 | 規則に影響する範囲 | 固定する範囲 |
 | --- | --- | --- |
 | `network.subnetPrefixes` | AppGW／APIM／管理VM／ACAの送信元、ACA宛先CIDR | RCG／collection／規則の存在、プロトコル・ポート |
-| `allow-appgw-apim-https` | A・HTTPS443、TLS検査 | AppGW → 構築APIMの既定Gateway FQDN | [`FLOW-APPGW-APIM`](network-communication-requirements.md#flow-appgw-apim)。通常API、SSE、WebSocket等とプローブ | AppGW `allow-apim-https-egress`、APIM `allow-firewall-https-ingress` |
+| `allow-appgw-audit-https` | A・HTTPS443、TLS検査 | AppGW → 監査ACAのFQDN | [`FLOW-APPGW-APIM`](network-communication-requirements.md#flow-appgw-apim)。通常API、SSE、WebSocket等とプローブ | AppGW `allow-audit-https-egress`、監査ACA `allow-firewall-https-ingress` |
 | `allow-appgw-portal-https` | A・HTTPS443、TLS検査 | AppGW → Portal ACAのアプリFQDN | [`FLOW-APPGW-ACA`](network-communication-requirements.md#flow-appgw-aca)。Portalとヘルスプローブ | AppGW `allow-aca-https-egress`、ACA `allow-firewall-https-ingress` |
 | 構築Gateway／Portal公開Host | Portal→公開Gateway、管理VM保守確認の宛先 | HTTPS443、Allow、常設規則 |
 | 構築リージョン | 管理VM ACA Dev gatewayの単一FQDN | HTTPS443、TLS inspection無効、常設規則 |

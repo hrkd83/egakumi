@@ -37,6 +37,11 @@ param apimPrivateIp string
 @minLength(4)
 @description('内部 APIM の既定ホスト名。通常 API の Host ヘッダーとヘルスチェックに使います。')
 param apimHostName string
+param auditBackendIp string = ''
+param auditBackendHost string = ''
+
+var auditBackendConfigured = !empty(auditBackendHost)
+var apiBackendHost = auditBackendConfigured ? auditBackendHost : apimHostName
 @description('Portalの必須公開ホスト。')
 @minLength(4)
 param portalHostName string
@@ -475,7 +480,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     trustedRootCertificates: [{ name: 'firewall-inspection-root', properties: { data: firewallRootCaData } }]
     backendAddressPools: concat([{
       name: 'bepool-apim'
-      properties: { backendAddresses: [{ ipAddress: apimPrivateIp }] }
+      properties: { backendAddresses: [{ ipAddress: auditBackendConfigured ? auditBackendIp : apimPrivateIp }] }
     }], [{ name: 'bepool-portal', properties: { backendAddresses: [{ ipAddress: portalBackendIp }] } }])
     backendHttpSettingsCollection: concat([{
       name: 'behttp-apim'
@@ -485,7 +490,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
         cookieBasedAffinity: 'Disabled'
         requestTimeout: backendRequestTimeoutSeconds
         // V2 uses this Host override as SNI for live requests to the private IP.
-        hostName: apimHostName
+        hostName: apiBackendHost
         pickHostNameFromBackendAddress: false
         trustedRootCertificates: [{ id: '${gatewayId}/trustedRootCertificates/firewall-inspection-root' }]
         probe: { id: '${gatewayId}/probes/probe-apim' }
@@ -509,13 +514,13 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
       properties: {
         protocol: 'Https'
         port: 443
-        host: apimHostName
-        path: '/status-0123456789abcdef'
+        host: apiBackendHost
+        path: auditBackendConfigured ? '/__egakumi_audit_health' : '/status-0123456789abcdef'
         interval: 30
         timeout: 30
         unhealthyThreshold: 3
         pickHostNameFromBackendHttpSettings: false
-        match: { statusCodes: ['200-399'] }
+        match: { statusCodes: auditBackendConfigured ? ['200'] : ['200-399'] }
       }
     }], [{
       name: 'probe-portal'

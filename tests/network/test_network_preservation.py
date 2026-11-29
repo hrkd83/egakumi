@@ -64,6 +64,15 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
                 self.assertNotIn("existing-dynamic-rule", json.dumps(values))
                 self.assertEqual(responses, before)
 
+    def test_audit_nsg_is_preserved_on_resume(self):
+        config = copy.deepcopy(self.config)
+        config["network"]["subnetPrefixes"]["audit"] = "203.0.113.192/26"
+        audit = self.nsg_response("audit")
+        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 7 + [audit])
+        self.assertEqual(lifecycle.discover_existing_network_security_groups(config, transport),
+                         [audit["body"]["name"]])
+        self.assertFalse(transport.mutations())
+
     def test_unverified_identity_location_type_or_owner_stops_without_writes(self):
         changes = [
             ("id", self.nsg_response("agw")["body"]["id"].replace(self.config["subscriptionId"], "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")),
@@ -180,7 +189,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                     {"name": "direct-default", "properties": {"addressPrefix": "0.0.0.0/0", "nextHopType": "Internet"}}]},
         }}
 
-        if suffix in ("certificate", "broker"):
+        if suffix in ("certificate", "broker", "audit"):
             result["body"]["properties"]["disableBgpRoutePropagation"] = True
             result["body"]["properties"]["routes"] = [{"name": "default-egress", "properties": {
                 "addressPrefix": "0.0.0.0/0", "nextHopType": "VirtualAppliance",
@@ -274,6 +283,15 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                 self.assertEqual(responses, unchanged)
                 self.assertNotIn("read-only", json.dumps(snapshots))
                 self.assertNotIn("disableBgpRoutePropagation", json.dumps(snapshots))
+
+    def test_audit_route_is_preserved_on_resume(self):
+        config = copy.deepcopy(self.config)
+        config["network"]["subnetPrefixes"]["audit"] = "203.0.113.192/26"
+        audit = self.route_table_response("audit")
+        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 6 + [audit])
+        snapshots = lifecycle.discover_existing_route_table_routes(config, transport)
+        self.assertEqual(snapshots[audit["body"]["name"]], audit["body"]["properties"]["routes"])
+        self.assertFalse(transport.mutations())
 
     def test_foreign_identity_type_location_and_owner_are_rejected_before_any_write(self):
         changes = [("id", self.route_table_response("agw")["body"]["id"].replace(self.config["subscriptionId"], "foreign")),

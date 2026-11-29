@@ -358,7 +358,8 @@ chronyc() {
             command, = [item for item in template["resources"]
                         if item["type"] == "Microsoft.Compute/virtualMachines/runCommands"]
             prefix = PayloadExpression(command["properties"]["source"]["script"],
-                                       template.get("variables", {}), "https://login.microsoftonline.com/").evaluate({}, 0)
+                                       template.get("variables", {})).evaluate(
+                                           {"azureLoginEndpoint": "https://login.microsoftonline.com/"}, 0)
         else:
             prefix = self.source.split("# 2.", 1)[0]
         substitutions = [

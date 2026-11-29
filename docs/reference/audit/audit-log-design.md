@@ -2,11 +2,13 @@
 
 空のAzure環境から構築する資材の設計。ログの確認とAzure受入は[監査ログの確認](request-body-audit.md)を参照する。
 
+Gatewayで取得する本文と、後日接続する第三者製品の非同期検査は、[本文監査の構成](gateway-payload-audit-design.md)を参照する。
+
 ## 標準構築の構成
 
 App Gateway・Azure Firewall・APIM・Foundryの標準診断を有効にする。Log Analyticsを共通の検索先とし、対象の監査ログを取り込み時からStorageへも保存する。Foundryエージェントの本文は、既存のFoundryプロジェクトに接続するワークスペースベースのApplication Insightsで採取する。
 
-標準構築で使うのは、Azure Monitorの診断設定、既存のApplication InsightsとLog Analytics、Data Export、監査Blob。APIMは標準のAzure Monitorロガーと既存の認証主体・判定のトレースを使う。モデルAPIはAPIMからFoundryへ直接ルーティングする。本文の保存が必須なAPIは、標準機能で要件を満たせることを公開条件とする。
+診断とアプリの観測にはAzure Monitor、Application Insights、Log Analytics、Data Export、監査Blobを使う。Gatewayの本文は専用のYARP中継とEvent Hubs Captureで同じプラットフォーム監査Storageへ保存する。APIMは標準のAzure Monitorロガーと既存の認証主体・判定のトレースを使う。モデルAPIはAPIMからFoundryへ直接ルーティングする。本文の保存が必須なAPIは、提供するメディア形式の採取範囲と、業務経路から監査Blobへの到達を公開前に確認する。
 
 監査Storageは `location` と `foundryLocation` が同じ場合も2つ構築する。アカウント名は `st` ＋ ハイフンを除いた `環境名-製品名` ＋ 用途の接尾辞で決まる。下表は `test-egakumi` の例。
 
@@ -33,8 +35,8 @@ App Gateway・Azure Firewall・APIM・Foundryの標準診断を有効にする�
 | 経路 | 標準機能で取得する範囲 |
 | --- | --- |
 | Foundryでホストするエージェント | Connected resourcesのApplication Insights接続を通して、サーバー側トレースのプロンプトとモデル入出力を採る。初期のモデル配備とは別に、エージェントを使う段階で有効化と着信を確認する |
-| Chat Completions・Responses・Claude Messagesなどの直接REST | APIMのメタデータとFoundryの推論診断。プロンプト全文、生成結果全文、SSEの各イベントの本文は標準構築の保証対象外 |
-| 埋め込み、画像／音声、Graph、PII、Document、MCP | 各サービスとAPIMが出す診断・要求メタデータ。業務本文を共通で採取する仕組みは設けない |
+| Chat Completions・Responses・Claude Messagesなどの直接REST | APIMのメタデータとFoundryの推論診断。プロンプト・生成結果・SSEの本文は、対象形式を監査中継で別途採取する |
+| 埋め込み、画像／音声、Graph、PII、Document、MCP | 各サービスとAPIMが出す診断・要求メタデータ。対象のテキスト本文は監査中継で採取し、バイナリ実体は保存対象外とする |
 | WebSocket・WebRTC | 基盤は接続・制御操作の結果を記録する。セッション内の業務テキストや文字起こしは、必要に応じて呼び出し側で記録する |
 
 Application Insights接続とFoundryプロジェクトのマネージドIDへの `Monitoring Metrics Publisher` は現行資材を使う。Application Insightsと同じLog Analyticsに対する診断設定は重ねない。初回構築はモデル配備までなので、エージェントを追加する際の受入で合成プロンプトを送り、`AppGenAIContent` に本文が届き、通常の監視担当者には見えないことを確認する。生成AIの本文テーブルはワークスペースDCRで変換できない。認証情報をエージェントの入力やツール引数に渡さない構成を確認する。自由記述に混入した秘密値の自動除去は標準トレースの保証外なので、除去が必須なエージェントは有効化条件を別途決める。アクセス制御にプレビューを採用できない環境では、本文トレース用の接続先を監視用ワークスペースと分ける。 [Foundryのトレース設定](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-agent-setup) · [AppGenAIContentの仕様](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/appgenaicontent) · [本文のアクセス制御](https://learn.microsoft.com/en-us/azure/azure-monitor/app/protect-sensitive-content)
@@ -71,7 +73,7 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 
 ## 保持と運用
 
-- **Log Analyticsはテスト・本番とも90日**。対象テーブルはAnalyticsプランとし、テーブル個別の保持が上書きされていないことを読み戻す。本番Blobは現行のGRS・Locked・2,557日と保護付き追記を使う。取り込み時からBlobにも保存し、90日を経過した記録の調査はBlobで行う。テストは配送を検証し、通常の検証先のWORMはロックしない。
+- **Log Analyticsは3環境とも90日**。対象テーブルはAnalyticsプランとし、テーブル個別の保持が上書きされていないことを読み戻す。監査BlobはGRS・Locked WORMと保護付き追記を使い、保持期間は `prod`・`stg` が2,557日、`dev` が7日。長期保管の対象は取り込み時からBlobにも保存し、Log Analyticsの保持期間を過ぎた記録は保存期間内にBlobで調べる。 [Log Analyticsの設定](../../../infra/config/capacity/azure-monitor.json) · [監査Storageの設定](../../../infra/config/capacity/storage.json)
 - **保管経路は監査分類ごとに一つ**。変換が必要な表とApplication Insights経由の表はData Export。標準診断から並行保管する場合は発生元と同リージョン、Data Exportはワークスペースと同リージョンのStorageを使う。既存の信頼済みサービス例外でAzure Monitorの書き込みを認め、読み取りはPrivate EndpointとRBACで担当者に限定する。
 - **Foundry本文の7年保管は現物で受入**。`AppGenAIContent` は既存のエクスポート設定に含まれていない。エージェントを追加するときに合成用のトレースでテーブルを確認し、90日の保持とData Exportを設定してから利用者に公開する。設定の作成結果に加え、保護付き設定のまま合成の入力・出力が `am-*` のBlobに届くことを確認する。標準の継続配送が成立しない場合は、本文の長期保管を未対応と記録し、別の実装判断にする。
 - **配送エラーを監視する**。Data Exportは最大12時間再試行し、重複・未達が起こり得る。標準の失敗メトリクスとテーブルの最終着信時刻を確認し、障害時は90日以内にAzure Monitorのクエリから対象期間の記録を抽出してWORMへ補完する。標準構築に常駐保存ワーカーや定期移送Jobは追加しない。

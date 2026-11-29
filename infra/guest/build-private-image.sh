@@ -13,7 +13,7 @@ finish() {
     if [ -n "$image" ]; then docker image rm "$image" >/dev/null 2>&1 || true; fi
     if [ -n "$work" ]; then rm -rf -- "$work"; fi
     if [ "$result" -ne 0 ]; then
-        printf 'CORE_CERTIFICATE_IMAGE_RESULT={"status":"failed","stage":"%s"}\n' "$stage"
+        printf '__RESULT_MARKER__{"status":"failed","stage":"%s"}\n' "$stage"
     fi
     exit "$result"
 }
@@ -23,14 +23,14 @@ trap 'exit 143' TERM
 [ "$EUID" = 0 ]
 . /etc/os-release
 [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ]
-exec 9>/run/lock/egakumi-certificate-image.lock
+exec 9>/run/lock/egakumi-private-image.lock
 flock -n 9
-work=$(mktemp -d /var/tmp/egakumi-certificate-image.XXXXXXXX)
+work=$(mktemp -d /var/tmp/egakumi-private-image.XXXXXXXX)
 export DOCKER_CONFIG="$work/docker"
 mkdir -p "$DOCKER_CONFIG" "$work/source"
 export CORE_BUILD_REGISTRY='__REGISTRY__'
 export CORE_BUILD_TENANT='__TENANT__'
-image="$CORE_BUILD_REGISTRY/certificate-jobs:__BUILD_TAG__"
+image="$CORE_BUILD_REGISTRY/__IMAGE_REPOSITORY__:__BUILD_TAG__"
 stage=source
 cat > "$work/source.b64" <<'CORE_SOURCE'
 __SOURCE_BASE64__
@@ -42,7 +42,7 @@ data = base64.b64decode((folder / 'source.b64').read_bytes().strip(), validate=T
 if hashlib.sha256(data).hexdigest() != '__SOURCE_SHA256__':
     raise SystemExit(1)
 with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
-    required = {'Dockerfile', 'job.py', 'certificate-job.ps1', 'certificate.ps1', 'portal-auth-certificate.ps1', 'staging-ca.crt'}
+    required = set(__REQUIRED_SOURCE_NAMES__)
     members = archive.getmembers()
     if len(members) != len(required) or {member.name for member in members} != required:
         raise SystemExit(1)
@@ -64,17 +64,7 @@ stage=image-build
 # hostネットワークで既存のVM→Firewall経路を使う。Dockerのiptables設定は変更しない。
 DOCKER_BUILDKIT=0 docker build --pull --platform linux/amd64 --network host --tag "$image" "$work/source" >"$work/build.log" 2>&1
 stage=image-startup-check
-# Azure identity and certificate inputs are excluded from this offline test.
-docker run --rm --network none --entrypoint /usr/bin/pwsh "$image" -NoLogo -NoProfile -NonInteractive -Command '
-    $ErrorActionPreference="Stop"
-    if ((id -u) -ne "10001" -or $PSVersionTable.PSVersion.ToString() -ne "7.6.7") { exit 1 }
-    Import-Module Posh-ACME -RequiredVersion 4.34.0
-    foreach ($path in (Get-ChildItem /app/*.ps1)) {
-        $tokens=$null; $errors=$null
-        $null=[System.Management.Automation.Language.Parser]::ParseFile($path.FullName,[ref]$tokens,[ref]$errors)
-        if ($errors.Count -ne 0) { exit 1 }
-    }
-' >"$work/startup-check.log" 2>&1
+__STARTUP_CHECK__
 stage=registry-login
 # VM自身のMIでトークンを取得し、標準ACR交換APIへ渡す。
 # プロキシ・HTTPリダイレクト・例外本文の出力は使わず、tokenはstdinだけでDockerへ渡す。
@@ -117,11 +107,11 @@ stage=image-digest
 docker image inspect "$image" --format '{{json .RepoDigests}}' > "$work/digests.json"
 python3 - "$work/digests.json" <<'PY'
 import json, os, re, sys
-prefix = os.environ['CORE_BUILD_REGISTRY'] + '/certificate-jobs@'
+prefix = os.environ['CORE_BUILD_REGISTRY'] + '/__IMAGE_REPOSITORY__@'
 with open(sys.argv[1]) as source:
     matches = [value[len(prefix):] for value in json.load(source) if value.startswith(prefix)]
 if len(matches) != 1 or not re.fullmatch(r'sha256:[0-9a-f]{64}', matches[0]):
     raise SystemExit(1)
-print('CORE_CERTIFICATE_IMAGE_RESULT=' + json.dumps({
+print('__RESULT_MARKER__' + json.dumps({
     'status': 'built', 'imageDigest': matches[0], 'sourceSha256': '__SOURCE_SHA256__'}))
 PY

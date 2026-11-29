@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CATALOG_DIRECTORY = ROOT / 'infra/modules/network/nsg'
 NSG_TYPE = 'Microsoft.Network/networkSecurityGroups'
 GROUPS = ('agw', 'apim', 'pep', 'management', 'portal', 'broker')
-SUFFIXES = {'agw': 'agw', 'apim': 'apim', 'pep': 'pep', 'management': 'vm', 'portal': 'portal', 'broker': 'broker'}
+SUFFIXES = {'agw': 'agw', 'apim': 'apim', 'pep': 'pep', 'management': 'vm', 'portal': 'portal', 'broker': 'broker', 'audit': 'audit'}
 _PAIRS = (('sourcePortRange', 'sourcePortRanges'), ('destinationPortRange', 'destinationPortRanges'),
           ('sourceAddressPrefix', 'sourceAddressPrefixes'), ('destinationAddressPrefix', 'destinationAddressPrefixes'))
 
@@ -40,7 +40,9 @@ def _catalog(name):
 
 
 def _active_groups(config):
-    return GROUPS if 'broker' in config['network']['subnetPrefixes'] else GROUPS[:-1]
+    subnet_prefixes = config['network']['subnetPrefixes']
+    groups = GROUPS if 'broker' in subnet_prefixes else GROUPS[:-1]
+    return (*groups, 'audit') if 'audit' in subnet_prefixes else groups
 
 
 def _agw_client_sources(config):
@@ -52,7 +54,7 @@ def _agw_client_sources(config):
     return sources
 
 
-def _fixed_catalog(*, certificate=False, obo=False):
+def _fixed_catalog(*, certificate=False, obo=False, audit=False):
     groups = _catalog('core-rules.json')['groups']
     additions = []
     if certificate:
@@ -63,6 +65,17 @@ def _fixed_catalog(*, certificate=False, obo=False):
         for key, rules in _catalog(manifest)['groups'].items():
             if key not in groups or set(groups[key]['rules']) & set(rules):
                 raise FixedNsgError('The certificate NSG manifest overlaps the fixed rules')
+            groups[key]['rules'].update(rules)
+    if audit:
+        # The audit path selects its own ingress source and first-hop destination.
+        del groups['agw']['rules']['allow-apim-https-egress']
+        del groups['apim']['rules']['allow-firewall-https-ingress']
+        del groups['apim']['rules']['allow-mgmt-vm-https-ingress']
+        del groups['management']['rules']['allow-apim-https-egress']
+        groups['audit'] = {'suffix': 'audit', 'rules': {}}
+        for key, rules in _catalog('audit-rules.json')['groups'].items():
+            if key not in groups or groups[key]['rules'].keys() & rules.keys():
+                raise FixedNsgError('The audit NSG manifest overlaps the fixed rules')
             groups[key]['rules'].update(rules)
     return groups
 
@@ -231,10 +244,10 @@ def _verify_group(config, transport, identity):
         raise FixedNsgError('Network resource group ownership is unverified')
 
 
-def _verify_certificate_egress_path(config, transport, subnet):
+def _verify_aca_egress_path(config, transport, subnet, *, role):
     groups, stem, prefixes = _scope(config)
     network = groups['nw'] + '/providers/Microsoft.Network/'
-    route_table_id = network + 'routeTables/rt-' + stem + '-certificate'
+    route_table_id = network + 'routeTables/rt-' + stem + '-' + role
     if (_ref(subnet.get('routeTable')) != route_table_id.casefold()
             or subnet.get('defaultOutboundAccess') is not False or subnet.get('natGateway')
             or subnet.get('serviceEndpoints') not in (None, [])
@@ -268,10 +281,10 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     if type(permit_unassociated_portal) is not bool or type(permit_pending_bindings) is not bool:
         raise FixedNsgError('The internal NSG binding phase is invalid')
     nsg_groups = _active_groups(config)
-    allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'management')}
+    allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'audit', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
                             ('foundry', 'keyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
-                             'certificateVault', 'certificateBlob', 'oboVault'))
+                             'certificateVault', 'certificateBlob', 'oboVault', 'auditEventHub'))
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
                                            or not _required_bindings <= allowed_bindings)):
         raise FixedNsgError('The internal partial-build binding inventory is invalid')
@@ -298,7 +311,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     parents = _parents(config, transport)
     found = {str(subnet.get('name', '')).casefold() for subnet in raw_subnets if isinstance(subnet, dict)}
     subnet_groups = tuple(key for key in nsg_groups
-        if not (permit_pending_bindings and key == 'broker'
+        if not (permit_pending_bindings and key in ('broker', 'audit')
                 and SUBNET_NAMES[key].casefold() not in found
                 and not _inventory(parents[key])))
     if len(certificate_subnets) > 1 or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets):
@@ -316,7 +329,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                 or p.get('defaultOutboundAccess') is not False):
             raise FixedNsgError('The dedicated certificate subnet does not match the deployment scope')
         if not permit_unassociated_portal:
-            _verify_certificate_egress_path(config, transport, p)
+            _verify_aca_egress_path(config, transport, p, role='certificate')
     else:
         # The certificate subnet can be absent during initial provisioning.
         prefixes.pop('certificate', None)
@@ -332,8 +345,10 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if address_prefixes != [prefixes[key]]: raise FixedNsgError('The owned subnet CIDR differs')
         if key == 'pep' and p.get('privateEndpointNetworkPolicies') != 'NetworkSecurityGroupEnabled':
             raise FixedNsgError('The initial Private Endpoint subnet NSG enforcement policy differs')
-        if key == 'broker' and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-broker').casefold():
+        if key in ('broker', 'audit') and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-' + key).casefold():
             raise FixedNsgError('The dedicated ' + key.title() + ' subnet route table differs')
+        if key == 'audit' and not permit_pending_bindings:
+            _verify_aca_egress_path(config, transport, p, role=key)
         associated = _ref(p.get('networkSecurityGroup'))
         if key == 'firewall':
             if associated: raise FixedNsgError('AzureFirewallSubnet must not have a customer NSG')
@@ -368,7 +383,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if len(set(checked)) != len(checked): raise FixedNsgError('The owned APIM address inventory is ambiguous')
         ips['apim'] = checked[0]
     environments = [(key, '' if key == 'portal' else '-' + key)
-                    for key in ('portal', 'broker') if key in subnet_groups]
+                    for key in ('portal', 'broker', 'audit') if key in subnet_groups]
     for key, suffix in environments:
         if not required('ips', key): continue
         environment = _read(config, transport, service_prefix + 'Microsoft.App/managedEnvironments/cae-' + stem + suffix,
@@ -377,8 +392,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if (not isinstance(configuration, dict) or configuration.get('internal') is not True
                 or str(configuration.get('infrastructureSubnetId', '')).casefold() != subnet_ids[key].casefold()):
             raise FixedNsgError('The owned ACA environment subnet differs')
-        if key == 'broker' and environment['properties'].get('publicNetworkAccess') != 'Disabled':
-            raise FixedNsgError('The Broker ACA environment does not have public access disabled')
+        if key in ('broker', 'audit') and environment['properties'].get('publicNetworkAccess') != 'Disabled':
+            raise FixedNsgError('The ' + key.title() + ' ACA environment does not have public access disabled')
         ips[key] = _address(environment['properties'].get('staticIp'), prefixes[key])
     if required('ips', 'management'):
         vm_id = groups['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + stem + '-mgmt'
@@ -402,6 +417,10 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         'registry': ('acr', service_prefix+'Microsoft.ContainerRegistry/registries/acr'+stem.replace('-', ''), ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
         'sql': ('sql', service_prefix+'Microsoft.Sql/servers/sql-'+stem, ['sqlServer'], 'Microsoft.Sql/servers', '2023-08-01'),
     }
+    if 'audit' in subnet_groups:
+        targets['auditEventHub'] = ('audit-event-hub', groups['monitor']
+            + '/providers/Microsoft.EventHub/namespaces/ehns-' + stem + '-audit',
+            ['namespace'], 'Microsoft.EventHub/namespaces', '2024-01-01')
     audit_collectors = {'auditPlatformBlob': 'collectPlatform', 'auditFoundryBlob': 'collectFoundry'}
     storage_prefix = groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
     for key, collector in audit_collectors.items():
@@ -424,13 +443,16 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (_required_bindings is None and permit_pending_bindings
-                                 and (key in audit_collectors or key.startswith('certificate') or key == 'oboVault')))
+                                 and (key in audit_collectors or key.startswith('certificate') or key in ('oboVault', 'auditEventHub'))))
         if pe is None:
             # Infrastructure preparation precedes creation of the two audit endpoints.
             # No missing binding is supplied to a rule or completion check.
             continue
-        _read(config, transport, target_id, kind, api=api, state=False,
-              location=config.get('foundryLocation') if key in ('foundry', 'auditFoundryBlob') else None)
+        target = _read(config, transport, target_id, kind, api=api, state=False,
+                       location=config.get('foundryLocation') if key in ('foundry', 'auditFoundryBlob') else None)
+        if key == 'auditEventHub' and (target['properties'].get('publicNetworkAccess') != 'Disabled'
+                                      or target['properties'].get('disableLocalAuth') is not True):
+            raise FixedNsgError('The audit Event Hubs namespace must require Private Link and Entra authentication')
         p = pe['properties']; connections = p.get('privateLinkServiceConnections')
         if (p.get('manualPrivateLinkServiceConnections', []) not in ([], None)
                 or _ref(p.get('subnet')) != subnet_ids['pep'].casefold()
@@ -488,7 +510,8 @@ def _definition(rule, bindings):
 
 def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False, obo=False):
     """Accept only exact current rule tuples; completion also requires every rule."""
-    fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'], obo=obo)
+    fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'], obo=obo,
+                           audit='audit' in bindings['subnets'])
     for group, parent in parents.items():
         current = _inventory(parent)
         expected = fixed[group]['rules']
@@ -513,7 +536,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
     parents = _parents(config, transport)
     _, _, prefixes = _scope(config)
     obo = entra_app_separation_enabled(config)
-    fixed = _fixed_catalog(certificate='certificate' in prefixes, obo=obo)
+    fixed = _fixed_catalog(certificate='certificate' in prefixes, obo=obo, audit='audit' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():
         for name in _inventory(parent):

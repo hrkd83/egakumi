@@ -76,5 +76,14 @@ if (headers.TryGetValue("x-appgw-trace-id", out values) && values.Length == 1) {
     }
 }
 
+// 中継が再発行した識別子です。監査照合に使い、本人確認・認可には使いません。
+if (headers.TryGetValue("X-Gateway-Audit-Id", out values) && values.Length == 1) {
+    var candidate = values[0] ?? "";
+    Guid auditId;
+    if (candidate.Length == 32 && Guid.TryParseExact(candidate, "N", out auditId) && auditId != Guid.Empty) {
+        snapshot["payloadAuditId"] = auditId.ToString("N");
+    }
+}
+
 // APIM変数へ渡せるJSON文字列として返します。Formatting.Noneは見た目用の改行・空白を追加しない指定です。
 return snapshot.ToString(Newtonsoft.Json.Formatting.None);

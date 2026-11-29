@@ -246,7 +246,8 @@ class EntraConfigurationTests(unittest.TestCase):
     def test_internal_headers_cannot_be_reconfigured_as_a_subscription_key(self):
         for header in ("X-Core-Caller-Id", "x-core-caller-id", "X-Core-Subscription-Id", "x-core-subscription-id",
                        "X-Ms-Client-Request-Id", "x-ms-client-request-id", "X-Appgw-Trace-Id", "x-appgw-trace-id",
-                       "X-Core-Connection-Custom", "x-core-connection-custom"):
+                       "X-Core-Connection-Custom", "x-core-connection-custom",
+                       "X-Gateway-Audit-Id", "x-gateway-audit-id"):
             raw = api_fixture()
             raw["gateway"]["authentication"]["subscriptionKeyHeader"] = header
             raw["apiDefinitions"][0]["subscriptionKeyHeader"] = header.lower()

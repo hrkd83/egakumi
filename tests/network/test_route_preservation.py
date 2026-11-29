@@ -26,11 +26,16 @@ class RoutePreservationTests(unittest.TestCase):
         cls.network = cls.templates["network"]
         cls.route_table = cls.network["resources"]["routeTables"]
 
+    def route_input(self, propagation=True):
+        return {'subnetPrefixes': {'agw': '192.0.2.0/24', 'audit': '203.0.113.0/25'},
+                'bgpRoutePropagation': {key: propagation for key in ('agw', 'apim', 'management')}}
+
     def test_every_initial_route_references_a_current_core_route_table(self):
-        """Brokerの既定経路を含め、実ルートの配備先が現在のルート表を参照します。"""
-        tables = self.network['variables']['routeTableDefinitions']
-        self.assertEqual([table['key'] for table in tables], ['agw', 'apim', 'management', 'broker'])
-        routes = self.network['variables']['initialRoutes']
+        """構築する監査・Brokerの経路表はFirewallへの既定経路を持ちます。"""
+        parameters = {'config': self.route_input()}
+        tables = self.evaluate_property("[variables('routeTableDefinitions')]", parameters, 0)
+        self.assertEqual([table['key'] for table in tables], ['agw', 'apim', 'management', 'broker', 'audit'])
+        routes = self.evaluate_property("[variables('initialRoutes')]", parameters, 0)
         self.assertTrue(routes)
         for route in routes:
             with self.subTest(route=route['name']):
@@ -38,11 +43,12 @@ class RoutePreservationTests(unittest.TestCase):
                 self.assertGreaterEqual(route['tableIndex'], 0)
                 self.assertLess(route['tableIndex'], len(tables))
         self.assertEqual({tables[route['tableIndex']]['key'] for route in routes},
-                         {'apim', 'management', 'broker'})
-        broker, = [route for route in routes if tables[route['tableIndex']]['key'] == 'broker']
-        self.assertEqual(broker['name'], 'default-egress')
-        self.assertEqual(broker['prefix'], '0.0.0.0/0')
-        self.assertEqual(broker['nextHopType'], 'VirtualAppliance')
+                         {'apim', 'management', 'broker', 'audit'})
+        for role in ('broker', 'audit'):
+            route, = [route for route in routes if tables[route['tableIndex']]['key'] == role]
+            self.assertEqual(route['name'], 'default-egress')
+            self.assertEqual(route['prefix'], '0.0.0.0/0')
+            self.assertEqual(route['nextHopType'], 'VirtualAppliance')
 
     def evaluate_property(self, expression, parameters, index):
         """既知のARM関数を使って、生成されたプロパティを評価します。"""
@@ -62,8 +68,8 @@ class RoutePreservationTests(unittest.TestCase):
         self.assertEqual(self.route_table["tags"], "[parameters('tags')]")
 
     def test_initial_partial_and_all_route_snapshots_survive_either_bgp_setting(self):
-        dynamic = {"name": "apim-through-firewall", "properties": {
-            "addressPrefix": "10.40.2.68/32", "nextHopType": "VirtualAppliance",
+        dynamic = {"name": "audit-via-firewall", "properties": {
+            "addressPrefix": "203.0.113.4/32", "nextHopType": "VirtualAppliance",
             "nextHopIpAddress": "10.40.2.4", "hasBgpOverride": False}}
         defaults = {"name": "default-through-firewall", "properties": {
             "addressPrefix": "0.0.0.0/0", "nextHopType": "VirtualAppliance", "nextHopIpAddress": "10.40.2.4"}}
@@ -74,15 +80,14 @@ class RoutePreservationTests(unittest.TestCase):
             {"rt-test-egakumi-agw": [dynamic]},
             {"rt-test-egakumi-agw": [dynamic], "rt-test-egakumi-apim": [defaults, internet],
              "rt-test-egakumi-vm": [defaults], "rt-test-egakumi-portal": [defaults],
-             "rt-test-egakumi-broker": [defaults]},
+             "rt-test-egakumi-broker": [defaults], "rt-test-egakumi-audit": [defaults]},
         ]
         for snapshot in snapshots:
             before = copy.deepcopy(snapshot)
             for propagation in (True, False):
                 parameters = {"resourcePrefix": "test-egakumi", "existingRouteTableRoutes": snapshot,
-                              "config": {"bgpRoutePropagation": {
-                                  "agw": propagation, "apim": propagation, "management": propagation}}}
-                tables = self.network['variables']['routeTableDefinitions']
+                              "config": self.route_input(propagation)}
+                tables = self.evaluate_property("[variables('routeTableDefinitions')]", parameters, 0)
                 portal_table = self.network['resources']['portalRouteTable']
                 for index, table in enumerate([*tables, {'key': 'portal', 'suffix': 'portal'}]):
                     name = f"rt-test-egakumi-{table['suffix']}"
@@ -92,7 +97,7 @@ class RoutePreservationTests(unittest.TestCase):
                                       for key, value in declared['properties'].items()}
                         self.assertEqual(properties["routes"], snapshot.get(name, []))
                         self.assertIs(properties['disableBgpRoutePropagation'],
-                                      table['key'] in ('portal', 'broker') or not propagation)
+                                      table['key'] in ('portal', 'broker', 'audit') or not propagation)
             self.assertEqual(snapshot, before)
 
 

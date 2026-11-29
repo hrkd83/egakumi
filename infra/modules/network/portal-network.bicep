@@ -1,7 +1,8 @@
 // ACRへのPE・Private DNS・NSG・Firewall規則をネットワークRGへ配置します。
 targetScope = 'resourceGroup'
 
-import { allowRule } from './nsg/rule-properties.bicep'
+import { allowRule, denyProperties } from './nsg/rule-properties.bicep'
+import { acaPlatformNetworkRules, acaPlatformApplicationRules } from './aca-platform-firewall-rules.bicep'
 param stem string
 param location string
 param tags object
@@ -17,9 +18,13 @@ param brokerPrefix string
 param brokerNsgName string
 param firewallPolicyName string
 param pepNsgName string
+param auditPrefix string = ''
+param auditNsgName string = ''
 // 環境の認証URLからホスト部分を取り出して、Firewallの宛先に使います。
 var entraLoginHost = split(az.environment().authentication.loginEndpoint, '/')[2]
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
+var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
+var auditEnabled = !empty(auditPrefix)
 
 // NSGには固定の初期集合を登録し、構築資材のCIDR・割当IPだけを宛先に差し込みます。
 
@@ -87,6 +92,31 @@ resource brokerRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRule
   properties: allowRule('allow-acr-https-egress', nsgPriorities.groups.broker.rules['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [brokerPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
 }
 
+resource auditNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = if (auditEnabled) { name: auditNsgName }
+resource auditRegistryIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: pepNsg
+  name: 'allow-audit-acr-https-ingress'
+  properties: allowRule('allow-audit-acr-https-ingress', auditPriorities.pep['allow-audit-acr-https-ingress'].priority, 'Inbound', 'Tcp', [auditPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  dependsOn: [registryIn, managementRegistryIn]
+}
+resource auditRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditNsg
+  name: 'allow-acr-https-egress'
+  properties: allowRule('allow-acr-https-egress', auditPriorities.audit['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [auditPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+}
+resource auditInboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditNsg
+  name: 'deny-any-ingress'
+  properties: denyProperties('Inbound', auditPriorities.audit['deny-any-ingress'].priority)
+  dependsOn: [auditRegistryOut]
+}
+resource auditOutboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditNsg
+  name: 'deny-any-egress'
+  properties: denyProperties('Outbound', auditPriorities.audit['deny-any-egress'].priority)
+  dependsOn: [auditInboundDeny]
+}
+
 resource policy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
 // 基盤の通信規則が揃った後、Portal用の独立した規則グループを設定します。
 resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
@@ -100,24 +130,7 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
         priority: 150
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: [
-          {
-            name: 'allow-aca-monitor'
-            ruleType: 'NetworkRule'
-            sourceAddresses: [portalPrefix, brokerPrefix]
-            destinationAddresses: ['AzureMonitor']
-            destinationPorts: ['443']
-            ipProtocols: ['TCP']
-          }
-          {
-            name: 'allow-aca-entra'
-            ruleType: 'NetworkRule'
-            sourceAddresses: [portalPrefix, brokerPrefix]
-            destinationAddresses: ['AzureActiveDirectory']
-            destinationPorts: ['443']
-            ipProtocols: ['TCP']
-          }
-        ]
+        rules: acaPlatformNetworkRules([portalPrefix, brokerPrefix])
       }
       {
         name: 'portal-runner'
@@ -135,6 +148,9 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
             '*.githubusercontent.com'
             'registry.npmjs.org'
             'nodejs.org'
+            'api.nuget.org'
+            'mcr.microsoft.com'
+            '*.data.mcr.microsoft.com'
             'auth.docker.io'
             'registry-1.docker.io'
             'production.cloudflare.docker.com'
@@ -149,38 +165,7 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: [
-          {
-            name: 'allow-aca-mcr'
-            ruleType: 'ApplicationRule'
-            sourceAddresses: [portalPrefix, brokerPrefix]
-            protocols: [{ protocolType: 'Https', port: 443 }]
-            targetFqdns: ['mcr.microsoft.com', '*.data.mcr.microsoft.com']
-            terminateTLS: false
-          }
-          {
-            name: 'allow-aca-platform-packages'
-            ruleType: 'ApplicationRule'
-            sourceAddresses: [portalPrefix, brokerPrefix]
-            protocols: [{ protocolType: 'Https', port: 443 }]
-            targetFqdns: ['packages.aks.azure.com', 'acs-mirror.azureedge.net']
-            terminateTLS: false
-          }
-          {
-            name: 'allow-aca-managed-identity'
-            ruleType: 'ApplicationRule'
-            sourceAddresses: [portalPrefix, brokerPrefix]
-            protocols: [{ protocolType: 'Https', port: 443 }]
-            targetFqdns: [
-              '*.identity.azure.net'
-              entraLoginHost
-              '*.${entraLoginHost}'
-              '*.login.microsoft.com'
-              'login.microsoft.com'
-            ]
-            terminateTLS: false
-          }
-        ]
+        rules: acaPlatformApplicationRules([portalPrefix, brokerPrefix], entraLoginHost)
       }
     ]
   }

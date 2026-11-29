@@ -6,5 +6,6 @@
   "portal": "PortalSubnet",
   "broker": "CredentialBrokerSubnet",
   "certificate": "CertificateJobSubnet",
-  "management": "ManagementSubnet"
+  "management": "ManagementSubnet",
+  "audit": "AuditSubnet"
 }

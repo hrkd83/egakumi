@@ -41,12 +41,16 @@ class AuditFragmentTests(unittest.TestCase):
         inbound = expanded.find("inbound")
         self.assertEqual([node.get("id") for node in inbound],
             ["core-request-context", "core-trusted-ingress", "core-credential-browser-exception",
-             "core-common-authentication", "core-audit-authenticated-subject"])
+             "core-common-authentication", "core-audit-authenticated-subject", "audit-strip-correlation-id"])
         # Current variable ownership is fixed independently of expression formatting.
-        self.assertEqual({key: value for key, value in inbound[-1].attrib.items() if key != "value"},
+        self.assertEqual({key: value for key, value in inbound[-2].attrib.items() if key != "value"},
                          {"id": "core-audit-authenticated-subject", "name": "gatewayAuthenticatedSubject"})
         current = ET.fromstring(render_audit_fragments()["core-audit-authenticated-subject"])[0]
-        self.assertEqual(inbound[-1].attrib, current.attrib)
+        self.assertEqual(inbound[-2].attrib, current.attrib)
+        removal = inbound[-1]
+        self.assertEqual(removal.tag, "set-header")
+        self.assertEqual(removal.attrib, {"id": "audit-strip-correlation-id", "name": "X-Gateway-Audit-Id",
+                                         "exists-action": "delete"})
         self.assertFalse(expanded.findall(".//include-fragment"))
 
     def test_existing_inline_and_unrelated_fragments_are_not_rewritten(self):

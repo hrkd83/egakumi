@@ -125,7 +125,7 @@ from .helpers.ingress import (
     verify_endpoint as verify_apim_endpoint,
 )
 from .helpers.fixed_nsg import FixedNsgError, verify_fixed_nsg_before_deployment, verify_fixed_nsg_after_deployment
-from .helpers.portal_gateway import gateway_id, require_appgw_backend_tls_ready
+from .helpers.portal_gateway import gateway_id, require_appgw_backend_tls_ready, require_audit_backend_healthy
 from .helpers.management_host_time import ManagementHostTimeError, require_management_host_time_core_ready
 from .helpers import serial_initialization
 from .helpers.serial_credentials import (
@@ -143,7 +143,7 @@ PROVIDERS = (
     "Microsoft.CognitiveServices", "Microsoft.ApiManagement",
     "Microsoft.OperationalInsights", "Microsoft.Insights", "Microsoft.Storage",
     "Microsoft.Compute", "Microsoft.AlertsManagement",
-    "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql",
+    "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql", "Microsoft.EventHub",
 )
 
 
@@ -1397,6 +1397,12 @@ def _preprovision(config: dict) -> None:
           "Never enter the OTP here. If expired, use Azure Portal > Action group > Overview > "
           "Notifications > Resend. Verify the recipient status and actual test-email delivery separately.")
     lock_and_verify_policies(outputs["auditStorage"], transport)
+    if "audit" in config["network"]["subnetPrefixes"]:
+        from .helpers.payload_audit import require_capture_deployment_access
+        try:
+            require_capture_deployment_access(config, outputs["auditStorage"], transport)
+        except ValueError as error:
+            raise DeploymentError(str(error)) from None
     configure_app_insights_cap(config, outputs)
     # 第5段階: 最後にコア構築用のsecure入力を生成する。通常のazd provisionへ
     # 引き渡し、成功後またはhook失敗時にこの生成ファイルを回収する。
@@ -1556,6 +1562,7 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
     from .helpers.certificate_jobs import complete_initial_certificates
     from .helpers.gateway_obo_certificate import store_initial as store_gateway_obo_certificate
     from .helpers.portal_auth_certificate import store_initial_certificate
+    from .helpers.payload_audit import deploy_workloads as deploy_payload_audit
     from operations.common import OperationContext, OperationError
 
     workspace = local_paths(config, ROOT)
@@ -1572,6 +1579,11 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             store_initial_certificate(config, workspace, issued["portal"], protected_json)
             if "gatewayObo" in issued:
                 store_gateway_obo_certificate(config, workspace, issued["gatewayObo"], protected_json)
+            if outputs.get("payloadAuditBootstrap"):
+                print("監査中継と索引Jobを非公開ACR経由で配備しています。", flush=True)
+                payload_audit = deploy_payload_audit(config, outputs, transport, protected_json, workspace, repository=ROOT)
+                outputs = {**outputs, "payloadAuditBootstrap": payload_audit}
+                _save_deployment_state(config, outputs)
             pending_path = workspace.state / "public-ingress-pending.json"
             pending = {key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")}
             pending.update(apimInstanceId=apim_instance_id(config), gatewayPlan=outputs["gatewayPlan"],
@@ -1579,6 +1591,7 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             protected_json(pending_path, pending)
             gateway = deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca)
             require_appgw_backend_tls_ready(config, transport)
+            require_audit_backend_healthy(config, transport)
             observe_initial_certificate(config, gateway, issued["tls"])
             final = {**outputs, "gateway": gateway,
                      "endpoints": {**outputs["endpoints"], "public": gateway["publicUrl"]},

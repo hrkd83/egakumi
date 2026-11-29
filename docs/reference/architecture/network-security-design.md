@@ -62,7 +62,7 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-apim-https-egress`<br>`N-AGW-OUT-01` | `subnet:agw` → `ip:apim` | TCP／443 | [FLOW-APPGW-APIM](network-communication-requirements.md#flow-appgw-apim) | 通常APIとバックエンドprobeをAPIM内部VIPのHTTPS443へ送る。AppGWからFirewallでTLSを検査し、APIMへHTTPSで再接続する。 | `subnet:agw`, `ip:apim` |
+| 120 | `allow-audit-https-egress` | `subnet:agw` → 監査用ACAのVIP | TCP／443 | [FLOW-APPGW-APIM](network-communication-requirements.md#flow-appgw-apim) | HTTPSをFirewallで検査してから監査中継へ送る。 | AppGWサブネット、監査VIP |
 | 121 | `allow-aca-https-egress`<br>`N-AGW-OUT-03` | `subnet:agw` → `ip:portal` | TCP／443 | [FLOW-APPGW-ACA](network-communication-requirements.md#flow-appgw-aca) | PortalとprobeをACA共有VIPのHTTPS443へ送る。AppGWが再暗号化し、FirewallのTLS検査を経由してACAのHTTPS入口へ接続する。 | `subnet:agw`, `ip:portal` |
 | 220 | `allow-key-vault-https-egress`<br>`N-AGW-OUT-04` | `subnet:agw` → `ips:keyVault` | TCP／443 | [FLOW-APPGW-KV](network-communication-requirements.md#flow-appgw-kv) | 業務用Vault PEへのネットワーク許可。公開リスナー証明書は証明書専用規則と専用VaultのRBACで扱う。 | `subnet:agw`, `ips:keyVault` |
 
@@ -72,13 +72,12 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-firewall-https-ingress`<br>`N-APIM-IN-01` | `subnet:firewall` → `subnet:apim` | TCP／443 | [FLOW-APPGW-APIM](network-communication-requirements.md#flow-appgw-apim) | AppGWのAPI・プローブがFirewallのTLS検査を経由してHTTPS443で到達する。入口確認ヘッダーを上書き・検査するL7保護も常設する。 | `subnet:firewall`, `subnet:apim` |
-| 220 | `allow-mgmt-vm-https-ingress`<br>`N-APIM-IN-VM-CANDIDATE` | `ip:management` → `subnet:apim` | TCP／443 | [FLOW-MGMT-APIM](network-communication-requirements.md#flow-mgmt-apim) | 管理VMからAPIMのHTTPS保守接続。gRPC撤去後も残す保守通信で、管理VMの構築IPだけを許可する。 | `ip:management`, `subnet:apim` |
+| 120 | `allow-audit-https-ingress` | `subnet:audit` → APIM内部VIP | TCP／443 | 本文監査からAPIMへの直接HTTPS | APIMの業務入口を監査経路に限定。 | 監査サブネット、APIM VIP |
 | 320 | `allow-api-management-ingress`<br>`N-APIM-IN-03` | `tag:ApiManagement` → `subnet:apim` | TCP／3443 | [FLOW-APIM-MANAGEMENT](network-communication-requirements.md#flow-apim-management) | APIM VNet配置のAzure管理基盤TCP3443。ApiManagementタグにより管理基盤の動的アドレス範囲へ追従する。 | `subnet:apim` |
 | 321 | `allow-apim-ratelimits-counter-sync-ingress`<br>`N-APIM-IN-COUNTER` | `subnet:apim` → `subnet:apim` | UDP／4290 | [FLOW-APIM-COUNTER-SYNC](network-communication-requirements.md#flow-apim-counter-sync) | APIMインスタンス間のレート制限counter同期。内部CIDR宛でもAzure製品仕様の通信として300番台に分類する。 | `subnet:apim` |
 | 322 | `allow-apim-internal-cache-ingress`<br>`N-APIM-IN-CACHE` | `subnet:apim` → `subnet:apim` | TCP／6381-6383 | [FLOW-APIM-INTERNAL-CACHE](network-communication-requirements.md#flow-apim-internal-cache) | APIMインスタンス間の内部cache通信。TCP6381–6383を製品の基盤依存として明示する。 | `subnet:apim` |
 | 323 | `allow-azure-load-balancer-ingress`<br>`N-APIM-IN-04` | `tag:AzureLoadBalancer` → Any | Any／Any | [FLOW-APIM-LOAD-BALANCER](network-communication-requirements.md#flow-apim-load-balancer) | Azure Load Balancerの基盤probe。AppGWと同じく送信元タグ以外をAnyとする採用判断を反映する。 | 固定literal／Azureタグのみ |
-| 4096 | `deny-any-ingress`<br>`N-APIM-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-APIM-IN-DENY` | AppGW、管理VM、Azure管理基盤と内部同期の列挙以外の新規受信を拒否する。 | 固定literal／Azureタグのみ |
+| 4096 | `deny-any-ingress`<br>`N-APIM-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-APIM-IN-DENY` | 監査中継、Azure管理基盤と内部同期の列挙以外の新規受信を拒否する。 | 固定literal／Azureタグのみ |
 
 #### Outbound
 
@@ -138,7 +137,6 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | --- | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress`<br>`B-MGMT-02` | `ip:management` → `ips:keyVault` | TCP／443 | [FLOW-MGMT-KV](network-communication-requirements.md#flow-mgmt-kv) | 管理VMから業務用Vaultの保守に必要な通信を許可する。証明書の無人更新は専用Jobが行う。 | `ip:management`, `ips:keyVault` |
 | 221 | `allow-acr-https-egress`<br>`B-MGMT-03` | `ip:management` → `ips:registry` | TCP／443 | [FLOW-MGMT-ACR](network-communication-requirements.md#flow-mgmt-acr) | 構築ACRのimage保守・取得／送信。registry/data endpointを含む構築PE全IPへ許可する。 | `ip:management`, `ips:registry` |
-| 222 | `allow-apim-https-egress`<br>`B-MGMT-18` | `ip:management` → `subnet:apim` | TCP／443 | [FLOW-MGMT-APIM](network-communication-requirements.md#flow-mgmt-apim) | APIM private gatewayのHTTPS保守。gRPCは廃止し、残すHTTPS通信を名称にも反映する。 | `ip:management`, `subnet:apim` |
 | 223 | `allow-foundry-https-egress`<br>`B-MGMT-21` | `ip:management` → `ips:foundry` | TCP／443 | [FLOW-MGMT-FOUNDRY](network-communication-requirements.md#flow-mgmt-foundry) | Foundryのprivate API保守。管理VMを全資源の保守拠点とするためAPIM以外の実行主体を許可する。 | `ip:management`, `ips:foundry` |
 | 224 | `allow-sql-1433-egress`<br>`N-MGMT-OUT-SQL` | `ip:management` → `ips:sql` | TCP／1433 | [FLOW-MGMT-SQL](network-communication-requirements.md#flow-mgmt-sql) | 保守者が管理VMからGateway／Portalの構築DBへ到達する経路。DB側で保守者本人の権限を確認する。 | `ip:management`, `ips:sql` |
 | 226 | `allow-aca-https-egress`<br>`N-MGMT-OUT-ACA-HTTPS` | `ip:management` → `ip:portal` | TCP／443 | [FLOW-MGMT-ACA-HTTPS](network-communication-requirements.md#flow-mgmt-aca-https) | ACA private ingressのHTTPS確認・保守。リージョン共用Dev APIへのログ／exec通信とは別宛先である。 | `ip:management`, `ip:portal` |
@@ -208,6 +206,10 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 323 | `allow-mcr-egress`<br>`N-BROKER-MCR-EGRESS` | `subnet:broker` → `tag:MicrosoftContainerRegistry` | TCP／443 | [FLOW-ACA-MCR](network-communication-requirements.md#flow-aca-mcr) | ACA基盤のMCR依存。 | `subnet:broker` |
 | 324 | `allow-afd-first-party-egress`<br>`N-BROKER-AFD-FIRST-PARTY-EGRESS` | `subnet:broker` → `tag:AzureFrontDoor.FirstParty` | TCP／443 | [FLOW-ACA-PLATFORM-PACKAGES](network-communication-requirements.md#flow-aca-platform-packages) | ACA基盤配布に使うサービス依存。 | `subnet:broker` |
 | 4096 | `deny-any-egress`<br>`N-BROKER-DENY-ANY-EGRESS` | Any → Any | Any／Any | `POLICY-BROKER-OUT-DENY` | Portal用ACAと公開AppGWを含む未許可の送信を拒否。 | 固定literalのみ |
+
+### 本文監査専用ACA（`audit`）
+
+受信はFirewallからのHTTPSとACA環境内・ロードバランサーの基盤通信を許可する。送信はAPIM内部VIP、Event Hubs、プラットフォーム監査Blob、ACRの各PE、必要なACA基盤通信に限定し、両方向の末尾で拒否する。Event HubsはAMQP over WebSocketsの443を使う。対応するPE側にも監査サブネットからの規則を設定する。中継と索引Jobは同じサブネットを使うため、データ操作の範囲は用途別マネージドIDのRBACで分ける。 [監査用NSGと対向規則の正本](../../../infra/modules/network/nsg/audit-rules.json)
 
 ## 既定規則と拒否範囲
 

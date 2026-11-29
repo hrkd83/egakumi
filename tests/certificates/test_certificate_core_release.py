@@ -31,8 +31,10 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         self.path = Path(folder.name).resolve()
         self.workspace = mock.Mock(params=self.path / 'params.local.json', state=self.path)
 
-    def finish(self, *, issuance_error=False, live_tls_error=False):
+    def finish(self, *, issuance_error=False, live_tls_error=False, audit_enabled=False, audit_health_error=False):
         events = []
+        if audit_enabled:
+            self.outputs["payloadAuditBootstrap"] = {"plan": {}}
 
         def checkpoint(*args):
             events.append('published-state' if args[1]['ingressSecrets']['enabled'] else 'prepared-state')
@@ -42,6 +44,16 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             if issuance_error:
                 raise ValueError('Job pending')
             return self.issued
+
+        def payload_workloads(*args, **kwargs):
+            events.append('audit-workloads')
+            return {'relayDigest': 'sha256:' + 'b' * 64, 'plan': {}}
+
+        def audit_health(*args, **kwargs):
+            if audit_enabled:
+                events.append('audit-backend')
+                if audit_health_error:
+                    raise ValueError('Audit backend probe pending')
 
         def public_tls(*args, **kwargs):
             events.append('live-tls')
@@ -60,6 +72,8 @@ class CertificateCoreReleaseTests(unittest.TestCase):
              mock.patch.object(lifecycle, 'deploy_public_ingress',
                                side_effect=lambda *args: events.append('appgw') or self.gateway), \
              mock.patch.object(lifecycle, 'require_appgw_backend_tls_ready'), \
+             mock.patch("deployment.helpers.payload_audit.deploy_workloads", side_effect=payload_workloads), \
+             mock.patch.object(lifecycle, "require_audit_backend_healthy", side_effect=audit_health), \
              mock.patch.object(lifecycle, 'observe_initial_certificate', side_effect=public_tls), \
              mock.patch.object(lifecycle, 'verify_apim_endpoint',
                                side_effect=lambda *args, **kwargs: events.append('ingress-settings') or {}), \
@@ -69,6 +83,9 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             context.return_value.locked.return_value = nullcontext()
             if issuance_error:
                 with self.assertRaisesRegex(ValueError, 'Job pending'):
+                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
+            elif audit_health_error:
+                with self.assertRaisesRegex(ValueError, 'Audit backend probe pending'):
                     lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
             elif live_tls_error:
                 with self.assertRaisesRegex(lifecycle.DeploymentError, 'still unavailable'):
@@ -145,6 +162,18 @@ class CertificateCoreReleaseTests(unittest.TestCase):
     def test_public_entry_waits_for_owned_issuance_and_live_tls(self):
         self.assertEqual(self.finish(), ['prepared-state', 'issue', 'portal-public-certificate', 'appgw',
                                          'live-tls', 'ingress-settings', 'public-dns', 'published-state'])
+
+    def test_public_dns_waits_for_deployed_audit_backend(self):
+        self.assertEqual(self.finish(audit_enabled=True), [
+            'prepared-state', 'issue', 'portal-public-certificate', 'audit-workloads', 'prepared-state',
+            'appgw', 'audit-backend', 'live-tls', 'ingress-settings', 'public-dns', 'published-state',
+        ])
+
+    def test_unhealthy_audit_backend_leaves_dns_pending(self):
+        self.assertEqual(self.finish(audit_enabled=True, audit_health_error=True), [
+            'prepared-state', 'issue', 'portal-public-certificate', 'audit-workloads', 'prepared-state',
+            'appgw', 'audit-backend',
+        ])
 
     def test_pending_issuance_never_deploys_appgw_or_dns(self):
         self.assertEqual(self.finish(issuance_error=True), ['prepared-state', 'issue'])

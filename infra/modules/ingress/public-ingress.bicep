@@ -35,6 +35,8 @@ module gateway 'application-gateway.bicep' = {
     publicIpId: gatewayPlan.publicIpId
     publicIpAddress: gatewayPlan.publicIpAddress
     apimPrivateIp: gatewayPlan.apimPrivateIp
+    auditBackendIp: gatewayPlan.?auditBackendIp ?? ''
+    auditBackendHost: gatewayPlan.?auditBackendHost ?? ''
     portalHostName: gatewayPlan.portalHostName
     portalBackendIp: gatewayPlan.portalBackendIp
     portalBackendHost: gatewayPlan.portalBackendHost
@@ -80,6 +82,7 @@ module monitoringBindings '../monitoring/monitoring-bindings.bicep' = {
     appInsightsIngestionWarningGb: ingressMonitoringPlan.appInsightsIngestionWarningGb
     telemetryPublisherPrincipalIds: ingressMonitoringPlan.telemetryPublisherPrincipalIds
     certificateMonitoring: ingressMonitoringPlan.certificateMonitoring
+    payloadAuditMonitoring: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
     appGatewayId: gateway.outputs.applicationGateway.id
     operatorEmailAddresses: monitoringContact.operatorEmailAddresses
   }

@@ -4,11 +4,67 @@ import unittest
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
-from deployment.helpers.portal_gateway import require_appgw_backend_tls_ready, gateway_id, _writable, _etag
+from deployment.helpers.portal_gateway import (
+    require_appgw_backend_tls_ready, require_audit_backend_healthy, gateway_id, _writable, _etag,
+)
 from tests.support.app_gateway_fixtures import AppGatewayTransport, PORTAL_GATEWAY_CONFIG, app_gateway_fixture
 
 
 class PortalGatewayTests(unittest.TestCase):
+    def audit_backend_fixture(self, *, address="192.0.2.4"):
+        config = copy.deepcopy(PORTAL_GATEWAY_CONFIG)
+        config["network"] = {"subnetPrefixes": {"audit": "192.0.2.0/26"}}
+        body = app_gateway_fixture()
+        pool_id = gateway_id(config) + "/backendAddressPools/bepool-apim"
+        body["properties"]["backendAddressPools"] = [{
+            "id": pool_id, "properties": {"backendAddresses": [{"ipAddress": address}]},
+        }]
+        transport = AppGatewayTransport([{"statusCode": 200, "body": body}])
+        report = {"backendAddressPools": [{
+            "backendAddressPool": {"id": pool_id},
+            "backendHttpSettingsCollection": [{
+                "backendHttpSettings": {"id": gateway_id(config) + "/backendHttpSettingsCollection/behttp-apim"},
+                "servers": [{"address": address, "health": "Up"}],
+            }],
+        }]}
+        return config, transport, report
+
+    def test_audit_health_waits_until_the_configured_relay_reports_healthy(self):
+        config, transport, healthy = self.audit_backend_fixture()
+        unready = copy.deepcopy(healthy)
+        unready["backendAddressPools"][0]["backendHttpSettingsCollection"][0]["servers"][0]["health"] = "Down"
+        reports = iter([unready, healthy])
+        delays = []
+        require_audit_backend_healthy(config, transport, read_health=lambda *args, **kwargs: next(reports),
+                                      sleep=delays.append, monotonic=lambda: sum(delays))
+        self.assertEqual(delays, [15])
+        self.assertEqual([item["method"] for item in transport.calls], ["GET"])
+
+    def test_audit_health_rejects_an_unhealthy_or_unrelated_backend(self):
+        for issue in ("Unhealthy", "pool", "settings", "address"):
+            with self.subTest(issue=issue):
+                config, transport, report = self.audit_backend_fixture()
+                pool = report["backendAddressPools"][0]
+                settings = pool["backendHttpSettingsCollection"][0]
+                server = settings["servers"][0]
+                if issue == "Unhealthy":
+                    server["health"] = issue
+                elif issue == "pool":
+                    pool["backendAddressPool"]["id"] += "-other"
+                elif issue == "settings":
+                    settings["backendHttpSettings"]["id"] += "-other"
+                else:
+                    server["address"] = "192.0.2.11"
+                delays = []
+                with self.assertRaisesRegex(ValueError, "public DNS was not advanced"):
+                    require_audit_backend_healthy(config, transport, read_health=lambda *args, **kwargs: report,
+                                                  timeout=5, sleep=delays.append, monotonic=lambda: sum(delays))
+
+    def test_audit_health_checks_that_the_gateway_target_is_in_audit_subnet(self):
+        config, transport, _ = self.audit_backend_fixture(address="203.0.113.4")
+        with self.assertRaisesRegex(ValueError, "one VIP in the audit subnet"):
+            require_audit_backend_healthy(config, transport)
+
     def test_https_settings_are_verified_without_write(self):
         transport = AppGatewayTransport([{"statusCode": 200, "body": app_gateway_fixture()}])
         self.assertEqual(require_appgw_backend_tls_ready(PORTAL_GATEWAY_CONFIG, transport), {

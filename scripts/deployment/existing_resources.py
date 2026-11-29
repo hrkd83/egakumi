@@ -29,6 +29,8 @@ def discover_existing_network_security_groups(config: dict, transport: ArmTransp
                      "azd-env-name": config["environmentName"]}
     existing = []
     suffixes = ("agw", "apim", "pep", "vm", "portal", "certificate", "broker")
+    if 'audit' in config.get('network', {}).get('subnetPrefixes', {}):
+        suffixes += ('audit',)
     for suffix in suffixes:
         name = f"nsg-{config['resourceStem']}-{suffix}"
         resource_id = prefix + name
@@ -64,6 +66,8 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
     route_properties = {"addressPrefix", "nextHopType", "nextHopIpAddress", "hasBgpOverride"}
     existing = {}
     suffixes = ("agw", "apim", "vm", "portal", "certificate", "broker")
+    if 'audit' in config.get('network', {}).get('subnetPrefixes', {}):
+        suffixes += ('audit',)
     for suffix in suffixes:
         name = f"rt-{config['resourceStem']}-{suffix}"
         resource_id = prefix + name
@@ -109,11 +113,11 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
             # id/type/etag/進行状態は読取用。既存の全書込可能値だけを複写する。
             sanitized.append({"name": route_name, "properties": {
                 key: copy.deepcopy(value) for key, value in fields.items() if key in route_properties}})
-        if suffix in ("portal", "certificate", "broker"):
+        if suffix in ("portal", "certificate", "broker", "audit"):
             if properties.get("disableBgpRoutePropagation") is not True:
                 raise DeploymentError("ACA public HTTPS requires BGP propagation to be disabled")
-            if suffix == "certificate" and any(route["name"] != "default-egress" for route in sanitized):
-                raise DeploymentError("Certificate ACA uses only the owned default Firewall route")
+            if suffix in ("certificate", "audit") and any(route["name"] != "default-egress" for route in sanitized):
+                raise DeploymentError("This ACA environment uses only the owned default Firewall route")
             try:
                 subnets = config["network"]["subnetPrefixes"]
                 validate_aca_route_snapshot(sanitized, subnets["firewall"], subnets["agw"])

@@ -41,7 +41,8 @@
       "management": "10.41.2.128/26",
       "portal": "10.41.3.0/26",
       "broker": "10.41.3.64/26",
-      "certificate": "10.41.3.128/27"
+      "certificate": "10.41.3.128/27",
+      "audit": "10.41.3.192/26"
     },
     "stagingClientAddressPrefixes": [
       "203.0.113.0/24"

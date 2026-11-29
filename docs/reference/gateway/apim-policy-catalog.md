@@ -20,7 +20,7 @@ API登録処理は、APIの配備成功を確認してから共通ポリシー�
 
 全体ポリシーは要求ID、信頼済み入口の識別情報、認証済み主体、API・操作・ルート、応答結果を関連付ける。購読IDやBearerの主体を、未検証の入力ヘッダーで上書きできないようにする。 [監査の識別情報](../audit/audit-identification.md)
 
-APIM診断の入出力本文設定は0バイトとする。APIのルーティング、認可で止まった要求、Realtime・Liveの接続制御をメタデータで追跡する。MCPからのREST実行は接続ログとREST側の要求を照合する。 [監査で取得する項目](../audit/request-body-audit.md#初回構築)
+APIM診断の入出力本文設定は0バイトとする。HTTP・SSEの本文採取は共通の[監査中継](../audit/gateway-payload-audit-design.md#本文の取得範囲)が担当する。APIのルーティング、認可で止まった要求、Realtime・Liveの接続制御をメタデータで追跡する。MCPからのREST実行は接続ログとREST側の要求を照合する。 [監査で取得する項目](../audit/request-body-audit.md#初回構築)
 
 ## 生成元出力と資源配備の分離
 

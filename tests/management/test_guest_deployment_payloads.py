@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.support.arm_helpers import ArmExpression
+from tests.support.arm_helpers import PolicyExpression
 from tests.support.bicep_helpers import bicep_executable
 from tests import REPOSITORY
 
@@ -19,37 +19,11 @@ from tests import REPOSITORY
 CORE = REPOSITORY
 
 
-class PayloadExpression(ArmExpression):
-    def __init__(self, expression, variables, login_endpoint):
-        super().__init__(expression)
-        self.variables = variables
-        self.login_endpoint = login_endpoint
-
-    def resolve(self, value, parameters):
-        if isinstance(value, str) and value.startswith("[") and value.endswith("]"):
-            return PayloadExpression(value, self.variables, self.login_endpoint).evaluate(parameters, 0)
-        if isinstance(value, list):
-            return [self.resolve(item, parameters) for item in value]
-        if isinstance(value, dict):
-            return {key: self.resolve(item, parameters) for key, item in value.items()}
-        return value
-
+class PayloadExpression(PolicyExpression):
     def evaluate(self, parameters, index=0, tree=None, bindings=None):
         tree = self.tree if tree is None else tree
-        if tree[0] == "call":
-            _, name, arguments = tree
-            if name in {"variables", "replace", "string", "split", "environment"}:
-                values = [self.evaluate(parameters, index, item, bindings) for item in arguments]
-                if name == "variables":
-                    return self.resolve(self.variables[values[0]], parameters)
-                if name == "replace":
-                    return values[0].replace(values[1], values[2])
-                if name == "string":
-                    return json.dumps(values[0], separators=(",", ":"))
-                if name == "split":
-                    return values[0].split(values[1])
-                if name == "environment":
-                    return {"authentication": {"loginEndpoint": self.login_endpoint}}
+        if tree[0] == "call" and tree[1] == "environment":
+            return {"authentication": {"loginEndpoint": parameters["azureLoginEndpoint"]}}
         return super().evaluate(parameters, index, tree, bindings)
 
 
@@ -89,9 +63,10 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
 
     @staticmethod
     def payload(template, expression, login_endpoint="https://login.microsoftonline.com/"):
-        return PayloadExpression(expression, template.get("variables", {}), login_endpoint).evaluate(
-            {"managementPrefix": "<MANAGEMENT_SUBNET_PREFIX>",
-             "portalPrefix": "<PORTAL_SUBNET_PREFIX>", "agwPrefix": "<APPGW_SUBNET_PREFIX>"}, 0)
+        return PayloadExpression(expression, template.get("variables", {}), functions=template.get("functions")).evaluate(
+            {"managementPrefix": "<MANAGEMENT_SUBNET_PREFIX>", "portalPrefix": "<PORTAL_SUBNET_PREFIX>",
+             "agwPrefix": "<APPGW_SUBNET_PREFIX>", "azureLoginEndpoint": login_endpoint})
+
 
     def test_actual_run_command_scripts_are_lf_and_have_a_working_linux_shebang(self):
         for newline in (b"\n", b"\r\n"):
@@ -141,10 +116,10 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
             for suffix in ("", "/"):
                 with self.subTest(host=host, suffix=suffix):
                     endpoint = "https://" + host + suffix
-                    reader = PayloadExpression("[true()]", template.get("variables", {}), endpoint)
+                    reader = PayloadExpression("[true()]", template.get("variables", {}), functions=template.get("functions"))
                     parameters = {"managementPrefix": "<MANAGEMENT_SUBNET_PREFIX>",
                                   "portalPrefix": "<PORTAL_SUBNET_PREFIX>", "brokerPrefix": "<BROKER_SUBNET_PREFIX>",
-                                  "agwPrefix": "<APPGW_SUBNET_PREFIX>"}
+                                  "agwPrefix": "<APPGW_SUBNET_PREFIX>", "azureLoginEndpoint": endpoint}
                     properties = reader.resolve(group["properties"], parameters)
                     values = [fqdn for collection in properties["ruleCollections"]
                               for rule in collection["rules"] for fqdn in rule.get("targetFqdns", [])]

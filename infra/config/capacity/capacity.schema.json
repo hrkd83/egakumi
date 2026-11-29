@@ -33,6 +33,45 @@
             }
           ]
         },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["auditRelay"],
+          "properties": {
+            "auditRelay": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cpu", "memory", "minReplicas", "maxReplicas"],
+              "properties": {
+                "cpu": { "type": "number", "minimum": 0.25, "maximum": 4 },
+                "memory": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?Gi$" },
+                "minReplicas": { "type": "integer", "minimum": 1, "maximum": 100 },
+                "maxReplicas": { "type": "integer", "minimum": 1, "maximum": 100 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["auditEventHubs"],
+          "properties": {
+            "auditEventHubs": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sku", "units", "partitions", "retentionDays"],
+              "properties": {
+                "sku": { "enum": ["Standard", "Premium"] },
+                "units": { "type": "integer", "minimum": 1, "maximum": 40 },
+                "partitions": { "type": "integer", "minimum": 1, "maximum": 100 },
+                "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90 }
+              },
+              "if": { "properties": { "sku": { "const": "Standard" } } },
+              "then": { "properties": { "partitions": { "maximum": 32 }, "retentionDays": { "maximum": 7 } } },
+              "else": { "properties": { "units": { "enum": [1, 2, 4, 6, 8, 10, 12, 16] } } }
+            }
+          }
+        },
         { "$ref": "#/$defs/foundryCatalogFragment" },
         { "$ref": "#/$defs/brokerSqlFragment" },
         {

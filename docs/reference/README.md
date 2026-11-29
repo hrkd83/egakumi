@@ -26,3 +26,4 @@
 ## 監査
 
 - [監査ログの設計](audit/audit-log-design.md)、[監査ログの確認](audit/request-body-audit.md)、[監査で使う識別情報](audit/audit-identification.md)
+- [Gateway本文監査と非同期検査](audit/gateway-payload-audit-design.md)

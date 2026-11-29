@@ -34,7 +34,7 @@ def fixture_config():
 
 
 def fixture_bindings(config):
-    return {'subnets': copy.deepcopy(config['network']['subnetPrefixes']),
+    bindings = {'subnets': copy.deepcopy(config['network']['subnetPrefixes']),
             'agwClientSources': nsg._agw_client_sources(config),
             'ips': {'apim': '10.70.2.68', 'portal': '10.70.2.196', 'management': '10.70.2.132',
                     'broker': str(ip_network(config['network']['subnetPrefixes']['broker'])[4]),
@@ -43,6 +43,10 @@ def fixture_bindings(config):
                        'registry': ['10.70.1.8', '10.70.1.9'], 'sql': ['10.70.1.10', '10.70.1.11'],
                        'auditPlatformBlob': ['10.70.1.12', '10.70.1.13'],
                        'auditFoundryBlob': ['10.70.1.14', '10.70.1.15']}}
+    if 'audit' in bindings['subnets']:
+        bindings['ips']['audit'] = str(ip_network(bindings['subnets']['audit'])[4])
+        bindings['ipSets']['auditEventHub'] = [str(ip_network(bindings['subnets']['pep'])[16])]
+    return bindings
 
 
 def writable(canonical):
@@ -73,6 +77,9 @@ class MemoryTransport:
             'management': 'ManagementSubnet', 'portal': 'PortalSubnet', 'broker': 'CredentialBrokerSubnet',
             'firewall': 'AzureFirewallSubnet',
         }
+        has_audit = 'audit' in self.prefixes
+        if has_audit:
+            subnet_names['audit'] = 'AuditSubnet'
         self.subnets = {key: self.vnet_id + '/subnets/' + name for key, name in subnet_names.items()}
         for identity in self.groups.values():
             self.resources[identity] = {'id': identity, 'name': identity.rsplit('/', 1)[-1], 'tags': self.tags}
@@ -81,7 +88,7 @@ class MemoryTransport:
             properties = {'addressPrefix': self.prefixes[key]}
             if key == 'pep':
                 properties['privateEndpointNetworkPolicies'] = 'NetworkSecurityGroupEnabled'
-            if key in ('portal', 'broker'):
+            if key in ('portal', 'broker', 'audit'):
                 route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + key
                 properties.update(routeTable={'id': route_table}, defaultOutboundAccess=False)
             if key != 'firewall':
@@ -103,10 +110,15 @@ class MemoryTransport:
                        for name, destination in (('default-egress', '0.0.0.0/0'),
                                                  ('agw-return', self.prefixes['agw']))],
         })
-        manifest = nsg._catalog('core-rules.json')
-        for key in nsg.GROUPS:
+        if has_audit:
+            self.add(self.nw + 'routeTables/rt-' + self.stem + '-audit', 'Microsoft.Network/routeTables', {
+                'disableBgpRoutePropagation': True, 'routes': [{'name': 'default-egress', 'properties': {
+                    'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
+            })
+        manifest = nsg._fixed_catalog(audit=has_audit)
+        for key in nsg._active_groups(config):
             rules = [] if empty else [self.child(self.nsg_id(key), name, nsg._definition(rule, self.bindings))
-                    for name, rule in manifest['groups'].get(key, {}).get('rules', {}).items()]
+                    for name, rule in manifest[key]['rules'].items()]
             self.add(self.nsg_id(key), nsg.NSG_TYPE, {'securityRules': rules, 'defaultSecurityRules': self.defaults(key),
                      'subnets': [{'id': self.subnets[key]}], 'networkInterfaces': []})
         for key, suffix in (('firewallPublic', 'pip-afw-'), ('appGatewayPublic', 'pip-agw-')):
@@ -116,7 +128,10 @@ class MemoryTransport:
         self.add(svc+'Microsoft.ApiManagement/service/apim-'+self.stem+'-abc123', 'Microsoft.ApiManagement/service',
                  {'privateIPAddresses': [self.bindings['ips']['apim']], 'virtualNetworkType': 'Internal',
                   'virtualNetworkConfiguration': {'subnetResourceId': self.subnets['apim']}})
-        for key, suffix in (('portal', ''), ('broker', '-broker')):
+        environments = [('portal', ''), ('broker', '-broker')]
+        if has_audit:
+            environments.append(('audit', '-audit'))
+        for key, suffix in environments:
             self.add(svc+'Microsoft.App/managedEnvironments/cae-'+self.stem+suffix, 'Microsoft.App/managedEnvironments',
                      {'staticIp': self.bindings['ips'][key], 'publicNetworkAccess': 'Disabled', 'vnetConfiguration': {
                          'internal': True, 'infrastructureSubnetId': self.subnets[key]}})
@@ -141,8 +156,12 @@ class MemoryTransport:
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
                    ('auditPlatformBlob', 'audit-platform-blob', mon+'st'+self.stem.replace('-', '')+'plat', 'Microsoft.Storage/storageAccounts', ['blob']),
                    ('auditFoundryBlob', 'audit-foundry-blob', mon+'st'+self.stem.replace('-', '')+'fndry', 'Microsoft.Storage/storageAccounts', ['blob']))
+        if has_audit:
+            namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
+            targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
         for key, suffix, target_id, kind, group_ids in targets:
-            self.add(target_id, kind, {},
+            security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key == 'auditEventHub' else {}
+            self.add(target_id, kind, security,
                      location='eastus2' if key in ('foundry', 'auditFoundryBlob') else 'japaneast')
             pe_id = self.nw+'privateEndpoints/pe-'+self.stem+'-'+suffix
             nic_id = self.nw+'networkInterfaces/nic-'+suffix+'-synthetic'
@@ -261,6 +280,23 @@ class FixedNsgValidationTests(unittest.TestCase):
                 nsg.read_fixed_nsg_bindings(self.config, transport)
             self.assertFalse(transport.mutations())
 
+
+    def test_audit_network_completion_verifies_firewall_and_event_hubs_private_access(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes']['audit'] = '203.0.113.192/26'
+        transport = MemoryTransport(config)
+        nsg.verify_fixed_nsg_after_deployment(config, transport)
+        self.assertFalse(transport.mutations())
+        namespace = transport.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + transport.stem + '-audit'
+        transport.resources[namespace]['properties']['disableLocalAuth'] = False
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'Private Link and Entra authentication'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        transport.resources[namespace]['properties']['disableLocalAuth'] = True
+        route = transport.nw + 'routeTables/rt-' + transport.stem + '-audit'
+        transport.resources[route]['properties']['routes'][0]['properties']['nextHopType'] = 'Internet'
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'public traffic uses the owned Firewall'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        self.assertFalse(transport.mutations())
 
     def test_audit_blob_discovery_keeps_every_ip_across_every_endpoint_nic(self):
         transport = MemoryTransport(self.config)

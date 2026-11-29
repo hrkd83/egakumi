@@ -86,10 +86,10 @@ class NsgRulePriorityTests(unittest.TestCase):
     def test_firewall_ingress_inspects_only_the_app_gateway_backend_hosts(self):
         parameters = self.parameters()
         hosts = {
-            'allow-appgw-apim-https': 'gateway-backend.example.com',
+            'allow-appgw-audit-https': 'relay-backend.example.com',
             'allow-appgw-portal-https': 'portal-backend.example.com',
         }
-        parameters.update(apimGatewayFqdn=hosts['allow-appgw-apim-https'],
+        parameters.update(auditBackendHost=hosts['allow-appgw-audit-https'],
                           portalBackendHost=hosts['allow-appgw-portal-https'])
         group = self.templates['portal-network-bindings']['resources']['ingressRules']
         collection, = group['properties']['ruleCollections']
@@ -195,6 +195,37 @@ class NsgRulePriorityTests(unittest.TestCase):
                 }
                 sources = {name: [parameters['portalPrefix'], parameters['brokerPrefix']] for name in purposes}
                 self._application_rule_tuples(actual['rules'], purposes, sources)
+
+    def test_audit_aca_firewall_platform_dependencies_are_available_before_ip_bindings(self):
+        parameters = self.parameters()
+        audit_prefix = '203.0.113.192/26'
+        parameters['subnetPrefixes']['audit'] = audit_prefix
+        resource = self.templates['network']['resources']['auditPlatformRules']
+        self.assertTrue(self.resolve('network', resource['condition'], parameters))
+        collections = self.resolve('network', resource['properties']['ruleCollections'], parameters)
+        platform, apps = [collection['rules'] for collection in collections]
+        self.assertEqual({tag for rule in platform for tag in rule['destinationAddresses']},
+                         {'AzureMonitor', 'AzureActiveDirectory'})
+        self.assertTrue(any('mcr.microsoft.com' in rule['targetFqdns'] for rule in apps))
+        self.assertTrue(all(rule['sourceAddresses'] == [audit_prefix] for rule in [*platform, *apps]))
+
+    def test_apim_business_ingress_is_restricted_to_audit_subnet(self):
+        parameters = self.parameters()
+        parameters['subnetPrefixes']['audit'] = '203.0.113.192/26'
+        rules = []
+        for module, variable in (
+            ('network', 'staticNsgRules'),
+            ('network-bindings', 'dynamicRules'),
+            ('network-bindings', 'terminalRules'),
+        ):
+            entries = self.resolve(module, "[variables('" + variable + "')]", {
+                **parameters, 'auditPrivateIp': '203.0.113.196', 'eventHubPrivateIps': ['192.0.2.16']})
+            rules.extend(canonical(entry['rule']['properties']) for entry in entries if entry['nsgIndex'] == 1)
+        business_ports = [rule for rule in rules if rule['direction'] == 'Inbound'
+                          and rule['access'] == 'Allow' and rule['destinationPorts'] == ['443']]
+        self.assertEqual([rule['source'] for rule in business_ports], [['203.0.113.192/26']])
+        self.assertTrue(any(rule['direction'] == 'Inbound' and rule['access'] == 'Deny'
+                            and rule['source'] == ['*'] for rule in rules))
 
     def test_aca_firewall_arm_allows_only_broker(self):
         resource = self.templates['credential-broker-network']['resources']['rules']

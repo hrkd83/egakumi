@@ -2,7 +2,7 @@
 
 [共通確認](common.md) · [基盤設定](platform-settings.md) · [NSG設計・通信対応](../reference/architecture/network-security-design.md) · [非NSG通信](../reference/architecture/platform-communications.md)
 
-AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACAでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
+AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACAでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
 
 - 120から: クライアント要求から発生する通信。
 - 220から: この基盤の設計で追加した内部接続・保守通信。
@@ -52,7 +52,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-apim-https-egress` | AppGWサブネットCIDR | APIM内部VIP /32 | TCP／443 | `N-AGW-OUT-01` |
+| 120 | `allow-audit-https-egress` | AppGWサブネットCIDR | 監査用ACAのVIP /32 | TCP／443 | [監査用規則の正本](../../infra/modules/network/nsg/audit-rules.json) |
 | 121 | `allow-aca-https-egress` | AppGWサブネットCIDR | ACA共有VIP /32 | TCP／443 | `N-AGW-OUT-03` |
 | 220 | `allow-key-vault-https-egress` | AppGWサブネットCIDR | Key Vault PE全IP /32 | TCP／443 | `N-AGW-OUT-04` |
 
@@ -62,8 +62,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-firewall-https-ingress` | FirewallサブネットCIDR | APIMサブネットCIDR | TCP／443 | `N-APIM-IN-01` |
-| 220 | `allow-mgmt-vm-https-ingress` | 管理VM private IP /32 | APIMサブネットCIDR | TCP／443 | `N-APIM-IN-VM-CANDIDATE` |
+| 120 | `allow-audit-https-ingress` | 監査用ACAサブネットCIDR | APIM内部VIP /32 | TCP／443 | [監査用の規則定義](../../infra/modules/network/nsg/audit-rules.json) |
 | 320 | `allow-api-management-ingress` | `ApiManagement`タグ | APIMサブネットCIDR | TCP／3443 | `N-APIM-IN-03` |
 | 321 | `allow-apim-ratelimits-counter-sync-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | UDP／4290 | `N-APIM-IN-COUNTER` |
 | 322 | `allow-apim-internal-cache-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | TCP／6381-6383 | `N-APIM-IN-CACHE` |
@@ -140,7 +139,6 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | 管理VM private IP /32 | 業務用・公開TLS用Key VaultのPE全IP /32 | TCP／443 | `B-MGMT-02` |
 | 221 | `allow-acr-https-egress` | 管理VM private IP /32 | ACR PE全IP /32 | TCP／443 | `B-MGMT-03` |
-| 222 | `allow-apim-https-egress` | 管理VM private IP /32 | APIMサブネットCIDR | TCP／443 | `B-MGMT-18` |
 | 223 | `allow-foundry-https-egress` | 管理VM private IP /32 | Foundry PE全IP /32 | TCP／443 | `B-MGMT-21` |
 | 224 | `allow-sql-1433-egress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-MGMT-OUT-SQL` |
 | 226 | `allow-aca-https-egress` | 管理VM private IP /32 | ACA共有VIP /32 | TCP／443 | `N-MGMT-OUT-ACA-HTTPS` |

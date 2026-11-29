@@ -30,7 +30,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は基盤を構築して終了します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM本体、Foundryとモデル、ACA環境、ネットワーク・通信制御、Private Endpoint、認証用の公開証明書などを準備します。基盤用のEntraアプリはAPI・Tools・Credential・Portalの4つです。GatewayとPortal本体は、証明書をEntraに登録してから別々に配備します。
+**`azd up` は基盤を構築して終了します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM本体、Foundryとモデル、ACA環境、ネットワーク・通信制御、Private Endpoint、認証用の公開証明書、本文監査の中継と保存先を準備します。基盤用のEntraアプリはAPI・Tools・Credential・Portalの4つです。GatewayとPortal本体は、証明書をEntraに登録してから別々に配備します。
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RGと共通基盤用マネージドIDは`azd up`が作成します。[管理ポータル](docs/setup/12-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。Portal本体・専用DB・SQL初期化・ヘルス監視・WAF調整は`deploy_portal.py`で配備します。認証窓口の実行用ID・credentials DB・CM・アプリは`deploy_gateway.py`が担当します。
+RGと共通基盤用マネージドIDは`azd up`が作成します。[管理ポータル](docs/setup/12-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。Portal本体・専用DB・SQL初期化・ヘルス監視・WAF調整は`deploy_portal.py`で配備します。認証窓口の実行用ID・credentials DB・CM・アプリは`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 

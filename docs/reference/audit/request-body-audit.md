@@ -7,8 +7,9 @@ App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで�
 | 採取元 | 記録する内容 |
 | --- | --- |
 | App GatewayとAzure Firewall | 入口のHTTP結果、WAFの判定、通過した通信の許可・拒否・IDPS・TLS検査。Firewallの照合は時刻と通信元・宛先・ポートを使う |
+| 本文監査中継 | 通常HTTPとSSEのうち対象形式の要求・応答。APIMの拒否やエラーも観測できた範囲を記録し、認識できる資格情報を除いてCaptureから監査Blobに保管する。 [本文監査の取得範囲](gateway-payload-audit-design.md#本文の取得範囲) |
 | APIM | 認証主体・方式、API・操作、応答、ルーティング、要求ID、利用量と接続イベント。利用者の本文・購読キー・アクセストークンはAPIM監査に保存しない |
-| FoundryのモデルREST API | 推論結果と所要時間、使用量。Chat Completions、Responses、Claude Messagesの直接呼び出しは、プロンプトや生成結果の全文・SSEイベントの本文を監査では保証しない |
+| FoundryのモデルREST API | 推論結果と所要時間、使用量。Chat Completions、Responses、Claude Messagesの直接呼び出しは、APIMとFoundryの診断情報に加え、対象形式の本文は監査中継の記録を参照する |
 | Foundryエージェント | Application Insightsに連携した標準トレースでプロンプトとモデル入出力を取得する。初回構築はモデル配備と連携設定まで。利用するエージェントごとに本文と長期保管の着信を確認する |
 | WebSocket・WebRTC | 基盤が観測した接続、切断、失敗、セッション制御。セッション中の業務テキストや文字起こしが必要な場合は、利用する業務システム側で記録する |
 
@@ -24,4 +25,4 @@ Foundryのエージェントを追加するときは、[本文監査の有効化
 - App GatewayのTransaction ID、APIMの要求ID、Foundryの要求IDとTrace IDで、照合できる事実を調べる。Firewallは一致候補の通信を表示し、候補が一つに決まらない記録を明示する。 [監査の識別情報](audit-identification.md)
 - 合成の秘密マーカーを使い、クエリ、WAFの一致値、資格情報ヘッダー、監査ログ検索のKQL本文が対象ログやBlobへ流れないことを確認する。
 - Log Analyticsで90日の設定を確認し、専用の検証先で保管先への書き込み、Locked WORMによる上書き・削除の拒否を確認する。監査Blobは調査担当者の期限付き権限で閲覧する。
-- Data Exportの失敗とBlobへの未着を検知し、Log Analytics上の対象期間を確認して不足分を補完できることを確認する。
+- Data Exportの失敗、Event Hubsへの送信失敗、Captureの未着、索引の遅延を区別し、通知経路を確認する。本文監査については、[専用の受入条件](gateway-payload-audit-design.md#受入条件)のHTTP、SSE、別テナントを確認する。

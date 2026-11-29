@@ -166,6 +166,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         dedicated_modules = {
             "certificate-environment": "certificate",
             "broker-platform": "broker",
+            "payload-environment": "audit",
         }
         dedicated_hosts = []
         for module_name, environment_name in dedicated_modules.items():

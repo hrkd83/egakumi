@@ -20,6 +20,7 @@ from .apim_common_authentication import (
 
 COMMON_AUTHENTICATION_ID = "core-common-authentication"
 REQUEST_CONTEXT_ID = "core-request-context"
+AUDIT_CORRELATION_HEADER_ID = "audit-strip-correlation-id"
 AUTHENTICATED_SUBJECT_ID = "core-audit-authenticated-subject"
 ENTRA_OPEN_PRODUCT_ID = "core-entra-model-users"
 COMMON_NAMED_VALUES = ("core-subscription-key-header",)
@@ -29,7 +30,8 @@ MIGRATION_REQUIRED = (
     "APIM common authentication settings are incompatible. Check the foundation NamedValues and "
     "reconcile existing managed policy blocks with apps/api-gateway/policies/service.xml before publishing APIs."
 )
-MANAGED_BLOCKS = {"inbound": (REQUEST_CONTEXT_ID, TRUSTED_INGRESS_ID, BROWSER_EXCEPTION_ID, COMMON_AUTHENTICATION_ID, AUTHENTICATED_SUBJECT_ID),
+MANAGED_BLOCKS = {"inbound": (REQUEST_CONTEXT_ID, TRUSTED_INGRESS_ID, BROWSER_EXCEPTION_ID,
+                             COMMON_AUTHENTICATION_ID, AUTHENTICATED_SUBJECT_ID, AUDIT_CORRELATION_HEADER_ID),
                   "outbound": ("core-response-request-id",),
                   "on-error": ("core-error-request-id",)}
 POLICY_SECTIONS = ("inbound", "backend", "outbound", "on-error")
@@ -55,7 +57,7 @@ def common_authentication_settings(config: dict) -> dict[str, str]:
     if (not isinstance(header, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,128}", header)
             or header.casefold().startswith("x-core-connection-")
             or header.casefold() in ("authorization", "host", "content-type", "cookie", "x-core-l7-ingress",
-                                     "x-ms-client-request-id", "x-appgw-trace-id",
+                                     "x-ms-client-request-id", "x-appgw-trace-id", "x-gateway-audit-id",
                                      "x-core-caller-id", "x-core-subscription-id")):
         raise ValueError("The foundation subscription-key header must be a dedicated HTTP header")
     return {"core-subscription-key-header": header}
