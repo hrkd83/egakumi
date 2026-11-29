@@ -55,7 +55,6 @@ test("全言語の組み込み例は選択した本文・モデル・次元・�
     assert.ok(code.includes("GATEWAY_ACCESS_TOKEN"));
     assert.ok(code.includes(EMBEDDING_SAMPLE_TEXTS[0]) && code.includes(EMBEDDING_SAMPLE_TEXTS[1]));
     assert.ok(code.includes(model.providerId === "cohere" ? '"output_dimension": 256' : '"dimensions": 256'));
-    assert.equal(code.includes("X-Egakumi-Profile"), false);
     if (language === "typescript") assert.deepEqual(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }, reportDiagnostics: true }).diagnostics, []);
   }
 });

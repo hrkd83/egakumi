@@ -45,11 +45,10 @@ class ContractTests(unittest.TestCase):
         self.assertIn("data:image/png;base64,", image.json["messages"][0]["content"][1]["image_url"]["url"])
         self.assertIn("data:application/pdf;base64,", pdf.json["input"][0]["content"][1]["file_data"])
 
-    def test_kind_selects_input_payload_without_selecting_a_gateway_profile(self):
+    def test_kind_selects_input_payload(self):
         for kind, content_key in (("vision", "messages"), ("pdf", "input"), ("audio-chat", "messages")):
             request = probe.request_for(kind, model="approved", audio=probe.silence_wav())
             self.assertEqual(request.kind, kind)
-            self.assertNotIn("X-Egakumi-Profile", request.headers)
             self.assertIn(content_key, request.json)
             self.assertFalse(request.json["store"])
         audio = probe.request_for("audio-chat", model="approved", audio=probe.silence_wav())
@@ -135,7 +134,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         request = probe.request_for("pdf", model="approved")
         def handler(incoming):
             self.assertEqual(incoming.headers["authorization"], "Bearer private-token")
-            self.assertNotIn("X-Egakumi-Profile", incoming.headers)
             self.assertFalse(json.loads(incoming.content)["store"])
             self.assertEqual(json.loads(incoming.content)["max_output_tokens"], 512)
             # Azure Responses は正常でも error:null を含む。本文の marker と

@@ -67,7 +67,7 @@ Agentの通常オプションと保存防止（MOD-75）はローカル実装・
 
 Agentのinput透過（MOD-74）はローカル実装・関連検証済みです。`hostedAgentPost`でinputの必須・型・user／input_text・許可属性のサンプル検査を撤去し、完全なmessage／reasoning／function、一般ID・file_id・引用情報を保持します。配列直下の明示的なcode_interpreter_callだけは通常Responsesと同じ条件で403です。MOD-74時点では本文4項目・JSON400・サイズ・認証／枠・store:falseと既存metadataを維持しました。関連123件が初回から全件成功しました（35.467s、失敗・スキップなし）。共有Hosted174条件、親の追加22条件、実Bicep生成・配備／読戻しsource・正本所有・容量・Razorを確認しました。inputの参照転送を所有者隔離や保存停止の達成とは扱わず、本文直下の受付は別の残件です。MOD-73の結果とは別実行で、工程1全体は未完了・Azure未反映です。
 
-HTTPの`rest/rest.xml`はAPI・操作と本文のモデル名から内部設定を自動選択します。旧`X-Egakumi-Profile`の受付選択・値数/ID検査は行わず、下流転送前の削除だけを清掃として維持します。操作の基本設定＋モデル別差分を`core-api-operation-settings`で取得します。モデルalias、固定転送先と選択後の既存検査を維持します。[設定部品](../fragments/settings/core-api-settings/README.md)で実行時変数との関係を確認できます。
+HTTPの`rest/rest.xml`は、API・操作と本文のモデル名から`core-api-operation-settings`で操作の基本設定とモデル別差分を取得します。設定にはモデルの別名、固定転送先、選択後に適用する検査の条件が含まれます。[設定部品](../fragments/settings/core-api-settings/README.md)で実行時変数との関係を確認できます。
 
 Chat Completionsの保存防止はローカル実装・合成検証済みです。HTTP APIのうち、実効接続先が`foundryOpenAi`、操作がPOST `/chat/completions`、制約が`bodyModel`である操作IDを配備時に`chatStoreDisabledOperationIds`へ生成します。操作に`backendOverride`があれば、その接続先を使って選びます。API名やモデル一覧には依存せず、同じ宣言の追加APIや、新しく配備したGPTにも適用します。標準Chatに同居するcompatibleモデルとmodel-routerも対象です。別操作・別接続先・WebSocket・外部MCP・生成MCPへは広げません。
 

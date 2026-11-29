@@ -77,7 +77,6 @@
     <set-header name="X-Core-Connection-Poll" exists-action="delete" />
     <set-header name="X-Core-Connection-Transaction" exists-action="delete" />
     <set-header name="X-Core-Agent-Parent-Id" exists-action="delete" />
-    <set-header name="X-Egakumi-Profile" exists-action="delete" />
     <set-query-parameter name="api-key" exists-action="delete" />
     <set-query-parameter name="subscription-key" exists-action="delete" />
     <set-query-parameter name="x-api-key" exists-action="delete" />

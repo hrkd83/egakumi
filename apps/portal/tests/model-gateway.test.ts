@@ -77,7 +77,6 @@ test("同じ実モデル名でも明示したAPI形式・トークン項目を�
       fetch: async (url, options) => {
         requests++;
         assert.equal(String(url), `${gatewayOrigin}${model.path}`);
-        assert.equal(new Headers(options?.headers).get("X-Egakumi-Profile"), null);
         const body = JSON.parse(String(options?.body));
         assert.equal(body.model, chatModel.id);
         assert.equal(body[model.outputTokenParameter], defaultInput.maxOutputTokens);
@@ -187,7 +186,6 @@ test("Chat Completionsは定義のパス・出力パラメーターでAPIMを一
     assert.deepEqual(Object.fromEntries(headers), Object.fromEntries(new Headers({ ...getTextGenerationHeaders(false), Authorization: `Bearer ${secret}` })));
     assert.equal(headers.get("Authorization"), `Bearer ${secret}`);
     assert.equal(headers.get("Accept"), "application/json");
-    assert.equal(headers.get("X-Egakumi-Profile"), null);
     assert.equal(headers.get("cookie"), null);
     assert.deepEqual(JSON.parse(String(options?.body)), {
       model: compatibleModel.id, messages: [{ role: "user", content: SAMPLE_TEXT_PROMPT }],

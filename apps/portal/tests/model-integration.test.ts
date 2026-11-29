@@ -45,12 +45,10 @@ test("同じモデル名でも選択したAPIの本文・パス・ヘッダー�
     assert.equal("max_output_tokens" in body, isResponses); assert.equal("max_completion_tokens" in body, !isResponses);
     assert.equal(schema.required.includes(isResponses ? "input" : "messages"), true);
     assert.equal("store" in schema.properties, isResponses);
-    assert.equal(getTextGenerationHeaders(true)["X-Egakumi-Profile"], undefined);
     for (const language of INTEGRATION_LANGUAGES) {
       const example = getIntegrationExample(language, model, options, origin);
       assert.ok(example.includes(`${origin}${model.path}`));
       assert.ok(example.includes(model.outputTokenParameter));
-      assert.ok(!example.includes("X-Egakumi-Profile"));
       assert.ok(!example.includes(isResponses ? "/chat/completions" : "/responses"));
     }
   }
@@ -68,7 +66,6 @@ test("URLやヘッダーの例には公開パスと環境変数だけを載せ�
   assert.equal(getTextGenerationEndpoint(chat, `${origin}/`), `${origin}${chat.path}`);
   assert.equal(getTextGenerationHeaders(false)["Authorization"], "Bearer ${GATEWAY_ACCESS_TOKEN}");
   assert.equal(getTextGenerationHeaders(true).Accept, "text/event-stream");
-  assert.equal(getTextGenerationHeaders(false)["X-Egakumi-Profile"], undefined);
   for (const unsafeOrigin of ["http://gateway.example.invalid", "https://user:secret@gateway.example.invalid", `${origin}/path`, `${origin}?key=secret`, `${origin}#secret`]) {
     assert.throws(() => getTextGenerationEndpoint(chat, unsafeOrigin));
   }
@@ -85,7 +82,6 @@ test("全言語の例が選択モデル・パラメーターとストリーム�
       for (const sample of [normal, streaming]) {
         assert.ok(sample.includes(`${origin}${model.path}`), language);
         assert.ok(sample.includes("GATEWAY_ACCESS_TOKEN"), language);
-        assert.ok(!sample.includes("X-Egakumi-Profile"), language);
         assert.ok(sample.includes(model.id), language);
         assert.ok(sample.includes(SAMPLE_TEXT_PROMPT), language);
         assert.equal(sample.includes("localhost:3000/api"), false);
@@ -165,7 +161,6 @@ test("TypeScript例はJSON応答を読み、ストリーム時には分割され
     const fakeFetch = async (url: string, init: RequestInit) => {
       assert.equal(url, `${origin}${chat.path}`);
       assert.equal(new Headers(init.headers).get("Authorization"), "Bearer test-only-value");
-      assert.equal(new Headers(init.headers).get("X-Egakumi-Profile"), null);
       assert.equal(init.redirect, "error");
       assert.deepEqual(JSON.parse(String(init.body)), buildTextGenerationRequest(chat, options));
       if (!stream) return Response.json({ choices: [{ message: { content: "確認" } }] });

@@ -36,7 +36,7 @@ OpenAIの`api-version`例外とCohere Embedのquery禁止を、この入力検�
 
 ## 変更する場所
 
-操作の基本設定と、任意のモデル名別差分`modelSettings`を対象APIのJSONで管理します。クライアントはAPI・操作と本文のモデル名を指定し、APIMがモデル名・別名から内部設定を自動選択します。Portalや試験CLIへprofile選択や`X-Egakumi-Profile`の付与を追加しません。残る旧ヘッダーは選択・値数/ID検査に使わず、下流転送前に削除します。一つのモデルの設定は一意に取得し、profiles・defaultProfile・modalitiesは使いません。別名は操作直下のmodelAliasesへまとめます。購読利用枠やCM接続profileは対象外です。
+操作の基本設定と、任意のモデル名別差分`modelSettings`を対象APIのJSONで管理します。クライアントはAPI・操作と本文のモデル名を指定し、APIMがモデル名・別名から内部設定を自動選択します。別名は操作直下の`modelAliases`にまとめます。
 
 非JSON操作の本文サイズ確認は、操作の基本設定の`requestBodySizeCheck`で指定します。未指定／`actual`は共有部品で申告・実受信サイズを、`declared`は申告サイズだけを確認します。標準の音声認識・音声ファイルの文字起こし・画像編集・音声合成・Document解析の5操作に`declared`を指定します。前の3操作はサイズ検査だけの本文全量読取りを省き、申告がない場合などの実サイズによる独自413は行いません。音声合成は[SSML部品](../policies/fragments/request/core-speech-ssml-guard/README.md)で本文を一度読み、実サイズと既存の宣言条件を確認します。共有部品の申告超過による早期413は維持します。Document解析もサイズ確認だけの全量読取りを撤去し、原本と提供元JSONを本文変換なしで転送します。[共有の本文サイズ確認](../policies/fragments/request/core-model-limits/README.md)を参照してください。
 
