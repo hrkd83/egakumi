@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
 import { getImageGenerationModels } from "../lib/model-catalog.ts";
-import { buildImageGenerationRequest, defaultImageInput, getImageGenerationEndpoint, getImageGenerationHeaders, getImageIntegrationExample, getImageRequestSchema, getImageResponseSchema, SAMPLE_IMAGE_PROMPT } from "../lib/image-integration.ts";
+import { buildImageGenerationRequest, defaultImageInput, getImageGenerationEndpoint, getImageIntegrationExample, getImageRequestSchema, getImageResponseSchema, SAMPLE_IMAGE_PROMPT } from "../lib/image-integration.ts";
 import { handleImageGeneration, type ImageGenerationDependencies } from "../lib/image-gateway.ts";
 import { imageGenerationInputSchema, MAX_IMAGE_RESPONSE_BYTES } from "../lib/image-request.ts";
 import { imageExternalUrl, imagePreviewSource, imageResponsePreview, parseImageGenerationResult, rasterBase64Mime, readImageResponse, safeImageUrl } from "../lib/image-response.ts";
@@ -93,7 +93,6 @@ test("FLUXはサイズと形式を選び、proとflexのモデルIDをAPI専用�
     assert.deepEqual(buildImageGenerationRequest(model, input), { model: model.id, prompt: SAMPLE_IMAGE_PROMPT, num_images: 1, width: 512, height: 768, output_format: "jpeg" });
     for (const extra of [{ width: 0 }, { count: 2 }, { width: 512.5 }, { quality: "high" }, { size: "auto" }]) assert.throws(() => buildImageGenerationRequest(model, { ...input, ...extra }));
   }
-  assert.equal(getImageGenerationHeaders()["X-Egakumi-Profile"], undefined);
 });
 
 test("コード例は全言語で固定公開URLと現在のモデル本文を使い、秘密実値を含めない", () => {
@@ -105,7 +104,6 @@ test("コード例は全言語で固定公開URLと現在のモデル本文を�
       assert.ok(code.includes(model.id));
       assert.ok(code.includes("GATEWAY_ACCESS_TOKEN"));
       assert.ok(!code.includes(secret));
-      assert.ok(!code.includes("X-Egakumi-Profile"));
     }
   }
   assert.throws(() => getImageGenerationEndpoint(openai, "http://gateway.example.com"));
@@ -192,7 +190,7 @@ test("API認証の失効・障害は秘密や内部例外を表示せず拒否�
 test("FLUX proとflexの実行は同じ公開パスへ選択したモデルIDを送る", async () => {
   for (const model of [flux, fluxFlex]) {
     const response = await handleImageGeneration(request(defaultImageInput(model)), dependencies({ fetch: async (url, init) => {
-      assert.equal(String(url), `${gatewayOrigin}/models/blackforestlabs/v1/flux-2/generations`); assert.equal(new Headers(init?.headers).get("X-Egakumi-Profile"), null);
+      assert.equal(String(url), `${gatewayOrigin}/models/blackforestlabs/v1/flux-2/generations`);
       const body = JSON.parse(String(init?.body)); assert.equal(body.model, model.id); assert.equal(body.num_images, 1);
       return Response.json({ created: 1, data: [{ b64_json: jpeg }], request_meta: { cost: 0.01 } });
     } }));

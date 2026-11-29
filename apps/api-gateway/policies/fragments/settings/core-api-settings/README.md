@@ -21,8 +21,6 @@ JSON文字列をさらにJSONへ入れる二重のエスケープを避け、配
 
 `modelSettings`と`modelAliases`を使わない操作は、本文を読まず基本設定を返します。個別の差分がないモデルも基本設定を使い、モデル選択部品では`allowedModels`による追加の利用許可は確認しません。別名は操作直下の`modelAliases`で一意に定義します。後段のモデル一覧・能力表の照合と固定URIの選択は、続く棚卸の対象です。
 
-段階2ではAPI・操作とモデル名から内部設定を自動選択し、クライアントにprofileを選ばせません。`X-Egakumi-Profile`の有無・値は選択条件に使わず、値数・IDの検査や、そのヘッダーを理由とする403も撤去します。下流転送前の削除だけを清掃として残します。選択した操作制約、モデルalias、FLUXの固定上流URIと監査への受渡しは維持します。
-
 内部`profiles`・`defaultProfile`・`modalities`は廃止し、一つのモデルから一つの設定を取得する形に整理します。`settingId`は既存監査の`profileId`へ転記するラベルで、クライアントが選択する値ではありません。購読利用枠profileやCMの接続`profileName`は変更対象外です。[操作設定の部品](../../request/core-api-operation-settings/README.md)で選択処理を確認できます。
 
 通常HTTPでは、`context.Operation.Id`に対応する専用backendの情報を監査へ反映します。
