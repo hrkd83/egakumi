@@ -229,22 +229,28 @@ class ProtocolConfigurationTests(unittest.TestCase):
         self.assertEqual(len(apis), 2)
         self.assertEqual(apis[0]["productId"], apis[1]["productId"])
 
-    def test_provider_keys_are_only_external_key_vault_references(self):
+    def test_provider_keys_use_only_non_reserved_secrets_in_the_apim_vault(self):
         raw = bound_external_coverage()
         api = next(a for a in raw["apiDefinitions"] if a["name"] == "sample-rest-v1")
         # 外部サービス向けのキーをKey Vault参照として設定します。
         api.update(backendService="external", backendUrl="https://provider.example.com/rest")
         api.pop("backendPath", None)
-        api["backendAuthentication"] = {"mode": "keyVaultHeader", "headerName": "Authorization", "headerValuePrefix": "Bearer ", "secretIdentifier": "https://fixture.vault.azure.net/secrets/registered-provider"}
+        stem = f"{raw['environmentName']}-{raw['productName']}"
+        vault_name = f"kv-{stem}-api"
+        vault = f"https://{vault_name}.vault.azure.net/secrets/"
+        api["backendAuthentication"] = {"mode": "keyVaultHeader", "headerName": "Authorization", "headerValuePrefix": "Bearer ", "secretIdentifier": vault + "registered-provider"}
         # Key Vaultの読取許可を明示的に切り替えて検証します。
         raw["services"]["grantApimSecretAccess"] = False
         with self.assertRaisesRegex(configuration.ConfigurationError, "grantApimSecretAccess"):
             self.normalize(raw)
         raw["services"]["grantApimSecretAccess"] = True
-        stem = self.normalize(raw)["resourceStem"]
-        tls_vault = ".".join((f"kv-{stem}-tls", "vault.azure.net"))
-        api["backendAuthentication"]["secretIdentifier"] = f"https://{tls_vault}/secrets/registered-provider"
-        with self.assertRaisesRegex(configuration.ConfigurationError, "public TLS certificate vault"):
+        self.normalize(raw)
+        for other_vault in (f"kv-{stem}", f"kv-{stem}-tls", f"kv-{stem}-obo", "fixture"):
+            api["backendAuthentication"]["secretIdentifier"] = f"https://{other_vault}.vault.azure.net/secrets/registered-provider"
+            with self.subTest(vault=other_vault), self.assertRaisesRegex(configuration.ConfigurationError, "APIM Named Value vault"):
+                self.normalize(raw)
+        api["backendAuthentication"]["secretIdentifier"] = vault + "core-l7-ingress-secret"
+        with self.assertRaisesRegex(configuration.ConfigurationError, "reserved core-"):
             self.normalize(raw)
         api["backendAuthentication"]["secretIdentifier"] = "SENTINEL_RAW_KEY"
         with self.assertRaises(configuration.ConfigurationError) as caught: self.normalize(raw)

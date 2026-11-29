@@ -64,11 +64,31 @@ resource vaultPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@202
   properties: { privateDnsZoneConfigs: [{ name: 'vault', properties: { privateDnsZoneId: privateDnsZoneIds.keyVault } }] }
 }
 
+resource apimVaultPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
+  name: 'pe-${resourcePrefix}-kv-api'
+  location: location
+  tags: tags
+  properties: {
+    customNetworkInterfaceName: 'pe-${resourcePrefix}-kv-api-nic'
+    subnet: { id: privateEndpointSubnetId }
+    privateLinkServiceConnections: [{
+      name: 'vault'
+      properties: { privateLinkServiceId: serviceResourceIds.apimVault, groupIds: ['vault'] }
+    }]
+  }
+}
+resource apimVaultPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = {
+  parent: apimVaultPe
+  name: 'default'
+  properties: { privateDnsZoneConfigs: [{ name: 'vault', properties: { privateDnsZoneId: privateDnsZoneIds.keyVault } }] }
+}
+
 // PE が返す実 NIC の ID を使います。NIC 名や IP を subnet 名等から推測しません。
 // NIC は PE 作成中に Azure が生成するため、後段 module の入力として渡します。
 // 同じ deployment の静的 existing NIC 参照は、PE 完了前に評価され得るため使いません。
 var foundryNicIds = map(foundryPe.properties.networkInterfaces, nic => nic.id)
 var vaultNicIds = map(vaultPe.properties.networkInterfaces, nic => nic.id)
+var apimVaultNicIds = map(apimVaultPe.properties.networkInterfaces, nic => nic.id)
 // 実行時に判明する ID を module 引数にすることで、PE 完了後に NIC を読みます。
 // module は既存 NIC の参照だけを行い、新しい NIC や Private Endpoint は作りません。
 module foundryAddresses './private-endpoint-addresses.bicep' = {
@@ -79,7 +99,12 @@ module vaultAddresses './private-endpoint-addresses.bicep' = {
   name: 'vault-private-endpoint-addresses'
   params: { privateEndpointNicIds: vaultNicIds }
 }
+module apimVaultAddresses './private-endpoint-addresses.bicep' = {
+  name: 'apim-vault-private-endpoint-addresses'
+  params: { privateEndpointNicIds: apimVaultNicIds }
+}
 
 // 複数 NIC の IP 配列を平坦化し、重複を除いて後続 NSG にすべて渡します。
 output foundryPrivateIps array = union([], flatten(foundryAddresses.outputs.privateIpsByNic))
 output keyVaultPrivateIps array = union([], flatten(vaultAddresses.outputs.privateIpsByNic))
+output apimKeyVaultPrivateIps array = union([], flatten(apimVaultAddresses.outputs.privateIpsByNic))

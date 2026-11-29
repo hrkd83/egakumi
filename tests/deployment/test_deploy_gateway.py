@@ -34,6 +34,7 @@ def fixture():
     state['outputs']['gatewayFoundation'] = {
         'resourceGroup': groups['svc'], 'identityResourceGroup': groups['id'],
         'apimName': apim_name(config), 'vaultName': 'kv-' + stem,
+        'apimVaultName': 'kv-' + stem + '-api',
         'schemaIdentity': copy.deepcopy(state['outputs']['credentialBroker']['schemaIdentity']),
         'sqlServer': 'sql-' + stem + '.database.windows.net',
         'sqlPrivateEndpointId': '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.Network/privateEndpoints/pep-' + stem + '-sql',
@@ -142,6 +143,9 @@ class GatewayDeploymentTests(unittest.TestCase):
         foundation = gateway.foundation_inputs(config, state)
         self.assertEqual(foundation['sqlServer'], 'sql-' + config['resourceStem'] + '.database.windows.net')
         self.assertEqual(foundation['schemaIdentity'], state['outputs']['credentialBroker']['schemaIdentity'])
+        vault_name = f"kv-{config['resourceStem']}-api"
+        self.assertEqual(foundation['l7IngressSecretIdentifier'],
+            f'https://{vault_name}.vault.azure.net/secrets/core-l7-ingress-secret')
         self.assertEqual(state, original)
 
     def test_missing_core_inventory_stops_before_build_or_azure(self):
@@ -237,7 +241,9 @@ class GatewayDeploymentTests(unittest.TestCase):
             self.assertEqual(gateway.broker_secret(config, gateway.foundation_inputs(config, state), transport), '')
         generate.assert_not_called()
         self.assertEqual(transport.request.call_args.args[0], 'GET')
-        self.assertNotIn('getSecret', transport.request.call_args.args[1])
+        self.assertEqual(transport.request.call_args.args[1], gateway.group_scope(config)
+            + '/providers/Microsoft.KeyVault/vaults/kv-' + config['resourceStem']
+            + '-api/secrets/core-credential-broker-key?api-version=2023-07-01')
 
     def test_new_broker_key_is_created_only_after_confirmed_absence(self):
         config, state = fixture()

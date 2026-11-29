@@ -20,6 +20,7 @@ import ssl
 import time
 import uuid
 
+from deployment.helpers.portal_auth_certificate import public_tls_vault_name
 from operations.common import OperationContext, OperationError
 
 NETWORK_API = '2024-05-01'
@@ -41,7 +42,7 @@ def targets(ctx):
         raise OperationError('The recorded Application Gateway differs from the selected environment')
 
     vault_id = ctx.service_id('certificateVault')
-    vault = checked_name('kvtls-' + ctx.config['resourceStem'])
+    vault = checked_name(public_tls_vault_name(ctx.config['resourceStem']))
     expected_vault = prefix + ctx.config['resourceGroupNames']['svc'] + '/providers/Microsoft.KeyVault/vaults/' + vault
     if vault_id.casefold() != expected_vault.casefold():
         raise OperationError('The recorded public TLS vault differs from the selected environment')

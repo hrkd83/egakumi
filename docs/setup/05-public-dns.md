@@ -73,7 +73,7 @@ CM用Entraアプリのclient secretが必要な構成では、その秘密入力
 
 公開TLS Jobは固定版Posh-ACMEで検証用TXTを作成し、認証後に同じ検証値だけを回収します。有効な認証を再利用する場合は、新しいTXTを作成しないこともあります。失敗後のTXT残存はDNS担当者が当該注文と照合します。Entra所有確認TXTや、無関係な検証値を一括削除しません。
 
-証明書とACMEの更新状態は公開TLS用Key Vaultへ保存します。DNS用UAMIはparamsで指定し、公開TLS Jobへ関連付けます。定期更新時もそのIDで認証するため、構築端末での再サインインは不要です。
+証明書とACMEの更新状態は公開TLS用Key Vault `kv-<環境名>-<製品名>-tls` へ保存します。DNS用UAMIはparamsで指定し、公開TLS Jobへ関連付けます。定期更新時もそのIDで認証するため、構築端末での再サインインは不要です。
 
 `postprovision`は、公開ホスト名に最も長く一致するAzure DNSゾーンを探し、Gateway・PortalのAエイリアスを対象環境のAppGW Public IPリソースへ接続します。構築実行者には、ゾーンの読取とAレコード編集の権限が必要です。既存TTL・メタデータは保持し、別サービスを参照するレコードや同名CNAMEがあれば停止します。結果は`.local/<environment>/state/public-dns.json`へ保存します。
 

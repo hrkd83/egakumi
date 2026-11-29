@@ -86,6 +86,7 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         parameters = self.defaults("network")
         parameters.update(config={}, subnetPrefixes={"agw": "192.0.2.0/26", "apim": "198.51.100.0/26", "management": "203.0.113.0/26", "pep": "192.0.2.128/26", "portal": "198.51.100.128/26", "broker": "203.0.113.128/26", "audit": "203.0.113.192/26"},
                           foundryPrivateIps=["192.0.2.132"], keyVaultPrivateIps=["192.0.2.133"],
+                          apimKeyVaultPrivateIps=["192.0.2.138"],
                           auditPlatformBlobPrivateIps=["192.0.2.134"], auditFoundryBlobPrivateIps=["192.0.2.135"],
                           auditPrivateIp="203.0.113.196", eventHubPrivateIps=["192.0.2.136", "192.0.2.137"],
                           firewallPrivateIp="192.0.2.252",

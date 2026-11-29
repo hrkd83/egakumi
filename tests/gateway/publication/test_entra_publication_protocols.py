@@ -155,7 +155,7 @@ class ProtocolGraphTests(unittest.TestCase):
 def fresh_fixture():
     plan = {"apimId": APIM, "publishedApiIds": [APIM + "/apis/new-api"], "parameters": {
         "apiDefinitions": {"value": [{"name": "new-api", "productId": "model-users"}]},
-        "names": {"value": {"keyVault": "kv-fixture"}}, "l7IngressSecretIdentifier": {"value": ""}}}
+        "names": {"value": {"apimVault": "kv-fixture-api"}}, "l7IngressSecretIdentifier": {"value": ""}}}
     _, transport = fixture()
     transport.inventory = {GLOBAL: response(GLOBAL, {"value": '<policies><inbound /><backend /><outbound /><on-error /></policies>'})}
     for kind in ("apis", "policyFragments", "backends", "products", "namedValues", "subscriptions", "loggers", "diagnostics"):

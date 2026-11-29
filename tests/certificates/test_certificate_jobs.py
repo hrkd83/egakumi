@@ -50,7 +50,7 @@ class CertificateJobTests(TestCase):
         self.vm = self.subscription + '/resourceGroups/rg-fixture-maint/providers/Microsoft.Compute/virtualMachines/vm-fixture-mgmt'
         env = svc + '/providers/Microsoft.App/managedEnvironments/cae-fixture-certificate'
         registry = svc + '/providers/Microsoft.ContainerRegistry/registries/acrfixture'
-        storage_name, vault_name = 'certfixture', 'kv-public-fixture'
+        storage_name, vault_name = 'certfixture', 'kv-fixture-tls'
         storage = svc + '/providers/Microsoft.Storage/storageAccounts/' + storage_name
         self.vault_origin = f'https://{vault_name}.vault.azure.net'
         id_scope = svc + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
@@ -219,13 +219,26 @@ class CertificateJobTests(TestCase):
             transport.request.assert_not_called()
             save.assert_not_called()
 
+    def test_tls_job_rejects_bootstrap_bound_consistently_to_the_business_vault(self):
+        bootstrap = self.outputs['certificateBootstrap']
+        vault_name = 'kv-fixture'
+        bootstrap['certificateVaultName'] = vault_name
+        bootstrap['certificateSecretUri'] = f'https://{vault_name}.vault.azure.net/secrets/public-tls'
+        bootstrap['jobPlan']['tlsConfig']['keyVaultName'] = vault_name
+        transport, save = mock.Mock(), mock.Mock()
+        with self.assertRaisesRegex(ValueError, 'certificate job outputs differ'):
+            jobs.run_certificate_action(self.config, self.outputs, transport, save,
+                workspace=self.workspace, mode='tls', action='renew')
+        transport.request.assert_not_called()
+        save.assert_not_called()
+
     def test_obo_job_targets_the_dedicated_vault(self):
         self.config['gateway']['authentication'] = {
             'entra': {'audience': synthetic_id(30)},
             'credentialLogin': {'identity': {'clientId': synthetic_id(31)}, 'providerNames': ['graph-delegated']},
         }
         plan = self.outputs['certificateBootstrap']['jobPlan']
-        plan['gatewayOboConfig'] = {'vaultName': 'kvobo-fixture', 'certificateName': 'gateway-obo', 'validityMonths': 12}
+        plan['gatewayOboConfig'] = {'vaultName': 'kv-fixture-obo', 'certificateName': 'gateway-obo', 'validityMonths': 12}
         self.target = jobs._targets(self.config, self.outputs)
         template = jobs._template(self.job_definition('portal'), self.target, 'portal', 'initial',
                                   {'purpose': 'gateway-obo'}, 'a' * 32, self.image)

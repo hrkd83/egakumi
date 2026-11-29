@@ -11,7 +11,7 @@ import stat
 import time
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from .apim_naming import apim_name
+from .apim_naming import apim_name, apim_vault_name
 from .paths import local_paths
 
 
@@ -126,8 +126,7 @@ def plan_secret_registration(config, root, transport, credentials):
         current = _read_credential(config, secret_path(config, root, purpose), verify_registration=True)
         if current is None or not current.get("generation") or current["value"] != credentials[parameter]:
             raise ValueError("The owned ingress credential source could not be verified")
-        identity = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
-                    f"/providers/Microsoft.KeyVault/vaults/kv-{config['resourceStem']}/secrets/{name}")
+        identity = _apim_vault_id(config) + f"/secrets/{name}"
         result = transport.request("GET", identity + "?api-version=2024-11-01")
         status, body = result.get("statusCode"), result.get("body")
         if type(status) is int and status == 404:
@@ -351,11 +350,10 @@ def configure_named_values(config: dict, outputs: dict, transport, *, sleep=time
     realtime_on = realtime_enabled(config)
     ticket_on = owner_ticket_enabled(config)
     apim_id, _ = _own_apim(config, outputs)
-    vault_id = outputs.get("cleanup", {}).get("serviceResourceIds", {}).get("keyVault", "")
-    prefix = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}/providers/Microsoft.KeyVault/vaults/"
-    if not isinstance(vault_id, str) or not vault_id.lower().startswith(prefix.lower()) or '/' in vault_id[len(prefix):] or not re.fullmatch(r"kv-[a-z0-9-]+", vault_id[len(prefix):]):
+    vault_id = outputs.get("cleanup", {}).get("serviceResourceIds", {}).get("apimVault")
+    if not isinstance(vault_id, str) or vault_id.casefold() != _apim_vault_id(config).casefold():
         raise ValueError("Ingress secrets targeted a different Key Vault")
-    vault_name = vault_id.rsplit("/", 1)[-1]
+    vault_name = apim_vault_name(config["resourceStem"])
     deadline = time.monotonic() + timeout_seconds
     names = [SECRET_NAME] + ([TICKET_NAME] if ticket_on else [])
     for name in names:
@@ -364,3 +362,8 @@ def configure_named_values(config: dict, outputs: dict, transport, *, sleep=time
             "ownerTicketEnabled": ticket_on,
             "status": "management-plane-configured", "runtimeVerified": False,
             "trustBoundary": "AppGW HTTP(S) rewrite and APIM ingress validation"}
+
+
+def _apim_vault_id(config: dict) -> str:
+    return (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
+            f"/providers/Microsoft.KeyVault/vaults/{apim_vault_name(config['resourceStem'])}")

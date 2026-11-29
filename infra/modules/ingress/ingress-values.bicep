@@ -1,4 +1,4 @@
-// L7 proof and the Realtime owner ticket belong to the application vault and are
+// L7 proof and the Realtime owner ticket belong to the APIM vault and are
 // independent of the public certificate issuer. The orchestrator uses the same
 // protected source values across retry/redeploy.
 targetScope = 'resourceGroup'

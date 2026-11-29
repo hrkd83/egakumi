@@ -300,7 +300,7 @@
       "allow-audit-event-hubs-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-EVENT-HUBS",
         "direction": "Inbound",
-        "priority": 231,
+        "priority": 237,
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",
@@ -317,7 +317,7 @@
       "allow-audit-platform-blob-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-ARCHIVE",
         "direction": "Inbound",
-        "priority": 232,
+        "priority": 238,
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",
@@ -334,7 +334,7 @@
       "allow-audit-acr-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-ACR",
         "direction": "Inbound",
-        "priority": 233,
+        "priority": 239,
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",

@@ -1,10 +1,10 @@
 // アプリ実行IDには既存Key Vault、実行・初期化IDには既存ACRの組み込み権限を付与します。
 targetScope = 'resourceGroup'
 param vaultName string
+param apimVaultName string
 param registryName string
 param runtimeIdentity object
 param schemaIdentity object
-param apimPrincipalId string
 param legacyProviderNames array = []
 @secure()
 @description('初回に生成した内部認証鍵。空の場合は既存値を更新しません。')
@@ -15,9 +15,10 @@ param identityConfigured bool = false
 param oboVaultName string = ''
 param oboKeyName string = ''
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: vaultName }
+resource apimVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: apimVaultName }
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
 resource key 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(brokerKey)) {
-  parent: vault
+  parent: apimVault
   name: 'core-credential-broker-key'
   properties: { value: brokerKey, attributes: { enabled: true } }
 }
@@ -27,7 +28,7 @@ resource identityKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (identi
   name: 'core-oidc-identity'
   properties: { value: credentialIdentitySecret, attributes: { enabled: true } }
 }
-resource brokerSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = { parent: vault, name: 'core-credential-broker-key' }
+resource brokerSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = { parent: apimVault, name: 'core-credential-broker-key' }
 resource identitySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = { parent: vault, name: 'core-oidc-identity' }
 resource legacyProviderSecrets 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = [for name in legacyProviderNames: {
   parent: vault
@@ -44,12 +45,6 @@ resource brokerSecretAccess 'Microsoft.Authorization/roleAssignments@2022-04-01'
   scope: brokerSecret
   name: guid(brokerSecret.id, runtimeIdentity.principalId, kvSecretUser)
   properties: { roleDefinitionId: kvSecretUser, principalId: runtimeIdentity.principalId, principalType: 'ServicePrincipal' }
-  dependsOn: [key]
-}
-resource apimBrokerSecretAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: brokerSecret
-  name: guid(brokerSecret.id, apimPrincipalId, kvSecretUser)
-  properties: { roleDefinitionId: kvSecretUser, principalId: apimPrincipalId, principalType: 'ServicePrincipal' }
   dependsOn: [key]
 }
 resource identitySecretAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (identityConfigured) {
@@ -80,4 +75,4 @@ resource oboAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!e
   name: guid(oboKey.id, runtimeIdentity.principalId, oboSigner!.id)
   properties: { roleDefinitionId: oboSigner!.id, principalId: runtimeIdentity.principalId, principalType: 'ServicePrincipal' }
 }
-output keySecretUri string = '${vault.properties.vaultUri}secrets/core-credential-broker-key'
+output keySecretUri string = '${apimVault.properties.vaultUri}secrets/core-credential-broker-key'

@@ -17,7 +17,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 ## 正本とアドレス参照
 
 基本構成の正本は[infra/modules/network/nsg/core-rules.json](../../infra/modules/network/nsg/core-rules.json)のversion 5で、
-名称・方向・優先度・Allow/Deny・両ポート・プロトコル・アドレス参照・設計IDを定義する。
+名称・方向・優先度・Allow/Deny・両ポート・プロトコル・アドレス参照・設計IDを定義する。本文監査の追加規則は[監査用NSGの正本](../../infra/modules/network/nsg/audit-rules.json)に定義する。
 以下の表は固定集合の用途を示す。送信元ポートは全件Any。
 
 サブネットCIDRは構築入力から、単IPは構築した資源の割当IPから、PEは構築したPE NICの全IPから
@@ -30,8 +30,8 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | Bicep | 定義区間 |
 | --- | --- |
 | [network.bicep](../../infra/modules/network/network.bicep) | NSG、サブネット関連付け、静的基盤ルール、NSG診断 |
-| [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Key Vault全PE IP・終端拒否 |
-| [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP |
+| [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Key Vault全PE IP・監査のVIP／Event Hubs／Blob PE・終端拒否 |
+| [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP・監査用ACAの終端拒否 |
 | [credential-broker-network.bicep](../../infra/modules/network/credential-broker-network.bicep) | 共有SQL全PE IP・APIMからPortal／Brokerそれぞれの内部VIPへの許可 |
 | [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS・Graph OBO用Key Vault、証明書の状態保存BlobのPE間の許可 |
 
@@ -62,7 +62,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-audit-https-ingress` | 監査用ACAサブネットCIDR | APIM内部VIP /32 | TCP／443 | [監査用の規則定義](../../infra/modules/network/nsg/audit-rules.json) |
+| 120 | `allow-audit-https-ingress` | 監査用ACAサブネットCIDR | APIMサブネットCIDR | TCP／443 | `N-APIM-IN-AUDIT` |
 | 320 | `allow-api-management-ingress` | `ApiManagement`タグ | APIMサブネットCIDR | TCP／3443 | `N-APIM-IN-03` |
 | 321 | `allow-apim-ratelimits-counter-sync-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | UDP／4290 | `N-APIM-IN-COUNTER` |
 | 322 | `allow-apim-internal-cache-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | TCP／6381-6383 | `N-APIM-IN-CACHE` |
@@ -74,7 +74,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-foundry-https-egress` | APIMサブネットCIDR | Foundry PE全IP /32 | TCP／443 | `N-APIM-OUT-01` |
-| 221 | `allow-key-vault-https-egress` | APIMサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `N-APIM-OUT-03` |
+| 221 | `allow-key-vault-https-egress` | APIMサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | `N-APIM-OUT-03` |
 | 223 | `allow-broker-https-egress` | APIMサブネットCIDR | Broker内部VIP /32 | TCP／443 | `N-APIM-OUT-BROKER-HTTPS` |
 | 320 | `allow-storage-egress` | APIMサブネットCIDR | `Storage`タグ | TCP／443 | `N-APIM-OUT-04` |
 | 321 | `allow-sql-egress` | APIMサブネットCIDR | `Sql`タグ | TCP／1433 | `N-APIM-OUT-05` |
@@ -104,10 +104,10 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-apim-foundry-https-ingress` | APIMサブネットCIDR | Foundry PE全IP /32 | TCP／443 | `B-PE-05` |
-| 220 | `allow-appgw-key-vault-https-ingress` | AppGWサブネットCIDR | 公開TLS用Key Vault PE全IP /32 | TCP／443 | `B-PE-01` |
-| 221 | `allow-apim-key-vault-https-ingress` | APIMサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-02` |
+| 220 | `allow-appgw-key-vault-https-ingress` | AppGWサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-01` |
+| 221 | `allow-apim-key-vault-https-ingress` | APIMサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | `B-PE-02` |
 | 222 | `allow-aca-key-vault-https-ingress` | Portal・BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-03` |
-| 223 | `allow-mgmt-vm-key-vault-https-ingress` | 管理VM private IP /32 | 業務用・公開TLS用Key VaultのPE全IP /32 | TCP／443 | `B-PE-04` |
+| 223 | `allow-mgmt-vm-key-vault-https-ingress` | 管理VM private IP /32 | 業務用・APIM専用Key VaultのPE全IP /32 | TCP／443 | `B-PE-04` |
 | 224 | `allow-mgmt-vm-foundry-https-ingress` | 管理VM private IP /32 | Foundry PE全IP /32 | TCP／443 | `B-PE-06` |
 | 225 | `allow-mgmt-vm-sql-1433-ingress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-PE-IN-MGMT-SQL` |
 | 226 | `allow-aca-sql-1433-ingress` | Portal・BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `B-PE-07` |
@@ -115,10 +115,16 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 228 | `allow-mgmt-vm-acr-https-ingress` | 管理VM private IP /32 | ACR PE全IP /32 | TCP／443 | `B-PE-09` |
 | 229 | `allow-mgmt-vm-audit-platform-blob-https-ingress` | 管理VM private IP /32 | 基盤監査Storage（`collectPlatform`）のBlob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-AUDIT-PLATFORM-BLOB-HTTPS` |
 | 230 | `allow-mgmt-vm-audit-foundry-blob-https-ingress` | 管理VM private IP /32 | collectFoundry監査Storage Blob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-AUDIT-FOUNDRY-BLOB-HTTPS` |
+| 231 | `allow-appgw-public-tls-vault-https-ingress` | AppGWサブネットCIDR | 公開TLS用Key Vault PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
+| 232 | `allow-certificate-jobs-private-https-ingress` | 証明書用ACAサブネットCIDR | 公開TLS用・業務用Key Vault、ACR、証明書状態Blobの各PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
 | 233 | `allow-mgmt-vm-certificate-blob-https-ingress` | 管理VM private IP /32 | 証明書ジョブの状態Storage Blob PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
 | 234 | `allow-certificate-obo-vault-https-ingress` | 証明書用ACAサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
 | 235 | `allow-broker-obo-vault-https-ingress` | BrokerサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
 | 236 | `allow-management-obo-vault-https-ingress` | 管理VM private IP /32 | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
+| 237 | `allow-audit-event-hubs-https-ingress` | 監査用ACAサブネットCIDR | Event Hubs PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-EVENT-HUBS` |
+| 238 | `allow-audit-platform-blob-https-ingress` | 監査用ACAサブネットCIDR | 基盤監査StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ARCHIVE` |
+| 239 | `allow-audit-acr-https-ingress` | 監査用ACAサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ACR` |
+| 240 | `allow-broker-apim-key-vault-https-ingress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `B-PE-14` |
 
 ### Outbound
@@ -137,7 +143,7 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 220 | `allow-key-vault-https-egress` | 管理VM private IP /32 | 業務用・公開TLS用Key VaultのPE全IP /32 | TCP／443 | `B-MGMT-02` |
+| 220 | `allow-key-vault-https-egress` | 管理VM private IP /32 | 業務用・APIM専用Key VaultのPE全IP /32 | TCP／443 | `B-MGMT-02` |
 | 221 | `allow-acr-https-egress` | 管理VM private IP /32 | ACR PE全IP /32 | TCP／443 | `B-MGMT-03` |
 | 223 | `allow-foundry-https-egress` | 管理VM private IP /32 | Foundry PE全IP /32 | TCP／443 | `B-MGMT-21` |
 | 224 | `allow-sql-1433-egress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-MGMT-OUT-SQL` |
@@ -226,6 +232,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `N-BROKER-KEY-VAULT-HTTPS-EGRESS` |
 | 224 | `allow-obo-vault-https-egress` | BrokerサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
+| 225 | `allow-apim-key-vault-https-egress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
 | 221 | `allow-sql-1433-egress` | BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `N-BROKER-SQL-1433-EGRESS` |
 | 222 | `allow-acr-https-egress` | BrokerサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-BROKER-ACR-HTTPS-EGRESS` |
 | 223 | `allow-arm-https-egress` | BrokerサブネットCIDR | `AzureResourceManager`タグ | TCP／443 | `N-BROKER-ARM-HTTPS-EGRESS` |
@@ -235,6 +242,35 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 323 | `allow-mcr-egress` | BrokerサブネットCIDR | `MicrosoftContainerRegistry`タグ | TCP／443 | `N-BROKER-MCR-EGRESS` |
 | 324 | `allow-afd-first-party-egress` | BrokerサブネットCIDR | `AzureFrontDoor.FirstParty`タグ | TCP／443 | `N-BROKER-AFD-FIRST-PARTY-EGRESS` |
 | 4096 | `deny-any-egress` | Any | Any | Any／Any | `N-BROKER-DENY-ANY-EGRESS` |
+
+## 本文監査用ACA（`audit`）
+
+受信はFirewallで検査したAPI通信とACAの基盤通信を許可する。中継からAPIMへの送信と、監査データ送信・索引作成に使うPrivate Endpointへの送信を許可する。公開HTTPS送信はUDRでFirewallへ転送し、そこで宛先を制御する。 [監査経路](../reference/audit/gateway-payload-audit-design.md#通信経路)
+
+### Inbound
+
+| 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
+| --- | --- | --- | --- | --- | --- |
+| 120 | `allow-firewall-https-ingress` | FirewallサブネットCIDR | 監査用ACAサブネットCIDR | TCP／443, 31443 | `N-AUDIT-IN-FIREWALL` |
+| 320 | `allow-azure-load-balancer-ingress` | `AzureLoadBalancer`タグ | 監査用ACAサブネットCIDR | TCP／30000-32767 | `N-AUDIT-IN-LOAD-BALANCER` |
+| 330 | `allow-aca-internal-ingress` | 監査用ACAサブネットCIDR | 監査用ACAサブネットCIDR | Any／Any | `N-AUDIT-IN-ACA-INTERNAL` |
+| 4096 | `deny-any-ingress` | Any | Any | Any／Any | `N-AUDIT-IN-TERMINAL` |
+
+### Outbound
+
+| 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
+| --- | --- | --- | --- | --- | --- |
+| 120 | `allow-apim-https-egress` | 監査用ACAサブネットCIDR | APIM内部VIP /32 | TCP／443 | `N-AUDIT-OUT-APIM` |
+| 121 | `allow-event-hubs-https-egress` | 監査用ACAサブネットCIDR | Event Hubs PE全IP /32 | TCP／443 | `N-AUDIT-OUT-EVENT-HUBS` |
+| 122 | `allow-audit-platform-blob-https-egress` | 監査用ACAサブネットCIDR | 基盤監査StorageのBlob PE全IP /32 | TCP／443 | `N-AUDIT-OUT-ARCHIVE` |
+| 123 | `allow-acr-https-egress` | 監査用ACAサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-AUDIT-OUT-ACR` |
+| 320 | `allow-entra-egress` | 監査用ACAサブネットCIDR | `AzureActiveDirectory`タグ | TCP／443 | `N-AUDIT-OUT-ENTRA` |
+| 321 | `allow-monitor-egress` | 監査用ACAサブネットCIDR | `AzureMonitor`タグ | TCP／443 | `N-AUDIT-OUT-MONITOR` |
+| 322 | `allow-mcr-egress` | 監査用ACAサブネットCIDR | `MicrosoftContainerRegistry`タグ | TCP／443 | `N-AUDIT-OUT-MCR` |
+| 323 | `allow-afd-first-party-egress` | 監査用ACAサブネットCIDR | `AzureFrontDoor.FirstParty`タグ | TCP／443 | `N-AUDIT-OUT-AFD` |
+| 330 | `allow-aca-internal-egress` | 監査用ACAサブネットCIDR | 監査用ACAサブネットCIDR | Any／Any | `N-AUDIT-OUT-ACA-INTERNAL` |
+| 340 | `allow-firewall-routed-public-https-egress` | 監査用ACAサブネットCIDR | `Internet`タグ | TCP／443 | `N-AUDIT-OUT-HTTPS` |
+| 4096 | `deny-any-egress` | Any | Any | Any／Any | `N-AUDIT-OUT-TERMINAL` |
 
 ## NSGの診断
 
@@ -248,7 +284,7 @@ NSGはstatefulなので、受信で許可した接続の応答のための逆方
 
 AppGWとAPIMのAzureLoadBalancer受信は、送信元タグ以外をAnyに統一して明示する。
 全NSGの受信末尾にDenyを置く。
-APIM、管理VM、Portal・Broker・証明書の各ACAの送信末尾にもDenyを置く。AppGWとPEの送信末尾には置かない。
+APIM、管理VM、Portal・Broker・証明書・本文監査の各ACAの送信末尾にもDenyを置く。AppGWとPEの送信末尾には置かない。
 
 標準AppGW v2はInternet向け送信包括許可を必要とするため、既定Outbound許可を維持する。
 AppGWの3件の明示送信Allowは通信設計の記録でもあり、これらだけで送信範囲を限定したとは解釈しない。

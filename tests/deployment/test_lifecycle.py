@@ -261,10 +261,10 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertNotIn("services", outputs)
         actual = lifecycle.state_from_outputs(self.config, outputs)
         self.assertEqual(actual["serviceResourceIds"], outputs["cleanup"]["serviceResourceIds"])
-        self.assertEqual(set(actual["serviceResourceIds"]), {"keyVault", "certificateVault", "foundry", "apim"})
-        self.assertTrue(actual["serviceResourceIds"]["certificateVault"].endswith("/vaults/kvtls-" + self.config["resourceStem"]))
+        self.assertEqual(set(actual["serviceResourceIds"]), {"keyVault", "apimVault", "certificateVault", "foundry", "apim"})
+        self.assertTrue(actual["serviceResourceIds"]["certificateVault"].endswith(f"/vaults/kv-{self.config['resourceStem']}-tls"))
         self.assertEqual(actual["serviceLocations"], {
-            "keyVault": "japaneast", "certificateVault": "japaneast", "foundry": "eastus2", "apim": "japaneast"})
+            "keyVault": "japaneast", "apimVault": "japaneast", "certificateVault": "japaneast", "foundry": "eastus2", "apim": "japaneast"})
         self.assertNotIn("sshPublicKeyFile", json.dumps(actual))
 
     def test_registered_providers_only_read_and_never_register(self):

@@ -635,7 +635,9 @@ class ConfigurationTests(unittest.TestCase):
         actual = self.normalize(raw)
         self.assertEqual(actual["resourceStem"], "test-" + "p" * 12)
         self.assertEqual(len("ca-" + actual["resourceStem"] + "-credentials"), 32)
-        self.assertEqual(len("kvtls-" + actual["resourceStem"]), 23)
+        for purpose in ("api", "tls", "obo"):
+            with self.subTest(purpose=purpose):
+                self.assertEqual(len(f"kv-{actual['resourceStem']}-{purpose}"), 24)
         for field, value, limit in (("environmentName", "x" * 5, 4), ("productName", "p" * 13, 12)):
             with self.subTest(field=field), self.assertRaisesRegex(configuration.ConfigurationError, f"{field}.*maximum {limit} characters"):
                 self.normalize({**fixture(), field: value})

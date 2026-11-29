@@ -169,6 +169,7 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                     'identityResourceGroup': config['resourceGroupNames']['id'],
                     'apimName': apim_name(config),
                     'vaultName': 'kv-' + stem,
+                    'apimVaultName': 'kv-' + stem + '-api',
                     'sqlServer': 'sql-' + stem + '.database.windows.net',
                     'schemaIdentity': {'id': id_base + names['schemaIdentity']},
                     'environmentName': 'cae-' + stem,

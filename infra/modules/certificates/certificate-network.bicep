@@ -19,7 +19,7 @@ param blobPrivateDnsZoneId string
 param acmeIssuerHost string
 
 resource tlsVaultPe 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${stem}-tls-vault'
+  name: 'pe-${stem}-kv-tls'
   location: location
   tags: tags
   properties: {
@@ -31,7 +31,7 @@ resource tlsVaultPe 'Microsoft.Network/privateEndpoints@2025-01-01' = {
   }
 }
 resource oboVaultPe 'Microsoft.Network/privateEndpoints@2025-01-01' = if (!empty(oboVaultId)) {
-  name: 'pe-${stem}-obo-vault'
+  name: 'pe-${stem}-kv-obo'
   location: location
   tags: tags
   properties: {

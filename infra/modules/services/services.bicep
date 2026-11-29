@@ -43,8 +43,6 @@ param vaultSkuName string = 'standard'
 param vaultRetentionDays int = 90
 @description('Key Vault の完全削除保護を有効にするか。一度有効にすると保持期間中は無効化できません。')
 param vaultPurgeProtection bool = true
-@description('APIM が証明書等を管理面から取得するため、Key Vault の trusted services 例外を有効にする内部指定。一般の公開アクセスは無効のままです。')
-param allowApimKeyVaultControlPlane bool = false
 @description('Foundry プロジェクトのテレメトリー送信先。接続設定だけで Agent は作成しません。')
 param applicationInsightsResourceId string = ''
 @secure()
@@ -57,27 +55,33 @@ param projectDisplayName string = 'egakumi'
 @description('Foundry 共有プロジェクトの用途説明。モデルや Agent をどの目的で配置するかを示します。')
 param projectDescription string = 'Shared project for model, agent, and tool capabilities.'
 
-// 証明書と接続資格情報の格納先。通常のデータ操作は RBAC と PE で保護します。
-// APIM の custom hostname 証明書取得は、VNet から到達できても trusted services
-// 例外が必要です。PNA Disabled は維持し、認証・対象 KV 内の権限も別途必要です。
-// https://learn.microsoft.com/azure/api-management/breaking-changes/trusted-service-connectivity-retirement-march-2026
+var vaultProperties = union({
+  tenantId: tenantId
+  sku: { family: 'A', name: vaultSkuName }
+  enableRbacAuthorization: true
+  enableSoftDelete: true
+  softDeleteRetentionInDays: vaultRetentionDays
+  enabledForDeployment: false
+  enabledForDiskEncryption: false
+  enabledForTemplateDeployment: false
+  publicNetworkAccess: 'Disabled'
+  accessPolicies: []
+}, vaultPurgeProtection ? { enablePurgeProtection: true } : {})
+
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: names.keyVault
   location: location
   tags: tags
-  properties: union({
-    tenantId: tenantId
-    sku: { family: 'A', name: vaultSkuName }
-    enableRbacAuthorization: true
-    enableSoftDelete: true
-    softDeleteRetentionInDays: vaultRetentionDays
-    enabledForDeployment: false
-    enabledForDiskEncryption: false
-    enabledForTemplateDeployment: false
-    publicNetworkAccess: 'Disabled'
-    networkAcls: { defaultAction: 'Deny', bypass: allowApimKeyVaultControlPlane ? 'AzureServices' : 'None', ipRules: [], virtualNetworkRules: [] }
-    accessPolicies: []
-  }, vaultPurgeProtection ? { enablePurgeProtection: true } : {})
+  properties: union(vaultProperties, { networkAcls: { defaultAction: 'Deny', bypass: 'None', ipRules: [], virtualNetworkRules: [] } })
+}
+
+// Named Value の管理プレーン取得だけに信頼済みサービスの例外を残します。
+// https://learn.microsoft.com/azure/api-management/breaking-changes/trusted-service-connectivity-retirement-march-2026
+resource apimVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: names.apimVault
+  location: location
+  tags: tags
+  properties: union(vaultProperties, { networkAcls: { defaultAction: 'Deny', bypass: 'AzureServices', ipRules: [], virtualNetworkRules: [] } })
 }
 
 // モデルとプロジェクトを保持する Foundry アカウント。ローカル API key 認証を無効にします。
@@ -209,6 +213,16 @@ resource vaultMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview'
   scope: vault
   properties: diagnosticSettingProperties['vault-metrics']
 }
+resource apimVaultLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'core-audit'
+  scope: apimVault
+  properties: diagnosticSettingProperties['apim-vault-logs']
+}
+resource apimVaultMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'core-metrics'
+  scope: apimVault
+  properties: diagnosticSettingProperties['apim-vault-metrics']
+}
 // Foundryの管理・推論メタデータをLAWとFoundry側リージョンの監査Storageへ送ります。
 resource foundryAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-audit'
@@ -244,7 +258,7 @@ resource apimMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
   properties: diagnosticSettingProperties['apim-metrics']
 }
 
-output serviceResourceIds object = { keyVault: vault.id, foundry: foundry.id, project: project.id, apim: apim.id }
+output serviceResourceIds object = { keyVault: vault.id, apimVault: apimVault.id, foundry: foundry.id, project: project.id, apim: apim.id }
 output principalIds object = { foundry: foundry.identity.principalId, project: project.identity.principalId, apim: apim.identity.principalId }
 output foundryEndpoint string = 'https://${foundry.name}.services.ai.azure.com'
 output foundryOpenAiEndpoint string = 'https://${foundry.name}.openai.azure.com'

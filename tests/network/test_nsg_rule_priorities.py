@@ -59,12 +59,13 @@ class NsgRulePriorityTests(unittest.TestCase):
                    'broker': prefix+'.3.0/26'}
         sets = {k: [prefix+'.1.'+str(i), prefix+'.1.'+str(i+1)] for k, i in
                 (('foundry', 4), ('keyVault', 6), ('registry', 8), ('sql', 10),
-                 ('auditPlatformBlob', 12), ('auditFoundryBlob', 14))}
+                 ('auditPlatformBlob', 12), ('auditFoundryBlob', 14), ('apimKeyVault', 16))}
         if not multiple: sets = {k: v[:1] for k, v in sets.items()}
         ips = {'apim': prefix+'.2.68', 'portal': prefix+'.2.196', 'management': prefix+'.2.132', 'broker': prefix+'.3.4',
                'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'}
         return {'config': {'subnetPrefixes': subnets}, 'resourcePrefix': 'test-fixture', 'subnetPrefixes': subnets,
                 'foundryPrivateIps': sets['foundry'], 'keyVaultPrivateIps': sets['keyVault'],
+                'apimKeyVaultPrivateIps': sets['apimKeyVault'],
                 'auditPlatformBlobPrivateIps': sets['auditPlatformBlob'],
                 'auditFoundryBlobPrivateIps': sets['auditFoundryBlob'],
                 'managementPrivateIp': ips['management'], 'firewallPublicIpAddress': ips['firewallPublic'],
@@ -354,6 +355,32 @@ class NsgRulePriorityTests(unittest.TestCase):
         portal_ingress = [canonical(rule) for rule in rules['portal'].values() if rule['direction'] == 'Inbound']
         self.assertFalse(any(subnet['apim'] in rule['source'] for rule in portal_ingress))
         self.assertTrue(all(subnet['portal'] not in rule['destination'] for rule in broker if rule['direction'] == 'Outbound'))
+
+    def test_apim_private_vault_routes_match_the_runtime_and_maintenance_boundaries(self):
+        parameters = self.parameters()
+        compiled = self.compiled_rules(parameters)
+        ips = parameters['__sets']
+        apim_vault = {f'{ip}/32' for ip in ips['apimKeyVault']}
+        business_vault = {f'{ip}/32' for ip in ips['keyVault']}
+        def destination(group, name):
+            return set(canonical(compiled[group][name])['destination'])
+        self.assertEqual(destination('apim', 'allow-key-vault-https-egress'), apim_vault)
+        self.assertEqual(destination('pep', 'allow-apim-key-vault-https-ingress'), apim_vault)
+        self.assertEqual(destination('broker', 'allow-apim-key-vault-https-egress'), apim_vault)
+        self.assertEqual(destination('pep', 'allow-broker-apim-key-vault-https-ingress'), apim_vault)
+        self.assertEqual(destination('broker', 'allow-key-vault-https-egress'), business_vault)
+        self.assertEqual(destination('management', 'allow-key-vault-https-egress'), business_vault | apim_vault)
+        self.assertEqual(destination('pep', 'allow-mgmt-vm-key-vault-https-ingress'), business_vault | apim_vault)
+        for group in ('agw', 'portal'):
+            for rule in compiled[group].values():
+                if rule['access'] == 'Allow' and rule['direction'] == 'Outbound':
+                    self.assertTrue(apim_vault.isdisjoint(canonical(rule)['destination']))
+
+        subnets = self.resolve('network', self.templates['network']['resources']['vnet']['properties']['subnets'],
+                               parameters)
+        vault_service_subnets = [item['name'] for item in subnets if {'service': 'Microsoft.KeyVault'}
+                                 in item['properties'].get('serviceEndpoints', [])]
+        self.assertEqual(vault_service_subnets, ['ApiManagementSubnet'])
 
     def test_staging_listener_ingress_and_portal_callback_use_distinct_sources(self):
         parameters = self.parameters()

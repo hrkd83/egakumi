@@ -72,11 +72,12 @@ def publication_fixture():
             operations=[{"name": "invoke", "method": "POST", "urlTemplate": "/invoke"}],
             authorization={"mode": "subscriptionKey",
                 "operationConstraints": {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 32768}}})
-    names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture",
+    names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
         "foundry": "aif-test-fixture", "project": "proj-test-fixture"}
     svc = publish._scope(config, "svc")
     ids = {key: svc + "/providers/" + value + "/" + names[key] for key, value in {
-        "apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults", "foundry": "Microsoft.CognitiveServices/accounts"}.items()}
+        "apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
+        "apimVault": "Microsoft.KeyVault/vaults", "foundry": "Microsoft.CognitiveServices/accounts"}.items()}
     identity_id = publish._scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-fixture-certificate"
     client_id = "33333333-3333-4333-8333-333333333333"
     state = {**{key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")},
@@ -89,28 +90,40 @@ def publication_fixture():
 
 
 class BackendSecretAccessTests(unittest.TestCase):
-    def test_an_explicit_backend_uses_its_secret_scope_instead_of_vault_wide_access(self):
+    def test_an_explicit_backend_uses_the_dedicated_apim_vault_and_its_role_assignment(self):
         config, state = publication_fixture()
-        vault = state["serviceResourceIds"]["keyVault"]
+        vault = state["serviceResourceIds"]["apimVault"]
         host = ".".join((vault.rsplit("/", 1)[-1], "vault.azure.net"))
-        scope = vault + "/secrets/provider"
-        path = scope + "/providers/Microsoft.Authorization/roleAssignments"
+        path = vault + "/providers/Microsoft.Authorization/roleAssignments"
         principal = str(uuid4())
-        assignment = {"principalId": principal, "scope": scope, "roleDefinitionId":
+        assignment = {"principalId": principal, "roleDefinitionId":
             "/subscriptions/" + config["subscriptionId"]
             + "/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6"}
         definitions = [{"operations": [], "backendAuthentication": {"mode": "keyVaultHeader",
             "secretIdentifier": f"https://{host}/secrets/provider"}}]
         apim = {"identity": {"principalId": principal}}
-        for allowed_scope in (scope, vault):
-            with self.subTest(valid=allowed_scope == scope):
+        for allowed_scope in (vault, state["serviceResourceIds"]["keyVault"], vault + "/secrets/provider"):
+            with self.subTest(allowed_scope=allowed_scope):
                 transport = Transport({path: ok({"value": [{"properties": {**assignment, "scope": allowed_scope}}]})})
-                if allowed_scope == scope:
+                if allowed_scope == vault:
                     publish.verify_backend_secret_access(config, definitions, vault, apim, transport)
                 else:
-                    with self.assertRaisesRegex(ValueError, "at each configured backend secret"):
+                    with self.assertRaisesRegex(ValueError, "on the dedicated APIM Vault"):
                         publish.verify_backend_secret_access(config, definitions, vault, apim, transport)
                 self.assertEqual([call[0] for call in transport.calls], ["GET"])
+
+    def test_nonowned_versioned_or_internal_backend_secret_stops_before_rbac_readback(self):
+        config, state = publication_fixture()
+        vault = state["serviceResourceIds"]["apimVault"]
+        host = ".".join((vault.rsplit("/", 1)[-1], "vault.azure.net"))
+        business_vault = state["outputs"]["names"]["keyVault"]
+        for identifier in (f"https://{business_vault}.vault.azure.net/secrets/example",
+                           f"https://{host}/secrets/example/version", f"https://{host}/secrets/CORE-l7-ingress-secret"):
+            definitions = [{"backendAuthentication": {"mode": "keyVaultHeader", "secretIdentifier": identifier}}]
+            transport = Transport({})
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(ValueError, "A Key Vault backend"):
+                publish.verify_backend_secret_access(config, definitions, vault, {}, transport)
+            self.assertEqual(transport.calls, [])
 
 
 class SubscriptionProductReadbackTests(unittest.TestCase):
@@ -232,7 +245,7 @@ class PublicationTests(unittest.TestCase):
             "provisioningState": "Succeeded", "outputs": {"publishedApiResourceIds": {"value": [ids["apim"] + "/apis/model"]}}}})
         for name in (publish.ingress.SECRET_NAME, publish.ingress.TICKET_NAME):
             self.inventory[ids["apim"] + "/namedValues/" + name] = ok({"properties": {"keyVault": {
-                "secretIdentifier": "https://" + names["keyVault"] + ".vault.azure.net/secrets/" + name,
+                "secretIdentifier": "https://" + names["apimVault"] + ".vault.azure.net/secrets/" + name,
                 "lastStatus": {"code": "Success"}}}})
         self.old_rule = {"name": "existing-apim-rule", "ruleType": "ApplicationRule", "targetFqdns": ["existing.example.com"]}
         self.other_collection = {"name": "allow-vm-egress", "priority": 210, "rules": [{"name": "keep-vm", "targetFqdns": ["vm.example.com"]}]}
@@ -266,7 +279,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_standard_service_names_share_the_environment_product_stem(self):
         self.assertEqual(self.plan["parameters"]["names"]["value"], {
-            "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture",
+            "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
             "foundry": "aif-test-fixture", "project": "proj-test-fixture"})
         state = copy.deepcopy(self.state)
         state["outputs"]["names"]["additionalService"] = "fixture-extra"
@@ -335,15 +348,18 @@ class PublicationTests(unittest.TestCase):
         environment_id=app_id.split("/containerApps/",1)[0]+"/managedEnvironments/cae-"+config["resourceStem"]+"-broker"
         broker_principal="88888888-8888-4888-8888-888888888888"
         url="https://"+names["application"]+".internal.fixture.azurecontainerapps.io"
+        apim_vault_name = plan["parameters"]["names"]["value"]["apimVault"]
+        shared_key_uri = f"https://{apim_vault_name}.vault.azure.net/secrets/core-credential-broker-key"
         inventory={identity_id:ok({"id":identity_id,"properties":{"principalId":broker_principal}}),
           app_id:ok({"id":app_id,"identity":{"userAssignedIdentities":{identity_id:{}}},"properties":{"managedEnvironmentId":environment_id,
               "provisioningState":"Succeeded","latestReadyRevisionName":"ready-001","latestRevisionName":"ready-001",
-              "configuration":{"ingress":{"fqdn":url[8:],"external":True,"allowInsecure":False}},
+              "configuration":{"ingress":{"fqdn":url[8:],"external":True,"allowInsecure":False},
+                "secrets":[{"name":"broker-key","keyVaultUrl":shared_key_uri,"identity":identity_id}]},
               "template":{"containers":[{"image":"fixture.azurecr.io/credential-broker@sha256:"+"a"*64,
                   "probes":[{"type":"Readiness","httpGet":{"path":"/health/gateway-caller-v1","port":8000,"scheme":"HTTP"}}]}]}}}),
           plan["apimId"]+"/backends/credential-broker":ok({"properties":{"url":url}}),
           plan["apimId"]+"/namedValues/core-credential-broker-url":ok({"properties":{"displayName":"core-credential-broker-url","secret":False,"value":url}}),
-          plan["apimId"]+"/namedValues/core-credential-broker-secret":ok({"properties":{"secret":True,"keyVault":{"secretIdentifier":"https://kv-"+config["resourceStem"]+".vault.azure.net/secrets/core-credential-broker-key"}}})}
+          plan["apimId"]+"/namedValues/core-credential-broker-secret":ok({"properties":{"secret":True,"keyVault":{"secretIdentifier":shared_key_uri}}})}
         revision_id = app_id + "/revisions/ready-001"
         inventory[revision_id] = ok({"id": revision_id, "properties": {
             "active": True, "healthState": "Healthy",
@@ -520,7 +536,7 @@ class PublicationTests(unittest.TestCase):
                             for method, _, _, _ in transport.calls))
 
     def test_broker_prerequisites_are_required_before_api_publication(self):
-        for failure in ("bootstrap","not-ready","wrong-backend","wrong-secret","broker-role","second-pool-role"):
+        for failure in ("bootstrap","not-ready","wrong-backend","wrong-secret","broker-vault","broker-role","second-pool-role"):
             config,plan,apim,inventory,assignment_path=self.credential_role_fixture()
             if failure=="bootstrap":
                 next(v for k,v in inventory.items() if "/containerApps/" in k)["body"]["properties"]["template"]["containers"][0]["image"]="mcr.microsoft.com/k8se/quickstart:latest"
@@ -528,6 +544,10 @@ class PublicationTests(unittest.TestCase):
                 next(v for k,v in inventory.items() if "/containerApps/" in k)["body"]["properties"]["latestReadyRevisionName"]="old"
             elif failure=="wrong-backend":inventory[plan["apimId"]+"/backends/credential-broker"]["body"]["properties"]["url"]="https://elsewhere.example"
             elif failure=="wrong-secret":inventory[plan["apimId"]+"/namedValues/core-credential-broker-secret"]["body"]["properties"]["keyVault"]["secretIdentifier"]+="-wrong"
+            elif failure == "broker-vault":
+                app = next(value for key, value in inventory.items() if key.endswith('/' + publish.resource_names(config)['application']))
+                secret = app['body']['properties']['configuration']['secrets'][0]
+                secret['keyVaultUrl'] = secret['keyVaultUrl'].replace('-api.', '.')
             elif failure=="broker-role":inventory[assignment_path]["body"]["value"].pop()
             else:inventory[assignment_path.replace("graph-delegated-a/","graph-delegated-b/")]["body"]["value"].pop()
             with self.subTest(failure=failure),self.assertRaises(ValueError):

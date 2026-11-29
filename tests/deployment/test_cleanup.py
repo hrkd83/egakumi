@@ -184,19 +184,24 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         self.assertTrue(all("/roleDefinitions/" not in call["id"] for call in transport.calls))
         self.assertTrue(all("graph.microsoft" not in call["id"] for call in transport.calls))
 
-    def test_postdown_resolves_the_exact_separate_tls_vault_and_preserves_other_names(self):
-        owner = self.svc_rg + "/providers/Microsoft.KeyVault/vaults/kvtls-" + self.configuration["resourceStem"]
-        self.state["serviceResourceIds"]["certificateVault"] = owner
-        self.state["serviceLocations"]["certificateVault"] = self.configuration["location"]
-        current = cleanup._validate_state(self.configuration, self.state)
-        target = cleanup._tombstone(self.configuration, current, "certificateVault")
-        transport = FakeTransport({target: {"id": target, "properties": {"vaultId": owner}}})
-        self.post(transport)
-        self.assertIn(target + "/purge", [call["id"] for call in transport.mutations()])
-        self.state["serviceResourceIds"]["certificateVault"] = owner + "-other"
-        transport = FakeTransport()
-        self.assert_code("invalid-state", lambda: self.post(transport))
-        self.assertFalse(transport.calls)
+    def test_postdown_resolves_owned_vaults_and_rejects_other_names(self):
+        stem = self.configuration["resourceStem"]
+        for kind, name in (("certificateVault", f"kv-{stem}-tls"), ("apimVault", f"kv-{stem}-api")):
+            with self.subTest(kind=kind):
+                owner = self.svc_rg + "/providers/Microsoft.KeyVault/vaults/" + name
+                self.state["serviceResourceIds"][kind] = owner
+                self.state["serviceLocations"][kind] = self.configuration["location"]
+                current = cleanup._validate_state(self.configuration, self.state)
+                target = cleanup._tombstone(self.configuration, current, kind)
+                transport = FakeTransport({target: {"id": target, "properties": {"vaultId": owner}}})
+                self.post(transport)
+                self.assertIn(target + "/purge", [call["id"] for call in transport.mutations()])
+                self.state["serviceResourceIds"][kind] = owner + "-other"
+                transport = FakeTransport()
+                self.assert_code("invalid-state", lambda: self.post(transport))
+                self.assertFalse(transport.calls)
+                del self.state["serviceResourceIds"][kind]
+                del self.state["serviceLocations"][kind]
 
     def test_rg_still_present_blocks_every_postdown_mutation(self):
         group = cleanup._rg_id(self.configuration, "maint")
