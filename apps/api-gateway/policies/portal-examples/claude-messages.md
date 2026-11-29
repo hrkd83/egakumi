@@ -20,7 +20,7 @@ Azureポータルから、基盤のFoundryに配備したClaudeモデルをGatew
 
 ## Application GatewayとWAF
 
-1. **Application Gateway → Rules／URL path maps**で、Gateway用リスナーの`/models/claude/v1/messages`と追加した場合の`/models/claude/v1/messages/count_tokens`が、既存のAPIM向けHTTPSバックエンドで解決することを確認します。該当パスで現在のWAFポリシー、信頼済み入口の付与、Firewall検査経路を受け入れます。
+1. **Application Gateway → Rules／URL path maps**で、Gateway用リスナーの`/models/claude/v1/messages`と追加した場合の`/models/claude/v1/messages/count_tokens`が、既存のAPI用バックエンドに解決することを確認します。バックエンドはFirewall経由で監査用ACAにHTTPS 443で接続し、中継が内部APIMへHTTPS 443で転送します。パス別WAFを使う場合もこの経路と入口ヘッダーの上書きを確認します。 [通信経路](../../../../docs/reference/audit/gateway-payload-audit-design.md#通信経路)
 2. **WAF policy**で`Prevention`と現在の保護ルールを確認します。WAF・APIM・Foundryの受入上限を確認します。通常のJSON・`stream: true`と長い正規リクエストを試します。WAFで拒否された場合は時刻・公開パス・トランザクションIDから該当ルールとJSONフィールドを確認し、調整対象を限定します。パス専用WAFを関連付ける場合は元の保護と診断を揃えます。 [WAFの要求サイズ制限](https://learn.microsoft.com/en-us/azure/web-application-firewall/ag/application-gateway-waf-request-size-limits)
 3. APIMの`buffer-response="false"`、App Gatewayの応答バッファ無効化、該当バックエンドのタイムアウトを確認します。一定時間継続するSSEで最初のイベント、逐次到着、最終イベント、クライアント切断後の終了を確認します。 [Application GatewayのSSE](https://learn.microsoft.com/en-us/azure/application-gateway/use-server-sent-events) · [APIMのSSE](https://learn.microsoft.com/en-us/azure/api-management/how-to-server-sent-events)
 
@@ -34,7 +34,7 @@ Azureポータルから、基盤のFoundryに配備したClaudeモデルをGatew
 クライアントの環境変数へ秘密を渡す場合は、承認済みの取得方法から対象セッションへだけ設定します。既定モデル、サブエージェントやバックグラウンド操作用のモデルも、使う場合は配備名を確認します。端末上の認証方法と送信先は対象版の`/status`およびGatewayの要求記録で照合します。 [Claude Codeの環境変数](https://code.claude.com/docs/en/env-vars) · [Claude CodeとFoundry](https://code.claude.com/docs/en/microsoft-foundry)
 
 - 専用キー、本人Bearer、JSON、SSEを順に確認します。未所属、期限切れ、scope不足、無効キーと有効Bearerを組み合わせた要求、別Productのキー、非公開操作を試し、拒否と下流未到達を確認します。
-- 受入では無害な合成入力を使用します。`apim-request-id`からAPIMの認証主体・操作・結果を調べ、取得できたFoundryの要求IDと照合します。通常JSONとSSEの応答、資格情報の除去、診断ログの着信を確認します。Claude固有の使用量はFoundryで確認します。この直接REST経路の監査はメタデータを対象とします。 [標準診断と監査ログの保管](../../../../docs/reference/audit/audit-log-design.md)
+- 合成入力で通常JSONとSSEを試します。`apim-request-id` からAPIMの認証主体・操作・結果と監査IDを照合し、`plat` の `gateway-audit-payload` に資格情報を除いた要求・応答本文が届くことを確認します。SSEは終端まで照合します。HTTPの `Content-Encoding: gzip` や `br` を使う場合は本文の採取対象外として記録されるため、提供するクライアントの送受信形式も確認します。Claude固有の使用量はFoundryで確認します。 [本文監査の受入条件](../../../../docs/reference/audit/gateway-payload-audit-design.md#受入条件)
 - 既存のWAF／Firewall設定と無関係な初期APIの受入結果も確認します。WAF関連付け、Product所属、作成したバックエンド、生成時の設定を記録し、更新時は同じ操作IDと保護設定で反映します。公開を停止するときは手動ProductからAPIを外し、購読と既存ストリームの状態を確認します。Productの公開状態は開発者ポータルの表示に使います。
 
 この手順のXMLは合成入力で生成確認しています。Azureの実接続、Claude Codeの対象版、Foundryモデルごとの機能、WAFとTLS検査は新規環境で受け入れます。
