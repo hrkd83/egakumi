@@ -1248,7 +1248,7 @@ def complete_named_value_expectations(manifest, plan, transport):
             if resource_id in expected and not _resource_properties_match(resource_id, expected[resource_id], properties):
                 raise ValueError("Protected API source must preserve foundation Entra NamedValues")
             expected[resource_id] = properties
-    vault = "https://" + plan["parameters"]["names"]["value"]["keyVault"] + ".vault.azure.net/secrets/"
+    vault = "https://" + plan["parameters"]["names"]["value"]["apimVault"] + ".vault.azure.net/secrets/"
     secret_names = {"core-l7-ingress-secret": "core-l7-ingress-secret", "core-realtime-ticket-key": "core-realtime-ticket-key",
                     "core-credential-broker-secret": "core-credential-broker-key"}
     for name in sorted(references):

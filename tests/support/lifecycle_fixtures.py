@@ -202,11 +202,11 @@ class LifecycleFixture:
         missing = {"statusCode": 404, "headers": {}, "body": None}
         requests = [
             (f"{services}/Microsoft.ContainerRegistry/registries/acr{stem.replace('-', '')}?api-version=2025-11-01", missing),
-            (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}/secrets/core-l7-ingress-secret?api-version=2024-11-01", missing),
+            (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-l7-ingress-secret?api-version=2024-11-01", missing),
         ]
         if config["gateway"].get("realtimeControlEnabled") is True:
             requests.append(
-                (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}/secrets/core-realtime-ticket-key?api-version=2024-11-01", missing))
+                (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-realtime-ticket-key?api-version=2024-11-01", missing))
         requests.append((f"{subscription}/providers/Microsoft.Resources/deployments/{stem}-monitoring?api-version=2022-09-01", missing))
 
         nsg_suffixes = ["agw", "apim", "pep", "vm", "portal", "certificate", "broker"]
@@ -265,7 +265,8 @@ class LifecycleFixture:
             "cleanup": {
                 "serviceResourceIds": {
                     "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi",
-                    "certificateVault": prefix + "Microsoft.KeyVault/vaults/kvtls-test-egakumi",
+                    "apimVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-api",
+                    "certificateVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-tls",
                     "foundry": prefix + "Microsoft.CognitiveServices/accounts/aif-test-egakumi",
                     "apim": prefix + "Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
                 },

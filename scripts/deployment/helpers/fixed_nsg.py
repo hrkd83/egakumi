@@ -12,7 +12,7 @@ from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
 from .configuration import entra_app_separation_enabled
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
-from .portal_auth_certificate import gateway_obo_vault_name
+from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
@@ -283,7 +283,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     nsg_groups = _active_groups(config)
     allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'audit', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
-                            ('foundry', 'keyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
+                            ('foundry', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
                              'certificateVault', 'certificateBlob', 'oboVault', 'auditEventHub'))
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
                                            or not _required_bindings <= allowed_bindings)):
@@ -414,6 +414,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     targets = {
         'foundry': ('foundry', service_prefix+'Microsoft.CognitiveServices/accounts/aif-'+stem, ['account'], 'Microsoft.CognitiveServices/accounts', '2025-06-01'),
         'keyVault': ('kv', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem, ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
+        'apimKeyVault': ('kv-api', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem+'-api', ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
         'registry': ('acr', service_prefix+'Microsoft.ContainerRegistry/registries/acr'+stem.replace('-', ''), ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
         'sql': ('sql', service_prefix+'Microsoft.Sql/servers/sql-'+stem, ['sqlServer'], 'Microsoft.Sql/servers', '2023-08-01'),
     }
@@ -429,13 +430,13 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                         ['blob'], 'Microsoft.Storage/storageAccounts', '2023-05-01')
     if 'certificate' in prefixes:
         targets.update({
-            'certificateVault': ('tls-vault', service_prefix + 'Microsoft.KeyVault/vaults/kvtls-' + stem,
-                                 ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
+            'certificateVault': ('kv-tls', service_prefix + 'Microsoft.KeyVault/vaults/'
+                                 + public_tls_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
             'certificateBlob': ('certificate-blob', service_prefix + 'Microsoft.Storage/storageAccounts/st'
                                 + stem.replace('-', '') + 'cert', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
         })
         if entra_app_separation_enabled(config):
-            targets['oboVault'] = ('obo-vault', service_prefix + 'Microsoft.KeyVault/vaults/'
+            targets['oboVault'] = ('kv-obo', service_prefix + 'Microsoft.KeyVault/vaults/'
                                    + gateway_obo_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01')
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():

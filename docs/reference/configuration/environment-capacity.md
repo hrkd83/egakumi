@@ -21,7 +21,7 @@
 | [ACA](capacity/container-apps.md) | 機能ごとにCPU・メモリ・レプリカ数を配備 | 同じWorkload Profiles環境。常駐アプリのレプリカを縮小 | 開発・試用に必要な最小容量 |
 | [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | 同左 | 同左 |
 | [Azure SQL](capacity/azure-sql.md) | 共有論理サーバー1つ、DBはBroker `GP_Gen5_4`、Portal認証 `GP_Gen5_2`。 | 同じGeneral Purpose、Broker・Portal認証は各 `GP_Gen5_2` | Broker `GP_Gen5_2`。Portal認証はBasic 5 DTU |
-| [Key Vault](capacity/key-vault.md) | Standard。公開TLS用、業務用、OBO署名用の3用途を分離。 | 同左 | 同左 |
+| [Key Vault](capacity/key-vault.md) | Standard。公開TLS用、業務用、APIM専用、OBO署名用の4用途を分離。 | 同左 | 同左 |
 | [ACR](capacity/acr.md) | Premium 1個・Private Endpoint・公開アクセス無効 | 同左 | 同左 |
 | [標準監査ストレージ](capacity/storage.md) | 用途別2アカウントのStorageV2 `Standard_GRS`、Locked WORM 2,557日 | 同左 | 同じ保全・復元機能を用意し、Locked WORMは合成データで7日の初期値。StorageV2 `Standard_GRS` |
 | [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、90日 | Premium 1 PU、16パーティション、7日 | Standard 1 TU、8パーティション、7日 |

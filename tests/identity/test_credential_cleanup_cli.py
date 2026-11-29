@@ -35,8 +35,8 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
         ]
         for path in self.generated_credentials:
             lifecycle.protected_json(path, {"value": "SYNTHETIC_PRIVATE_INPUT"})
-        # Five owned RGs and four exact service tombstones (including both vaults) are already absent.
-        return ScriptedTransport([{"statusCode": 404, "body": None, "headers": {}} for _ in range(9)])
+        # Five owned RGs and five exact service tombstones are already absent.
+        return ScriptedTransport([{"statusCode": 404, "body": None, "headers": {}} for _ in range(10)])
 
     def run_successful_postdown(self, *, credential_manager):
         transport = self.prepare_postdown(credential_manager=credential_manager)
@@ -64,7 +64,7 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
              contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             exit_code = lifecycle.main(["postdown", "--config", str(self.paths.params)])
 
-        self.assertEqual(exit_code, 0)
+        self.assertEqual(exit_code, 0, stderr.getvalue())
         operation.assert_called_once_with(self.paths.params, self.state, transport)
         receipt = json.loads(receipt_path.read_text())
         self.assertEqual(json.loads(stdout.getvalue()), receipt)
@@ -75,10 +75,13 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
             self.assertEqual(stat.S_IMODE(receipt_path.stat().st_mode), 0o600)
         self.assertFalse(self.paths.parameters.exists())
         self.assertTrue(all(not path.exists() for path in self.generated_credentials))
-        self.assertEqual(len(transport.calls), 9)
-        vault, = [item for item in receipt["result"]["softDeletedServices"] if item["kind"] == "certificateVault"]
-        self.assertTrue(vault["resourceId"].endswith("/deletedVaults/kvtls-" + self.config["resourceStem"]))
-        self.assertEqual(vault["status"], "absent")
+        self.assertEqual(len(transport.calls), 10)
+        services = {item["kind"]: item for item in receipt["result"]["softDeletedServices"]}
+        stem = self.config["resourceStem"]
+        for kind, name in (("certificateVault", f"kv-{stem}-tls"), ("apimVault", f"kv-{stem}-api")):
+            with self.subTest(kind=kind):
+                self.assertTrue(services[kind]["resourceId"].endswith(f"/deletedVaults/{name}"))
+                self.assertEqual(services[kind]["status"], "absent")
         self.assertFalse(transport.responses)
         self.assertTrue(all(call["method"] == "GET" for call in transport.calls))
         self.assertFalse(transport.mutations())

@@ -371,9 +371,18 @@ class CredentialIdentityInfrastructureTests(unittest.TestCase):
         secrets = [resource for resource in access['resources']
                    if resource['type'].casefold() == 'microsoft.keyvault/vaults/secrets']
         identity = next(resource for resource in secrets if 'core-oidc-identity' in resource['name'])
+        self.assertIn("parameters('vaultName')", identity['name'])
         self.assertIn("parameters('identityConfigured')", identity['condition'])
         self.assertEqual(identity['properties']['value'], "[parameters('credentialIdentitySecret')]")
-        self.assertTrue(any('core-credential-broker-key' in resource['name'] for resource in secrets))
+        key, = [resource for resource in secrets if 'core-credential-broker-key' in resource['name']]
+        self.assertIn("parameters('apimVaultName')", key['name'])
+        self.assertIn("parameters('apimVaultName')", access['outputs']['keySecretUri']['value'])
+        shared_key_access, = [resource for resource in access['resources']
+                              if resource['type'] == 'Microsoft.Authorization/roleAssignments'
+                              and 'core-credential-broker-key' in resource.get('scope', '')]
+        self.assertEqual(shared_key_access['scope'],
+                         "[resourceId('Microsoft.KeyVault/vaults/secrets', parameters('apimVaultName'), 'core-credential-broker-key')]")
+        self.assertEqual(shared_key_access['properties']['principalId'], "[parameters('runtimeIdentity').principalId]")
 
 
 if __name__ == '__main__':

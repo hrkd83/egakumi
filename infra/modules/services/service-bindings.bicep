@@ -9,15 +9,13 @@ targetScope = 'resourceGroup'
 param names object
 @description('サービスのマネージド ID の Object ID 一覧。Azure RBAC の割当先に使います。')
 param principalIds object
-@description('APIM のシステム割り当て ID に対象 Key Vault の secret 読取権限を付けるか。')
-param grantApimSecretAccess bool = false
 @description('APIM に Speech 呼出し用の組み込みロールを付けるか。')
 param speechEnabled bool = false
 @description('APIM に対象 Foundry アカウントの組み込み Cognitive Services User を付けるか。Cohere 等の呼出しに使いますが、キー一覧取得や他のデータ操作も含むため、OpenAI 呼出し専用ロールより広い権限です。')
 param grantApimFoundryModelsAccess bool = false
 
 // 既存 Key Vault を権限割当の対象として参照します。
-resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: names.keyVault }
+resource apimVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: names.apimVault }
 // 既存 Foundry をモデル呼出し権限等の対象として参照します。
 resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = { name: names.foundry }
 
@@ -31,10 +29,10 @@ var languageReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleD
 var speechUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f2dc8367-1007-4938-bd23-fe263f013447')
 var cognitiveServicesUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a97b65f3-24c7-4388-baec-2e87135dc908')
 
-// 必要な場合だけ APIM のシステム ID に対象 Key Vault の secret 読取を許可します。
-resource apimSecretReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grantApimSecretAccess) {
-  name: guid(vault.id, principalIds.apim, secretsUserRoleId)
-  scope: vault
+// APIM のシステム ID に Named Value 用の専用Vaultだけの読取を許可します。
+resource apimSecretReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(apimVault.id, principalIds.apim, secretsUserRoleId)
+  scope: apimVault
   properties: { principalId: principalIds.apim, principalType: 'ServicePrincipal', roleDefinitionId: secretsUserRoleId }
 }
 // APIM が OpenAI 系モデルを呼ぶための組み込みロールです。

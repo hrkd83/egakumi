@@ -28,7 +28,8 @@ class PrivateEndpointAddressTests(unittest.TestCase):
     def test_readers_depend_on_created_endpoint_and_take_actual_nic_ids(self):
         service_readers = self.readers(self.services['template']['resources'])
         for reader_name, suffix in (('foundry-private-endpoint-addresses', 'foundry'),
-                                    ('vault-private-endpoint-addresses', 'kv')):
+                                    ('vault-private-endpoint-addresses', 'kv'),
+                                    ('apim-vault-private-endpoint-addresses', 'kv-api')):
             with self.subTest(reader=reader_name):
                 reader = service_readers[reader_name]
                 endpoint_id = ("resourceId('Microsoft.Network/privateEndpoints', "
@@ -39,7 +40,9 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertIn("lambdaVariables('nic').id", value)
                 self.assertNotIn("-nic", value)
         certificate_resources = self.certificate['template']['resources']
-        for reader_name, endpoint_name in (('vaultIps', 'tlsVaultPe'), ('blobIps', 'blobPe')):
+        for reader_name, endpoint_name in (
+            ('vaultIps', 'tlsVaultPe'), ('oboVaultIps', 'oboVaultPe'), ('blobIps', 'blobPe'),
+        ):
             with self.subTest(reader=reader_name):
                 reader = certificate_resources[reader_name]
                 self.assertEqual(certificate_resources[endpoint_name]['type'], 'Microsoft.Network/privateEndpoints')
@@ -67,7 +70,8 @@ class PrivateEndpointAddressTests(unittest.TestCase):
     def test_output_and_tls_network_rules_use_completed_readers(self):
         outputs = self.services['template']['outputs']
         for output_name, reader_name in (("foundryPrivateIps", "foundry-private-endpoint-addresses"),
-                                         ("keyVaultPrivateIps", "vault-private-endpoint-addresses")):
+                                         ("keyVaultPrivateIps", "vault-private-endpoint-addresses"),
+                                         ("apimKeyVaultPrivateIps", "apim-vault-private-endpoint-addresses")):
             value = outputs[output_name]["value"]
             self.assertIn("union(createArray(), flatten(", value)
             self.assertIn("resourceId('Microsoft.Resources/deployments', '" + reader_name + "')", value)
@@ -81,11 +85,15 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertIn("map(union(createArray(), flatten(reference('vaultIps').outputs.privateIpsByNic.value)), "
                               "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
 
-    def test_tls_vault_endpoint_shares_the_private_dns_zone_with_a_distinct_vault_target(self):
+    def test_vault_endpoints_share_the_private_dns_zone_with_distinct_vault_targets(self):
         bindings = (
             (self.services['template']['resources'], 'kv', "[parameters('serviceResourceIds').keyVault]",
              "[parameters('privateDnsZoneIds').keyVault]"),
-            (self.certificate['template']['resources'].values(), 'tls-vault', "[parameters('tlsVaultId')]",
+            (self.services['template']['resources'], 'kv-api', "[parameters('serviceResourceIds').apimVault]",
+             "[parameters('privateDnsZoneIds').keyVault]"),
+            (self.certificate['template']['resources'].values(), 'kv-tls', "[parameters('tlsVaultId')]",
+             "[parameters('vaultPrivateDnsZoneId')]"),
+            (self.certificate['template']['resources'].values(), 'kv-obo', "[parameters('oboVaultId')]",
              "[parameters('vaultPrivateDnsZoneId')]"),
         )
         for resources, suffix, target, zone_id in bindings:
@@ -105,6 +113,9 @@ class PrivateEndpointAddressTests(unittest.TestCase):
         self.assertIn("format('{0}-certificate-storage', variables('stem'))",
                       self.certificate['parameters']['tlsVaultId']['value'])
         self.assertIn('.outputs.vaultId.value', self.certificate['parameters']['tlsVaultId']['value'])
+        self.assertIn("format('{0}-certificate-storage', variables('stem'))",
+                      self.certificate['parameters']['oboVaultId']['value'])
+        self.assertIn('.outputs.oboVaultId.value', self.certificate['parameters']['oboVaultId']['value'])
 
 
 if __name__ == "__main__":

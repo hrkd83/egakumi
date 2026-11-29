@@ -42,7 +42,9 @@ def fixture_bindings(config):
             'ipSets': {'foundry': ['10.70.1.4', '10.70.1.5'], 'keyVault': ['10.70.1.6', '10.70.1.7'],
                        'registry': ['10.70.1.8', '10.70.1.9'], 'sql': ['10.70.1.10', '10.70.1.11'],
                        'auditPlatformBlob': ['10.70.1.12', '10.70.1.13'],
-                       'auditFoundryBlob': ['10.70.1.14', '10.70.1.15']}}
+                       'auditFoundryBlob': ['10.70.1.14', '10.70.1.15'],
+                       'apimKeyVault': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
+                                        for offset in (20, 21)]}}
     if 'audit' in bindings['subnets']:
         bindings['ips']['audit'] = str(ip_network(bindings['subnets']['audit'])[4])
         bindings['ipSets']['auditEventHub'] = [str(ip_network(bindings['subnets']['pep'])[16])]
@@ -152,6 +154,7 @@ class MemoryTransport:
         mon = self.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
         targets = (('foundry', 'foundry', svc+'Microsoft.CognitiveServices/accounts/aif-'+self.stem, 'Microsoft.CognitiveServices/accounts', ['account']),
                    ('keyVault', 'kv', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem, 'Microsoft.KeyVault/vaults', ['vault']),
+                   ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
                    ('auditPlatformBlob', 'audit-platform-blob', mon+'st'+self.stem.replace('-', '')+'plat', 'Microsoft.Storage/storageAccounts', ['blob']),
@@ -242,6 +245,16 @@ class MemoryTransport:
 
 
 class FixedNsgValidationTests(unittest.TestCase):
+    def test_active_nsg_catalogs_assign_unique_priorities_per_direction(self):
+        for audit in (False, True):
+            for certificate, obo in ((False, False), (True, False), (True, True)):
+                catalog = nsg._fixed_catalog(certificate=certificate, obo=obo, audit=audit)
+                for group, definition in catalog.items():
+                    with self.subTest(group=group, certificate=certificate, obo=obo, audit=audit):
+                        rules = definition['rules']
+                        priorities = {(rule['direction'], rule['priority']) for rule in rules.values()}
+                        self.assertEqual(len(priorities), len(rules))
+
     def test_staging_nsg_requires_approved_client_sources_on_both_listener_ports(self):
         config = fixture_config()
         config['capacityProfile'] = 'stg'

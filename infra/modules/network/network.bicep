@@ -325,6 +325,8 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
           networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', nsgResourceNames[1]) }
           routeTable: { id: routeTables[1].id }
           defaultOutboundAccess: false
+          // VNet 内 APIM が Key Vault の Named Value を利用する要件。
+          serviceEndpoints: [{ service: 'Microsoft.KeyVault' }]
         }
       }
       {

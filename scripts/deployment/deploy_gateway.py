@@ -29,7 +29,7 @@ from deployment.helpers.configuration import (
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.subnet_names import subnet_resource_id
-from deployment.helpers.apim_naming import apim_instance_id, apim_name
+from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
 from deployment.helpers.credential_image import (
     build_image, checked, read_build_receipt, reusable_image, source_bundle,
 )
@@ -77,6 +77,7 @@ def foundation_inputs(config, state):
         'resourceGroup': config['resourceGroupNames']['svc'],
         'identityResourceGroup': config['resourceGroupNames']['id'],
         'apimName': apim_name(config), 'vaultName': f'kv-{stem}',
+        'apimVaultName': apim_vault_name(stem),
         'brokerEnvironmentName': f'cae-{stem}-broker', 'registryName': 'acr' + stem.replace('-', ''),
         'sqlServer': f'sql-{stem}.database.windows.net',
     }
@@ -95,7 +96,7 @@ def foundation_inputs(config, state):
     if not isinstance(schema, dict) or str(schema.get('id', '')).lower() != identity.lower():
         raise ValueError('The provisioned schema identity differs from this environment')
     management_client_inventory(config, state)
-    vault = 'https://' + expected['vaultName'] + '.vault.azure.net/secrets/'
+    vault = 'https://' + expected['apimVaultName'] + '.vault.azure.net/secrets/'
     features = output.get('ingressSecrets', {})
     foundation['l7IngressSecretIdentifier'] = vault + 'core-l7-ingress-secret' if features.get('l7IngressEnabled') is True else ''
     foundation['realtimeTicketSecretIdentifier'] = vault + 'core-realtime-ticket-key' if features.get('ownerTicketEnabled', features.get('realtimeEnabled')) else ''
@@ -160,7 +161,7 @@ def verify_broker_workload_bindings(config, environment_id, transport):
 
 def broker_secret(config, foundation, transport):
     """既存の内部共有鍵を保持し、初回だけローカルで生成する。"""
-    target = (group_scope(config) + '/providers/Microsoft.KeyVault/vaults/' + foundation['vaultName']
+    target = (group_scope(config) + '/providers/Microsoft.KeyVault/vaults/' + foundation['apimVaultName']
               + '/secrets/core-credential-broker-key?api-version=2023-07-01')
     response = transport.request('GET', target)
     if response.get('statusCode') == 200:

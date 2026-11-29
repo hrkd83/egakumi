@@ -55,11 +55,11 @@ class IngressBootstrapTests(unittest.TestCase):
         self.client_id = "33333333-3333-4333-8333-333333333333"
         scope = f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/rg-test-fixture-svc/providers/"
         self.apim_id = scope + "Microsoft.ApiManagement/service/apim-test-fixture-abc123"
-        self.vault_id = scope + "Microsoft.KeyVault/vaults/kv-test-fixture"
-        self.vault = "kv-test-fixture"
+        self.vault = "kv-test-fixture-api"
+        self.vault_id = scope + "Microsoft.KeyVault/vaults/" + self.vault
         self.outputs = {"ingressSecrets": {"enabled": True, "l7IngressEnabled": True, "apimId": self.apim_id,
             "publicHostName": "fixture.example.com", "apimGatewayHost": self.apim_id.rsplit("/", 1)[-1] + ".azure-api.net"},
-            "cleanup": {"serviceResourceIds": {"apim": self.apim_id, "keyVault": self.vault_id}}}
+            "cleanup": {"serviceResourceIds": {"apim": self.apim_id, "apimVault": self.vault_id}}}
         self.other = {"type": "Proxy", "hostName": self.apim_id.rsplit("/", 1)[-1] + ".azure-api.net", "defaultSslBinding": True, "negotiateClientCertificate": False, "certificateSource": "BuiltIn"}
 
     def resource(self, domains=None, **properties):
@@ -286,6 +286,12 @@ class IngressBootstrapTests(unittest.TestCase):
         self.assertTrue(transport.calls[0]["path"].endswith("/namedValues/core-l7-ingress-secret/refreshSecret?api-version=2024-05-01"))
         self.assertNotIn("listSecrets", json.dumps(transport.calls))
         self.assertEqual(transport.responses, [])
+
+        self.outputs["cleanup"]["serviceResourceIds"]["apimVault"] = self.vault_id.removesuffix("-api")
+        transport = Transport([])
+        with self.assertRaisesRegex(ValueError, "different Key Vault"):
+            ingress.configure_named_values(self.config, self.outputs, transport)
+        self.assertEqual(transport.calls, [])
 
     def test_native_endpoint_and_response_identity_are_required(self):
         for field, value in (("id", self.apim_id + "-other"), ("name", "other"), ("type", "other"),

@@ -169,7 +169,7 @@ class SourceTests(unittest.TestCase):
             "managedEnvironmentId": app_provider + "managedEnvironments/cae-test-fixture-broker",
             "configuration": {"ingress": {"fqdn": host, "external": True, "allowInsecure": False}},
         })
-        plan = {"resourceStem": "test-fixture", "parameters": {"names": {"value": {"keyVault": "kv-test-fixture"}},
+        plan = {"resourceStem": "test-fixture", "parameters": {"names": {"value": {"apimVault": "kv-test-fixture-api"}},
                 "l7IngressSecretIdentifier": {"value": ""}}, "commonAuthentication": {"core-subscription-key-header": "api-key"}}
         return current, transport, plan, app_id
 

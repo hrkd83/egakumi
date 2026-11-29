@@ -18,7 +18,7 @@ param portalPrincipalId string
 param diagnosticSettingProperties object
 
 resource tlsVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
-  name: 'kvtls-${stem}'
+  name: 'kv-${stem}-tls'
   location: location
   tags: tags
   properties: union({
@@ -37,7 +37,7 @@ resource tlsVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
 }
 
 resource oboVault 'Microsoft.KeyVault/vaults@2023-07-01' = if (prepareGatewayObo) {
-  name: 'kvobo-${stem}'
+  name: 'kv-${stem}-obo'
   location: location
   tags: tags
   properties: union({

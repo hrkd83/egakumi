@@ -7,7 +7,7 @@
 | [config](config/) | 検証・本番の標準設定と、標準設定・合成済み設定に対応するJSON Schema。初回構築では準備コマンドで選んだprofileの標準値を参照 |
 | [network](modules/network/) | VNet、[サブネットの命名](modules/network/subnet-names.json)、Firewall、経路、Private Endpoint、[NSGの現行ルール](modules/network/nsg/) |
 | [ingress](modules/ingress/) | App Gateway、WAF、公開TLS参照。初回発行後に [public-ingress.bicep](modules/ingress/public-ingress.bicep) で構築 |
-| [services](modules/services/) | APIM、Foundry、業務用Key Vault、共通SQL、サービス間の権限 |
+| [services](modules/services/) | APIM、Foundry、業務用とAPIM専用のKey Vault、共通SQL、サービス間の権限 |
 | [container-apps](modules/container-apps/) | PortalとCredential Brokerの実行環境、共用ACR、内部DNS |
 | [certificates](modules/certificates/) | 証明書用ID、Vault、実行環境、ネットワーク、[初回発行と更新のJob](modules/certificates/certificate-jobs.bicep) |
 | [management](modules/management/) | 管理VM、保守時のロール、OS監査、シリアル接続と保守クライアントの準備 |

@@ -102,6 +102,7 @@ var publishedHttpWafPaths = flatten(map(infrastructureApis, api => flatten(map(f
 var speechRawBodyPaths = flatten(map(filter(infrastructureApis, api => (api.?name ?? '') == 'azure-speech-v1' && !contains(api.path, '*') && !contains(api.path, '{') && !contains(api.path, '?')), api => map(filter(api.operations, operation => operation.method == 'POST' && api.authorization.operationConstraints[operation.name].kind == 'registeredOperation' && length(api.authorization.operationConstraints[operation.name].?contentTypes ?? []) == 1 && ((operation.name == 'tts' && operation.urlTemplate == '/synthesize' && (api.authorization.operationConstraints[operation.name].?bodyFormat ?? '') == 'text' && contains(api.authorization.operationConstraints[operation.name].contentTypes, 'application/ssml+xml')) || (operation.name == 'stt' && operation.urlTemplate == '/recognize' && (api.authorization.operationConstraints[operation.name].?bodyFormat ?? '') == 'binary' && contains(api.authorization.operationConstraints[operation.name].contentTypes, 'audio/wav')))), operation => '/${api.path}${operation.urlTemplate}')))
 var serviceNames = {
   keyVault: 'kv-${stem}'
+  apimVault: 'kv-${stem}-api'
   foundry: 'aif-${stem}'
   project: 'proj-${stem}'
   apim: 'apim-${stem}-${configuration.services.apimInstanceId}'
@@ -235,9 +236,6 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     vaultSkuName: servicesConfig.vaultSkuName
     vaultRetentionDays: servicesConfig.vaultRetentionDays
     vaultPurgeProtection: servicesConfig.vaultPurgeProtection
-    // APIM の証明書等の管理処理だけに必要な trusted services 例外。
-    // KV の一般公開は無効を維持し、通常のデータ通信は PE を使います。
-    allowApimKeyVaultControlPlane: true
     applicationInsightsResourceId: monitoring.outputs.monitoring.appInsightsId
     applicationInsightsConnectionString: monitoring.outputs.monitoring.appInsightsConnectionString
     modelDeployments: servicesConfig.modelDeployments
@@ -375,6 +373,7 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     apimGatewayFqdn: services!.outputs.apimGatewayHost
     foundryPrivateIps: endpoints!.outputs.foundryPrivateIps
     keyVaultPrivateIps: endpoints!.outputs.keyVaultPrivateIps
+    apimKeyVaultPrivateIps: endpoints!.outputs.apimKeyVaultPrivateIps
     managementPrivateIp: management!.outputs.managementVm.privateIp
     auditPlatformBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps
     auditFoundryBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps
@@ -426,8 +425,6 @@ module serviceBindings 'modules/services/service-bindings.bicep' = if (deployCor
   params: {
     names: serviceNames
     principalIds: services!.outputs.principalIds
-    // 通常HTTP入口保護・所有者チケットの KV 参照にも APIM 自身の ID が必要です。KV 範囲の既存組込ロールだけを使います。
-    grantApimSecretAccess: true
     speechEnabled: servicesConfig.?speechEnabled ?? false
     grantApimFoundryModelsAccess: servicesConfig.?grantApimFoundryModelsAccess ?? false
   }
@@ -487,13 +484,13 @@ module ingressValues 'modules/ingress/ingress-values.bicep' = if (deployCore) {
   name: '${stem}-ingress-values'
   scope: svcGroup
   params: {
-    vaultName: serviceNames.keyVault
+    vaultName: serviceNames.apimVault
     ownerTicketEnabled: ownerTicketEnabled
     registration: ingressSecretRegistration
     l7IngressSecret: l7IngressSecret
     realtimeTicketKey: realtimeTicketKey
   }
-  dependsOn: [sharedEntraSecrets]
+  dependsOn: [services]
 }
 
 // Portal用IDはID用RG、レジストリと実行基盤はサービスRGに配置します。
@@ -885,6 +882,7 @@ output resourceGroups object = toObject(groupKinds, kind => kind, kind => 'rg-${
 output certificateIdentity object = { id: identity.outputs.id, principalId: identity.outputs.principalId, clientId: identity.outputs.clientId }
 output names object = {
   keyVault: serviceNames.keyVault
+  apimVault: serviceNames.apimVault
   foundry: serviceNames.foundry
   project: serviceNames.project
   apim: serviceNames.apim
@@ -929,7 +927,7 @@ output ingressSecrets object = deployCore ? {
 output cleanup object = {
   activityDiagnosticSettingId: subscriptionResourceId('Microsoft.Insights/diagnosticSettings', 'diag-${stem}-activity')
   keyVaultName: serviceNames.keyVault
-  certificateVaultName: 'kvtls-${stem}'
+  certificateVaultName: 'kv-${stem}-tls'
   foundryName: serviceNames.foundry
   apimName: serviceNames.apim
   serviceResourceGroup: svcGroup.name
@@ -937,11 +935,12 @@ output cleanup object = {
   location: location
   serviceResourceIds: union({
     keyVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.keyVault)
-    certificateVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kvtls-${stem}')
+    apimVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.apimVault)
+    certificateVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-tls')
     foundry: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundry)
     apim: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.ApiManagement/service', serviceNames.apim)
   }, entraRolloutEnabled ? {
-    oboVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kvobo-${stem}')
+    oboVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-obo')
   } : {})
 }
 
@@ -991,6 +990,7 @@ output gatewayFoundation object = deployCore ? {
   registryName: portalRegistry!.outputs.name
   registryServer: portalRegistry!.outputs.server
   vaultName: serviceNames.keyVault
-  l7IngressSecretIdentifier: 'https://${serviceNames.keyVault}${environment().suffixes.keyvaultDns}/secrets/core-l7-ingress-secret'
-  realtimeTicketSecretIdentifier: ownerTicketEnabled ? 'https://${serviceNames.keyVault}${environment().suffixes.keyvaultDns}/secrets/core-realtime-ticket-key' : ''
+  apimVaultName: serviceNames.apimVault
+  l7IngressSecretIdentifier: 'https://${serviceNames.apimVault}${environment().suffixes.keyvaultDns}/secrets/core-l7-ingress-secret'
+  realtimeTicketSecretIdentifier: ownerTicketEnabled ? 'https://${serviceNames.apimVault}${environment().suffixes.keyvaultDns}/secrets/core-realtime-ticket-key' : ''
 } : {}

@@ -29,8 +29,9 @@ class ApimHostnamePreservationTests(LifecycleFixture, unittest.TestCase):
         self.default = {"type": "Proxy", "hostName": self.name + ".azure-api.net",
                         "certificateSource": "BuiltIn", "defaultSslBinding": True,
                         "negotiateClientCertificate": False}
+        vault_name = f"kv-{self.config['resourceStem']}-tls"
         self.custom = {"type": "Proxy", "hostName": "api.example.com", "certificateSource": "KeyVault",
-                       "keyVaultId": "https://kv-fixture.vault.azure.net/secrets/gateway-tls",
+                       "keyVaultId": f"https://{vault_name}.vault.azure.net/secrets/gateway-tls",
                        "identityClientId": None, "defaultSslBinding": False, "negotiateClientCertificate": False,
                        "certificateStatus": "Completed", "certificate": {
                            "expiry": "2027-01-01T00:00:00Z", "subject": "CN=api.example.com", "thumbprint": "OBSERVED_METADATA"}}

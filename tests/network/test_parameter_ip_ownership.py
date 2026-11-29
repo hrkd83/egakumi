@@ -384,6 +384,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             "gatewayPublicHostName": config["gateway"]["publicHostName"],
             "portalPublicHostName": config["portal"]["publicHostName"],
             "foundryPrivateIps": ["10.70.1.4"], "keyVaultPrivateIps": ["10.70.1.5"],
+            "apimKeyVaultPrivateIps": [str(private_endpoints[17])],
             "auditPlatformBlobPrivateIps": ["10.70.1.12"], "auditFoundryBlobPrivateIps": ["10.70.1.14"],
             "auditPrivateIp": str(audit[4]), "eventHubPrivateIps": [str(private_endpoints[16])],
             "managementPrivateIp": str(management.network_address + 4), "firewallPublicIpAddress": "192.0.2.10",

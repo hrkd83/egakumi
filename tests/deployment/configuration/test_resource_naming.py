@@ -38,21 +38,26 @@ class ResourceNamingTests(unittest.TestCase):
             key: "[format('" + prefix + "-{0}', variables('stem'))]"
             for key, prefix in (("keyVault", "kv"), ("foundry", "aif"), ("project", "proj"))
         }
+        expected_names["apimVault"] = "[format('kv-{0}-api', variables('stem'))]"
         expected_names["apim"] = "[format('apim-{0}-{1}', variables('stem'), parameters('configuration').services.apimInstanceId)]"
         self.assertEqual(self.variables["serviceNames"], expected_names)
         storage = self.module("certificate-storage")
         vaults = {item["name"] for item in storage["resources"] if item["type"] == "Microsoft.KeyVault/vaults"}
         self.assertEqual(vaults, {
-            "[format('kvtls-{0}', parameters('stem'))]",
-            "[format('kvobo-{0}', parameters('stem'))]",
+            "[format('kv-{0}-tls', parameters('stem'))]",
+            "[format('kv-{0}-obo', parameters('stem'))]",
         })
-        self.assertEqual(storage["outputs"]["vaultName"]["value"], "[format('kvtls-{0}', parameters('stem'))]")
+        self.assertEqual(storage["outputs"]["vaultName"]["value"], "[format('kv-{0}-tls', parameters('stem'))]")
         cleanup = self.template["outputs"]["cleanup"]["value"]
-        self.assertEqual(cleanup["certificateVaultName"], "[format('kvtls-{0}', variables('stem'))]")
-        for prefix in ("kvtls", "kvobo"):
+        self.assertEqual(cleanup["certificateVaultName"], "[format('kv-{0}-tls', variables('stem'))]")
+        for vault_name in (
+            "variables('serviceNames').apimVault",
+            "format('kv-{0}-tls', variables('stem'))",
+            "format('kv-{0}-obo', variables('stem'))",
+        ):
             self.assertIn(
                 "resourceId(subscription().subscriptionId, format('rg-{0}-svc', variables('stem')), "
-                "'Microsoft.KeyVault/vaults', format('" + prefix + "-{0}', variables('stem')))",
+                f"'Microsoft.KeyVault/vaults', {vault_name})",
                 cleanup["serviceResourceIds"])
         groups = [item for item in self.template["resources"]
                   if item["type"] == "Microsoft.Resources/resourceGroups"]

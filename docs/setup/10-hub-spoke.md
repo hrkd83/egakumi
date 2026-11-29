@@ -10,36 +10,45 @@
 
 | 確認 | 決めるもの |
 | --- | --- |
-| 接続 | ハブVNet、CIDR重複の回避、双方向ピアリング・復路の担当 |
+| 接続 | ハブVNet、CIDR重複の回避、双方向ピアリング・復路の担当。ハブFW等が転送する場合は必要な方向の転送トラフィック許可を確認 |
 | 出口 | ローカルFWを維持するか、APIM・管理VMの外向けを集約FWへ送るか |
 | DNS | Azure提供DNSを維持するか、中央DNS／Resolverへ問い合わせるか |
 | Private DNS | ローカルゾーンを維持するか、中央管理ゾーンへ統合するか |
-| 経路伝搬 | ExpressRoute／VPN経路を使うサブネットと、除外時に必要な社内・DNS宛経路 |
+| 経路伝搬 | ExpressRoute／VPNのゲートウェイを共有する場合のピアリング設定と、経路伝搬を止めた場合に必要な社内・DNS宛経路 |
 
-既存の基盤にはAppGW・PE・Firewall・APIM・管理VMに加え、Portal、Broker、証明書Jobの3つのACA用サブネットがあります。各区画のCIDRは`network.subnetPrefixes`と基盤の配備出力で照合し、PEと`AzureFirewallSubnet`以外に対応するルートテーブルを確認します。利用者設定`network.bgpRoutePropagation`の`agw`・`apim`・`management`は既定で伝搬を許可します。企業接続時は、各ACA環境のDNSと内部VIPに対して、正規経路と拒否される経路の実効ルートを確認します。
+基盤にはAppGW・PE・Firewall・APIM・管理VMに加え、Portal、Broker、証明書Job、本文監査の4つのACA用サブネットがあります。各区画のCIDRは`network.subnetPrefixes`と基盤の配備出力で照合します。PEと`AzureFirewallSubnet`を除く各サブネットには専用のルートテーブルがあります。`network.bgpRoutePropagation`で伝搬を選択できるのは`agw`・`apim`・`management`で、既定は許可です。4つのACA用ルートテーブルは伝搬を無効にします。
 
-## デフォルトルートを変える
+## 業務経路と出口を確認する
+
+業務APIは **AppGW → 基盤Firewall → 監査用ACAの中継 → APIM → 接続先**、Portalは **AppGW → 基盤Firewall → Portal用ACA** を通ります。AppGWから各ACAへのHTTPSを基盤FirewallのApplication RuleでTLS検査し、監査中継からAPIMの内部VIPへはVNet内の直接HTTPSで接続します。中継は本文のコピーをEvent HubsのPrivate Endpointへ送信し、Event Hubs Captureが監査Storageへ保存します。 [本文監査の通信経路](../reference/audit/gateway-payload-audit-design.md#通信経路)
 
 | 対象 | 変更・維持する内容 |
 | --- | --- |
-| APIM用 `rt-<environment>-<product>-apim` | 集約出口を使う場合、`default-egress`の`0.0.0.0/0`を承認済みハブFWのprivate IPへ変更。AGWサブネット宛の復路はローカルFW、`ApiManagement`宛は`Internet`を維持。外部ツール・Entra・サービス依存先への許可も集約側で確保 |
+| APIM用 `rt-<environment>-<product>-apim` | 集約出口を使う場合、`default-egress`の`0.0.0.0/0`を承認済みハブFWのprivate IPへ変更。監査中継とのVNet内の経路と、製品の管理用`apim-management-direct`（`ApiManagement`宛の`Internet`）を維持。外部ツール・Entra・サービス依存先への許可を集約側で確保 |
 | 管理VM用 `rt-<environment>-<product>-vm` | 必要なら`default-egress`を集約出口へ変更。認証・監視・OS更新・非公開ACR・管理接続の許可を先に準備 |
-| 証明書用ACA | DNS管理API・ACME・ACA管理通信・各Private Endpointへの名前解決と経路を確認 |
-| AGW用 `rt-<environment>-<product>-agw` | APIM VIPの`/32`宛のローカルFW経由を維持。通常のAppGW v2へFW／NVA向けデフォルトルートを一律追加しない |
-| PEサブネット | RTを一律追加せず、Foundry・Key Vault PEへのprivate接続と実PE IP群のNSG許可を維持 |
-| `AzureFirewallSubnet` | 利用者NSG・上記RTを関連付けない。集約出口を使ってもローカルFWはAGW↔APIMの受信検査に使用 |
+| ACA用 `rt-<environment>-<product>-<portal / broker / certificate / audit>` | `default-egress`は基盤Firewall。Portal用の`agw-return`を維持。監査中継からAPIMとEvent Hubs PE、各ACAから用途別のPrivate Endpoint、証明書JobからDNS管理APIとACMEへの経路を確認 |
+| AppGW用 `rt-<environment>-<product>-agw` | 監査中継とPortalの内部VIP `/32` 宛の `audit-via-firewall` と `portal-via-firewall` を基盤Firewall向けに維持。AppGW v2の管理通信にはInternet向けの既定経路を確保 |
+| PEサブネット | Private EndpointへのVNet内の経路と、割り当てられたPEの全IPに対するNSGの許可を照合 |
+| `AzureFirewallSubnet` | 標準資材では利用者NSGと専用RTの関連付けはなし。APIM・管理VMの集約出口とは独立して、基盤FirewallがAppGWから監査中継とPortalへのHTTPSを検査 |
 
 Foundry本体は基盤VNetのサブネット内にありません。PE側のUDRでマネージド側アウトバウンドまで変更できるとは扱いません。[AppGWのUDR要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#supported-user-defined-routes)、[APIM classicの必須通信](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference)
 
 集約FWへの変更でAPIMの外部backend接続元IPが変わる場合は、接続先の許可元も照合します。
+監査用・証明書用のルートテーブルは、標準の`default-egress`だけを持つ構成を再開時にも照合します。中央DNSを利用する場合は、これらのルートテーブルに追加経路を作らずに到達できるResolverやフォワーダーを準備します。
 
 ## DNSサーバー・ゾーンを変える
 
-VNetの「DNSサーバー」を変更する前に、切替先へ直接問い合わせ、必要な公開名・private名を解決できることを確認します。対象はFoundry用3ゾーン、2つのVaultのレコードを持つKey Vault用1ゾーン、APIM Gateway FQDNの専用ゾーン、Portal用とBroker用の各ACA環境のゾーンです。VaultはそれぞれのPrivate Endpoint IP、ACAはそれぞれの内部VIPに解決されることを確認します。APIM用のprivate DNSは専用Gateway FQDNに限定します。
+VNetの「DNSサーバー」を変更する前に、各利用元から切替先へ問い合わせ、必要な公開名・private名を解決できることを確認します。
+
+| 対象 | 確認する名前と応答 |
+| --- | --- |
+| APIMとACAの入口 | 専用のAPIM Gateway FQDN、およびPortal・Broker・本文監査用ACAのアプリFQDNが、それぞれの内部VIPに解決 |
+| Key VaultとFoundry | Key Vault用1ゾーンで業務用・APIM専用・公開TLS用・Graph OBO署名用の各FQDNが自身のPEに解決。FoundryはCognitive Services、OpenAI、AI Servicesの3ゾーンを確認 |
+| SQL・ACR・Event Hubs・Blob | SQLサーバー名、ACRのログイン用とリージョンデータ用の名前、Event Hubsの名前空間名、基盤監査・Foundry監査・証明書状態のBlobサービス名が、それぞれ対象のPEに解決 |
 
 - **ローカルゾーンを維持：** 中央DNSからAzure側Resolver等へ転送し、必要なVNetリンクを準備する。ピアリングだけではPrivate DNSの名前解決は共有されない。
 - **中央ゾーンへ統合：** 既存ゾーンのResource ID、PEのDNS zone group、APIM実VIPのレコード、VNetリンクをDNS担当者と対応付ける。PE自動レコードを別IaCで二重管理しない。
-- **NSG・FW：** 問い合わせ元から中央DNS IPへのTCP／UDP `53`を許可する。経路上のFWと、FW自身がFQDNルールに使うDNSも確認する。
+- **NSG・FW：** 問い合わせ元から中央DNS IPへのTCP／UDP `53`を許可する。基盤FirewallのDNS Proxyとその上流DNSは、VNetに設定するDNSサーバーとは別に照合する。Firewall自身がTLS検査ルールのバックエンドFQDNを期待する内部VIPへ解決できることを確認する。
 
 公開GatewayとPortalのAレコードは基盤のAppGWへ向けます。中央DNSへの変更後も、採用する外部backendの公開FQDNを解決できることを確認します。
 
@@ -56,7 +65,7 @@ VNetの「DNSサーバー」を変更する前に、切替先へ直接問い合�
 1. DNS・全ルート・伝搬・NSG／FW・ゾーン関連付けを保存し、変更対象と切戻し方法を決める。
 2. 双方向ピアリング、集約FWの許可・復路、中央DNSの転送・ゾーン参照を先に準備する。
 3. 必要なNSG／FW許可を追加してから、DNS・出口・伝搬を対象ごとに変更する。
-4. 基盤の既存経路に反映する。各区画の名前解決、往路と復路、管理VMから非公開ACRやSQLへの到達、AppGW→FW→APIM、APIM→Foundry PE、証明書発行・更新に必要な通信と監視を確認する。Gateway・Portalの公開API、PortalからのGateway呼出し、アプリのSQL／ACR接続は個別配備後に[第13章](13-verify-deployment.md)で確認する。
+4. 名前解決と実効ルートを確認する。AppGWから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIM・Event Hubs宛、APIMからFoundry・専用Vault宛、管理VMから非公開ACR・SQL宛、証明書Jobの依存先を照合する。APIM業務用HTTPSへの直通が監査用ACA以外の未許可元から拒否されることを確認する。Gateway・Portalを個別配備した後、実APIと本文の保存を[第13章](13-verify-deployment.md)で確認する。
 5. 不合格なら保存した値へ戻し、同じ通信を再確認する。企業共有資源の既存設定は戻し対象に含めない。
 
 変更・反映待ち・保持・追加設備の概算費用を実施前に確認します。

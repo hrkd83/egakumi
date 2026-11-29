@@ -1158,7 +1158,7 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
         "serviceLocations": service_locations,
         "outputs": outputs,
     }
-    for key in ("certificateVault", "oboVault"):
+    for key in ("apimVault", "certificateVault", "oboVault"):
         if key in service_ids:
             service_locations[key] = config["location"]
     try:

@@ -4,12 +4,13 @@
 
 設定正本は [サービス別JSON](../../../../infra/config/capacity/key-vault.json)。
 
-既存の公開TLS用と業務用に加え、OBOの署名処理を専用のStandard Vaultへ分離する。Firewall検査用の中間CAは導入先が準備するVaultの版付き参照を維持する。 [既存の公開TLS運用](../../../setup/05-public-dns.md) · [Key Vaultのスロットリング対策](https://learn.microsoft.com/en-us/azure/key-vault/general/overview-throttling)
+公開TLS、業務用、APIMのNamed Value、OBO署名にそれぞれStandard Vaultを使う。Firewall検査用の中間CAは導入先が準備するVaultの版付き参照を維持する。 [既存の公開TLS運用](../../../setup/05-public-dns.md) · [Key Vaultのスロットリング対策](https://learn.microsoft.com/en-us/azure/key-vault/general/overview-throttling)
 
 | 用途 | 負荷の見積もりと受入 |
 | --- | --- |
 | 公開TLS用Vault | 証明書の発行・更新とApp Gatewayによる参照。API要求数から切り離し、更新、App Gateway増設、設定更新が重なる場合を確認する。 [App GatewayとKey Vault](https://learn.microsoft.com/en-us/azure/application-gateway/key-vault-certs) |
-| 業務用Vault | APIM Named Values、Portal・Brokerの秘密参照、Portal認証の署名。更新と同時起動、Portalの集中ログインを別に計測する。 [APIMのNamed Values](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-properties) |
+| APIM専用Vault | Named Valueの取得・更新とBroker共有鍵の参照を計測する。 [APIMのNamed Values](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-properties) |
+| 業務用Vault | Portal・Brokerの本人認証に必要な秘密参照とPortal認証の署名。更新と同時起動、Portalの集中ログインを別に計測する。 |
 | OBO署名用Vault | BrokerのGraph OBO用。非エクスポートRSA 3072、Private Endpoint、鍵単位の署名権限を使う。通常100／ストレス200 OBO RPSで署名上限、Entra交換、Graphの429を別々に確認する。 |
 | Firewall中間CAのVault | Firewallの構築・再設定・CA更新が対象。既存の参照とRBACを保ち、CA更新時の取得とTLS検査の継続を確認する。 |
 

@@ -110,13 +110,24 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.projectDescription` | `"Shared project for model, agent, and tool capabilities."` | 初期Projectの説明。 |
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
-| `services.grantApimSecretAccess` | 全環境：`false` | バックエンド資格情報のためAPIMへKey Vaultのsecret読取権限を付与。常設L7入口証明等に必要なKV読取権限は、この指定と別にAPIM自身へ付与。通信許可とは別。 |
+| `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
 | `services.modelDeployments` | [初期28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応)（固定版・SKUはconfig参照） | 単一FoundryへBicepで配備。32件の上限内で選定し、実カタログと利用枠を配備前に照合。 |
 
 初回は32件の上限のうち28件を使用します。モデル追加時は、配備数の上限・対象モデルの提供条件・利用枠を確認します。
 TTSはAzure Speech、文書OCRはAzure Document Intelligenceを使います。
 文書解析Gatewayは提供元のモデルIDを受け取り、モデルの利用可否を提供元へ任せます。Portal画面の標準選択肢は`prebuilt-read`・`prebuilt-layout`の2種類を維持し、Gatewayの受付とは分けて扱います。これらはDocument Intelligenceのサービスモデルであり、Foundryモデルの追加配備ではありません。Speech・Language・モデル配備の区分は
 [モデルと専用サービスの整理](../gateway/foundry-model-catalog.md#モデル配備とazureの専用サービス)を参照してください。
+
+#### Key VaultとPrivate Endpointの命名
+
+| 用途 | Key Vault | Private Endpoint |
+| --- | --- | --- |
+| 業務用 | `kv-<環境名>-<製品名>` | `pe-<環境名>-<製品名>-kv` |
+| APIM専用 | `kv-<環境名>-<製品名>-api` | `pe-<環境名>-<製品名>-kv-api` |
+| 公開TLS証明書用 | `kv-<環境名>-<製品名>-tls` | `pe-<環境名>-<製品名>-kv-tls` |
+| Graph OBO署名用 | `kv-<環境名>-<製品名>-obo` | `pe-<環境名>-<製品名>-kv-obo` |
+
+環境名は最大4文字、製品名は最大12文字です。用途の接尾辞を含むKey Vault名は最大24文字です。Key Vault名はAzure全体で一意である必要があります。 [Azureの命名規則](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault)
 
 #### 構築後にClaudeを手動追加する場合
 
@@ -131,7 +142,7 @@ Claudeのモデル・APIはAzureポータルで追加します。配備条件、
 WAFの用途別ポリシーとデータ欄の除外は[WAFの公開仕様](../../testing/waf-compatibility.md#用途別のポリシー構成)で確認します。Chatの画像URL、ResponsesのPDF入力などの条件は`apps/api-gateway/waf-data-exclusions.json`を正本とし、APIの入力profileから別のポリシーや除外を自動追加しません。
 
 
-APIMはシステム割り当てマネージドIDで業務用Key VaultのNamed Valueを解決します。業務用Vaultは`publicNetworkAccess: Disabled`、`defaultAction: Deny`、`bypass: AzureServices`を設定し、APIM管理面の信頼済みサービス例外と対象VaultのRBACを組み合わせます。AppGWは専用のユーザー割り当てIDで公開TLS用Vaultの対象証明書を参照します。 [Vaultと証明書の受入確認](../../testing/network-security-validation.md#公開tls用key-vaultの分離) · [APIMの管理IDとKey Vault](https://learn.microsoft.com/azure/api-management/api-management-howto-use-managed-service-identity)
+APIMはシステム割り当てマネージドIDで専用Vault `kv-<環境名>-<製品名>-api` のNamed Valueを解決します。専用Vaultは `publicNetworkAccess: Disabled`、`defaultAction: Deny`、`bypass: AzureServices` を設定し、APIM管理面の信頼済みサービス例外とVault単位のRBACを組み合わせます。Brokerは共有鍵のSecret単位でこのVaultを参照します。業務用VaultにはPortal・Brokerの本人認証用の秘密を保持します。AppGWは専用のユーザー割り当てIDで公開TLS用Vaultの対象証明書を参照します。 [Vaultと証明書の受入確認](../../testing/network-security-validation.md#公開tls用key-vaultの分離) · [APIMの管理IDとKey Vault](https://learn.microsoft.com/azure/api-management/api-management-howto-use-managed-service-identity)
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |

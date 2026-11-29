@@ -186,7 +186,7 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         resources = storage['resources']
         if isinstance(resources, dict):
             resources = list(resources.values())
-        obo_vault_name = "[format('kvobo-{0}', parameters('stem'))]"
+        obo_vault_name = "[format('kv-{0}-obo', parameters('stem'))]"
         vault, = [item for item in resources if item['type'] == 'Microsoft.KeyVault/vaults'
                   and item['name'] == obo_vault_name]
         self.assertEqual(vault['condition'], "[parameters('prepareGatewayObo')]")
@@ -198,8 +198,9 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         self.assertEqual(properties['publicNetworkAccess'], 'Disabled')
         self.assertTrue(properties['enableRbacAuthorization'])
         self.assertTrue(properties['enablePurgeProtection'])
+        obo_vault_scope = f"[resourceId('Microsoft.KeyVault/vaults', {obo_vault_name[1:-1]})]"
         diagnostics = [item for item in resources if item['type'] == 'Microsoft.Insights/diagnosticSettings'
-                       and 'kvobo-' in item['scope']]
+                       and item['scope'] == obo_vault_scope]
         self.assertEqual({item['name'] for item in diagnostics}, {'core-audit', 'core-metrics'})
 
     def test_database_is_separate_and_reuses_existing_server(self):

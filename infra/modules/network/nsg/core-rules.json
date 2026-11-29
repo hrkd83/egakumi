@@ -309,7 +309,7 @@
             "subnet:apim"
           ],
           "destination": [
-            "ips:keyVault"
+            "ips:apimKeyVault"
           ],
           "destinationPorts": [
             "443"
@@ -590,7 +590,24 @@
             "subnet:apim"
           ],
           "destination": [
-            "ips:keyVault"
+            "ips:apimKeyVault"
+          ],
+          "destinationPorts": [
+            "443"
+          ]
+        },
+        "allow-broker-apim-key-vault-https-ingress": {
+          "designRecordId": "N-PEP-IN-BROKER-APIM-KEY-VAULT-HTTPS",
+          "direction": "Inbound",
+          "priority": 240,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": [
+            "subnet:broker"
+          ],
+          "destination": [
+            "ips:apimKeyVault"
           ],
           "destinationPorts": [
             "443"
@@ -625,7 +642,8 @@
             "ip:management"
           ],
           "destination": [
-            "ips:keyVault"
+            "ips:keyVault",
+            "ips:apimKeyVault"
           ],
           "destinationPorts": [
             "443"
@@ -802,7 +820,8 @@
             "ip:management"
           ],
           "destination": [
-            "ips:keyVault"
+            "ips:keyVault",
+            "ips:apimKeyVault"
           ],
           "destinationPorts": [
             "443"
@@ -1480,6 +1499,23 @@
           ],
           "destination": [
             "ips:keyVault"
+          ],
+          "destinationPorts": [
+            "443"
+          ]
+        },
+        "allow-apim-key-vault-https-egress": {
+          "designRecordId": "N-BROKER-APIM-KEY-VAULT-HTTPS-EGRESS",
+          "direction": "Outbound",
+          "priority": 225,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": [
+            "subnet:broker"
+          ],
+          "destination": [
+            "ips:apimKeyVault"
           ],
           "destinationPorts": [
             "443"

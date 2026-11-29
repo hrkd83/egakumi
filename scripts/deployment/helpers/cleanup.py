@@ -25,10 +25,10 @@ from uuid import UUID
 
 from .configuration import API_NAME, load_configuration
 from .ingress import apim_name_matches
-from .apim_naming import apim_instance_id, apim_name
+from .apim_naming import apim_instance_id, apim_name, apim_vault_name
 from .credential_pools import resource_names
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
-from .portal_auth_certificate import gateway_obo_vault_name
+from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
 from .portal_resources import resource_names as portal_resource_names
 from .subnet_names import subnet_resource_id
 
@@ -56,6 +56,7 @@ API = {
     "storage": "2023-05-01",
     "diagnostics": "2021-05-01-preview",
     "keyVault": "2023-07-01",
+    "apimVault": "2023-07-01",
     "certificateVault": "2023-07-01",
     "oboVault": "2023-07-01",
     "foundry": "2025-06-01",
@@ -68,6 +69,7 @@ API = {
 }
 SERVICE_TYPES = {
     "keyVault": ("Microsoft.KeyVault", "vaults"),
+    "apimVault": ("Microsoft.KeyVault", "vaults"),
     "certificateVault": ("Microsoft.KeyVault", "vaults"),
     "oboVault": ("Microsoft.KeyVault", "vaults"),
     "foundry": ("Microsoft.CognitiveServices", "accounts"),
@@ -192,8 +194,10 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
         expected_prefix = _rg_id(configuration, "svc") + f"/providers/{provider}/{resource_type}/"
         if len(parts) != 8 or not resource_id.lower().startswith(expected_prefix.lower()) or not re.fullmatch(r"[A-Za-z0-9-]+", parts[-1]):
             _error("invalid-state", "完全削除の対象が現在のsvc RGの資源と一致しません。")
-        if key == "certificateVault" and parts[-1] != "kvtls-" + configuration["resourceStem"]:
+        if key == "certificateVault" and parts[-1] != public_tls_vault_name(configuration["resourceStem"]):
             _error("invalid-state", "公開TLS証明書用Vaultの名前が今回の配備先と一致しません。", resource_id)
+        if key == "apimVault" and parts[-1] != apim_vault_name(configuration["resourceStem"]):
+            _error("invalid-state", "APIM用Vaultの名前が今回の配備先と一致しません。", resource_id)
         if key == "oboVault" and parts[-1] != gateway_obo_vault_name(configuration["resourceStem"]):
             _error("invalid-state", "Graph OBO署名用Vaultの名前が今回の配備先と一致しません。", resource_id)
         if key == "apim" and not apim_name_matches(configuration, parts[-1]):
@@ -1735,7 +1739,7 @@ def _tombstone(configuration: dict, current: dict, key: str) -> str:
     name = _parts(current["serviceIds"][key])[-1]
     prefix = f"/subscriptions/{configuration['subscriptionId']}/providers/"
     location = current["locations"][key]
-    if key in ("keyVault", "certificateVault", "oboVault"):
+    if SERVICE_TYPES[key][0] == "Microsoft.KeyVault":
         return prefix + f"Microsoft.KeyVault/locations/{location}/deletedVaults/{name}"
     if key == "foundry":
         group = configuration["resourceGroupNames"]["svc"]
@@ -1815,7 +1819,7 @@ def post_down(config_path: str | Path, state: Mapping[str, Any], transport: Tran
         if not _same(deleted.get("id"), tombstone_id):
             _error("tombstone-mismatch", "削除済み資源のIDが今回の配備記録と一致しません。", tombstone_id)
         properties = deleted.get("properties", {})
-        vault = key in ("keyVault", "certificateVault", "oboVault")
+        vault = SERVICE_TYPES[key][0] == "Microsoft.KeyVault"
         source_key = "vaultId" if vault else "serviceId" if key == "apim" else None
         if source_key and not _same(properties.get(source_key), original_id):
             _error("tombstone-mismatch", "同名の削除済み資源の元Resource IDが異なるため完全削除しません。", tombstone_id)

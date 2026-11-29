@@ -17,7 +17,7 @@ from . import certificate_image
 from .configuration import entra_app_separation_enabled
 from .credential_image import checked, checked_response
 from .paths import REPOSITORY
-from .portal_auth_certificate import certificate_record, gateway_obo_vault_name
+from .portal_auth_certificate import certificate_record, gateway_obo_vault_name, public_tls_vault_name
 from .private_permissions import check_private_permissions
 
 APP_API = '2025-07-01'
@@ -89,7 +89,7 @@ def _targets(config, outputs):
                 or any(not re.fullmatch(r'[a-z][a-z0-9-]{0,29}[a-z0-9]', name) for name in names)
                 or b['environmentName'] != f'cae-{stem}-certificate'
                 or environment.casefold() != (app_scope + '/managedEnvironments/' + b['environmentName']).casefold()
-                or not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,23}', cert_vault)
+                or cert_vault != public_tls_vault_name(stem)
                 or ids['tlsConfig']['keyVaultName'] != cert_vault
                 or ids['tlsConfig']['certificateName'] != config['certificate']['certificateName']
                 or b['certificateSecretUri'].rstrip('/') !=

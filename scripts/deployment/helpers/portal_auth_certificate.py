@@ -19,9 +19,14 @@ def application_vault_origin(stem):
     return 'https://' + name + '.vault.azure.net'
 
 
+def public_tls_vault_name(stem):
+    """公開TLS証明書のVault名を選択済み環境から導出する。"""
+    return f'kv-{stem}-tls'
+
+
 def gateway_obo_vault_name(stem):
     """Gateway専用の署名Vault名を選択済み環境から導出する。"""
-    return 'kvobo-' + stem
+    return f'kv-{stem}-obo'
 
 
 def gateway_obo_vault_origin(stem):

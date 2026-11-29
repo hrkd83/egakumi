@@ -44,10 +44,10 @@ module access '../../credential-broker/deploy/broker-access.bicep' = {
   name: '${stem}-gateway-access'
   params: {
     vaultName: foundation.vaultName
+    apimVaultName: foundation.apimVaultName
     registryName: foundation.registryName
     runtimeIdentity: runtime.outputs.identity
     schemaIdentity: foundation.schemaIdentity
-    apimPrincipalId: foundation.apimPrincipalId
     legacyProviderNames: identityConfigured ? [] : objectKeys(profiles)
     brokerKey: brokerKey
     credentialIdentitySecret: credentialIdentitySecret

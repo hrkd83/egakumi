@@ -41,7 +41,7 @@ if __package__ in (None, ""):
 
 from .catalog_descriptions import with_catalog_descriptions
 from .log_privacy import ARCHIVE_CONTAINERS
-from .apim_naming import apim_instance_id
+from .apim_naming import apim_instance_id, apim_vault_name
 from .apim_input_contract import validate_input_contract
 from .apim_document_contract import DOCUMENT_API_VERSION
 from .credential_login import SESSION_POLICY_DEFAULTS, SESSION_POLICY_BOUNDS, MAX_TRANSACTION_LIFETIME_SECONDS
@@ -1075,7 +1075,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     # 名前は「種類-環境名-製品名」で一貫して派生させます。世界で一意な名前も
     # 勝手に切り詰めず、名前の最も厳しい制約を構築前にまとめて確認します。
     # 環境名4文字、区切り1文字、製品名12文字でstemは最大17文字です。
-    # ca-<stem>-credentialsは32文字、kvtls-<stem>は23文字に収まります。
+    # ca-<stem>-credentialsは32文字、用途付きのkv-<stem>-xxxは24文字に収まります。
     # 環境名test/dev/prodではSKU等を切り替えず、実際の動作はconfigで指定します。
     stem = f"{c['environmentName']}-{c['productName']}"
     c["resourceStem"] = stem
@@ -1461,10 +1461,13 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
                           if backend["backendAuthentication"]["mode"] == "keyVaultHeader"]
     if key_vault_backends and not s["grantApimSecretAccess"]:
         _fail("services.grantApimSecretAccess", "must be enabled for registered backend Key Vault credentials")
-    tls_vault_host = ".".join((f"kv-{stem}-tls", "vault.azure.net"))
-    if any(urlparse(authentication["secretIdentifier"]).hostname == tls_vault_host
+    apim_vault_host = apim_vault_name(stem) + ".vault.azure.net"
+    if any(urlparse(authentication["secretIdentifier"]).hostname != apim_vault_host
            for authentication in key_vault_backends):
-        _fail("apiDefinitions.backendAuthentication.secretIdentifier", "must not reference the public TLS certificate vault")
+        _fail("apiDefinitions.backendAuthentication.secretIdentifier", "must reference this environment's APIM Named Value vault")
+    if any(urlparse(authentication["secretIdentifier"]).path.rsplit("/", 1)[-1].lower().startswith("core-")
+           for authentication in key_vault_backends):
+        _fail("apiDefinitions.backendAuthentication.secretIdentifier", "must not use the reserved core- secret name prefix")
     for api in c["apiDefinitions"]:
         connection = api.get("credentialConnection")
         if connection:

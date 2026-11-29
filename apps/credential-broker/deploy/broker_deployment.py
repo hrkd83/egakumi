@@ -97,7 +97,7 @@ def prepare_broker_only_update(config, state, transport):
         value = secrets.get(name, {})
         if (value.get('value') or value.get('keyVaultUrl') != uri or value.get('identity', '').lower() != runtime_id.lower()):
             raise ValueError('Broker-only update requires the existing Managed Identity Key Vault references')
-    broker_uri = vault + 'core-credential-broker-key'
+    broker_uri = 'https://' + foundation['apimVaultName'] + '.vault.azure.net/secrets/core-credential-broker-key'
     if env.get('BROKER_SHARED_KEY', {}).get('secretRef') != 'broker-key':
         raise ValueError('Existing Broker shared-key reference differs from the supported contract')
     secret_reference('broker-key', broker_uri)

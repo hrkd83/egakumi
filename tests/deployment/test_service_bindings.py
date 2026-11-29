@@ -55,8 +55,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
                   and resource.get("properties", {}).get("principalId") == "[parameters('tlsPrincipalId')]"
                   and "Microsoft.KeyVault/vaults" in resource.get("scope", "")]
         self.assertEqual(len(grants), 1)
-        self.assertIn("resourceId('Microsoft.KeyVault/vaults'", grants[0]["scope"])
-        self.assertIn("kvtls-", grants[0]["scope"])
+        self.assertEqual(grants[0]["scope"], "[resourceId('Microsoft.KeyVault/vaults', format('kv-{0}-tls', parameters('stem')))]")
         self.assertEqual(grants[0]["properties"]["principalType"], "ServicePrincipal")
 
     def test_public_tls_and_portal_cannot_write_each_others_receipts(self):
@@ -187,19 +186,17 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         """用途別Vaultの公開アクセス、管理面例外とRBACを確認する。"""
         services_template = self.templates["services"]
         tls_template = self.templates["certificate_storage"]
-        self.assertFalse(services_template["parameters"]["allowApimKeyVaultControlPlane"]["defaultValue"])
-        self.assertNotIn("allowApimKeyVaultControlPlane", tls_template["parameters"])
         options = {'tenantId': str(UUID(int=1)), 'vaultSkuName': 'standard', 'vaultRetentionDays': 90,
                    'vaultPurgeProtection': True}
         for template, name, bypass in (
-            (services_template, "[parameters('names').keyVault]", "AzureServices"),
-            (tls_template, "[format('kvtls-{0}', parameters('stem'))]", "AzureServices"),
-            (tls_template, "[format('kvobo-{0}', parameters('stem'))]", "None"),
+            (services_template, "[parameters('names').keyVault]", "None"),
+            (services_template, "[parameters('names').apimVault]", "AzureServices"),
+            (tls_template, "[format('kv-{0}-tls', parameters('stem'))]", "AzureServices"),
+            (tls_template, "[format('kv-{0}-obo', parameters('stem'))]", "None"),
         ):
             vault, = [item for item in template["resources"]
                       if item["type"] == "Microsoft.KeyVault/vaults" and item["name"] == name]
-            properties = NetworkArmExpression(vault["properties"], template).evaluate(
-                {**options, "allowApimKeyVaultControlPlane": True})
+            properties = NetworkArmExpression(vault["properties"], template).evaluate(options)
             self.assertEqual(properties['publicNetworkAccess'], 'Disabled')
             self.assertEqual(properties['networkAcls'], {
                 'defaultAction': 'Deny', 'bypass': bypass, 'ipRules': [], 'virtualNetworkRules': []})
@@ -208,20 +205,21 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         foundry, = [item for item in services_template["resources"] if item["type"] == "Microsoft.CognitiveServices/accounts"]
         self.assertEqual(foundry["properties"]["publicNetworkAccess"], "Disabled")
         self.assertEqual(foundry["properties"]["networkAcls"]["bypass"], "None")
-        services, = [item for item in self.templates["main"]["resources"]
-                     if "allowApimKeyVaultControlPlane" in item.get("properties", {}).get("parameters", {})]
-        self.assertEqual(services["properties"]["parameters"]["allowApimKeyVaultControlPlane"]["value"],
-                         True)
+        config = normalize_configuration(fixture())
+        setting = diagnostics.canonical_settings(config, 'core')['apim-vault-logs']
+        self.assertEqual(setting['properties']['logs'], [{'category': 'AuditEvent', 'enabled': True}])
+        diagnostic, = [item for item in services_template['resources']
+                       if item.get('properties') == "[parameters('diagnosticSettingProperties')['apim-vault-logs']]"]
+        self.assertEqual(diagnostic['scope'], "[resourceId('Microsoft.KeyVault/vaults', parameters('names').apimVault)]")
 
     def test_public_tls_vault_delivers_audit_events_to_the_existing_sinks(self):
         template = self.templates['certificate_storage']
         config = normalize_configuration(fixture())
         destinations = diagnostics.canonical_settings(config, 'core')['certificate-vault-logs']['properties']
         setting, = [item for item in template['resources'] if item['type'] == 'Microsoft.Insights/diagnosticSettings'
-                    and "kvtls-" in item['scope']]
-        self.assertEqual(setting['scope'], "[resourceId('Microsoft.KeyVault/vaults', format('kvtls-{0}', parameters('stem')))]")
+                    and item['properties'] == "[parameters('diagnosticSettingProperties')['certificate-vault-logs']]"]
+        self.assertEqual(setting['scope'], "[resourceId('Microsoft.KeyVault/vaults', format('kv-{0}-tls', parameters('stem')))]")
         self.assertEqual(setting['name'], 'core-audit')
-        self.assertEqual(setting['properties'], "[parameters('diagnosticSettingProperties')['certificate-vault-logs']]")
         self.assertEqual(destinations['logs'], [{'category': 'AuditEvent', 'enabled': True}])
         self.assertIn('/workspaces/', destinations['workspaceId'])
         self.assertIn('/storageAccounts/', destinations['storageAccountId'])
@@ -236,7 +234,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             and item.get("properties", {}).get("principalId") == "[parameters('principalIds').apim]"]
         self.assertEqual(len(grants), 1)
         self.assertIn("4633458b-17de-408a-b874-0445c86b69e6", bindings["variables"]["secretsUserRoleId"])
-        self.assertEqual(grants[0]["scope"], "[resourceId('Microsoft.KeyVault/vaults', parameters('names').keyVault)]")
+        self.assertEqual(grants[0]["scope"], "[resourceId('Microsoft.KeyVault/vaults', parameters('names').apimVault)]")
         self.assertEqual(grants[0]["properties"]["principalType"], "ServicePrincipal")
         ingress = self.templates["public_ingress"]
         certificate_reader, = [item for item in ingress["resources"]

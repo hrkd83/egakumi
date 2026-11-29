@@ -23,7 +23,7 @@ import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from deployment.helpers.configuration import API_NAME, entra_app_separation_enabled, entra_tenant_id
-from deployment.helpers.apim_naming import apim_instance_id, apim_name
+from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
 from deployment.helpers.apim_egress import APIM_EGRESS_RULE_NAME, validate_apim_egress_rule
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
 from deployment.helpers.catalog_descriptions import with_catalog_descriptions
@@ -109,11 +109,12 @@ def prepare_plan(config: dict, state: dict) -> dict:
     output_names = outputs.get("names")
     # 公開処理が使う資源名を現在の設定から導出し、基盤の配備出力と照合する。
     stem = config["resourceStem"]
-    names = {"apim": apim_name(config), "keyVault": "kv-" + stem,
+    names = {"apim": apim_name(config), "keyVault": "kv-" + stem, "apimVault": apim_vault_name(stem),
         "foundry": "aif-" + stem, "project": "proj-" + stem}
     if not isinstance(output_names, dict) or any(output_names.get(key) != name for key, name in names.items()):
         raise ValueError("Infrastructure service names differ from the selected naming policy")
     service_types = {"apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
+                     "apimVault": "Microsoft.KeyVault/vaults",
                      "foundry": "Microsoft.CognitiveServices/accounts"}
     resource_ids = {key: _scope(config, "svc") + "/providers/" + kind + "/" + names[key]
                     for key, kind in service_types.items()}
@@ -163,7 +164,7 @@ def prepare_plan(config: dict, state: dict) -> dict:
                 resolve_backend(operation["backendOverride"])
         resolved.append(api)
     resolved = with_catalog_descriptions(config, resolved)
-    vault_base = "https://" + names["keyVault"] + ".vault.azure.net/secrets/"
+    vault_base = "https://" + names["apimVault"] + ".vault.azure.net/secrets/"
     params = {"names": names,
         "apiDefinitions": resolved, "publishApis": True,
         "subscriptionKeyHeader": authentication["core-subscription-key-header"],
@@ -918,24 +919,25 @@ def verify_subscription_products(plan, transport):
 
 
 def verify_backend_secret_access(config, definitions, vault_id, apim, transport):
-    """構築済み資格情報Vaultを参照する明示バックエンドの個別読取権限を確認する。"""
-    core_host = vault_id.rsplit("/", 1)[-1].lower() + ".vault.azure.net"
-    core_names = set()
+    """明示バックエンドのSecretをAPIM専用Vaultに限定し、読取権限を確認する。"""
+    vault_host = vault_id.rsplit("/", 1)[-1].lower() + ".vault.azure.net"
+    configured = False
     for api in definitions:
         backends = [api, *(operation["backendOverride"] for operation in api.get("operations", []) if "backendOverride" in operation)]
         for backend in backends:
             authentication = backend.get("backendAuthentication", {})
             if authentication.get("mode") == "keyVaultHeader":
+                configured = True
                 identifier = authentication.get("secretIdentifier")
                 if not isinstance(identifier, str):
                     raise ValueError("A Key Vault backend requires a registered secret reference")
                 uri = urlsplit(identifier)
-                object_path = re.fullmatch(r"/secrets/([A-Za-z0-9-]+)(?:/[A-Za-z0-9]+)?", uri.path)
-                if uri.scheme != "https" or not uri.hostname or object_path is None:
-                    raise ValueError("A Key Vault backend requires a registered secret reference")
-                if uri.hostname == core_host:
-                    core_names.add(object_path.group(1).lower())
-    if not core_names:
+                if (uri.scheme != "https" or uri.netloc.casefold() != vault_host or uri.query or uri.fragment
+                        or re.fullmatch(r"/secrets/[A-Za-z0-9-]+", uri.path) is None):
+                    raise ValueError("A Key Vault backend requires a versionless secret reference in the APIM Vault")
+                if uri.path.rsplit("/", 1)[-1].casefold().startswith("core-"):
+                    raise ValueError("A Key Vault backend cannot use an internal APIM secret")
+    if not configured:
         return
     principal = apim.get("identity", {}).get("principalId")
     try:
@@ -944,18 +946,16 @@ def verify_backend_secret_access(config, definitions, vault_id, apim, transport)
         raise ValueError("API Management system identity is not ready") from None
     role_id = ("/subscriptions/" + config["subscriptionId"]
                + "/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6")
-    for name in sorted(core_names):
-        scope = vault_id + "/secrets/" + name
-        assignments = require_success(transport.request("GET", scope
-            + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=atScope()"),
-            "Read scoped APIM backend secret access")
-        if (assignments.get("nextLink") or not isinstance(assignments.get("value"), list)
-                or not any(_same(properties.get("principalId"), principal)
-                           and _same(properties.get("scope"), scope)
-                           and _same(properties.get("roleDefinitionId"), role_id)
-                           for item in assignments["value"] if isinstance(item, dict)
-                           for properties in (item.get("properties") or {},) if isinstance(properties, dict))):
-            raise ValueError("Grant the APIM system identity Key Vault Secrets User at each configured backend secret before API publication")
+    assignments = require_success(transport.request("GET", vault_id
+        + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=atScope()"),
+        "Read scoped APIM backend secret access")
+    if (assignments.get("nextLink") or not isinstance(assignments.get("value"), list)
+            or not any(_same(properties.get("principalId"), principal)
+                       and _same(properties.get("scope"), vault_id)
+                       and _same(properties.get("roleDefinitionId"), role_id)
+                       for item in assignments["value"] if isinstance(item, dict)
+                       for properties in (item.get("properties") or {},) if isinstance(properties, dict))):
+        raise ValueError("The APIM system identity must have Key Vault Secrets User on the dedicated APIM Vault")
 
 
 def verify_common_authentication(plan, transport):
@@ -1060,6 +1060,13 @@ def verify_credential_login(config, plan, apim, transport):
             or not any(_same(identity_id, broker_identity_id)
                        for identity_id in app.get("identity", {}).get("userAssignedIdentities", {}))):
         raise ValueError("Deploy the credential broker image and database schema successfully before publishing its APIs")
+    expected_secret = ("https://" + plan["parameters"]["names"]["value"]["apimVault"]
+                       + ".vault.azure.net/secrets/core-credential-broker-key")
+    shared_key = [row for row in app_properties.get("configuration", {}).get("secrets", [])
+                  if isinstance(row, dict) and row.get("name") == "broker-key"]
+    if (len(shared_key) != 1 or shared_key[0].get("keyVaultUrl") != expected_secret
+            or not _same(shared_key[0].get("identity"), broker_identity_id) or shared_key[0].get("value")):
+        raise ValueError("Credential broker app must use its identity and the shared key in the APIM Vault")
     revision_id = app_id + "/revisions/" + revision_name
     revision = require_success(transport.request(
         "GET", revision_id + "?api-version=2025-01-01"
@@ -1099,9 +1106,9 @@ def verify_credential_login(config, plan, apim, transport):
     validate_common_named_value(named, "core-credential-broker-url", broker_url)
     secret = require_success(transport.request("GET", plan["apimId"] + "/namedValues/core-credential-broker-secret?api-version=" + APIM_API), "Read credential broker secret reference")
     properties = secret.get("properties", {})
-    expected_secret = "https://kv-" + config["resourceStem"] + ".vault.azure.net/secrets/core-credential-broker-key"
+    reference = properties.get("keyVault", {})
     if (properties.get("secret") is not True or properties.get("value")
-            or properties.get("keyVault", {}).get("secretIdentifier") != expected_secret):
+            or reference.get("secretIdentifier") != expected_secret or reference.get("identityClientId") is not None):
         raise ValueError("Credential broker must use the provisioned Key Vault secret reference")
     for expected in physical_providers(config):
         if expected["sourceName"] not in login["providerNames"]:
@@ -1355,7 +1362,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         prior = require_success(prior_response, "Read prior API publication")
         _prior_published_ids(prior, config, plan)
     parameters = {name: item["value"] for name, item in plan["parameters"].items()}
-    verify_backend_secret_access(config, parameters["apiDefinitions"], state["serviceResourceIds"]["keyVault"], apim, transport)
+    verify_backend_secret_access(config, parameters["apiDefinitions"], state["serviceResourceIds"]["apimVault"], apim, transport)
     for prefix in ("l7Ingress", "realtimeTicket"):
         secret_id = parameters[prefix + "SecretIdentifier"]
         if not secret_id:

@@ -12,6 +12,11 @@ from .paths import ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH, RESOURC
 INSTANCE_ID = re.compile(r"[a-z0-9]{6}\Z")
 
 
+def apim_vault_name(stem: str) -> str:
+    """Named Value専用Vaultの名前を、Bicepと同じ規則で求める。"""
+    return f"kv-{stem}-api"
+
+
 def apim_instance_id(config: dict) -> str:
     """必須の保存済みIDを検査する。欠落時の自動生成は行わない。"""
     services = config.get("services") if isinstance(config, dict) else None

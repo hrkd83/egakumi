@@ -25,7 +25,7 @@
 
 設定・経路の実装元は[network.bicep](../../../infra/modules/network/network.bicep)、[network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep)、[Portalの経路binding](../../../infra/modules/network/portal-network-bindings.bicep)である。[ハブ＆スポーク移行手順](../../setup/10-hub-spoke.md)は、初期要件と企業側変更の所有範囲を分けて読む。
 
-公開TLS用Key Vaultと業務用Key Vaultには別々のPrivate Endpointを作り、同じ `privatelink.vaultcore.azure.net` ゾーンへ各Vaultのレコードを登録する。 [証明書用Jobの通信](../../operations/certificate-jobs.md)
+業務用・APIM専用・公開TLS用・Graph OBO署名用の各Key VaultにPrivate Endpointを作り、同じ `privatelink.vaultcore.azure.net` ゾーンへ各Vaultのレコードを登録する。 [証明書用Jobの通信](../../operations/certificate-jobs.md)
 
 ## 主な業務経路
 
@@ -68,7 +68,7 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-appgw-kv"></a>`FLOW-APPGW-KV` | AppGW → 公開TLS用Key Vault PE | TCP443 / HTTPS | 公開リスナー証明書のPFX secretを参照 | PE直接。AppGW Outbound、PE Inbound、対象secretの読取 |
 | <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | モデル、音声、PII、文書解析等の上流API | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
 | <a id="flow-apim-broker"></a>`FLOW-APIM-BROKER` | APIM → 専用ACA内部VIPのCredential Broker | TCP443 / HTTPS。Broker NSGは443と31443 | 本人確認、CM、本人トークンのOBO交換 | VNet直接。APIM Outboundの宛先はBroker VIP、Brokerの業務InboundはAPIMサブネット |
-| <a id="flow-apim-kv"></a>`FLOW-APIM-KV` | APIM → 業務用Key Vault PE | TCP443 / HTTPS | Named Valueに対応する入口、Brokerと所有者チケットの秘密を参照 | PE直接。APIM Outbound、PE Inbound、対象secretの読取。APIMのサーバー証明書はAzure管理の標準証明書 |
+| <a id="flow-apim-kv"></a>`FLOW-APIM-KV` | APIM → APIM専用Key Vault PE | TCP443 / HTTPS | Named Valueに対応する入口、Brokerと所有者チケットの秘密を参照 | PE直接。APIM Outbound、PE Inbound、専用VaultのRBAC。Brokerから同じVaultへは共有鍵のSecretだけを読める。APIMのサーバー証明書はAzure管理の標準証明書 |
 | <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別秘密と署名鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
 | <a id="flow-aca-sql"></a>`FLOW-ACA-SQL` | ACA App/Job → SQL PE群 | TCP1433、SQL接続時のTLS | 本人接続、Portal認証と試用、schema初期化・更新 | PE直接。ACA Outbound、PE Inbound。SQL権限は用途別の実行IDへ割り当てる |
 | <a id="flow-aca-acr"></a>`FLOW-ACA-ACR` | ACA → 構築ACR PEの全IP | TCP443 / HTTPS | App/Jobイメージ取得 | PE直接。login/dataのPE全IPを両NSGへ設定 |
@@ -82,7 +82,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 
 | 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途 | 経路・制御 |
 | --- | --- | --- | --- | --- |
-| <a id="flow-mgmt-kv"></a>`FLOW-MGMT-KV` | 管理VM → 業務用Key Vault PE | TCP443 / HTTPS | 業務用Vaultの保守と許可されたメタデータの確認 | PE直接。管理VM Outbound、PE Inbound、担当者本人への期限付き権限 |
+| <a id="flow-mgmt-kv"></a>`FLOW-MGMT-KV` | 管理VM → 業務用・APIM専用Key Vault PE | TCP443 / HTTPS | Vaultの保守と許可されたメタデータの確認 | PE直接。管理VM Outbound、PE Inbound、担当者本人への期限付き権限 |
 | <a id="flow-mgmt-foundry"></a>`FLOW-MGMT-FOUNDRY` | 管理VM → Foundry PE群 | TCP443 / HTTPS | Foundryデータ面の保守 | PE直接。管理VM Outbound、PE Inbound。ARM管理は別接続 |
 | <a id="flow-mgmt-acr"></a>`FLOW-MGMT-ACR` | 管理VM → ACR PEの全IP | TCP443 / HTTPS | イメージ配備・取得の保守 | PE直接。管理VM Outbound、PE Inbound |
 | <a id="flow-mgmt-sql"></a>`FLOW-MGMT-SQL` | 管理VM → SQL PE群 | TCP1433、SQL接続時のTLS | 構築Gateway/PortalのDB直接保守 | PE直接。管理VM Outbound、PE Inbound。担当者本人のEntra認証、作業期間中の対象DB内の権限、ODBC clientが必要 |
@@ -108,7 +108,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-apim-internal-cache"></a>`FLOW-APIM-INTERNAL-CACHE` | APIMインスタンス間 | TCP6381–6383 | 内部cache依存。APIM両方向NSG。FW非通過 |
 | <a id="flow-apim-storage"></a>`FLOW-APIM-STORAGE` | APIM → Storageタグ | TCP443 / HTTPS | APIM自身の基盤Storage。FW経由。ACAアプリのStorage依存とは別 |
 | <a id="flow-apim-sql-platform"></a>`FLOW-APIM-SQL-PLATFORM` | APIM → Sqlタグ | TCP1433 | APIM自身の基盤SQL。FW経由。構築業務SQL PEとは別 |
-| <a id="flow-apim-kv-platform"></a>`FLOW-APIM-KV-PLATFORM` | APIM → AzureKeyVaultタグ | TCP443 / HTTPS | Azure基盤の依存と、構築資材外のVaultを追加バックエンドに使う場合の経路。FW経由。対象Vaultで別途ネットワークとRBACを認可する |
+| <a id="flow-apim-kv-platform"></a>`FLOW-APIM-KV-PLATFORM` | APIM → AzureKeyVaultタグ | TCP443 / HTTPS | APIMの製品基盤依存。バックエンド資格情報のNamed ValueはAPIM専用VaultのSecretを使う |
 | <a id="flow-apim-monitor"></a>`FLOW-APIM-MONITOR` | APIM → AzureMonitorタグ | TCP1886、443 | 監視・診断。FW経由 |
 | <a id="flow-apim-event-hubs"></a>`FLOW-APIM-EVENT-HUBS` | APIM → EventHubタグ | TCP443、5671、5672 | Event Hubs依存。FW経由。実イベント送信は採用logger設定にも依存 |
 | <a id="flow-apim-entra"></a>`FLOW-APIM-ENTRA` | APIM → AzureActiveDirectoryタグ | TCP443 / HTTPS | Entra認証・ID基盤。FW経由 |
