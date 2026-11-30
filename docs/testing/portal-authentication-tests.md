@@ -1,6 +1,6 @@
 # Portal証明書認証の構築・受入試験
 
-[手動Entra登録](../setup/09-egakumi-portal.md)と[Portal個別配備](../setup/12-deploy-portal.md)の受入に使います。SQLはProxy構成です。
+[手動Entra登録](../setup/10-egakumi-portal.md)と[Portal個別配備](../setup/13-deploy-portal.md)の受入に使います。SQLはProxy構成です。
 
 ## ローカルで確認する契約
 

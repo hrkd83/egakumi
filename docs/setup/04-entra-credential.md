@@ -33,6 +33,6 @@
 | `entraTenantId` | API・Tools・Credentialで共通の認証用テナントID |
 | `gateway.authentication.credentialLogin.identity.clientId` | `egakumi-credential` のアプリケーション（クライアント）ID |
 
-基盤の構築前に、Web戻り先、Graphデータアクセス許可の不在、クライアントID、Tools用と異なる秘密ファイル参照を確認します。本人確認からGraph接続までの動作は[Gateway配備後](11-deploy-gateway.md#5-本人接続を試験する)に確認します。
+基盤の構築前に、Web戻り先、Graphデータアクセス許可の不在、クライアントID、Tools用と異なる秘密ファイル参照を確認します。本人確認からGraph接続までの動作は[Gateway配備後](12-deploy-gateway.md#5-本人接続を試験する)に確認します。
 
 次：[05. 公開DNSの準備](05-public-dns.md)

@@ -1,6 +1,6 @@
 # Credential Brokerの運用
 
-初期配備は[第11章](../setup/11-deploy-gateway.md)で行う。
+初期配備は[第12章](../setup/12-deploy-gateway.md)で行う。
 
 ## 台帳と保守権限
 

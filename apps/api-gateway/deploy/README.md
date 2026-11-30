@@ -19,7 +19,7 @@ apps/
 
 ## 配備する
 
-初回構築では、`azd up`による基盤構築と公開証明書のEntra登録を済ませた後、[Gatewayを個別配備](../../../docs/setup/11-deploy-gateway.md)します。個別更新・再試行では、構築済み基盤と同じparamsを使い、リポジトリのルートから実行します。
+初回構築では、`azd up`による基盤構築と公開証明書のEntra登録を済ませた後、[Gatewayを個別配備](../../../docs/setup/12-deploy-gateway.md)します。個別更新・再試行では、構築済み基盤と同じparamsを使い、リポジトリのルートから実行します。
 
 ```bash
 python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE"
@@ -40,7 +40,7 @@ Azure Speechを公開する場合は、SSMLの`/models/azure-speech/v1/synthesiz
 
 PIIのApp Gateway WAFは、RESTの`g-pii-rest`、MCPの`g-pii-mcp`、Portalの`p-pii-redact`を各入口に適用します。Gateway側のデータ欄の除外はRESTの`text`とMCPの`params.arguments.text`に限定します。運用中のWAF設定は`scripts/operations/waf.py`で確認・更新します。 [PIIの設定と受入確認](../../../docs/testing/waf-compatibility.md#pii入口の除外をrestとmcpへ分ける)
 
-[詳細な配備手順](../../../docs/setup/11-deploy-gateway.md)・[API定義](../README.md)・[認証窓口](../../credential-broker/README.md)・[運用と更新](../../../docs/operations/README.md)
+[詳細な配備手順](../../../docs/setup/12-deploy-gateway.md)・[API定義](../README.md)・[認証窓口](../../credential-broker/README.md)・[運用と更新](../../../docs/operations/README.md)
 
 ## 継続配備
 

@@ -55,7 +55,7 @@ YARPは本線の業務本文、SSEイベント、HTTPステータスを変えず
 - App GatewayのWAF、FirewallのTLS検査・遮断、専用ACAからAPIMへの直接TLS、公開・管理VM・別ACAからの業務直通拒否、製品管理通信の成立を確認する。入口証明ヘッダーの欠落・誤値・重複を合成データで試し、拒否されることを確認する。
 - 通常HTTPとSSEの入出力を中継前後で照合する。ヘッダー送出前の待ち、イベント間の無通信、長時間の連続配信、途中切断、WebSocket upgradeを個別に確認する。ACA標準HTTP ingressの240秒の記載を踏まえ、App Gateway・Firewall・APIM・YARPを含む実経路で採用可否を判断する。クライアントやバックエンドが `Content-Encoding: gzip` や `br` を使う場合は本文の欠落が通知されるため、提供予定のAPIで送受信時の形式も確認する。 [Gatewayの容量・性能試験](../../testing/gateway-capacity.md) · [中継の採取対象](../../../apps/gateway-audit/relay/README.md)
 - Event Hubsの停止・復旧、有界キューの飽和、切り替え時の中継停止で、業務転送と監査の状態が区別されることを確認する。保持済みイベントの再処理、欠番検知、WORMによる上書き・削除の拒否、検索・保管・閲覧権限を合成データで確認する。
-- オンライン索引からの特定、Cold・Archiveへの移行、移行後のWORMの継続、Archiveからの復元を確認する。 `stg` と `dev` の短期受入は初回構築手順を使う。Captureが現行のネットワーク制御で成立しない場合は、Private Endpoint経由で書き込む方式を比較してから保管方式を再判断する。 [短期ライフサイクルの受入](../../setup/13-verify-deployment.md#本文監査の短期ライフサイクル)
+- オンライン索引からの特定、Cold・Archiveへの移行、移行後のWORMの継続、Archiveからの復元を確認する。 `stg` と `dev` の短期受入は初回構築手順を使う。Captureが現行のネットワーク制御で成立しない場合は、Private Endpoint経由で書き込む方式を比較してから保管方式を再判断する。 [短期ライフサイクルの受入](../../setup/14-verify-deployment.md#本文監査の短期ライフサイクル)
 - Azureと利用者Entraが異なる条件で、既存の認証・Graph OBO・Credential Managerと監査用マネージドIDがそれぞれ動作することを確認する。監査BlobとLog Analyticsに合成の資格情報が残らないことを確認する。
 - 第三者製品の接続後に、送信対象と追加のマスキング、製品の要求に資格情報が含まれないこと、停止・復旧時の業務応答と検査遅延、監査IDと検査結果の照合を確認する。
 

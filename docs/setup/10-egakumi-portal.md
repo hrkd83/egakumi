@@ -1,21 +1,8 @@
-# 09. 基盤構築後のEntra登録
+# 10. egakumi-portalを新規登録する
 
-前：[08. 共用基盤を構築](08-build-infra.md) · [README](../../README.md) · 次：[10. ハブ＆スポーク（任意）](10-hub-spoke.md) · [11. Gatewayを配備](11-deploy-gateway.md)
+前：[09. egakumi-apiを更新](09-update-egakumi-api.md) · [README](../../README.md) · 次：[11. ハブ＆スポーク（任意）](11-hub-spoke.md) · [12. Gatewayを配備](12-deploy-gateway.md)
 
-[第08章](08-build-infra.md#8-5-基盤構築の完了を確認する)で取得した公開証明書2枚を、認証用の`entraTenantId`の各アプリに登録します。証明書の登録とPortalアプリの構成は全プロファイルで共通です。この作業はEntraの登録・同意の権限を持つ担当が実施します。公開`.cer`だけを渡し、秘密の署名鍵はKey Vault内で管理します。
-
-| 基盤の配備出力 | Entraでの登録先 | 確認すること |
-| --- | --- | --- |
-| `generated/gateway-obo-public.cer` | 第02章で登録した`egakumi-api` | API用の証明書と、Microsoft Graphの委任`User.Read`の管理者同意 |
-| `generated/portal-auth-public.cer` | この章で作成する`egakumi-portal` | Portal用の証明書、2つのWeb戻り先、GraphのOIDCとGateway APIの委任許可・管理者同意 |
-
-## APIのOBO用公開証明書を登録する
-
-1. 認証テナントのアプリ登録で、Application（Client）IDが保護paramsの `gateway.authentication.entra.audience` と一致する `egakumi-api` を開きます。
-2. 「証明書とシークレット」→「証明書」で `.local/<environment>/generated/gateway-obo-public.cer` をアップロードします。登録した証明書と有効期限を今回の公開証明書・`state/gateway-obo-certificate.json` と照合します。
-3. 「APIのアクセス許可」からMicrosoft Graphの委任されたアクセス許可 `User.Read` を追加し、管理者同意を確認します。 [Microsoft EntraのOBO](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)
-
-通常の初回配備では、Gatewayが同じ環境の保護stateからOBO鍵の版と公開証明書の情報を取得します。
+[第08章](08-build-infra.md#8-5-基盤構築の完了を確認する)で取得したPortal用公開証明書`generated/portal-auth-public.cer`を、この章で新規作成する`egakumi-portal`に登録します。Entraの登録・同意の権限を持つ担当が公開`.cer`を使い、秘密の署名鍵はKey Vault内で管理します。Portalアプリの構成は全プロファイルで共通です。
 
 ## Portal専用アプリを作成する
 
@@ -74,7 +61,7 @@ KVの秘密鍵、PFX、backing secretは取り出しません。Entra担当へ�
 | 新Portalのclient secret | 作成しない |
 | 利用者割当・条件付きアクセス | 組織のルールを確認し、割当必須の場合は受入利用者の割当も同じ作業で実施 |
 
-Portalログインで要求する`openid profile email`はOIDCのscopeです。API用OAuthの`offline_access`は更新トークンを要求するscopeです。どちらもKV鍵やGraph Application権限を表すものではありません。Portalログイン用ID tokenをAPI試行へ送信しません。GraphのBearer試用はAPIアプリのOBO資格情報と委任許可を使います。 [APIアプリのOBO設定](02-entra-api.md#6-基盤構築後にobo用の公開証明書を登録する)
+Portalログインで要求する`openid profile email`はOIDCのscopeです。API用OAuthの`offline_access`は更新トークンを要求するscopeです。どちらもKV鍵やGraph Application権限を表すものではありません。Portalログイン用ID tokenをAPI試行へ送信しません。GraphのBearer試用はAPIアプリのOBO資格情報と委任許可を使います。 [APIアプリのOBO設定](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)
 
 `/api/api-auth/complete`はPortal内部の完了処理で、Entraの戻り先には登録しません。既存APIアプリへPortalの証明書や戻り先を追加する操作はありません。公開済みの`Gateway.Invoke`を新しいPortalクライアントへ許可し、管理者同意を付与します。
 
@@ -108,4 +95,4 @@ Portalログインで要求する`openid profile email`はOIDCのscopeです。A
 
 値の例はプレースホルダーです。基盤で使用した同じparamsに専用アプリの登録結果を追加します。鍵の版と指紋は保護stateから取得し、明示入力がある場合は記録と照合します。Portal専用アプリのClient IDは、API・Tools・Credentialとは別の値を使います。
 
-企業ハブに接続する場合は[10. ハブ＆スポーク対応](10-hub-spoke.md)、接続が不要な場合は[11. Gatewayを配備する](11-deploy-gateway.md)へ進みます。Gatewayの配備を確認してから第12章でPortal本体を配備し、第13章でサインイン・Graph・API試用を確認します。証明書の更新は[Portal認証の運用](../operations/portal-authentication.md)を参照してください。
+企業ハブに接続する場合は[11. ハブ＆スポーク対応](11-hub-spoke.md)、接続が不要な場合は[12. Gatewayを配備する](12-deploy-gateway.md)へ進みます。Gatewayの配備を確認してから第13章でPortal本体を配備し、第14章でサインイン・Graph・API試用を確認します。証明書の更新は[Portal認証の運用](../operations/portal-authentication.md)を参照してください。

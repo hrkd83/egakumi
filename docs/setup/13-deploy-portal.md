@@ -1,6 +1,6 @@
-# 12. Portalを個別配備する
+# 13. Portalを個別配備する
 
-前：[11. Gatewayの個別配備](11-deploy-gateway.md) · [README](../../README.md) · 次：[13. 初回構築の受入確認](13-verify-deployment.md)
+前：[12. Gatewayの個別配備](12-deploy-gateway.md) · [README](../../README.md) · 次：[14. 初回構築の受入確認](14-verify-deployment.md)
 
 PortalはMicrosoft Entraでサインインし、Model GatewayとTool Gatewayを本人の `Gateway.Invoke` アクセストークンで試す画面です。Microsoft Graphの本人プロフィールはGatewayからBrokerのOBOを通じて取得します。例外発行の購読キーについては[APIMの購読運用](../operations/access-and-keys.md)を参照してください。
 
@@ -9,7 +9,7 @@ PortalはMicrosoft Entraでサインインし、Model GatewayとTool Gatewayを�
 | 工程 | 作成・更新するもの |
 | --- | --- |
 | [基盤構築](08-build-infra.md) | 共通SQLサーバーとPrivate Endpoint、ACR、Container Apps環境、初期Container App、Portalの実行IDと認証用公開証明書 |
-| [Entra登録](09-egakumi-portal.md)と[Gateway配備](11-deploy-gateway.md) | Portalの専用アプリ登録・証明書と委任の設定、APIMのAPIとポリシー、Brokerの配備 |
+| [PortalのEntraアプリ登録](10-egakumi-portal.md)と[Gateway配備](12-deploy-gateway.md) | Portalの専用アプリ登録・証明書と委任の設定、APIMのAPIとポリシー、Brokerの配備 |
 | Portal配備 | PortalのSQLデータベース、SQL初期化ジョブ、認証と試用に必要なKey Vault参照、Gateway宛のFirewall許可、PortalのContainer App |
 
 基盤が作る初期Container AppにはMicrosoftの初期イメージが載ります。公開App Gatewayが使うHTTPSプローブは `/api/health` のHTTP 200を要求するため、Portal本体の配備まではバックエンドが異常と判定されます。
@@ -18,7 +18,7 @@ PortalはMicrosoft Entraでサインインし、Model GatewayとTool Gatewayを�
 
 ## 配備する
 
-基盤、Entra登録、Gateway配備が完了したら、同じ環境の保護paramsと `.local/<environment>/state/latest.json` を使います。設定するEntra値と証明書については[第09章](09-egakumi-portal.md)を参照してください。
+基盤、Entra登録、Gateway配備が完了したら、同じ環境の保護paramsと `.local/<environment>/state/latest.json` を使います。設定するEntra値と証明書については[第10章](10-egakumi-portal.md)を参照してください。
 
 対象Azure環境へログインし、Python 3.11以上とBicep CLIを使える端末で、リポジトリのルートから計画を確認して実行します。
 
@@ -38,7 +38,7 @@ python3 -B scripts/deployment/deploy_portal.py --config "$DEPLOY_PARAMS_FILE" --
 
 ## 認証と保存データ
 
-公開URLは `https://portal.<domain>` です。App GatewayでTLSを終端し、WAFで検査してからFirewallを経由してACAへHTTPSで転送します。ブラウザー向けの戻り先、Secure Cookie、Origin検査は公開URLを基準にします。
+公開URLは、`portal.publicHostName` を使ったHTTPS URLです。独立した例示は `https://portal.example.com` です。App GatewayでTLSを終端し、WAFで検査してからFirewallを経由してACAへHTTPSで転送します。ブラウザー向けの戻り先、Secure Cookie、Origin検査は公開URLを基準にします。
 
 PortalのサインインはOIDCを使います。Gateway向けのアクセストークンは本人の同意済み `Gateway.Invoke` を使って別に取得します。PortalはKey Vaultにある非エクスポート鍵でEntraのクライアントアサーションへ署名します。専用DBに利用者とログインセッションを保存し、試用資格情報は専用のKey Vault鍵で暗号化してサーバー内に保持します。文書・音声などの業務本文はPortal DBへ保存しません。[基盤の本文監査](../reference/audit/request-body-audit.md)を参照してください。
 
@@ -63,7 +63,7 @@ OIDCのfederated credentialは`repo:<owner>/<repository>:environment:portal`を�
 1. 許可されたテナントの利用者でサインインし、API試用時に同一人物のBearer認証が完了することを確認します。
 2. JSON・SSE・音声・MCPの代表的な試用を行います。Graphでは本人のプロフィールを取得し、追加認証の要求がある場合は同じアカウントで再試行します。
 3. 別のアカウント、期限切れの取引、ログアウト後の利用が拒否されることを確認します。
-4. [第13章の受入](13-verify-deployment.md)へ進みます。購読キーの例外経路も検証する場合は、基盤管理者が発行した限定スコープのキーで外部クライアントから確認します。
+4. [第14章の受入](14-verify-deployment.md)へ進みます。購読キーの例外経路も検証する場合は、基盤管理者が発行した限定スコープのキーで外部クライアントから確認します。
 
 ## ローカル起動と撤去
 
