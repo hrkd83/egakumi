@@ -1,6 +1,6 @@
 # 監査ログの確認
 
-App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで照合する。検索期間はテスト・本番とも90日。本番では監査対象を取り込み時からBlobにも送り、作成から2,557日のLocked WORMで保全する。資格情報を除去してから保管する経路と各リソースの診断分類は[監査設計](audit-log-design.md)に記載する。
+App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで照合する。検索期間は全プロファイルで90日。監査対象は取り込み時からBlobにも送り、Locked WORMで `prod` は作成から2,557日、`stg` と `dev` は21日保護する。資格情報を除去してから保管する経路と各リソースの診断分類は[監査設計](audit-log-design.md)に記載する。
 
 ## 初回構築
 

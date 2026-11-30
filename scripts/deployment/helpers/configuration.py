@@ -86,7 +86,7 @@ PARAMETER_KEYS = {
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
 # VNet・Firewall DNSとNSG初期集合はBicep内で固定し、公開入力では変更しません。
 PARAMETER_NETWORK_IP_KEYS = {
-    "addressSpaces", "subnetPrefixes", "stagingClientAddressPrefixes",
+    "addressSpaces", "subnetPrefixes",
 }
 RETIRED_NETWORK_INPUTS = {
     "clientAddressPrefixes", "certificatePublicProbeEnabled", "dnsServers",
@@ -388,7 +388,7 @@ def _network(raw: Any) -> dict:
     """
     n = _object(copy.deepcopy(raw), "network", {
         "addressSpaces", "subnetPrefixes", "bgpRoutePropagation", "firewall",
-        "appGatewayZones", "dnsTtl", "stagingClientAddressPrefixes",
+        "appGatewayZones", "dnsTtl",
     })
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "certificate", "audit")
@@ -1118,15 +1118,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
         _choice(profile, "capacityProfile", STANDARD_CONFIG_PROFILES)
         if "audit" not in c["network"]["subnetPrefixes"]:
             _fail("network.subnetPrefixes.audit", "a dedicated /26 or larger is required for the gateway audit environment")
-    source_ranges = "network.stagingClientAddressPrefixes"
-    if profile == "stg":
-        ranges = _cidrs(c["network"].get("stagingClientAddressPrefixes"), source_ranges, minimum=1)
-        if any(ipaddress.ip_network(prefix).prefixlen == 0 for prefix in ranges):
-            _fail(source_ranges, "must restrict the staging ingress to approved source networks")
-        c["network"]["stagingClientAddressPrefixes"] = list(dict.fromkeys(
-            str(ipaddress.ip_network(prefix)) for prefix in ranges))
-    elif "stagingClientAddressPrefixes" in c["network"]:
-        _fail(source_ranges, "is only supported by the stg capacity profile")
     s = _object(c.get("services"), "services", {"publisherName", "publisherEmail", "apimInstanceId", "apimSkuName", "apimCapacity", "vaultSkuName", "vaultRetentionDays", "vaultPurgeProtection", "modelDeployments", "projectDisplayName", "projectDescription", "grantApimSecretAccess", "speechEnabled", "grantApimFoundryModelsAccess"})
     try:
         apim_instance_id(c)
@@ -1272,16 +1263,27 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     c["management"] = m
     # 監査ログの保持は検証用の便宜で暗黙に弱めない。Locked/Unlocked/Disabledと
     # 保持日数を明示した設定として扱い、撤去時も実状態との照合に使う。
-    mon = _object(c.get("monitoring", {}), "monitoring", {"retentionInDays", "workspaceDailyQuotaGb", "auditStorageSku", "auditAllowedIpAddresses", "auditImmutabilityMode", "auditRetentionDays", "operatorEmailAddresses", "appInsightsDailyCapGb", "appInsightsIngestionWarningGb", "enableLogAlerts", "auditReaders"})
+    mon = _object(c.get("monitoring", {}), "monitoring", {
+        "retentionInDays", "workspaceDailyQuotaGb", "auditStorageSku", "auditAllowedIpAddresses",
+        "auditImmutabilityMode", "auditRetentionDays", "auditPayloadTiers", "operatorEmailAddresses",
+        "appInsightsDailyCapGb", "appInsightsIngestionWarningGb", "enableLogAlerts", "auditReaders",
+    })
     _integer(mon.setdefault("retentionInDays", 90), "monitoring.retentionInDays", 90, 730)
     _integer(mon.setdefault("workspaceDailyQuotaGb", -1), "monitoring.workspaceDailyQuotaGb", -1, 100000)
     _choice(mon.setdefault("auditStorageSku", "Standard_GRS"), "monitoring.auditStorageSku", ("Standard_LRS", "Standard_GRS", "Standard_RAGRS", "Standard_ZRS", "Standard_GZRS", "Standard_RAGZRS"))
     _choice(mon.setdefault("auditImmutabilityMode", "Locked"), "monitoring.auditImmutabilityMode", ("Disabled", "Unlocked", "Locked"))
     _integer(mon.setdefault("auditRetentionDays", 2557), "monitoring.auditRetentionDays", 1, 146000)
+    if "auditPayloadTiers" in mon:
+        tiers_path = "monitoring.auditPayloadTiers"
+        fields = ("coldAfterCreationDays", "archiveAfterModificationDays", "archiveAfterTierChangeDays")
+        tiers = _object(mon["auditPayloadTiers"], tiers_path, set(fields))
+        for field in fields:
+            _integer(tiers.get(field), f"{tiers_path}.{field}", 1, 146000)
     if "audit" in c["network"]["subnetPrefixes"]:
         if mon["auditImmutabilityMode"] != "Locked":
             _fail("monitoring.auditImmutabilityMode", "gateway body audit requires Locked retention")
-        if mon["auditRetentionDays"] > 1095 and mon["auditStorageSku"] not in ("Standard_LRS", "Standard_GRS", "Standard_RAGRS"):
+        archives_payload = "auditPayloadTiers" in mon or mon["auditRetentionDays"] > 1095
+        if archives_payload and mon["auditStorageSku"] not in ("Standard_LRS", "Standard_GRS", "Standard_RAGRS"):
             _fail("monitoring.auditStorageSku", "the gateway body audit Archive tier requires LRS, GRS, or RA-GRS")
     _cidrs(mon.setdefault("auditAllowedIpAddresses", []), "monitoring.auditAllowedIpAddresses")
     seen_readers = set()
@@ -1516,12 +1518,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     if not any(name == host or (name.startswith("*.") and host.split(".", 1)[1] == name[2:]) for name in cert["domainNames"]):
         _fail("certificate.domainNames", "must cover the Portal hostname")
     _validate_separated_entra_apps(c, portal, authentication, providers)
-    if profile == "stg":
-        if "entra" not in authentication:
-            _fail("gateway.authentication.entra", "is required for staging")
-        authentication["entra"]["requiredAppRole"] = "Gateway.Staging.Access"
-        if "authentication" in portal:
-            portal["authentication"]["requiredAppRole"] = "Gateway.Staging.Access"
     # 基盤の最初の変更より前に、API公開と同じFW表現可能性を検査します。
     # 内部生成値を公開設定へ保存せず、秘密やURLをエラーへ含めません。
     from .firewall_destinations import generated_apim_service_fqdns

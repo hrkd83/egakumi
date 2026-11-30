@@ -28,7 +28,7 @@
         "sqlTier": "GeneralPurpose",
         "sqlCapacity": 2,
         "sqlMaxSizeGB": 32,
-        "backupRetentionDays": 14,
+        "backupRetentionDays": 7,
         "zoneRedundant": false,
         "backupRedundancy": "Geo"
       }

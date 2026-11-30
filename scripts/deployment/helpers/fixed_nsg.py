@@ -46,15 +46,6 @@ def _active_groups(config):
     return (*groups, 'audit') if 'audit' in subnet_prefixes else groups
 
 
-def _agw_client_sources(config):
-    if config.get('capacityProfile') != 'stg':
-        return ['0.0.0.0/0']
-    sources = config['network'].get('stagingClientAddressPrefixes')
-    if not sources:
-        raise FixedNsgError('Staging requires explicit Application Gateway client prefixes')
-    return sources
-
-
 def _fixed_catalog(*, certificate=False, obo=False, audit=False):
     groups = _catalog('core-rules.json')['groups']
     additions = []
@@ -495,7 +486,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         sets[key] = sorted(addresses)
     if LANGUAGE_ACCOUNT_KEY in sets:
         sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
-    return {'subnets': prefixes, 'ips': ips, 'ipSets': sets, 'agwClientSources': _agw_client_sources(config)}
+    return {'subnets': prefixes, 'ips': ips, 'ipSets': sets}
 
 
 def _bind(tokens, bindings):
@@ -505,7 +496,6 @@ def _bind(tokens, bindings):
         if kind == 'subnet': result.append(bindings['subnets'][value])
         elif kind in ('ip', 'address'): result.append(bindings['ips'][value] + ('/32' if kind == 'ip' else ''))
         elif kind in ('ips', 'addresses'): result.extend(ip + ('/32' if kind == 'ips' else '') for ip in bindings['ipSets'][value])
-        elif kind == 'client-prefixes' and value == 'agw': result.extend(bindings['agwClientSources'])
         elif kind in ('literal', 'tag'): result.append(value)
         else: raise FixedNsgError('The fixed manifest has an unsupported address token')
     return sorted(set(result))
@@ -564,7 +554,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
 
     if not required_bindings:
         verify_fixed_nsg_inventory(parents, {
-            'subnets': prefixes, 'ips': {}, 'ipSets': {}, 'agwClientSources': _agw_client_sources(config),
+            'subnets': prefixes, 'ips': {}, 'ipSets': {},
         }, obo=obo)
         return
 

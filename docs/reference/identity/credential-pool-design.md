@@ -4,7 +4,7 @@
 
 CMがアクセストークン・リフレッシュトークンを保存・更新し、credential brokerがMicrosoft本人確認、SQLの本人対応とプール割当、本人接続セッションv2を管理する。通常APIの共通認可は購読キー、個人接続APIでは追加で本人セッションを検証する。
 
-- 論理名は`graph-delegated`。物理providerの初期値は`graph-delegated-a`〜`graph-delegated-l`の12個。
+- 論理名は`graph-delegated`。全プロファイル共通の初期値は`graph-delegated-a`〜`graph-delegated-l`の12個。
 - provider当たり8,000件まで新規割当する。処理中の予約も容量へ含め、既存割当は増設で動かさない。
 - 本人キーは検証済みの`tenantId + objectId + 論理プロファイル`。UPNは表示・検索・初期命名に限る。
 - 新規割当の接続名はUPN前半を正規化・47文字以内に収め、ハイフンと128ビットの暗号学的乱数32桁を付ける。SQLに対応が残る間は、UPN変更・再認証でも保存済みの接続名を維持する。回収後の新規割当には新しい世代名を使う。
@@ -96,7 +96,7 @@ Graphの通常の権限不足と、条件付きアクセスの追加認証要求
 | SQL初期化・定期照合ジョブ | `caj-<stem>-schema`・`caj-<stem>-recon` / `-svc` |
 | SQL Private Endpoint | `pe-<stem>-sql` / `-nw` |
 
-SQLはサービス管理TDE、Entra専用認証、Private Endpointを使い、公開アクセスを無効とする。容量初期値はGeneral Purposeの2vCore、本番はゾーン冗長化と35日バックアップ、検証は14日。保管枠96,000件は同時性能の保証ではなく、SQL・CM・APIMの負荷試験で性能を確認する。
+SQLはサービス管理TDE、Entra専用認証、Private Endpointを使い、公開アクセスを無効とする。Broker DBは全プロファイルでゾーン冗長構成とGeoバックアップを使い、PITRの保持は35日。保管枠96,000件は同時性能の保証ではなく、SQL・CM・APIMの負荷試験で性能を確認する。 [環境別のBroker DB容量](../configuration/capacity/azure-sql.md)
 
 定期照合は消失・切断した接続を利用未確認にする。CM側だけの接続を確認したpoolは`AllocationBlocked`で新規割当を止め、通常の照合や再配備で解除しない。CM・SQL・容量の対応を調査してから運用者が解除する。
 

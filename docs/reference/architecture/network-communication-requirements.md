@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACAへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
-| 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。`stg`は管理者の接続元IPv4 CIDRに限定。`prod`と`dev`の初期範囲は`0.0.0.0/0` |
+| 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。全プロファイルの初期許可元は `0.0.0.0/0`。環境ごとの制限は構築後に設定する |
 | AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
 | APIMからの接続 | Foundry・Key Vault PE、BrokerのACA入口等へHTTPS443 | AppGWのバックエンド設定とは別接続。サービスのHTTPS契約と認証を維持する |
 | L7入口保護 | AppGWが`X-Core-L7-Ingress`を上書きし、APIMが検査 | 入口の証明は公開文書・paramsへ記載しない。業務APIの認可には別途Bearerまたは例外発行の購読キーを使う |
@@ -58,9 +58,9 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 
 | 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途 | 経路・制御 |
 | --- | --- | --- | --- | --- |
-| <a id="flow-client-http"></a>`FLOW-CLIENT-HTTP` | 公開クライアント → AppGW | TCP80 / HTTP | HTTPS入口へのリダイレクト | AppGW Inbound NSG。`stg`では承認済み接続元のみ。FW非通過 |
-| <a id="flow-client-https"></a>`FLOW-CLIENT-HTTPS` | 公開クライアント → AppGW | TCP443 / HTTPS、WSS | API、SSE、WebSocket、MCP、Portal | AppGW Inbound NSGとWAF。`stg`では承認済み接続元のみ |
-| <a id="flow-firewall-public-appgw"></a>`FLOW-FIREWALL-PUBLIC-APPGW` | 構築Firewallのpublic IP → AppGW | TCP443 / HTTPS | Portalや管理VMから公開Gatewayを呼ぶ際のFirewall送信元変換 | AppGW Inbound NSG。`stg`でもこの基盤自身のFirewall IPを許可し、PortalのサインインとAPI呼出しでは引き続きそれぞれの認可を適用する |
+| <a id="flow-client-http"></a>`FLOW-CLIENT-HTTP` | 公開クライアント → AppGW | TCP80 / HTTP | HTTPS入口へのリダイレクト | AppGW Inbound NSG。初期許可元は `0.0.0.0/0`。FW非通過 |
+| <a id="flow-client-https"></a>`FLOW-CLIENT-HTTPS` | 公開クライアント → AppGW | TCP443 / HTTPS、WSS | API、SSE、WebSocket、MCP、Portal | AppGW Inbound NSGとWAF。初期許可元は `0.0.0.0/0` |
+| <a id="flow-firewall-public-appgw"></a>`FLOW-FIREWALL-PUBLIC-APPGW` | 構築Firewallのpublic IP → AppGW | TCP443 / HTTPS | Portalや管理VMから公開Gatewayを呼ぶ際のFirewall送信元変換 | AppGW Inbound NSGでこの基盤自身のFirewall IPを許可する。PortalのサインインとAPI呼出しではそれぞれの認可を適用する |
 | <a id="flow-appgw-apim"></a>`FLOW-APPGW-APIM` | AppGW → Firewall → 本文監査中継 | TCP443 / HTTPS、WSS | API転送と監査中継のhealth probe | 監査ACA VIP宛UDRでFWへ送り、ACA FQDNでTLS検査。監査ACA Inboundの送信元はFirewallサブネット |
 | `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接、APIM業務443の受信元は監査サブネット |
 | `FLOW-AUDIT-STORAGE` | 監査ACA → Event Hubs・監査Blob PE | TCP443 / AMQP over WebSockets、HTTPS | 本文イベントの送信、索引と状態の入出力 | PE直接、用途別のマネージドIDと権限 |

@@ -37,6 +37,8 @@ param auditImmutabilityMode string = 'Locked'
 @maxValue(146000)
 @description('監査 Blob の削除を制限する日数。Locked にすると保持期間中は短縮・削除できません。')
 param auditRetentionDays int = 2557
+@description('監査本文のCold移行・Archive移行・再Archiveまでの日数。')
+param auditPayloadTiers object = {}
 @description('監査コンテナーの保存保護ポリシーをこの呼出しで管理するか。既存の Locked 保護を解除する指定ではありません。')
 param manageAuditImmutabilityPolicies bool = true
 @description('実状態を確認した既存 Locked ポリシーの ID。保持を変更せず、新規・未ロックの対象だけを配備します。内部入力です。')
@@ -52,6 +54,12 @@ param payloadAuditEnabled bool = false
 // 長期保存へ転送するテーブルを明示。Linux の認証は Syslog、アプリ監視は App* の各テーブルです。
 var privacy = loadJsonContent('log-privacy.json')
 var archive = loadJsonContent('audit-archive.json')
+// 移行日数のない旧構成では、従来の長期保護向けの移行条件を保つ。
+var payloadTierDays = empty(auditPayloadTiers) && auditRetentionDays > 1095 ? {
+  coldAfterCreationDays: 1
+  archiveAfterModificationDays: 1095
+  archiveAfterTierChangeDays: 30
+} : auditPayloadTiers
 var transformations = items(privacy.transforms)
 var exportTables = concat(archive.exportTables, map(transformations, entry => entry.key))
 var analyticsTables = concat(exportTables, [
@@ -266,7 +274,7 @@ resource payloadLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@
             actions: { baseBlob: { delete: { daysAfterCreationGreaterThan: auditRetentionDays } } }
           }
         }
-      ], auditRetentionDays > 1095 ? [
+      ], !empty(payloadTierDays) ? [
         {
           name: 'GatewayPayloadTiers'
           enabled: true
@@ -275,8 +283,11 @@ resource payloadLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@
             filters: { blobTypes: ['blockBlob'], prefixMatch: ['gateway-audit-payload/'] }
             actions: {
               baseBlob: {
-                tierToCold: { daysAfterCreationGreaterThan: 1 }
-                tierToArchive: { daysAfterModificationGreaterThan: 1095, daysAfterLastTierChangeGreaterThan: 30 }
+                tierToCold: { daysAfterCreationGreaterThan: payloadTierDays.coldAfterCreationDays }
+                tierToArchive: {
+                  daysAfterModificationGreaterThan: payloadTierDays.archiveAfterModificationDays
+                  daysAfterLastTierChangeGreaterThan: payloadTierDays.archiveAfterTierChangeDays
+                }
               }
             }
           }

@@ -186,10 +186,10 @@ resource appInsightsConnection 'Microsoft.CognitiveServices/accounts/projects/co
   dependsOn: [models]
 }
 
-// Premium のゾーン冗長化時に内部 APIM の管理面で使う IP。API の入口は AppGW です。
+// 内部 APIM の Azure 管理通信に使う IP。業務 API は AppGW を経由します。
 // ゾーン対応リージョンではゾーン指定を省略した Standard IP もゾーン冗長です。
 // https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#availability-zone
-resource apimManagementIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = if (apimSkuName == 'Premium') {
+resource apimManagementIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
   name: 'pip-${names.apim}-management'
   location: location
   tags: tags
@@ -216,7 +216,7 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
     publisherEmail: publisherEmail
     virtualNetworkType: 'Internal'
     virtualNetworkConfiguration: { subnetResourceId: apimSubnetId }
-    publicIpAddressId: apimSkuName == 'Premium' ? apimManagementIp!.id : null
+    publicIpAddressId: apimManagementIp.id
     publicNetworkAccess: 'Enabled'
     developerPortalStatus: 'Disabled'
     // 他用途の既存domainはowned GETから保持し、旧gRPC専用domainは後処理で照合して撤去します。

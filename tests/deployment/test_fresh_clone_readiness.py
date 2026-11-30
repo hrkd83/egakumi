@@ -214,9 +214,9 @@ class FreshCloneReadinessTests(unittest.TestCase):
     def test_all_public_params_validate_and_render_without_local_assets(self):
         """3プロファイルすべてを新規paramsだけで検査でき、初期モデルを正本から取り込める。"""
         capacity = {
-            "prod": ("Premium", 12, 20, 30, 1, "2Gi", 5, 10, 4, "GP_Gen5_2", 2557),
-            "stg": ("Premium", 1, 1, 2, 1, "2Gi", 1, 2, 2, "GP_Gen5_2", 2557),
-            "dev": ("Developer", 1, 1, 2, 0.5, "1Gi", 1, 2, 2, "Basic", 7),
+            "prod": ("Premium", 12, 20, 30, 1, "2Gi", 5, 10, 4, "GP_Gen5_2", 14, 2557),
+            "stg": ("Premium", 1, 1, 2, 1, "2Gi", 1, 2, 2, "GP_Gen5_2", 7, 21),
+            "dev": ("Developer", 1, 1, 2, 0.5, "1Gi", 1, 2, 2, "Basic", 7, 21),
         }
         for profile, expected in capacity.items():
             with self.subTest(profile=profile):
@@ -230,13 +230,15 @@ class FreshCloneReadinessTests(unittest.TestCase):
                 self.assertEqual(public["capacityProfile"], profile)
                 services, gateway = public["services"], public["gateway"]
                 broker, monitor = public["credentialBroker"], public["monitoring"]
+                portal_database = public["portalAuthentication"]
                 self.assertEqual(gateway["zones"], [])
                 self.assertEqual(public["network"]["appGatewayZones"], [])
                 self.assertEqual((services["apimSkuName"], services["apimCapacity"],
                     gateway["autoscaleMinCapacity"], gateway["autoscaleMaxCapacity"],
                     broker["cpu"], broker["memory"], broker["minReplicas"], broker["maxReplicas"],
-                    broker["sqlCapacity"], public["portalAuthentication"]["sqlSkuName"],
-                    monitor["auditRetentionDays"]), expected)
+                    broker["sqlCapacity"], portal_database["sqlSkuName"],
+                    portal_database["backupRetentionDays"], monitor["auditRetentionDays"]), expected)
+                self.assertEqual(monitor["auditPayloadTiers"], standard["monitoring"]["auditPayloadTiers"])
                 self.assertEqual((monitor["appInsightsDailyCapGb"], monitor["appInsightsIngestionWarningGb"]), (100, 80))
                 self.assertTrue(monitor["enableLogAlerts"])
 

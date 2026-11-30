@@ -170,6 +170,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     auditStorageSku: monitoringConfig.auditStorageSku
     auditImmutabilityMode: monitoringConfig.auditImmutabilityMode
     auditRetentionDays: monitoringConfig.auditRetentionDays
+    auditPayloadTiers: monitoringConfig.?auditPayloadTiers ?? {}
     manageAuditImmutabilityPolicies: manageAuditImmutabilityPolicies
     retainedAuditImmutabilityPolicyIds: retainedAuditImmutabilityPolicyIds
     enableAuditCollection: deployCore || preserveAuditCollection

@@ -18,9 +18,9 @@
 
 Captureは `{Namespace}/{EventHub}/{Year}/{Month}/{Day}/{Hour}/{Minute}/{Second}/{PartitionId}.avro` で保存します。索引も同じパス構造を使い、拡張子は `.jsonl.gz` です。1つの索引Blobに、元のCapture Blobにある複数の監査IDをまとめます。作成専用なので同じCapture Blobを再処理できます。マネージドIDには、本文コンテナーの読み取りと、索引・チェックポイント各コンテナーの読み書き権限を与えます。チェックポイントは可変で、索引ジョブはこのBlobをリースして同時実行を防ぎます。 [Event Hubs Capture](https://learn.microsoft.com/azure/event-hubs/event-hubs-capture-overview#capture-windowing)
 
-通常の走査は着信を待つため現時刻から5分引いたUTCの分を上限にして、前の実行位置から進みます。再走査はEvent Hubsの保持期間に7日を足した範囲を確認します。保持期限近くに補完されたCapture Blobに、索引を作るための時間を確保します。実際の再走査が7日の余裕内で一巡することを、環境ごとの負荷試験で確認します。
+通常の走査は着信を待つため現時刻から5分引いたUTCの分を上限にして、前の実行位置から進みます。再走査はEvent Hubsの保持期間に7日を足し、`prod` は97日、`stg` と `dev` は14日を対象にします。保持期限近くに補完されたCapture Blobに、索引を作るための時間を確保します。実際の再走査が7日の余裕内で一巡することを、環境ごとの負荷試験で確認します。
 
-コンテナーのアクセス層や保持期間は構築資材で制御します。日付の範囲を決めて索引を読み、`auditId` が一致する行の `blob` を確認してください。同じ要求が複数のBlobにまたがるときは該当する参照をすべて対象にします。本文のBlobがArchive層にある場合は、監査担当が必要なBlobを復元します。 [Archive層の復元](https://learn.microsoft.com/azure/storage/blobs/archive-rehydrate-overview)
+索引Blobは作成から `prod` は2,557日、`stg` と `dev` は21日を超えるとライフサイクルの削除対象になります。日付の範囲を決めて索引を読み、`auditId` が一致する行の `blob` を確認してください。同じ要求が複数のBlobにまたがるときは該当する参照をすべて対象にします。本文のBlobがArchive層にある場合は、監査担当が原本を維持し、許可されたオンラインの調査先にコピーして復元します。 [本文監査の保管設計](../../../docs/reference/audit/gateway-payload-audit-design.md) · [Archive層の復元](https://learn.microsoft.com/azure/storage/blobs/archive-rehydrate-overview)
 
 ジョブのログには処理件数と走査の遅れを出力します。 `missingCaptureBlob` は一覧取得後に元のBlobを取得できなかった件数です。 `unreadableCaptureBlob` と `invalidAuditRecord` はそれぞれ、読み取れないCapture Blobと解釈できないイベントを示します。索引の走査で確認できる範囲は、Captureに着信して一覧に現れたBlobです。本文の欠落や着信遅延は、中継とEvent Hubsの監視を併用して調査します。
 

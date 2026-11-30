@@ -125,25 +125,39 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         config = {"gateway": {"publicHostName": "api.example.com"}, "apiDefinitions": []}
         self.assertIs(self.main_value(self.templates["main"]["variables"]["useIngressSecrets"], config), True)
 
-    def test_apim_premium_uses_a_static_standard_management_ip_and_keeps_the_gateway_internal(self):
+    def test_both_apim_skus_use_a_static_standard_management_ip_and_keep_the_gateway_internal(self):
         template = self.templates["services"]
         apim = next(item for item in self.resources("services") if item["type"] == "Microsoft.ApiManagement/service")
         management_ip = next(item for item in self.resources("services") if item["type"] == "Microsoft.Network/publicIPAddresses")
         resolver = NetworkArmExpression("[true()]", template)
+        gateway_resolver = GatewayExpression("[true()]", template.get("variables", {}))
+        self.assertNotIn("condition", management_ip)
         self.assertEqual(apim["properties"]["virtualNetworkType"], "Internal")
+        subnet_id = "/synthetic/subnets/apim"
+        existing_hostname = {"type": "Proxy", "hostName": "gateway.example.com"}
         for sku in ("Premium", "Developer"):
-            parameters = {"names": {"apim": "apim-test-fixture"}, "apimSkuName": sku}
+            parameters = {
+                "names": {"apim": "apim-test-fixture"}, "apimSkuName": sku,
+                "location": "japaneast", "apimSubnetId": subnet_id,
+                "existingApimHostnameConfigurations": {"apim-test-fixture": [existing_hostname]},
+            }
             with self.subTest(sku=sku):
-                self.assertEqual(resolver.resolve(management_ip["condition"], parameters), sku == "Premium")
+                self.assertEqual(resolver.resolve(apim["sku"]["name"], parameters), sku)
+                self.assertEqual(resolver.resolve(apim["properties"]["virtualNetworkConfiguration"], parameters),
+                                 {"subnetResourceId": subnet_id})
+                self.assertEqual(resolver.resolve(management_ip["location"], parameters),
+                                 resolver.resolve(apim["location"], parameters))
+                self.assertEqual(management_ip["sku"], {"name": "Standard", "tier": "Regional"})
+                self.assertEqual(resolver.resolve(management_ip["properties"], parameters), {
+                    "publicIPAllocationMethod": "Static", "publicIPAddressVersion": "IPv4",
+                    "dnsSettings": {"domainNameLabel": "apim-test-fixture"},
+                })
                 ip_id = resolver.resolve(apim["properties"]["publicIpAddressId"], parameters)
-                if sku == "Premium":
-                    self.assertEqual(management_ip["sku"]["name"], "Standard")
-                    properties = resolver.resolve(management_ip["properties"], parameters)
-                    self.assertEqual(properties["publicIPAllocationMethod"], "Static")
-                    self.assertEqual(properties["dnsSettings"]["domainNameLabel"], "apim-test-fixture")
-                    self.assertTrue(ip_id.endswith("/pip-apim-test-fixture-management"))
-                else:
-                    self.assertIsNone(ip_id)
+                ip_name = resolver.resolve(management_ip["name"], parameters)
+                self.assertEqual(ip_name, "pip-apim-test-fixture-management")
+                self.assertEqual(ip_id, "/mock/Microsoft.Network/publicIPAddresses/" + ip_name)
+                self.assertEqual(gateway_resolver.resolve(apim["properties"]["hostnameConfigurations"], parameters),
+                                 [existing_hostname])
 
     def test_owner_tickets_still_follow_realtime_and_document_contracts(self):
         document = {"authorization": {"operationConstraints": {"status": {"kind": "documentAnalysisStatus"}}}}

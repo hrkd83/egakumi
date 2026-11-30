@@ -22,7 +22,7 @@
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
 
-`stg`では許可済みIPv4 CIDRからHTTPのHTTPSリダイレクトとHTTPSの正常応答を確認し、未許可の送信元からは両方に接続できないことを確認します。新しいセッションを使い、同じ許可済みの送信元で、API・Portalの両アプリへ `Gateway.Staging.Access` を割り当てた利用者のサインインと試用が成功し、割当のない利用者が拒否されることを確認します。例外発行キーの受入も許可済みの送信元で行います。
+HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します。構築後に公開入口を絞った環境では、許可した接続元から両方を再確認し、許可範囲外からは接続が拒否されることを確認します。許可した接続元で新しいセッションを使い、PortalサインインとAPI試用も確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
 ## 初回のネットワークと本文監査の受入
 
@@ -38,6 +38,18 @@
 本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件) · [性能目標](../testing/gateway-capacity.md#azureでの受入目標)
 
 Locked WORMは試験環境でも有効です。撤去の計画は対象プロファイルの保持期間に合わせます。 [監査Blobの保持設定](../../infra/config/capacity/storage.json)
+
+## 本文監査の短期ライフサイクル
+
+`stg` または `dev` で、合成データを使って実際のCaptureから復元・削除まで確認します。各日数はBlobの作成・最終更新・最終層変更時刻から判定します。ライフサイクルの初回開始には最大24時間かかり、各操作は条件を満たした後の実行で適用されます。 [プロファイル別の設定](../reference/configuration/capacity/storage.md) · [Azureのポリシー実行](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview#policy-execution)
+
+1. Azureで対象環境の監査Storageのライフサイクル設定と `gateway-audit-payload` の実際のLocked WORM期間を読み戻します。Gatewayへ識別可能な合成リクエストを送り、CaptureされたAvroと `gateway-audit-index` の索引を照合します。試験で上書き・削除を検証するBlobに合成イベントだけが含まれることを確認し、監査ID、Avroのパス、連番、作成時刻、最終更新時刻、保護期限を保護証跡へ記録します。
+2. 対象Blobに通常なら書き込みと削除が可能な権限を持つ試験担当者で、保護期限内の上書きと削除を試します。Azureの応答でLocked WORMによる拒否を確認し、Blobが読み戻せることを照合します。
+3. 作成後1日を超えた後のライフサイクル実行でColdへ移ったことを確認します。Archiveの受入前に、索引Jobの通常走査の遅れと14日の再走査の進捗を確認し、対象Blobの索引が揃っていることを読み戻します。最終更新後16日超かつ最終層変更後2日超の条件を満たした後、Blobの層がArchiveになり、索引がオンラインで参照できることを確認します。ライフサイクルの処理時刻・結果はBlobのプロパティと利用可能なAzureログで照合します。 [ライフサイクル実行の監視](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-policy-monitor)
+4. 索引が参照できる間に、対象のArchive原本を層移行ルールの範囲外にある許可済みのオンライン調査先へコピーして復元します。コピー完了後、監査ID・連番・本文を照合し、原本のArchive層と実際の保護期限を再確認します。標準優先度の復元は最大15時間かかる場合があります。 [Archiveからのコピー復元](https://learn.microsoft.com/en-us/azure/storage/blobs/archive-rehydrate-overview)
+5. 索引Blobは作成後21日を超えた後のライフサイクル実行で削除されたことを確認します。監査本文は、対象Blobの実際の保護期限が過ぎ、復元の検証が完了したことを確認してから、承認済みの合成Blobだけを手動で削除します。試験結果と処理時刻を `.local/<environment>/evidence/` へ保存します。
+
+Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日未満のうちに削除する場合は早期削除料金が発生し得ます。復元にも取り出し・操作の料金がかかるため、少量の合成データで確認します。 [アクセス層と料金](https://learn.microsoft.com/en-us/azure/storage/blobs/access-tiers-overview)
 
 ## 監視・保守の受入
 

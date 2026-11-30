@@ -490,6 +490,17 @@
           "maximum": 146000,
           "default": 2557
         },
+        "auditPayloadTiers": {
+          "type": "object",
+          "description": "監査本文のBlock BlobをColdとArchiveへ自動移行する日数です。",
+          "additionalProperties": false,
+          "required": ["coldAfterCreationDays", "archiveAfterModificationDays", "archiveAfterTierChangeDays"],
+          "properties": {
+            "coldAfterCreationDays": { "type": "integer", "minimum": 1, "maximum": 146000 },
+            "archiveAfterModificationDays": { "type": "integer", "minimum": 1, "maximum": 146000 },
+            "archiveAfterTierChangeDays": { "type": "integer", "minimum": 1, "maximum": 146000 }
+          }
+        },
         "appInsightsDailyCapGb": {
           "type": "integer",
           "minimum": 2,

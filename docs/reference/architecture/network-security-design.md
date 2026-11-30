@@ -23,7 +23,6 @@
 | 参照 | 資材へ組み込む情報 | 依存・範囲 |
 | --- | --- | --- |
 | `subnet:agw`／`subnet:firewall`／`subnet:apim`／`subnet:portal`／`subnet:management`／`subnet:broker` | 各サブネットCIDR | `network.subnetPrefixes`の対応キー。構築するVNet内資源の範囲を表す。 |
-| `client-prefixes:agw` | AppGWに接続できるクライアントのIPv4 CIDR | `stg`はparamsの`network.stagingClientAddressPrefixes`。`prod`と`dev`は`0.0.0.0/0`。 |
 | `ip:firewallPublic` | Firewall公開IP | 構築FirewallのPublic IP出力を`/32`化。企業FirewallのIPを受ける公開入力ではない。 |
 | `ip:appGatewayPublic` | AppGW公開IP | 構築AppGWのPublic IP出力を`/32`化。 |
 | `ip:apim` | APIM内部VIP | 構築APIMのprivate VIP出力を`/32`化。 |
@@ -52,8 +51,8 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-firewall-public-https-ingress`<br>`N-AGW-IN-01` | `ip:firewallPublic` → `subnet:agw` | TCP／443 | [FLOW-FIREWALL-PUBLIC-APPGW](network-communication-requirements.md#flow-firewall-public-appgw) | FirewallのSNAT後に公開入口へ到達するHTTPS。構築したFirewall公開IPだけを送信元として明示する。 | `ip:firewallPublic`, `subnet:agw` |
-| 121 | `allow-client-http-ingress`<br>`N-AGW-IN-02-HTTP` | `client-prefixes:agw` → `subnet:agw` | TCP／80 | [FLOW-CLIENT-HTTP](network-communication-requirements.md#flow-client-http) | 許可された接続元からのHTTPをHTTPSへリダイレクトする。 | `client-prefixes:agw`, `subnet:agw` |
-| 122 | `allow-client-https-ingress`<br>`N-AGW-IN-02-HTTPS` | `client-prefixes:agw` → `subnet:agw` | TCP／443 | [FLOW-CLIENT-HTTPS](network-communication-requirements.md#flow-client-https) | 許可された接続元からのAPI／Portal接続をAppGWのTLS終端とWAFで処理する。 | `client-prefixes:agw`, `subnet:agw` |
+| 121 | `allow-client-http-ingress`<br>`N-AGW-IN-02-HTTP` | `literal:0.0.0.0/0` → `subnet:agw` | TCP／80 | [FLOW-CLIENT-HTTP](network-communication-requirements.md#flow-client-http) | 許可された接続元からのHTTPをHTTPSへリダイレクトする。 | `subnet:agw` |
+| 122 | `allow-client-https-ingress`<br>`N-AGW-IN-02-HTTPS` | `literal:0.0.0.0/0` → `subnet:agw` | TCP／443 | [FLOW-CLIENT-HTTPS](network-communication-requirements.md#flow-client-https) | 許可された接続元からのAPI／Portal接続をAppGWのTLS終端とWAFで処理する。 | `subnet:agw` |
 | 320 | `allow-gateway-manager-ingress`<br>`N-AGW-IN-04` | `tag:GatewayManager` → Any | TCP／65200-65535 | [FLOW-APPGW-GATEWAY-MANAGER](network-communication-requirements.md#flow-appgw-gateway-manager) | 標準AppGW v2の管理基盤通信。GatewayManagerの公式受信要件を維持する。 | 固定literal／Azureタグのみ |
 | 321 | `allow-azure-load-balancer-ingress`<br>`N-AGW-IN-05` | `tag:AzureLoadBalancer` → Any | Any／Any | [FLOW-APPGW-LOAD-BALANCER](network-communication-requirements.md#flow-appgw-load-balancer) | Azure Load Balancerの基盤probe。送信元タグを固定し、宛先・ポート・プロトコルはAnyとする採用判断を反映する。 | 固定literal／Azureタグのみ |
 | 4096 | `deny-any-ingress`<br>`N-AGW-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-APPGW-IN-DENY` | 列挙した受信許可以外を既定許可より前で拒否する。既定Denyの再作成ではなくカスタム許可集合の終端である。 | 固定literal／Azureタグのみ |

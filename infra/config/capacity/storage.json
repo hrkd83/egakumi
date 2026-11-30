@@ -1,6 +1,6 @@
 {
   "$schema": "./capacity.schema.json",
-  "$comment": "監査BlobのSKU・WORM保護とプロファイルごとの期間。証明書Jobの状態は専用のStandard_LRS。",
+  "$comment": "監査BlobのSKU・WORM保護と、本文Blobの階層移行までの日数。証明書Jobの状態は専用のStandard_LRS。",
   "common": {
     "monitoring": {
       "auditStorageSku": "Standard_GRS",
@@ -10,17 +10,32 @@
   "profiles": {
     "prod": {
       "monitoring": {
-        "auditRetentionDays": 2557
+        "auditRetentionDays": 2557,
+        "auditPayloadTiers": {
+          "coldAfterCreationDays": 1,
+          "archiveAfterModificationDays": 1095,
+          "archiveAfterTierChangeDays": 30
+        }
       }
     },
     "stg": {
       "monitoring": {
-        "auditRetentionDays": 2557
+        "auditRetentionDays": 21,
+        "auditPayloadTiers": {
+          "coldAfterCreationDays": 1,
+          "archiveAfterModificationDays": 16,
+          "archiveAfterTierChangeDays": 2
+        }
       }
     },
     "dev": {
       "monitoring": {
-        "auditRetentionDays": 7
+        "auditRetentionDays": 21,
+        "auditPayloadTiers": {
+          "coldAfterCreationDays": 1,
+          "archiveAfterModificationDays": 16,
+          "archiveAfterTierChangeDays": 2
+        }
       }
     }
   }

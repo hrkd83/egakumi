@@ -29,7 +29,7 @@
           "protocol": "Tcp",
           "sourcePort": "*",
           "source": [
-            "client-prefixes:agw"
+            "literal:0.0.0.0/0"
           ],
           "destination": [
             "subnet:agw"
@@ -46,7 +46,7 @@
           "protocol": "Tcp",
           "sourcePort": "*",
           "source": [
-            "client-prefixes:agw"
+            "literal:0.0.0.0/0"
           ],
           "destination": [
             "subnet:agw"

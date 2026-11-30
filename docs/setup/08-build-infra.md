@@ -145,6 +145,8 @@ echo "終了コード: $?"
 
 APIMのドメイン・基盤更新は15分以上かかる場合があります。Developerでは更新中の通信も一時中断し得ます。コマンドを再起動せず、同じ更新の完了を待ちます。[Microsoftの更新仕様](https://learn.microsoft.com/azure/api-management/configure-custom-domain)
 
+Azure管理の公開IPを使っていた既存APIMに専用の管理用Public IPを割り当てると、APIMのIPアドレスが変わる場合があります。再配備完了後にApp Gatewayのバックエンド正常性とGatewayのHTTPS応答を確認します。 [APIMのIPアドレスの変更条件](https://learn.microsoft.com/azure/api-management/api-management-howto-ip-addresses#changes-to-ip-addresses)
+
 監視通知先の初回登録では、Azureから届く確認メールを**送信から30分以内**にリンクとOTPで確認します。構築完了を待たずに行ってください。OTPは端末・paramsへ入力しません。期限切れならAzure Portalの対象Action Groupの「概要」→「通知」→「再送信」を使い、確認済み状態とテスト通知の実受信を別々に確認します。
 
 ARMのemail receiverの`status: Enabled`は、メールアドレスの確認完了を示す値ではありません。Azure Portalで受信先の確認状態を確認してからテスト通知を送り、要求の受付・Azureの送信完了・受信箱への実到達を区別してください。受付に失敗した要求を、送信済みとして案内しません。
@@ -154,5 +156,7 @@ ARMのemail receiverの`status: Enabled`は、メールアドレスの確認完�
 エラーが出た段階・配備名・エラーコード・correlation IDを控え、秘密値を含めず原因を確認します。失敗した配備やAzure側の利用制限は、同じコマンドを繰り返す前に対象工程の配備状態を確認します。既存モデルの更新失敗では、旧モデルが稼働している可能性もあるため、状態だけで自動削除しません。
 
 失敗した工程の終了コードを確認し、原因を修正してから次の工程へ進みます。作成済みの基盤と記録を保持し、基盤で失敗した場合は同じ環境の入力で`azd up`を再試行します。
+
+構築後にAzureポータルで公開入口を絞った環境では、固定NSG規則の差分を検出して基盤配備前に停止します。再配備が必要な場合は、先に運用担当者と手動変更の扱いを確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
 途中まで作成された資源にも費用が発生します。撤去する場合は[同じparamsでのdownとstate不足時の扱い](../operations/README.md)へ進みます。構築したcloneの`.azure/`・`.local/<environment>/state/`と設定を消してから撤去を始めないでください。
