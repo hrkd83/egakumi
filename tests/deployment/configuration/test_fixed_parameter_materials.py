@@ -145,7 +145,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         template = self.templates["bindings"]
         grants = [item for item in resources(template)
                   if item["type"] == "Microsoft.Authorization/roleAssignments"]
-        parameters = {"names": {"keyVault": "synthetic-kv", "foundry": "synthetic-ai"},
+        parameters = {"names": {"keyVault": "synthetic-kv", "foundryLanguage": "synthetic-ai"},
                       "principalIds": {"apim": "11111111-1111-4111-8111-111111111111",
                                        "project": "22222222-2222-4222-8222-222222222222"},
                       "speechEnabled": True, "grantApimFoundryModelsAccess": True}

@@ -43,7 +43,7 @@ VNetの「DNSサーバー」を変更する前に、各利用元から切替先�
 | 対象 | 確認する名前と応答 |
 | --- | --- |
 | APIMとACAの入口 | 専用のAPIM Gateway FQDN、およびPortal・Broker・本文監査用ACAのアプリFQDNが、それぞれの内部VIPに解決 |
-| Key VaultとFoundry | Key Vault用1ゾーンで業務用・APIM専用・公開TLS用・Graph OBO署名用の各FQDNが自身のPEに解決。FoundryはCognitive Services、OpenAI、AI Servicesの3ゾーンを確認 |
+| Key Vault・Foundry・Document Intelligence | Key Vault用1ゾーンで業務用・APIM専用・公開TLS用・Graph OBO署名用の各FQDNが自身のPEに解決。Foundryの4アカウントはCognitive Services、OpenAI、Foundry Servicesの3ゾーン、Document IntelligenceはCognitive Servicesのゾーンで確認 |
 | SQL・ACR・Event Hubs・Blob | SQLサーバー名、ACRのログイン用とリージョンデータ用の名前、Event Hubsの名前空間名、基盤監査・Foundry監査・証明書状態のBlobサービス名が、それぞれ対象のPEに解決 |
 
 - **ローカルゾーンを維持：** 中央DNSからAzure側Resolver等へ転送し、必要なVNetリンクを準備する。ピアリングだけではPrivate DNSの名前解決は共有されない。
@@ -65,7 +65,7 @@ VNetの「DNSサーバー」を変更する前に、各利用元から切替先�
 1. DNS・全ルート・伝搬・NSG／FW・ゾーン関連付けを保存し、変更対象と切戻し方法を決める。
 2. 双方向ピアリング、集約FWの許可・復路、中央DNSの転送・ゾーン参照を先に準備する。
 3. 必要なNSG／FW許可を追加してから、DNS・出口・伝搬を対象ごとに変更する。
-4. 名前解決と実効ルートを確認する。AppGWから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIM・Event Hubs宛、APIMからFoundry・専用Vault宛、管理VMから非公開ACR・SQL宛、証明書Jobの依存先を照合する。APIM業務用HTTPSへの直通が監査用ACA以外の未許可元から拒否されることを確認する。Gateway・Portalを個別配備した後、実APIと本文の保存を[第13章](13-verify-deployment.md)で確認する。
+4. 名前解決と実効ルートを確認する。AppGWから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIM・Event Hubs宛、APIMからFoundry・Document Intelligence・専用Vault宛、管理VMから非公開ACR・SQL宛、証明書Jobの依存先を照合する。APIM業務用HTTPSへの直通が監査用ACA以外の未許可元から拒否されることを確認する。Gateway・Portalを個別配備した後、実APIと本文の保存を[第13章](13-verify-deployment.md)で確認する。
 5. 不合格なら保存した値へ戻し、同じ通信を再確認する。企業共有資源の既存設定は戻し対象に含めない。
 
 変更・反映待ち・保持・追加設備の概算費用を実施前に確認します。

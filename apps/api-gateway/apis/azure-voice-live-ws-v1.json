@@ -4,6 +4,7 @@
   "displayName": "Azure Voice Live Ws V1",
   "path": "models/voice-live/v1/ws",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://ai.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

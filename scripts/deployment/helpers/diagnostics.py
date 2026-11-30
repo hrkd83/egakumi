@@ -6,6 +6,7 @@ import re
 
 from .apim_naming import apim_name, apim_vault_name
 from .configuration import entra_app_separation_enabled
+from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import PRIVACY, audit_storage_account_name
 from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
 
@@ -245,13 +246,22 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("sql-logs", sql + "/databases/master", "Microsoft.Sql/servers/databases", "2023-08-01", "core-audit",
         logs=["SQLSecurityAuditEvents"], storage=platform_storage, owner=sql, owner_type="Microsoft.Sql/servers")
     foundry_region = config["foundryLocation"]
-    foundry = resource("svc", "Microsoft.CognitiveServices/accounts", "aif-" + stem)
-    for key, name, logs in (("foundry-logs", "core-audit", ["Audit", "RequestResponse"]),
-                            ("foundry-usage", "core-usage", ["AzureOpenAIRequestUsage"])):
-        add(key, foundry, "Microsoft.CognitiveServices/accounts", "2025-06-01", name, logs=logs,
-            storage=foundry_storage, region=foundry_region)
-    add("foundry-project-logs", foundry + "/projects/proj-" + stem, "Microsoft.CognitiveServices/accounts/projects",
-        "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=foundry,
+    foundry_type = "Microsoft.CognitiveServices/accounts"
+    for key, suffix in FOUNDRY_ACCOUNT_SUFFIXES.items():
+        account = resource("svc", foundry_type, ai_account_name(stem, key))
+        diagnostic_key = "foundry" + suffix
+        add(f"{diagnostic_key}-logs", account, foundry_type, "2025-06-01", "core-audit",
+            logs=["Audit", "RequestResponse"], storage=foundry_storage, region=foundry_region)
+        add(f"{diagnostic_key}-usage", account, foundry_type, "2025-06-01", "core-usage",
+            logs=["AzureOpenAIRequestUsage"], storage=foundry_storage, region=foundry_region)
+    document = resource("svc", foundry_type, ai_account_name(stem, DOCUMENT_ACCOUNT_KEY))
+    add("document-audit", document, foundry_type, "2025-06-01", "core-audit",
+        logs=["Audit"], storage=foundry_storage, region=foundry_region)
+    add("document-metrics", document, foundry_type, "2025-06-01", "core-metrics",
+        metrics=["AllMetrics"], region=foundry_region)
+    language = resource("svc", foundry_type, ai_account_name(stem, LANGUAGE_ACCOUNT_KEY))
+    add("foundry-language-project-logs", language + "/projects/proj-" + stem, "Microsoft.CognitiveServices/accounts/projects",
+        "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=language,
         owner_type="Microsoft.CognitiveServices/accounts", region=foundry_region)
     apim = resource("svc", "Microsoft.ApiManagement/service", apim_name(config))
     add("apim-logs", apim, "Microsoft.ApiManagement/service", "2024-05-01", "core-gateway-logs",

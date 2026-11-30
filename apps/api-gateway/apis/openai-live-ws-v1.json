@@ -4,6 +4,7 @@
   "displayName": "OpenAI Live WebSocket",
   "path": "models/openai-live/v1/ws",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

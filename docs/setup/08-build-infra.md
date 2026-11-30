@@ -119,7 +119,7 @@ echo "終了コード: $?"
 ## 8-5. 基盤構築の完了を確認する
 
 1. 基盤構築コマンドの終了コードが`0`であることと、今回の`postprovision`の成功を確認します。
-2. 今回更新された`.local/<environment>/state/latest.json`で、5つのリソースグループ、APIM・Foundry・App Gatewayの出力を対象環境と照合します。同じ環境の`state/public-dns.json`で、Gateway・Portal用Aエイリアスが対象のApp Gateway Public IPに接続されたことを確認します。
+2. 今回更新された`.local/<environment>/state/latest.json`で、5つのリソースグループ、APIM、App Gateway、Foundry 4つとDocument Intelligence専用リソースの出力を対象環境と照合します。`foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow`、`documentIntelligence` の対応を確認し、`proj-<stem>` はlanguage用Foundryの配下で確認します。同じ環境の`state/public-dns.json`で、Gateway・Portal用Aエイリアスが対象のApp Gateway Public IPに接続されたことを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. 今回の証明書Jobの成功を確認し、`.local/<environment>/generated/`に`gateway-obo-public.cer`と`portal-auth-public.cer`が揃ったことを確認します。両ファイルはEntra認証用の公開証明書です。App GatewayのHTTPSリスナーが使うACME証明書はKey Vaultに保存されます。
 4. Portal用のContainer AppにはMicrosoftのQuickstartイメージが載っています。この時点ではApp GatewayでPortalバックエンドが異常表示でも問題ありません。公開`/api/health`のHTTP 200は第12章のPortal本体配備後に確認します。
 

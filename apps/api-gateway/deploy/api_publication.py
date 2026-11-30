@@ -26,6 +26,10 @@ from deployment.helpers.configuration import API_NAME, entra_app_separation_enab
 from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
 from deployment.helpers.apim_egress import APIM_EGRESS_RULE_NAME, validate_apim_egress_rule
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
+from deployment.helpers.foundry_accounts import (
+    AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, LANGUAGE_ACCOUNT_KEY, ai_account_endpoint,
+    ai_account_ids, ai_account_names, foundry_service_endpoint, model_account,
+)
 from deployment.helpers.catalog_descriptions import with_catalog_descriptions
 from deployment.helpers.apim_authentication import (
     CLOSED_INITIAL_POLICY, COMMON_NAMED_VALUES, ENTRA_NAMED_VALUES, MIGRATION_REQUIRED,
@@ -89,6 +93,54 @@ def _foundry_openai_origin(foundry_name):
     return "https://" + foundry_name + ".openai.azure.com"
 
 
+def _resolve_ai_backend(backend, ai_names, resource_ids, default_account=None):
+    account = backend.get("foundry")
+    service = backend["backendService"]
+    if service == DOCUMENT_ACCOUNT_KEY:
+        authentication = backend.get("backendAuthentication", {})
+        if (account is not None or backend.get("backendUrl") or backend.get("backendPath")
+                or authentication.get("mode", "managedIdentity") != "managedIdentity"):
+            raise ValueError("Document Intelligence requires the fixed dedicated managed-identity backend")
+        backend["backendUrl"] = ai_account_endpoint(DOCUMENT_ACCOUNT_KEY, ai_names[DOCUMENT_ACCOUNT_KEY])
+        return DOCUMENT_ACCOUNT_KEY
+    if service == "external" and account is None:
+        return None
+    account = (default_account or LANGUAGE_ACCOUNT_KEY) if account is None else account
+    if account not in FOUNDRY_ACCOUNT_KEYS:
+        raise ValueError("API backend must reference a Foundry account prepared by the selected foundation")
+    name = ai_names[account]
+    bases = {"foundryOpenAi": _foundry_openai_origin(name) + "/openai/v1",
+             "foundryCognitive": "https://" + name + ".cognitiveservices.azure.com",
+             "foundryServices": foundry_service_endpoint(name)}
+    if service != "external":
+        backend["backendUrl"] = bases[service] + backend.get("backendPath", "")
+    elif urlsplit(backend["backendUrl"]).hostname not in {urlsplit(base).hostname for base in bases.values()}:
+        raise ValueError("Foundry backend URL does not match its selected Foundry account")
+    authentication = backend.get("backendAuthentication", {})
+    auth_mode = authentication.get("mode", "managedIdentity")
+    if auth_mode not in ("managedIdentity", "speechEntra"):
+        raise ValueError("A Foundry backend requires managed-identity authentication")
+    if auth_mode == "speechEntra":
+        _assert_same(authentication.get("resourceId"), resource_ids[account], "Speech backend resource")
+    return account
+
+
+def _verify_operation_model_account(api, operation, account, models_by_account):
+    """登録済み配備以外には転送しない。Voice Liveのサービス管理モデルは対象外。"""
+    if account is None:
+        return
+    constraint = api.get("authorization", {}).get("operationConstraints", {}).get(operation["name"], {})
+    websocket = api.get("websocket", {})
+    model = constraint.get("model")
+    selected = set(constraint.get("allowedModels", ()))
+    selected.update(websocket.get("allowedModels", ()))
+    selected.update(websocket.get("session", {}).get("models", ()))
+    if model:
+        selected.add(model)
+    if selected.difference(models_by_account.get(account, ())):
+        raise ValueError("API operation references a model deployment outside its selected Foundry account")
+
+
 def prepare_plan(config: dict, state: dict) -> dict:
     """設定と配備記録から公開計画を作る。認証・通信・Azure変更は行わない。
 
@@ -109,23 +161,24 @@ def prepare_plan(config: dict, state: dict) -> dict:
     output_names = outputs.get("names")
     # 公開処理が使う資源名を現在の設定から導出し、基盤の配備出力と照合する。
     stem = config["resourceStem"]
+    ai_names = ai_account_names(stem)
     names = {"apim": apim_name(config), "keyVault": "kv-" + stem, "apimVault": apim_vault_name(stem),
-        "foundry": "aif-" + stem, "project": "proj-" + stem}
+        "project": "proj-" + stem, **ai_names}
     if not isinstance(output_names, dict) or any(output_names.get(key) != name for key, name in names.items()):
         raise ValueError("Infrastructure service names differ from the selected naming policy")
     service_types = {"apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
-                     "apimVault": "Microsoft.KeyVault/vaults",
-                     "foundry": "Microsoft.CognitiveServices/accounts"}
+                     "apimVault": "Microsoft.KeyVault/vaults"}
     resource_ids = {key: _scope(config, "svc") + "/providers/" + kind + "/" + names[key]
                     for key, kind in service_types.items()}
+    resource_ids.update(ai_account_ids(config))
     for key, expected in resource_ids.items():
         _assert_same(state.get("serviceResourceIds", {}).get(key), expected, "Cleanup resource")
         _assert_same(outputs.get("cleanup", {}).get("serviceResourceIds", {}).get(key), expected, "Infrastructure cleanup output")
         _assert_same(outputs.get("services", {}).get(key), expected, "Infrastructure service output")
     public_url = "https://" + config["gateway"]["publicHostName"]
     _assert_same(outputs.get("endpoints", {}).get("public", "").rstrip("/"), public_url, "Public Gateway URL")
-    foundry_host = names["foundry"] + ".services.ai.azure.com"
-    _assert_same(outputs.get("endpoints", {}).get("foundry"), "https://" + foundry_host, "Foundry endpoint")
+    for key, name in ai_names.items():
+        _assert_same(outputs.get("endpoints", {}).get(key), ai_account_endpoint(key, name), "AI account endpoint")
     identity = outputs.get("certificateIdentity", {})
     identity_id = _scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + stem + "-certificate"
     _assert_same(identity.get("id"), identity_id, "Certificate identity")
@@ -148,21 +201,22 @@ def prepare_plan(config: dict, state: dict) -> dict:
         if not _same(api.get("subscriptionKeyHeader"), authentication["core-subscription-key-header"]):
             raise ValueError("API key headers must match the foundation gateway.authentication settings")
     # 基盤の初回構築とAPI再公開が、同じ業務設定とTLS/FQDN検査から宛先を生成します。
-    resolved, external_hosts = [], generated_apim_service_fqdns(config)
-    bases = {"foundryOpenAi": _foundry_openai_origin(names["foundry"]) + "/openai/v1",
-             "foundryCognitive": "https://" + names["foundry"] + ".cognitiveservices.azure.com",
-             "foundryServices": "https://" + foundry_host}
-    def resolve_backend(api):
-        if api["backendService"] != "external":
-            api["backendUrl"] = bases[api["backendService"]] + api.get("backendPath", "")
-
+    resolved = []
+    models_by_account = {account: set() for account in FOUNDRY_ACCOUNT_KEYS}
+    for model in config.get("services", {}).get("modelDeployments", []):
+        models_by_account[model_account(model)].add(model["name"])
     for source in config["apiDefinitions"]:
         api = copy.deepcopy(source)
-        resolve_backend(api)
+        default_account = _resolve_ai_backend(api, ai_names, resource_ids)
         for operation in api.get("operations", []):
-            if "backendOverride" in operation:
-                resolve_backend(operation["backendOverride"])
+            override = operation.get("backendOverride")
+            if override is not None and (default_account == DOCUMENT_ACCOUNT_KEY or override["backendService"] == DOCUMENT_ACCOUNT_KEY):
+                raise ValueError("Document Intelligence must use a single fixed API backend")
+            account = (_resolve_ai_backend(override, ai_names, resource_ids, api.get("foundry"))
+                       if override is not None else default_account)
+            _verify_operation_model_account(api, operation, account, models_by_account)
         resolved.append(api)
+    external_hosts = generated_apim_service_fqdns(config)
     resolved = with_catalog_descriptions(config, resolved)
     vault_base = "https://" + names["apimVault"] + ".vault.azure.net/secrets/"
     params = {"names": names,
@@ -1272,6 +1326,72 @@ def enable_websocket_diagnostics(plan, state, transport, *, sleep, deadline):
     raise DeploymentError("WebSocket diagnostic update could not be confirmed; check the audit settings before retrying")
 
 
+OPENAI_USER_ROLE = "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd"
+LANGUAGE_READER_ROLE = "7628b7b8-a8b2-4cdc-b46f-e9b35248918e"
+SPEECH_USER_ROLE = "f2dc8367-1007-4938-bd23-fe263f013447"
+COGNITIVE_SERVICES_USER_ROLE = "a97b65f3-24c7-4388-baec-2e87135dc908"
+
+
+def verify_foundry_inventory(config, state, apim, transport):
+    """モデルおよび専用文書サービスの権限を対象アカウントごとに照合する。"""
+    settings = config.get("services", {})
+    roles = {key: {OPENAI_USER_ROLE} for key in FOUNDRY_ACCOUNT_KEYS}
+    roles[LANGUAGE_ACCOUNT_KEY].add(LANGUAGE_READER_ROLE)
+    roles[DOCUMENT_ACCOUNT_KEY] = {COGNITIVE_SERVICES_USER_ROLE}
+    if settings.get("speechEnabled"):
+        roles["foundryAudio"].add(SPEECH_USER_ROLE)
+    if settings.get("grantApimFoundryModelsAccess"):
+        for key in (LANGUAGE_ACCOUNT_KEY, "foundryCreative", "foundryWorkflow"):
+            roles[key].add(COGNITIVE_SERVICES_USER_ROLE)
+    models = {key: [] for key in FOUNDRY_ACCOUNT_KEYS}
+    for model in settings.get("modelDeployments", []):
+        models[model_account(model)].append(model)
+    principal = apim.get("identity", {}).get("principalId")
+    for key in AI_ACCOUNT_KEYS:
+        account_id = state["serviceResourceIds"][key]
+        account = require_success(transport.request("GET", account_id + "?api-version=2025-06-01"), "Read owned AI service account")
+        _owned(account, account_id, config, "AI service account")
+        properties = account.get("properties", {})
+        if properties.get("disableLocalAuth") is not True:
+            raise ValueError("AI service local-key authentication must remain disabled")
+        if key == DOCUMENT_ACCOUNT_KEY and (account.get("kind") != "FormRecognizer"
+                or properties.get("publicNetworkAccess") != "Disabled"
+                or not _same(properties.get("customSubDomainName"), account_id.rsplit("/", 1)[-1])):
+            raise ValueError("Document Intelligence requires the dedicated single-service account and private custom endpoint")
+        _verify_foundry_roles(account_id, principal, roles[key], transport)
+        for model in models.get(key, ()):
+            _verify_foundry_model(account_id, model, transport)
+
+
+def _verify_foundry_roles(foundry_id, principal, required_roles, transport):
+    try:
+        uuid.UUID(principal)
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("API Management system identity is not ready") from None
+    assignments = require_success(transport.request("GET", foundry_id + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=principalId%20eq%20%27" + principal + "%27"), "Read prepared model invocation roles")
+    if assignments.get("nextLink") or not isinstance(assignments.get("value"), list):
+        raise ValueError("Model role inventory is incomplete; no API changes were attempted")
+    active_roles = {item.get("properties", {}).get("roleDefinitionId", "").rsplit("/", 1)[-1].lower()
+        for item in assignments["value"] if _same(item.get("properties", {}).get("principalId"), principal)
+        and _same(item.get("properties", {}).get("scope"), foundry_id)}
+    if not required_roles <= active_roles:
+        raise ValueError("Required invocation roles must be prepared on the selected AI accounts")
+
+
+def _verify_foundry_model(foundry_id, model, transport):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", model["name"]):
+        raise ValueError("Model deployment identifier is invalid")
+    rid = foundry_id + "/deployments/" + model["name"]
+    actual = require_success(transport.request("GET", rid + "?api-version=2025-06-01"), "Read prepared model deployment")
+    _assert_same(actual.get("id"), rid, "Model deployment")
+    properties = actual.get("properties", {})
+    expected_model = {"name": model["modelName"], "version": model["modelVersion"], "format": model["modelFormat"]}
+    # 容量は構築後に別途運用する。配備先・版・形式・SKUは公開前に照合する。
+    if (properties.get("provisioningState") != "Succeeded" or not _contains(properties.get("model"), expected_model)
+            or actual.get("sku", {}).get("name") != model["skuName"]):
+        raise ValueError("API-only publication cannot create or change model deployments; reconcile the model contract first")
+
+
 def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, timeout_seconds=7200, checkpoint=None,
                  stage_record=None, record_stage=None):
     """全所有資源と事前条件を読み合わせてから、FW宛先追加とAPI公開を実行する。
@@ -1313,47 +1433,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         raise ValueError("API-only publication cannot change the APIM subnet prefix")
     # モデルやSpeechの実行権限は基盤構築で付いていることを先に読む。
     # API公開の途中で権限やモデル本体まで作り替える責務を持たせない。
-    role_requirements = []
-    settings = config.get("services", {})
-    if settings.get("speechEnabled"):
-        role_requirements.append("f2dc8367-1007-4938-bd23-fe263f013447")
-    if settings.get("grantApimFoundryModelsAccess"):
-        role_requirements.append("a97b65f3-24c7-4388-baec-2e87135dc908")
-    models = settings.get("modelDeployments", [])
-    if role_requirements or models:
-        foundry_id = state["serviceResourceIds"]["foundry"]
-        foundry = require_success(transport.request("GET", foundry_id + "?api-version=2025-06-01"), "Read owned Foundry model resource")
-        _owned(foundry, foundry_id, config, "Foundry")
-        if foundry.get("properties", {}).get("disableLocalAuth") is not True:
-            raise ValueError("Foundry local-key authentication must remain disabled")
-    if role_requirements:
-        principal = apim.get("identity", {}).get("principalId")
-        try:
-            uuid.UUID(principal)
-        except (ValueError, TypeError, AttributeError):
-            raise ValueError("API Management system identity is not ready") from None
-        assignments = require_success(transport.request("GET", foundry_id + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=principalId%20eq%20%27" + principal + "%27"), "Read prepared model invocation roles")
-        if assignments.get("nextLink") or not isinstance(assignments.get("value"), list):
-            raise ValueError("Model role inventory is incomplete; no API changes were attempted")
-        active_roles = {item.get("properties", {}).get("roleDefinitionId", "").rsplit("/", 1)[-1].lower()
-            for item in assignments["value"] if _same(item.get("properties", {}).get("principalId"), principal)
-            and _same(item.get("properties", {}).get("scope"), foundry_id)}
-        if any(role not in active_roles for role in role_requirements):
-            raise ValueError("Required Speech/Foundry model roles must be prepared by foundation provisioning")
-    for model in models:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", model["name"]):
-            raise ValueError("Model deployment identifier is invalid")
-        rid = foundry_id + "/deployments/" + model["name"]
-        actual = require_success(transport.request("GET", rid + "?api-version=2025-06-01"), "Read prepared model deployment")
-        _assert_same(actual.get("id"), rid, "Model deployment")
-        properties = actual.get("properties", {})
-        expected_model = {"name": model["modelName"], "version": model["modelVersion"], "format": model["modelFormat"]}
-        # Capacity is operated independently after initial provisioning (for
-        # example in Foundry's GUI). API-only publication never deploys models
-        # and must preserve that allocation while verifying the model contract.
-        if (properties.get("provisioningState") != "Succeeded" or not _contains(properties.get("model"), expected_model)
-            or actual.get("sku", {}).get("name") != model["skuName"]):
-            raise ValueError("API-only publication cannot create or change model deployments; reconcile the model contract first")
+    verify_foundry_inventory(config, state, apim, transport)
     prior_response = transport.request("GET", plan["deploymentId"] + "?api-version=" + DEPLOYMENT_API)
     # 前回配備の所有者・状態だけを照合し、全 API 一覧の再提出は要求しない。
     # Incremental 配備は指定しない API を削除せず、全体 policy も変更しない。

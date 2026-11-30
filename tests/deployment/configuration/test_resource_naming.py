@@ -36,8 +36,11 @@ class ResourceNamingTests(unittest.TestCase):
                          "[format('{0}-{1}', variables('environmentName'), variables('product'))]")
         expected_names = {
             key: "[format('" + prefix + "-{0}', variables('stem'))]"
-            for key, prefix in (("keyVault", "kv"), ("foundry", "aif"), ("project", "proj"))
+            for key, prefix in (("keyVault", "kv"), ("project", "proj"))
         }
+        for key, suffix in (("foundryLanguage", "language"), ("foundryAudio", "audio"), ("foundryCreative", "creative"),
+                            ("foundryWorkflow", "workflow"), ("documentIntelligence", "document")):
+            expected_names[key] = f"[format('aif-{{0}}-{suffix}', variables('stem'))]"
         expected_names["apimVault"] = "[format('kv-{0}-api', variables('stem'))]"
         expected_names["apim"] = "[format('apim-{0}-{1}', variables('stem'), parameters('configuration').services.apimInstanceId)]"
         self.assertEqual(self.variables["serviceNames"], expected_names)

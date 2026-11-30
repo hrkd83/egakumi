@@ -42,7 +42,7 @@ class Context:
                            "modelFormat": "OpenAI", "modelVersion": "1", "skuName": "GlobalStandard",
                            "capacity": 2, "versionUpgradeOption": "NoAutoUpgrade"}]},
                        "monitoring": {"operatorEmailAddresses": ["new@example.com"]}}
-        self.foundry = self.scope("svc") + "/providers/Microsoft.CognitiveServices/accounts/aif-sandbox-fixture"
+        self.foundry = self.scope("svc") + "/providers/Microsoft.CognitiveServices/accounts/aif-sandbox-fixture-language"
         self.apim = self.scope("svc") + "/providers/Microsoft.ApiManagement/service/apim-sandbox-fixture-abc123"
         self.deployment = self.foundry + "/deployments/fixture-model"
         self.group = self.scope("monitor") + "/providers/Microsoft.Insights/actionGroups/ag-sandbox-fixture-ops"
@@ -87,7 +87,7 @@ class Context:
 
     def service_id(self, key):
         """記録済みサービスだけを返す。"""
-        return {"foundry": self.foundry, "apim": self.apim}[key]
+        return {"foundryLanguage": self.foundry, "apim": self.apim}[key]
 
     def verify_resource(self, target, api, expected_type=None):
         """共通層の所有照合済み本文を再現する。"""
@@ -172,6 +172,18 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(result["before"]["sku"]["capacity"], 1)
         self.assertEqual(result["expected"]["sku"]["capacity"], 2)
         self.assertFalse(self.context.mutations())
+
+    def test_plan_reads_the_configured_audio_account_instead_of_the_primary(self):
+        self.context.config["services"]["modelDeployments"][0]["foundry"] = "foundryAudio"
+        account = self.context.foundry.removesuffix("-language") + "-audio"
+        target = account + "/deployments/fixture-model"
+        self.context.resources[account] = {**self.context.resources[self.context.foundry], "id": account}
+        self.context.resources[target] = {**self.context.resources[self.context.deployment], "id": target}
+        with patch.object(self.context, "service_id", return_value=account) as service_id:
+            result = model.operate(self.context, "fixture-model", "update")
+        service_id.assert_called_once_with("foundryAudio")
+        self.assertEqual(result["resourceId"], target)
+        self.assertEqual(set(self.context.reads), {target})
 
     def test_capacity_patch_ignores_date_headers_and_preserves_other_settings(self):
         """毎回違うHTTP管理ヘッダーで停止せず、SKU容量だけPATCHする。"""

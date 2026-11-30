@@ -27,6 +27,7 @@ from .configuration import API_NAME, load_configuration
 from .ingress import apim_name_matches
 from .apim_naming import apim_instance_id, apim_name, apim_vault_name
 from .credential_pools import resource_names
+from .foundry_accounts import AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, ai_account_ids, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
 from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
 from .portal_resources import resource_names as portal_resource_names
@@ -51,6 +52,7 @@ class Transport(Protocol):
         ...
 
 
+AI_ACCOUNT_API = "2025-06-01"
 API = {
     "groups": "2024-03-01",
     "storage": "2023-05-01",
@@ -59,7 +61,7 @@ API = {
     "apimVault": "2023-07-01",
     "certificateVault": "2023-07-01",
     "oboVault": "2023-07-01",
-    "foundry": "2025-06-01",
+    **dict.fromkeys(AI_ACCOUNT_KEYS, AI_ACCOUNT_API),
     "apim": "2024-05-01",
     "resources": "2021-04-01",
     "deployments": "2022-09-01",
@@ -72,7 +74,7 @@ SERVICE_TYPES = {
     "apimVault": ("Microsoft.KeyVault", "vaults"),
     "certificateVault": ("Microsoft.KeyVault", "vaults"),
     "oboVault": ("Microsoft.KeyVault", "vaults"),
-    "foundry": ("Microsoft.CognitiveServices", "accounts"),
+    **dict.fromkeys(AI_ACCOUNT_KEYS, ("Microsoft.CognitiveServices", "accounts")),
     "apim": ("Microsoft.ApiManagement", "service"),
 }
 
@@ -194,6 +196,8 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
         expected_prefix = _rg_id(configuration, "svc") + f"/providers/{provider}/{resource_type}/"
         if len(parts) != 8 or not resource_id.lower().startswith(expected_prefix.lower()) or not re.fullmatch(r"[A-Za-z0-9-]+", parts[-1]):
             _error("invalid-state", "完全削除の対象が現在のsvc RGの資源と一致しません。")
+        if key in AI_ACCOUNT_KEYS and not _same(parts[-1], ai_account_name(configuration["resourceStem"], key)):
+            _error("model-owner-mismatch", "AIアカウント名が今回の配備先と一致しません。", resource_id)
         if key == "certificateVault" and parts[-1] != public_tls_vault_name(configuration["resourceStem"]):
             _error("invalid-state", "公開TLS証明書用Vaultの名前が今回の配備先と一致しません。", resource_id)
         if key == "apimVault" and parts[-1] != apim_vault_name(configuration["resourceStem"]):
@@ -204,8 +208,10 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
             _error("apim-owner-mismatch", "APIMの削除先が今回の命名・配置先と一致しません。", resource_id)
 
     locations = state.get("serviceLocations") or {}
+    if not isinstance(locations, Mapping):
+        _error("invalid-state", "サービスの配置リージョンの配備出力が不正です。")
     for key in service_ids:
-        expected_location = configuration["foundryLocation"] if key == "foundry" else configuration["location"]
+        expected_location = configuration["foundryLocation"] if key in AI_ACCOUNT_KEYS else configuration["location"]
         if locations.get(key) != expected_location or not re.fullmatch(r"[a-z][a-z0-9]+", locations[key]):
             _error("invalid-state", "サービスの実配置region codeが配備記録と環境設定で一致しません。")
     return {"storage": storage, "policyIds": policy_ids, "serviceIds": service_ids,
@@ -343,7 +349,7 @@ def _model_page_path(value: Any, collection_id: str) -> str:
         if (parsed.fragment or parsed.username or parsed.password or parsed.port not in (None, 443)
             or parsed.scheme not in ("", "https") or parsed.netloc and parsed.hostname != "management.azure.com"
             or not _same(parsed.path, collection_id)
-            or parse_qs(parsed.query).get("api-version") != [API["foundry"]]):
+            or parse_qs(parsed.query).get("api-version") != [AI_ACCOUNT_API]):
             raise ValueError()
         return parsed.path + "?" + parsed.query
     except (ValueError, AttributeError):
@@ -353,14 +359,14 @@ def _model_page_path(value: Any, collection_id: str) -> str:
 def _model_inventory(transport: Transport, account_id: str) -> list[str]:
     """Foundryの全ページからモデル配備を読み、対象外IDや循環する継続URLを拒否する。"""
     collection_id = account_id + "/deployments"
-    next_page = collection_id + "?api-version=" + API["foundry"]
+    next_page = collection_id + "?api-version=" + AI_ACCOUNT_API
     visited, deployments = set(), []
     while next_page:
         path = _model_page_path(next_page, collection_id)
         if path in visited:
             _error("model-list-unverified", "モデル一覧の継続先が循環しています。", collection_id)
         visited.add(path)
-        page = _expect_read(_request(transport, "GET", collection_id, API["foundry"], path=path), collection_id)
+        page = _expect_read(_request(transport, "GET", collection_id, AI_ACCOUNT_API, path=path), collection_id)
         if page is None or not isinstance(page.get("value"), list):
             _error("model-list-unverified", "対象Foundryのモデル一覧を取得できません。", collection_id)
         for model in page["value"]:
@@ -381,47 +387,68 @@ def _model_inventory(transport: Transport, account_id: str) -> list[str]:
 
 def _delete_models_first(configuration: dict, current: dict, transport: Transport, *,
                          max_checks: int, wait_seconds: float, sleep: Callable[[float], None]) -> dict:
-    """親のFoundryが存在する間に、所有モデルの配備を先に削除して確認する。
+    """すべての所有Foundryを照合し、親が存在する間にモデル配備を削除する。
 
     モデルの割当を残したまま親だけを消すと利用枠の確認が難しくなる。
     配備削除の確認とクォータ返却の確認は同じではないため、結果で明確に分ける。
     """
-    account_id = current["serviceIds"].get("foundry")
-    result = {"status": "not-deployed", "modelDeletionVerified": False,
-              "quotaReleaseVerified": False, "quotaStatus": "not-read", "deployments": []}
-    if account_id is None:
-        return result
-    expected = _rg_id(configuration, "svc") + "/providers/Microsoft.CognitiveServices/accounts/aif-" + configuration["resourceStem"]
-    if not _same(account_id, expected):
-        _error("model-owner-mismatch", "モデル削除先が今回のFoundryの命名・配置先と一致しません。", account_id)
-    account = _expect_read(_request(transport, "GET", account_id, API["foundry"]), account_id)
-    if account is None:
-        result.update(status="account-already-absent", accountId=account_id)
-        # 親が既にない場合、モデルを先に消したか後から証明できない。論理削除の処理は
-        # down後に行い、利用枠が戻ったかは別途capacityの読取で確認する。
-        return result
-    tags = account.get("tags") or {}
-    if (not _same(account.get("id"), account_id)
-        or str(account.get("type", "")).lower() != "microsoft.cognitiveservices/accounts"
-        or str(account.get("location", "")).lower() != configuration["foundryLocation"].lower()
-        or account.get("kind") != "AIServices" or not isinstance(tags, Mapping)
-        or tags.get("product") != configuration["productName"] or tags.get("environment") != configuration["environmentName"]):
-        _error("model-owner-mismatch", "対象FoundryのID・種類・region・環境タグを確認できないためモデルを削除しません。", account_id)
-    # 削除開始前に一覧の全ページを検査し、途中で対象外IDが見つかる部分削除を避ける。
-    deployments = _model_inventory(transport, account_id)
-    for resource_id in deployments:
-        _request(transport, "DELETE", resource_id, API["foundry"])
-        # 202は非同期削除の受付。要求成功だけで削除済みにせず、同じモデルのGETが
-        # 404になるまで確認する。
-        _wait_absent(transport, resource_id, API["foundry"], max_checks=max_checks, wait_seconds=wait_seconds, sleep=sleep)
-        result["deployments"].append({"resourceId": resource_id, "status": "absent", "httpStatus": 404})
-    for attempt in range(max_checks):
-        if not _model_inventory(transport, account_id):
-            result.update(status="models-absent", accountId=account_id, modelDeletionVerified=True)
-            return result
-        if attempt + 1 < max_checks:
-            sleep(wait_seconds)
-    _error("model-cleanup-pending", "Foundryのモデル一覧に資源が残っています。本体・RGの削除へ進まず同じ対象の撤去を再確認してください。", account_id)
+    # A partly deployed Core may have created an account that its checkpoint does not record yet.
+    recorded = {current["serviceIds"][key].casefold() for key in AI_ACCOUNT_KEYS
+                if key in current["serviceIds"]}
+    for expected in ai_account_ids(configuration).values():
+        if expected.casefold() not in recorded:
+            account = _expect_read(_request(transport, "GET", expected, AI_ACCOUNT_API), expected)
+            if account is not None:
+                _error("foundry-not-recorded", "配備記録にないAIアカウントが残っているため撤去しません。", expected)
+
+    results, inventories = {}, {}
+    for key in AI_ACCOUNT_KEYS:
+        account_id = current["serviceIds"].get(key)
+        if account_id is None:
+            continue
+        account = _expect_read(_request(transport, "GET", account_id, API[key]), account_id)
+        if account is not None:
+            tags = account.get("tags") or {}
+            kind = "FormRecognizer" if key == DOCUMENT_ACCOUNT_KEY else "AIServices"
+            if (not _same(account.get("id"), account_id)
+                or str(account.get("type", "")).lower() != "microsoft.cognitiveservices/accounts"
+                or not _same(account.get("location"), configuration["foundryLocation"])
+                or account.get("kind") != kind or not isinstance(tags, Mapping)
+                or tags.get("product") != configuration["productName"] or tags.get("environment") != configuration["environmentName"]):
+                _error("model-owner-mismatch", "対象AIアカウントのID・種類・region・環境タグを確認できないため撤去しません。", account_id)
+        if key == DOCUMENT_ACCOUNT_KEY:
+            continue
+        results[key] = {"status": "account-already-absent", "accountId": account_id,
+                        "modelDeletionVerified": False, "quotaReleaseVerified": False,
+                        "quotaStatus": "not-read", "deployments": []}
+        if account is None:
+            continue
+        # すべての親と一覧を先に確認し、別アカウントの異常で部分削除しない。
+        inventories[key] = _model_inventory(transport, account_id)
+    for key, deployments in inventories.items():
+        result = results[key]
+        account_id = result["accountId"]
+        for resource_id in deployments:
+            _request(transport, "DELETE", resource_id, API[key])
+            _wait_absent(transport, resource_id, API[key], max_checks=max_checks, wait_seconds=wait_seconds, sleep=sleep)
+            result["deployments"].append({"resourceId": resource_id, "status": "absent", "httpStatus": 404})
+        for attempt in range(max_checks):
+            if not _model_inventory(transport, account_id):
+                result.update(status="models-absent", modelDeletionVerified=True)
+                break
+            if attempt + 1 < max_checks:
+                sleep(wait_seconds)
+        else:
+            _error("model-cleanup-pending", "Foundryのモデル一覧に資源が残っています。本体・RGの削除へ進まず同じ対象の撤去を再確認してください。", account_id)
+    if len(results) == 1:
+        return next(iter(results.values()))
+    verified = bool(results) and all(item["modelDeletionVerified"] for item in results.values())
+    summary = {"status": "models-absent" if verified else "account-already-absent" if results else "not-deployed",
+               "modelDeletionVerified": verified, "quotaReleaseVerified": False, "quotaStatus": "not-read",
+               "deployments": [row for item in results.values() for row in item["deployments"]]}
+    if results:
+        summary["accounts"] = results
+    return summary
 
 
 def _credential_provider_ids(configuration: dict, apim_id: str) -> list[str]:
@@ -1741,7 +1768,7 @@ def _tombstone(configuration: dict, current: dict, key: str) -> str:
     location = current["locations"][key]
     if SERVICE_TYPES[key][0] == "Microsoft.KeyVault":
         return prefix + f"Microsoft.KeyVault/locations/{location}/deletedVaults/{name}"
-    if key == "foundry":
+    if key in AI_ACCOUNT_KEYS:
         group = configuration["resourceGroupNames"]["svc"]
         return prefix + f"Microsoft.CognitiveServices/locations/{location}/resourceGroups/{group}/deletedAccounts/{name}"
     return prefix + f"Microsoft.ApiManagement/locations/{location}/deletedservices/{name}"

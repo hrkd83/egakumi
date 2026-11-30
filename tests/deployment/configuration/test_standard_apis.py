@@ -9,12 +9,15 @@ from unittest import mock
 from tests.support.configuration_fixtures import profile_options
 from tests.support.configuration_fixtures import CORE, api_fixture, fixture
 from deployment.helpers import configuration
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names
 from catalog import standard_apis
 
 
-def standard_fixture():
+def standard_fixture(*, product_name=None):
     """公開例と合成した架空環境を使い、実在環境や秘密をテストへ持ち込まない。"""
     raw = fixture()
+    if product_name is not None:
+        raw["productName"] = product_name
     raw["services"]["modelDeployments"] = profile_options("dev", CORE)["services"]["modelDeployments"]
     raw["credentialProviders"] = [{
         "name": "graph-delegated", "displayName": "Fixture delegated Graph",
@@ -27,15 +30,13 @@ def standard_fixture():
     }]
     raw["gateway"]["authentication"]["credentialLogin"] = {"providerNames": ["graph-delegated"]}
     base = configuration.normalize_configuration(raw)
-    foundry_name = "aif-" + base["resourceStem"]
-    foundry_id = ("/subscriptions/" + base["subscriptionId"] + "/resourceGroups/"
-                  + base["resourceGroupNames"]["svc"]
-                  + "/providers/Microsoft.CognitiveServices/accounts/" + foundry_name)
+    ai_names = ai_account_names(base["resourceStem"])
+    ai_ids = ai_account_ids(base)
     state = {key: copy.deepcopy(base[key]) for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")}
-    state.update(serviceResourceIds={"foundry": foundry_id}, outputs={
+    state.update(serviceResourceIds=ai_ids.copy(), outputs={
         "resourceGroups": copy.deepcopy(base["resourceGroupNames"]),
-        "names": {"foundry": foundry_name}, "services": {"foundry": foundry_id},
-        "endpoints": {"foundry": "https://" + foundry_name + ".services.ai.azure.com",
+        "names": ai_names, "services": ai_ids,
+        "endpoints": {**{key: ai_account_endpoint(key, name) for key, name in ai_names.items()},
                       "public": "https://" + base["gateway"]["publicHostName"]},
     })
     return raw, state
@@ -79,17 +80,26 @@ class StandardApiTests(unittest.TestCase):
 
     def test_backends_and_speech_defaults_use_selected_foundry(self):
         apis = {api["name"]: api for api in standard_apis.resolve_publication_configuration(self.raw, self.state)["apiDefinitions"]}
-        name = self.state["outputs"]["names"]["foundry"]
+        name = self.state["outputs"]["names"]["foundryAudio"]
+        creative = self.state["outputs"]["names"]["foundryCreative"]
         cognitive = "https://" + name + ".cognitiveservices.azure.com"
         realtime = "wss://" + name + ".openai.azure.com/openai/v1/realtime"
-        self.assertEqual(apis["openai-images-v1"]["backendUrl"], "https://" + name + ".openai.azure.com")
+        self.assertEqual(apis["openai-images-v1"]["backendUrl"], "https://" + creative + ".openai.azure.com")
+        self.assertEqual(apis["blackforest-images-v1"]["foundry"], "foundryCreative")
+        for identifier in ("openai-embeddings-v1", "cohere-inference-v1", "microsoft-decision-v1"):
+            self.assertEqual(apis[identifier]["foundry"], "foundryWorkflow")
+        for identifier in ("openai-inference-v1", "pii-v1"):
+            self.assertEqual(apis[identifier]["foundry"], "foundryLanguage")
+        self.assertEqual(apis["document-analysis-v1"]["backendService"], DOCUMENT_ACCOUNT_KEY)
+        self.assertNotIn("foundry", apis["document-analysis-v1"])
+        self.assertEqual(apis["openai-audio-v1"]["backendUrl"], "https://" + name + ".openai.azure.com")
         for identifier in ("openai-realtime-ws-v1", "openai-realtime-observer-v1", "openai-transcription-ws-v1"):
             self.assertEqual(apis[identifier]["backendUrl"], realtime)
         self.assertEqual(apis["openai-live-ws-v1"]["backendUrl"], "wss://" + name + ".openai.azure.com/openai/v1/live/sessions")
         self.assertEqual(apis["openai-transcription-ws-v1"]["websocket"]["queryParameters"], {"intent": "transcription"})
         speech = apis["azure-speech-v1"]
         self.assertEqual(speech["backendUrl"], cognitive + "/tts")
-        self.assertEqual(speech["backendAuthentication"]["resourceId"], self.state["outputs"]["services"]["foundry"])
+        self.assertEqual(speech["backendAuthentication"]["resourceId"], self.state["outputs"]["services"]["foundryAudio"])
         stt = next(operation for operation in speech["operations"] if operation["name"] == "stt")
         self.assertEqual(stt["backendOverride"]["backendUrl"], cognitive + "/stt")
         self.assertIn("language=ja-JP", stt["backendUrlTemplate"])
@@ -107,6 +117,20 @@ class StandardApiTests(unittest.TestCase):
         self.raw["gateway"]["authentication"]["subscriptionKeyHeader"] = "X-Fixture-Key"
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
         self.assertTrue(all(api["subscriptionKeyHeader"] == "X-Fixture-Key" for api in result["apiDefinitions"]))
+
+    def test_document_and_pii_normalization_rejects_alternate_accounts(self):
+        cases = (
+            ("pii-v1", {"foundry": "foundryWorkflow"}, "on the language Foundry"),
+            ("document-analysis-v1", {"foundry": "foundryLanguage"}, "reserved for the document API"),
+            ("document-analysis-v1", {"backendService": "foundryCognitive"}, "fixed managed-identity document API"),
+        )
+        for name, settings, error in cases:
+            with self.subTest(api=name, settings=settings):
+                definitions = standard_apis._definitions()
+                next(api for api in definitions if api["name"] == name).update(settings)
+                with mock.patch.object(standard_apis, "_definitions", return_value=definitions):
+                    with self.assertRaisesRegex(configuration.ConfigurationError, error):
+                        standard_apis.resolve_publication_configuration(self.raw, self.state)
 
     def test_custom_nonempty_api_is_normalized_without_standard_or_state_requirements(self):
         raw = api_fixture()
@@ -136,10 +160,14 @@ class StandardApiTests(unittest.TestCase):
             (("azureTenantId",), "22222222-2222-4222-8222-222222222222"),
             (("resourceStem",), "other-fixture"),
             (("resourceGroupNames", "svc"), "rg-other-svc"),
-            (("outputs", "names", "foundry"), "aif-other"),
-            (("outputs", "services", "foundry"), "/subscriptions/other/resource"),
-            (("serviceResourceIds", "foundry"), "/subscriptions/other/resource"),
-            (("outputs", "endpoints", "foundry"), "https://other.example.com"),
+            (("outputs", "names", "foundryLanguage"), "aif-other"),
+            (("outputs", "services", "foundryLanguage"), "/subscriptions/other/resource"),
+            (("serviceResourceIds", "foundryLanguage"), "/subscriptions/other/resource"),
+            (("outputs", "endpoints", "foundryLanguage"), "https://other.example.com"),
+            (("outputs", "services", "foundryAudio"), "/subscriptions/other/resource"),
+            (("serviceResourceIds", "foundryWorkflow"), "/subscriptions/other/resource"),
+            (("outputs", "endpoints", DOCUMENT_ACCOUNT_KEY), "https://other.example.com"),
+            (("outputs", "services", DOCUMENT_ACCOUNT_KEY), "/subscriptions/other/resource"),
             (("outputs", "endpoints", "public"), "https://other.example.com"),
         )
         for path, value in cases:

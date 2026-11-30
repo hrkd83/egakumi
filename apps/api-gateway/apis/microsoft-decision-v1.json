@@ -4,6 +4,7 @@
   "displayName": "Microsoft Decision V1",
   "path": "models/microsoft-decision/v1",
   "backendService": "foundryServices",
+  "foundry": "foundryWorkflow",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

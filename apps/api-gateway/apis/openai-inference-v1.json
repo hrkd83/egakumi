@@ -4,6 +4,7 @@
   "displayName": "Openai Inference V1",
   "path": "models/openai/v1",
   "backendService": "foundryOpenAi",
+  "foundry": "foundryLanguage",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

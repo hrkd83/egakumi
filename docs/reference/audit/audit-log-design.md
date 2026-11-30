@@ -6,7 +6,7 @@ Gatewayで取得する本文と、後日接続する第三者製品の非同期�
 
 ## 標準構築の構成
 
-App Gateway・Azure Firewall・APIM・Foundryの標準診断を有効にする。Log Analyticsを共通の検索先とし、対象の監査ログを取り込み時からStorageへも保存する。Foundryエージェントの本文は、既存のFoundryプロジェクトに接続するワークスペースベースのApplication Insightsで採取する。
+App Gateway・Azure Firewall・APIM・Foundry・Document Intelligenceの標準診断を有効にする。Log Analyticsを共通の検索先とし、対象の監査ログを取り込み時からStorageへも保存する。Foundryエージェントの本文は、languageのFoundryプロジェクトに接続するワークスペースベースのApplication Insightsで採取する。
 
 診断とアプリの観測にはAzure Monitor、Application Insights、Log Analytics、Data Export、監査Blobを使う。Gatewayの本文は専用のYARP中継とEvent Hubs Captureで同じプラットフォーム監査Storageへ保存する。APIMは標準のAzure Monitorロガーと既存の認証主体・判定のトレースを使う。モデルAPIはAPIMからFoundryへ直接ルーティングする。本文の保存が必須なAPIは、提供するメディア形式の採取範囲と、業務経路から監査Blobへの到達を公開前に確認する。
 
@@ -15,7 +15,7 @@ App Gateway・Azure Firewall・APIM・Foundryの標準診断を有効にする�
 | 用途 | Storageアカウント | 配置先 | Blob Private Endpoint |
 | --- | --- | --- | --- |
 | 基盤の監査 | `sttestegakumiplat` | `location` | `pe-test-egakumi-audit-platform-blob` |
-| Foundry診断の監査 | `sttestegakumifndry` | `foundryLocation` | `pe-test-egakumi-audit-foundry-blob` |
+| FoundryとDocument Intelligenceの診断監査 | `sttestegakumifndry` | `foundryLocation` | `pe-test-egakumi-audit-foundry-blob` |
 | 証明書ジョブの状態 | `sttestegakumicert` | `location` | `pe-test-egakumi-certificate-blob` |
 
 証明書ジョブの状態Storageは、排他リースと実行結果を保持する。Blobサービスへの操作ログは基盤の監査Storageへ送る。 [Blob Private EndpointへのNSGルール](../../operations/network-security-groups.md)
@@ -26,6 +26,7 @@ App Gateway・Azure Firewall・APIM・Foundryの標準診断を有効にする�
 | Azure Firewall | `AZFWNetworkRule`、`AZFWApplicationRule`、`AZFWIdpsSignature`、`AZFWThreatIntel`。許可・拒否、適用ルール、通信元・宛先、FQDN、TLS検査フラグ、IDPS署名と判定。DNSプロキシの `AZFWDnsQuery` と内部FQDN解決失敗の `AZFWFqdnResolveFailure` も対象 | Network RuleとIDPSは診断設定から並行保存。Application RuleとThreat Intelligenceは `TargetUrl` 除去後にData Export。DNS診断は90日検索用。DNATは使用時に追加 |
 | APIM | `GatewayLogs`、`GatewayLlmLogs`、`WebSocketConnectionLogs`。要求ID、認証主体・方式、API・操作、認可／制限の結果、接続先、HTTP結果、時間、モデル使用量、WebSocketの接続と終了 | `ApiManagementGatewayLogs` と `ApiManagementGatewayLlmLog` をData Export。本文を採らず、URLのクエリや資格情報を除外。WebSocket接続ログは診断設定から並行保存し、宛先・エラー欄への資格情報混入を受入で確認 |
 | Foundryアカウント | `Audit`、`RequestResponse`、`AzureOpenAIRequestUsage`。管理・アクセスの監査、推論の結果と時間、使用量。モデルAPIの生のプロンプトと応答は本文監査の対象として保証しない | `AzureDiagnostics` からのData Exportは非対応。アカウントの診断設定から同リージョンのBlobへ並行保存 |
+| Document Intelligence専用リソース | `core-audit` の `Audit` と `core-metrics` の `AllMetrics` | `Audit` は専用リソースの診断設定からFoundryと同じリージョンの監査Blobへ並行保存。メトリクスはLog Analyticsで確認 |
 | Foundryプロジェクト | プロジェクトの `Audit`。エージェントのプロンプト・モデル入出力・関連スパンはApplication Insights経由。プロジェクトの診断カテゴリ `Trace` は利用可否と内容を確認し、運用に必要な場合に検索先へ追加 | プロジェクトの `Audit` は診断設定から並行保存。エージェント本文は `AppGenAIContent`、照合に必要な `AppDependencies`、`AppRequests`、`AppTraces` などはData Exportで保存 |
 
 [App GatewayとWAFのログ](https://learn.microsoft.com/en-us/azure/application-gateway/monitor-application-gateway-reference) · [WAFログテーブル](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/agwfirewalllogs) · [Firewallのログ分類](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/supported-logs/microsoft-network-azurefirewalls-logs) · [APIMの標準ログ](https://learn.microsoft.com/en-us/azure/api-management/monitor-api-management) · [Foundryアカウントの診断](https://learn.microsoft.com/en-us/azure/foundry/how-to/diagnostic-logging) · [Foundryプロジェクトの診断分類](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/supported-logs/microsoft-cognitiveservices-accounts-projects-logs)
@@ -55,7 +56,7 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 
 | 配備 | リソースとスコープ | Log Analyticsで取得するもの | 本番の7年保管 |
 | --- | --- | --- | --- |
-| 基盤 | App Gateway、Firewall、APIMサービス、Foundryアカウントとプロジェクト | 上表。診断設定は各親リソースに付ける。APIM各APIの診断は記録項目を決める既存設定を使う | 上表 |
+| 基盤 | App Gateway、Firewall、APIMサービス、Foundryアカウントとプロジェクト、Document Intelligence | 上表。診断設定は各親リソースに付ける。APIM各APIの診断は記録項目を決める既存設定を使う | 上表 |
 | 基盤 | サブスクリプション | Activity Logの管理、セキュリティ、ポリシー、構成変更、正常性。独自のログを出さないリソースのARM操作もここで確認 | 診断設定から並行保存 |
 | 基盤 | 業務用・APIM専用・公開TLS用・OBO署名用Key Vault | `AuditEvent`。認証主体、鍵・秘密への操作、結果 | 診断設定から並行保存 |
 | 基盤 | ACR | `ContainerRegistryLoginEvents` と `ContainerRegistryRepositoryEvents`。ログイン、イメージのpush・pull・削除 | 診断設定から並行保存 |

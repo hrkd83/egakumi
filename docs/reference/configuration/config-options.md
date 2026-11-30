@@ -106,15 +106,15 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.vaultSkuName` | `"standard"` | Key Vaultのstandard/premium。 |
 | `services.vaultRetentionDays` | 全環境：`90` | Key Vault論理削除の保持日数、7〜90。 |
 | `services.vaultPurgeProtection` | 全環境：`true` | Key Vaultの完全削除保護。trueは保護。撤去でも保護を回避しない。 |
-| `services.projectDisplayName` | `"egakumi"` | 初期Foundry Projectの表示名。実リソース名は `proj-<環境>-<製品>`。 |
+| `services.projectDisplayName` | `"egakumi"` | language用Foundry `aif-<環境>-<製品>-language` に作る共有プロジェクトの表示名。実リソース名は `proj-<環境>-<製品>`。 |
 | `services.projectDescription` | `"Shared project for model, agent, and tool capabilities."` | 初期Projectの説明。 |
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
 | `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
-| `services.modelDeployments` | [初期28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応)（固定版・SKUはconfig参照） | 単一FoundryへBicepで配備。32件の上限内で選定し、実カタログと利用枠を配備前に照合。 |
+| `services.modelDeployments` | [初期28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応)（固定版・SKUはconfig参照） | `foundry`で指定したFoundryへBicepで配備。アカウントごとの上限、実カタログ、利用枠を配備前に照合。 |
 
-初回は32件の上限のうち28件を使用します。モデル追加時は、配備数の上限・対象モデルの提供条件・利用枠を確認します。
-TTSはAzure Speech、文書OCRはAzure Document Intelligenceを使います。
+初回はlanguageに12件、audioに5件、creativeに5件、workflowに6件を配備します。各Foundryの上限は32件です。手動配備を含めて配備先の残枠を確認します。
+テキストPIIはlanguageのAzure Language API、TTSはaudioのAzure Speech API、文書OCRはdocumentのDocument Intelligence APIを使います。
 文書解析Gatewayは提供元のモデルIDを受け取り、モデルの利用可否を提供元へ任せます。Portal画面の標準選択肢は`prebuilt-read`・`prebuilt-layout`の2種類を維持し、Gatewayの受付とは分けて扱います。これらはDocument Intelligenceのサービスモデルであり、Foundryモデルの追加配備ではありません。Speech・Language・モデル配備の区分は
 [モデルと専用サービスの整理](../gateway/foundry-model-catalog.md#モデル配備とazureの専用サービス)を参照してください。
 
@@ -237,10 +237,11 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
 | `name` | モデルごとの正式名。Decisionのみ`decision-1` | 実配備名。原則modelNameと一致させ、Microsoft形式だけ予約語回避の別名を許す。英数字開始、英数字・`_`・`.`・`-`の1〜64文字。 |
+| `foundry` | `foundryLanguage` | `foundryLanguage`はlanguage、`foundryAudio`はaudio、`foundryCreative`はcreative、`foundryWorkflow`はworkflow。モデルを呼ぶAPI定義の接続先も同じ値に揃える。 |
 | `modelName` | モデルごとの正式名 | カタログ上の正式モデル名。 |
 | `modelFormat` | OpenAI／Cohere／Black Forest Labs／Microsoft | 提供元の正式な大文字小文字。Claudeはazdの構築対象外。 |
 | `modelVersion` | configに記載した固定版 | 評価対象の版。配備前にライフサイクルと退役日も確認する。 |
-| `skuName` | 主にGlobalStandard。WhisperはStandard、DecisionはDataZoneStandard | モデル・リージョンが対応するPAYG配備SKU。 |
+| `skuName` | GlobalStandard、DecisionはDataZoneStandard | モデル・リージョンが対応するPAYG配備SKU。 |
 | `versionUpgradeOption` | NoAutoUpgrade | 自動版更新を行わない。 |
 | `quotaUsageName` | 各モデルの実metadataに対応する値を明記 | 同じ利用枠プールの配備は合算して検査。 |
 

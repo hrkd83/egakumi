@@ -230,10 +230,11 @@ class PublicationDiagnosticTests(unittest.TestCase):
             self.enable(ChangedDestination(self.transport.resource), timeout=0.02)
 
     def test_standard_empty_selection_requires_websocket_diagnostics(self):
-        raw, state = standard_fixture()
-        config = standard_apis.resolve_publication_configuration(raw, state)
         fixture = publication_cases.PublicationTests()
         fixture.setUp()
+        raw, state = standard_fixture(product_name=fixture.config["productName"])
+        config = standard_apis.resolve_publication_configuration(raw, state)
+        fixture.config["services"]["modelDeployments"] = config["services"]["modelDeployments"]
         fixture.config["apiDefinitions"] = config["apiDefinitions"]
         plan = publish.prepare_plan(fixture.config, fixture.state)
         self.assertIs(plan["webSocketDiagnostics"]["required"], True)

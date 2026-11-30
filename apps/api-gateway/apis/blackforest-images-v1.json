@@ -4,6 +4,7 @@
   "displayName": "Blackforest Images V1",
   "path": "models/blackforestlabs/v1",
   "backendService": "foundryServices",
+  "foundry": "foundryCreative",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

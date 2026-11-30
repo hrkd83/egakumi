@@ -103,7 +103,11 @@ var speechRawBodyPaths = flatten(map(filter(infrastructureApis, api => (api.?nam
 var serviceNames = {
   keyVault: 'kv-${stem}'
   apimVault: 'kv-${stem}-api'
-  foundry: 'aif-${stem}'
+  foundryLanguage: 'aif-${stem}-language'
+  foundryAudio: 'aif-${stem}-audio'
+  foundryCreative: 'aif-${stem}-creative'
+  foundryWorkflow: 'aif-${stem}-workflow'
+  documentIntelligence: 'aif-${stem}-document'
   project: 'proj-${stem}'
   apim: 'apim-${stem}-${configuration.services.apimInstanceId}'
 }
@@ -883,7 +887,11 @@ output certificateIdentity object = { id: identity.outputs.id, principalId: iden
 output names object = {
   keyVault: serviceNames.keyVault
   apimVault: serviceNames.apimVault
-  foundry: serviceNames.foundry
+  foundryLanguage: serviceNames.foundryLanguage
+  foundryAudio: serviceNames.foundryAudio
+  foundryCreative: serviceNames.foundryCreative
+  foundryWorkflow: serviceNames.foundryWorkflow
+  documentIntelligence: serviceNames.documentIntelligence
   project: serviceNames.project
   apim: serviceNames.apim
 }
@@ -900,7 +908,15 @@ output managementMaintenance object = deployCore ? {
 } : {}
 output managementClientInventory object = managementClientInventory
 output services object = deployCore ? services!.outputs.serviceResourceIds : {}
-output endpoints object = deployCore ? { foundry: services!.outputs.foundryEndpoint, project: services!.outputs.projectEndpoint, public: '' } : {}
+output endpoints object = deployCore ? {
+  foundryLanguage: services!.outputs.foundryLanguageEndpoint
+  foundryAudio: services!.outputs.foundryAudioEndpoint
+  foundryCreative: services!.outputs.foundryCreativeEndpoint
+  foundryWorkflow: services!.outputs.foundryWorkflowEndpoint
+  documentIntelligence: services!.outputs.documentIntelligenceEndpoint
+  project: services!.outputs.projectEndpoint
+  public: ''
+} : {}
 output managementVm object = deployCore ? management!.outputs.managementVm : {}
 // 初回404と元の基盤配備の入出力を再開時に照合する非秘密の世代証跡。秘密はOSProfileへ渡しません。
 output managementInitialSerialCreation object = deployCore && !empty(managementInitialSerialGeneration) ? {
@@ -928,7 +944,7 @@ output cleanup object = {
   activityDiagnosticSettingId: subscriptionResourceId('Microsoft.Insights/diagnosticSettings', 'diag-${stem}-activity')
   keyVaultName: serviceNames.keyVault
   certificateVaultName: 'kv-${stem}-tls'
-  foundryName: serviceNames.foundry
+  foundryLanguageName: serviceNames.foundryLanguage
   apimName: serviceNames.apim
   serviceResourceGroup: svcGroup.name
   foundryLocation: configuration.foundryLocation
@@ -937,7 +953,11 @@ output cleanup object = {
     keyVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.keyVault)
     apimVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.apimVault)
     certificateVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-tls')
-    foundry: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundry)
+    foundryLanguage: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundryLanguage)
+    foundryAudio: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundryAudio)
+    foundryCreative: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundryCreative)
+    foundryWorkflow: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundryWorkflow)
+    documentIntelligence: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.documentIntelligence)
     apim: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.ApiManagement/service', serviceNames.apim)
   }, entraRolloutEnabled ? {
     oboVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-obo')

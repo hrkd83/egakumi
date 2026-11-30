@@ -15,18 +15,18 @@ AZD_NON_INTERACTIVE=false azd down --environment "$DEPLOY_ENVIRONMENT"
 
 上の指定はこのコマンドだけ対話を有効にします。表示された所有RGの削除確認には対象を照合して`Y`を入力します。`predown`はその確認より先に削除を始めるため、実行前の対象照合は省略しません。非対話の既定回答で停止した場合も、作成済みの先行回収記録を保持して同じ入力から再開します。
 
-azd本体でKey Vault・Foundryの完全削除を確認された場合は`N`を選びます。続く基盤の`postdown`が対象IDと保護設定を照合します。
+azd本体でKey Vault・Cognitive Servicesの完全削除を確認された場合は`N`を選びます。続く基盤の`postdown`が対象IDと保護設定を照合します。
 
-基盤の`postdown`は`--purge`の有無にかかわらず、対象のKey Vault・Foundry・APIMの論理削除記録を照合して、保護設定が許すものを完全削除します。Key Vaultのpurge protectionや監査WORMを解除する指定ではありません。
+基盤の`postdown`は`--purge`の有無にかかわらず、対象のKey Vault・Foundry・Document Intelligence・APIMの論理削除記録を照合して、保護設定が許すものを完全削除します。Key Vaultのpurge protectionや監査WORMは保護条件に従います。
 
 azd本体の撤去も`infra/main.bicepparam`を評価するため、`predown`は同じ環境の`generated/main.parameters.json`へ秘密なしの撤去用入力を再生成します。azd環境の`EGAKUMI_ARM_PARAMETERS_FILE`にはその相対パスだけを保持し、秘密値を`.env`へ追加しません。生成入力はazd本体の撤去が終わるまで保持し、`postdown`で回収します。再試行に必要な元のparams・secret・stateは消しません。
 
 | 段階 | 処理・完了確認 |
 | --- | --- |
 | 変更前 | stateと現物のID・種類・命名・region・所有タグ・接続先、全監査保持を照合し、ACA管理RGの実IDを保存する |
-| `predown` | モデル→CMの接続権限・接続・provider→APIM→Broker・全ジョブ→Portal CA→Portal用CAE→Portalサブネット解放→管理VM・残存する所有NICの順で回収する |
+| `predown` | FoundryとDocument Intelligenceの所有を照合する。Foundryのモデル→CMの接続権限・接続・provider→APIM→Broker・全ジョブ→Portal CA→Portal用CAE→Portalサブネット解放→管理VM・残存する所有NICの順で回収する |
 | azd本体 | 所有5RGを削除する。専用DB・ACR／イメージ・Vault秘密・専用IDも所有RGと共に回収する |
-| `postdown` | 5RGと記録済みACA管理RGの404、Key Vault・Foundry・APIMの削除記録と保護による保持を記録する |
+| `postdown` | 5RGと記録済みACA管理RGの404、Key Vault・Foundry・Document Intelligence・APIMの削除記録と保護による保持を記録する |
 
 Gateway／Portalの配備成功記録がなくても、固定IDと実資源の所有・接続先を照合します。全アプリ・ジョブの不存在を確認してからCAEを削除し、サブネットの解放を待ちます。ACAの`infrastructureResourceGroup`はAzure側の削除を待ち、名前で`ME-*`を探索・直接削除しません。構築時・撤去時に記録した管理RGを確認します。
 

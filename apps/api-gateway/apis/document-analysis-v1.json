@@ -3,7 +3,7 @@
   "name": "document-analysis-v1",
   "displayName": "Document Intelligence - OCR and layout",
   "path": "tools/documents/v1",
-  "backendService": "foundryCognitive",
+  "backendService": "documentIntelligence",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "pii-users",
   "subscriptionKeyHeader": "api-key",

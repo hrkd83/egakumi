@@ -27,7 +27,11 @@ class PrivateEndpointAddressTests(unittest.TestCase):
 
     def test_readers_depend_on_created_endpoint_and_take_actual_nic_ids(self):
         service_readers = self.readers(self.services['template']['resources'])
-        for reader_name, suffix in (('foundry-private-endpoint-addresses', 'foundry'),
+        for reader_name, suffix in (('foundry-language-private-endpoint-addresses', 'foundry-language'),
+                                    ('foundry-audio-private-endpoint-addresses', 'foundry-audio'),
+                                    ('foundry-creative-private-endpoint-addresses', 'foundry-creative'),
+                                    ('foundry-workflow-private-endpoint-addresses', 'foundry-workflow'),
+                                    ('foundry-document-private-endpoint-addresses', 'foundry-document'),
                                     ('vault-private-endpoint-addresses', 'kv'),
                                     ('apim-vault-private-endpoint-addresses', 'kv-api')):
             with self.subTest(reader=reader_name):
@@ -69,7 +73,11 @@ class PrivateEndpointAddressTests(unittest.TestCase):
 
     def test_output_and_tls_network_rules_use_completed_readers(self):
         outputs = self.services['template']['outputs']
-        for output_name, reader_name in (("foundryPrivateIps", "foundry-private-endpoint-addresses"),
+        for output_name, reader_name in (("foundryPrivateIps", "foundry-language-private-endpoint-addresses"),
+                                         ("foundryPrivateIps", "foundry-audio-private-endpoint-addresses"),
+                                         ("foundryPrivateIps", "foundry-creative-private-endpoint-addresses"),
+                                         ("foundryPrivateIps", "foundry-workflow-private-endpoint-addresses"),
+                                         ("foundryPrivateIps", "foundry-document-private-endpoint-addresses"),
                                          ("keyVaultPrivateIps", "vault-private-endpoint-addresses"),
                                          ("apimKeyVaultPrivateIps", "apim-vault-private-endpoint-addresses")):
             value = outputs[output_name]["value"]
@@ -84,6 +92,32 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertIn('vaultIps', rule['dependsOn'])
                 self.assertIn("map(union(createArray(), flatten(reference('vaultIps').outputs.privateIpsByNic.value)), "
                               "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
+
+    def test_ai_accounts_use_separate_private_endpoints_and_service_dns_zones(self):
+        template = self.services['template']
+        cognitive_zone = [{'name': 'cognitive', 'properties': {
+            'privateDnsZoneId': "[parameters('privateDnsZoneIds').foundryCognitive]"}}]
+        foundry_zones = "[variables('foundryPrivateDnsZoneConfigs')]"
+        for suffix, account, zones in (('foundry-language', 'foundryLanguage', foundry_zones),
+                                       ('foundry-audio', 'foundryAudio', foundry_zones),
+                                       ('foundry-creative', 'foundryCreative', foundry_zones),
+                                       ('foundry-workflow', 'foundryWorkflow', foundry_zones),
+                                       ('foundry-document', 'documentIntelligence', cognitive_zone)):
+            with self.subTest(account=account):
+                key = f"format('pe-{{0}}-{suffix}',"
+                endpoint, = [resource for resource in template['resources']
+                             if resource['type'] == 'Microsoft.Network/privateEndpoints'
+                             and key in resource['name']]
+                self.assertEqual(endpoint['properties']['customNetworkInterfaceName'],
+                                 f"[format('pe-{{0}}-{suffix}-nic', parameters('resourcePrefix'))]")
+                connection, = endpoint['properties']['privateLinkServiceConnections']
+                self.assertEqual(connection['properties'], {
+                    'privateLinkServiceId': f"[parameters('serviceResourceIds').{account}]",
+                    'groupIds': ['account'],
+                })
+                dns, = [resource for resource in template['resources']
+                        if resource['type'].endswith('/privateDnsZoneGroups') and key in resource['name']]
+                self.assertEqual(dns['properties']['privateDnsZoneConfigs'], zones)
 
     def test_vault_endpoints_share_the_private_dns_zone_with_distinct_vault_targets(self):
         bindings = (

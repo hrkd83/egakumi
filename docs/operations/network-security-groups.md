@@ -30,7 +30,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | Bicep | 定義区間 |
 | --- | --- |
 | [network.bicep](../../infra/modules/network/network.bicep) | NSG、サブネット関連付け、静的基盤ルール、NSG診断 |
-| [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Key Vault全PE IP・監査のVIP／Event Hubs／Blob PE・終端拒否 |
+| [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Document Intelligence／Key Vault全PE IP・監査のVIP／Event Hubs／Blob PE・終端拒否 |
 | [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP・監査用ACAの終端拒否 |
 | [credential-broker-network.bicep](../../infra/modules/network/credential-broker-network.bicep) | 共有SQL全PE IP・APIMからPortal／Brokerそれぞれの内部VIPへの許可 |
 | [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS・Graph OBO用Key Vault、証明書の状態保存BlobのPE間の許可 |
@@ -73,7 +73,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-foundry-https-egress` | APIMサブネットCIDR | Foundry PE全IP /32 | TCP／443 | `N-APIM-OUT-01` |
+| 120 | `allow-foundry-https-egress` | APIMサブネットCIDR | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `N-APIM-OUT-01` |
 | 221 | `allow-key-vault-https-egress` | APIMサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | `N-APIM-OUT-03` |
 | 223 | `allow-broker-https-egress` | APIMサブネットCIDR | Broker内部VIP /32 | TCP／443 | `N-APIM-OUT-BROKER-HTTPS` |
 | 320 | `allow-storage-egress` | APIMサブネットCIDR | `Storage`タグ | TCP／443 | `N-APIM-OUT-04` |
@@ -103,12 +103,12 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
-| 120 | `allow-apim-foundry-https-ingress` | APIMサブネットCIDR | Foundry PE全IP /32 | TCP／443 | `B-PE-05` |
+| 120 | `allow-apim-foundry-https-ingress` | APIMサブネットCIDR | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `B-PE-05` |
 | 220 | `allow-appgw-key-vault-https-ingress` | AppGWサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-01` |
 | 221 | `allow-apim-key-vault-https-ingress` | APIMサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | `B-PE-02` |
 | 222 | `allow-aca-key-vault-https-ingress` | Portal・BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-03` |
 | 223 | `allow-mgmt-vm-key-vault-https-ingress` | 管理VM private IP /32 | 業務用・APIM専用Key VaultのPE全IP /32 | TCP／443 | `B-PE-04` |
-| 224 | `allow-mgmt-vm-foundry-https-ingress` | 管理VM private IP /32 | Foundry PE全IP /32 | TCP／443 | `B-PE-06` |
+| 224 | `allow-mgmt-vm-foundry-https-ingress` | 管理VM private IP /32 | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `B-PE-06` |
 | 225 | `allow-mgmt-vm-sql-1433-ingress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-PE-IN-MGMT-SQL` |
 | 226 | `allow-aca-sql-1433-ingress` | Portal・BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `B-PE-07` |
 | 227 | `allow-aca-acr-https-ingress` | Portal・BrokerサブネットCIDR | ACR PE全IP /32 | TCP／443 | `B-PE-08` |
@@ -145,7 +145,7 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | 管理VM private IP /32 | 業務用・APIM専用Key VaultのPE全IP /32 | TCP／443 | `B-MGMT-02` |
 | 221 | `allow-acr-https-egress` | 管理VM private IP /32 | ACR PE全IP /32 | TCP／443 | `B-MGMT-03` |
-| 223 | `allow-foundry-https-egress` | 管理VM private IP /32 | Foundry PE全IP /32 | TCP／443 | `B-MGMT-21` |
+| 223 | `allow-foundry-https-egress` | 管理VM private IP /32 | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `B-MGMT-21` |
 | 224 | `allow-sql-1433-egress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-MGMT-OUT-SQL` |
 | 226 | `allow-aca-https-egress` | 管理VM private IP /32 | ACA共有VIP /32 | TCP／443 | `N-MGMT-OUT-ACA-HTTPS` |
 | 227 | `allow-audit-platform-blob-https-egress` | 管理VM private IP /32 | 基盤監査Storage（`collectPlatform`）のBlob PE全IP /32 | TCP／443 | `N-MGMT-OUT-AUDIT-PLATFORM-BLOB-HTTPS` |
@@ -274,7 +274,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ## NSGの診断
 
-各NSGの `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter` をLog Analyticsと監査Storageへ送る。モデルAPIはAPIMからFoundry Private Endpointへ接続し、管理VMから監査Storageを調査するときも対象のPrivate EndpointとBlobの閲覧権限を使う。 [監査ログの設計](../reference/audit/audit-log-design.md)
+各NSGの `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter` をLog Analyticsと監査Storageへ送る。APIMは各APIのバックエンドに対応するFoundry・Document IntelligenceのPrivate Endpointへ接続する。管理VMから監査Storageを調査するときは対象のPrivate EndpointとBlobの閲覧権限を使う。 [監査ログの設計](../reference/audit/audit-log-design.md)
 
 ## 既定規則と末尾拒否の扱い
 

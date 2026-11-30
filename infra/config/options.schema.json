@@ -136,8 +136,14 @@
           "items": {
             "$ref": "#/$defs/modelDeployment"
           },
-          "description": "単一Foundryへ作るモデル配備の一覧。上限32件。モデル名・版・SKU・利用枠を配備前に確認します。",
-          "maxItems": 32
+          "description": "Foundryごとのモデル配備の一覧。各アカウントの上限は32件です。",
+          "maxItems": 128,
+          "allOf": [
+            { "contains": { "properties": { "foundry": { "const": "foundryLanguage" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryAudio" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryCreative" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryWorkflow" } } }, "minContains": 0, "maxContains": 32 }
+          ]
         },
         "apimCapacity": {
           "type": "integer",
@@ -854,6 +860,10 @@
           "not": {
             "pattern": "^[cC][lL][aA][uU][dD][eE]-"
           }
+        },
+        "foundry": {
+          "enum": ["foundryLanguage", "foundryAudio", "foundryCreative", "foundryWorkflow"],
+          "description": "配備先。foundryLanguageは言語、foundryAudioは音声、foundryCreativeは生成メディア、foundryWorkflowは検索・判定です。省略時はfoundryLanguageです。"
         },
         "modelVersion": {
           "type": "string",

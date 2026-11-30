@@ -4,6 +4,7 @@
   "displayName": "Pii V1",
   "path": "tools/pii/v1",
   "backendService": "foundryCognitive",
+  "foundry": "foundryLanguage",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "pii-users",
   "subscriptionKeyHeader": "api-key",

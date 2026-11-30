@@ -309,8 +309,14 @@
           "items": {
             "$ref": "#/$defs/modelDeployment"
           },
-          "description": "単一Foundryへ作るモデル配備の一覧。上限32件。モデル名・版・SKU・利用枠を配備前に確認します。",
-          "maxItems": 32
+          "description": "Foundryごとのモデル配備の一覧。各アカウントの上限は32件です。モデル名・版・SKU・利用枠を配備前に確認します。",
+          "maxItems": 128,
+          "allOf": [
+            { "contains": { "properties": { "foundry": { "const": "foundryLanguage" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryAudio" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryCreative" } } }, "minContains": 0, "maxContains": 32 },
+            { "contains": { "required": ["foundry"], "properties": { "foundry": { "const": "foundryWorkflow" } } }, "minContains": 0, "maxContains": 32 }
+          ]
         },
         "publisherName": {
           "type": "string",
@@ -1054,6 +1060,9 @@
           "backendService": {
             "type": "string"
           },
+          "foundry": {
+            "$ref": "#/$defs/foundryAccount"
+          },
           "backendUrl": {
             "type": "string"
           },
@@ -1402,6 +1411,10 @@
         "const": "00000000-0000-0000-0000-000000000000"
       }
     },
+    "foundryAccount": {
+      "enum": ["foundryLanguage", "foundryAudio", "foundryCreative", "foundryWorkflow"],
+      "description": "Foundryの接続先です。foundryLanguageは言語、foundryAudioは音声、foundryCreativeは生成メディア、foundryWorkflowは検索・判定です。モデルとFoundry系APIで省略した場合はfoundryLanguageです。"
+    },
     "modelDeployment": {
       "type": "object",
       "additionalProperties": false,
@@ -1431,6 +1444,9 @@
           "not": {
             "pattern": "^[cC][lL][aA][uU][dD][eE]-"
           }
+        },
+        "foundry": {
+          "$ref": "#/$defs/foundryAccount"
         },
         "modelVersion": {
           "type": "string",
@@ -1899,11 +1915,15 @@
       "minProperties": 1,
       "description": "Operation単位の固定接続先。未指定値はAPI既定から継承。秘密交換はAPI単位。",
       "properties": {
+        "foundry": {
+          "$ref": "#/$defs/foundryAccount"
+        },
         "backendService": {
           "enum": [
             "foundryOpenAi",
             "foundryCognitive",
             "foundryServices",
+            "documentIntelligence",
             "external"
           ]
         },

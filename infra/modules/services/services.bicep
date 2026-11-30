@@ -1,6 +1,6 @@
-// Key Vault、Foundry と共有プロジェクト、モデル、内部 APIM を作成します。
+// Key Vault、Foundry と共有プロジェクト、Document Intelligence、内部 APIM を作成します。
 // サービス本体の作成と、通信・権限・API 公開は分離しています。公開準備中の API は拒否します。
-// Key Vault と Foundry の通常データ通信は後続の Private Endpoint と Azure RBAC を使います。
+// Key Vault と各 AI アカウントの通常データ通信は後続の Private Endpoint と Azure RBAC を使います。
 // APIM の管理処理に必要な Key Vault の trusted services 例外だけを条件付きで許可します。
 
 targetScope = 'resourceGroup'
@@ -12,7 +12,7 @@ param diagnosticSettingProperties object
 param names object
 @description('このリソース群を配置する Azure リージョン。')
 param location string
-@description('Foundry とモデルの配置リージョン。モデル提供状況と利用枠を事前確認します。')
+@description('Foundry と Document Intelligence の配置リージョン。モデル提供状況と利用枠を事前確認します。')
 param foundryLocation string = 'eastus2'
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object
@@ -84,28 +84,43 @@ resource apimVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   properties: union(vaultProperties, { networkAcls: { defaultAction: 'Deny', bypass: 'AzureServices', ipRules: [], virtualNetworkRules: [] } })
 }
 
-// モデルとプロジェクトを保持する Foundry アカウント。ローカル API key 認証を無効にします。
-resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
-  name: names.foundry
+// すべての AI アカウントで Entra 認証と Private Endpoint を使います。
+var privateAiAccountProperties = {
+  disableLocalAuth: true
+  publicNetworkAccess: 'Disabled'
+  networkAcls: { defaultAction: 'Deny', ipRules: [], virtualNetworkRules: [] }
+  encryption: { keySource: 'Microsoft.CognitiveServices' }
+}
+var foundryAccountProperties = union(privateAiAccountProperties, {
+  networkAcls: union(privateAiAccountProperties.networkAcls, { bypass: 'None' })
+  allowProjectManagement: true
+  restrictOutboundNetworkAccess: false
+})
+
+// 対話モデル・テキスト PII API・共有プロジェクトを配置する Foundry アカウント。
+resource foundryLanguage 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: names.foundryLanguage
   location: foundryLocation
   tags: tags
   kind: 'AIServices'
   identity: { type: 'SystemAssigned' }
   sku: { name: 'S0' }
-  properties: {
-    allowProjectManagement: true
-    customSubDomainName: names.foundry
-    disableLocalAuth: true
-    publicNetworkAccess: 'Disabled'
-    networkAcls: { defaultAction: 'Deny', bypass: 'None', ipRules: [], virtualNetworkRules: [] }
-    restrictOutboundNetworkAccess: false
-    encryption: { keySource: 'Microsoft.CognitiveServices' }
-  }
+  properties: union(foundryAccountProperties, { customSubDomainName: names.foundryLanguage })
+}
+
+// Azure Entra 認証で定義済みの文書解析 API を使うための単一サービスアカウント。
+resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: names.documentIntelligence
+  location: foundryLocation
+  tags: tags
+  kind: 'FormRecognizer'
+  sku: { name: 'S0' }
+  properties: union(privateAiAccountProperties, { customSubDomainName: names.documentIntelligence })
 }
 
 // 共有用途の初期プロジェクト。Agent 本体や個別業務のコードはここでは作成しません。
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
-  parent: foundry
+  parent: foundryLanguage
   name: names.project
   location: foundryLocation
   tags: tags
@@ -116,8 +131,8 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
 // 新規モデルを順番に配備。正式手順の再実行では、事前検査で照合した既存配備を入力から除きます。
 // 版は明示して、設定外の自動版上げを防ぎます。
 @batchSize(1)
-resource models 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in modelDeployments: {
-  parent: foundry
+resource models 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in filter(modelDeployments, item => (item.?foundry ?? 'foundryLanguage') == 'foundryLanguage'): {
+  parent: foundryLanguage
   name: model.name
   sku: { name: model.skuName, capacity: model.capacity }
   properties: {
@@ -125,6 +140,25 @@ resource models 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = 
     versionUpgradeOption: model.versionUpgradeOption
   }
   dependsOn: [project]
+}]
+
+// 音声・クリエイティブ・検索と判定のモデルを、それぞれのアカウント内で順番に配備します。
+var additionalFoundries = [
+  { key: 'foundryAudio', suffix: 'audio' }
+  { key: 'foundryCreative', suffix: 'creative' }
+  { key: 'foundryWorkflow', suffix: 'workflow' }
+]
+module modelFoundries './model-foundry.bicep' = [for account in additionalFoundries: {
+  name: 'foundry-${account.suffix}'
+  params: {
+    accountName: names[account.key]
+    location: foundryLocation
+    tags: tags
+    accountProperties: foundryAccountProperties
+    modelDeployments: filter(modelDeployments, model => (model.?foundry ?? 'foundryLanguage') == account.key)
+    auditProperties: diagnosticSettingProperties['foundry-${account.suffix}-logs']
+    usageProperties: diagnosticSettingProperties['foundry-${account.suffix}-usage']
+  }
 }]
 
 // Foundry プロジェクトに監視送信先を接続。AAD という汎用名ではなく、
@@ -226,19 +260,29 @@ resource apimVaultMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-prev
 // Foundryの管理・推論メタデータをLAWとFoundry側リージョンの監査Storageへ送ります。
 resource foundryAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-audit'
-  scope: foundry
-  properties: diagnosticSettingProperties['foundry-logs']
+  scope: foundryLanguage
+  properties: diagnosticSettingProperties['foundry-language-logs']
 }
 // モデルの利用量をLAWとFoundry側リージョンの監査Storageへ送ります。
 resource foundryUsage 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-usage'
-  scope: foundry
-  properties: diagnosticSettingProperties['foundry-usage']
+  scope: foundryLanguage
+  properties: diagnosticSettingProperties['foundry-language-usage']
 }
 resource foundryProjectAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-audit'
   scope: project
-  properties: diagnosticSettingProperties['foundry-project-logs']
+  properties: diagnosticSettingProperties['foundry-language-project-logs']
+}
+resource documentAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'core-audit'
+  scope: documentIntelligence
+  properties: diagnosticSettingProperties['document-audit']
+}
+resource documentMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'core-metrics'
+  scope: documentIntelligence
+  properties: diagnosticSettingProperties['document-metrics']
 }
 // WebSocket接続は直接保管します。HTTP／LLMの診断はLAWで変換してから保管します。
 resource apimWebSocketLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (contains(diagnosticSettingProperties, 'apim-websocket')) {
@@ -258,10 +302,24 @@ resource apimMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
   properties: diagnosticSettingProperties['apim-metrics']
 }
 
-output serviceResourceIds object = { keyVault: vault.id, apimVault: apimVault.id, foundry: foundry.id, project: project.id, apim: apim.id }
-output principalIds object = { foundry: foundry.identity.principalId, project: project.identity.principalId, apim: apim.identity.principalId }
-output foundryEndpoint string = 'https://${foundry.name}.services.ai.azure.com'
-output foundryOpenAiEndpoint string = 'https://${foundry.name}.openai.azure.com'
-output projectEndpoint string = 'https://${foundry.name}.services.ai.azure.com/api/projects/${project.name}'
+output serviceResourceIds object = {
+  keyVault: vault.id
+  apimVault: apimVault.id
+  foundryLanguage: foundryLanguage.id
+  foundryAudio: modelFoundries[0].outputs.id
+  foundryCreative: modelFoundries[1].outputs.id
+  foundryWorkflow: modelFoundries[2].outputs.id
+  documentIntelligence: documentIntelligence.id
+  project: project.id
+  apim: apim.id
+}
+output principalIds object = { foundryLanguage: foundryLanguage.identity.principalId, project: project.identity.principalId, apim: apim.identity.principalId }
+output foundryLanguageEndpoint string = 'https://${foundryLanguage.name}.services.ai.azure.com'
+output foundryAudioEndpoint string = modelFoundries[0].outputs.endpoint
+output foundryCreativeEndpoint string = modelFoundries[1].outputs.endpoint
+output foundryWorkflowEndpoint string = modelFoundries[2].outputs.endpoint
+output documentIntelligenceEndpoint string = 'https://${documentIntelligence.name}.cognitiveservices.azure.com'
+output foundryLanguageOpenAiEndpoint string = 'https://${foundryLanguage.name}.openai.azure.com'
+output projectEndpoint string = 'https://${foundryLanguage.name}.services.ai.azure.com/api/projects/${project.name}'
 output apimGatewayHost string = '${apim.name}.azure-api.net'
 output apimPrivateIpAddresses array = apim.properties.privateIPAddresses

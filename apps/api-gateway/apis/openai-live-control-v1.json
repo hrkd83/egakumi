@@ -4,6 +4,7 @@
   "displayName": "OpenAI Live WebRTC Control",
   "path": "models/openai-live/v1",
   "backendService": "foundryOpenAi",
+  "foundry": "foundryAudio",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

@@ -44,6 +44,7 @@ from .log_privacy import ARCHIVE_CONTAINERS
 from .apim_naming import apim_instance_id, apim_vault_name
 from .apim_input_contract import validate_input_contract
 from .apim_document_contract import DOCUMENT_API_VERSION
+from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_DEPLOYMENT_LIMIT, LANGUAGE_ACCOUNT_KEY, model_account
 from .credential_login import SESSION_POLICY_DEFAULTS, SESSION_POLICY_BOUNDS, MAX_TRANSACTION_LIFETIME_SECONDS
 from .paths import (ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH, RESOURCE_NAME_COMPONENT,
                     STANDARD_CONFIG_PROFILES, _no_links)
@@ -450,7 +451,13 @@ def _network(raw: Any) -> dict:
 
 def _normalize_api_backend(api: dict, p: str, api_type: str, entra_tenant_id: str):
     """Validate fixed downstream routing and authentication without reading credentials."""
-    backend = _choice(api.get("backendService"), p + ".backendService", ("foundryOpenAi", "foundryCognitive", "foundryServices", "external"))
+    backend = _choice(api.get("backendService"), p + ".backendService",
+                      ("foundryOpenAi", "foundryCognitive", "foundryServices", DOCUMENT_ACCOUNT_KEY, "external"))
+    if backend == DOCUMENT_ACCOUNT_KEY and (api_type != "http" or api.get("name") != "document-analysis-v1"
+                                           or api.get("path") != "tools/documents/v1" or "foundry" in api):
+        _fail(p + ".backendService", "the dedicated Document Intelligence endpoint is reserved for the document API")
+    if "foundry" in api:
+        _choice(api["foundry"], p + ".foundry", FOUNDRY_ACCOUNT_KEYS)
     if "backendPath" in api:
         _fail(p + ".backendPath", "external services use backendUrl with its fixed base path")
     if backend == "external":
@@ -462,12 +469,14 @@ def _normalize_api_backend(api: dict, p: str, api_type: str, entra_tenant_id: st
     elif "backendUrl" in api:
         _fail(p + ".backendUrl", "is derived from the deployed service endpoint; omit it")
     _audience(api.get("backendAudience"), p + ".backendAudience")
-    if backend in ("foundryOpenAi", "foundryCognitive") and api["backendAudience"] != "https://cognitiveservices.azure.com":
-        _fail(p + ".backendAudience", "Foundry Models/Language uses the Cognitive Services resource audience")
+    if backend in ("foundryOpenAi", "foundryCognitive", DOCUMENT_ACCOUNT_KEY) and api["backendAudience"] != "https://cognitiveservices.azure.com":
+        _fail(p + ".backendAudience", "this Azure AI backend uses the Cognitive Services resource audience")
     # 入口での利用者認証と、APIMからバックエンドへの認証は別である。
     # FoundryはMI認証を基本にし、外部のキー認証先はKey Vault参照だけを許す。
     backend_auth = _object(api.setdefault("backendAuthentication", {"mode": "managedIdentity"}), p + ".backendAuthentication", {"mode", "headerName", "secretIdentifier", "resourceId", "headerValuePrefix"})
     auth_mode = _choice(backend_auth.get("mode"), p + ".backendAuthentication.mode", ("managedIdentity", "none", "keyVaultHeader", "speechEntra"))
+    if backend == DOCUMENT_ACCOUNT_KEY and auth_mode != "managedIdentity":
+        _fail(p + ".backendAuthentication.mode", "Document Intelligence requires managed-identity authentication")
     if auth_mode == "none" and backend != "external":
         _fail(p + ".backendAuthentication.mode", "anonymous backend mode requires an explicitly registered external service")
     if auth_mode == "keyVaultHeader":
@@ -688,8 +697,10 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
         if body_format == "multipart" and ("backendUrlTemplate" not in operation or "{" + param + "}" not in operation["backendUrlTemplate"]):
             _fail(q, "multipart model calls must bind the approved deployment in the upstream route")
     if kind == "pii":
-        if backend != "foundryCognitive" or operation["name"] != "pii_redact_text" or operation["method"] != "POST" or operation["urlTemplate"] != "/redact" or api["path"] != "tools/pii/v1":
-            _fail(q, "PII requires the fixed Tool Gateway POST /tools/pii/v1/redact contract")
+        if (backend != "foundryCognitive" or model_account(api) != LANGUAGE_ACCOUNT_KEY or "backendOverride" in operation
+                or operation["name"] != "pii_redact_text" or operation["method"] != "POST"
+                or operation["urlTemplate"] != "/redact" or api["path"] != "tools/pii/v1"):
+            _fail(q, "PII requires the fixed Tool Gateway POST /tools/pii/v1/redact contract on the language Foundry")
         if constraint.get("modelVersion") in (None, "", "latest"):
             _fail(q + ".modelVersion", "must pin an evaluated PII model version")
         _string(constraint["modelVersion"], q + ".modelVersion")
@@ -698,8 +709,11 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
             _fail(q + ".maxRequestBytes", "must fit the Language provider's 1 MB native request ceiling")
         _strings(constraint.setdefault("allowedWarningCodes", []), q + ".allowedWarningCodes")
 
-    if kind in ("documentAnalysis", "documentAnalysisStatus"):
-        if (backend != "foundryCognitive" or api_type != "http" or mode != "subscriptionKey"
+    document_operation = kind in ("documentAnalysis", "documentAnalysisStatus")
+    if backend == DOCUMENT_ACCOUNT_KEY and not document_operation:
+        _fail(q, "the dedicated Document Intelligence backend only supports document analysis and result retrieval")
+    if document_operation:
+        if (backend != DOCUMENT_ACCOUNT_KEY or api_type != "http" or mode != "subscriptionKey"
                 or api["backendAuthentication"]["mode"] != "managedIdentity"
                 or api["name"] != "document-analysis-v1" or api["path"] != "tools/documents/v1"
                 or "backendUrlTemplate" in operation or "backendOverride" in operation):
@@ -781,7 +795,7 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
     names, paths = set(), set()
     for i, api in enumerate(result):
         p = f"apiDefinitions[{i}]"
-        _object(api, p, {"name", "displayName", "path", "backendService", "backendUrl", "backendPath", "backendAudience", "productId", "released", "subscriptionKeyHeader", "operations", "authorization", "mcp", "credentialConnection", "apiType", "backendAuthentication", "backendHeaders", "mcpProxy", "websocket", "serviceClass"})
+        _object(api, p, {"name", "displayName", "path", "backendService", "backendUrl", "backendPath", "backendAudience", "foundry", "productId", "released", "subscriptionKeyHeader", "operations", "authorization", "mcp", "credentialConnection", "apiType", "backendAuthentication", "backendHeaders", "mcpProxy", "websocket", "serviceClass"})
         _bool(api.setdefault("released", False), p + ".released")
         api_type = _choice(api.setdefault("apiType", "http"), p + ".apiType", ("http", "websocket", "mcp"))
         name = _string(api.get("name"), p + ".name", maximum=80)
@@ -836,11 +850,13 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
                 _fail(q + ".urlTemplate", "duplicates an operation method and route")
             op_routes.add(route_key)
             if "backendOverride" in operation:
-                override = _object(operation["backendOverride"], q + ".backendOverride", {"backendService", "backendUrl", "backendAudience", "backendAuthentication", "backendHeaders"})
+                override = _object(operation["backendOverride"], q + ".backendOverride", {"backendService", "backendUrl", "backendAudience", "backendAuthentication", "backendHeaders", "foundry"})
                 if not override or api_type != "http" or "credentialConnection" in api or auth_mode == "keyVaultHeader":
                     _fail(q + ".backendOverride", "requires an explicit HTTP backend without API-scoped credential/secret exchange")
                 effective = copy.deepcopy(api)
                 effective.update(copy.deepcopy(override))
+                if effective["backendService"] == "external" and "backendUrl" in override and "foundry" not in override:
+                    effective.pop("foundry", None)
                 if effective["backendService"] != "external":
                     if "backendUrl" in override:
                         _fail(q + ".backendOverride.backendUrl", "is derived from the selected infrastructure service")
@@ -849,6 +865,8 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
                 if effective_mode not in ("managedIdentity", "speechEntra", "none"):
                     _fail(q + ".backendOverride", "operation overrides do not support secret-bearing authentication")
                 operation["backendOverride"] = {key: effective[key] for key in ("backendService", "backendAudience", "backendAuthentication", "backendHeaders")}
+                if "foundry" in effective:
+                    operation["backendOverride"]["foundry"] = effective["foundry"]
                 if effective["backendService"] == "external":
                     operation["backendOverride"]["backendUrl"] = effective["backendUrl"]
             params = _list(operation.get("templateParameters"), q + ".templateParameters")
@@ -989,8 +1007,17 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
     # 下流サービスのbackendAudienceとscopeのHTTPS URLは共通認証とは別に扱います。
     for i, api in enumerate(result):
         observer = api.get("websocket", {}).get("realtimeObserver")
-        if observer and not any(item["kind"] == "realtimeCreate" and item["publicCallPath"] == observer["publicCallPath"] and item["sessionTtlSeconds"] == observer["sessionTtlSeconds"] for owner_api in result for item in owner_api["authorization"]["operationConstraints"].values()):
-            _fail(f"apiDefinitions[{i}].websocket.realtimeObserver", "must reference the configured create/hangup contract with the same lifetime")
+        if observer:
+            owners = (
+                operation.get("backendOverride", owner_api)
+                for owner_api in result for operation in owner_api["operations"]
+                if (item := owner_api["authorization"]["operationConstraints"][operation["name"]])["kind"] == "realtimeCreate"
+                and item["publicCallPath"] == observer["publicCallPath"]
+                and item["sessionTtlSeconds"] == observer["sessionTtlSeconds"]
+            )
+            if not any(model_account(owner) == model_account(api) for owner in owners):
+                _fail(f"apiDefinitions[{i}].websocket.realtimeObserver",
+                      "must reference the configured create/hangup contract with the same lifetime and Foundry account")
     return result
 
 
@@ -1121,15 +1148,16 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     for key, default in (("projectDisplayName", "egakumi"), ("projectDescription", "Shared project for model, agent, and tool capabilities.")):
         _string(s.setdefault(key, default), "services." + key)
     models = _list(s.setdefault("modelDeployments", []), "services.modelDeployments")
-    # この基盤のFoundryは1リソースです。配備できるモデル数の上限を
-    # Azure作成前に検査し、34番目の配備等で初めて失敗する状態を避けます。
-    # https://learn.microsoft.com/azure/foundry/foundry-models/quotas-limits
-    if len(models) > 32:
-        _fail("services.modelDeployments", "must contain at most 32 deployments for the single Foundry resource")
+    # 各Foundryの配備枠を、Azureへの作成要求より先に検査します。
+    model_counts = dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, 0)
     model_names = set()
     for i, model in enumerate(models):
         p = f"services.modelDeployments[{i}]"
-        _object(model, p, {"name", "modelName", "modelVersion", "modelFormat", "skuName", "capacity", "versionUpgradeOption", "quotaUsageName"})
+        _object(model, p, {"name", "modelName", "modelVersion", "modelFormat", "skuName", "capacity", "versionUpgradeOption", "quotaUsageName", "foundry"})
+        account = _choice(model_account(model), p + ".foundry", FOUNDRY_ACCOUNT_KEYS)
+        model_counts[account] += 1
+        if model_counts[account] > FOUNDRY_DEPLOYMENT_LIMIT:
+            _fail("services.modelDeployments", f"must contain at most {FOUNDRY_DEPLOYMENT_LIMIT} deployments for {account}")
         for key in ("name", "modelName", "modelVersion", "modelFormat", "skuName", "versionUpgradeOption"):
             _string(model.get(key), p + "." + key)
         # Claudeは構築後にGUIで追加する。設定でazd配備を再有効化する経路は持たない。

@@ -6,6 +6,7 @@
       "modelDeployments": [
         {
           "name": "gpt-6.1-sol",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-6.1-sol",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-29",
@@ -15,6 +16,7 @@
         },
         {
           "name": "gpt-6-luna",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-6-luna",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-22",
@@ -24,6 +26,7 @@
         },
         {
           "name": "gpt-6-sol",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-6-sol",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-22",
@@ -33,6 +36,7 @@
         },
         {
           "name": "gpt-6-astra",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-6-astra",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-03",
@@ -42,6 +46,7 @@
         },
         {
           "name": "gpt-5.6-luna",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-luna",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-09",
@@ -51,6 +56,7 @@
         },
         {
           "name": "gpt-5.6-sol",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-sol",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-09",
@@ -60,6 +66,7 @@
         },
         {
           "name": "gpt-5.6-terra",
+          "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-terra",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-09",
@@ -69,6 +76,7 @@
         },
         {
           "name": "DeepSeek-V4-Flash",
+          "foundry": "foundryLanguage",
           "modelName": "DeepSeek-V4-Flash",
           "modelFormat": "DeepSeek",
           "modelVersion": "2026-04-23",
@@ -78,6 +86,7 @@
         },
         {
           "name": "DeepSeek-V4-Pro",
+          "foundry": "foundryLanguage",
           "modelName": "DeepSeek-V4-Pro",
           "modelFormat": "DeepSeek",
           "modelVersion": "2026-04-23",
@@ -87,6 +96,7 @@
         },
         {
           "name": "Mistral-Large-3",
+          "foundry": "foundryLanguage",
           "modelName": "Mistral-Large-3",
           "modelFormat": "Mistral AI",
           "modelVersion": "1",
@@ -96,6 +106,7 @@
         },
         {
           "name": "grok-4.7",
+          "foundry": "foundryLanguage",
           "modelName": "grok-4.7",
           "modelFormat": "xAI",
           "modelVersion": "1",
@@ -105,6 +116,7 @@
         },
         {
           "name": "gpt-live-1",
+          "foundry": "foundryAudio",
           "modelName": "gpt-live-1",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-10",
@@ -114,6 +126,7 @@
         },
         {
           "name": "gpt-realtime-2.1",
+          "foundry": "foundryAudio",
           "modelName": "gpt-realtime-2.1",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-07",
@@ -123,6 +136,7 @@
         },
         {
           "name": "gpt-realtime-2.1-mini",
+          "foundry": "foundryAudio",
           "modelName": "gpt-realtime-2.1-mini",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-07",
@@ -132,6 +146,7 @@
         },
         {
           "name": "gpt-live-transcribe",
+          "foundry": "foundryAudio",
           "modelName": "gpt-live-transcribe",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-28",
@@ -141,6 +156,7 @@
         },
         {
           "name": "gpt-transcribe",
+          "foundry": "foundryAudio",
           "modelName": "gpt-transcribe",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-07-28",
@@ -150,6 +166,7 @@
         },
         {
           "name": "gpt-image-2.5-flare",
+          "foundry": "foundryCreative",
           "modelName": "gpt-image-2.5-flare",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-08",
@@ -159,6 +176,7 @@
         },
         {
           "name": "gpt-image-2.5-sunburst",
+          "foundry": "foundryCreative",
           "modelName": "gpt-image-2.5-sunburst",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-09-08",
@@ -168,6 +186,7 @@
         },
         {
           "name": "gpt-image-2",
+          "foundry": "foundryCreative",
           "modelName": "gpt-image-2",
           "modelFormat": "OpenAI",
           "modelVersion": "2026-04-21",
@@ -177,6 +196,7 @@
         },
         {
           "name": "FLUX.2-flex",
+          "foundry": "foundryCreative",
           "modelName": "FLUX.2-flex",
           "modelFormat": "Black Forest Labs",
           "modelVersion": "1",
@@ -186,6 +206,7 @@
         },
         {
           "name": "FLUX.2-pro",
+          "foundry": "foundryCreative",
           "modelName": "FLUX.2-pro",
           "modelFormat": "Black Forest Labs",
           "modelVersion": "1",
@@ -195,6 +216,7 @@
         },
         {
           "name": "text-embedding-3-large",
+          "foundry": "foundryWorkflow",
           "modelName": "text-embedding-3-large",
           "modelFormat": "OpenAI",
           "modelVersion": "1",
@@ -204,6 +226,7 @@
         },
         {
           "name": "text-embedding-3-small",
+          "foundry": "foundryWorkflow",
           "modelName": "text-embedding-3-small",
           "modelFormat": "OpenAI",
           "modelVersion": "1",
@@ -213,6 +236,7 @@
         },
         {
           "name": "embed-v-4-0",
+          "foundry": "foundryWorkflow",
           "modelName": "embed-v-4-0",
           "modelFormat": "Cohere",
           "modelVersion": "1",
@@ -222,6 +246,7 @@
         },
         {
           "name": "Cohere-rerank-v4.0-fast",
+          "foundry": "foundryWorkflow",
           "modelName": "Cohere-rerank-v4.0-fast",
           "modelFormat": "Cohere",
           "modelVersion": "1",
@@ -231,6 +256,7 @@
         },
         {
           "name": "Cohere-rerank-v4.0-pro",
+          "foundry": "foundryWorkflow",
           "modelName": "Cohere-rerank-v4.0-pro",
           "modelFormat": "Cohere",
           "modelVersion": "1",
@@ -240,6 +266,7 @@
         },
         {
           "name": "model-router",
+          "foundry": "foundryLanguage",
           "modelName": "model-router",
           "modelFormat": "OpenAI",
           "modelVersion": "2025-11-18",
@@ -249,6 +276,7 @@
         },
         {
           "name": "decision-1",
+          "foundry": "foundryWorkflow",
           "modelName": "Microsoft-Decision-1",
           "modelFormat": "Microsoft",
           "modelVersion": "1",

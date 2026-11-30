@@ -12,6 +12,7 @@ from tests import REPOSITORY
 ROOT = REPOSITORY
 from deployment.helpers import fixed_nsg as nsg
 from deployment.helpers import management_host_time as host_time
+from deployment.helpers.foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, ai_account_name
 
 
 PORTAL_TERMINAL_STAGE_RULES = {
@@ -45,10 +46,21 @@ def fixture_bindings(config):
                        'auditFoundryBlob': ['10.70.1.14', '10.70.1.15'],
                        'apimKeyVault': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
                                         for offset in (20, 21)]}}
+    for key in AI_ACCOUNT_SUFFIXES:
+        if key != 'foundryLanguage':
+            bindings['ipSets']['foundry'].extend(fixture_foundry_ips(config, key))
+    bindings['ipSets']['foundry'].sort()
     if 'audit' in bindings['subnets']:
         bindings['ips']['audit'] = str(ip_network(bindings['subnets']['audit'])[4])
         bindings['ipSets']['auditEventHub'] = [str(ip_network(bindings['subnets']['pep'])[16])]
     return bindings
+
+
+def fixture_foundry_ips(config, key):
+    offsets = {'foundryLanguage': (4, 5), 'foundryAudio': (26, 27), 'foundryCreative': (28, 29),
+               'foundryWorkflow': (30, 31), DOCUMENT_ACCOUNT_KEY: (32,)}
+    subnet = ip_network(config['network']['subnetPrefixes']['pep'])
+    return [str(subnet[offset]) for offset in offsets[key]]
 
 
 def writable(canonical):
@@ -152,7 +164,10 @@ class MemoryTransport:
         self.add(self.nic_id, 'Microsoft.Network/networkInterfaces', {'virtualMachine': {'id': self.vm_id},
                  'ipConfigurations': [{'properties': {'subnet': {'id': self.subnets['management']}, 'privateIPAddress': self.bindings['ips']['management']}}]})
         mon = self.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
-        targets = (('foundry', 'foundry', svc+'Microsoft.CognitiveServices/accounts/aif-'+self.stem, 'Microsoft.CognitiveServices/accounts', ['account']),
+        foundry_type = 'Microsoft.CognitiveServices/accounts'
+        foundry_targets = tuple((key, 'foundry' + suffix, svc + foundry_type + '/' + ai_account_name(self.stem, key),
+                                 foundry_type, ['account']) for key, suffix in AI_ACCOUNT_SUFFIXES.items())
+        targets = (*foundry_targets,
                    ('keyVault', 'kv', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem, 'Microsoft.KeyVault/vaults', ['vault']),
                    ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
@@ -163,17 +178,20 @@ class MemoryTransport:
             namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
             targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
         for key, suffix, target_id, kind, group_ids in targets:
-            security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key == 'auditEventHub' else {}
+            security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key in ('auditEventHub', DOCUMENT_ACCOUNT_KEY) else {}
             self.add(target_id, kind, security,
-                     location='eastus2' if key in ('foundry', 'auditFoundryBlob') else 'japaneast')
+                     location='eastus2' if key in AI_ACCOUNT_SUFFIXES or key == 'auditFoundryBlob' else 'japaneast')
+            if key == DOCUMENT_ACCOUNT_KEY:
+                self.resources[target_id]['kind'] = 'FormRecognizer'
             pe_id = self.nw+'privateEndpoints/pe-'+self.stem+'-'+suffix
             nic_id = self.nw+'networkInterfaces/nic-'+suffix+'-synthetic'
             self.add(pe_id, 'Microsoft.Network/privateEndpoints', {'subnet': {'id': self.subnets['pep']},
                      'privateLinkServiceConnections': [{'properties': {'privateLinkServiceId': target_id, 'groupIds': group_ids,
                          'privateLinkServiceConnectionState': {'status': 'Approved'}}}], 'networkInterfaces': [{'id': nic_id}]})
+            addresses = fixture_foundry_ips(config, key) if key in AI_ACCOUNT_SUFFIXES else self.bindings['ipSets'][key]
             self.add(nic_id, 'Microsoft.Network/networkInterfaces', {'privateEndpoint': {'id': pe_id},
                      'ipConfigurations': [{'properties': {'subnet': {'id': self.subnets['pep']}, 'privateIPAddress': ip}}
-                                           for ip in self.bindings['ipSets'][key]]})
+                                           for ip in addresses]})
 
     def nsg_id(self, group): return self.nw+'networkSecurityGroups/nsg-'+self.stem+'-'+nsg.SUFFIXES[group]
 
@@ -399,9 +417,9 @@ class FixedNsgValidationTests(unittest.TestCase):
         for change in ('target', 'backlink', 'subnet', 'ownership', 'firewall-nsg'):
             transport = MemoryTransport(self.config)
             if change=='target':
-                pe = transport.resources[transport.nw+'privateEndpoints/pe-test-fixture-foundry']
+                pe = transport.resources[transport.nw+'privateEndpoints/pe-test-fixture-foundry-language']
                 pe['properties']['privateLinkServiceConnections'][0]['properties']['privateLinkServiceId']='/synthetic/foreign-account'
-            elif change=='backlink': transport.resources[transport.nw+'networkInterfaces/nic-foundry-synthetic']['properties']['privateEndpoint']['id']='/synthetic/foreign-pe'
+            elif change=='backlink': transport.resources[transport.nw+'networkInterfaces/nic-foundry-language-synthetic']['properties']['privateEndpoint']['id']='/synthetic/foreign-pe'
             elif change=='subnet': transport.resources[transport.nic_id]['properties']['ipConfigurations'][0]['properties']['subnet']['id']=transport.subnets['apim']
             elif change=='ownership': transport.resources[transport.groups['svc']]['tags']={'product':'foreign'}
             else:
@@ -463,7 +481,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         for change in ('required-pe', 'altered-tuple', 'later-drift'):
             transport, _ = self.partial_dynamic_build()
             if change == 'required-pe':
-                transport.resources.pop(transport.nw + 'privateEndpoints/pe-' + transport.stem + '-foundry')
+                transport.resources.pop(transport.nw + 'privateEndpoints/pe-' + transport.stem + '-foundry-language')
             elif change == 'altered-tuple':
                 child = next(child for child in transport.resources[transport.nsg_id('management')]['properties']['securityRules']
                              if child['name'] == 'allow-foundry-https-egress')
@@ -546,3 +564,21 @@ class FixedNsgValidationTests(unittest.TestCase):
         parent['properties']['securityRules'][-1]['properties']['sourceAddressPrefix'] = bindings['subnets']['portal']
         with self.assertRaisesRegex(nsg.FixedNsgError, 'manually modified'):
             nsg.verify_fixed_nsg_inventory({'pep': parent}, bindings, obo=True)
+
+    def test_foundry_rules_require_all_five_private_endpoint_bindings(self):
+        transport = MemoryTransport(self.config)
+        bindings = nsg.read_fixed_nsg_bindings(self.config, transport)
+        expected = sorted(address for key in AI_ACCOUNT_SUFFIXES for address in fixture_foundry_ips(self.config, key))
+        self.assertEqual(bindings['ipSets']['foundry'], expected)
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        for suffix in AI_ACCOUNT_SUFFIXES.values():
+            with self.subTest(suffix=suffix):
+                endpoint_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-foundry' + suffix
+                endpoint = transport.resources.pop(endpoint_id)
+                with self.assertRaises(nsg.FixedNsgError):
+                    nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+                with self.assertRaises(nsg.FixedNsgError):
+                    nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+                transport.resources[endpoint_id] = endpoint
+        self.assertFalse(transport.mutations())

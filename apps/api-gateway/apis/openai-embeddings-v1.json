@@ -4,6 +4,7 @@
   "displayName": "Openai Embeddings V1",
   "path": "models/openai-embeddings/v1",
   "backendService": "foundryOpenAi",
+  "foundry": "foundryWorkflow",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

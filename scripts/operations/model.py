@@ -21,6 +21,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deployment.helpers import capacity
+from deployment.helpers.foundry_accounts import model_account
 from deployment.helpers.paths import STANDARD_CONFIG_PROFILES
 from operations.common import OperationContext, OperationError, poll_delay
 
@@ -154,7 +155,7 @@ def operate(context, name: str, intent: str, *, allow_version_change: bool = Fal
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name)):
         raise OperationError("Select one configured deployment and an explicit intent")
     row = rows[0]
-    account = context.service_id("foundry")
+    account = context.service_id(model_account(row))
     parent = context.verify_resource(account, API, expected_type="Microsoft.CognitiveServices/accounts")
     if (not isinstance(parent.get("properties"), dict)
         or parent["properties"].get("provisioningState") != "Succeeded"):

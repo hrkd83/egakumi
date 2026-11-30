@@ -4,6 +4,7 @@
   "displayName": "Azure Speech V1",
   "path": "models/azure-speech/v1",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",
@@ -17,6 +18,7 @@
       "backendUrlTemplate": "/cognitiveservices/v1",
       "backendOverride": {
         "backendService": "external",
+        "foundry": "foundryAudio",
         "backendUrl": "__SPEECH_TTS_BASE_URL__",
         "backendAudience": "https://cognitiveservices.azure.com",
         "backendAuthentication": {
@@ -38,6 +40,7 @@
       "backendUrlTemplate": "/speech/recognition/conversation/cognitiveservices/v1?language=ja-JP&format=detailed",
       "backendOverride": {
         "backendService": "external",
+        "foundry": "foundryAudio",
         "backendUrl": "__SPEECH_STT_BASE_URL__",
         "backendAudience": "https://cognitiveservices.azure.com",
         "backendAuthentication": {

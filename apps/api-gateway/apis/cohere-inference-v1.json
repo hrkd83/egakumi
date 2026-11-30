@@ -4,6 +4,7 @@
   "displayName": "Cohere Inference V1",
   "path": "models/cohere/v1",
   "backendService": "foundryServices",
+  "foundry": "foundryWorkflow",
   "backendAudience": "https://ai.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",
