@@ -80,7 +80,7 @@ echo "終了コード: $?"
 初回は次の項目を確認します。
 
 1. **端末の検査**：ツール・PowerShell依存と、params／環境の整合を確認。
-2. **Azure DNSの確認**。DNS用Subscription、検証専用ゾーン、UAMI、CNAMEの宛先の入力を検査し、Azureのゾーンとチャレンジ用CNAMEを読み取って照合する。不足や不一致があれば構築前に停止する。
+2. **Azure DNSの確認**。DNS用Subscription、検証専用ゾーン、UAMI、CNAMEの宛先の入力を検査する。構築実行者の権限でDNS用Subscriptionのゾーン一覧とチャレンジ用CNAMEを読み取って照合し、不足や不一致があれば構築前に停止する。
 3. **SSH鍵**：公開鍵・秘密鍵が両方ない場合だけ、`.local/<environment>/secrets/` へ管理VM用の鍵対を生成。有効な既存鍵は再利用し、秘密鍵はAzureへ送らない。
 
 基盤配備の直前には、所有RGと管理VMの正確なGET結果を確認します。VMが未作成の404の場合だけ、`management.adminUsername`のローカル認証用パスワードを生成し、`.local/<environment>/secrets/management-serial-credential.json`へ保護保存します。元の404・生成世代・基盤の配備への引き渡しの証跡は`.local/<environment>/state/management-serial-initialization.json`へ先に保存し、基盤には非秘密の内部世代だけを渡します。公開params/configにパスワードや作成フラグを追加せず、OSProfileへパスワードを渡しません。
@@ -97,7 +97,7 @@ echo "終了コード: $?"
 
 | 入力 | 対話直後 | 構築後・運用中 |
 | --- | --- | --- |
-| DNSの参照 | paramsの`certificate.azureDnsSubscriptionId`、`certificate.azureDnsValidationZoneResourceId`、`certificate.azureDnsManagedIdentityResourceId`、`certificate.azureDnsChallengeAliases` | 証明書用ACA JobがDNS用UAMIで検証専用ゾーンのTXTを操作 |
+| DNSの参照 | paramsの`certificate.azureDnsSubscriptionId`、`certificate.azureDnsValidationZoneResourceId`、`certificate.azureDnsManagedIdentityResourceId`、`certificate.azureDnsChallengeAliases` | 証明書用ACA Jobが検証専用ゾーンのリソースIDとCNAME宛先から対象TXTを指定し、DNS用UAMIで操作 |
 | Firewallの公開ルートCA証明書 | `secrets/firewall-root-ca.cer` | 事前配置した証明書をApp Gatewayのバックエンド検証に使用 |
 | 管理VMのSSH秘密鍵 | 端末のsecrets内 | 端末だけで保持。公開鍵だけをVMへ設定 |
 | 初期管理VMのローカル認証パスワード | `.local/<environment>/secrets/management-serial-credential.json`へ自動生成・保護保存 | 初回のsecure入力だけで設定。配備成功後にVM個体へ結び付け、既存VMの更新では上書きしない |

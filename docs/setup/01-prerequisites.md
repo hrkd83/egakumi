@@ -6,6 +6,8 @@
 
 新しい端末・新規クローンから、Entra・DNS担当者へ依頼する情報と、環境別のローカル保存先を揃えます。AzureのRGや有料設備はまだ作成しません。既存の個人用`.tools/`・過去環境のstate・秘密ファイルを前提にしません。
 
+標準資材は独立VNetに基盤を構築します。公開入口、外向き通信、Private Endpointの経路は[標準構成の通信要件](../reference/architecture/network-communication-requirements.md)を参照してください。企業ハブへ接続する場合は、基盤構築後に[第06章](06-hub-spoke.md)で接続・DNS・経路を調整します。
+
 ## 1-1. 実行する端末を用意する
 
 macOS・Linux・WindowsのWSLで、POSIX `sh`を実行できる端末を使います。Windowsの通常のPowerShellだけでhookを動かす構成ではありません。インターネットへ接続し、GitHub、Microsoftのログイン／Azure管理API、ツール・PowerShellモジュールの配布元へ到達できる必要があります。
@@ -93,7 +95,6 @@ pwsh -NoProfile -Command 'Install-Module -Name Az.Accounts,Az.ApplicationInsight
 | Entra担当 | 基盤構築後のアプリ登録・フェデレーション資格情報の設定と、委任権限にテナント全体の管理者同意を付与する担当を確認する |
 | SQL担当 | 共通テナントのSQL管理者グループのObject IDと表示名を確認する。基盤構築後、このグループの担当者が管理VMからアプリごとのDBユーザーを準備する |
 | DNS担当 | Azure Public DNSの公開ゾーンとACME検証専用ゾーン、両ゾーンのNS委任、チャレンジ用CNAME 2件、DNS用UAMIのロールを準備できること。構築実行者は、DNSゾーンとチャレンジ用CNAMEの読み取り、公開Aエイリアスの設定、証明書JobへのUAMI割り当てができること |
-| ネットワーク担当 | IP重複・外向き通信・組織のAzure Policy／閉域化要件を確認すること |
 
 Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「アクセスの確認」→「マイ アクセスの表示」で構築実行者の割り当てを確認します。PIMを使う場合は、配備時に必要なロールを有効化できることも確認します。Entraのアプリ登録・管理者同意の権限は、認証用テナントで別に確認します。[Azure RBACのアクセス確認](https://learn.microsoft.com/ja-jp/azure/role-based-access-control/check-access)・[Entraの管理者同意](https://learn.microsoft.com/ja-jp/entra/identity/enterprise-apps/grant-admin-consent)
 
@@ -122,11 +123,11 @@ export DEPLOY_PORTAL_FQDN='<Portalの公開FQDN。httpsやパスを含めない>
 | --- | --- |
 | 製品名・環境名 | 英小文字で始め、英小文字・数字・内部ハイフンを使う。製品名は最大12文字、環境名は最大4文字。区切りを含む共通部分 `<environment>-<product>` は最大17文字で、`ca-<stem>-credentials` の32文字上限に収まる |
 | 標準プロファイル | APIMのSKU、各サービスの初期容量、監査の保持期間などの標準設定を選ぶ。用途に合わせて `dev`（開発・試用）、`stg`（ステージング検証）、`prod`（本番）から選択する。環境名とプロファイルは別に決める。 [環境別の標準構成](../reference/configuration/environment-capacity.md) |
-| リージョン | 基盤の `location` と Foundry の `foundryLocation` を決める。SKU・モデルの提供、クォータ、組織の配置制約を確認する |
+| リージョン | 基盤の `location` と Foundry の `foundryLocation` を決める。SKU・モデルの提供とクォータを確認する |
 | 公開FQDN・公開ゾーン | GatewayとPortalに異なる公開名を使い、Portalは `portal.` で始める。両方を証明書SAN・公開DNS・EntraのWeb戻り先へ対応付ける |
-| IP計画 | 公開例は使用4区画と予備1区画の `/24` をVNetに登録し、9サブネットを配置する。導入先のVNet、オンプレミス、接続予定先との重複は予備も含めて確認する。構築後に公開入口を絞る環境では、App Gatewayから見える接続元IPv4 CIDRを確認する。 [公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) · [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る) |
+| IP計画 | 導入先で利用できる重複のないCIDRを、予備区画も含めて決める。公開例は使用4区画と予備1区画の `/24` をVNetに登録し、9サブネットを配置する。 [公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) |
 | 通知・証明書の連絡先 | APIM発行者、Azure Monitor通知、ACME連絡先を決める |
-| 利用範囲 | 標準手順では基盤を構築した後、GatewayとPortalを順に個別配備する。企業ハブなどへの接続を配備前に挟む場合は、その工程と担当を確認する。採用するモデル・APIと、利用者向けの購読キー・本人接続、下流向けのMIの役割も確認する |
+| 利用範囲 | 標準手順では基盤を構築した後、GatewayとPortalを順に個別配備する。採用するモデル・APIと、利用者向けの購読キー・本人接続、下流向けのMIの役割も確認する |
 
 APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。次節の準備コマンドが、英小文字・数字からなる6文字の`services.apimInstanceId`を生成します。共通部分`<environment>-<product>`が17文字以内ならAPIM名は最大29文字です。他の資源名は製品名・環境名から導出するため、組織内で既存利用と競合しない値を選びます。
 

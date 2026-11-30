@@ -57,7 +57,7 @@ DNS権限・Key Vault権限と経路・ACAのスケジュール・参照の対�
 
 ## DNS用マネージドIDと権限を更新する
 
-公開TLS JobはDNS用UAMIでゾーンを探索し、検証専用ゾーンでTXTを操作します。ID変更時は、新しいIDへ[ゾーン探索と検証TXT操作のロール](../setup/03-dns-identity.md#4-ゾーン読取と検証txtを別々のスコープで割り当てる)を割り当て、`certificate.azureDnsManagedIdentityResourceId`を更新します。
+公開TLS Jobは検証専用ゾーンのリソースIDとCNAME宛先からTXTを指定し、DNS用UAMIで操作します。ID変更時は、新しいIDへ[検証専用ゾーンのTXT操作ロール](../setup/03-dns-identity.md#4-検証専用ゾーンのtxt操作権限を割り当てる)を割り当て、`certificate.azureDnsManagedIdentityResourceId`を更新します。
 
 検証先の変更時は[DNS事前準備](../setup/02-public-dns.md)に従い、検証専用ゾーンへのNS委任と、2件のチャレンジ用CNAMEの宛先をDNS担当者と照合します。`certificate.azureDnsValidationZoneResourceId`と`certificate.azureDnsChallengeAliases`に対応する値を設定します。DNS用Subscriptionを変更する場合は、公開ゾーンと検証専用ゾーンを同じ変更先に揃えます。
 

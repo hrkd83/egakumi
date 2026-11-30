@@ -7,8 +7,7 @@ RUN apt-get update \
     && dpkg -i /tmp/packages-microsoft-prod.deb \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends powershell=7.6.7-1.deb \
-    && gallery="$(pwsh -NoLogo -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) { Register-PSRepository -Default }; (Get-PSRepository -Name PSGallery).SourceLocation.TrimEnd("/")')" \
-    && curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$gallery/package/Posh-ACME/4.34.0" -o /tmp/posh-acme.nupkg \
+    && curl --proto '=https' --tlsv1.2 -fsSL --retry 3 https://cdn.powershellgallery.com/packages/posh-acme.4.34.0.nupkg -o /tmp/posh-acme.nupkg \
     && echo '692839052d3a4d524f53a0ab6d9c39fe7a710faa92e079dfcdb643fce409e041  /tmp/posh-acme.nupkg' | sha256sum -c - \
     && install -d /usr/local/share/powershell/Modules/Posh-ACME/4.34.0 \
     && unzip -q /tmp/posh-acme.nupkg -d /usr/local/share/powershell/Modules/Posh-ACME/4.34.0 \
@@ -17,7 +16,9 @@ RUN apt-get update \
     && chmod 0700 /var/lib/certificate-job
 WORKDIR /app
 COPY job.py certificate-job.ps1 certificate.ps1 staging-ca.crt ./
-RUN chmod 0444 /app/*.ps1 /app/job.py /app/staging-ca.crt
+COPY EgakumiAzureDns.ps1 /app/posh-acme-plugins/
+RUN chmod 0555 /app/posh-acme-plugins \
+    && chmod 0444 /app/*.ps1 /app/job.py /app/staging-ca.crt /app/posh-acme-plugins/*.ps1
 USER certificate
 ENV HOME=/var/lib/certificate-job
 ENTRYPOINT ["/usr/bin/python3", "/app/job.py"]
