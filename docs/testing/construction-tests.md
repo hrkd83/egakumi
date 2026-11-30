@@ -6,16 +6,22 @@
 
 | 工程 | 確認すること |
 | --- | --- |
-| 事前準備 | 公開ゾーンと検証専用ゾーンのNS委任、チャレンジ用CNAME 2件、DNS用IDのゾーン探索と専用ゾーンのTXT権限、共通テナントのSQL管理者グループを確認する。基盤用paramsで4アプリのClient IDを入力せずに構築設定を組み立てられる |
+| 事前準備 | 公開ゾーンと検証専用ゾーンのNS委任、チャレンジ用CNAME 2件、DNS用IDの検証専用ゾーンでのTXT権限、構築実行者のDNSゾーン一覧とCNAMEの読取権限、共通テナントのSQL管理者グループを確認する。基盤用paramsで4アプリのClient IDを入力せずに構築設定を組み立てられる |
 | params | 公開例から新しい環境を作り、保存済みAPIM IDとヒモ付く名前を確認する。再実行は既存の保護ファイルを保持する。不正なID、重複サブネット、不足する入力は配備前に検出する |
 | 基盤 | `azd up` が共用基盤、Portalの初期Container App、公開TLS、Portal認証・Gateway OBO用のマネージドIDを準備する。Gateway APIとPortal本体の個別配備は後続で実施する |
-| 証明書 | 専用ACA Jobの実行結果、Key Vaultの証明書の版、公開TLSのDNSと信頼チェーンを照合する。検証専用ゾーンへのTXT操作と、JobのIDに公開ゾーンの書き込み権限がないことを確認する |
+| 証明書 | 専用ACA Jobの実行結果、Key Vaultの証明書の版、公開TLSのDNSと信頼チェーンを照合する。DNS用IDの権限は[公開TLS JobのDNS権限](#公開tls-jobのdns権限)で検証する |
 | Entra登録 | 基盤構築後にegakumi-api・egakumi-portalそれぞれのフェデレーション資格情報を設定する。発行者、サブジェクト、オーディエンス、固定の戻り先、委任スコープ、同意を照合する |
 | 任意のハブ接続 | 採用時は個別配備前に経路を確認する。経路の往復、DNS転送、APIM制御プレーン、管理接続の許可元を実構成で照合する |
 | Gateway | 計画で対象環境を確認し、Gatewayを個別配備する。Broker、照合Job、資格情報DB、APIM API・Product・ポリシー・WAFを確認する |
 | Portal | Gatewayの受入後にPortalを個別配備する。専用DBの認証スキーマ、稼働リビジョンとイメージ、公開ヘルス、サインイン、Bearer試用を確認する |
 
 [ネットワーク](network-security-validation.md)、[Portal認証](portal-authentication-tests.md)、[構築後の実接続](integration-tests.md)に続きます。
+
+### 公開TLS JobのDNS権限
+
+1. 隔離したdev環境で、DNS用UAMIの `ACME TXT Operator` が検証専用ゾーンに割り当てられていることを照合します。公開ゾーンと検証対象外のゾーンへの権限も、継承を含めて確認します。
+2. DNS-01認証が新たに必要な注文で実際の公開TLS Jobを実行します。検証専用ゾーンで対象TXTの読取、検証値の追加、検証後の回収を照合します。証明書の発行結果と、同じTXTレコードセットにあった他の値が保持されたことを確認します。
+3. DNS担当者の権限で、同じDNS用Subscription内の対象外ゾーンに検証用TXTレコードが存在することを確認します。同じDNS用UAMIでARMを呼び出せる検証用の実行環境から、そのレコードをGETし、Azure RBACで拒否されてHTTP `403` が返ることを確認します。実行結果は応答コードと操作の成否を保護記録に保存します。
 
 ## 再実行と復旧
 

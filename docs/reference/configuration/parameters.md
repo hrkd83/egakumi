@@ -35,7 +35,7 @@
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
-| `certificate.azureDnsManagedIdentityResourceId` | 完全なUAMIのリソースID | ゾーン探索と検証専用ゾーンのTXT操作を許可したUAMI |
+| `certificate.azureDnsManagedIdentityResourceId` | 完全なUAMIのリソースID | 検証専用ゾーンのTXTの読取・書込・削除を許可したUAMI |
 | `certificate.azureDnsChallengeAliases.gateway` | 検証専用ゾーン内のFQDN | Gatewayのチャレンジ用CNAMEの宛先 |
 | `certificate.azureDnsChallengeAliases.portal` | Gatewayの宛先と異なる、検証専用ゾーン内のFQDN | Portalのチャレンジ用CNAMEの宛先 |
 | `tags` | 文字列map。公開例の `purpose` は `egakumi` | Azureリソースに付ける任意の利用者タグ。システムタグは別途生成 |

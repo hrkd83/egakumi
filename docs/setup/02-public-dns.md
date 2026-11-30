@@ -8,7 +8,7 @@ Gateway・Portalの公開名を管理するゾーンと、証明書のDNS-01検�
 
 ## 1. 公開名と検証名を決める
 
-[第01章](01-prerequisites.md)で決めたGateway・Portalの公開FQDNを使います。次の例は架空の値で、実際のゾーン名・FQDNは環境別の保護記録へ控えます。
+[第01章](01-prerequisites.md)で決めたGateway・Portalの公開FQDNを使います。表と `dig` の出力例には `example.com`、ポータル画面には撮影用の `egakumi.com` を使っています。実際のゾーン名・FQDNは環境別の保護記録へ控えます。
 
 | 用途 | 公開名の例 | 証明書検証用CNAMEの所有者名の例 | 検証専用ゾーンにあるCNAMEの宛先の例 |
 | --- | --- | --- | --- |
@@ -19,32 +19,91 @@ Gateway・Portalの公開名を管理するゾーンと、証明書のDNS-01検�
 
 ## 2. 両ゾーンのNSを委任する
 
-1. Azure Portalで**DNSゾーン**を開き、Gateway・Portalの公開レコードを置くゾーンと、検証専用ゾーンを同じDNS用Subscriptionに用意します。既存の公開ゾーンを使う場合は名前、Subscription、リソースグループ（RG）を照合します。
-2. 各公開DNSゾーンにAzureが割り当てたネームサーバーを控えます。ドメイン登録事業者または親ゾーンの管理画面で、子ゾーン名に対応するNSレコードを登録します。検証専用ゾーンを公開ゾーンの子にした場合は、公開ゾーンにその委任を登録します。
-3. 両ゾーンの権威NSを外部から照会し、Azureが割り当てたネームサーバーと照合します。検証専用ゾーンの**プロパティ**から完全なリソースIDとSubscription IDを控えます。
+### 公開ゾーンを用意する
 
-[Azureの公開DNSゾーンの作成](https://learn.microsoft.com/en-us/azure/dns/dns-getstarted-portal) · [ドメインの委任](https://learn.microsoft.com/en-us/azure/dns/dns-delegate-domain-azure-dns)
+Azureポータルで **DNS ゾーン** を検索し、**パブリック DNS ゾーン**を開きます。既存の公開ゾーンを使う場合は、一覧から対象を開いてゾーン名・DNS用Subscription・リソースグループ（RG）を照合し、概要のネームサーバー確認へ進みます。
+
+1. 新規作成する場合は、一覧で **作成** を選びます。**基本** でDNS用SubscriptionとRGを指定します。専用のRGを用意する場合は、**新規作成** から名前と場所を設定します。
+2. ドメインの親ゾーンを作成する場合は、**このゾーンは、既に Azure DNS でホストされている既存のゾーンの子です** のチェックを外し、**名前** に公開ゾーン名を入力します。
+
+   ![Azureポータルで公開DNSゾーンの作成先とゾーン名を設定](../images/02-public-dns/01-parent-zone-create.png)
+
+3. **確認および作成** で内容を照合し、**作成** を選びます。デプロイ完了後、**リソースに移動** で公開ゾーンを開きます。
+4. 公開ゾーンの **概要** でAzureが割り当てたネームサーバーを控えます。上位ゾーンの委任が必要な場合は、ドメイン登録事業者または上位ゾーンの管理画面で、公開ゾーンのNSを登録します。既存の委任がある場合は、その値をAzureの割当NSと照合します。
+
+   ![公開ゾーンの概要で割当ネームサーバーと子ゾーンの作成ボタンを確認](../images/02-public-dns/02-parent-zone-overview.png)
+
+### ACME検証専用ゾーンを用意する
+
+1. 検証専用ゾーンを公開ゾーンの子として新規作成する場合は、公開ゾーンの **概要** で **子ゾーン** を選びます。公開ゾーンと同じDNS用Subscriptionを指定し、RGを選びます。親ゾーンを照合し、**名前** に子ゾーンの部分だけを入力します。例では `acme-validation` です。
+
+   ![公開ゾーンを親に指定した子ゾーン作成フォーム](../images/02-public-dns/03-validation-zone-create.png)
+
+2. **確認および作成** で内容を照合し、**作成** を選びます。この画面から作成すると、親ゾーンのレコードセットに子ゾーンへのNS委任が追加されます。検証専用ゾーンの **概要** でAzureの割当NSを控え、親ゾーンのNSレコードがその値と一致することを確認します。既存ゾーンや別の親配下の検証専用ゾーンを使う場合は、委任先を照合し、必要に応じてその親ゾーンでNSを登録します。
+
+   ![検証専用ゾーンの概要で割当ネームサーバーを確認](../images/02-public-dns/04-validation-zone-overview.png)
+
+3. 両ゾーンの権威NSを外部から照会し、Azureの割当NSと照合します。検証専用ゾーンの **概要** でSubscription IDを確認し、**JSON ビュー** から完全なリソースIDを控えます。
+
+[Azureの公開DNSゾーンの作成](https://learn.microsoft.com/en-us/azure/dns/dns-getstarted-portal) · [子ゾーンの作成](https://learn.microsoft.com/en-us/azure/dns/tutorial-public-dns-zones-child) · [ドメインの委任](https://learn.microsoft.com/en-us/azure/dns/dns-delegate-domain-azure-dns)
 
 ## 3. 公開ゾーンに検証用CNAMEを登録する
 
-1. 公開DNSゾーンのレコードセットに、Gateway・Portalそれぞれの `_acme-challenge.<公開FQDN>` を所有者名とし、前節で決めた検証名のFQDNを宛先とするCNAMEを作成します。Azure Portalでレコードセット名へ入力するのはゾーン名を除いた部分です。例では `_acme-challenge.gateway` と `_acme-challenge.portal` です。
-2. 同じ所有者名にTXTなどの既存レコードがありCNAMEと競合する場合は、DNS担当者が利用中の検証と所有者を確認し、置き換えを調整してから作成します。Entraのドメイン確認に使用中のTXTは既存の運用に従います。
-3. 公開ゾーンの権威NSと外部の再帰DNSからCNAME 2件を照会し、それぞれの宛先が予定したFQDNであることを確認します。検証専用ゾーンのTXTは、証明書の発行・更新が必要になったときに公開TLS Jobが作成します。
+1. 公開ゾーンの **レコードセット** を開き、Gateway・Portalそれぞれの `_acme-challenge.<公開FQDN>` と同じ所有者名に既存レコードがあるか確認します。予定の宛先を指すCNAMEは維持します。TXTなどがCNAMEと競合する場合は、DNS担当者が利用中の検証と所有者を確認し、置き換えを調整します。Entraのドメイン確認に使用中のTXTは既存の運用に従います。
+2. 未登録のCNAMEをGateway用とPortal用で1件ずつ登録します。各レコードで **追加** を選び、**名前** に所有者名からゾーン名を除いた部分を入力します。**種類** を **CNAME**、**エイリアスのレコード セット** を **いいえ** に設定し、**エイリアス** に第1節の対応する宛先を入力して保存します。
 
-`dig` で照会する場合の例です。先にNSを確認し、権威NSへの直接照会では各ゾーンに表示されたサーバー名を指定します。
+   ![GatewayのCNAMEを追加するフォームで名前・種類・宛先を設定](../images/02-public-dns/05-gateway-cname-create.png)
 
-```sh
-dig +short NS example.com
-dig +short NS acme-validation.example.com
-dig +short CNAME _acme-challenge.gateway.example.com
-dig +short CNAME _acme-challenge.portal.example.com
+   図はGateway用の `_acme-challenge.gateway` の入力例です。Portal用も **追加** から同じ操作を行い、**名前** に `_acme-challenge.portal`、**エイリアス** にPortal用の宛先（本文の例では `portal.acme-validation.example.com`）を入力します。
+
+3. 公開ゾーンのレコードセット一覧で、CNAME 2件の名前・種類・値を照合します。検証専用ゾーンが公開ゾーンの子なら、同じ一覧で子ゾーンの委任NSも確認します。
+
+   ![公開ゾーンのレコードセット一覧で子ゾーンのNSとCNAMEの宛先を確認](../images/02-public-dns/06-parent-recordsets.png)
+
+4. 公開ゾーンの権威NSと外部の再帰DNSからCNAME 2件を照会し、それぞれの宛先が予定したFQDNであることを確認します。検証専用ゾーンのTXTは、証明書の発行・更新が必要になったときに公開TLS Jobが作成します。
+
+### `dig` の出力例と判定
+
+実際の照会では、`example.com` 以下の名前とネームサーバーを作業対象の値に置き換えます。以下は、端末が外部の再帰DNSを使っている場合の架空の出力例です。別のリゾルバーを指定する場合は、組織で利用が認められた外部の再帰DNSを `@<サーバー名またはIPアドレス>` で指定します。`$` に続く行が実行するコマンドです。
+
+```console
+$ dig +short NS example.com
+ns1-xx.azure-dns.com.
+ns2-xx.azure-dns.net.
+ns3-xx.azure-dns.org.
+ns4-xx.azure-dns.info.
+
+$ dig +short NS acme-validation.example.com
+ns1-yy.azure-dns.com.
+ns2-yy.azure-dns.net.
+ns3-yy.azure-dns.org.
+ns4-yy.azure-dns.info.
+
+$ dig +short CNAME _acme-challenge.gateway.example.com
+gateway.acme-validation.example.com.
+
+$ dig +short CNAME _acme-challenge.portal.example.com
+portal.acme-validation.example.com.
+```
+
+両ゾーンのNSは、表示順に関係なく、各ゾーンの **概要** に表示された割当NSの集合と一致すればOKです。CNAMEは、Gateway・Portalそれぞれに第1節で決めた宛先が1件ずつ返ればOKです。出力末尾のドットはDNSルートを表します。空欄や異なる値が返る場合は、委任やレコード設定、DNSキャッシュによる反映待ちを確認します。
+
+権威NSへの直接照会では、公開ゾーンの割当NSの1つを `@` の直後に指定します。`status: NOERROR` と `aa`（権威応答）があり、`ANSWER SECTION` のCNAMEが予定の宛先と一致することを確認します。Portalもこの方法で照会します。
+
+```console
+$ dig @ns1-xx.azure-dns.com. +norecurse +noall +comments +answer CNAME _acme-challenge.gateway.example.com
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 12345
+;; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+
+;; ANSWER SECTION:
+_acme-challenge.gateway.example.com. 3600 IN CNAME gateway.acme-validation.example.com.
 ```
 
 [DNS-01でのCNAME委任](https://github.com/letsencrypt/website/blob/main/content/en/docs/challenge-types.md#dns-01-challenge) · [Posh-ACMEのDNSチャレンジエイリアス](https://github.com/rmbolger/Posh-ACME/blob/main/docs/Guides/Using-DNS-Challenge-Aliases.md)
 
 ## 4. 基盤構築へ引き継ぐ
 
-[第03章](03-dns-identity.md)で、公開TLS Job用のUAMIにゾーン探索の読取権限と、検証専用ゾーンのTXT操作権限を付与します。構築実行者には、DNS用Subscriptionのゾーン一覧と、公開ゾーン・検証専用ゾーンのCNAMEを読み取る権限が必要です。構築後の公開ゾーンでは、Aエイリアスの読取と書き込み権限も使います。
+[第03章](03-dns-identity.md)で、公開TLS Job用のUAMIに検証専用ゾーンのTXT操作権限を付与します。[第05章](05-build-infra.md)の構築実行者には、DNS用Subscriptionのゾーン一覧と、公開ゾーン・検証専用ゾーンのCNAMEを読み取る権限が必要です。構築後の公開ゾーンでは、Aエイリアスの読取と書き込み権限も使います。
 
 | 控える値 | [第04章の保護params](04-params.md)の設定先 |
 | --- | --- |
@@ -54,7 +113,7 @@ dig +short CNAME _acme-challenge.portal.example.com
 | Portal用CNAMEの宛先FQDN | `certificate.azureDnsChallengeAliases.portal` |
 | 第03章で準備したUAMIの完全なリソースID | `certificate.azureDnsManagedIdentityResourceId` |
 
-外部照会の結果と、CNAME 2件・検証専用ゾーン・各ロールのスコープを保護記録に保存します。入力値とAzure側の参照を[第05章](05-build-infra.md)の構築時に照合します。
+外部照会の結果と、CNAME 2件・検証専用ゾーンの情報を保護記録に保存します。入力値とAzure側の参照を[第05章](05-build-infra.md)の構築時に照合します。
 
 ## 5. 構築後のDNSと証明書を確認する
 

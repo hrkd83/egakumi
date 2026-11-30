@@ -61,7 +61,7 @@ APIM名・用途別WAF名・EntraのCM戻り先・ライフサイクル所有確
 | `certificate.azureDnsChallengeAliases.gateway` | Gatewayのチャレンジ用CNAMEが指す宛先FQDN |
 | `certificate.azureDnsChallengeAliases.portal` | Portalのチャレンジ用CNAMEが指す宛先FQDN |
 
-宛先FQDNは[第02章](02-public-dns.md)で照合した検証専用ゾーン内の別々の名前を、末尾のドットを省いて記入します。DNS-01プラグインは資材でAzureへ固定します。
+宛先FQDNは[第02章](02-public-dns.md)で照合した検証専用ゾーン内の別々の名前を、末尾のドットを省いて記入します。DNS-01には[Azure DNSの専用TXTアダプター](03-dns-identity.md#4-検証専用ゾーンのtxt操作権限を割り当てる)を使います。
 
 ### 基盤構築後に追記するEntraアプリの設定
 

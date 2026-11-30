@@ -98,6 +98,14 @@
   ],
   "literal_exceptions": [
     {
+      "rule": "nonpublic-host",
+      "value": "cdn.powershellgallery.com",
+      "reason": "Microsoft PowerShell Gallery public CDN for the version-pinned, SHA-256-verified Posh-ACME package.",
+      "paths": [
+        "apps/certificate-jobs/Dockerfile"
+      ]
+    },
+    {
       "rule": "nonpublic-ip",
       "value": "10.41.0.0",
       "reason": "Independently synthesized address in a public environment template; exact value and source path only.",
@@ -6312,6 +6320,36 @@
     }
   ],
   "reviewed_binary_assets": [
+    {
+      "path": "docs/images/02-public-dns/01-parent-zone-create.png",
+      "sha256": "7cec158ac926438fcc3bb7b7fbb36d7ec937193f587a51b2647303974755f0bf",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
+    {
+      "path": "docs/images/02-public-dns/02-parent-zone-overview.png",
+      "sha256": "7f6fd3b6c360dc512bdfa791845ffce8a193096ed093a21d42f682f86854ed0d",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
+    {
+      "path": "docs/images/02-public-dns/03-validation-zone-create.png",
+      "sha256": "6dad909a15469ef13e46f4359e43c7c711540312ab00846c86a48bbef26bc24e",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
+    {
+      "path": "docs/images/02-public-dns/04-validation-zone-overview.png",
+      "sha256": "a2039fd7edc3743368b364a86ed2d4569f9c17455158e8e37bbc7b7325cbb5bf",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
+    {
+      "path": "docs/images/02-public-dns/05-gateway-cname-create.png",
+      "sha256": "01d6fddac0c4fb46fed7ca3624bdcad7fdf0586f4bbcb6e7f2213a0ca68a32f0",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
+    {
+      "path": "docs/images/02-public-dns/06-parent-recordsets.png",
+      "sha256": "6e1eb26af71a8d07afe4abfce55daae50dd6787c330d4f669a43ca71706675f6",
+      "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
+    },
     {
       "path": "apps/gateway/apim/policies/credential-connection.xml",
       "sha256": "701727b4492b328e78f3d0fe42b09667163ab4f2af96a0078ed4cd770639224d",

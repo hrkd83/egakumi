@@ -502,11 +502,30 @@ function Get-AzureDnsPluginArguments {
         throw 'Azure DNS requires a subscription and user-assigned managed identity resource ID'
     }
     $uri='http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fmanagement.azure.com%2F&mi_res_id='+[Uri]::EscapeDataString($identity)
-    $token=if ($ContainerJob) { Get-CertificateJobToken 'Arm' $env:CERTIFICATE_DNS_CLIENT_ID } else {Invoke-Json $uri}
+    $token=Invoke-Json $uri
     if (-not $token.access_token -or [long]$token.expires_on -le [DateTimeOffset]::UtcNow.AddMinutes(5).ToUnixTimeSeconds()) {
         throw 'Azure DNS managed identity token unavailable'
     }
     return @{AZSubscriptionId=$subscription; AZAccessTokenSecure=(ConvertTo-SecureString ([string]$token.access_token) -AsPlainText -Force)}
+}
+
+function Get-AzureDnsJobPluginArguments([hashtable]$DnsChallengeAliases) {
+    $dnsClientId=[Guid]::Empty
+    if (-not [Guid]::TryParseExact($env:CERTIFICATE_DNS_CLIENT_ID,'D',[ref]$dnsClientId) -or $dnsClientId -eq [Guid]::Empty) {
+        throw 'Azure DNS job identity is invalid'
+    }
+    # Posh-ACME persists plugin arguments. The adapter obtains its token inside
+    # each execution, so the order state contains only the permitted targets and ID.
+    return @{
+        EgakumiDnsZoneResourceId=[string](Get-Setting 'azureDnsValidationZoneResourceId' '')
+        EgakumiDnsAllowedAliases=[string[]]@($DnsChallengeAliases.Values | Sort-Object)
+        EgakumiDnsClientId=$dnsClientId.ToString()
+    }
+}
+
+function Get-CertificateDnsPluginName {
+    if ($ContainerJob) {return 'EgakumiAzureDns'}
+    return $script:Config.dnsPlugin
 }
 <#
 .SYNOPSIS
@@ -568,6 +587,7 @@ function Ensure-PoshAcme {
     if ([string]::IsNullOrEmpty($env:HOME) -or -not [IO.Path]::IsPathFullyQualified($env:HOME) -or -not [IO.Directory]::Exists($env:HOME)) {throw 'Certificate module requires the OS login environment'}
     $env:POSHACME_HOME=Join-Path $script:Root 'acme'
     New-PrivateDirectory $env:POSHACME_HOME
+    if ($ContainerJob) { $env:POSHACME_PLUGINS='/app/posh-acme-plugins' }
     Import-Module Posh-ACME -RequiredVersion $script:ModuleVersion -Force -ErrorAction Stop *> $null
     if ((Get-Module Posh-ACME).Version -ne [version]$script:ModuleVersion) {throw 'Certificate module version mismatch'}
 }
@@ -916,7 +936,7 @@ function Resume-ExistingAcmeOrder($Order, [hashtable]$DnsChallengeAliases) {
         if ([string]$fresh.Name -cne $name -or [string]$fresh.location -cne $location -or
             $freshDomains -cne $domains -or [string]$fresh.KeyLength -cne $keyLength -or
             $freshProfile -cne $profile -or (Get-PAAccount).location -cne $accountLocation -or
-            (@($fresh.Plugin | Sort-Object -Unique) -join ',') -cne [string]$script:Config.dnsPlugin) {
+            (@($fresh.Plugin | Sort-Object -Unique) -join ',') -cne (Get-CertificateDnsPluginName)) {
             throw 'Existing ACME order changed during resume'
         }
         if ($null -ne $DnsChallengeAliases) {Assert-CertificateOrderDnsChallengeAliases $fresh $DnsChallengeAliases}
@@ -981,7 +1001,7 @@ function New-CertificateJobOrder($Previous, [string[]]$Domains, [hashtable]$Plug
     # Before the first CA mutation, make an ambiguous call recoverable or block
     # it for reconciliation. Never replace a previous order from a stale replica.
     Save-CertificateJobOrderIntent @{status='requesting'; previous=$previousLocation}
-    $settings=@{ Domain=$Domains; Name=$script:Config.certificateName; Plugin=$script:Config.dnsPlugin; PluginArgs=$PluginArguments;
+    $settings=@{ Domain=$Domains; Name=$script:Config.certificateName; Plugin=(Get-CertificateDnsPluginName); PluginArgs=$PluginArguments;
         DnsAlias=@(foreach ($domain in $Domains) {$DnsChallengeAliases[$domain]});
         KeyLength='2048'; PfxPassSecure=(ConvertTo-SecureString $Password -AsPlainText -Force);
         DnsSleep=([int](Get-Setting 'dnsSleepSeconds' 60)); ValidationTimeout=([int](Get-Setting 'validationTimeoutSeconds' 120));
@@ -1066,11 +1086,12 @@ function Ensure-Certificate([hashtable]$DnsChallengeAliases) {
     } else {Set-PAAccount -UseAltPluginEncryption *> $null}
     $name=$script:Config.certificateName
     $domains=@(Get-CertificateHostnames 'hostnames')
+    $plugin=Get-CertificateDnsPluginName
     $jobOperationCompleted=$false
     try {
         if ($script:Config.dnsPlugin -eq 'Azure') {
             $script:Stage='dns-managed-identity-authentication'
-            $pluginArguments=Get-AzureDnsPluginArguments
+            $pluginArguments=if ($ContainerJob) {Get-AzureDnsJobPluginArguments $DnsChallengeAliases} else {Get-AzureDnsPluginArguments}
         }
         $script:Stage='acme-issuance-or-renewal'
         $order=Get-PAOrder -Name $name
@@ -1082,7 +1103,7 @@ function Ensure-Certificate([hashtable]$DnsChallengeAliases) {
         if ($rotate -and ($null -eq $order -or -not $sameDomains)) {throw 'Planned rotation requires the existing matching ACME order'}
         if ($null -ne $jobOrderIntent) {
             $order=Resolve-CertificateJobOrder $jobOrderIntent $order $sameDomains
-            Set-PAOrder -Name $name -Plugin $script:Config.dnsPlugin -PluginArgs $pluginArguments *> $null
+            Set-PAOrder -Name $name -Plugin $plugin -PluginArgs $pluginArguments *> $null
             Resume-ExistingAcmeOrder $order $DnsChallengeAliases
         } elseif ($null -eq $order -or -not $sameDomains) {
             if ($ContainerJob) {
@@ -1107,7 +1128,7 @@ function Ensure-Certificate([hashtable]$DnsChallengeAliases) {
             }
             # 通常は実KV証明書が更新期限に入ったときだけ、計画更新は検査した旧leafが
             # 指定thumbprintと一致するときだけ、この一つの既存注文を更新します。
-            Set-PAOrder -Name $name -Plugin $script:Config.dnsPlugin -PluginArgs $pluginArguments -PfxPassSecure (ConvertTo-SecureString $password -AsPlainText -Force) -DnsSleep ([int](Get-Setting 'dnsSleepSeconds' 60)) -ValidationTimeout ([int](Get-Setting 'validationTimeoutSeconds' 120)) *> $null
+            Set-PAOrder -Name $name -Plugin $plugin -PluginArgs $pluginArguments -PfxPassSecure (ConvertTo-SecureString $password -AsPlainText -Force) -DnsSleep ([int](Get-Setting 'dnsSleepSeconds' 60)) -ValidationTimeout ([int](Get-Setting 'validationTimeoutSeconds' 120)) *> $null
             $status=[string]$order.status
             $hasCompletedCertificate=$order.PSObject.Properties['CertExpires'] -and $order.CertExpires
             $cacheFilesPresent=$null -ne $cached -and $cached.PfxFullChain -and [IO.File]::Exists([string]$cached.PfxFullChain)

@@ -36,7 +36,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | --- | --- | --- |
 | 01 | [事前準備](docs/setup/01-prerequisites.md) | 端末・Azure権限・命名・IP計画を確認し、paramsのひな型とAPIM識別子を用意 |
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
-| 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDにゾーン探索の読取権限と検証専用ゾーンのTXT操作権限を付与 |
+| 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、Portal初期サンプル、DB、認証用マネージドIDを準備 |
 | 06 | [ハブ＆スポーク接続（任意）](docs/setup/06-hub-spoke.md) | 必要な環境でピアリング・DNS・経路・Firewallを整える |

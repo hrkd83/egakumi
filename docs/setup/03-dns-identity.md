@@ -2,7 +2,7 @@
 
 前：[02. 公開DNSの準備](02-public-dns.md) · [README](../../README.md) · 次：[04. 基盤用paramsの設定](04-params.md)
 
-証明書の初回発行と定期更新に使うユーザー割り当てマネージドID（UAMI）を用意します。専用ACAの公開TLS Jobは、このIDでDNSゾーンを探索し、[第02章](02-public-dns.md)の検証専用ゾーンでTXTレコードを操作します。
+証明書の初回発行と定期更新に使うユーザー割り当てマネージドID（UAMI）を用意します。公開TLS Jobは、設定済みの検証専用ゾーンのリソースIDから対象のTXTレコードのパスを組み立て、このIDでAzure Resource Manager（ARM）を呼び出します。
 
 ## 1. 作成先とRBACのスコープを確認する
 
@@ -17,7 +17,9 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 
 ## 2. ユーザー割り当てマネージドIDを作成する
 
-1. [Azure Portal](https://portal.azure.com/)の検索から**マネージドID**を開き、**作成**を選びます。既存IDを使う場合はSubscription、RG、用途を照合します。
+既存IDを使う場合は、**マネージドID**の一覧で対象を開き、Subscription、RG、テナント、用途を照合して次節へ進みます。
+
+1. 新規作成する場合は、[Azure Portal](https://portal.azure.com/)の検索から**マネージドID**を開き、**作成**を選びます。
 
 ![Azure PortalでサービスのマネージドIDを検索する](../images/azure-dns-managed-identity/01-search-managed-identities.png)
 
@@ -31,7 +33,7 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 
 ## 3. 構築とRBACの設定に使うIDを控える
 
-作成したUAMIを開き、**プロパティ**で次の値を控えます。画像は項目の場所を示しています。
+対象のUAMIを開き、**プロパティ**で次の値を控えます。画像は項目の場所を示しています。
 
 ![マネージドIDのプロパティでリソースIDを確認する](../images/azure-dns-managed-identity/05-identity-properties.png)
 
@@ -42,14 +44,13 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 
 `certificate.azureDnsSubscriptionId` には、[第02章](02-public-dns.md)で確認したDNSゾーンが属するSubscription IDを使います。
 
-## 4. ゾーン読取と検証TXTを別々のスコープで割り当てる
+## 4. 検証専用ゾーンのTXT操作権限を割り当てる
 
-固定版のPosh-ACME AzureプラグインはSubscriptionのゾーン一覧を取得するため、ゾーンの読取をSubscriptionに割り当てます。レコードを操作する権限は検証専用ゾーンのTXTだけに限定します。 [Posh-ACMEのAzureプラグイン](https://github.com/rmbolger/Posh-ACME/blob/main/Posh-ACME/Plugins/Azure.ps1) · [Azure DNSの権限範囲](https://learn.microsoft.com/en-us/azure/dns/dns-protect-zones-recordsets)
+公開TLS JobはPosh-ACMEの専用TXTアダプターを使います。`certificate.azureDnsValidationZoneResourceId` とGateway・Portalのチャレンジ用CNAME宛先から、検証専用ゾーン内の対象TXTを指定します。DNS用UAMIに付与する権限は下表の3つの操作です。複数環境でDNS用Subscriptionを共有する場合も、各環境のUAMIとその環境の検証専用ゾーンを指定します。 [Azure DNSレコードセットのREST API](https://learn.microsoft.com/en-us/rest/api/dns/record-sets) · [Azure DNSの権限範囲](https://learn.microsoft.com/en-us/azure/dns/dns-protect-zones-recordsets)
 
 | ロール | アクション | 割り当てスコープ |
 | --- | --- | --- |
-| ゾーン探索 | `Microsoft.Network/dnsZones/read` | DNS用Subscription |
-| 検証TXT操作 | `Microsoft.Network/dnsZones/TXT/read`、`Microsoft.Network/dnsZones/TXT/write`、`Microsoft.Network/dnsZones/TXT/delete` | 検証専用ゾーンのリソースID |
+| `ACME TXT Operator` | `Microsoft.Network/dnsZones/TXT/read`、`Microsoft.Network/dnsZones/TXT/write`、`Microsoft.Network/dnsZones/TXT/delete` | 検証専用ゾーンの完全なリソースID |
 
 次はBashとAzure CLIで設定する手順です。共通テナントへサインインしてから、入力する値を保護記録と照合します。指定するSubscriptionはDNS側、ゾーンIDは検証専用ゾーン、割り当て先は前節のUAMIのプリンシパルIDです。
 
@@ -59,27 +60,14 @@ read -r -p 'Validation DNS zone resource ID: ' DNS_VALIDATION_ZONE_RESOURCE_ID
 read -r -p 'DNS managed identity principal ID: ' DNS_UAMI_PRINCIPAL_ID
 az account set --subscription "$DNS_SUBSCRIPTION_ID"
 az account show --query '{subscription:id,tenant:tenantId}' --output table
+DNS_SCOPE="/subscriptions/$DNS_SUBSCRIPTION_ID"
+DNS_TXT_ROLE="ACME TXT Operator $DNS_SUBSCRIPTION_ID"
+az role definition list --name "$DNS_TXT_ROLE" --scope "$DNS_SCOPE" --output json
 ```
 
-次の例では、ロール名をDNS用Subscriptionごとに一意にします。同じロールが既にある場合は、アクションと割り当て可能なスコープを照合して再利用します。新規作成の場合は、次の順に実行します。
+ロール名はDNS用Subscriptionごとに一意にします。一覧で対象のロールを確認し、既存の定義が1件あり、アクションと割り当て可能なスコープが下記と一致すれば再利用します。該当する定義がない場合は作成します。同名の定義が異なる場合は、割り当ての前にDNS担当者と照合します。
 
 ```bash
-DNS_SCOPE="/subscriptions/$DNS_SUBSCRIPTION_ID"
-DNS_LOOKUP_ROLE="Egakumi DNS Zone Lookup $DNS_SUBSCRIPTION_ID"
-DNS_TXT_ROLE="Egakumi ACME TXT Operator $DNS_SUBSCRIPTION_ID"
-
-az role definition create --role-definition "$(cat <<JSON
-{
-  "Name": "$DNS_LOOKUP_ROLE",
-  "IsCustom": true,
-  "Description": "Discover public DNS zones for ACME DNS-01 validation.",
-  "Actions": ["Microsoft.Network/dnsZones/read"],
-  "NotActions": [],
-  "AssignableScopes": ["$DNS_SCOPE"]
-}
-JSON
-)"
-
 az role definition create --role-definition "$(cat <<JSON
 {
   "Name": "$DNS_TXT_ROLE",
@@ -97,24 +85,31 @@ JSON
 )"
 ```
 
-`AssignableScopes` はロール定義を使用できる範囲です。TXT操作の割り当て先は検証専用ゾーンのリソースIDに指定します。
+`AssignableScopes` はロール定義を使用できる範囲です。実際の割り当て先は検証専用ゾーンです。ロール定義を作成した場合は、先ほどの一覧コマンドで定義を読み戻します。割り当てにはロール定義IDを使います。次のコマンドで定義IDを取得し、1件のGUIDが返ったことを確認します。作成直後に確認できなければ、反映を待って再照会します。
+
+```bash
+DNS_TXT_ROLE_ID="$(az role definition list --name "$DNS_TXT_ROLE" --scope "$DNS_SCOPE" --query '[].name' --output tsv)"
+printf 'TXT operator role ID: %s\n' "$DNS_TXT_ROLE_ID"
+
+az role assignment list --all --include-inherited \
+  --assignee-object-id "$DNS_UAMI_PRINCIPAL_ID" --fill-principal-name false \
+  --scope "$DNS_VALIDATION_ZONE_RESOURCE_ID" --output json
+```
+
+割り当ての一覧で、UAMIのプリンシパルID、ロール定義ID、検証専用ゾーンのリソースIDが一致する割り当てを確認します。未割り当ての場合は次のコマンドで作成し、同じ一覧コマンドで読み戻します。
 
 ```bash
 az role assignment create \
   --assignee-object-id "$DNS_UAMI_PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-  --role "$DNS_LOOKUP_ROLE" --scope "$DNS_SCOPE"
-
-az role assignment create \
-  --assignee-object-id "$DNS_UAMI_PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-  --role "$DNS_TXT_ROLE" --scope "$DNS_VALIDATION_ZONE_RESOURCE_ID"
+  --role "$DNS_TXT_ROLE_ID" --scope "$DNS_VALIDATION_ZONE_RESOURCE_ID"
 ```
 
-DNS用Subscriptionと検証専用ゾーンのIAMで、アクション、割り当てスコープ、プリンシパルIDを確認します。公開ゾーンでもUAMIのアクセスを確認します。公開ゾーンや上位スコープから継承する書き込み権限がある場合は、DNS担当者が既存の割り当てを見直すか、専用UAMIを新規作成してから構築に進みます。証明書の定期更新に両方の割り当てが必要です。 [カスタムロールの作成](https://learn.microsoft.com/en-us/cli/azure/role/definition#az-role-definition-create) · [ロールの割り当て](https://learn.microsoft.com/en-us/cli/azure/role/assignment#az-role-assignment-create)
+検証専用ゾーンと公開ゾーンのIAMで、直接割り当てと上位スコープから継承する権限を照合します。既存UAMIで公開ゾーンや他環境のゾーンを読み取り・変更できる割り当てがある場合は、DNS担当者がその割り当てを見直すか、専用UAMIを用意します。定義と割り当ての確認結果は保護記録へ控えます。 [カスタムロールの作成](https://learn.microsoft.com/en-us/cli/azure/role/definition#az-role-definition-create) · [ロールの割り当て](https://learn.microsoft.com/en-us/cli/azure/role/assignment#az-role-assignment-create)
 
 ## 5. 基盤構築へ引き継ぐ
 
 [第04章](04-params.md)で、UAMIのリソースIDを `certificate.azureDnsManagedIdentityResourceId` に記入します。第02章で確認したDNS用Subscription ID、検証専用ゾーンのリソースID、CNAMEの宛先2件も同じ環境の保護paramsへ記入します。
 
-初回取得・定期更新の際、公開TLS JobはDNS用UAMIで検証専用ゾーンに必要なTXTを作成し、該当する検証値を回収します。Key VaultにはJob専用の実行IDで接続します。構築後は[証明書Jobの実行結果と更新](../operations/certificate-jobs.md)を確認します。
+構築実行者には、[第05章](05-build-infra.md)でDNS用Subscriptionのゾーン一覧とチャレンジ用CNAMEを読み戻す権限が必要です。初回取得・定期更新では、公開TLS JobがDNS用UAMIで対象TXTを読み取り、必要な検証値を追加し、検証後にその値を回収します。Key VaultにはJob専用の実行IDで接続します。実際のTXT操作と証明書の発行は、[公開TLS Jobの受入試験](../testing/construction-tests.md#公開tls-jobのdns権限)で確認します。
 
 [ユーザー割り当てIDの作成](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/manage-user-assigned-managed-identities-azure-portal)

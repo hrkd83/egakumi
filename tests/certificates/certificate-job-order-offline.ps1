@@ -2,6 +2,7 @@
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'certificate-fixtures.ps1')
+$ContainerJob=$true
 $subscription=[Guid]::NewGuid().ToString()
 $domains=@('gateway.example.com','portal.example.com')
 $targets=@('gateway.validation.example.net','portal.validation.example.net')
@@ -17,6 +18,20 @@ $script:Config=[pscustomobject]@{
     }
 }
 $aliases=Read-CertificateDnsChallengeAliases $domains
+$dnsClientId=[Guid]::NewGuid().ToString()
+$env:CERTIFICATE_DNS_CLIENT_ID=$dnsClientId
+$pluginArguments=Get-AzureDnsJobPluginArguments $aliases
+if ($pluginArguments.Count -ne 3 -or $pluginArguments.EgakumiDnsZoneResourceId -cne $script:Config.azureDnsValidationZoneResourceId -or
+    ($pluginArguments.EgakumiDnsAllowedAliases -join ',') -cne ($targets -join ',') -or $pluginArguments.EgakumiDnsClientId -cne $dnsClientId) {
+    throw 'DNS plugin arguments must contain only the target zone, aliases and identity selector'
+}
+$env:CERTIFICATE_DNS_CLIENT_ID='invalid-identity'
+try {
+    $null=Get-AzureDnsJobPluginArguments $aliases
+    throw 'Invalid DNS identity was accepted'
+} catch {
+    if ($_.Exception.Message -cne 'Azure DNS job identity is invalid') {throw}
+}
 foreach ($invalid in @(
     [pscustomobject]@{'gateway.example.com'=$targets[0]},
     [pscustomobject]@{'gateway.example.com'=$targets[0]; 'portal.example.com'=$targets[0]},
@@ -41,7 +56,7 @@ $script:actual=[pscustomobject]@{
     identifiers=@(foreach ($domain in $domains) {[pscustomobject]@{type='dns'; value=$domain}})
     DnsAlias=$targets
     KeyLength='2048'
-    Plugin=@('Azure')
+    Plugin=@('EgakumiAzureDns')
     location='https://acme-v02.api.letsencrypt.org/acme/order/1'
     expires=[DateTimeOffset]::UtcNow.AddDays(1).ToString('o')
     status='valid'
@@ -53,7 +68,7 @@ function Save-CertificateJobOrderIntent($State) { $script:events.Add($State.stat
 function Save-AcmeState { $script:events.Add('state-backed-up') }
 function New-PAOrder {
     param($Domain,$Name,$Plugin,$PluginArgs,$DnsAlias,$KeyLength,$PfxPassSecure,$DnsSleep,$ValidationTimeout,[switch]$Force)
-    if ($Name -ne 'synthetic' -or $Plugin -ne 'Azure' -or -not $Force -or
+    if ($Name -ne 'synthetic' -or $Plugin -cne 'EgakumiAzureDns' -or -not $Force -or $PluginArgs -ne $pluginArguments -or
         ($Domain -join ',') -cne ($domains -join ',') -or ($DnsAlias -join ',') -cne ($targets -join ',')) {
         throw 'Unexpected order or alias mapping'
     }
@@ -77,7 +92,7 @@ function Submit-OrderFinalize($Order) {
     $script:fresh.status='valid'
 }
 
-$order=New-CertificateJobOrder $script:previous $domains @{} 'synthetic' $aliases
+$order=New-CertificateJobOrder $script:previous $domains $pluginArguments 'synthetic' $aliases
 if ($order.location -ne $script:actual.location -or $script:events -join ',' -ne 'requesting,ca-request,state-backed-up,saved') {
     throw 'ACME ordering was not protected before validation'
 }
