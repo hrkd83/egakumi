@@ -4,6 +4,7 @@
   "displayName": "Openai Images V1",
   "path": "models/openai-images/v1",
   "backendService": "external",
+  "foundry": "foundryCreative",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

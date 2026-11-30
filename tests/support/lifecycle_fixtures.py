@@ -267,7 +267,7 @@ class LifecycleFixture:
                     "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi",
                     "apimVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-api",
                     "certificateVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-tls",
-                    "foundry": prefix + "Microsoft.CognitiveServices/accounts/aif-test-egakumi",
+                    "foundryLanguage": prefix + "Microsoft.CognitiveServices/accounts/aif-test-egakumi-language",
                     "apim": prefix + "Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
                 },
             },

@@ -32,7 +32,7 @@ Decisionは判断用のモデルである。
 ### モデル配備後のAPI公開
 
 `azd up`で上記28モデルと共通基盤を準備する。Entra登録後のGateway個別配備でAPIを公開し、続いてPortalを個別配備する。個別のAPI更新には同じ`deploy_gateway.py`を使う。
-初期28モデルに対応するAPI・接続定義に加え、現在の標準APIは文書解析を含め19件ある。文書解析はこの28モデルへの追加配備ではなく、既存FoundryのDocument Intelligenceを使う。[標準API一覧](api-contracts.md)
+標準APIは文書解析を含め19件ある。28件の初期モデルは4つのFoundryに配備し、文書解析は `aif-<stem>-document` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
 次のモデルは、それぞれ異なる公開契約で扱う。実環境への公開時は、モデル別の要求・応答と上流到達を受入する。
 
 | 対象 | API登録時に確認する内容 |
@@ -69,8 +69,8 @@ Foundryは、生成AIモデルとSpeech・Languageなどの専用サービスを
 | 音声認識・文字起こし | Azure SpeechのSpeech to text | 音声 → テキスト | Speech APIを使う。上記のOpenAIモデルと用途が重なるため、言語・精度・遅延・料金・APIの要件で選ぶ |
 | 文章の読み上げ・TTS | Azure SpeechのText to speech | テキスト・SSML → 音声 | 標準のニューラル音声を使う。音声名・言語・話速などをリクエストで指定する |
 | 音声会話アプリの構成 | Azure SpeechのVoice Live | 音声 → 認識・会話処理・音声応答 | Speech側の会話サービスとして接続先・対応モデルを設定する |
-| PDF・帳票・画像の読取 | Azure Document IntelligenceのRead・Layout | 文書・画像 → 文字・表・文書構造 | `prebuilt-read`・`prebuilt-layout`をサービスAPIから指定する |
-| PII検出・文章分析 | Azure Language | テキスト → 個人情報・分類・感情などの分析結果 | GatewayのPII APIはLanguageの機能を使う |
+| PDF・帳票・画像の読取 | Azure Document IntelligenceのRead・Layout | 文書・画像 → 文字・表・文書構造 | documentのサービスAPIから `prebuilt-read`・`prebuilt-layout` を指定する |
+| テキストPII検出・マスキング | Azure Language | テキスト → 個人情報の検出・マスキング結果 | GatewayのPII APIはlanguageの組み込み機能を使う |
 
 ### TTSはAzure Speechを使う
 
@@ -101,14 +101,14 @@ Voice Liveの処理地域は、接続方式とモデルを選んだ上で確認�
 Layoutは文字に加えて表・文書構造の抽出を扱う。サービス内の事前構築済みモデルIDを指定して利用するため、
 このカタログのMistral OCRモデルをFoundryへ配備する操作とは分けて管理する。
 
-Gatewayの標準API定義には、既存Foundryを使う`document-analysis-v1`を含む。
+Gatewayの標準API定義には、Document Intelligence専用リソースを使う`document-analysis-v1`を含む。
 `POST /tools/documents/v1/analyze?model=<PROVIDER_MODEL_ID>`へ原本または提供元のJSON入力を送り、202受付後に状態GETで文字・ページ・表などの解析結果を取得する。モデルの利用可否は提供元が判定する。Portalの試用ではReadとLayoutを選べる。 [入力上限・権限・配備と応答仕様](document-analysis.md)
 Languageは、OCRで文字を抽出した後のテキスト分析にも利用できる。
 
 ### 配備数の上限
 
-現在の基盤はFoundryリソースを1つ作り、その配下へモデルを配備する。
-基盤の設定Schemaと入力検査は`services.modelDeployments`を最大32件に制限する。導入先のAzure上限・利用枠は配備前に別途確認する。標準Speech音声やDocument Intelligenceの
+基盤はlanguage・audio・creative・workflowのFoundryリソースを作り、初期配備を12件・5件・5件・6件に分ける。配備先は`services.modelDeployments`の各項目の`foundry`で指定する。
+基盤の設定Schemaと入力検査では各Foundryを最大32件に制限する。構築前の容量検査では対象アカウントの既存配備も照合する。標準Speech音声やDocument Intelligenceの
 事前構築済みモデルIDをAPIで指定することは、この`services.modelDeployments`配列への追加とは別の操作となる。
 32件を使い切った場合は、モデルを追加する前に配備の入れ替えかFoundryの追加を計画する。
 

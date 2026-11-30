@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from typing import Callable
 from urllib.parse import urlencode
+
+from .foundry_accounts import FOUNDRY_DEPLOYMENT_LIMIT, foundry_account_names, model_account
 
 
 class Unverified(ValueError):
@@ -226,23 +229,18 @@ def _existing_allocations(config: dict, resources: dict | None) -> tuple[dict | 
         deployments = resources.get("modelDeployments", [])
         if not isinstance(deployments, list):
             raise Unverified()
-        # 今回の Foundry 名に完全一致する親だけを認め、モデル名の部分だけを取り出す。
-        pattern = re.compile(re.escape(scope + "-svc/providers/Microsoft.CognitiveServices/accounts/aif-" + stem)
-                             + r"/deployments/([a-zA-Z0-9_.-]+)", re.IGNORECASE)
-        account_id = None
+        # 同じ配備名でも割当は親アカウントごとに区別します。
+        prefix = scope + "-svc/providers/Microsoft.CognitiveServices/accounts/"
+        account_keys = {(prefix + name).casefold(): key for key, name in foundry_account_names(stem).items()}
         for deployment in deployments:
             if not isinstance(deployment, dict):
                 raise Unverified()
-            match = pattern.fullmatch(str(deployment.get("id", "")))
-            if match is None or match[1].lower() != str(deployment.get("name", "")).lower():
+            parent, _, suffix = str(deployment.get("id", "")).casefold().rpartition("/deployments/")
+            if parent not in account_keys or not re.fullmatch(r"[a-z0-9_.-]+", suffix) or suffix != str(deployment.get("name", "")).casefold():
                 raise Unverified()
             if str(deployment.get("type", "")).lower() != "microsoft.cognitiveservices/accounts/deployments":
                 raise Unverified()
-            parent = deployment["id"].rsplit("/", 2)[0].lower()
-            if account_id is not None and account_id != parent:
-                raise Unverified()
-            account_id = parent
-            key = deployment["name"].lower()
+            key = (account_keys[parent], suffix)
             if key in models:
                 raise Unverified()
             models[key] = deployment
@@ -420,6 +418,13 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
     # Azureにモデルが表示されても、要求したSKUや容量が使えるとは限らない。
     deployments = config.get("services", {}).get("modelDeployments", [])
     if deployments:
+        if initialize_models:
+            # 手動配備も親アカウントの配備枠を消費します。
+            requested = {(model_account(row), row["name"].casefold()) for row in deployments}
+            slots = Counter(account for account, _ in existing_models.keys() | requested)
+            for account, count in slots.items():
+                if count > FOUNDRY_DEPLOYMENT_LIMIT:
+                    issue("foundry." + account, "MODEL_DEPLOYMENT_LIMIT_EXCEEDED")
         model_location = config["foundryLocation"]
         try:
             available = _entries(query(["az", "cognitiveservices", "model", "list", "--location", model_location]))
@@ -432,7 +437,8 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
         requested_by_usage = {}
         capacity_cache = {}
         for deployment in deployments:
-            model = {"status": "blocked", "location": model_location, "name": deployment["modelName"],
+            account = model_account(deployment)
+            model = {"status": "blocked", "location": model_location, "name": deployment["modelName"], "foundry": account,
                      "deploymentName": deployment["name"], "version": deployment["modelVersion"],
                      "sku": deployment["skuName"], "capacity": deployment["capacity"],
                      "capability": {"status": "unverified"}, "quota": {"status": "unverified"},
@@ -440,7 +446,7 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
             report["models"].append(model)
             target = "model." + deployment["name"]
             try:
-                existing = existing_models.get(deployment["name"].lower())
+                existing = existing_models.get((account, deployment["name"].casefold()))
                 existing_capacity = _existing_model_capacity(existing, deployment)
                 if initialize_models:
                     model["action"] = "preserve" if existing is not None else "create"

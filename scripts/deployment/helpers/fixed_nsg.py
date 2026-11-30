@@ -11,6 +11,7 @@ from uuid import UUID
 from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
 from .configuration import entra_app_separation_enabled
+from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
 from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
@@ -411,8 +412,11 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if _ref(primary.get('subnet')) != subnet_ids['management'].casefold() or primary.get('publicIPAddress'):
             raise FixedNsgError('The owned management NIC subnet or public exposure differs')
         ips['management'] = _address(primary.get('privateIPAddress'), prefixes['management'])
+    foundry_type = 'Microsoft.CognitiveServices/accounts'
     targets = {
-        'foundry': ('foundry', service_prefix+'Microsoft.CognitiveServices/accounts/aif-'+stem, ['account'], 'Microsoft.CognitiveServices/accounts', '2025-06-01'),
+        **{key: ('foundry' + suffix, service_prefix + foundry_type + '/' + ai_account_name(stem, key),
+                 ['account'], foundry_type, '2025-06-01')
+           for key, suffix in AI_ACCOUNT_SUFFIXES.items()},
         'keyVault': ('kv', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem, ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
         'apimKeyVault': ('kv-api', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem+'-api', ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
         'registry': ('acr', service_prefix+'Microsoft.ContainerRegistry/registries/acr'+stem.replace('-', ''), ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
@@ -440,17 +444,22 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                                    + gateway_obo_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01')
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():
-        if not required('ipSets', key): continue
+        is_ai_account = key in AI_ACCOUNT_SUFFIXES
+        if not required('ipSets', 'foundry' if is_ai_account else key): continue
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
+        pending_other = (_required_bindings is None
+                         and (key in audit_collectors or key.startswith('certificate') or key in ('oboVault', 'auditEventHub')))
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
-                   required=not (_required_bindings is None and permit_pending_bindings
-                                 and (key in audit_collectors or key.startswith('certificate') or key in ('oboVault', 'auditEventHub'))))
+                   required=not (permit_pending_bindings and pending_other))
         if pe is None:
-            # Infrastructure preparation precedes creation of the two audit endpoints.
             # No missing binding is supplied to a rule or completion check.
             continue
         target = _read(config, transport, target_id, kind, api=api, state=False,
-                       location=config.get('foundryLocation') if key in ('foundry', 'auditFoundryBlob') else None)
+                       location=config.get('foundryLocation') if is_ai_account or key == 'auditFoundryBlob' else None)
+        if key == DOCUMENT_ACCOUNT_KEY and (target.get('kind') != 'FormRecognizer'
+                or target['properties'].get('publicNetworkAccess') != 'Disabled'
+                or target['properties'].get('disableLocalAuth') is not True):
+            raise FixedNsgError('Document Intelligence must be a dedicated account with Private Link and Entra authentication')
         if key == 'auditEventHub' and (target['properties'].get('publicNetworkAccess') != 'Disabled'
                                       or target['properties'].get('disableLocalAuth') is not True):
             raise FixedNsgError('The audit Event Hubs namespace must require Private Link and Entra authentication')
@@ -484,6 +493,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                 if address in seen_ips: raise FixedNsgError('The endpoint IP inventory is ambiguous')
                 seen_ips.add(address); addresses.append(address)
         sets[key] = sorted(addresses)
+    if LANGUAGE_ACCOUNT_KEY in sets:
+        sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
     return {'subnets': prefixes, 'ips': ips, 'ipSets': sets, 'agwClientSources': _agw_client_sources(config)}
 
 

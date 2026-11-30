@@ -1,6 +1,6 @@
 # Document Intelligenceの文書解析
 
-Tool Gatewayは、基盤のFoundryリソース（`AIServices`）にAPIMのマネージドIDで接続します。
+Tool GatewayのAPIMは、Document Intelligence専用リソース `aif-<stem>-document`（`FormRecognizer`、`S0`）のカスタムサブドメインにPrivate Endpoint経由で接続します。APIMのマネージドIDに対象リソースの `Cognitive Services User` を付与し、Document Intelligenceの公開ネットワークとキー認証は無効にします。 [Document IntelligenceのREST手順](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/how-to-guides/use-sdk-rest-api?view=doc-intel-4.0.0) · [接続先の配置](../configuration/capacity/foundry.md)
 
 ## 公開API
 
@@ -26,7 +26,7 @@ JSON入力の合成例です。
 
 ## 応答と処理
 
-開始POSTは提供元の受付後に202と `operationId`、`model`、`statusPath`、`ticket`、`expiresAt` を返します。Gatewayは受け取った受付URLを登録済みバックエンドと照合し、公開応答にはGatewayの照会パスを返します。
+開始POSTは提供元の受付後に202と `operationId`、`model`、`statusPath`、`ticket`、`expiresAt` を返します。Gatewayは受け取った受付URLを専用バックエンドと照合し、公開応答にはGatewayの照会パスを返します。開始POSTと結果取得GETは同じ専用リソースに送ります。
 
 同じ認証主体で `X-Core-Document-Ticket: <TICKET>` を付けて `GET /tools/documents/v1/operations/{operationId}` を呼びます。Gatewayは署名、本人、API、バックエンド、モデル、ジョブ、期限を照合します。チケットは発行から24時間有効です。本文なしで照会し、処理中は202と `Retry-After`、完了時は200と `analyzeResult`、`requestId` を受け取ります。追加クエリは照会先へ転送しません。
 
@@ -47,4 +47,4 @@ PortalはBearerで文書原本を送る試用画面です。Read／Layoutから�
 
 Gateway個別配備が標準APIとWAFを登録します。文書受付のGateway `/tools/documents/v1/analyze` とPortal `/api/tools/documents` は、それぞれのパス専用のWAFをPreventionで使います。先頭2,000 KiBの本文を検査し、原本文書を通すためのMIMEとraw本文、URL入力に必要な指定項目だけに管理ルールの除外を適用します。URI・query・header・cookieのtraversalはカスタム規則で検査します。 [WAFの受入](../../testing/waf-compatibility.md)
 
-業務要求の照会や拒否はGateway要求IDで照合します。監査はAPIMのメタデータと提供元の診断を使用します。 [監査の対象](../audit/request-body-audit.md) · [Documentの受入](../../testing/integration-tests.md)
+業務要求の照会や拒否はGateway要求IDで照合します。監査にはAPIMのメタデータと、専用リソースの `core-audit` の `Audit` ログを使います。`core-metrics` の `AllMetrics` はLog Analyticsで確認します。 [監査の設計](../audit/audit-log-design.md) · [Documentの受入](../../testing/integration-tests.md)

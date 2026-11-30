@@ -39,7 +39,10 @@ def generated_apim_service_fqdns(configuration: dict) -> list[str]:
                            if "backendOverride" in operation)]
         for backend in backends:
             if backend.get("backendService") == "external":
-                hosts.add(_tls_fqdn(backend["backendUrl"]))
+                host = _tls_fqdn(backend["backendUrl"])
+                # WSSやSpeechも接続形式上はexternalだが、構築済みFoundryにはPEで到達する。
+                if "foundry" not in backend:
+                    hosts.add(host)
     login = configuration.get("gateway", {}).get("authentication", {}).get("credentialLogin")
     if login:
         # 現行の本人接続APIのARM互換到達性と本人情報取得先を保持します。

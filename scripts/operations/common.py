@@ -20,6 +20,7 @@ from deployment.helpers.apim_naming import apim_instance_id
 from deployment.helpers.cleanup import CleanupError, _validate_state
 from deployment.helpers.apim_generations import assert_current_instance
 from deployment.helpers.configuration import load_configuration
+from deployment.helpers.foundry_accounts import AI_ACCOUNT_KEYS
 from deployment.helpers.paths import LocalPaths, local_paths, private_parent
 from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
 from deployment.lifecycle import ArmTransport
@@ -183,7 +184,7 @@ class OperationContext:
 
     def service_id(self, key: str) -> str:
         """配備記録に保存したサービスのIDを返す。名前の探索は行わない。"""
-        if key not in {"apim", "foundry", "keyVault", "certificateVault"}:
+        if key not in {"apim", "keyVault", "certificateVault", *AI_ACCOUNT_KEYS}:
             raise OperationError("Select a recorded service")
         try:
             return self._resource_path(self.state["serviceResourceIds"][key])

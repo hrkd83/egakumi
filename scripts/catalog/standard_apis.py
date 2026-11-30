@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 
 from deployment.helpers.configuration import normalize_configuration
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, model_account
 from catalog.model_capabilities import apply_model_capabilities
 
 
@@ -50,7 +51,7 @@ def _same(actual, expected, label):
 
 
 def _bindings(config, state):
-    """設定から決めたFoundryの名前とIDを配備記録で検証してURLを組み立てる。"""
+    """AIサービスの名前とIDを照合し、アカウント別のURL差込み値を返す。"""
     if not isinstance(state, dict) or not isinstance(state.get("outputs"), dict):
         raise ValueError("Standard API publication requires a completed infrastructure deployment record")
     for key in ("subscriptionId", "azureTenantId", "resourceStem"):
@@ -59,26 +60,29 @@ def _bindings(config, state):
     for actual in (state.get("resourceGroupNames"), outputs.get("resourceGroups")):
         if actual != config["resourceGroupNames"]:
             raise ValueError("Infrastructure deployment resource groups differ from the selected environment")
-    foundry_name = "aif-" + config["resourceStem"]
-    resource_id = (
-        "/subscriptions/" + config["subscriptionId"]
-        + "/resourceGroups/" + config["resourceGroupNames"]["svc"]
-        + "/providers/Microsoft.CognitiveServices/accounts/" + foundry_name
-    )
-    _same(outputs.get("names", {}).get("foundry"), foundry_name, "Foundry name")
-    _same(outputs.get("services", {}).get("foundry"), resource_id, "Foundry service ID")
-    _same(state.get("serviceResourceIds", {}).get("foundry"), resource_id, "Foundry cleanup ID")
-    _same(outputs.get("endpoints", {}).get("foundry"),
-          "https://" + foundry_name + ".services.ai.azure.com", "Foundry endpoint")
     _same(outputs.get("endpoints", {}).get("public", "").rstrip("/"),
           "https://" + config["gateway"]["publicHostName"], "Gateway endpoint")
+    bindings = {}
+    resource_ids = ai_account_ids(config)
+    public_bindings = {"PUBLIC_HOST_NAME": config["gateway"]["publicHostName"], **PUBLIC_BINDINGS}
+    for key, name in ai_account_names(config["resourceStem"]).items():
+        resource_id = resource_ids[key]
+        _same(outputs.get("names", {}).get(key), name, "AI account name")
+        _same(outputs.get("services", {}).get(key), resource_id, "AI service ID")
+        _same(state.get("serviceResourceIds", {}).get(key), resource_id, "AI cleanup ID")
+        _same(outputs.get("endpoints", {}).get(key), ai_account_endpoint(key, name), "AI account endpoint")
+        account_bindings = {} if key == DOCUMENT_ACCOUNT_KEY else _foundry_bindings(name, resource_id)
+        bindings[key] = {**account_bindings, **public_bindings}
+    return bindings
+
+
+def _foundry_bindings(foundry_name, resource_id):
     cognitive = foundry_name + ".cognitiveservices.azure.com"
     openai = foundry_name + ".openai.azure.com"
     # Speechは同じFoundryのカスタムドメインを使い、APIMのMIと既存のPE経路で呼ぶ。
     # https://learn.microsoft.com/azure/ai-services/speech-service/rest-text-to-speech
     # https://learn.microsoft.com/azure/ai-services/speech-service/rest-speech-to-text-short
     return {
-        "PUBLIC_HOST_NAME": config["gateway"]["publicHostName"],
         "OPENAI_RESOURCE_BASE_URL": "https://" + openai,
         "SPEECH_RESOURCE_ID": resource_id,
         "SPEECH_TTS_BASE_URL": "https://" + cognitive + "/tts",
@@ -89,7 +93,6 @@ def _bindings(config, state):
         "TRANSCRIPTION_WS_BASE_URL": "wss://" + openai + "/openai/v1/realtime",
         "VOICE_LIVE_WS_BASE_URL": "wss://" + cognitive + "/voice-live/realtime",
         "VOICE_LIVE_CALLS_WS_BASE_URL": "wss://" + cognitive + "/voice-live/realtime/calls",
-        **PUBLIC_BINDINGS,
     }
 
 
@@ -107,6 +110,17 @@ def _substitute(value, bindings):
             return bindings[name]
         return PLACEHOLDER.sub(replace, value)
     return value
+
+
+def _bind_api(source, bindings):
+    """操作で宛先を明記したときは、そのアカウントのURLを使う。"""
+    account = DOCUMENT_ACCOUNT_KEY if source["backendService"] == DOCUMENT_ACCOUNT_KEY else model_account(source)
+    api = _substitute({key: value for key, value in source.items() if key != "operations"}, bindings[account])
+    api["operations"] = [
+        _substitute(operation, bindings[operation.get("backendOverride", {}).get("foundry", account)])
+        for operation in source["operations"]
+    ]
+    return api
 
 
 def load_api_definitions(path: Path) -> list[dict]:
@@ -194,7 +208,7 @@ def resolve_publication_configuration(raw_source: dict, state: dict) -> dict:
             or "graph-delegated" not in login.get("providerNames", [])):
         raise ValueError("Standard APIs require the graph-delegated CM profile and shared credentialLogin setting")
     result = copy.deepcopy(raw_source)
-    result["apiDefinitions"] = _substitute(_definitions(), bindings)
+    result["apiDefinitions"] = [_bind_api(api, bindings) for api in _definitions()]
     for api in result["apiDefinitions"]:
         if api.get("credentialConnection", {}).get("mode") == "personal":
             api["credentialConnection"]["providerName"] = "graph-delegated"

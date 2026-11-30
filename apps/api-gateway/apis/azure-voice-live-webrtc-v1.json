@@ -4,6 +4,7 @@
   "displayName": "Azure Voice Live Webrtc V1",
   "path": "models/voice-live/v1/webrtc",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://ai.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

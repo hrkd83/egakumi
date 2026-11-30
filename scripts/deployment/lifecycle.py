@@ -96,6 +96,7 @@ if __package__ in (None, ""):
 from .helpers.paths import AZD_PROJECT_NAME, REPOSITORY, STANDARD_CONFIG_PROFILES, configuration_path, local_paths, private_parent
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
 from .helpers.configuration import ConfigurationError, build_bicep_configuration, entra_tenant_id, load_configuration, load_firewall_tls_inspection, load_secret_inputs
+from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, prepare_settings
 from .helpers.prepare_secrets import SecretPreparationError, prepare_secrets
 from .helpers.dns_selection import DnsSelectionError, select_dns_provider
@@ -793,7 +794,7 @@ def azure_preflight(config: dict) -> None:
 def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: dict) -> dict:
     """有料資源を作る前に、同一環境の現在割当と追加必要量を調べて保存する。
 
-    既存割当を差し引くのは、今回の正確なVMと配備記録で特定したFoundryだけ。
+    既存割当を差し引くのは、今回の正確なVMと配備記録で特定した各Foundryだけ。
     標準環境で、記録のない既存配備を発見した場合は構築を止めて配備記録の確認を求める。
     """
     scope = f"/subscriptions/{config['subscriptionId']}/resourceGroups/"
@@ -803,10 +804,13 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
     vm = vm_body if vm_response["statusCode"] == 200 else None
     existing = {"vm": vm, "modelDeployments": []}
     cleanup = previous_outputs.get("cleanup", {}).get("value", {})
-    foundry_id = cleanup.get("serviceResourceIds", {}).get("foundry")
+    prior_ids = cleanup.get("serviceResourceIds", {})
     initialize_models = config.get("capacityProfile") in STANDARD_CONFIG_PROFILES
-    if (foundry_id is not None or initialize_models) and config["services"]["modelDeployments"]:
-        expected_foundry_id = scope + config['resourceGroupNames']['svc'] + f"/providers/Microsoft.CognitiveServices/accounts/aif-{config['resourceStem']}"
+    target_keys = {model_account(model) for model in config["services"]["modelDeployments"]}
+    for key, expected_foundry_id in foundry_account_ids(config).items():
+        foundry_id = prior_ids.get(key)
+        if not target_keys or (foundry_id is None and (not initialize_models or key not in target_keys)):
+            continue
         if foundry_id is not None and (
                 not isinstance(foundry_id, str) or foundry_id.casefold() != expected_foundry_id.casefold()):
             raise DeploymentError("Prior Foundry output does not match this environment; quota credit was not attempted")
@@ -829,6 +833,9 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
                 raise DeploymentError("The existing model allocation list was malformed")
             if foundry_id is None and entries:
                 raise DeploymentError("Recover the prior Foundry deployment outputs before reapplying existing models")
+            if any(isinstance(entry, dict) and "id" in entry
+                   and str(entry["id"]).casefold().rsplit("/", 1)[0] != expected_path for entry in entries):
+                raise DeploymentError("An existing model allocation did not belong to the listed Foundry")
             existing["modelDeployments"].extend(entries)
             next_page = page.get("nextLink")
             if next_page is not None and not isinstance(next_page, str):
@@ -1146,7 +1153,8 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
     if profile != config.get("capacityProfile"):
         raise DeploymentError("Infrastructure output capacity profile differs from the selected configuration")
     service_ids = outputs.get("cleanup", {}).get("serviceResourceIds", {})
-    service_locations = {"keyVault": config["location"], "foundry": config["foundryLocation"], "apim": config["location"]}
+    service_locations = {"keyVault": config["location"], "apim": config["location"]}
+    service_locations.update({key: config["foundryLocation"] for key in AI_ACCOUNT_KEYS if key in service_ids})
     state = {
         "subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
         "entraTenantId": entra_tenant_id(config),

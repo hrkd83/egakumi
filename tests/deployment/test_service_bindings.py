@@ -42,9 +42,60 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(len(grants), 1)
         grant = grants[0]
         self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
-        self.assertEqual(grant["scope"], "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').foundry)]")
+        self.assertEqual(grant["scope"], "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').foundryLanguage)]")
         self.assertEqual(grant["properties"]["principalId"], "[parameters('principalIds').apim]")
         self.assertEqual(grant["properties"]["principalType"], "ServicePrincipal")
+
+    def test_shared_project_is_a_child_of_the_language_account_only(self):
+        names = self.templates["main"]["variables"]["serviceNames"]
+        for key, suffix in (("foundryLanguage", "language"), ("foundryAudio", "audio"),
+                            ("foundryCreative", "creative"), ("foundryWorkflow", "workflow")):
+            self.assertEqual(names[key], f"[format('aif-{{0}}-{suffix}', variables('stem'))]")
+        self.assertEqual(names["project"], "[format('proj-{0}', variables('stem'))]")
+        template = self.templates["services"]
+        project_type = "Microsoft.CognitiveServices/accounts/projects"
+        project, = [item for item in template["resources"] if item["type"] == project_type]
+        self.assertEqual(project["name"], "[format('{0}/{1}', parameters('names').foundryLanguage, parameters('names').project)]")
+        self.assertEqual(project["identity"], {"type": "SystemAssigned"})
+        model_foundry, = [item for item in template["resources"]
+                           if item.get("copy", {}).get("name") == "modelFoundries"]
+        self.assertNotIn(project_type, {item["type"] for item in model_foundry["properties"]["template"]["resources"]})
+
+    def test_document_intelligence_has_a_private_account_and_dedicated_apim_role(self):
+        main = self.templates["main"]
+        names = main["variables"]["serviceNames"]
+        self.assertEqual(names["documentIntelligence"], "[format('aif-{0}-document', variables('stem'))]")
+        services = self.templates["services"]
+        document, = [item for item in services["resources"]
+                     if item["type"] == "Microsoft.CognitiveServices/accounts" and item["kind"] == "FormRecognizer"]
+        self.assertEqual(document["name"], "[parameters('names').documentIntelligence]")
+        self.assertEqual(document["sku"], {"name": "S0"})
+        document_name = "aif-test-fixture-document"
+        properties = NetworkArmExpression(document["properties"], services).evaluate(
+            {"names": {"documentIntelligence": document_name}})
+        self.assertEqual(properties["customSubDomainName"], document_name)
+        self.assertTrue(properties["disableLocalAuth"])
+        self.assertEqual(properties["publicNetworkAccess"], "Disabled")
+        self.assertEqual(properties["networkAcls"], {
+            "defaultAction": "Deny", "ipRules": [], "virtualNetworkRules": []})
+        self.assertNotIn("allowProjectManagement", properties)
+
+        scope = "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').documentIntelligence)]"
+        document_diagnostics = {item["name"]: item["properties"] for item in services["resources"]
+                                if item.get("scope") == scope}
+        self.assertEqual(document_diagnostics, {
+            "core-audit": "[parameters('diagnosticSettingProperties')['document-audit']]",
+            "core-metrics": "[parameters('diagnosticSettingProperties')['document-metrics']]",
+        })
+        grants = self.templates["bindings"]["resources"]
+        grants = grants.values() if isinstance(grants, dict) else grants
+        grant, = [item for item in grants if item.get("scope") == scope]
+        self.assertNotIn("condition", grant)
+        self.assertEqual(grant["properties"], {
+            "principalId": "[parameters('principalIds').apim]",
+            "principalType": "ServicePrincipal",
+            "roleDefinitionId": "[variables('cognitiveServicesUserRoleId')]",
+        })
 
     def test_certificate_worker_is_scoped_to_the_isolated_vault(self):
         template = self.templates["certificate_storage"]
@@ -202,9 +253,16 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
                 'defaultAction': 'Deny', 'bypass': bypass, 'ipRules': [], 'virtualNetworkRules': []})
             self.assertTrue(properties['enableRbacAuthorization'])
             self.assertTrue(properties['enablePurgeProtection'])
-        foundry, = [item for item in services_template["resources"] if item["type"] == "Microsoft.CognitiveServices/accounts"]
-        self.assertEqual(foundry["properties"]["publicNetworkAccess"], "Disabled")
-        self.assertEqual(foundry["properties"]["networkAcls"]["bypass"], "None")
+        foundry_properties = NetworkArmExpression(
+            services_template["variables"]["foundryAccountProperties"], services_template).evaluate({})
+        self.assertEqual(foundry_properties["publicNetworkAccess"], "Disabled")
+        self.assertTrue(foundry_properties["disableLocalAuth"])
+        self.assertEqual(foundry_properties["networkAcls"]["bypass"], "None")
+        model_foundry, = [item for item in services_template["resources"]
+                          if item["type"] == "Microsoft.Resources/deployments"
+                          and item.get("copy", {}).get("name") == "modelFoundries"]
+        self.assertEqual(model_foundry["properties"]["parameters"]["accountProperties"]["value"],
+                         "[variables('foundryAccountProperties')]")
         config = normalize_configuration(fixture())
         setting = diagnostics.canonical_settings(config, 'core')['apim-vault-logs']
         self.assertEqual(setting['properties']['logs'], [{'category': 'AuditEvent', 'enabled': True}])

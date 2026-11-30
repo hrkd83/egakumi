@@ -4,7 +4,7 @@
 
 ## 構築後にClaudeをGUIで追加する
 
-FoundryでClaudeモデルをデプロイし、Claude Codeから公開GatewayのAnthropic Messages APIを呼びます。初期構築後の作業です。ポータルの入力値と貼り付けるポリシーは[Claude Messagesの設定例](../../apps/api-gateway/policies/portal-examples/claude-messages.md)にあります。
+language用Foundry `aif-<stem>-language`（基盤出力の `foundryLanguage`）にClaudeモデルをデプロイし、Claude Codeから公開GatewayのAnthropic Messages APIを呼びます。初期構築後の作業です。ポータルの入力値と貼り付けるポリシーは[Claude Messagesの設定例](../../apps/api-gateway/policies/portal-examples/claude-messages.md)にあります。
 
 1. **Microsoft Foundry → モデルカタログ → Claude → デプロイ**で、購入条件、リージョン、バージョン、使用枠とPrivate Link対応を確認し、デプロイ名とFoundryリソースのエンドポイントを控えます。 [FoundryでClaudeモデルを使う](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-claude)
 2. **Foundryリソース → Access control (IAM)**で、APIMのシステム割り当てマネージドIDの推論権限を確認します。**API Management → Backends → Add**で `manual-claude-messages-backend` を作成し、FoundryのHTTPSオリジンを設定します。APIMから対象ホストがFoundryのPrivate Endpointへ解決し、HTTPSで接続できることを確認します。 [FoundryのEntra認証](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/configure-entra-id) · [直接接続の設定](../../apps/api-gateway/policies/portal-examples/claude-messages.md)

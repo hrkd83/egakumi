@@ -4,6 +4,7 @@
   "displayName": "OpenAI File Transcription V1",
   "path": "models/openai-audio/v1",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

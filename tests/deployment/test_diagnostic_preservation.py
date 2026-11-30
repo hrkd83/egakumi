@@ -121,8 +121,25 @@ class DiagnosticPreservationTests(unittest.TestCase):
 
     def test_native_audit_blobs_are_in_the_owned_regional_retention_catalog(self):
         settings = diagnostics.canonical_settings(self.config, "core")
-        self.assertTrue({"acr-logs", "sql-logs", "nsg-certificate", "certificate-blob-logs", "foundry-project-logs"} <= settings.keys())
+        self.assertTrue({"acr-logs", "sql-logs", "nsg-certificate", "certificate-blob-logs", "foundry-language-project-logs"} <= settings.keys())
         self.assertTrue(settings["sql-logs"]["parentId"].endswith("/databases/master"))
+        primary = settings["foundry-language-logs"]
+        self.assertTrue(primary["parentId"].endswith(f"/aif-{self.config['resourceStem']}-language"))
+        for suffix in ("-audio", "-creative", "-workflow"):
+            account = primary["parentId"].removesuffix("-language") + suffix
+            for kind in ("logs", "usage"):
+                target = settings[f"foundry{suffix}-{kind}"]
+                self.assertEqual(target["parentId"], account)
+                self.assertEqual(target["location"], self.config["foundryLocation"])
+                self.assertEqual(target["properties"], settings[f"foundry-language-{kind}"]["properties"])
+        document = settings["document-audit"]
+        self.assertEqual(document["parentId"], primary["parentId"].removesuffix("-language") + "-document")
+        self.assertEqual(document["properties"]["logs"], [{"category": "Audit", "enabled": True}])
+        document_metrics = settings["document-metrics"]
+        self.assertEqual(document_metrics["parentId"], document["parentId"])
+        self.assertEqual(document_metrics["properties"]["metrics"], [{"category": "AllMetrics", "enabled": True}])
+        self.assertNotIn("storageAccountId", document_metrics["properties"])
+        self.assertNotIn("document-usage", settings)
         collectors = {settings[f"blob-{name}"]["ownerId"]: name for name in ARCHIVE_CONTAINERS}
         for key, setting in settings.items():
             destination = setting["properties"].get("storageAccountId")

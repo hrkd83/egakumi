@@ -8,6 +8,7 @@ import unittest
 
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_ids, foundry_account_ids
 from deployment.helpers.portal_auth_certificate import gateway_obo_vault_name
 
 
@@ -267,7 +268,7 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
 
     def test_all_paged_models_deleted_and_absent_before_account_or_rg_removal(self):
         transport = self.model_transport(2)
-        unrelated = self.state["serviceResourceIds"]["foundry"] + "-other/deployments/keep-model"
+        unrelated = self.state["serviceResourceIds"]["foundryLanguage"] + "-other/deployments/keep-model"
         transport.resources[unrelated] = {"id": unrelated}
         result = self.pre(transport)
         self.assertEqual(result["status"], "ready-for-azd-down")
@@ -303,6 +304,52 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         transport = self.model_transport(0)
         transport.inventory_extra = [{"id": transport.collection_id + "/concurrent-model", "name": "concurrent-model", "type": "Microsoft.CognitiveServices/accounts/deployments"}]
         self.assert_code("model-cleanup-pending", lambda: self.pre(transport))
+
+    def test_all_foundry_accounts_are_verified_before_any_model_is_deleted(self):
+        transport = self.model_transport(1)
+        accounts = foundry_account_ids(self.configuration)
+        for key in ("foundryAudio", "foundryCreative", "foundryWorkflow"):
+            account_id = accounts[key]
+            self.state["serviceResourceIds"][key] = account_id
+            self.state["serviceLocations"][key] = self.configuration["foundryLocation"]
+            transport.resources[account_id] = {**transport.resources[transport.account_id],
+                                               "id": account_id, "name": account_id.rsplit("/", 1)[-1]}
+            collection = account_id + "/deployments"
+            transport.additional_collections.add(collection)
+            model_id = collection + "/model-0"
+            transport.resources[model_id] = {**transport.resources[transport.collection_id + "/model-0"],
+                                             "id": model_id}
+
+        account = transport.resources[accounts["foundryWorkflow"]]
+        account["location"] = self.configuration["location"]
+        self.assert_code("model-owner-mismatch", lambda: self.pre(transport))
+        self.assertFalse(transport.mutations())
+        account["location"] = self.configuration["foundryLocation"]
+
+        document_id = ai_account_ids(self.configuration)[DOCUMENT_ACCOUNT_KEY]
+        self.state["serviceResourceIds"][DOCUMENT_ACCOUNT_KEY] = document_id
+        self.state["serviceLocations"][DOCUMENT_ACCOUNT_KEY] = self.configuration["foundryLocation"]
+        document = {**transport.resources[transport.account_id], "id": document_id, "name": document_id.rsplit("/", 1)[-1]}
+        transport.resources[document_id] = document
+        self.assert_code("model-owner-mismatch", lambda: self.pre(transport))
+        self.assertFalse(transport.mutations())
+        document["kind"] = "FormRecognizer"
+
+        models = self.pre(transport)["modelDeployments"]
+        self.assertTrue(models["modelDeletionVerified"])
+        self.assertEqual(set(models["accounts"]), set(accounts))
+        self.assertEqual({item["resourceId"] for item in models["deployments"]},
+                         {account_id + "/deployments/model-0" for account_id in accounts.values()})
+        self.assertFalse(any(call["id"].startswith(document_id + "/deployments") for call in transport.calls))
+        self.assertEqual({item["kind"] for item in self.post(FakeTransport(self.tombstones()))["softDeletedServices"]},
+                         set(self.state["serviceResourceIds"]))
+
+    def test_unrecorded_foundry_blocks_service_group_cleanup(self):
+        transport = self.model_transport(1)
+        audio = foundry_account_ids(self.configuration)["foundryAudio"]
+        transport.resources[audio] = {**transport.resources[transport.account_id], "id": audio}
+        self.assert_code("foundry-not-recorded", lambda: self.pre(transport))
+        self.assertFalse(transport.mutations())
 
     def test_foreign_page_or_model_blocks_before_any_child_delete(self):
         for mode in ("host", "account", "entry"):

@@ -8,7 +8,7 @@
 
 1. `azd up`による共用基盤の構築、Gateway個別配備、Portal個別配備の終了コードがそれぞれ`0`であることを確認します。今回更新された`.local/<environment>/state/`の`latest.json`、`gateway-deployment.json`、`portal-deployment.json`を、対象Subscriptionとリソースグループに照合します。アプリの記録では`status: deployed`、Portalでは`publicHealthVerified: true`も確認します。
 2. `state/public-dns.json`でGateway・Portal用Aエイリアスの接続先が、`latest.json`の`outputs.gateway.publicIpId`と一致することを確認します。Gateway・Portalの公開ホストを解決し、TLS証明書のSAN・信頼チェーン・有効期限を確認します。
-3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。
+3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・Document Intelligence・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。 [FoundryとDocument Intelligenceの配置](../reference/configuration/capacity/foundry.md)
 
 ## GatewayとPortalの実接続
 
@@ -29,7 +29,7 @@
 | 確認範囲 | 合格条件 |
 | --- | --- |
 | NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。4つのACAの受送信の末尾Deny、App Gatewayから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
-| TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Event Hubsへの必要な通信を確認する。 |
+| TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Document Intelligence・Event Hubsへの必要な通信を確認する。 |
 | Private EndpointとVaultの権限 | 4用途のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用・OBO署名用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。公開TLS Jobの初回発行とApp Gatewayへの証明書反映も確認する。 |
 | 通常HTTP・長時間SSE | 代表APIで合成入力と実際に返ったJSON・SSEの内容を記録する。SSEは標準HTTPS 443の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
 | Event HubsからWORMへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査IDを照合し、合成のJSON・SSEの入出力、連番、終端を読み戻せる。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルのLocked WORM保持設定が適用されている。 |

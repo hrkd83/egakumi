@@ -17,7 +17,7 @@
 | [App Gateway・WAF](capacity/application-gateway.md) | `WAF_v2`、Prevention、20〜30インスタンス | `WAF_v2`、Prevention、1〜2 | `WAF_v2`、Prevention、1〜2 |
 | [Firewall・Policy](capacity/firewall.md) | Premium、TLS検査、IDPS `Deny`、標準の自動スケール | 同左 | 同左 |
 | [APIM](capacity/apim.md) | Classic Premium、12ユニット、内部VNet統合、自動ゾーン分散 | 同SKU・同統合・同ゾーン方式、1ユニット | Classic Developer、内部VNet統合、1ユニット |
-| [Foundry・モデル](capacity/foundry.md) | `S0` 1アカウント。各モデルを最小容量で初期配備し、公開前にクォータと処理量に合わせて配備の容量を調整する | 同じアカウントSKUとモデル／版／配備種別。初期容量は配備ごとの最小値。接続先ごとの経路も少量で検証 | 同じアカウントSKUとモデル／版／配備種別。初期容量は配備ごとの最小値。同じバックエンド機能を確認 |
+| [Foundry・Document Intelligence](capacity/foundry.md) | language・audio・creative・workflowの4アカウントに12・5・5・6件を配備。文書解析用に `FormRecognizer` `S0` 1件を作成。各モデルは最小容量で始め、公開前にクォータと処理量に合わせて調整 | 同じリソース構成・SKU・モデル／版／配備種別。初期容量は配備ごとの最小値。接続先ごとの経路も少量で検証 | 同じリソース構成・SKU・モデル／版／配備種別。初期容量は配備ごとの最小値。同じバックエンド機能を確認 |
 | [ACA](capacity/container-apps.md) | 機能ごとにCPU・メモリ・レプリカ数を配備 | 同じWorkload Profiles環境。常駐アプリのレプリカを縮小 | 開発・試用に必要な最小容量 |
 | [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | 同左 | 同左 |
 | [Azure SQL](capacity/azure-sql.md) | 共有論理サーバー1つ、DBはBroker `GP_Gen5_4`、Portal認証 `GP_Gen5_2`。 | 同じGeneral Purpose、Broker・Portal認証は各 `GP_Gen5_2` | Broker `GP_Gen5_2`。Portal認証はBasic 5 DTU |

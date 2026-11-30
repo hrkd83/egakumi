@@ -457,10 +457,19 @@ class EntraPublicationBoundaryTests(unittest.TestCase):
             "requestRate": {"calls": 1000, "renewalPeriodSeconds": 60},
             "tokensPerMinute": None, "tokenQuota": None,
         }
-        approved = configuration.normalize_configuration(
-            api_fixture(), base_directory=CORE / "infra/config")["apiDefinitions"][0]
+        approved_configuration = configuration.normalize_configuration(api_fixture(), base_directory=CORE / "infra/config")
+        approved = approved_configuration["apiDefinitions"][0]
         approved["name"] = "model"
         config["apiDefinitions"][0] = approved
+        config["services"]["modelDeployments"] = approved_configuration["services"]["modelDeployments"]
+        for model in config["services"]["modelDeployments"]:
+            deployment_id = state["serviceResourceIds"]["foundryLanguage"] + "/deployments/" + model["name"]
+            fixture_test.inventory[deployment_id] = publication_tests.ok({
+                "id": deployment_id, "sku": {"name": model["skuName"]},
+                "properties": {"provisioningState": "Succeeded", "model": {
+                    "name": model["modelName"], "version": model["modelVersion"], "format": model["modelFormat"],
+                }},
+            })
         original = copy.deepcopy(config)
         plan = publish.prepare_plan(config, state)
         self.assertTrue(plan["parameters"]["entraAuthentication"]["value"]["enabled"])

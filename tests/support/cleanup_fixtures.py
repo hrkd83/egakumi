@@ -67,6 +67,7 @@ class ModelTransport(FakeTransport):
         self.account_id = account["id"]
         self.collection_id = self.account_id + "/deployments"
         super().__init__({self.account_id: account, **{item["id"]: item for item in deployments}})
+        self.additional_collections = set()
         self.page_size = page_size
         self.next_link_override = None
         self.inventory_extra = []
@@ -76,16 +77,16 @@ class ModelTransport(FakeTransport):
     def request(self, method, path, *, body=None, headers=None):
         parsed = urlsplit(path)
         resource_id = parsed.path
-        if method == "GET" and resource_id == self.collection_id:
+        if method == "GET" and resource_id in {self.collection_id, *self.additional_collections}:
             self.calls.append({"method": method, "id": resource_id, "path": path, "headers": headers, "body": body})
             forced = self.forced.get((method, resource_id))
             if forced:
                 return {"statusCode": forced, "body": {"error": {"message": "PRIVATE_SENTINEL"}}, "headers": {}}
-            models = [value for key, value in self.resources.items() if key.startswith(self.collection_id + "/")] + self.inventory_extra
+            models = [value for key, value in self.resources.items() if key.startswith(resource_id + "/")] + self.inventory_extra
             start = int(parse_qs(parsed.query).get("$skiptoken", ["0"])[0])
             page = {"value": copy.deepcopy(models[start:start + self.page_size])}
             if start + self.page_size < len(models):
-                page["nextLink"] = "https://management.azure.com" + self.collection_id + "?api-version=2025-06-01&$skiptoken=" + str(start + self.page_size)
+                page["nextLink"] = "https://management.azure.com" + resource_id + "?api-version=2025-06-01&$skiptoken=" + str(start + self.page_size)
                 if self.next_link_override:
                     page["nextLink"] = self.next_link_override
             return {"statusCode": 200, "body": page, "headers": {}}
@@ -247,10 +248,10 @@ class CleanupFixture:
             "monitoring": {"workspaceId": self.workspace_id},
             "serviceResourceIds": {
                 "keyVault": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/kv-test-egakumi",
-                "foundry": self.svc_rg + "/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi",
+                "foundryLanguage": self.svc_rg + "/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi-language",
                 "apim": self.svc_rg + "/providers/Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
             },
-            "serviceLocations": {"keyVault": "japaneast", "foundry": "eastus2", "apim": "japaneast"},
+            "serviceLocations": {"keyVault": "japaneast", "foundryLanguage": "eastus2", "apim": "japaneast"},
             "outputs": {},
         }
 
@@ -262,7 +263,7 @@ class CleanupFixture:
         return {"id": resource_id, "etag": etag, "properties": {"state": mode, "immutabilityPeriodSinceCreationInDays": 2557}}
 
     def model_transport(self, count=2):
-        account_id = self.state["serviceResourceIds"]["foundry"]
+        account_id = self.state["serviceResourceIds"]["foundryLanguage"]
         account = {"id": account_id, "name": account_id.rsplit("/", 1)[1], "type": "Microsoft.CognitiveServices/accounts", "kind": "AIServices", "location": "eastus2",
                    "tags": {"product": "egakumi", "environment": "test"}}
         deployments = [{"id": account_id + "/deployments/model-" + str(index), "name": "model-" + str(index),

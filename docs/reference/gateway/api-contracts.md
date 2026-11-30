@@ -198,7 +198,7 @@ WSSの`websocket.session.models`は、クライアントとカタログが参照
 
 実環境ではMIのRBAC・audience、Private Endpointへの到達、Liveの`session.started`→音声／transcript→`session.closed`、文字起こしの途中／確定イベントを受入する。WebRTCメディアは端末とサービスのICE経路を確認し、WSS接続確認と別に試験する。
 
-TTSはAzure Speech、PII分析はAzure Languageを使う。文書OCRは既存FoundryのDocument Intelligenceを使う独立した`document-analysis-v1`として標準APIへ追加している。開始POSTは202を返し、同じ認証主体と署名チケットによる状態GETで処理状況・完了結果を取得する。Portalはこの照会と再開を扱う。[文書解析の契約](document-analysis.md)・[モデルと専用サービスの区分](foundry-model-catalog.md#モデル配備とazureの専用サービス)
+TTSはaudioのAzure Speech、テキストPII分析はlanguageのAzure Languageを使う。標準APIの `document-analysis-v1` は、専用のDocument Intelligenceリソースを使う。開始POSTは202を返し、同じ認証主体と署名チケットによる状態GETで処理状況・完了結果を取得する。Portalはこの照会と再開を扱う。 [文書解析の契約](document-analysis.md) · [モデルと専用サービスの区分](foundry-model-catalog.md#モデル配備とazureの専用サービス)
 
 ## 認証・Product・テナントの扱い
 

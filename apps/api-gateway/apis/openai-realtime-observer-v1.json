@@ -4,6 +4,7 @@
   "displayName": "Openai Realtime Observer V1",
   "path": "models/openai-realtime/v1/observer",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://cognitiveservices.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

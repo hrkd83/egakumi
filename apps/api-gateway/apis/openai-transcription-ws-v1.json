@@ -4,6 +4,7 @@
   "displayName": "OpenAI Realtime Transcription WebSocket",
   "path": "models/openai-transcription/v1/ws",
   "backendService": "external",
+  "foundry": "foundryAudio",
   "backendAudience": "https://ai.azure.com",
   "productId": "model-users",
   "subscriptionKeyHeader": "api-key",

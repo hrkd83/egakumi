@@ -15,11 +15,24 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/api-gateway/deploy"))
 import api_publication as publish
 from deployment.helpers.configuration import build_bicep_configuration
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids
 from deployment.helpers.apim_authentication import render_service_policy, validate_common_authentication_policy
 from deployment.helpers.apim_common_authentication import render_common_authentication_fragments
 from deployment.helpers.portal_auth_certificate import gateway_obo_vault_origin
 from policy import render_apim_policy
 from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
+
+
+FIXTURE_AI_ACCOUNT_NAMES = {
+    "foundryLanguage": "aif-test-fixture-language",
+    "foundryAudio": "aif-test-fixture-audio",
+    "foundryCreative": "aif-test-fixture-creative",
+    "foundryWorkflow": "aif-test-fixture-workflow",
+    "documentIntelligence": "aif-test-fixture-document",
+}
+FIXTURE_LLM_ACCOUNT = FIXTURE_AI_ACCOUNT_NAMES["foundryLanguage"]
+FIXTURE_OPENAI_DOMAIN = ".".join(("openai", "azure", "com"))
+FIXTURE_LLM_OPENAI_ORIGIN = f"https://{FIXTURE_LLM_ACCOUNT}.{FIXTURE_OPENAI_DOMAIN}"
 
 
 def ok(body, status=200, headers=None):
@@ -73,20 +86,139 @@ def publication_fixture():
             authorization={"mode": "subscriptionKey",
                 "operationConstraints": {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 32768}}})
     names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
-        "foundry": "aif-test-fixture", "project": "proj-test-fixture"}
+        **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"}
     svc = publish._scope(config, "svc")
     ids = {key: svc + "/providers/" + value + "/" + names[key] for key, value in {
         "apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
-        "apimVault": "Microsoft.KeyVault/vaults", "foundry": "Microsoft.CognitiveServices/accounts"}.items()}
+        "apimVault": "Microsoft.KeyVault/vaults"}.items()}
+    ids.update(ai_account_ids(config))
     identity_id = publish._scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-fixture-certificate"
     client_id = "33333333-3333-4333-8333-333333333333"
     state = {**{key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")},
         "apimInstanceId": "abc123", "serviceResourceIds": ids, "outputs": {"names": names, "resourceGroups": config["resourceGroupNames"],
             "cleanup": {"serviceResourceIds": ids}, "services": ids,
-            "endpoints": {"public": "https://fixture.example.com", "foundry": "https://aif-test-fixture.services.ai.azure.com"},
+            "endpoints": {"public": "https://fixture.example.com",
+                          **{key: ai_account_endpoint(key, name) for key, name in FIXTURE_AI_ACCOUNT_NAMES.items()}},
             "certificateIdentity": {"id": identity_id, "clientId": client_id},
             "ingressSecrets": {"enabled": True, "l7IngressEnabled": True, "publicHostName": "fixture.example.com", "realtimeEnabled": True}}}
     return config, state
+
+
+def add_foundry_inventory(inventory, state, tags, principal, *, extra_roles=None):
+    for key, name in FIXTURE_AI_ACCOUNT_NAMES.items():
+        account_id = state["serviceResourceIds"][key]
+        kind = "FormRecognizer" if key == DOCUMENT_ACCOUNT_KEY else "AIServices"
+        properties = {"disableLocalAuth": True, "publicNetworkAccess": "Disabled", "customSubDomainName": name}
+        roles = [publish.COGNITIVE_SERVICES_USER_ROLE if key == DOCUMENT_ACCOUNT_KEY else publish.OPENAI_USER_ROLE,
+                 *(extra_roles or {}).get(key, ())]
+        if key == "foundryLanguage":
+            roles.append(publish.LANGUAGE_READER_ROLE)
+        inventory[account_id] = ok({"id": account_id, "kind": kind, "tags": tags, "properties": properties})
+        inventory[account_id + "/providers/Microsoft.Authorization/roleAssignments"] = ok({"value": [
+            {"properties": {"scope": account_id, "principalId": principal,
+                            "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/" + role}}
+            for role in roles]})
+
+
+class FoundryPublicationTests(unittest.TestCase):
+    def test_backend_origin_and_model_contract_must_share_foundry_account(self):
+        config, state = publication_fixture()
+        api = config["apiDefinitions"][0]
+        api["foundry"] = "foundryCreative"
+        model = {"name": "fixture-model", "foundry": "foundryCreative", "modelName": "fixture-model",
+                 "modelFormat": "OpenAI", "modelVersion": "1", "skuName": "GlobalStandard"}
+        config["services"]["modelDeployments"] = [model]
+        api["authorization"]["operationConstraints"]["invoke"]["allowedModels"] = [model["name"]]
+        plan = publish.prepare_plan(config, state)
+        expected = f"https://{FIXTURE_AI_ACCOUNT_NAMES['foundryCreative']}.{FIXTURE_OPENAI_DOMAIN}/openai/v1"
+        self.assertEqual(plan["parameters"]["apiDefinitions"]["value"][0]["backendUrl"], expected)
+        api.update(backendService="external", backendUrl=expected)
+        self.assertEqual(publish.prepare_plan(config, state)["firewall"]["externalFqdns"], ["sample.azurecontainerapps.io"])
+        api["backendUrl"] = FIXTURE_LLM_OPENAI_ORIGIN + "/openai/v1"
+        with self.assertRaisesRegex(ValueError, "does not match its selected Foundry account"):
+            publish.prepare_plan(config, state)
+        api["backendUrl"] = expected
+        model["foundry"] = "foundryLanguage"
+        with self.assertRaisesRegex(ValueError, "outside its selected Foundry account"):
+            publish.prepare_plan(config, state)
+
+    def test_unrelated_external_override_does_not_inherit_the_api_account(self):
+        config, state = publication_fixture()
+        api = config["apiDefinitions"][0]
+        api["foundry"] = "foundryWorkflow"
+        api["operations"][0]["backendOverride"] = {"backendService": "external", "backendUrl": "https://fallback.example.com"}
+        plan = publish.prepare_plan(config, state)
+        self.assertEqual(plan["firewall"]["externalFqdns"], ["fallback.example.com", "sample.azurecontainerapps.io"])
+
+    def test_roles_and_model_are_verified_at_their_exact_account(self):
+        config, state = publication_fixture()
+        config["services"].update(speechEnabled=True, grantApimFoundryModelsAccess=True, modelDeployments=[{
+            "name": "fixture-audio", "modelName": "fixture-audio", "modelVersion": "1", "modelFormat": "OpenAI",
+            "skuName": "GlobalStandard", "foundry": "foundryAudio",
+        }])
+        principal = "44444444-4444-4444-8444-444444444444"
+        apim = {"identity": {"principalId": principal}}
+        extra_roles = {key: (publish.COGNITIVE_SERVICES_USER_ROLE,)
+                       for key in ("foundryLanguage", "foundryCreative", "foundryWorkflow")}
+        extra_roles["foundryAudio"] = (publish.SPEECH_USER_ROLE,)
+        inventory = {}
+        tags = {"project": publish.PROJECT_NAME, "product": config["productName"], "environment": config["environmentName"]}
+        add_foundry_inventory(inventory, state, tags, principal, extra_roles=extra_roles)
+        audio_id = state["serviceResourceIds"]["foundryAudio"]
+        path = audio_id + "/deployments/fixture-audio"
+        inventory[path] = ok({"id": path, "sku": {"name": "GlobalStandard"}, "properties": {
+            "provisioningState": "Succeeded", "model": {"name": "fixture-audio", "format": "OpenAI", "version": "1"},
+        }})
+        transport = Transport(inventory)
+        publish.verify_foundry_inventory(config, state, apim, transport)
+        self.assertIn(path, [request.split("?")[0] for _, request, _, _ in transport.calls])
+        path = audio_id + "/providers/Microsoft.Authorization/roleAssignments"
+        inventory[path]["body"]["value"][-1]["properties"]["scope"] = state["serviceResourceIds"]["foundryLanguage"]
+        with self.assertRaisesRegex(ValueError, "roles must be prepared on the selected AI accounts"):
+            publish.verify_foundry_inventory(config, state, apim, Transport(inventory))
+
+    def test_document_analysis_resolves_one_dedicated_origin_without_firewall_egress(self):
+        config, state = publication_fixture()
+        doc_api, = load_api_definitions(API_DEFINITION_DIRECTORY / "document-analysis-v1.json")
+        doc_api["apiType"] = "http"
+        config["apiDefinitions"] = [doc_api]
+        plan = publish.prepare_plan(config, state)
+        published, = plan["parameters"]["apiDefinitions"]["value"]
+        cognitive_domain = ".".join(("cognitiveservices", "azure", "com"))
+        expected = f"https://{FIXTURE_AI_ACCOUNT_NAMES[DOCUMENT_ACCOUNT_KEY]}.{cognitive_domain}"
+        self.assertEqual(published["backendUrl"], expected)
+        self.assertEqual([operation["name"] for operation in published["operations"]],
+                         ["analyze_document", "get_document_operation"])
+        self.assertFalse(any("backendOverride" in operation for operation in published["operations"]))
+        self.assertEqual(plan["firewall"]["externalFqdns"], [])
+        doc_api["operations"][1]["backendOverride"] = {"backendService": "foundryCognitive"}
+        with self.assertRaisesRegex(ValueError, "single fixed API backend"):
+            publish.prepare_plan(config, state)
+
+    def test_document_inventory_requires_private_single_service_and_role_without_model_reads(self):
+        config, state = publication_fixture()
+        principal = "44444444-4444-4444-8444-444444444444"
+        apim = {"identity": {"principalId": principal}}
+        tags = {"project": publish.PROJECT_NAME, "product": config["productName"], "environment": config["environmentName"]}
+        inventory = {}
+        add_foundry_inventory(inventory, state, tags, principal)
+        account_id = state["serviceResourceIds"][DOCUMENT_ACCOUNT_KEY]
+        transport = Transport(inventory)
+        publish.verify_foundry_inventory(config, state, apim, transport)
+        self.assertFalse(any(request.startswith(account_id + "/deployments") for _, request, _, _ in transport.calls))
+        roles = account_id + "/providers/Microsoft.Authorization/roleAssignments"
+        for field, value in (("kind", "AIServices"), ("publicNetworkAccess", "Enabled"),
+                             ("customSubDomainName", FIXTURE_LLM_ACCOUNT), ("disableLocalAuth", False),
+                             ("role", publish.OPENAI_USER_ROLE)):
+            changed = copy.deepcopy(inventory)
+            if field == "kind":
+                changed[account_id]["body"][field] = value
+            elif field == "role":
+                changed[roles]["body"]["value"][0]["properties"]["roleDefinitionId"] = "/roleDefinitions/" + value
+            else:
+                changed[account_id]["body"]["properties"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                publish.verify_foundry_inventory(config, state, apim, Transport(changed))
 
 
 class BackendSecretAccessTests(unittest.TestCase):
@@ -226,9 +358,11 @@ class PublicationTests(unittest.TestCase):
         for layer in publish.LAYERS:
             rid = publish._scope(self.config, layer)
             self.inventory[rid] = ok({"id": rid, "tags": {**self.tags, "layer": layer, "azd-env-name": "test"}})
+        principal = "44444444-4444-4444-8444-444444444444"
         self.inventory[ids["apim"]] = ok({"id": ids["apim"], "tags": self.tags,
-            "identity": {"type": "SystemAssigned", "principalId": "44444444-4444-4444-8444-444444444444"},
+            "identity": {"type": "SystemAssigned", "principalId": principal},
             "properties": {"virtualNetworkType": "Internal", "customProperties": {publish.ingress.HTTP2: "false"}}})
+        add_foundry_inventory(self.inventory, self.state, self.tags, principal)
         self.inventory[ids["apim"] + "/policies/policy"] = ok({"properties": {"format": "rawxml", "value": render_service_policy()}})
         for identifier, value in render_common_authentication_fragments(entra_enabled=False).items():
             self.inventory[ids["apim"] + "/policyFragments/" + identifier] = ok({"properties": {"format": "rawxml", "value": value}})
@@ -258,7 +392,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_render_uses_owned_outputs_and_contains_no_secret_values_or_core_resource_templates(self):
         params = self.plan["parameters"]
-        self.assertEqual(params["apiDefinitions"]["value"][0]["backendUrl"], "https://aif-test-fixture.openai.azure.com/openai/v1")
+        self.assertEqual(params["apiDefinitions"]["value"][0]["backendUrl"], FIXTURE_LLM_OPENAI_ORIGIN + "/openai/v1")
         self.assertEqual(self.plan["azureRequests"], 0)
         self.assertEqual(self.plan["firewall"]["externalFqdns"], ["sample.azurecontainerapps.io"])
         self.assertIn(".vault.azure.net/secrets/core-realtime-ticket-key", params["realtimeTicketSecretIdentifier"]["value"])
@@ -280,7 +414,7 @@ class PublicationTests(unittest.TestCase):
     def test_standard_service_names_share_the_environment_product_stem(self):
         self.assertEqual(self.plan["parameters"]["names"]["value"], {
             "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
-            "foundry": "aif-test-fixture", "project": "proj-test-fixture"})
+            **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"})
         state = copy.deepcopy(self.state)
         state["outputs"]["names"]["additionalService"] = "fixture-extra"
         self.assertEqual(publish.prepare_plan(self.config, state), self.plan)
@@ -767,7 +901,8 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(published["operations"][0]["backendOverride"]["backendUrl"], "https://speech.example.com/api")
         operation["backendOverride"] = {"backendService": "foundryCognitive"}
         published = publish.prepare_plan(config, self.state)["parameters"]["apiDefinitions"]["value"][0]
-        self.assertEqual(published["operations"][0]["backendOverride"]["backendUrl"], "https://aif-test-fixture.cognitiveservices.azure.com")
+        cognitive_origin = "https://" + FIXTURE_LLM_ACCOUNT + ".cognitiveservices.azure.com"
+        self.assertEqual(published["operations"][0]["backendOverride"]["backendUrl"], cognitive_origin)
         self.assertNotIn("backendUrl", operation["backendOverride"])
 
     def test_operation_backends_reject_credential_urls_before_publication(self):
@@ -797,7 +932,7 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(built, original)
             expected = copy.deepcopy(original)
             if expected["backendService"] == "foundryOpenAi":
-                expected["backendUrl"] = "https://aif-test-fixture.openai.azure.com/openai/v1"
+                expected["backendUrl"] = FIXTURE_LLM_OPENAI_ORIGIN + "/openai/v1"
             self.assertEqual(published, expected)
 
     def test_api_plan_requires_applied_permanent_http_ingress(self):
@@ -1143,15 +1278,15 @@ class PublicationTests(unittest.TestCase):
         plan = publish.prepare_plan(config, self.state)
         for failure in (None, "model-name", "model-version", "model-format", "sku", "state", "role", "localAuth"):
             inventory = copy.deepcopy(self.inventory)
-            principal = "44444444-4444-4444-8444-444444444444"
-            inventory[plan["apimId"]]["body"]["identity"]["principalId"] = principal
-            foundry_id = self.state["serviceResourceIds"]["foundry"]
-            inventory[foundry_id] = ok({"id": foundry_id, "tags": self.tags, "properties": {"disableLocalAuth": failure != "localAuth"}})
-            roles = ["f2dc8367-1007-4938-bd23-fe263f013447", "a97b65f3-24c7-4388-baec-2e87135dc908"]
-            if failure == "role": roles.pop()
-            inventory[foundry_id + "/providers/Microsoft.Authorization/roleAssignments"] = ok({"value": [
-                {"properties": {"scope": foundry_id, "principalId": principal,
-                    "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/" + role}} for role in roles]})
+            principal = inventory[plan["apimId"]]["body"]["identity"]["principalId"]
+            extra_roles = {"foundryAudio": (publish.SPEECH_USER_ROLE,),
+                           "foundryCreative": (publish.COGNITIVE_SERVICES_USER_ROLE,),
+                           "foundryWorkflow": (publish.COGNITIVE_SERVICES_USER_ROLE,)}
+            if failure != "role":
+                extra_roles["foundryLanguage"] = (publish.COGNITIVE_SERVICES_USER_ROLE,)
+            add_foundry_inventory(inventory, self.state, self.tags, principal, extra_roles=extra_roles)
+            foundry_id = self.state["serviceResourceIds"]["foundryLanguage"]
+            inventory[foundry_id]["body"]["properties"]["disableLocalAuth"] = failure != "localAuth"
             rid = foundry_id + "/deployments/gpt-6.1-sol"
             # The operator changed capacity after initial provisioning; the
             # public configuration retains its original allocation of 1.
@@ -1272,7 +1407,7 @@ class PublicationTests(unittest.TestCase):
             "modelVersion": "1", "modelFormat": "Cohere", "skuName": "GlobalStandard", "capacity": 1}]}
         plan = publish.prepare_plan(config, self.state)
         inventory = copy.deepcopy(self.inventory)
-        foundry_id = self.state["serviceResourceIds"]["foundry"]
+        foundry_id = self.state["serviceResourceIds"]["foundryLanguage"]
         inventory[foundry_id] = ok({"id": foundry_id, "tags": self.tags, "properties": {"disableLocalAuth": True}})
         rid = foundry_id + "/deployments/" + name
         inventory[rid] = ok({"id": rid, "sku": {"name": "GlobalStandard", "capacity": 1}, "properties": {

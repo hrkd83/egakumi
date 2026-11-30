@@ -66,7 +66,7 @@ pwsh -NoProfile -File scripts/deployment/helpers/set-app-insights-cap.ps1 -Check
 
 | 担当 | 必要な準備 |
 | --- | --- |
-| Azure構築担当 | 対象SubscriptionのOwner相当のAzure RBAC。RG／設備、RBAC割当、RP登録、対象Key Vault／Foundry／APIMの削除・purgeを許可できること |
+| Azure構築担当 | 対象SubscriptionのOwner相当のAzure RBAC。RG／設備、RBAC割当、RP登録、対象Key Vault／Foundry／Document Intelligence／APIMの削除・purgeを許可できること |
 | Entra担当 | アプリ登録・設定と、採用する委任権限のテナント全体同意を実施できること。開発者のEntra管理ロール保有は前提にしない |
 | DNS担当 | Azure Public DNSの公開ゾーン・NS委任・DNS-01用UAMIと権限を準備できること。構築実行者のAレコード編集権限も確認する |
 | ネットワーク担当 | IP重複・外向き通信・組織のAzure Policy／閉域化要件を確認すること |

@@ -19,7 +19,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             'gatewayPlan': {},
             'ingressMonitoringPlan': {},
             'ingressSecrets': {'enabled': False},
-            'endpoints': {'foundry': 'https://backend.example.com', 'public': ''},
+            'endpoints': {'foundryLanguage': 'https://backend.example.com', 'public': ''},
         }
         self.gateway = {
             'id': gateway_id(self.config),
@@ -137,8 +137,9 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         state.update(apimInstanceId=lifecycle.apim_instance_id(config), gatewayPlan=outputs['gatewayPlan'],
                      ingressMonitoringPlan=outputs['ingressMonitoringPlan'])
         state_path = self.path / 'public-ingress-pending.json'
+        state_path.touch()
+        lifecycle.protect_serial_storage(state_path)
         state_path.write_text(json.dumps(state), encoding='utf-8')
-        state_path.chmod(0o600)
         self.workspace.checked.side_effect = lambda path: path
         operation = {
             'id': lifecycle.public_ingress_deployment_id(config),

@@ -4,17 +4,10 @@ VMサイズとイメージの互換性、空きクォータ、既存モデルへ
 """
 
 import copy
-import importlib.util
 import json
 import unittest
 from urllib.parse import parse_qs, urlparse
-from tests import REPOSITORY
-
-
-CORE = REPOSITORY
-spec = importlib.util.spec_from_file_location("core_capacity", CORE / "scripts/deployment/helpers/capacity.py")
-capacity = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(capacity)
+from scripts.deployment.helpers import capacity
 
 
 def fixtures():
@@ -110,7 +103,7 @@ class CapacityTests(unittest.TestCase):
             "vm": {"id": prefix + "-maint/providers/Microsoft.Compute/virtualMachines/vm-test-egakumi-mgmt",
                    "name": "vm-test-egakumi-mgmt", "type": "Microsoft.Compute/virtualMachines", "location": "japaneast",
                    "properties": {"hardwareProfile": {"vmSize": "Standard_D2as_v6"}}},
-            "modelDeployments": [{"id": prefix + "-svc/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi/deployments/" + deployment["name"],
+            "modelDeployments": [{"id": prefix + "-svc/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi-language/deployments/" + deployment["name"],
                                   "name": deployment["name"], "type": "Microsoft.CognitiveServices/accounts/deployments",
                                   "sku": {"name": deployment["skuName"], "capacity": deployment["capacity"]},
                                   "properties": {"provisioningState": "Succeeded", "model": {"format": deployment["modelFormat"], "name": deployment["modelName"], "version": deployment["modelVersion"]}}}],
@@ -173,6 +166,44 @@ class CapacityTests(unittest.TestCase):
         row = report["models"][0]
         self.assertEqual((row["action"], row["capacity"], row["quota"]["requested"]), ("preserve", 17, 0))
         self.assertFalse(any(call[:4] == ["az", "rest", "--method", "get"] for call in runner.calls))
+
+    def test_capacity_credit_is_only_given_for_the_selected_foundry(self):
+        config, responses = fixtures()
+        existing = self.allocated(config)
+        deployment = config["services"]["modelDeployments"][0]
+        deployment["foundry"] = "foundryWorkflow"
+        report, _ = self.check(config, responses, existing, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["modelDeploymentsToCreate"], [deployment])
+        self.assertEqual(report["models"][0]["additionalCapacity"], 1)
+
+        original = existing["modelDeployments"][0]
+        moved = copy.deepcopy(original)
+        moved["id"] = moved["id"].replace("/aif-test-egakumi-language/", "/aif-test-egakumi-workflow/")
+        moved["sku"]["capacity"] = 7
+        existing["modelDeployments"].append(moved)
+        report, _ = self.check(config, responses, existing, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["modelDeploymentsToCreate"], [])
+        self.assertEqual(report["models"][0]["capacity"], 7)
+
+    def test_manual_deployments_count_against_target_accounts_slot_limit(self):
+        config, responses = fixtures()
+        existing = self.allocated(config)
+        deployment = config["services"]["modelDeployments"][0]
+        deployment["foundry"] = "foundryWorkflow"
+        original = existing["modelDeployments"][0]
+        workflow_id = original["id"].replace("/aif-test-egakumi-language/", "/aif-test-egakumi-workflow/")
+        for index in range(32):
+            name = f"manual-fixture-{index}"
+            existing["modelDeployments"].append({
+                **original, "name": name, "id": workflow_id.rsplit("/", 1)[0] + "/" + name,
+            })
+        report, _ = self.check(config, responses, existing, initialize_models=True)
+        self.assertIn(
+            {"target": "foundry.foundryWorkflow", "code": "MODEL_DEPLOYMENT_LIMIT_EXCEEDED"}, report["issues"],
+        )
+        self.assertNotIn("modelDeploymentsToCreate", report)
 
     def test_standard_reapply_stops_for_changed_or_incomplete_existing_models(self):
         for section, field, value in (("sku", "capacity", 0), ("sku", "name", "GlobalStandard"),

@@ -17,6 +17,7 @@ from deployment import lifecycle
 from deployment.helpers import cleanup
 from deployment.helpers import prepare_secrets as secret_preparation
 from deployment.helpers.configuration import normalize_configuration
+from deployment.helpers.foundry_accounts import ai_account_ids
 from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
 
 
@@ -258,13 +259,16 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_monitoring_state_keeps_expected_cleanup_ids_before_services_exist(self):
         outputs = self.outputs()
+        ai_accounts = ai_account_ids(self.config)
+        outputs["cleanup"]["serviceResourceIds"].update(ai_accounts)
         self.assertNotIn("services", outputs)
         actual = lifecycle.state_from_outputs(self.config, outputs)
         self.assertEqual(actual["serviceResourceIds"], outputs["cleanup"]["serviceResourceIds"])
-        self.assertEqual(set(actual["serviceResourceIds"]), {"keyVault", "apimVault", "certificateVault", "foundry", "apim"})
+        self.assertEqual(set(actual["serviceResourceIds"]), {"keyVault", "apimVault", "certificateVault", "apim", *ai_accounts})
         self.assertTrue(actual["serviceResourceIds"]["certificateVault"].endswith(f"/vaults/kv-{self.config['resourceStem']}-tls"))
         self.assertEqual(actual["serviceLocations"], {
-            "keyVault": "japaneast", "apimVault": "japaneast", "certificateVault": "japaneast", "foundry": "eastus2", "apim": "japaneast"})
+            "keyVault": "japaneast", "apimVault": "japaneast", "certificateVault": "japaneast", "apim": "japaneast",
+            **dict.fromkeys(ai_accounts, "eastus2")})
         self.assertNotIn("sshPublicKeyFile", json.dumps(actual))
 
     def test_registered_providers_only_read_and_never_register(self):
@@ -454,7 +458,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_capacity_reads_all_model_pages_only_from_exact_recorded_account(self):
         self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        account = self.outputs()["cleanup"]["serviceResourceIds"]["foundry"]
+        account = self.outputs()["cleanup"]["serviceResourceIds"]["foundryLanguage"]
         next_link = "https://management.azure.com" + account + "/deployments?api-version=2025-06-01&$skiptoken=fixture"
         items = [{"name": "first"}, {"name": "second"}]
         transport = ScriptedTransport([
@@ -464,6 +468,25 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         ])
         with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
             lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": self.outputs()["cleanup"]}})
+        self.assertEqual(verify.call_args.kwargs["existing_resources"]["modelDeployments"], items)
+        self.assertFalse(transport.mutations())
+
+    def test_capacity_reads_each_recorded_account_for_the_split_catalog(self):
+        self.config["capacityProfile"] = "stg"
+        accounts = lifecycle.foundry_account_ids(self.config)
+        self.config["services"]["modelDeployments"] = [
+            {"name": f"fixture-{index}", "foundry": key}
+            for index, key in enumerate(accounts)
+        ]
+        cleanup = self.outputs()["cleanup"]
+        cleanup["serviceResourceIds"].update(ai_account_ids(self.config))
+        items = [{"id": f"{accounts[model['foundry']]}/deployments/{model['name']}", "name": model["name"]}
+                 for model in self.config["services"]["modelDeployments"]]
+        transport = ScriptedTransport([{"statusCode": 404, "body": {}}] + [
+            {"statusCode": 200, "body": {"value": [item]}} for item in items
+        ])
+        with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
+            lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": cleanup}})
         self.assertEqual(verify.call_args.kwargs["existing_resources"]["modelDeployments"], items)
         self.assertFalse(transport.mutations())
 
@@ -501,7 +524,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             with self.subTest(foreign_output=foreign_output):
                 current = copy.deepcopy(cleanup)
                 if foreign_output:
-                    current["serviceResourceIds"]["foundry"] = current["serviceResourceIds"]["foundry"].replace("rg-test-egakumi-svc", "rg-unrelated-prod-svc")
+                    current["serviceResourceIds"]["foundryLanguage"] = current["serviceResourceIds"]["foundryLanguage"].replace("rg-test-egakumi-svc", "rg-unrelated-prod-svc")
                 transport = ScriptedTransport([
                     {"statusCode": 404, "body": {}},
                     {"statusCode": 200, "body": {"value": [], "nextLink": "https://management.azure.com/subscriptions/another/resourceGroups/other/providers/Microsoft.CognitiveServices/accounts/other/deployments"}},
@@ -515,7 +538,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_capacity_rejects_missing_inventory_or_missing_continuation_page(self):
         self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
         cleanup = self.outputs()["cleanup"]
-        continuation = cleanup["serviceResourceIds"]["foundry"] + "/deployments?api-version=2025-06-01&$skiptoken=fixture"
+        continuation = cleanup["serviceResourceIds"]["foundryLanguage"] + "/deployments?api-version=2025-06-01&$skiptoken=fixture"
         for pages in (
             [{"statusCode": 200, "body": {}}],
             [{"statusCode": 200, "body": {"value": [{"name": "first"}], "nextLink": continuation}}, {"statusCode": 404, "body": {}}],

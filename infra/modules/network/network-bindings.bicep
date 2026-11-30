@@ -31,7 +31,7 @@ param apimPrivateIp string
 @description('APIM 自身の完全なゲートウェイ名。azure-api.net 全体を独自 DNS で上書きしないでください。')
 param apimGatewayFqdn string
 @minLength(1)
-@description('Foundry PE に割り当てられた全 IP。OpenAI / Cognitive / Services の通信先を漏れなく許可します。')
+@description('Foundry と Document Intelligence の PE に割り当てられた全 IP。OpenAI / Cognitive / Services の通信先を許可します。')
 param foundryPrivateIps array
 @minLength(1)
 @description('共用Key Vault PEの全IP。ACAや管理VMの接続に使います。')
