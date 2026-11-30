@@ -1,7 +1,8 @@
-"""Entra設定の基盤所有、独立checkpoint、完全型付きreadbackを合成ARMで検証する。"""
+"""GatewayのEntra設定、独立checkpoint、型付きreadbackを合成ARMで検証する。"""
 import copy
 import json
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 import tests.gateway.publication.test_publish_apis as legacy
@@ -11,6 +12,7 @@ from deployment.helpers.apim_authentication import (
     ENTRA_NAMED_VALUES, render_service_policy, validate_entra_named_values,
 )
 import entra_publication as publication
+from deployment import deploy_gateway
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.arm_helpers import PolicyExpression
 from deployment.helpers.apim_audit import render_audit_fragments
@@ -24,7 +26,8 @@ publish = legacy.publish
 def configured():
     base = legacy.PublicationTests("runTest")
     base.setUp()
-    base.config["entraTenantId"] = "33333333-3333-4333-8333-333333333333"
+    base.config["tenantId"] = "33333333-3333-4333-8333-333333333333"
+    base.state["tenantId"] = base.config["tenantId"]
     base.config["gateway"]["authentication"]["entra"] = {
         "audience": "44444444-4444-4444-8444-444444444444", "requiredScope": "Gateway.Invoke",
         "userLimits": {"requestRate": {"calls": 25, "renewalPeriodSeconds": 60},
@@ -70,7 +73,7 @@ class EntraFoundationPublicationTests(unittest.TestCase):
         _, plan, _ = configured()
         self.assertEqual(set(plan["entraNamedValues"]), set(ENTRA_NAMED_VALUES))
         self.assertEqual(plan["commonAuthentication"], {"core-subscription-key-header": "api-key"})
-        self.assertEqual(plan["entraNamedValues"]["core-entra-tenant-id"], plan["entraTenantId"])
+        self.assertEqual(plan["entraNamedValues"]["core-entra-tenant-id"], plan["tenantId"])
         self.assertNotIn("entraNamedValues", plan["parameters"])
 
     def test_publication_template_cannot_write_any_foundation_entra_value(self):
@@ -241,7 +244,7 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
         template = compile_bicep("apps/api-gateway/deploy/entra-named-values.bicep")
         _, plan, _ = configured()
         entra = {key: value for key, value in plan["entraAuthentication"].items() if key in ("audience", "requiredScope", "userLimits")}
-        parameters = {"apimName": "fixture", "tenantId": plan["entraTenantId"], "entra": entra}
+        parameters = {"apimName": "fixture", "tenantId": plan["tenantId"], "entra": entra}
         expression = PolicyExpression("[variables('settings')]", template.get("variables", {}))
         settings = expression.evaluate(parameters)
         self.assertEqual(validate_entra_named_values(settings), plan["entraNamedValues"])
@@ -260,23 +263,40 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
             actual[name] = properties["value"]
         self.assertEqual(validate_entra_named_values(actual), plan["entraNamedValues"])
 
-    def test_formal_entrances_use_same_module_before_api_publication(self):
+    def test_gateway_installs_entra_settings_after_schema_and_before_api_publication(self):
         shared = compile_bicep("apps/api-gateway/deploy/entra-named-values.bicep")
-        foundation = compile_bicep("infra/main.bicep")
         gateway = compile_bicep("apps/api-gateway/deploy/main.bicep")
         settings = compile_bicep("apps/api-gateway/deploy/apim-settings.bicep")
-        foundation_entry = self.module(foundation, shared)
         gateway_entry = self.module(gateway, settings)
         settings_entry = self.module(settings, shared)
-        self.assertTrue(any("services" in value for value in foundation_entry["dependsOn"]))
-        self.assertIn("deployCore", foundation_entry["condition"])
-        self.assertIn("entra", foundation_entry["condition"])
-        self.assertIn("deployApplication", gateway_entry["condition"])
-        self.assertIn("entra", settings_entry["condition"])
-        for entry in (foundation_entry, gateway_entry):
-            parameter = "tenantId" if entry is foundation_entry else "entraTenantId"
-            self.assertIn("entraTenantId", entry["properties"]["parameters"][parameter]["value"])
-            self.assertIn("azureTenantId", entry["properties"]["parameters"][parameter]["value"])
+        self.assertEqual(gateway_entry["condition"], "[parameters('deployApplication')]")
+        self.assertTrue(any("gateway-broker" in dependency for dependency in gateway_entry["dependsOn"]))
+        self.assertEqual(settings_entry["condition"], "[contains(parameters('authentication'), 'entra')]")
+        self.assertEqual(gateway_entry["properties"]["parameters"]["tenantId"]["value"],
+                         "[parameters('configuration').tenantId]")
+        self.assertEqual(settings_entry["properties"]["parameters"]["tenantId"]["value"], "[parameters('tenantId')]")
+        self.assertEqual(settings_entry["properties"]["parameters"]["entra"]["value"], "[parameters('authentication').entra]")
+
+        base, _, _ = configured()
+        calls = []
+
+        def deploy(_config, values, _template, _transport):
+            calls.append(('gateway', values['deployApplication']))
+            return {}
+
+        with mock.patch.object(deploy_gateway, 'checked', return_value={'name': 'execution'}), \
+                mock.patch.object(deploy_gateway, 'configure_gateway_waf', return_value={}):
+            deploy_gateway.deploy_release(
+                base.config, base.state, {'deployApplication': False, 'imageDigest': ''},
+                {'gateway': gateway, 'apis': {}}, object(), deploy=deploy,
+                schema_wait=lambda *_: calls.append('schema-ready'),
+                readiness_wait=lambda *_: calls.append('broker-ready'),
+                refresh=lambda *_: calls.append('apim-settings-ready'),
+                publish=lambda *_: calls.append('publish'),
+                client_prepare=lambda *_, **_options: None, progress=lambda *_, **_options: None,
+            )
+        self.assertEqual(calls, [('gateway', False), 'schema-ready', ('gateway', True),
+                                 'broker-ready', 'apim-settings-ready', 'publish'])
 
 
 if __name__ == "__main__":

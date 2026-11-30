@@ -18,8 +18,7 @@ import urllib.request
 import uuid
 
 
-ACTIONS = {"tls": {"initial", "renew", "check"},
-           "portal": {"initial", "prepare", "inspect", "activate", "retire"}}
+ACTIONS = {"initial", "renew", "check"}
 LEASE_SECONDS = 60
 POLL_SECONDS = 15
 MAX_RESULT_BYTES = 64 * 1024
@@ -190,25 +189,15 @@ class Lease:
             self.change("release", **{"x-ms-lease-id": self.identifier})
 
 
-def validate_result(mode, action, result):
-    if not isinstance(result, dict):
+def validate_result(result):
+    expected = {"certificateId", "secretId", "certificateThumbprint", "notBefore", "expires",
+                "publicCertificate", "dnsNames"}
+    if not isinstance(result, dict) or set(result) != expected:
         raise JobError("invalid-worker-result")
-    if mode == "portal" and action == "retire":
-        if set(result) != {"retired", "keyId"} or result["retired"] is not True or not isinstance(result["keyId"], str):
-            raise JobError("invalid-worker-result")
-        return
-    reference = "secretId" if mode == "tls" else "keyId"
-    common = {"certificateId", "certificateThumbprint", "notBefore", "expires", "publicCertificate"}
-    expected = common | {reference}
-    if mode == "tls":
-        expected.add("dnsNames")
-        names = result.get("dnsNames")
-        if (not isinstance(names, list) or not names or
-                any(not isinstance(name, str) or not name for name in names)):
-            raise JobError("invalid-worker-result")
-    if set(result) != expected:
+    names = result["dnsNames"]
+    if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
         raise JobError("invalid-worker-result")
-    for name in ("certificateId", reference, "certificateThumbprint", "publicCertificate"):
+    for name in ("certificateId", "secretId", "certificateThumbprint", "publicCertificate"):
         if not isinstance(result[name], str) or not result[name]:
             raise JobError("invalid-worker-result")
     if (not re.fullmatch(r"[a-f0-9]{40}", result["certificateThumbprint"])
@@ -251,10 +240,10 @@ def run_worker(lease, mode, action):
 
 def run(env):
     mode, action = env["CERTIFICATE_MODE"], env["CERTIFICATE_ACTION"]
-    if action not in ACTIONS.get(mode, ()):
+    if mode != "tls" or action not in ACTIONS:
         raise JobError("invalid-mode-or-action")
     attempt = env.get("CERTIFICATE_ATTEMPT_ID")
-    scheduled = not attempt and mode == "tls" and action == "renew"
+    scheduled = not attempt and action == "renew"
     if scheduled:
         attempt = uuid.uuid4().hex
     if not re.fullmatch(r"[a-f0-9]{32}", attempt or ""):
@@ -263,17 +252,17 @@ def run(env):
     origin = Storage(env)
     name = "receipts/" + attempt + ".json"
     expectation = {"attemptId": attempt, "mode": mode, "action": action}
-    with Lease(origin, "locks/" + mode + ".lock") as lease:
+    with Lease(origin, "locks/tls.lock") as lease:
         previous = origin.read_json(name)
         if previous is not None:
             if set(previous) != set(expectation) | {"result"} or any(previous[k] != v for k, v in expectation.items()):
                 raise JobError("unrelated-existing-receipt")
-            validate_result(mode, action, previous["result"])
+            validate_result(previous["result"])
             return "already-succeeded"
 
         schedule_name = "state/tls-schedule.json"
         interval = json.loads(env["CERTIFICATE_CONFIG_JSON"]).get("renewIntervalHours", 12)
-        if mode == "tls" and (type(interval) is not int or not 1 <= interval <= 24):
+        if type(interval) is not int or not 1 <= interval <= 24:
             raise JobError("invalid-renewal-interval")
         if scheduled and 24 % interval:
             schedule = origin.read_json(schedule_name)
@@ -285,11 +274,10 @@ def run(env):
                     return "not-due"
 
         result = run_worker(lease, mode, action)
-        validate_result(mode, action, result)
+        validate_result(result)
         lease.verify()
         origin.write_json(name, {**expectation, "result": result}, new=True)
-        if mode == "tls":
-            print(f"certificate-job-expiry-unix:{result['expires']}", flush=True)
+        print(f"certificate-job-expiry-unix:{result['expires']}", flush=True)
         if scheduled and 24 % interval:
             origin.write_json(schedule_name, {"checkedAt": int(time.time())})
         return "succeeded"

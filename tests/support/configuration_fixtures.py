@@ -10,12 +10,27 @@ from deployment.helpers import configuration
 from deployment.helpers.capacity_profiles import compose_capacity_options
 
 
+def bind_dns_subscription(certificate, subscription):
+    """公開例の検証ゾーンとDNSサブスクリプションに同じ合成IDを設定する。"""
+    certificate["azureDnsSubscriptionId"] = subscription
+    _, _, remainder = certificate["azureDnsValidationZoneResourceId"].partition("/resourceGroups/")
+    certificate["azureDnsValidationZoneResourceId"] = f"/subscriptions/{subscription}/resourceGroups/{remainder}"
+
+
 def bind_credential_fixture_id(parameters):
-    """公開例のCredentialアプリ欄へ合成IDを入れる。"""
-    auth = parameters.get("gateway", {}).get("authentication", {})
-    credential = auth.get("credentialLogin", {}).get("identity", {})
-    if credential.get("clientId", "").startswith("<ENTRA_"):
-        credential["clientId"] = str(UUID(int=10, version=4))
+    """基盤構築後に登録するアプリの合成IDを入れる。"""
+    auth = parameters["gateway"].setdefault("authentication", {})
+    auth.setdefault("entra", {"audience": str(UUID(int=8, version=4))})
+    auth.setdefault("credentialLogin", {"identity": {"clientId": str(UUID(int=10, version=4))}})
+    parameters.setdefault("credentialProviders", {}).setdefault("graphDelegated", {"clientId": str(UUID(int=9, version=4))})
+    parameters["sqlAdministration"]["entraDbaGroupId"] = str(UUID(int=12, version=4))
+
+
+def credential_login_fixture(provider):
+    """接続先のOAuthアプリと独立した本人確認用の合成登録を返す。"""
+    return {"providerNames": [provider], "identity": {
+        "clientId": str(UUID(int=10, version=4)),
+    }}
 
 
 def profile_options(profile="dev", repository=CORE):
@@ -31,13 +46,12 @@ def public_parameters(profile="dev"):
     """公開paramsの構造を保ち、置き換え必須の欄だけへ合成値を入れる。"""
     parameters = json.loads((CORE / "params" / f"{profile}.example.json").read_text(encoding="utf-8"))
     parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-    parameters["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-    parameters["entraTenantId"] = parameters["azureTenantId"]
+    parameters["tenantId"] = "99999999-9999-4999-8999-999999999999"
     parameters["services"]["apimInstanceId"] = "abc123"
+    bind_credential_fixture_id(parameters)
     parameters["gateway"]["authentication"]["entra"]["audience"] = "33333333-3333-4333-8333-333333333333"
     parameters["credentialProviders"]["graphDelegated"]["clientId"] = "44444444-4444-4444-8444-444444444444"
-    bind_credential_fixture_id(parameters)
-    parameters["certificate"]["azureDnsSubscriptionId"] = parameters["subscriptionId"]
+    bind_dns_subscription(parameters["certificate"], parameters["subscriptionId"])
     parameters["certificate"]["azureDnsManagedIdentityResourceId"] = (
         "/subscriptions/" + parameters["subscriptionId"] +
         "/resourceGroups/rg-dns-fixture/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-dns-fixture")
@@ -71,9 +85,9 @@ def fixture():
     value["services"].update(vaultRetentionDays=7, vaultPurgeProtection=False)
     # The published sample deliberately requires the adopter's target IDs.
     value["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-    value["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-    value["entraTenantId"] = value["azureTenantId"]
-    value["certificate"]["azureDnsSubscriptionId"] = value["subscriptionId"]
+    value["tenantId"] = "99999999-9999-4999-8999-999999999999"
+    value["sqlAdministration"]["entraDbaGroupId"] = str(UUID(int=12, version=4))
+    bind_dns_subscription(value["certificate"], value["subscriptionId"])
     value["certificate"]["azureDnsManagedIdentityResourceId"] = (
         "/subscriptions/" + value["subscriptionId"] +
         "/resourceGroups/rg-dns-fixture/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-dns-fixture")
@@ -86,7 +100,7 @@ def fixture():
     # 基礎fixtureはCMを使わず、接続試験ではconnection_fixtureで追加する。
     value["credentialProviders"] = []
     value["gateway"]["authentication"].pop("credentialLogin", None)
-    # 汎用試験はEntra追加前の入力互換も扱う。Entra試験で別途追加する。
+    # 汎用試験では業務API向けの委任認証を明示的に使わない。認証試験で追加する。
     value["gateway"]["authentication"].pop("entra", None)
     value["portal"].pop("authentication", None)
     value["certificate"].pop("domainNames", None)
@@ -145,11 +159,11 @@ def connection_fixture():
     raw = fixture()
     raw["credentialProviders"] = [{
         "name": "approved-oauth", "displayName": "Approved personal connection", "identityProvider": "aad",
-        "clientId": "44444444-4444-4444-8444-444444444444", "clientSecretFile": "../secrets/downstream-client.txt",
-        "oauthTenantId": raw["azureTenantId"], "resourceUri": "https://graph.microsoft.com", "scopes": "User.Read",
+        "clientId": "44444444-4444-4444-8444-444444444444",
+        "oauthTenantId": raw["tenantId"], "resourceUri": "https://graph.microsoft.com",
         "connectionNames": [], "identityEndpoint": "https://graph.microsoft.com/v1.0/me", "identityIdProperty": "id",
     }]
-    raw["gateway"]["authentication"]["credentialLogin"] = {"providerNames": ["approved-oauth"]}
+    raw["gateway"]["authentication"]["credentialLogin"] = credential_login_fixture("approved-oauth")
     raw["apiDefinitions"] = [{
         "name": "profile", "displayName": "Registered owner profile", "path": "tools/profile/v1",
         "backendService": "external", "backendUrl": "https://graph.microsoft.com/v1.0", "backendAudience": "https://graph.microsoft.com",

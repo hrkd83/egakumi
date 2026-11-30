@@ -25,7 +25,7 @@ def contract():
 
 class ApiContractConfigurationTests(unittest.TestCase):
     def normalize(self, api):
-        return _apis([api],TENANT,{'text-model','vision-model'},'https://gateway.example.com',
+        return _apis([api],{'text-model','vision-model'},'https://gateway.example.com',
             {'subscriptionKeyHeader':'api-key'})[0]
 
     def test_request_body_size_check_preserves_explicit_modes_and_existing_default(self):
@@ -158,7 +158,7 @@ class ApiContractConfigurationTests(unittest.TestCase):
     def test_model_routing_requires_routes_for_every_allowed_model(self):
         from catalog.standard_apis import load_api_definitions, API_DEFINITION_DIRECTORY
         base = next(api for api in load_api_definitions(API_DEFINITION_DIRECTORY) if api['name'] == 'blackforest-images-v1')
-        normalize = lambda api: _apis([api], TENANT, {'FLUX.2-flex', 'FLUX.2-pro'},
+        normalize = lambda api: _apis([api], {'FLUX.2-flex', 'FLUX.2-pro'},
             'https://gateway.example.com', {'subscriptionKeyHeader': 'api-key'})
         self.assertEqual(normalize(base)[0]['backendService'], 'foundryServices')
         for mutation in ('missing-entry', 'missing-route', 'invalid-route'):

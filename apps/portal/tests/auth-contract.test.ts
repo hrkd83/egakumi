@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { getSchema, parseAdditionalUserInputFromProviderProfile } from "better-auth/db";
@@ -10,11 +11,13 @@ import { portalAuthModels } from "../lib/auth-schema.ts";
 const environment = {
   baseURL: "https://portal.example.invalid", secret: "test-only-32-characters-long-secret",
   microsoftTenantId: "11111111-1111-4111-8111-111111111111",
-  microsoftClientId: "22222222-2222-4222-8222-222222222222", microsoftClientSecret: "test-only",
+  microsoftClientId: "22222222-2222-4222-8222-222222222222", authIdentityClientId: randomUUID(),
 };
-const options = createPortalAuthOptions(environment, undefined);
+const options = createPortalAuthOptions(environment, undefined, async () => "synthetic-assertion");
 
-test("PortalはOIDCのみを要求し、Graph・リフレッシュトークン・メールパスワード認証を使わない", () => {
+test("PortalログインはアプリのアサーションとOIDCスコープを使う", async () => {
+  assert.equal(await options.socialProviders.microsoft.clientAssertion(), "synthetic-assertion");
+  assert.equal("clientSecret" in options.socialProviders.microsoft, false);
   assert.deepEqual(options.socialProviders.microsoft.scope, ["openid", "profile", "email"]);
   assert.equal(options.socialProviders.microsoft.disableDefaultScope, true);
   assert.equal(options.socialProviders.microsoft.disableProfilePhoto, true);

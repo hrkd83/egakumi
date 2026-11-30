@@ -360,20 +360,6 @@
                   "maximum": 1000,
                   "default": 10,
                   "description": "購読IDごとのログイン開始回数を1分単位で制限します。"
-                },
-                "identity": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "clientSecretFile"
-                  ],
-                  "properties": {
-                    "clientSecretFile": {
-                      "type": "string",
-                      "pattern": "^(?:\\./)?secrets/[A-Za-z0-9][A-Za-z0-9._-]*$",
-                      "description": "独立したCredentialアプリの秘密ファイル名。選択した環境のparamsの親フォルダーを基準にします。"
-                    }
-                  }
                 }
               }
             }
@@ -753,23 +739,17 @@
     "credentialProviders": {
       "type": "object",
       "additionalProperties": false,
-      "description": "OAuth接続の共通定義です。環境別Client IDと秘密ファイル参照はparamsに置きます。",
+      "description": "Entraフェデレーションで接続するプロバイダーの共通定義です。環境別Client IDはparamsに置きます。",
       "properties": {
         "graphDelegated": {
           "type": "object",
           "additionalProperties": false,
-          "description": "標準Graph委任接続の共通表示名、委任scope、CM poolです。名前・プロトコル・Graph URL・本人IDプロパティは資材で固定します。",
+          "description": "標準Graph委任接続の共通表示名とCM poolです。名前・プロトコル・Graph URL・本人IDプロパティは資材で固定します。",
           "required": [
-            "displayName",
-            "scopes",
-            "clientSecretFile"
+            "displayName"
           ],
           "properties": {
             "displayName": {
-              "type": "string",
-              "minLength": 1
-            },
-            "scopes": {
               "type": "string",
               "minLength": 1
             },
@@ -793,11 +773,6 @@
                   "maximum": 8000
                 }
               }
-            },
-            "clientSecretFile": {
-              "type": "string",
-              "pattern": "^(?:\\./)?secrets/[A-Za-z0-9][A-Za-z0-9._-]*$",
-              "description": "標準Graph委任接続用Toolsアプリの秘密ファイル名。選択した環境のparamsの親フォルダーを基準にします。"
             }
           }
         },
@@ -943,8 +918,7 @@
       "required": [
         "name",
         "displayName",
-        "identityProvider",
-        "scopes"
+        "resourceUri"
       ],
       "properties": {
         "name": {
@@ -955,29 +929,7 @@
           "type": "string",
           "minLength": 1
         },
-        "identityProvider": {
-          "enum": [
-            "aad",
-            "oauth2"
-          ]
-        },
-        "scopes": {
-          "type": "string",
-          "minLength": 1
-        },
         "resourceUri": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "authorizationUrl": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "tokenUrl": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "refreshUrl": {
           "type": "string",
           "pattern": "^https://[^\\s]+$"
         },
@@ -1022,45 +974,7 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "identityProvider": {
-                "const": "aad"
-              }
-            },
-            "required": [
-              "identityProvider"
-            ]
-          },
-          "then": {
-            "required": [
-              "resourceUri"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "identityProvider": {
-                "const": "oauth2"
-              }
-            },
-            "required": [
-              "identityProvider"
-            ]
-          },
-          "then": {
-            "required": [
-              "authorizationUrl",
-              "tokenUrl",
-              "refreshUrl"
-            ]
-          }
-        }
-      ]
+      }
     },
     "entraUserLimits": {
       "type": "object",

@@ -91,7 +91,7 @@ class LocalPathsTests(unittest.TestCase):
                 LocalPaths(self.root, value)
 
     def test_selection_mismatch_fails_without_writing_any_state(self):
-        config = {"environmentName": "test", "subscriptionId": "11111111-1111-1111-1111-111111111111", "azureTenantId": "22222222-2222-2222-2222-222222222222"}
+        config = {"environmentName": "test", "subscriptionId": "11111111-1111-1111-1111-111111111111", "tenantId": "22222222-2222-2222-2222-222222222222"}
         paths = local_paths(config, self.root)
         for variable, value in (("AZURE_ENV_NAME", "other"), ("AZURE_SUBSCRIPTION_ID", "other"),
                                 ("AZURE_TENANT_ID", "other"),

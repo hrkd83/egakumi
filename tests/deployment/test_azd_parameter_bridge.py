@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
-from tests.support.bicep_helpers import bicep_executable
+from tests.support.arm_helpers import PolicyExpression
+from tests.support.bicep_helpers import bicep_executable, compile_bicep
 from tests import REPOSITORY
 
 
@@ -50,8 +51,8 @@ class ArmParameterContractTests(unittest.TestCase):
         self.assertEqual(raw, original)
         self.assertEqual(completed["$schema"], raw["$schema"])
         self.assertEqual(completed["contentVersion"], raw["contentVersion"])
-        completed["parameters"]["credentialProviderSecrets"]["value"]["synthetic"] = "test-value"
-        self.assertEqual(complete_arm_parameters(raw)["parameters"]["credentialProviderSecrets"]["value"], {})
+        completed["parameters"]["firewallTlsInspection"]["value"]["synthetic"] = "test-value"
+        self.assertEqual(complete_arm_parameters(raw)["parameters"]["firewallTlsInspection"]["value"], {})
 
     def test_missing_unknown_or_nonvalue_inputs_are_rejected(self):
         valid = parameter_document()
@@ -140,7 +141,7 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
         reference = self.write_document("alfa", raw)
         parameters, template = self.compiled_documents(reference)
         self.assertEqual(parameters, complete_arm_parameters(raw))
-        self.assertEqual(template["parameters"]["credentialProviderSecrets"]["type"], "secureObject")
+        self.assertEqual(template["parameters"]["firewallTlsInspection"]["type"], "secureObject")
         self.assertNotIn("SYNTHETIC_ALPHA", json.dumps(template))
 
     def test_all_values_are_forwarded_and_two_environments_stay_separate(self):
@@ -148,7 +149,7 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
             raw = complete_arm_parameters(parameter_document({"marker": name}))
             values = raw["parameters"]
             values["phase"]["value"] = "monitoring"
-            values["credentialProviderSecrets"]["value"] = {"synthetic": "SYNTHETIC_TOKEN_" + name}
+            values["firewallTlsInspection"]["value"] = {"synthetic": "SYNTHETIC_TOKEN_" + name}
             values["preserveAuditCollection"]["value"] = True
             values["existingNetworkSecurityGroupNames"]["value"] = ["synthetic-nsg"]
             values["existingRouteTableRoutes"]["value"] = {"synthetic": []}
@@ -157,6 +158,33 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
             self.assertEqual(parameters, raw)
             self.assertNotIn("SYNTHETIC_TOKEN_", json.dumps(template))
             self.assertFalse((self.project / "infra/main.parameters.json").exists())
+
+    def test_certificate_job_receives_validation_zone_and_aliases_keyed_by_public_hostname(self):
+        config = normalize_configuration(fixture())
+        raw = lifecycle_parameters(config, "core")
+        parameters, template = self.compiled_documents(self.write_document("alfa", raw))
+        configuration = parameters["parameters"]["configuration"]["value"]
+        certificate = configuration["certificate"]
+        for key in ("azureDnsSubscriptionId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
+            self.assertEqual(certificate[key], config["certificate"][key])
+        aliases = template["variables"]["certificateChallengeAliases"]
+        reader = PolicyExpression("[parameters('configuration')]", template["variables"])
+        inputs = {"configuration": configuration}
+        self.assertEqual({reader.resolve(hostname, inputs): reader.resolve(target, inputs)
+                          for hostname, target in aliases.items()}, {
+            config["gateway"]["publicHostName"]: certificate["azureDnsChallengeAliases"]["gateway"],
+            config["portal"]["publicHostName"]: certificate["azureDnsChallengeAliases"]["portal"],
+        })
+
+        bootstrap = template["outputs"]["certificateBootstrap"]["value"]
+        self.assertIn("'azureDnsValidationZoneResourceId', variables('certConfig').azureDnsValidationZoneResourceId", bootstrap)
+        self.assertIn("'azureDnsChallengeAliases', variables('certificateChallengeAliases')", bootstrap)
+        jobs = compile_bicep("infra/modules/certificates/certificate-jobs.bicep")["resources"]
+        resources = jobs.values() if isinstance(jobs, dict) else jobs
+        job, = (resource for resource in resources if resource["type"] == "Microsoft.App/jobs")
+        container, = job["properties"]["template"]["containers"]
+        self.assertIn({"name": "CERTIFICATE_CONFIG_JSON", "value": "[string(parameters('jobPlan').tlsConfig)]"},
+                      container["env"])
 
     def test_missing_reference_or_missing_file_fails_without_creating_infra_input(self):
         for reference in (None, arm_parameters_reference("none")):

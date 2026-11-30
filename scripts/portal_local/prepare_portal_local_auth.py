@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portalのローカル認証設定を準備する。既定は確認のみで、Azureは変更しない。"""
+"""PortalのローカルSQL試験用設定を準備する。既定は確認のみで、Azureは変更しない。"""
 from __future__ import annotations
 
 import os
@@ -25,7 +25,6 @@ if __package__ in (None, ""):
 
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.paths import REPOSITORY, local_paths, private_parent
-from deployment.helpers.portal_auth_certificate import deployment_authentication
 
 
 class PreparationError(ValueError):
@@ -42,7 +41,7 @@ class PreparationArgumentParser(argparse.ArgumentParser):
 
 def encode_environment(values: dict[str, str]) -> str:
     """dotenvの展開対象になる文字をエスケープし、値を1行ずつ保存する。"""
-    lines = ["# Generated for local Portal authentication. Do not commit or share."]
+    lines = ["# Generated for local Portal SQL tests. Do not commit or share."]
     for key, value in values.items():
         if not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or any(c in value for c in "\r\n\0"):
             raise PreparationError("Environment values must be single-line strings")
@@ -108,16 +107,9 @@ def write_new_pair(documents: dict[Path, dict[str, str]], root: Path) -> None:
         raise
 
 
-def expected_settings(configuration: dict, authentication: dict) -> dict[str, str]:
-    """専用Portalアプリの固定証明書とローカルSQLの設定を組み立てる。"""
+def expected_settings() -> dict[str, str]:
+    """試験用ローカルSQLの実行設定を組み立てる。"""
     return {
-        "PORTAL_AUTH_KEY_ID": authentication["keyId"],
-        "PORTAL_AUTH_CERTIFICATE_THUMBPRINT": authentication["certificateThumbprint"],
-        "PORTAL_AUTH_SIGNING_MODE": "azure-cli",
-        "AZURE_TENANT_ID": configuration["azureTenantId"],
-        "BETTER_AUTH_URL": "http://localhost:3000",
-        "MICROSOFT_CLIENT_ID": authentication["clientId"],
-        "MICROSOFT_TENANT_ID": authentication["tenantId"],
         "PORTAL_SQL_AUTH": "local-sql",
         "PORTAL_SQL_SERVER": "127.0.0.1",
         "PORTAL_SQL_HOST": "127.0.0.1",
@@ -145,7 +137,7 @@ def reject_application_env_files(root: Path) -> None:
 
 
 def prepare(configuration: dict, root: Path, *, execute: bool, accept_sql_eula: bool) -> dict:
-    """固定証明書の参照を照合し、管理用・アプリ用のSQL設定を分けて保護保存する。"""
+    """管理用・アプリ用のSQL設定を分けて保護保存する。"""
     reject_application_env_files(root)
     runtime_path, admin_path = environment_paths(configuration, root)
     paths = (runtime_path, admin_path)
@@ -159,6 +151,7 @@ def prepare(configuration: dict, root: Path, *, execute: bool, accept_sql_eula: 
         "sqlDatabase": "egakumi_portal",
         "sqlEdition": "Developer (local development only)",
         "sqlEulaAccepted": accept_sql_eula,
+        "entraBrowserSignIn": False,
         "parameterFileChanged": False,
         "azureWrites": 0,
         "containerStarted": False,
@@ -169,21 +162,20 @@ def prepare(configuration: dict, root: Path, *, execute: bool, accept_sql_eula: 
         raise PreparationError("SQL Server Developer EULA consent is required: review it, then pass --accept-sql-eula")
     if any(existing) and not all(existing):
         raise PreparationError("Only one local settings file exists; review it before creating the pair. No files were changed")
-    authentication = deployment_authentication(configuration, local_paths(configuration, root))
-    expected = expected_settings(configuration, authentication)
+    expected = expected_settings()
     if all(existing):
         for path in paths:
             private_parent(path, root)
         runtime = read_environment(runtime_path)
         admin = read_environment(admin_path)
-        required_runtime = set(expected) | {"BETTER_AUTH_SECRET", "PORTAL_SQL_PASSWORD"}
-        # 後から手元で追加したGateway接続設定だけを許容し、認証設定とともに変更せず再利用する。
+        required_runtime = set(expected) | {"PORTAL_SQL_PASSWORD"}
+        # 後から手元で追加したGateway接続設定は変更せず再利用する。
         optional_runtime = {"PORTAL_GATEWAY_URL"}
         if not required_runtime <= set(runtime) <= required_runtime | optional_runtime:
             raise PreparationError("Existing Portal settings differ from the generated local format; no files were changed")
         if any(runtime.get(key) != value for key, value in expected.items()):
             raise PreparationError("Existing Portal settings differ from the selected configuration; no files were changed")
-        if len(runtime["BETTER_AUTH_SECRET"]) < 32 or len(runtime["PORTAL_SQL_PASSWORD"]) < 32:
+        if len(runtime["PORTAL_SQL_PASSWORD"]) < 32:
             raise PreparationError("Existing local credentials are incomplete; no files were changed")
         required_admin = admin_settings(runtime, admin.get("MSSQL_SA_PASSWORD", ""))
         if admin != required_admin or len(admin["MSSQL_SA_PASSWORD"]) < 32:
@@ -191,7 +183,6 @@ def prepare(configuration: dict, root: Path, *, execute: bool, accept_sql_eula: 
         return result
     runtime = {
         **expected,
-        "BETTER_AUTH_SECRET": secrets.token_urlsafe(32),
         "PORTAL_SQL_PASSWORD": "aA9_" + secrets.token_urlsafe(36),
     }
     admin = admin_settings(runtime, "aA9_" + secrets.token_urlsafe(36))

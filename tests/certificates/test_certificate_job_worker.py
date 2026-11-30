@@ -1,5 +1,7 @@
 """Offline tests for the certificate job process and its durable publication gate."""
 from importlib import util
+import base64
+import hashlib
 import json
 import subprocess
 import unittest
@@ -15,9 +17,13 @@ SPEC.loader.exec_module(worker)
 
 class CertificateJobWorkerTests(unittest.TestCase):
     def setUp(self):
-        self.env = {"CERTIFICATE_MODE": "portal", "CERTIFICATE_ACTION": "retire",
+        self.env = {"CERTIFICATE_MODE": "tls", "CERTIFICATE_ACTION": "initial",
                     "CERTIFICATE_ATTEMPT_ID": "a" * 32, "CERTIFICATE_CONFIG_JSON": "{}"}
-        self.retired = {"retired": True, "keyId": "synthetic-key-reference"}
+        der = b"0" + b"a" * 200
+        self.result = {"certificateId": "synthetic-certificate", "secretId": "synthetic-secret",
+                       "certificateThumbprint": hashlib.sha1(der, usedforsecurity=False).hexdigest(),
+                       "notBefore": 1, "expires": 3600, "publicCertificate": base64.b64encode(der).decode(),
+                       "dnsNames": ["gateway.example.com"]}
         self.storage = MagicMock()
         self.storage.read_json.return_value = None
         self.lease = MagicMock()
@@ -26,17 +32,17 @@ class CertificateJobWorkerTests(unittest.TestCase):
     def run_job(self):
         with patch.object(worker, "Storage", return_value=self.storage), \
                 patch.object(worker, "Lease", return_value=self.lease), \
-                patch.object(worker, "run_worker", return_value=self.retired) as run_worker:
+                patch.object(worker, "run_worker", return_value=self.result) as run_worker:
             self.run_worker = run_worker
             return worker.run(self.env)
 
     def test_receipt_is_bound_to_attempt_mode_action_and_verified_lease(self):
         self.assertEqual(self.run_job(), "succeeded")
-        self.run_worker.assert_called_once_with(self.lease.__enter__.return_value, "portal", "retire")
+        self.run_worker.assert_called_once_with(self.lease.__enter__.return_value, "tls", "initial")
         self.lease.__enter__.return_value.verify.assert_called_once()
         self.storage.write_json.assert_called_once_with(self.receipt_path, {
-            "attemptId": self.env["CERTIFICATE_ATTEMPT_ID"], "mode": "portal", "action": "retire",
-            "result": self.retired,
+            "attemptId": self.env["CERTIFICATE_ATTEMPT_ID"], "mode": "tls", "action": "initial",
+            "result": self.result,
         }, new=True)
 
     def test_receipt_is_not_written_when_lease_was_lost(self):
@@ -47,11 +53,11 @@ class CertificateJobWorkerTests(unittest.TestCase):
 
     def test_same_attempt_reuses_receipt_and_conflicting_receipt_stops(self):
         self.storage.read_json.return_value = {
-            "attemptId": self.env["CERTIFICATE_ATTEMPT_ID"], "mode": "portal", "action": "retire", "result": self.retired,
+            "attemptId": self.env["CERTIFICATE_ATTEMPT_ID"], "mode": "tls", "action": "initial", "result": self.result,
         }
         self.assertEqual(self.run_job(), "already-succeeded")
         self.run_worker.assert_not_called()
-        self.storage.read_json.return_value["action"] = "prepare"
+        self.storage.read_json.return_value["action"] = "renew"
         with self.assertRaisesRegex(worker.JobError, "unrelated-existing-receipt"):
             self.run_job()
         self.run_worker.assert_not_called()

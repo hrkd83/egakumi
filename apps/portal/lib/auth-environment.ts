@@ -1,16 +1,14 @@
 import "server-only";
 
 import { z } from "zod";
-import { readCertificateAuthentication, type CertificateAuthentication } from "./client-assertion.ts";
 
 /** ログインを受け付けるURLと、サーバーだけで使うEntra・Cookie署名の設定です。 */
 const authEnvironmentSchema = z.object({
   baseURL: z.url(),
   secret: z.string().min(32),
   microsoftClientId: z.uuid().transform((value) => value.toLowerCase()),
-  microsoftClientSecret: z.string().min(1).optional(),
   microsoftTenantId: z.uuid().transform((value) => value.toLowerCase()),
-  requiredAppRole: z.literal("Gateway.Staging.Access").optional(),
+  authIdentityClientId: z.uuid().transform((value) => value.toLowerCase()),
 });
 
 /** Azureの実行ID認証と、手元専用のSQL Server認証を区別します。 */
@@ -28,7 +26,7 @@ const sqlEnvironmentSchema = z.object({
 });
 
 /** 検証済みのログイン設定です。秘密値はブラウザーへ渡しません。 */
-export type AuthEnvironment = z.infer<typeof authEnvironmentSchema> & { certificate?: CertificateAuthentication };
+export type AuthEnvironment = z.infer<typeof authEnvironmentSchema>;
 /** 接続方式を検証済みのSQL設定です。 */
 export type SqlEnvironment = z.infer<typeof sqlEnvironmentSchema>;
 
@@ -44,16 +42,15 @@ function parseEnvironment<T>(schema: z.ZodType<T>, values: unknown, label: strin
 
 /**
  * 実際のリクエスト時にログイン設定を読みます。ビルド時には秘密情報を要求しません。
- * @returns 許可した公開URL、署名鍵、Entraアプリの設定。
+ * @returns 許可した公開URL、Cookie署名鍵、Entraアプリと実行IDの設定。
  */
 export function getAuthEnvironment(): AuthEnvironment {
-  const certificate = readCertificateAuthentication();
   const settings = parseEnvironment(authEnvironmentSchema, {
     baseURL: process.env.BETTER_AUTH_URL,
     secret: process.env.BETTER_AUTH_SECRET,
     microsoftClientId: process.env.MICROSOFT_CLIENT_ID,
     microsoftTenantId: process.env.MICROSOFT_TENANT_ID,
-    requiredAppRole: process.env.PORTAL_AUTH_REQUIRED_APP_ROLE,
+    authIdentityClientId: process.env.PORTAL_AUTH_IDENTITY_CLIENT_ID,
   }, "Portal authentication");
   const url = new URL(settings.baseURL);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -61,10 +58,10 @@ export function getAuthEnvironment(): AuthEnvironment {
       || (url.protocol !== "https:" && !(url.protocol === "http:" && local && process.env.NODE_ENV !== "production"))) {
     throw new Error("BETTER_AUTH_URL must be an HTTPS origin, or a local HTTP origin during development");
   }
-  if (!certificate || process.env.MICROSOFT_CLIENT_SECRET) {
-    throw new Error("Portal authentication requires a certificate");
+  if (process.env.AZURE_TENANT_ID?.toLowerCase() !== settings.microsoftTenantId) {
+    throw new Error("Portal authentication requires a same-tenant managed identity credential");
   }
-  return { ...settings, certificate, baseURL: url.origin };
+  return { ...settings, baseURL: url.origin };
 }
 
 /**

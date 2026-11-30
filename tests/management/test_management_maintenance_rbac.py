@@ -105,19 +105,16 @@ class ManagementMaintenanceRbacTests(unittest.TestCase):
         self.assertEqual(login['publisher'], 'Microsoft.Azure.ActiveDirectory')
 
     def test_custom_roles_have_exact_approved_control_and_data_permissions(self):
+        app_resource_actions = [
+            'Microsoft.App/containerApps/read',
+            'Microsoft.App/containerApps/revisions/read',
+            'Microsoft.App/containerApps/revisions/replicas/read',
+            'Microsoft.App/containerApps/getAuthToken/action',
+        ]
         expected = {
-            'appLogs': ([
-                'Microsoft.App/containerApps/read',
-                'Microsoft.App/containerApps/revisions/read',
-                'Microsoft.App/containerApps/revisions/replicas/read',
-                'Microsoft.App/containerApps/getAuthToken/action',
-            ], ['Microsoft.App/containerApps/logstream/action']),
-            'appExec': ([], ['Microsoft.App/containerApps/exec/action']),
-            'environmentLogs': ([
-                'Microsoft.App/managedEnvironments/read',
-                'Microsoft.App/managedEnvironments/getAuthToken/action',
-            ], []),
-            'jobLogs': ([
+            'appLiveLogs': (app_resource_actions, ['Microsoft.App/containerApps/logstream/action']),
+            'appExec': (app_resource_actions, ['Microsoft.App/containerApps/exec/action']),
+            'jobLiveLogs': ([
                 'Microsoft.App/jobs/read',
                 'Microsoft.App/jobs/*/read',
                 'Microsoft.App/jobs/getAuthToken/action',
@@ -129,6 +126,7 @@ class ManagementMaintenanceRbacTests(unittest.TestCase):
         parameters = {'resourceStem': 'fixture'}
         count = evaluate(self.roles, resource['copy']['count'], parameters)
         self.assertEqual(count, len(expected))
+        self.assertEqual(self.roles['outputs']['roleDefinitionIds']['value'].keys(), expected.keys())
         for index, definition in enumerate(self.roles['variables']['definitions']):
             with self.subTest(role=definition['key']):
                 properties = evaluate(self.roles, resource['properties'], parameters, index)
@@ -160,17 +158,10 @@ class ManagementMaintenanceRbacTests(unittest.TestCase):
             self.assertEqual(evaluate(self.broker, job['properties']['environmentId'], parameters), environment)
 
     def test_app_entry_points_export_all_constructed_resource_id_families(self):
+        expected_families = {'applicationIds', 'jobIds', 'environmentIds', 'sqlDatabaseIds'}
         for template in (self.gateway, self.portal):
-            self.assertIn('managementMaintenance', template['outputs'])
-        gateway = self.gateway['outputs']['managementMaintenance']['value']
-        self.assertIn('applicationIds', gateway)
-        self.assertIn('jobIds', gateway)
-        self.assertIn('environmentIds', gateway)
+            self.assertEqual(set(template['outputs']['managementMaintenance']['value']), expected_families)
         portal = self.portal['outputs']['managementMaintenance']['value']
-        self.assertEqual(set(portal), {'applicationIds', 'jobIds', 'environmentIds', 'sqlDatabaseIds'})
-        self.assertIn('sqlDatabaseIds', gateway)
-        self.assertIn('outputs.databaseId.value', gateway['sqlDatabaseIds'][0])
-        self.assertIn('outputs.databaseId.value', portal['sqlDatabaseIds'][0])
         self.assertIn("if(parameters('deployApplication')", portal['applicationIds'])
         job_id, = portal["jobIds"]
         self.assertIn("portal-schema-job", job_id)

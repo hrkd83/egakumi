@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""環境別の保護設定を子プロセスだけへ渡してローカルPortal操作を実行する。"""
+"""環境別の保護SQL設定を子プロセスだけへ渡してローカルPortal試験を実行する。"""
 from __future__ import annotations
 
 import os

@@ -1,8 +1,7 @@
 """標準接続の定義と企業の登録情報から、内部用の接続配列を組み立てる。
 
-configは接続先の契約と標準Graphの秘密ファイル名、paramsは登録IDと追加接続の秘密参照を受け持つ。
+configは接続先の契約、paramsはEntraの登録IDを受け持つ。
 配列の位置や汎用マージでは結び付けず、追加接続の名前を完全一致で照合する。
-秘密ファイルを読まず、解決済みの参照文字列も変更しない。
 """
 from __future__ import annotations
 
@@ -15,15 +14,14 @@ from typing import Any, NoReturn
 _GRAPH_NAME = "graph-delegated"
 _GRAPH_CLIENT_ID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\Z")
 _SECTION_KEYS = {"graphDelegated", "additional"}
-_GRAPH_OPTION_KEYS = {"displayName", "scopes", "pool", "clientSecretFile"}
+_GRAPH_OPTION_KEYS = {"displayName", "pool"}
 _GRAPH_REGISTRATION_KEYS = {"clientId"}
 _ADDITIONAL_OPTION_KEYS = {
-    "name", "displayName", "identityProvider", "scopes", "resourceUri",
-    "authorizationUrl", "tokenUrl", "refreshUrl", "connectionNames",
+    "name", "displayName", "resourceUri", "connectionNames",
     "identityEndpoint", "identityIdProperty", "pool",
 }
 _ADDITIONAL_REGISTRATION_KEYS = {
-    "name", "clientId", "clientSecretFile", "oauthTenantId",
+    "name", "clientId",
 }
 _POOL_KEYS = {"count", "capacity"}
 
@@ -78,18 +76,20 @@ def compose_credential_providers(
     entra_tenant_id: str,
     *,
     fail: Callable[[str, str], NoReturn],
+    registered_only: bool = False,
 ) -> list[dict]:
     """分離した公開入力を、既存normalizerが検査する内部接続配列へ変換する。
 
     引数optionsはconfig.credentialProviders、registrationsは
     params.credentialProvidersの内容。標準Graphの名前・接続方式・宛先は固定し、
     テナントは基盤のEntraテナントから取得する。追加接続はconfig側の順序を保つ。
-    URLやID、スコープ、プール範囲などの値の契約は既存normalizerで検査する。
+    URLやID、プール範囲は設定の正規化時に検査する。撤去では登録済みの接続だけを返す。
     """
     config_path = "config.credentialProviders"
     params_path = "params.credentialProviders"
     options = _object(options, config_path, _SECTION_KEYS, {"graphDelegated"}, fail)
-    registrations = _object(registrations, params_path, _SECTION_KEYS, {"graphDelegated"}, fail)
+    registrations = _object(registrations, params_path, _SECTION_KEYS,
+                            set() if registered_only else {"graphDelegated"}, fail)
     graph_options = _object(
         options["graphDelegated"], config_path + ".graphDelegated",
         _GRAPH_OPTION_KEYS, _GRAPH_OPTION_KEYS, fail,
@@ -98,22 +98,34 @@ def compose_credential_providers(
         graph_options["pool"], config_path + ".graphDelegated.pool",
         _POOL_KEYS, _POOL_KEYS, fail,
     )
-    graph_registration = _object(
-        registrations["graphDelegated"], params_path + ".graphDelegated",
-        _GRAPH_REGISTRATION_KEYS, _GRAPH_REGISTRATION_KEYS, fail,
-    )
-    # Entraの標準登録はGUID構文だけを受け付ける。未正規化テンプレートの
-    # ゼロGUIDはここで値を変更せず、実入力の検査を既存normalizerへ委ねる。
-    client_id = graph_registration["clientId"]
-    if not isinstance(client_id, str) or not _GRAPH_CLIENT_ID.fullmatch(client_id):
-        fail(params_path + ".graphDelegated.clientId", "must use the GUID syntax of an Entra application client ID")
+    result = []
+    if "graphDelegated" in registrations:
+        graph_registration = _object(
+            registrations["graphDelegated"], params_path + ".graphDelegated",
+            _GRAPH_REGISTRATION_KEYS, _GRAPH_REGISTRATION_KEYS, fail,
+        )
+        # ゼロGUIDを含むテンプレートの構文を検査し、実入力は正規化時に検査する。
+        client_id = graph_registration["clientId"]
+        if not isinstance(client_id, str) or not _GRAPH_CLIENT_ID.fullmatch(client_id):
+            fail(params_path + ".graphDelegated.clientId", "must use the GUID syntax of an Entra application client ID")
+        result.append({
+            **copy.deepcopy(graph_options),
+            **copy.deepcopy(graph_registration),
+            "name": _GRAPH_NAME,
+            "identityProvider": "aad",
+            "oauthTenantId": entra_tenant_id,
+            "resourceUri": "https://graph.microsoft.com",
+            "identityEndpoint": "https://graph.microsoft.com/v1.0/me",
+            "identityIdProperty": "id",
+            "connectionNames": [],
+        })
     definitions = _additional(
         options.get("additional", []), config_path + ".additional",
-        _ADDITIONAL_OPTION_KEYS, {"name", "displayName", "identityProvider", "scopes"}, fail,
+        _ADDITIONAL_OPTION_KEYS, {"name", "displayName", "resourceUri"}, fail,
     )
     additional_registrations = _additional(
         registrations.get("additional", []), params_path + ".additional",
-        _ADDITIONAL_REGISTRATION_KEYS, {"name", "clientId", "clientSecretFile"}, fail,
+        _ADDITIONAL_REGISTRATION_KEYS, {"name", "clientId"}, fail,
     )
     registrations_by_name = {item["name"]: item for item in additional_registrations}
     definition_names = {item["name"] for item in definitions}
@@ -124,26 +136,18 @@ def compose_credential_providers(
                 "must exactly match an additional provider definition in config",
             )
 
-    result = [{
-        **copy.deepcopy(graph_options),
-        **copy.deepcopy(graph_registration),
-        "name": _GRAPH_NAME,
-        "identityProvider": "aad",
-        "oauthTenantId": entra_tenant_id,
-        "resourceUri": "https://graph.microsoft.com",
-        "identityEndpoint": "https://graph.microsoft.com/v1.0/me",
-        "identityIdProperty": "id",
-        "connectionNames": [],
-    }]
     for index, definition in enumerate(definitions):
         registration = registrations_by_name.get(definition["name"])
         if registration is None:
+            if registered_only:
+                continue
             fail(
                 f"{config_path}.additional[{index}].name",
                 "requires a matching additional provider registration in params",
             )
         provider = copy.deepcopy(definition)
         provider.update(copy.deepcopy(registration))
+        provider.update(identityProvider="aad", oauthTenantId=entra_tenant_id)
         provider.setdefault("connectionNames", [])
         result.append(provider)
     return result

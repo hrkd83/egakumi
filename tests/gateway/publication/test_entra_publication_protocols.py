@@ -357,6 +357,15 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'fixture.cs'
             for entry in source[key]:
                 observed = actual[entry["suffix"]]
                 self.assertEqual(observed["value"] if field == "value" else observed, entry[field], entry["suffix"])
+        import xml.etree.ElementTree as ET
+        ordinary_policies = [
+            "/apis/" + api["name"] + ("/operations/onHandshake" if api["apiType"] == "websocket" else "") + "/policies/policy"
+            for api in definitions
+        ] + ["/apis/" + api["mcp"]["name"] + "/policies/policy" for api in definitions if "mcp" in api]
+        for suffix in ordinary_policies:
+            policy = ET.fromstring(actual[suffix]["value"])
+            self.assertIsNotNone(policy.find('./inbound/set-header[@name="Cookie"][@exists-action="delete"]'), suffix)
+            self.assertIsNotNone(policy.find('./outbound/set-header[@name="Set-Cookie"][@exists-action="delete"]'), suffix)
         # Compare deployment XML against the independent Python renderer, not
         # just two fields emitted by the same compiled ARM template.
         from deployment.helpers.apim_audit import render_audit_fragments, render_audit_policy
@@ -370,7 +379,6 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'fixture.cs'
             suffix = "/policyFragments/" + identifier
             self.assertEqual(actual[suffix]["value"].replace("\r\n", "\n"), expected, identifier)
             self.assertEqual(source_policies[suffix].replace("\r\n", "\n"), expected, identifier)
-        import xml.etree.ElementTree as ET
         # Every source explanation must remain visible in its canonical Azure
         # fragment, even when repeated inline copies point readers here.
         for identifier, filename in (("core-request-context", "core-request-context.cs"),
@@ -406,6 +414,11 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'fixture.cs'
         self.assertEqual(identity.find('./inbound/rewrite-uri').get('template'), '/v1/identity-callback')
         self.assertEqual(identity.find('./inbound/set-backend-service').get('backend-id'), 'credential-broker')
         self.assertIsNotNone(identity.find('./inbound/set-header[@name="X-Core-Broker-Key"]'))
+        self.assertIsNone(identity.find('./inbound/set-header[@name="Cookie"]'))
+        launch = ET.fromstring(actual['/apis/credential-manager-browser/operations/launch-post/policies/policy']['value'])
+        self.assertEqual(launch.find('./inbound/set-backend-service').get('backend-id'), 'credential-broker')
+        self.assertIsNone(launch.find('./outbound/set-header[@name="Set-Cookie"]'))
+        self.assertIn('__Host-CoreCredentialLogin=;', callback)
         browser_source = reader.resolve(template['outputs']['credentialBrowserPublicationSource']['value'], expanded['parameters'])
         self.assertEqual(browser_source['schemaVersion'], 1)
         self.assertEqual(browser_source['name'], 'credential-manager-browser')

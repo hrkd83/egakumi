@@ -27,18 +27,20 @@ FIREWALL_IP_KEYS = ("snatPrivateRanges", "idpsPrivateRanges", "bypassTrafficSett
 def adopt_azure_dns_references(document):
     """公開例の置換必須IDを、実環境から独立した合成登録情報へ置き換える。"""
     dns = fixture()["certificate"]
-    for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId"):
+    for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
         document["certificate"][key] = dns[key]
     document["services"]["apimInstanceId"] = "abc123"
-    bind_credential_fixture_id(document)
+    document["sqlAdministration"]["entraDbaGroupId"] = str(UUID(int=12, version=4))
     providers = document.get("credentialProviders", {})
     if isinstance(providers, dict):
+        bind_credential_fixture_id(document)
+        providers = document["credentialProviders"]
         providers["graphDelegated"]["clientId"] = "66666666-6666-4666-8666-666666666666"
     else:
         for provider in providers:
             if provider["name"] == "graph-delegated":
                 provider["clientId"] = "66666666-6666-4666-8666-666666666666"
-                provider["oauthTenantId"] = document["entraTenantId"]
+                provider["oauthTenantId"] = document["tenantId"]
 
 
 class SplitConfigurationTests(unittest.TestCase):
@@ -56,7 +58,15 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def sources(self, options=None, parameters=None):
         self.write(self.options, options or {})
-        self.write(self.parameters, {"configFile": "../defaults/config.json", **(parameters or {})})
+        raw = copy.deepcopy(parameters or {})
+        gateway = raw.setdefault("gateway", {})
+        if isinstance(gateway, dict):
+            auth = gateway.setdefault("authentication", {})
+            if isinstance(auth, dict):
+                defaults = public_parameters()["gateway"]["authentication"]
+                auth.setdefault("entra", defaults["entra"])
+                auth.setdefault("credentialLogin", defaults["credentialLogin"])
+        self.write(self.parameters, {"configFile": "../defaults/config.json", **raw})
         return load_configuration_source(self.parameters)
 
     def standard_parameters(self, profile):
@@ -80,7 +90,9 @@ class SplitConfigurationTests(unittest.TestCase):
             "providerNames": ["graph-personal"], "idleTimeoutSeconds": 604800,
             "transactionLifetimeSeconds": 300, "loginCallsPerMinute": 10}}
         result = self.sources({"gateway": {"skuName": "WAF_v2", "authentication": authentication}})
-        self.assertEqual(result["gateway"]["authentication"]["credentialLogin"], authentication["credentialLogin"])
+        login = result["gateway"]["authentication"]["credentialLogin"]
+        for key, value in authentication["credentialLogin"].items():
+            self.assertEqual(login[key], value)
         self.assertEqual(result["gateway"]["authentication"]["subscriptionKeyHeader"], "api-key")
         self.assertEqual(result["gateway"]["skuName"], "WAF_v2")
         with self.assertRaisesRegex(ConfigurationError, "unsupported field"):
@@ -103,14 +115,13 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_references_resolve_from_the_enterprise_parameters_directory(self):
         dns = {key: value for key, value in fixture()["certificate"].items()
-               if key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId")}
-        graph_options = {"displayName": "Synthetic Graph", "scopes": ["User.Read"],
-                         "pool": {"count": 1, "capacity": 1}, "clientSecretFile": "secrets/oauth.txt"}
+               if key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases")}
+        graph_options = {"displayName": "Synthetic Graph", "pool": {"count": 1, "capacity": 1}}
         result = self.sources(
             {"certificate": {"mode": "dnsPlugin"}, "credentialProviders": {"graphDelegated": graph_options},
              "management": {"sshPublicKeyFile": "secrets/key.pub"}},
             {"certificate": dns,
-             "entraTenantId": "99999999-9999-4999-8999-999999999999",
+             "tenantId": "99999999-9999-4999-8999-999999999999",
              "credentialProviders": {"graphDelegated": {
                  "clientId": "66666666-6666-4666-8666-666666666666"}}},
         )
@@ -118,7 +129,7 @@ class SplitConfigurationTests(unittest.TestCase):
         self.assertEqual(result["certificate"]["azureDnsManagedIdentityResourceId"], dns["azureDnsManagedIdentityResourceId"])
         self.assertEqual(result["certificate"]["azureDnsSubscriptionId"], dns["azureDnsSubscriptionId"])
         self.assertEqual(result["management"]["sshPublicKeyFile"], str(self.parameters.parent / "secrets/key.pub"))
-        self.assertEqual(result["credentialProviders"][0]["clientSecretFile"], str(self.parameters.parent / "secrets/oauth.txt"))
+        self.assertEqual(result["credentialProviders"][0]["oauthTenantId"], result["tenantId"])
 
     def test_combined_internal_configuration_remains_supported(self):
         self.write(self.parameters, {"management": {"sshPublicKeyFile": "key.pub"}})
@@ -129,8 +140,6 @@ class SplitConfigurationTests(unittest.TestCase):
         for field, value in (
             ("sshPublicKeyFile", {"management": {"sshPublicKeyFile": "secrets/alternate.pub"}}),
             ("rootCaCertificateFile", {"firewallTlsInspection": {"rootCaCertificateFile": "secrets/alternate.cer"}}),
-            ("clientSecretFile", {"gateway": {"authentication": {"credentialLogin": {
-                "identity": {"clientSecretFile": "secrets/alternate.txt"}}}}}),
         ):
             with self.subTest(field=field), self.assertRaisesRegex(ConfigurationError, field):
                 self.sources(parameters=value)
@@ -168,9 +177,8 @@ class SplitConfigurationTests(unittest.TestCase):
                 self.sources(options={"configFile": reference})
 
     def test_self_reference_is_rejected(self):
-        self.write(self.parameters, {"configFile": "test.local.json"})
         with self.assertRaisesRegex(ConfigurationError, "itself"):
-            load_configuration_source(self.parameters)
+            self.sources(parameters={"configFile": "test.local.json"})
 
     def test_invalid_reference_is_rejected_without_network_or_value_echo(self):
         for reference in (None, [], "", "https://example.com/config.json", "settings.txt", "secret\x00.json"):
@@ -192,17 +200,13 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_public_examples_load_and_normalize_both_modes(self):
         for name in ("prod", "stg", "dev"):
-            raw = load_configuration_source(CORE / f"params/{name}.example.json")
-            raw["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-            raw["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-            raw["entraTenantId"] = raw["azureTenantId"]
-            adopt_azure_dns_references(raw)
+            raw = self.standard_parameters(name)
             self.write(self.parameters, raw)
             with self.subTest(name=name):
                 loaded = load_configuration(self.parameters)
                 self.assertEqual(loaded["services"]["projectDisplayName"], "egakumi")
                 self.assertTrue(loaded["services"]["grantApimFoundryModelsAccess"])
-                self.assertEqual(loaded["management"]["sshPublicKeyFile"], str((CORE / "params/secrets/management-ssh.pub").resolve()))
+                self.assertEqual(loaded["management"]["sshPublicKeyFile"], str(self.parameters.parent / "secrets/management-ssh.pub"))
                 arm = build_bicep_configuration(loaded)
                 self.assertNotIn("configFile", arm)
                 self.assertNotIn("$schema", arm)
@@ -212,8 +216,7 @@ class SplitConfigurationTests(unittest.TestCase):
     def test_project_defaults_use_egakumi_display_name(self):
         raw = load_configuration_source(CORE / "params/dev.example.json")
         raw["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-        raw["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-        raw["entraTenantId"] = raw["azureTenantId"]
+        raw["tenantId"] = "99999999-9999-4999-8999-999999999999"
         adopt_azure_dns_references(raw)
         raw["services"].pop("projectDisplayName")
         raw["services"].pop("projectDescription")
@@ -259,7 +262,7 @@ class SplitConfigurationTests(unittest.TestCase):
     def test_complete_split_configuration_requires_environment_cidrs(self):
         options = profile_options("dev", CORE)
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
-        for key in ("azureTenantId", "entraTenantId", "subscriptionId"): parameters[key] = "11111111-1111-4111-8111-111111111111"
+        for key in ("tenantId", "subscriptionId"): parameters[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(parameters)
         parameters.pop("configFile")
         parameters.pop("capacity")
@@ -287,7 +290,7 @@ class SplitConfigurationTests(unittest.TestCase):
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
         parameters.pop("configFile")
         parameters.pop("capacity")
-        for key in ("azureTenantId", "entraTenantId", "subscriptionId"):
+        for key in ("tenantId", "subscriptionId"):
             parameters[key] = fixture()[key]
         adopt_azure_dns_references(parameters)
         self.sources(options, parameters)
@@ -363,6 +366,8 @@ class SplitConfigurationTests(unittest.TestCase):
                 if path == ("codex",):
                     # paramsを有効なオブジェクトにしてconfig側の配置制約まで到達させます。
                     parameters["codex"] = {"clientId": fixture()["subscriptionId"]}
+                if path == ("sqlAdministration",):
+                    parameters["sqlAdministration"] = public_parameters()["sqlAdministration"]
                 with self.subTest(path=".".join(path), empty=not value):
                     with self.assertRaisesRegex(ConfigurationError, r"move.*params\.") as caught:
                         self.sources(options, parameters)
@@ -385,7 +390,7 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_environment_regions_do_not_silently_fall_back_to_another_region(self):
         raw = load_configuration_source(CORE / "params/dev.example.json")
-        for key in ("subscriptionId", "azureTenantId", "entraTenantId"):
+        for key in ("subscriptionId", "tenantId"):
             raw[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(raw)
         for key in ("location", "foundryLocation"):
@@ -406,7 +411,8 @@ class SplitConfigurationTests(unittest.TestCase):
         for profile in ("stg", "prod"):
             with self.subTest(profile=profile):
                 parameters = self.standard_parameters(profile)
-                parameters["portal"]["authentication"] = {"clientId": str(UUID(int=123, version=4))}
+                portal_client_id = str(UUID(int=123, version=4))
+                parameters["portal"]["authentication"] = {"clientId": portal_client_id}
                 self.write(self.parameters, parameters)
 
                 config = load_configuration(self.parameters)
@@ -415,9 +421,8 @@ class SplitConfigurationTests(unittest.TestCase):
                 self.assertEqual(config["capacityProfile"], profile)
                 self.assertTrue(gateway["enabled"])
                 self.assertEqual(gateway["requiredScope"], "Gateway.Invoke")
-                self.assertNotIn("requiredAppRole", gateway)
-                self.assertEqual(config["portal"]["authentication"]["tenantId"], config["entraTenantId"])
-                self.assertNotIn("requiredAppRole", config["portal"]["authentication"])
+                self.assertEqual(gateway["tenantId"], config["tenantId"])
+                self.assertEqual(config["portal"]["authentication"], {"clientId": portal_client_id})
 
     def test_standard_capacity_rejects_missing_values_instead_of_falling_back(self):
         paths = (
@@ -493,7 +498,7 @@ class SplitSchemaTests(unittest.TestCase):
             schema = read_schema(name)
             if name == "params":
                 document = json.loads((CORE / "params/dev.example.json").read_text())
-                for key in ("subscriptionId", "azureTenantId", "entraTenantId"):
+                for key in ("subscriptionId", "tenantId"):
                     document[key] = fixture()[key]
                 adopt_azure_dns_references(document)
             elif name == "options":
@@ -566,7 +571,7 @@ class SplitSchemaTests(unittest.TestCase):
                 path = CORE / (f"params/{name}.example.json" if kind == "params" else f"infra/config/{name}.json")
                 value = json.loads(path.read_text())
                 if kind == "params":
-                    for key in ("subscriptionId", "azureTenantId", "entraTenantId"):
+                    for key in ("subscriptionId", "tenantId"):
                         value[key] = "11111111-1111-4111-8111-111111111111"
                     adopt_azure_dns_references(value)
                 schema = json.loads((path.parent / value["$schema"]).read_text())
@@ -574,7 +579,7 @@ class SplitSchemaTests(unittest.TestCase):
                     jsonschema.Draft202012Validator.check_schema(schema)
                     local_schema_validator(schema).validate(value)
             merged = load_configuration_source(CORE / f"params/{name}.example.json")
-            for key in ("subscriptionId", "azureTenantId", "entraTenantId"):
+            for key in ("subscriptionId", "tenantId"):
                 merged[key] = "11111111-1111-4111-8111-111111111111"
             adopt_azure_dns_references(merged)
             schema = json.loads((CORE / "infra/config/configuration.schema.json").read_text())
@@ -599,7 +604,7 @@ class SplitSchemaTests(unittest.TestCase):
         except ImportError: self.skipTest("jsonschema is available in the integration venv")
         schema = json.loads((CORE / "params/params.schema.json").read_text())
         sample = json.loads((CORE / "params/dev.example.json").read_text())
-        for key in ("azureTenantId", "entraTenantId", "subscriptionId"): sample[key] = "11111111-1111-4111-8111-111111111111"
+        for key in ("tenantId", "subscriptionId"): sample[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(sample)
         for key in ("network", "addressSpaces", "subnetPrefixes"):
             invalid = copy.deepcopy(sample)
@@ -637,7 +642,7 @@ class SplitSchemaTests(unittest.TestCase):
             self.skipTest("jsonschema is available in the integration venv")
         schema = json.loads((CORE / "params/params.schema.json").read_text())
         sample = json.loads((CORE / "params/dev.example.json").read_text())
-        for key in ("azureTenantId", "entraTenantId", "subscriptionId"):
+        for key in ("tenantId", "subscriptionId"):
             sample[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(sample)
         for region in ("location", "foundryLocation"):

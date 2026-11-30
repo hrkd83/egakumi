@@ -63,7 +63,7 @@ export class PortalApiOAuth {
   private readonly fetcher: typeof globalThis.fetch;
 
   constructor(settings: ApiAuthenticationSettings, fetcher: typeof globalThis.fetch = globalThis.fetch, verificationKey?: JWTVerifyGetKey,
-    signer: () => Promise<string> = createClientAssertion(settings.auth.microsoftTenantId, settings.auth.microsoftClientId, settings.auth.certificate)) {
+    clientAssertion = createClientAssertion(settings.auth.authIdentityClientId)) {
     this.settings = settings;
     this.fetcher = fetcher;
     const { microsoftClientId } = settings.auth;
@@ -78,7 +78,7 @@ export class PortalApiOAuth {
         }
         return await new Promise<string>((resolve, reject) => {
           const timer = setTimeout(() => reject(new ApiAuthenticationError("ApiAuthenticationUnavailable", 503)), 10_000);
-          void signer().then(resolve, reject).finally(() => clearTimeout(timer));
+          void clientAssertion().then(resolve, reject).finally(() => clearTimeout(timer));
         });
       },
     };

@@ -45,7 +45,7 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertNotIn("-nic", value)
         certificate_resources = self.certificate['template']['resources']
         for reader_name, endpoint_name in (
-            ('vaultIps', 'tlsVaultPe'), ('oboVaultIps', 'oboVaultPe'), ('blobIps', 'blobPe'),
+            ('vaultIps', 'tlsVaultPe'), ('blobIps', 'blobPe'),
         ):
             with self.subTest(reader=reader_name):
                 reader = certificate_resources[reader_name]
@@ -90,7 +90,12 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             with self.subTest(rule=rule_name):
                 rule = certificate_resources[rule_name]
                 self.assertIn('vaultIps', rule['dependsOn'])
+                self.assertIn('blobIps', rule['dependsOn'])
                 self.assertIn("map(union(createArray(), flatten(reference('vaultIps').outputs.privateIpsByNic.value)), "
+                              "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
+                self.assertIn("map(union(createArray(), flatten(reference('blobIps').outputs.privateIpsByNic.value)), "
+                              "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
+                self.assertIn("map(parameters('registryPrivateIps'), "
                               "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
 
     def test_ai_accounts_use_separate_private_endpoints_and_service_dns_zones(self):
@@ -127,8 +132,6 @@ class PrivateEndpointAddressTests(unittest.TestCase):
              "[parameters('privateDnsZoneIds').keyVault]"),
             (self.certificate['template']['resources'].values(), 'kv-tls', "[parameters('tlsVaultId')]",
              "[parameters('vaultPrivateDnsZoneId')]"),
-            (self.certificate['template']['resources'].values(), 'kv-obo', "[parameters('oboVaultId')]",
-             "[parameters('vaultPrivateDnsZoneId')]"),
         )
         for resources, suffix, target, zone_id in bindings:
             key = f"format('pe-{{0}}-{suffix}',"
@@ -147,9 +150,6 @@ class PrivateEndpointAddressTests(unittest.TestCase):
         self.assertIn("format('{0}-certificate-storage', variables('stem'))",
                       self.certificate['parameters']['tlsVaultId']['value'])
         self.assertIn('.outputs.vaultId.value', self.certificate['parameters']['tlsVaultId']['value'])
-        self.assertIn("format('{0}-certificate-storage', variables('stem'))",
-                      self.certificate['parameters']['oboVaultId']['value'])
-        self.assertIn('.outputs.oboVaultId.value', self.certificate['parameters']['oboVaultId']['value'])
 
 
 if __name__ == "__main__":

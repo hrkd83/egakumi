@@ -71,6 +71,7 @@
     <include-fragment fragment-id="core-gateway-telemetry" />
     <!-- キー要求の任意Authorizationを削除し、Bearerは参照先RESTの再検証へ引き継ぎます。 -->
     <choose><when condition="@((string)JObject.Parse((string)context.Variables[&quot;gatewayDecision&quot;])[&quot;method&quot;] == &quot;subscriptionKey&quot;)"><set-header name="Authorization" exists-action="delete" /></when></choose>
+    <set-header name="Cookie" exists-action="delete" />
     <!-- 登録済みのREST操作へ購読キー等の要求ヘッダーを引き継ぎます。
          MCP/SSEの応答本文は読み取らず、そのまま転送します。 -->
   </inbound>
@@ -80,6 +81,8 @@
   <backend><forward-request timeout="240" buffer-response="false" /></backend>
   <!-- 正常に裏側応答を受け取った後の処理。必要な変換と安全な監査情報だけを追加します。 -->
   <outbound>
+    <!-- 下流サービスからGateway公開オリジンへのCookie設定を防ぎます。 -->
+    <set-header name="Set-Cookie" exists-action="delete" />
     <include-fragment fragment-id="core-backend-audit" />
     <base />
     <set-variable name="gatewayAuditPhase" value="backend-response" />

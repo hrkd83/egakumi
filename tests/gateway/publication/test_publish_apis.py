@@ -11,6 +11,7 @@ import unittest
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 from unittest import mock
+from tests import REPOSITORY
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/api-gateway/deploy"))
 import api_publication as publish
@@ -18,7 +19,6 @@ from deployment.helpers.configuration import build_bicep_configuration
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids
 from deployment.helpers.apim_authentication import render_service_policy, validate_common_authentication_policy
 from deployment.helpers.apim_common_authentication import render_common_authentication_fragments
-from deployment.helpers.portal_auth_certificate import gateway_obo_vault_origin
 from policy import render_apim_policy
 from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 
@@ -69,7 +69,7 @@ class Transport:
 def publication_fixture():
     """API配備計画を検査する独立した合成設定と状態を返す。"""
     config = {"subscriptionId": "11111111-1111-4111-8111-111111111111",
-        "azureTenantId": "22222222-2222-4222-8222-222222222222", "resourceStem": "test-fixture",
+        "tenantId": "22222222-2222-4222-8222-222222222222", "resourceStem": "test-fixture",
         "productName": "fixture", "environmentName": "test", "location": "japaneast", "foundryLocation": "eastus2",
         "services": {"apimInstanceId": "abc123"},
         "resourceGroupNames": {layer: "rg-test-fixture-" + layer for layer in publish.LAYERS},
@@ -92,14 +92,11 @@ def publication_fixture():
         "apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
         "apimVault": "Microsoft.KeyVault/vaults"}.items()}
     ids.update(ai_account_ids(config))
-    identity_id = publish._scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-fixture-certificate"
-    client_id = "33333333-3333-4333-8333-333333333333"
-    state = {**{key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")},
+    state = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")},
         "apimInstanceId": "abc123", "serviceResourceIds": ids, "outputs": {"names": names, "resourceGroups": config["resourceGroupNames"],
             "cleanup": {"serviceResourceIds": ids}, "services": ids,
             "endpoints": {"public": "https://fixture.example.com",
                           **{key: ai_account_endpoint(key, name) for key, name in FIXTURE_AI_ACCOUNT_NAMES.items()}},
-            "certificateIdentity": {"id": identity_id, "clientId": client_id},
             "ingressSecrets": {"enabled": True, "l7IngressEnabled": True, "publicHostName": "fixture.example.com", "realtimeEnabled": True}}}
     return config, state
 
@@ -350,8 +347,6 @@ class PublicationTests(unittest.TestCase):
         self.config, self.state = publication_fixture()
         names = self.state["outputs"]["names"]
         ids = self.state["serviceResourceIds"]
-        identity_id = self.state["outputs"]["certificateIdentity"]["id"]
-        client_id = self.state["outputs"]["certificateIdentity"]["clientId"]
         self.plan = publish.prepare_plan(self.config, self.state)
         self.tags = {"product": "fixture", "environment": "test"}
         self.inventory = {}
@@ -370,7 +365,6 @@ class PublicationTests(unittest.TestCase):
             self.inventory[ids["apim"] + "/namedValues/" + name] = ok({"properties": {
                 "displayName": name, "secret": False, "value": value}})
         # 通常の再配備fixtureでは接続初期化済み。初回作成は専用ケースで検証する。
-        self.inventory[identity_id] = ok({"id": identity_id, "tags": self.tags, "properties": {"clientId": client_id}})
         policy = self.plan["firewall"]["policyId"]
         self.inventory[policy] = ok({"id": policy, "tags": self.tags})
         subnet = publish._scope(self.config, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-test-fixture/subnets/ApiManagementSubnet"
@@ -443,19 +437,17 @@ class PublicationTests(unittest.TestCase):
             publish.execute_plan(self.config,self.state,self.plan,self.template,transport)
         self.assertTrue(all(method=="GET" for method,_,_,_ in transport.calls))
 
-    def test_separate_entra_tenant_is_recorded_without_changing_api_publication_parameters(self):
-        config = copy.deepcopy(self.config)
-        config['entraTenantId'] = '55555555-5555-4555-8555-555555555555'
-        plan = publish.prepare_plan(config, self.state)
-        self.assertNotIn('entraTenantId', plan['parameters'])
-        self.assertEqual(plan['azureTenantId'], self.state['azureTenantId'])
-        self.assertNotIn('tenantId', plan['parameters'])
+    def test_publication_records_the_tenant_of_the_selected_foundation(self):
+        wrong_state = {**self.state, 'tenantId': '55555555-5555-4555-8555-555555555555'}
+        with self.assertRaisesRegex(ValueError, 'Deployment state does not belong'):
+            publish.prepare_plan(self.config, wrong_state)
+        plan = publish.prepare_plan(self.config, self.state)
+        self.assertEqual(plan['tenantId'], self.state['tenantId'])
         self.assertEqual(plan['apimId'], self.plan['apimId'])
         self.assertEqual(plan['deploymentId'], self.plan['deploymentId'])
         transport = Transport(self.inventory)
-        result = publish.execute_plan(config, self.state, plan, self.template, transport, sleep=lambda _: None)
-        self.assertEqual(result['azureTenantId'], self.state['azureTenantId'])
-        self.assertEqual(result['entraTenantId'], config['entraTenantId'])
+        result = publish.execute_plan(self.config, self.state, plan, self.template, transport, sleep=lambda _: None)
+        self.assertEqual(result['tenantId'], self.state['tenantId'])
         self.assertTrue(result['cleanupIdsPreserved'])
 
     def test_common_authentication_plan_requires_explicit_foundation_and_matching_api_settings(self):
@@ -470,10 +462,20 @@ class PublicationTests(unittest.TestCase):
 
     def credential_role_fixture(self):
         """二つの物理poolとbroker基盤を読み取り検査するfixture。"""
-        role_id = "/subscriptions/" + self.config["subscriptionId"] + "/providers/Microsoft.Authorization/roleDefinitions/312a565d-c81f-4fd8-895a-4e21e48d571c"
+        from uuid import UUID
+        from deployment.helpers.credential_manager_roles import ROLE_NAMES
+        from deployment.helpers.credential_provider_federation import provider_properties
+
+        role_actions = json.loads((REPOSITORY / 'infra/config/credential-manager-role-actions.json').read_text(encoding='utf-8'))
+        role_prefix = "/subscriptions/" + self.config["subscriptionId"] + "/providers/Microsoft.Authorization/roleDefinitions/"
+        role_ids = {purpose: role_prefix + str(UUID(int=index, version=4))
+                    for index, purpose in enumerate(ROLE_NAMES, 101)}
         expected = {"name": "graph-delegated", "displayName":"Graph delegated", "pool":{"count":2,"capacity":8000}, "clientId": "66666666-6666-4666-8666-666666666666",
-                    "oauthTenantId": self.config["azureTenantId"], "resourceUri": "https://graph.microsoft.com", "scopes": "openid profile email offline_access User.Read"}
-        config = {**self.config, "credentialProviders": [expected]}
+                    "oauthTenantId": self.config["tenantId"], "resourceUri": "https://graph.microsoft.com"}
+        config = copy.deepcopy(self.config)
+        config["credentialProviders"] = [expected]
+        config["gateway"]["authentication"]["credentialLogin"] = {"providerNames": [expected["name"]],
+            "identity": {"clientId": str(UUID(int=108, version=4)), "tenantId": config["tenantId"]}}
         plan = {**self.plan, "credentialLogin": {"providerNames": [expected["name"]]}}
         apim = self.inventory[self.plan["apimId"]]["body"]
         names=publish.resource_names(config)
@@ -481,20 +483,41 @@ class PublicationTests(unittest.TestCase):
         app_id=publish._scope(config,"svc")+"/providers/Microsoft.App/containerApps/"+names["application"]
         environment_id=app_id.split("/containerApps/",1)[0]+"/managedEnvironments/cae-"+config["resourceStem"]+"-broker"
         broker_principal="88888888-8888-4888-8888-888888888888"
+        reconcile_name = f"id-{config['resourceStem']}-credential-reconcile"
+        reconcile = {'id': identity_id.rsplit('/', 1)[0] + '/' + reconcile_name, 'name': reconcile_name,
+                     'clientId': str(UUID(int=103, version=4)), 'principalId': str(UUID(int=104, version=4))}
+        self.credential_state = copy.deepcopy(self.state)
+        self.credential_state['outputs'].setdefault('gatewayFoundation', {}).update(
+            reconcileIdentity=reconcile, credentialManagerRoleIds=role_ids)
+        oidc_name = f"id-{config['resourceStem']}-credential-oidc"
+        oidc = {'id': identity_id.rsplit('/', 1)[0] + '/' + oidc_name, 'name': oidc_name,
+                'clientId': str(UUID(int=109, version=4)), 'principalId': str(UUID(int=110, version=4))}
+        self.credential_state['outputs']['gatewayFoundation']['credentialOidcIdentity'] = oidc
+        binding = [{"name": "APIM_PRINCIPAL_ID", "value": apim["identity"]["principalId"]},
+                   {"name": "AZURE_TENANT_ID", "value": config["tenantId"]},
+                   {"name": "BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID", "value": oidc['clientId']}]
         url="https://"+names["application"]+".internal.fixture.azurecontainerapps.io"
         apim_vault_name = plan["parameters"]["names"]["value"]["apimVault"]
         shared_key_uri = f"https://{apim_vault_name}.vault.azure.net/secrets/core-credential-broker-key"
         inventory={identity_id:ok({"id":identity_id,"properties":{"principalId":broker_principal}}),
-          app_id:ok({"id":app_id,"identity":{"userAssignedIdentities":{identity_id:{}}},"properties":{"managedEnvironmentId":environment_id,
+          app_id:ok({"id":app_id,"identity":{"userAssignedIdentities":{identity_id:{}, oidc['id']: {}}},"properties":{"managedEnvironmentId":environment_id,
               "provisioningState":"Succeeded","latestReadyRevisionName":"ready-001","latestRevisionName":"ready-001",
               "configuration":{"ingress":{"fqdn":url[8:],"external":True,"allowInsecure":False},
                 "secrets":[{"name":"broker-key","keyVaultUrl":shared_key_uri,"identity":identity_id}]},
-              "template":{"containers":[{"image":"fixture.azurecr.io/credential-broker@sha256:"+"a"*64,
+              "template":{"containers":[{"image":"fixture.azurecr.io/credential-broker@sha256:"+"a"*64, "env": binding,
                   "probes":[{"type":"Readiness","httpGet":{"path":"/health/gateway-caller-v1","port":8000,"scheme":"HTTP"}}]}]}}}),
           plan["apimId"]+"/backends/credential-broker":ok({"properties":{"url":url}}),
           plan["apimId"]+"/namedValues/core-credential-broker-url":ok({"properties":{"displayName":"core-credential-broker-url","secret":False,"value":url}}),
           plan["apimId"]+"/namedValues/core-credential-broker-secret":ok({"properties":{"secret":True,"keyVault":{"secretIdentifier":shared_key_uri}}})}
         revision_id = app_id + "/revisions/ready-001"
+        inventory[reconcile['id']] = ok({'id': reconcile['id'], 'properties': {'tenantId': config['tenantId'],
+            'clientId': reconcile['clientId'], 'principalId': reconcile['principalId']}})
+        inventory[oidc['id']] = ok({'id': oidc['id'], 'properties': {'tenantId': config['tenantId'],
+            'clientId': oidc['clientId'], 'principalId': oidc['principalId']}})
+        for purpose, role_id in role_ids.items():
+            inventory[role_id] = ok({'id': role_id, 'properties': {'roleName': f"{config['resourceStem']} {ROLE_NAMES[purpose]}",
+                'type': 'CustomRole', 'assignableScopes': [publish._scope(config, 'svc')],
+                'permissions': [{'actions': role_actions[purpose], 'notActions': [], 'dataActions': [], 'notDataActions': []}]}})
         inventory[revision_id] = ok({"id": revision_id, "properties": {
             "active": True, "healthState": "Healthy",
             "provisioningState": "Provisioned", "runningState": "Running",
@@ -504,11 +527,17 @@ class PublicationTests(unittest.TestCase):
         for suffix in ("a","b"):
             provider_id=plan["apimId"]+"/authorizationProviders/graph-delegated-"+suffix
             assignment_path=provider_id+"/providers/Microsoft.Authorization/roleAssignments"
-            inventory[provider_id]=ok({"id":provider_id,"properties":{"identityProvider":"aad","oauth2":{"grantTypes":{"authorizationCode":{**{key:expected[key] for key in ("clientId","resourceUri","scopes")},"tenantId":expected["oauthTenantId"]}}}}})
-            inventory[assignment_path]=ok({"value":[{"properties":{"principalId":principal,"scope":provider_id,"roleDefinitionId":role_id}} for principal in (apim["identity"]["principalId"],broker_principal)]})
+            properties = provider_properties(expected, plan['apimId'].rsplit('/', 1)[-1])
+            properties['oauth2']['federatedIdentityCredentialsProperties'] = {
+                'issuer': f"https://login.microsoftonline.com/{config['tenantId']}/v2.0",
+                'subject': f'synthetic-subject-{suffix}', 'audience': 'api://AzureADTokenExchange'}
+            inventory[provider_id] = ok({'id': provider_id, 'properties': properties})
+            inventory[assignment_path] = ok({'value': [
+                {'properties': {'principalId': principal, 'scope': provider_id, 'roleDefinitionId': role_ids[purpose]}}
+                for purpose, principal in (('broker', broker_principal), ('reconcile', reconcile['principalId']))]})
         return config,plan,apim,inventory,plan["apimId"]+"/authorizationProviders/graph-delegated-a/providers/Microsoft.Authorization/roleAssignments"
 
-    def test_personal_cm_access_requires_exact_builtin_role_at_provider_for_apim_identity(self):
+    def test_personal_cm_access_uses_connection_policy_for_apim_and_provider_role_for_broker(self):
         config, plan, apim, inventory, assignment_path = self.credential_role_fixture()
         for case_insensitive_ids in (False, True):
             current = copy.deepcopy(inventory)
@@ -517,8 +546,8 @@ class PublicationTests(unittest.TestCase):
                 for key in ("principalId", "scope", "roleDefinitionId"):
                     properties[key] = properties[key].upper()
             transport = Transport(current)
-            publish.verify_credential_login(config, plan, apim, transport)
-            self.assertEqual([method for method, _, _, _ in transport.calls], ["GET"]*10)
+            publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
+            self.assertTrue(all(method == 'GET' for method, _, _, _ in transport.calls))
             self.assertEqual([path.split("?")[0] for _, path, _, _ in transport.calls][-4:],
                              [plan["apimId"]+"/authorizationProviders/graph-delegated-a",assignment_path,plan["apimId"]+"/authorizationProviders/graph-delegated-b",assignment_path.replace("graph-delegated-a/","graph-delegated-b/")])
 
@@ -526,7 +555,7 @@ class PublicationTests(unittest.TestCase):
         config, state = publication_fixture()
         graph = next(api for api in load_api_definitions(API_DEFINITION_DIRECTORY) if api["name"] == "graph-profile-v1")
         config["apiDefinitions"] = [dict(graph, apiType="http")]
-        tenant = config["azureTenantId"]
+        tenant = config["tenantId"]
         auth = config["gateway"]["authentication"]
         auth["entra"] = {"audience": str(uuid4()), "requiredScope": "Gateway.Invoke",
                          "userLimits": dict.fromkeys(("requestRate", "tokensPerMinute", "tokenQuota"))}
@@ -537,30 +566,36 @@ class PublicationTests(unittest.TestCase):
             "identityEndpoint": "https://graph.microsoft.com/v1.0/me", "identityIdProperty": "id"}]
 
         self.assertEqual(publish.prepare_plan(config, state)["parameters"]["graphOboEnabled"], {"value": True})
-        del auth["credentialLogin"]["identity"]
+        del auth["entra"]
         self.assertNotIn("graphOboEnabled", publish.prepare_plan(config, state)["parameters"])
 
-    def test_graph_obo_publication_validates_the_exact_ready_broker_certificate_binding(self):
-        from deployment.helpers.gateway_obo_certificate import runtime_environment
+    def test_graph_obo_publication_validates_the_exact_ready_broker_identity_binding(self):
+        from deployment.helpers.gateway_obo_identity import runtime_environment
 
         config, plan, apim, inventory, _ = self.credential_role_fixture()
         plan["parameters"] = {**plan["parameters"], "graphOboEnabled": {"value": True}}
-        settings = {"tenantId": config["azureTenantId"], "clientId": "66666666-6666-4666-8666-666666666666",
-                    "keyUrl": gateway_obo_vault_origin(config["resourceStem"]) + "/keys/gateway-obo/" + "a" * 32,
-                    "certificateThumbprint": "b" * 43}
+        settings = {"tenantId": config["tenantId"], "clientId": "66666666-6666-4666-8666-666666666666",
+                    "managedIdentityResourceId": publish._scope(config, "id") +
+                    "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-fixture-graph-obo",
+                    "managedIdentityClientId": "77777777-7777-4777-8777-777777777777"}
         app_id = publish._scope(config, "svc") + "/providers/Microsoft.App/containerApps/" + publish.resource_names(config)["application"]
+        identities = inventory[app_id]["body"]["identity"]["userAssignedIdentities"]
+        identities[settings["managedIdentityResourceId"]] = {}
         revision_id = app_id + "/revisions/ready-001"
         for resource_id in (app_id, revision_id):
-            inventory[resource_id]["body"]["properties"]["template"]["containers"][0]["env"] = [
+            inventory[resource_id]["body"]["properties"]["template"]["containers"][0]["env"] += [
                 {"name": key, "value": value} for key, value in runtime_environment(settings).items()
             ]
-        with mock.patch("deployment.helpers.gateway_obo_certificate.deployment_settings", return_value=settings):
-            publish.verify_credential_login(config, plan, apim, Transport(inventory))
+        selected_state = self.credential_state
+        selected_state['outputs']['gatewayFoundation']['graphOboIdentity'] = {}
+        with mock.patch("deployment.helpers.gateway_obo_identity.deployment_settings", return_value=settings) as resolve:
+            publish.verify_credential_login(config, plan, apim, Transport(inventory), state=selected_state)
+            resolve.assert_called_once_with(config, selected_state)
             inventory[revision_id]["body"]["properties"]["template"]["containers"][0]["env"][-1]["value"] = "different"
             transport = Transport(inventory)
-            with self.assertRaisesRegex(ValueError, "exact Graph OBO certificate binding"):
-                publish.verify_credential_login(config, plan, apim, transport)
-            self.assertEqual([method for method, _, _, _ in transport.calls], ["GET"] * 3)
+            with self.assertRaisesRegex(ValueError, "exact Graph OBO identity binding"):
+                publish.verify_credential_login(config, plan, apim, transport, state=selected_state)
+            self.assertTrue(all(method == 'GET' for method, _, _, _ in transport.calls))
 
     def test_personal_cm_access_rejects_other_roles_scopes_principals_and_incomplete_inventory(self):
         role_guids = {
@@ -570,7 +605,7 @@ class PublicationTests(unittest.TestCase):
             "service-operator": "e022b0c1-759a-4c35-9cf1-926f5b851a56",
         }
         for reason in (*role_guids, "custom-role-scope", "role-subscription", "resource-group", "apim-scope", "other-provider",
-                       "child-scope", "principal", "missing-principal", "missing-role", "missing-scope",
+                       "child-scope", "principal", "apim-principal", "missing-principal", "missing-role", "missing-scope",
                        "empty-inventory", "pagination"):
             config, plan, apim, inventory, assignment_path = self.credential_role_fixture()
             listing = inventory[assignment_path]["body"]
@@ -586,6 +621,7 @@ class PublicationTests(unittest.TestCase):
             elif reason == "other-provider": properties["scope"] += "-other"
             elif reason == "child-scope": properties["scope"] += "/authorizations/connection"
             elif reason == "principal": properties["principalId"] = "77777777-7777-4777-8777-777777777777"
+            elif reason == "apim-principal": properties["principalId"] = apim["identity"]["principalId"]
             elif reason.startswith("missing-"):
                 properties.pop({"missing-principal": "principalId", "missing-role": "roleDefinitionId", "missing-scope": "scope"}[reason])
             elif reason == "empty-inventory": listing["value"] = []
@@ -593,9 +629,9 @@ class PublicationTests(unittest.TestCase):
             transport = Transport(inventory)
             with self.subTest(reason=reason):
                 with self.assertRaises(ValueError):
-                    publish.verify_credential_login(config, plan, apim, transport)
+                    publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
                 self.assertTrue(all(method == "GET" for method, _, _, _ in transport.calls))
-                self.assertEqual(len(transport.calls), 8)
+                self.assertEqual(transport.calls[-1][1].split('?')[0], assignment_path)
 
     def test_caller_capability_requires_exact_readiness_probe_and_live_revision(self):
         """旧版・旧SQL・停止revisionへ新CM契約を公開しない。"""
@@ -603,7 +639,7 @@ class PublicationTests(unittest.TestCase):
                     "wrong-port", "wrong-scheme", "revision-probe",
                     "revision-image", "revision-id", "inactive",
                     "unhealthy", "not-provisioned", "not-running",
-                    "revision-unavailable")
+                    "revision-unavailable", "app-acl", "revision-acl")
         for failure in failures:
             config, plan, apim, inventory, _ = self.credential_role_fixture()
             app_id = next(key for key in inventory
@@ -641,13 +677,17 @@ class PublicationTests(unittest.TestCase):
                 ready["provisioningState"] = "Failed"
             elif failure == "not-running":
                 ready["runningState"] = "Stopped"
+            elif failure == "app-acl":
+                container["env"][0]["value"] = self.config["subscriptionId"]
+            elif failure == "revision-acl":
+                ready["template"]["containers"][0]["env"][1]["value"] = self.config["subscriptionId"]
             else:
                 inventory[revision_id] = ok({}, 404)
             transport = Transport(inventory)
             with self.subTest(failure=failure):
                 with self.assertRaises((ValueError, publish.DeploymentError)):
                     publish.verify_credential_login(
-                        config, plan, apim, transport
+                        config, plan, apim, transport, state=self.credential_state
                     )
                 self.assertTrue(all(method == "GET"
                                     for method, _, _, _ in transport.calls))
@@ -685,7 +725,7 @@ class PublicationTests(unittest.TestCase):
             elif failure=="broker-role":inventory[assignment_path]["body"]["value"].pop()
             else:inventory[assignment_path.replace("graph-delegated-a/","graph-delegated-b/")]["body"]["value"].pop()
             with self.subTest(failure=failure),self.assertRaises(ValueError):
-                publish.verify_credential_login(config,plan,apim,Transport(inventory))
+                publish.verify_credential_login(config, plan, apim, Transport(inventory), state=self.credential_state)
 
     def test_common_authentication_modified_or_duplicated_blocks_stop_before_any_write(self):
         """共通認可ブロックの内容を全体照合し、改変を公開前に検出する。"""
@@ -965,13 +1005,12 @@ class PublicationTests(unittest.TestCase):
                 properties["type"] = api_type
                 publish.validate_publication_template(template)
 
-    def test_foreign_state_names_identity_and_unprepared_feature_flags_fail_offline(self):
-        for key in ("subscription", "groups", "names", "identity", "l7", "realtime"):
+    def test_foreign_state_names_and_unprepared_feature_flags_fail_offline(self):
+        for key in ("subscription", "groups", "names", "l7", "realtime"):
             state = copy.deepcopy(self.state)
             if key == "subscription": state["subscriptionId"] = "other"
             elif key == "groups": state["resourceGroupNames"]["nw"] = "rg-other"
             elif key == "names": state["outputs"]["names"]["keyVault"] = "kv-other"
-            elif key == "identity": state["outputs"]["certificateIdentity"]["id"] += "-foreign"
             elif key == "l7": state["outputs"]["ingressSecrets"]["l7IngressEnabled"] = False
             else: state["outputs"]["ingressSecrets"]["realtimeEnabled"] = False
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -1252,9 +1291,9 @@ class PublicationTests(unittest.TestCase):
                         publish.execute_plan(self.config, self.state, self.plan, self.template, transport, sleep=lambda _: None)
                     self.assertTrue(all(call[0] == "GET" for call in transport.calls))
 
-    def test_missing_system_identity_or_old_user_assigned_secret_reference_prevents_all_writes(self):
-        """SAMI の不足と、成功済みでも旧 UAMI の KV 参照を Azure 変更前に拒否する。"""
-        for reason in ("principal", "type", "old-secret-identity"):
+    def test_missing_system_identity_or_user_assigned_secret_reference_prevents_all_writes(self):
+        """SAMI の不足と、UAMI を使用した APIM の KV 参照を Azure 変更前に拒否する。"""
+        for reason in ("principal", "type", "user-assigned-secret-identity"):
             inventory = copy.deepcopy(self.inventory)
             apim = inventory[self.plan["apimId"]]["body"]
             if reason == "principal":
@@ -1263,7 +1302,7 @@ class PublicationTests(unittest.TestCase):
                 apim["identity"]["type"] = "UserAssigned"
             else:
                 named = inventory[self.plan["apimId"] + "/namedValues/core-l7-ingress-secret"]["body"]
-                named["properties"]["keyVault"]["identityClientId"] = self.state["outputs"]["certificateIdentity"]["clientId"]
+                named["properties"]["keyVault"]["identityClientId"] = "33333333-3333-4333-8333-333333333333"
             transport = Transport(inventory)
             with self.subTest(reason=reason), self.assertRaises(ValueError):
                 publish.execute_plan(self.config, self.state, self.plan, self.template, transport)

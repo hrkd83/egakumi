@@ -18,9 +18,9 @@ def select_dns_provider(source: Path | str, config: dict) -> dict:
     except ConfigurationError:
         raise DnsSelectionError(
             "公開構築はAzure Public DNSによる証明書発行だけに対応しています。"
-            "公開DNSゾーンのSubscription IDと専用ユーザー割り当てマネージドIDをparamsへ設定してください。"
+            "DNS用Subscription ID、専用ユーザー割り当てマネージドID、検証用ゾーンIDとCNAMEの宛先をparamsへ設定してください。"
             "DNS事業者や証明書方式の対話選択は行いません。") from None
     print("公開DNSの事前準備: Azure Public DNSの権威ゾーンとNS委任を準備してください。\n"
-          "DNS更新用の専用ユーザー割り当てマネージドIDへ、対象ゾーンのDNS Zone Contributorを付与してください。\n"
-          "証明書はこのIDでDNS-01検証して発行・更新します。DNS資格情報の追加入力はありません。", flush=True)
+          "GatewayとPortalのDNS-01をCNAMEで検証専用ゾーンへ委任し、専用マネージドIDにゾーン探索の読取と検証ゾーン内のTXT操作だけを付与します。\n"
+          "証明書は委任先でDNS-01検証して発行・更新します。DNS資格情報の追加入力はありません。", flush=True)
     return config

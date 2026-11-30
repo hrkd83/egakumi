@@ -21,6 +21,7 @@ def create_app(service=None):
     @asynccontextmanager
     async def lifespan(app):
         graph_obo = None
+        oidc = None
         try:
             if service is None:
                 from .store import SqlStore
@@ -29,7 +30,8 @@ def create_app(service=None):
                 store.ensure_ready()
                 if settings.graph_obo:
                     graph_obo = GraphOboClient.from_settings(settings)
-                app.state.broker = BrokerService(settings, store, OidcClient(settings.public_origin), CmClient(settings), graph_obo=graph_obo)
+                oidc = OidcClient(settings.public_origin, managed_identity_client_id=settings.oidc_managed_identity_client_id)
+                app.state.broker = BrokerService(settings, store, oidc, CmClient(settings), graph_obo=graph_obo)
             else:
                 service.store.ensure_ready()
                 app.state.broker = service
@@ -39,6 +41,8 @@ def create_app(service=None):
         try:
             yield
         finally:
+            if oidc is not None:
+                oidc.close()
             if graph_obo is not None:
                 graph_obo.close()
 

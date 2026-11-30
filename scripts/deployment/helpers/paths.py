@@ -146,7 +146,7 @@ class LocalPaths:
         """azdの選択とparamsの配備先を照合し、値を上書きして取り繕わない。"""
         for variable, key in (("AZURE_ENV_NAME", "environmentName"),
                               ("AZURE_SUBSCRIPTION_ID", "subscriptionId"),
-                              ("AZURE_TENANT_ID", "azureTenantId")):
+                              ("AZURE_TENANT_ID", "tenantId")):
             actual = os.environ.get(variable)
             if actual and actual.casefold() != str(configuration[key]).casefold():
                 raise ValueError("Selected azd environment differs from the configuration: " + variable)

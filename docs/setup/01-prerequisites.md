@@ -1,6 +1,6 @@
 # 01. 事前準備
 
-[READMEへ戻る](../../README.md) · 次：[02. egakumi-apiの登録](02-entra-api.md)
+[READMEへ戻る](../../README.md) · 次：[02. 公開DNSの準備](02-public-dns.md)
 
 ## このページのゴール
 
@@ -85,18 +85,19 @@ pwsh -NoProfile -Command 'Install-Module -Name Az.Accounts,Az.ApplicationInsight
 
 ## 1-3. Azure・Entra・DNSの担当と権限を確認する
 
-この節では、導入候補と既存の権限を担当者に確認します。リソースの作成やロール付与、管理者同意は各工程で実施します。Azure基盤を置くテナント（`azureTenantId`）と、利用者を認証するテナント（`entraTenantId`）が異なる場合は、ポータルでそれぞれのディレクトリを確認します。対象サブスクリプションや公開DNSの候補が複数ある場合は、表示中のものをそのまま採用せず、導入担当者に確認します。
+この節では、導入候補と既存の権限を担当者に確認します。リソースの作成やロール付与、管理者同意は各工程で実施します。Azure基盤、アプリ登録、利用者の認証は同じMicrosoft Entraテナント（`tenantId`）を使います。構築先サブスクリプションとEntraの現在のディレクトリがこのテナントに属することを確認します。対象サブスクリプションや公開DNSの候補が複数ある場合は、導入担当者に確認します。
 
 | 担当 | 必要な準備 |
 | --- | --- |
 | Azure構築担当 | 対象SubscriptionのOwner相当のAzure RBAC。RGとリソースの作成、カスタムRBACロールの定義と割当、リソースプロバイダー（RP）と必要な機能の登録ができること |
-| Entra担当 | 認証用テナントでアプリを登録・設定する担当と、採用する委任権限にテナント全体の管理者同意を与える担当を確認する。開発者のEntra管理ロール保有は前提にしない |
-| DNS担当 | Azure Public DNSの公開ゾーン、親側のNS委任、DNS-01用UAMIとそのロールの準備ができること。構築実行者は、公開ゾーンの読み取り・Aエイリアスの編集と、証明書JobへのUAMI割当ができること |
+| Entra担当 | 基盤構築後のアプリ登録・フェデレーション資格情報の設定と、委任権限にテナント全体の管理者同意を付与する担当を確認する |
+| SQL担当 | 共通テナントのSQL管理者グループのObject IDと表示名を確認する。基盤構築後、このグループの担当者が管理VMからアプリごとのDBユーザーを準備する |
+| DNS担当 | Azure Public DNSの公開ゾーンとACME検証専用ゾーン、両ゾーンのNS委任、チャレンジ用CNAME 2件、DNS用UAMIのロールを準備できること。構築実行者は、DNSゾーンとチャレンジ用CNAMEの読み取り、公開Aエイリアスの設定、証明書JobへのUAMI割り当てができること |
 | ネットワーク担当 | IP重複・外向き通信・組織のAzure Policy／閉域化要件を確認すること |
 
 Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「アクセスの確認」→「マイ アクセスの表示」で構築実行者の割り当てを確認します。PIMを使う場合は、配備時に必要なロールを有効化できることも確認します。Entraのアプリ登録・管理者同意の権限は、認証用テナントで別に確認します。[Azure RBACのアクセス確認](https://learn.microsoft.com/ja-jp/azure/role-based-access-control/check-access)・[Entraの管理者同意](https://learn.microsoft.com/ja-jp/entra/identity/enterprise-apps/grant-admin-consent)
 
-公開ゾーンとDNS用UAMIは別Subscriptionでも、証明書Jobと同じAzure基盤側テナントを使います。既存ゾーンの再利用・新規作成と公開名は1-4で決め、実際の権限スコープを[第05章](05-public-dns.md)・[第06章](06-dns-identity.md)で照合します。
+公開ゾーンとACME検証専用ゾーンは同じDNS用Subscriptionに置きます。DNS用UAMIの作成先Subscriptionは別にできます。DNS用SubscriptionとDNS用UAMIは、証明書Jobと同じAzure基盤側テナントを使います。公開名は1-4で決め、ゾーン・委任と権限スコープは[第02章](02-public-dns.md)・[第03章](03-dns-identity.md)で照合します。
 
 標準の初期配置はClaudeを含まず、Claudeの購入許可や規約同意を準備する必要はありません。撤去担当は、必要な場合に対象のKey Vault・Foundry・Document Intelligence・APIMを削除し、サービスの保護条件が許すものを完全削除できることを確認します。ロックや監査保持の解除権限としてOwnerを扱いません。[撤去手順](../operations/teardown.md)
 
@@ -108,9 +109,7 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 
 ```sh
 export DEPLOY_SUBSCRIPTION_ID='<構築先Subscription ID>'
-export DEPLOY_AZURE_TENANT_ID='<そのSubscriptionのTenant ID>'
-# 認証先が同じならAzure用IDを使い、別なら認証用テナントのIDへ置換します。
-export DEPLOY_ENTRA_TENANT_ID="$DEPLOY_AZURE_TENANT_ID"
+export DEPLOY_TENANT_ID='<構築・利用者認証に共通のTenant ID>'
 export DEPLOY_PRODUCT='<資源名に使う製品名>'
 export DEPLOY_ENVIRONMENT='<資源名とazd環境に使う環境名>'
 export DEPLOY_LOCATION='<ネットワーク等の配置リージョン識別子>'
@@ -131,11 +130,11 @@ export DEPLOY_PORTAL_FQDN='<Portalの公開FQDN。httpsやパスを含めない>
 
 APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。次節の準備コマンドが、英小文字・数字からなる6文字の`services.apimInstanceId`を生成します。共通部分`<environment>-<product>`が17文字以内ならAPIM名は最大29文字です。他の資源名は製品名・環境名から導出するため、組織内で既存利用と競合しない値を選びます。
 
-ここで決めた非秘密の値は、次節で用意する環境別の`evidence/`内の設定表へ控え、[07. params](07-params.md)にも同じ値を記入します。シェル変数はターミナルを閉じると消えるため、別の日や別ターミナルで続ける場合は自社の設定表から再設定します。secretの値をこの変数群へ追加しません。
+ここで決めた非秘密の値は、次節で用意する環境別の`evidence/`内の設定表へ控え、[04. 構築パラメーター](04-params.md)にも記入します。シェル変数はターミナルを閉じると消えるため、別の日や別ターミナルで続ける場合は自社の設定表から再設定します。secretの値をこの変数群へ追加しません。
 
 ## 1-5. 環境別のローカル領域を準備する
 
-Toolsアプリの戻り先には予定APIM名が必要です。ここでAPIM識別子を持つparamsのひな型を作り、[第07章](07-params.md)でEntra・DNSの結果を記入して構築用paramsを完成させます。
+ここでAPIM識別子を持つparamsのひな型を作り、[第04章](04-params.md)でDNS・SQL管理者グループ・その他の構築入力を記入します。
 
 公開資材はこの1つのcheckoutを正本として使い、実情報はリポジトリルートの`.local/`とazd専用の`.azure/`だけへ保存します。[共通ルール](../../AGENTS.md)に従い、この2領域はGit・公開文書・配布物へ含めません。ルートの`secrets/`・`.state/`、`params/`内の実params、アプリ直下の`.env.local`へ実情報を作らないでください。
 
@@ -153,7 +152,7 @@ export WORKFORCE_CONFIG="$DEPLOY_PARAMS_FILE"
 
 初回の準備コマンドは`services.apimInstanceId`をparamsへ保存します。同じコマンドで再開した場合は既存の値を保持します。構築・更新・撤去には同じ識別子を使い、手作業で変更しません。撤去後の新規構築は[運用手順](../operations/teardown.md#撤去後に新しく構築する)で新しい識別子を用意します。
 
-第02章のAPIアプリはリダイレクトURIを使わないため、認証用テナントと担当者を確認できれば登録に進めます。第03章でEntraへ登録するWebの戻り先を計算する前に、paramsの`productName`・`environmentName`・`gateway.publicHostName`を導入先の値に揃えます。構築用のparamsは、第02〜06章の結果を反映して第07章で完成させます。
+Entraアプリを登録するのは基盤構築後です。第08〜11章で、基盤の配備記録と照合したマネージドID・APIM名を使います。
 
 | 保存先 | 用途 |
 | --- | --- |
@@ -165,7 +164,7 @@ export WORKFORCE_CONFIG="$DEPLOY_PARAMS_FILE"
 | `.local/<environment>/portal/` | ローカルPortal開発を採用するときのサーバー専用設定 |
 | `.azure/` | azdが管理する環境選択・配備先等。手動の証跡置場にはしない |
 
-公開資材の`infra/main.bicepparam`が、環境別の生成JSONをazdへ渡します。構築前処理がazd環境へ保存する`EGAKUMI_ARM_PARAMETERS_FILE`は、`.local/<environment>/generated/main.parameters.json`という非秘密の相対パスだけです。client secret等の秘密値はazdの`.env`へ設定せず、保護された生成JSONから配備パラメーターとして渡します。構築前にBicepが生成JSONを正しく読み取れることを、Azureへ変更を加える前に検査します。
+公開資材の`infra/main.bicepparam`が、環境別の生成JSONをazdへ渡します。構築前処理がazd環境へ保存する`EGAKUMI_ARM_PARAMETERS_FILE`は、`.local/<environment>/generated/main.parameters.json`という非秘密の相対パスだけです。構築前にBicepが生成JSONを正しく読み取れることを、Azureへ変更を加える前に検査します。
 
 同じ環境を再開するときは、このparamsと記録を保持し、別profileの公開例で上書きしません。環境名・params・azd環境・Tenant／Subscription・stateの対応を照合し、同じcheckoutで構築・更新・撤去を同時実行しません。`.gitignore`は通常の追加を避ける補助であり、強制追加やフォルダー全体の共有を許可するものではありません。
 
@@ -177,4 +176,4 @@ export WORKFORCE_CONFIG="$DEPLOY_PARAMS_FILE"
 - Azure／Entra／DNSの担当・権限、公開名とIP計画が決まっている。
 - 選択したモデルの料金・地域提供・クォータと、組織の購入条件を確認する担当がいる。
 
-次：[02. egakumi-apiの登録](02-entra-api.md)
+次：[02. 公開DNSの準備](02-public-dns.md)

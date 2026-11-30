@@ -139,23 +139,6 @@
           "destinationPorts": [
             "443"
           ]
-        },
-        "allow-key-vault-https-egress": {
-          "designRecordId": "N-AGW-OUT-04",
-          "direction": "Outbound",
-          "priority": 220,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "subnet:agw"
-          ],
-          "destination": [
-            "ips:keyVault"
-          ],
-          "destinationPorts": [
-            "443"
-          ]
         }
       }
     },
@@ -563,23 +546,6 @@
             "443"
           ]
         },
-        "allow-appgw-key-vault-https-ingress": {
-          "designRecordId": "B-PE-01",
-          "direction": "Inbound",
-          "priority": 220,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "subnet:agw"
-          ],
-          "destination": [
-            "ips:keyVault"
-          ],
-          "destinationPorts": [
-            "443"
-          ]
-        },
         "allow-apim-key-vault-https-ingress": {
           "designRecordId": "B-PE-02",
           "direction": "Inbound",
@@ -896,23 +862,6 @@
             "1433"
           ]
         },
-        "allow-aca-https-egress": {
-          "designRecordId": "N-MGMT-OUT-ACA-HTTPS",
-          "direction": "Outbound",
-          "priority": 226,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "ip:management"
-          ],
-          "destination": [
-            "ip:portal"
-          ],
-          "destinationPorts": [
-            "443"
-          ]
-        },
         "allow-audit-foundry-blob-https-egress": {
           "designRecordId": "N-MGMT-OUT-AUDIT-FOUNDRY-BLOB-HTTPS",
           "direction": "Outbound",
@@ -1064,24 +1013,6 @@
           "sourcePort": "*",
           "source": [
             "subnet:firewall"
-          ],
-          "destination": [
-            "subnet:portal"
-          ],
-          "destinationPorts": [
-            "443",
-            "31443"
-          ]
-        },
-        "allow-mgmt-vm-https-ingress": {
-          "designRecordId": "N-ACA-IN-MGMT-HTTPS",
-          "direction": "Inbound",
-          "priority": 222,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "ip:management"
           ],
           "destination": [
             "subnet:portal"

@@ -11,7 +11,7 @@ import { handlePortalAuth } from "../lib/auth-http.ts";
 const environment = {
   baseURL: "https://portal.example.invalid", secret: "independent-logger-test-secret-32-characters",
   microsoftTenantId: randomUUID(),
-  microsoftClientId: randomUUID(), microsoftClientSecret: "synthetic-test-only",
+  microsoftClientId: randomUUID(), authIdentityClientId: randomUUID(),
 };
 
 test("不正stateの認証callbackは固定イベントだけを記録しコード交換へ進まない", async () => {

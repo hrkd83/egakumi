@@ -1,6 +1,6 @@
 # 環境の撤去と再構築
 
-[対象環境と記録](common.md) · [構築手順](../setup/08-build-infra.md) · [撤去処理](../../scripts/deployment/helpers/cleanup.py)
+[対象環境と記録](common.md) · [構築手順](../setup/05-build-infra.md) · [撤去処理](../../scripts/deployment/helpers/cleanup.py)
 
 ## 撤去する
 
@@ -45,11 +45,10 @@ Locked WORMがある場合は変更前に停止します。Unlockedでも構成�
    python3 -I -B scripts/setup/prepare_local_environment.py \
      --environment "$DEPLOY_ENVIRONMENT" --profile "$DEPLOY_PROFILE" \
      --new-apim-instance
-   python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FILE"
    ```
 
-3. [ToolsのWeb戻り先の確認](../setup/03-entra-tools.md#cmのweb戻り先を確認する)に従い、その環境のCM用Web戻り先1件を新しいURIへ置き換え、保存後に確認する。Gateway・Portalの公開名を継続する場合は、その2件の戻り先、アプリの権限・同意、有効なsecretを保持する。
-4. 同じparams・azd環境で[構築手順](../setup/08-build-infra.md)を進める。撤去済みの識別子のまま、新規構築を開始しない。
+3. 同じparams・azd環境で[基盤構築](../setup/05-build-infra.md)を実行し、新しいマネージドIDとAPIMの配備結果を照合する。
+4. 第07章でDBユーザーを準備し、第08〜13章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/11-entra-graph.md#cmのweb戻り先を確認する)へ置き換える。
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 

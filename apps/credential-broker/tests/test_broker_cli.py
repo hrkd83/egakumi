@@ -15,7 +15,7 @@ from unittest import mock
 from credential_broker import cli
 from credential_broker.cli import migrate, pool_inventory, reconcile, _identifier, grant_runtime_access, RUNTIME_TABLE_PERMISSIONS, observe_schema_before_migration, schema_snapshot
 from credential_broker.store import StoreConflict, StoreUnavailable, SqlStore
-from _store_support import OWNER, TENANT, fixture, Connection
+from _store_support import OWNER, TENANT, fixture, Connection, Cursor
 
 
 # Independent acceptance whitelist: no schema-version DML or future-table access.
@@ -128,8 +128,10 @@ class SchemaObservationTests(unittest.TestCase):
 
     def test_formal_migrate_entry_records_before_ddl_and_stops_on_observation_error(self):
         observation = {"stage": "before-migration", "userTableCount": 0, "migrationTablePresent": False}
+        reconcile_id = uuid.UUID(int=39, version=4)
         environment = {"SQL_RUNTIME_CLIENT_ID": TENANT, "SQL_RUNTIME_USER_NAME": "id-runtime", "BROKER_PROFILES_JSON": "{}",
-            "AZURE_CLIENT_ID": "33333333-3333-4333-8333-333333333333"}
+            "AZURE_CLIENT_ID": "33333333-3333-4333-8333-333333333333",
+            "SQL_RECONCILE_CLIENT_ID": str(reconcile_id), "SQL_RECONCILE_USER_NAME": "id-reconcile"}
         output = io.StringIO()
         def migrate_after_observation(*args, **kwargs):
             self.assertEqual(json.loads(output.getvalue()), observation)
@@ -137,9 +139,11 @@ class SchemaObservationTests(unittest.TestCase):
         with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(cli.SqlStore, "from_environment"), \
              mock.patch.object(cli, "observe_schema_before_migration", return_value=observation), \
              mock.patch.object(cli, "migrate", side_effect=migrate_after_observation) as migrate_call, \
+             mock.patch.object(cli, "grant_reconcile_access") as reconcile_grant, \
              contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(["migrate"]), 0)
         migrate_call.assert_called_once()
+        self.assertEqual(reconcile_grant.call_args.args[1:], ("id-reconcile", reconcile_id.bytes_le))
         with mock.patch.dict(os.environ, environment), mock.patch.object(cli.SqlStore, "from_environment"), \
              mock.patch.object(cli, "observe_schema_before_migration", side_effect=StoreUnavailable("metadata unavailable")), \
              mock.patch.object(cli, "migrate") as migrate_call, contextlib.redirect_stdout(io.StringIO()) as output:
@@ -147,6 +151,30 @@ class SchemaObservationTests(unittest.TestCase):
                 cli.main(["migrate"])
         migrate_call.assert_not_called()
         self.assertEqual(output.getvalue(), "")
+
+    def test_reconciliation_cannot_use_a_runtime_or_schema_identity(self):
+        environment = {"SQL_RUNTIME_CLIENT_ID": TENANT, "SQL_RUNTIME_USER_NAME": "id-runtime",
+                       "AZURE_CLIENT_ID": OWNER, "SQL_RECONCILE_USER_NAME": "id-reconcile"}
+        for client in (TENANT, OWNER, str(uuid.UUID(int=0)), ""):
+            with self.subTest(client=client), mock.patch.dict(os.environ, {**environment, "SQL_RECONCILE_CLIENT_ID": client}, clear=True), \
+                 mock.patch.object(cli.SqlStore, "from_environment") as connect:
+                with self.assertRaisesRegex(ValueError, "SQL reconciliation identity"):
+                    cli.main(["migrate"])
+                connect.assert_not_called()
+
+    def test_reconciliation_has_only_the_object_permissions_needed_by_its_ledger_queries(self):
+        permissions = {"Pools": "SELECT, UPDATE", "Connections": "SELECT, UPDATE, DELETE",
+                       "Transactions": "SELECT, UPDATE, DELETE", "Sessions": "SELECT, UPDATE, DELETE",
+                       "SessionRotationCandidates": "SELECT, DELETE"}
+        sid = uuid.UUID(int=40, version=4).bytes_le
+        expected_grants = [f"GRANT {values} ON OBJECT::broker.[{table}] TO [id-reconcile]"
+                           for table, values in permissions.items()]
+        cursor = Cursor([("BEGIN TRANSACTION", None), ("SELECT name,sid,type", []),
+                         ("CREATE USER [id-reconcile] WITH SID=0x" + sid.hex(), None),
+                         ("sys.database_role_members", [])]
+                        + [(query, None) for query in expected_grants] + [("COMMIT", None)])
+        cli.grant_reconcile_access(SqlStore(lambda: Connection(cursor)), "id-reconcile", sid)
+        self.assertEqual([query for query, _ in cursor.calls if query.startswith("GRANT")], expected_grants)
 
     def test_migrate_rejects_missing_or_shared_sql_identities_before_connecting(self):
         environment = {"SQL_RUNTIME_CLIENT_ID": TENANT, "SQL_RUNTIME_USER_NAME": "id-runtime"}

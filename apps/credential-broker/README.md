@@ -4,21 +4,22 @@ APIM経由で本人接続を管理する内部FastAPIサービスです。MSAL�
 
 Broker本体、SQL初期化ジョブ、定期照合ジョブは、基盤が準備する専用サブネットの内部CAE（`cae-${stem}-broker`）に配置します。APIMは専用CAEの既定ドメインへ直接HTTPSで接続します。アプリの`external: true`は内部CAEのプライベートロードバランサーに発行するための設定で、Broker用NSGがAPIMサブネットを許可します。ブラウザーの本人接続とcallbackは引き続き公開GatewayのURLを使います。 [Azure Container Appsのingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress)
 
-基盤構築と公開証明書のEntra登録後、Gatewayの個別配備でBrokerを用意します。初回配備・更新はリポジトリのルートから`python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute`を実行します。既存管理VMでのイメージ作成・非公開ACR登録、credentials DB・CM・実行用ID、SQL初期化、本体と照合ジョブ、APIMのAPI登録まで一括実行します。`--execute`なしはローカル計画だけです。[配備手順](../../docs/setup/12-deploy-gateway.md#4-gatewayを配備する)と[CM共通接続手順](../../docs/reference/identity/credential-manager-login.md)を参照してください。
+基盤・SQLの準備とEntraのフェデレーション資格情報の登録後、Gatewayの個別配備でBrokerを用意します。初回配備・更新はリポジトリのルートから`python3 -B scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute`を実行します。管理VMでのイメージ作成と非公開ACR登録、Broker本体と照合ジョブ、APIMのAPI登録を行います。`--execute`なしではローカル計画を作ります。 [Gateway配備手順](../../docs/setup/14-deploy-gateway.md) · [CM共通接続手順](../../docs/reference/identity/credential-manager-login.md)
 
-Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に実環境のドメイン、サブネット、既存のアプリとジョブの所属を照合します。旧共有CAEに同名の資源がある場合は、既存のSQL台帳とCM接続を引き継ぐ切替を別途計画するため、配備を停止します。
+Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に実環境のドメイン、サブネット、既存のアプリとジョブの所属を照合します。
 
-Broker本体・実行用ID・credentials DB・SQL初期化ジョブ・定期照合ジョブを初期構築で作成します。本人接続の認証プロファイルが未設定でも構築し、`BROKER_PROFILES_JSON={}`で起動します。OIDCのproviderや秘密を補完せず、本人接続APIとcallback用WAFは業務認証の設定に応じて用意します。空プロファイルでのSQL初期化はスキーマと実行IDの権限を準備し、既存プールを無効化しません。定期照合は期限切れ状態だけを掃除し、CM接続の照合・削除や既存割当の変更は行いません。
+本人接続の認証プロファイルに応じて本人接続APIとcallback用WAFを用意します。プロファイルのない構成では`BROKER_PROFILES_JSON={}`で起動し、SQL初期化はスキーマと実行IDの権限を準備します。定期照合は期限切れ状態を処理し、設定されたプロファイルのCM接続を照合します。
 
-Graph OBOでは、BrokerがAzure側の署名専用Key Vaultにある版固定の鍵でアプリのclient assertionを署名し、認証側テナントのEntraに利用者トークンを交換します。署名済みclient assertionの有効期間は120秒で、最長60秒を同じプロセス内で再利用します。利用者トークンの照合とGraphへの交換は要求ごとに行います。 [署名容量の確認](../../docs/reference/configuration/capacity/key-vault.md) · [証明書の更新](../../docs/operations/certificate-jobs.md#gateway-obo署名証明書の手動更新)
+Graph OBOでは、Broker本体に割り当てた専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得します。同じテナントの`egakumi-api`に登録したフェデレーション資格情報を使い、このトークンをクライアント認証に渡します。利用者トークンの照合とGraphへの交換は要求ごとに行います。 [Microsoft EntraのマネージドIDフェデレーション](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
 ## 起動に必要な設定
 
 - `BROKER_PUBLIC_ORIGIN`: GatewayのHTTPS origin。
 - `BROKER_SHARED_KEY`: APIMと共有する32バイト以上の専用秘密。Key Vaultの参照から設定します。
-- `BROKER_PROFILES_JSON`: 論理プロファイルごとのtenantId、clientId、clientSecretEnv、identityEndpoint、identityIdProperty、poolsのJSON。未設定の本人接続には空オブジェクトを渡します。
-- `OIDC_SECRET_0`など: 設定済みプロファイルのclientSecretEnvが指す秘密の環境変数。
+- `BROKER_PROFILES_JSON`: 論理プロファイルごとのtenantId、CredentialアプリのclientId、identityEndpoint、identityIdProperty、poolsのJSON。未設定の本人接続には空オブジェクトを渡します。
+- `BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID`: Credentialの認可コード交換に使う専用UAMIのClient ID。Credentialアプリのフェデレーション資格情報には同じUAMIのPrincipal IDを登録します。
 - `AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`APIM_NAME`、`APIM_PRINCIPAL_ID`、`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`: 接続先APIMとbrokerのマネージドID。
+- `BROKER_OBO_TENANT_ID`、`BROKER_OBO_CLIENT_ID`、`BROKER_OBO_MANAGED_IDENTITY_CLIENT_ID`: Graph OBOを使う場合の同一テナント、`egakumi-api`のクライアントID、OBO専用マネージドIDのクライアントID。
 - `AZURE_SQL_SERVER`、`AZURE_SQL_DATABASE`: 暗号化接続する台帳。Azure SQLはbrokerのマネージドIDで認証します。
 - `BROKER_TRANSACTION_TTL_SECONDS`: 60〜600、既定300。
 - `BROKER_LOGIN_CALLS_PER_MINUTE`: 検証済み購読またはユーザーごとの認証開始回数上限。既定10。`start`と`challenge`の合計をSQLで直近60秒間集計します。
@@ -39,7 +40,7 @@ Graph OBOでは、BrokerがAzure側の署名専用Key Vaultにある版固定の
 例の構造は次のとおりです。実際のID・秘密値をリポジトリへ保存しません。
 
 ```json
-{"graph-delegated":{"tenantId":"<TENANT_ID>","clientId":"<CLIENT_ID>","clientSecretEnv":"OIDC_SECRET_0","identityEndpoint":"https://graph.microsoft.com/v1.0/me","identityIdProperty":"id","pools":[{"name":"graph-delegated-a","capacity":8000}]}}
+{"graph-delegated":{"tenantId":"<TENANT_ID>","clientId":"<CREDENTIAL_CLIENT_ID>","identityEndpoint":"https://graph.microsoft.com/v1.0/me","identityIdProperty":"id","pools":[{"name":"graph-delegated-a","capacity":8000}]}}
 ```
 
 SQLスキーマとpool行は、配備用IDで事前に初期化します。アプリ起動時にスキーマの準備状態を確認し、失敗時は起動を停止します。プロセスメモリーを永続台帳の代わりに使うフォールバックはありません。

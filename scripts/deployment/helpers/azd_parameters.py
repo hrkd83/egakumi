@@ -20,7 +20,6 @@ ARM_PARAMETER_DEFAULTS = {
     "sshPublicKey": "",
     "managementInitialSerialGeneration": "",
     "firewallTlsInspection": {},
-    "credentialProviderSecrets": {},
     "l7IngressSecret": "",
     "realtimeTicketKey": "",
     "ingressSecretRegistration": {},

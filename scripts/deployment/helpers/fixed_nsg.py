@@ -10,10 +10,9 @@ from uuid import UUID
 
 from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
-from .configuration import entra_app_separation_enabled
 from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
-from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
+from .key_vault_naming import public_tls_vault_name
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
@@ -46,13 +45,11 @@ def _active_groups(config):
     return (*groups, 'audit') if 'audit' in subnet_prefixes else groups
 
 
-def _fixed_catalog(*, certificate=False, obo=False, audit=False):
+def _fixed_catalog(*, certificate=False, audit=False):
     groups = _catalog('core-rules.json')['groups']
     additions = []
     if certificate:
         additions.append('certificate-rules.json')
-        if obo:
-            additions.append('obo-rules.json')
     for manifest in additions:
         for key, rules in _catalog(manifest)['groups'].items():
             if key not in groups or set(groups[key]['rules']) & set(rules):
@@ -276,7 +273,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'audit', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
                             ('foundry', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
-                             'certificateVault', 'certificateBlob', 'oboVault', 'auditEventHub'))
+                             'certificateVault', 'certificateBlob', 'auditEventHub'))
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
                                            or not _required_bindings <= allowed_bindings)):
         raise FixedNsgError('The internal partial-build binding inventory is invalid')
@@ -430,16 +427,13 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
             'certificateBlob': ('certificate-blob', service_prefix + 'Microsoft.Storage/storageAccounts/st'
                                 + stem.replace('-', '') + 'cert', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
         })
-        if entra_app_separation_enabled(config):
-            targets['oboVault'] = ('kv-obo', service_prefix + 'Microsoft.KeyVault/vaults/'
-                                   + gateway_obo_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01')
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():
         is_ai_account = key in AI_ACCOUNT_SUFFIXES
         if not required('ipSets', 'foundry' if is_ai_account else key): continue
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
         pending_other = (_required_bindings is None
-                         and (key in audit_collectors or key.startswith('certificate') or key in ('oboVault', 'auditEventHub')))
+                         and (key in audit_collectors or key.startswith('certificate') or key == 'auditEventHub'))
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (permit_pending_bindings and pending_other))
         if pe is None:
@@ -510,9 +504,9 @@ def _definition(rule, bindings):
         raise FixedNsgError('The fixed manifest cannot bind to owned resource addresses') from None
 
 
-def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False, obo=False):
+def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False):
     """Accept only exact current rule tuples; completion also requires every rule."""
-    fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'], obo=obo,
+    fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'],
                            audit='audit' in bindings['subnets'])
     for group, parent in parents.items():
         current = _inventory(parent)
@@ -537,8 +531,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
     """Use only resources already required by present rules when resuming infrastructure deployment."""
     parents = _parents(config, transport)
     _, _, prefixes = _scope(config)
-    obo = entra_app_separation_enabled(config)
-    fixed = _fixed_catalog(certificate='certificate' in prefixes, obo=obo, audit='audit' in prefixes)
+    fixed = _fixed_catalog(certificate='certificate' in prefixes, audit='audit' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():
         for name in _inventory(parent):
@@ -555,26 +548,25 @@ def verify_fixed_nsg_before_deployment(config, transport):
     if not required_bindings:
         verify_fixed_nsg_inventory(parents, {
             'subnets': prefixes, 'ips': {}, 'ipSets': {},
-        }, obo=obo)
+        })
         return
 
     options = {'permit_unassociated_portal': True, 'permit_pending_bindings': True,
                '_required_bindings': frozenset(required_bindings)}
     bindings = read_fixed_nsg_bindings(config, transport, **options)
-    verify_fixed_nsg_inventory(parents, bindings, obo=obo)
+    verify_fixed_nsg_inventory(parents, bindings)
     if bindings != read_fixed_nsg_bindings(config, transport, **options):
         raise FixedNsgError('Resource addresses changed before infrastructure deployment')
-    verify_fixed_nsg_inventory(_parents(config, transport), bindings, obo=obo)
+    verify_fixed_nsg_inventory(_parents(config, transport), bindings)
 
 
 def verify_fixed_nsg_after_deployment(config, transport):
     """Confirm the complete NSG catalog and its live bindings after infrastructure deployment."""
     parents = _parents(config, transport)
     bindings = read_fixed_nsg_bindings(config, transport)
-    obo = entra_app_separation_enabled(config)
     if 'certificate' in config['network']['subnetPrefixes'] and 'certificate' not in bindings['subnets']:
         raise FixedNsgError('The dedicated certificate subnet is missing after infrastructure deployment')
-    verify_fixed_nsg_inventory(parents, bindings, require_complete=True, obo=obo)
+    verify_fixed_nsg_inventory(parents, bindings, require_complete=True)
     if bindings != read_fixed_nsg_bindings(config, transport):
         raise FixedNsgError('Resource addresses changed during NSG verification')
-    verify_fixed_nsg_inventory(_parents(config, transport), bindings, require_complete=True, obo=obo)
+    verify_fixed_nsg_inventory(_parents(config, transport), bindings, require_complete=True)

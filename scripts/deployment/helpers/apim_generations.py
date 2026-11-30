@@ -58,7 +58,7 @@ def used_instance_ids(paths: LocalPaths) -> set[str]:
 def verify_state(config: dict, state: dict) -> None:
     """paramsとstateの世代・配置を照合する。旧形式への推測はしない。"""
     stem = config.get("resourceStem") or f"{config['environmentName']}-{config['productName']}"
-    expected = {"subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
+    expected = {"subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
                 "resourceStem": stem, "apimInstanceId": apim_instance_id(config)}
     if any(not isinstance(state.get(key), str) or state[key].casefold() != str(value).casefold()
            for key, value in expected.items()):
@@ -75,7 +75,7 @@ def verify_state(config: dict, state: dict) -> None:
 
 def _verify_down(config: dict, state: dict, receipt: dict) -> None:
     verify_state(config, state)
-    for key in ("subscriptionId", "azureTenantId", "resourceStem", "apimInstanceId"):
+    for key in ("subscriptionId", "tenantId", "resourceStem", "apimInstanceId"):
         if receipt.get(key) != state.get(key):
             raise ValueError("The postdown record belongs to a different APIM instance")
     result = receipt.get("result", {})

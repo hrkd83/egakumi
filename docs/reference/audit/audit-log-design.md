@@ -58,7 +58,7 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 | --- | --- | --- | --- |
 | 基盤 | App Gateway、Firewall、APIMサービス、Foundryアカウントとプロジェクト、Document Intelligence | 上表。診断設定は各親リソースに付ける。APIM各APIの診断は記録項目を決める既存設定を使う | 上表 |
 | 基盤 | サブスクリプション | Activity Logの管理、セキュリティ、ポリシー、構成変更、正常性。独自のログを出さないリソースのARM操作もここで確認 | 診断設定から並行保存 |
-| 基盤 | 業務用・APIM専用・公開TLS用・OBO署名用Key Vault | `AuditEvent`。認証主体、鍵・秘密への操作、結果 | 診断設定から並行保存 |
+| 基盤 | 業務用・APIM専用・公開TLS用Key Vault | `AuditEvent`。認証主体、鍵・秘密への操作、結果 | 診断設定から並行保存 |
 | 基盤 | ACR | `ContainerRegistryLoginEvents` と `ContainerRegistryRepositoryEvents`。ログイン、イメージのpush・pull・削除 | 診断設定から並行保存 |
 | 基盤 | 所有する各NSG | `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`。ルール評価とカウンターの記録 | 診断設定から並行保存 |
 | 基盤 | VNet、Public IP | 対象機能が発行する `VMProtectionAlerts` やDDoS通知等を、カテゴリと機能の有効状態を確認して登録。通常の通信判定はFirewall／NSGで確認 | 有効にしたセキュリティ通知を並行保存 |

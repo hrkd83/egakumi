@@ -1,6 +1,6 @@
 # 環境別paramsの入力項目
 
-[第07章](../../setup/07-params.md)で準備する環境別の設定を扱います。型・必須条件は[params schema](../../../params/params.schema.json)で確認します。標準のSKUと機能設定は[標準config](config-options.md)を参照してください。
+[第04章](../../setup/04-params.md)で準備する環境別の設定を扱います。型・必須条件は[params schema](../../../params/params.schema.json)で確認します。標準のSKUと機能設定は[標準config](config-options.md)を参照してください。
 
 ## 企業・環境ごとに確認する値（params）
 
@@ -11,8 +11,7 @@
 | `productName` | 最大12文字。公開例 `egakumi` | 資源名に使う製品名 |
 | `environmentName` | 最大4文字。公開例 `prod`／`stg`／`dev` | 資源名に使う環境名。SKU選択と独立 |
 | `subscriptionId` | 非ゼロGUID | Azure構築先 |
-| `azureTenantId` | 非ゼロGUID | Azure構築・RBAC先 |
-| `entraTenantId` | 非ゼロGUID、省略可 | OAuth・社員認証先。省略時Azure側tenant |
+| `tenantId` | 必須の非ゼロGUID | Azure基盤・RBAC・Entraアプリ登録・利用者認証に共通のテナント |
 | `location` | 公開例のAzureリージョン | ネットワーク・APIM・管理VM等 |
 | `foundryLocation` | 公開例のAzureリージョン | Foundry 4つ、Document Intelligence、これらの診断を保存する監査Storageのリージョン。モデル・サービスの提供と利用枠を確認 |
 | `network.addressSpaces` | 公開例10.40系の独立した合成CIDR | VNet。利用者のIP計画を確認 |
@@ -34,10 +33,14 @@
 | `management.adminUsername` | 独立したLinuxアカウント名例 | 初期管理者 |
 | `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitor通知先 |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
-| `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 事前作成した公開DNSゾーンのSubscription |
-| `certificate.azureDnsManagedIdentityResourceId` | 完全なResource ID | 事前付与済みDNS更新UAMI |
+| `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
+| `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
+| `certificate.azureDnsManagedIdentityResourceId` | 完全なUAMIのリソースID | ゾーン探索と検証専用ゾーンのTXT操作を許可したUAMI |
+| `certificate.azureDnsChallengeAliases.gateway` | 検証専用ゾーン内のFQDN | Gatewayのチャレンジ用CNAMEの宛先 |
+| `certificate.azureDnsChallengeAliases.portal` | Gatewayの宛先と異なる、検証専用ゾーン内のFQDN | Portalのチャレンジ用CNAMEの宛先 |
 | `tags` | 文字列map。公開例の `purpose` は `egakumi` | Azureリソースに付ける任意の利用者タグ。システムタグは別途生成 |
 | `portal.publicHostName` | `portal.example.com`の架空例 | Portal公開DNS名 |
+| `portal.authentication.clientId` | Portalアプリの非ゼロClient ID。基盤構築後に設定 | Portal専用のEntraアプリ。UAMIのClient IDとは区別する |
 
 ## 環境ごとに確定する容量
 
@@ -110,26 +113,24 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 }
 ```
 
-共通configは表示名・scope・pool・標準ファイル名を定義します。
+共通configは表示名とプール容量を定義します。Graphの委任権限はEntraのGraph用アプリに登録します。
 
 ```json
 {
   "credentialProviders": {
     "graphDelegated": {
       "displayName": "Delegated Graph connection",
-      "scopes": "openid profile email offline_access https://graph.microsoft.com/User.Read",
-      "pool": { "count": 12, "capacity": 8000 },
-      "clientSecretFile": "./secrets/entra-client-secret.txt"
+      "pool": { "count": 12, "capacity": 8000 }
     }
   }
 }
 ```
 
-追加接続はconfigの`credentialProviders.additional[]`に`name`・`displayName`・`identityProvider`・`scopes`とプロトコル別定義を置き、paramsの同じ`additional[]`へ`name`・`clientId`・`clientSecretFile`・任意の`oauthTenantId`を置きます。aadは`resourceUri`、oauth2は`authorizationUrl`・`tokenUrl`・`refreshUrl`を定義し、必要に応じて`connectionNames`・`identityEndpoint`・`identityIdProperty`・`pool`を指定します。
+追加接続はconfigの`credentialProviders.additional[]`に`name`・`displayName`・`resourceUri`を置き、必要に応じて`connectionNames`・`identityEndpoint`・`identityIdProperty`・`pool`を指定します。paramsの同じ`additional[]`へ`name`と`clientId`を置きます。同じテナントのEntraアプリと、APIMのフェデレーション対応プロバイダー設定を使います。
 
-追加定義と登録は論理名で1対1に照合します。未知名・重複・欠落・標準slotとの衝突は拒否し、大小文字を暗黙に変更しません。一般的な配列の全置換で部分providerを合成せず、専用処理で完全な内部provider配列へ戻して検証します。秘密参照の宣言元基準、現在のアプリID／secret、物理provider名・pool所属、本人の`tid+oid`を照合します。
+追加定義と登録は論理名で1対1に照合します。登録したアプリID、物理プロバイダー、プール所属、本人の `tid+oid` を各工程で検証します。
 
-`config.gateway.authentication.credentialLogin`は `providerNames`、共通セッション設定、独立接続窓口の秘密ファイル名を定義します。保護paramsへは登録したClient IDを記載します。
+`config.gateway.authentication.credentialLogin`は `providerNames` と共通セッション設定を定義します。保護paramsへは、専用マネージドIDへの信頼を登録したCredentialアプリのClient IDを記載します。
 
 ```json
 {
@@ -145,6 +146,4 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 }
 ```
 
-標準の構築手順では専用Credentialアプリを登録します。tenantは `entraTenantId` から導出し、秘密ファイルは共通configで定義した環境別のファイルを読みます。 [Entraアプリの役割](../identity/entra-apps.md)
-
-認証テナントを省略するとAzure構築先のテナントを使います。
+テナントは `tenantId` から導出します。 [Entraアプリの役割](../identity/entra-apps.md)

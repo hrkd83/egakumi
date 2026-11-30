@@ -36,7 +36,7 @@ class InitialCreationTests(unittest.TestCase):
             "tags": {"product": self.config["productName"], "environment": self.config["environmentName"]},
             "properties": {"vmId": "11111111-1111-4111-8111-111111111111", "provisioningState": "Succeeded",
                 "osProfile": {"adminUsername": self.config["management"]["adminUsername"], "linuxConfiguration": {"disablePasswordAuthentication": True}}},
-            "identity": {"type": "SystemAssigned", "principalId": "22222222-2222-4222-8222-222222222222", "tenantId": self.config["azureTenantId"]}}
+            "identity": {"type": "SystemAssigned", "principalId": "22222222-2222-4222-8222-222222222222", "tenantId": self.config["tenantId"]}}
 
     def record(self):
         self.password = serial.prepare_initial_serial_password(self.config, self.paths, {"statusCode": 404})

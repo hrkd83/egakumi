@@ -5,17 +5,18 @@ import copy
 import json
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 import httpx
 import jwt
 import msal
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from credential_broker.cm import CmClient, CmError, allowed_login_url
-from credential_broker.identity import IdentityError, JwtVerifier, OidcClient
+from credential_broker.cm import ACCESS_POLICY_API, CONNECTION_API, CONNECTION_GRANT, CmClient, CmError, allowed_login_url
+from credential_broker.identity import TOKEN_EXCHANGE_SCOPE, IdentityError, JwtVerifier, OidcClient
 from credential_broker.settings import Profile, Settings, SettingsError
 
 
@@ -24,10 +25,11 @@ OWNER = "22222222-2222-4222-8222-222222222222"
 CLIENT = "33333333-3333-4333-8333-333333333333"
 INFRA = "44444444-4444-4444-8444-444444444444"
 PRINCIPAL = "55555555-5555-4555-8555-555555555555"
-PROFILE = Profile("graph-delegated", TENANT, CLIENT, "test-oidc-secret", pools=(("graph-delegated-a", 8000),))
+OIDC_IDENTITY = str(UUID(int=41, version=4))
+PROFILE = Profile("graph-delegated", TENANT, CLIENT, pools=(("graph-delegated-a", 8000),))
 SETTINGS = Settings("https://gateway.example.test", "x" * 40, {PROFILE.name: PROFILE},
     subscription_id=INFRA, resource_group="rg-test-svc", apim_name="apim-test",
-    apim_principal_id=PRINCIPAL, azure_tenant_id=INFRA, managed_identity_client_id=CLIENT)
+    apim_principal_id=PRINCIPAL, azure_tenant_id=TENANT, managed_identity_client_id=CLIENT)
 
 
 class MetadataClient:
@@ -44,7 +46,7 @@ class IdentityTests(unittest.TestCase):
         application = msal.ConfidentialClientApplication
         with patch.object(msal, "ConfidentialClientApplication", side_effect=lambda *args, **kwargs:
                 application(*args, **kwargs, instance_discovery=False, http_client=MetadataClient())):
-            envelope = OidcClient(SETTINGS.public_origin).begin(PROFILE)
+            envelope = OidcClient(SETTINGS.public_origin, credential=Mock()).begin(PROFILE)
         query = parse_qs(urlsplit(envelope["auth_uri"]).query)
         self.assertEqual([envelope["state"]], query["state"])
         self.assertEqual([envelope["expectedNonce"]], query["nonce"])
@@ -56,17 +58,41 @@ class IdentityTests(unittest.TestCase):
         self.assertNotIn("access_token", envelope["msalFlow"])
 
     def test_credential_login_uses_only_oidc_scopes_and_its_fixed_callback(self):
-        from unittest.mock import patch
-
         real_application = msal.ConfidentialClientApplication
         with patch.object(msal, "ConfidentialClientApplication", side_effect=lambda *args, **kwargs:
                 real_application(*args, **kwargs, instance_discovery=False, http_client=MetadataClient())):
-            client = OidcClient(SETTINGS.public_origin)
+            client = OidcClient(SETTINGS.public_origin, credential=Mock())
             flow = client.begin(PROFILE)
         request = parse_qs(urlsplit(flow["auth_uri"]).query)
         self.assertEqual(set(request["scope"][0].split()), {"openid", "profile"})
-        self.assertEqual(request["client_id"], [PROFILE.identity_app.client_id])
+        self.assertEqual(request["client_id"], [PROFILE.client_id])
         self.assertEqual(request["redirect_uri"], [SETTINGS.public_origin + "/auth/connections/browser/identity-callback"])
+
+    def test_code_redemption_uses_workload_assertion_and_pkce(self):
+        credential = Mock()
+        credential.get_token.return_value = SimpleNamespace(token="synthetic-workload-assertion")
+        verifier = Mock()
+        verifier.verify.return_value = {"tid": TENANT, "oid": OWNER}
+        http = MetadataClient()
+        http.post = Mock()
+        real_application = msal.ConfidentialClientApplication
+        with patch.object(msal, "ConfidentialClientApplication", side_effect=lambda *args, **kwargs:
+                real_application(*args, **kwargs, instance_discovery=False, http_client=http)):
+            client = OidcClient(SETTINGS.public_origin, verifier=verifier, credential=credential)
+            flow = client.begin(PROFILE)
+            credential.get_token.assert_not_called()
+            now = int(time.time())
+            token = jwt.encode({"aud": CLIENT, "iss": f"https://login.microsoftonline.com/{TENANT}/v2.0",
+                                "iat": now, "nbf": now, "exp": now + 300, "nonce": flow["expectedNonce"],
+                                "sub": "synthetic-subject"}, "", algorithm="none")
+            http.post.return_value = SimpleNamespace(status_code=200, headers={}, text=json.dumps({"id_token": token}))
+            result = client.complete(PROFILE, flow, {"state": flow["state"], "code": "synthetic-one-use-code"})
+        self.assertEqual(result.object_id, OWNER)
+        credential.get_token.assert_called_once_with(TOKEN_EXCHANGE_SCOPE)
+        data = http.post.call_args.kwargs["data"]
+        self.assertEqual(data["client_assertion"], "synthetic-workload-assertion")
+        self.assertEqual(data["client_assertion_type"], "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+        self.assertEqual(data["code_verifier"], flow["msalFlow"]["code_verifier"])
 
     def test_signed_id_token_rejects_wrong_audience_issuer_nonce_expiry_and_key(self):
         private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -126,11 +152,12 @@ class CmTests(unittest.TestCase):
         self.cm.ensure_connection("graph-delegated-a", "member-0123456789abcdef")
         self.assertEqual(["GET", "PUT", "PUT"], [item.method for item in self.requests])
         self.assertTrue(all(item.url.host == "management.azure.com" for item in self.requests))
-        self.assertEqual({"properties": {"authorizationType": "OAuth2", "oauth2grantType": "AuthorizationCode"}}, json.loads(self.requests[1].content))
+        self.assertEqual({"properties": {"authorizationType": "OAuth2", "oauth2grantType": CONNECTION_GRANT}}, json.loads(self.requests[1].content))
         grant = json.loads(self.requests[2].content)
-        self.assertEqual({"tenantId": INFRA, "objectId": PRINCIPAL}, grant["properties"])
+        self.assertEqual({"tenantId": TENANT, "objectId": PRINCIPAL}, grant["properties"])
         self.assertTrue(self.requests[2].url.path.endswith("/accessPolicies/" + PRINCIPAL))
-        self.assertEqual("2024-05-01", self.requests[2].url.params["api-version"])
+        self.assertEqual([CONNECTION_API, CONNECTION_API, ACCESS_POLICY_API],
+                         [request.url.params["api-version"] for request in self.requests])
 
     def test_existing_connection_and_unknown_provider(self):
         self.responses = [(200, {"properties": {"status": "Connected"}}), (200, {})]
@@ -315,17 +342,17 @@ class CmTests(unittest.TestCase):
 
 class SettingsTests(unittest.TestCase):
     def env(self):
-        return {"BROKER_PUBLIC_ORIGIN": SETTINGS.public_origin, "BROKER_SHARED_KEY": "x" * 40,
+        return {"BROKER_PUBLIC_ORIGIN": SETTINGS.public_origin, "BROKER_SHARED_KEY": "synthetic-shared-" * 3,
             "BROKER_PROFILES_JSON": json.dumps({PROFILE.name: {"tenantId": TENANT, "clientId": CLIENT,
-                "clientSecretEnv": "OIDC_SECRET_0", "identityEndpoint": PROFILE.identity_endpoint,
+                "identityEndpoint": PROFILE.identity_endpoint,
                 "identityIdProperty": "id", "pools": [{"name": "graph-delegated-a", "capacity": 8000}]}}),
-            "OIDC_SECRET_0": "super-secret", "AZURE_SUBSCRIPTION_ID": INFRA,
+            "BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID": OIDC_IDENTITY, "AZURE_SUBSCRIPTION_ID": INFRA,
             "AZURE_RESOURCE_GROUP": "rg-test-svc", "APIM_NAME": "apim-test", "APIM_PRINCIPAL_ID": PRINCIPAL,
-            "AZURE_TENANT_ID": INFRA, "AZURE_CLIENT_ID": CLIENT}
+            "AZURE_TENANT_ID": TENANT, "AZURE_CLIENT_ID": CLIENT}
 
-    def test_empty_profiles_need_no_oidc_secret_but_keep_infrastructure_validation(self):
+    def test_empty_profiles_need_no_oidc_identity_but_keep_infrastructure_validation(self):
         env = dict(self.env(), BROKER_PROFILES_JSON="{}")
-        env.pop("OIDC_SECRET_0")
+        env.pop("BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID")
         before = copy.deepcopy(env)
         settings = Settings.from_environment(env)
         self.assertEqual(settings.profiles, {})
@@ -343,14 +370,16 @@ class SettingsTests(unittest.TestCase):
     def test_secret_not_in_repr_and_missing_config_or_ttl_fail_closed(self):
         env = self.env()
         value = Settings.from_environment(env)
-        self.assertNotIn("super-secret", repr(value))
+        self.assertNotIn(env["BROKER_SHARED_KEY"], repr(value))
+        self.assertEqual(value.oidc_managed_identity_client_id, OIDC_IDENTITY)
         self.assertEqual(10, value.login_calls_per_minute)
         self.assertEqual((604800, 2592000, 86400),
             (value.idle_timeout_seconds, value.absolute_lifetime_seconds, value.rotation_interval_seconds))
         self.assertEqual(600, value.session_policy["rotationCandidateTtlSeconds"])
         self.assertEqual(25, Settings.from_environment(dict(env, BROKER_LOGIN_CALLS_PER_MINUTE="25")).login_calls_per_minute)
-        self.assertNotIn("super-secret", repr(value.profiles[PROFILE.name]))
-        for changed in [{"OIDC_SECRET_0": ""}, {"BROKER_SHARED_KEY": "short"},
+        for changed in [{"BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID": ""},
+                        {"BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID": CLIENT},
+                        {"AZURE_TENANT_ID": INFRA}, {"BROKER_SHARED_KEY": "short"},
                         {"BROKER_PUBLIC_ORIGIN": "http://gateway.example"},
                         {"BROKER_IDLE_TIMEOUT_SECONDS": "60", "BROKER_ROTATION_INTERVAL_SECONDS": "61"},
                         {"BROKER_ABSOLUTE_LIFETIME_SECONDS": "60"},
@@ -373,6 +402,18 @@ class SettingsTests(unittest.TestCase):
                 {"BROKER_ROTATION_HANDOFF_SECONDS": "59"}]:
             with self.subTest(changed=changed), self.assertRaises(SettingsError):
                 Settings.from_environment(dict(self.env(), **changed))
+
+    def test_all_profiles_use_the_same_dedicated_application(self):
+        env = self.env()
+        profiles = json.loads(env["BROKER_PROFILES_JSON"])
+        profiles["second-provider"] = {**profiles[PROFILE.name],
+            "pools": [{"name": "second-provider-a", "capacity": 300}]}
+        env["BROKER_PROFILES_JSON"] = json.dumps(profiles)
+        self.assertEqual({profile.client_id for profile in Settings.from_environment(env).profiles.values()}, {CLIENT})
+        for client in (INFRA, OIDC_IDENTITY):
+            with self.subTest(client=client), self.assertRaises(SettingsError):
+                profiles["second-provider"]["clientId"] = client
+                Settings.from_environment(dict(env, BROKER_PROFILES_JSON=json.dumps(profiles)))
 
 
 if __name__ == "__main__":

@@ -46,6 +46,9 @@ class GraphOboPublicationTests(unittest.TestCase):
         self.assertLess(list(inbound).index(auth), list(inbound).index(selector))
         self.assertLess(list(inbound).index(selector), list(inbound).index(auth_removal))
         self.assertLess(list(inbound).index(auth_removal), list(inbound).index(dispatch))
+        cookie_removal = inbound.find("set-header[@name='Cookie'][@exists-action='delete']")
+        self.assertIsNotNone(cookie_removal)
+        self.assertLess(list(inbound).index(cookie_removal), list(inbound).index(dispatch))
         oid_gate = dispatch.find("when/choose/when")
         self.assertEqual(oid_gate.get("condition"),
                          '@(true && context.Operation.Id == "graph_profile_self" && context.Operation.UrlTemplate == "/me" && context.Request.Method == "GET")')
@@ -56,10 +59,11 @@ class GraphOboPublicationTests(unittest.TestCase):
         self.assertIsNotNone(dispatch.find("otherwise/include-fragment[@fragment-id='core-credential-session-use']"))
         self.assertIn('["accessToken"]', dispatch.findtext("when/set-header[@name='Authorization']/value"))
         outbound = root.find("outbound/choose")
+        self.assertIsNotNone(root.find("outbound/set-header[@name='Set-Cookie'][@exists-action='delete']"))
         self.assertIn('["verifiedPrincipalId"]', outbound.find("when/set-variable[@name='gatewayGraphOboResult']").get("value"))
         self.assertIsNotNone(outbound.find("otherwise/include-fragment[@fragment-id='core-credential-connection-outbound']"))
 
-    def test_legacy_graph_registration_keeps_the_cm_route_without_a_prepared_obo_identity(self):
+    def test_graph_registration_without_obo_keeps_the_cm_key_route(self):
         self.parameters["graphOboEnabled"] = False
         root = self.policy()
         self.assertIsNone(root.find("inbound//send-request[@response-variable-name='gatewayGraphOboResponse']"))

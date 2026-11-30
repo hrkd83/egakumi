@@ -2,18 +2,21 @@
 targetScope = 'resourceGroup'
 param apimName string
 param providerName string
-param apimPrincipalId string
+param brokerPrincipalId string
+param reconcilePrincipalId string
+param roleIds object
 
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = { name: apimName }
 resource provider 'Microsoft.ApiManagement/service/authorizationProviders@2024-05-01' existing = {
   parent: apim
   name: providerName
 }
-// 接続作成・利用権限の設定・ログイン URL の発行に、組み込みの API Management Service Contributor を使います。
-// このロールは対象の Credential Manager provider だけに割り当てます。
-var apiManagementContributorRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '312a565d-c81f-4fd8-895a-4e21e48d571c')
-resource loginRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+var assignments = [
+  { principalId: brokerPrincipalId, roleId: roleIds.broker }
+  { principalId: reconcilePrincipalId, roleId: roleIds.reconcile }
+]
+resource connectionRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for assignment in assignments: {
   scope: provider
-  name: guid(provider.id, apimPrincipalId, apiManagementContributorRoleId)
-  properties: { roleDefinitionId: apiManagementContributorRoleId, principalId: apimPrincipalId, principalType: 'ServicePrincipal' }
-}
+  name: guid(provider.id, assignment.principalId, assignment.roleId)
+  properties: { roleDefinitionId: assignment.roleId, principalId: assignment.principalId, principalType: 'ServicePrincipal' }
+}]

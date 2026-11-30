@@ -6,6 +6,7 @@ param registryName string
 param imageDigest string
 param runtimeIdentity object
 param schemaIdentity object
+param reconcileIdentity object
 param sqlServer string
 param database string
 param profiles object
@@ -13,7 +14,7 @@ param publicOrigin string
 param apimPrincipalId string
 param apimName string
 param brokerKeySecretUri string
-param oidcSecrets array
+param credentialOidcIdentity object = {}
 param graphObo object = {}
 param idleTimeoutSeconds int
 param absoluteLifetimeSeconds int
@@ -58,16 +59,31 @@ var schemaEnvironment = union(commonEnvironment, {
   AZURE_CLIENT_ID: schemaIdentity.clientId
   SQL_RUNTIME_CLIENT_ID: runtimeIdentity.clientId
   SQL_RUNTIME_USER_NAME: runtimeIdentity.name
+  SQL_RECONCILE_CLIENT_ID: reconcileIdentity.clientId
+  SQL_RECONCILE_USER_NAME: reconcileIdentity.name
 })
-var oidcEnvironment = [for item in oidcSecrets: { name: item.env, secretRef: item.name }]
+var reconcileEnvironment = [
+  { name: 'AZURE_SQL_SERVER', value: sqlServer }
+  { name: 'AZURE_SQL_DATABASE', value: database }
+  { name: 'AZURE_CLIENT_ID', value: reconcileIdentity.clientId }
+  { name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }
+  { name: 'AZURE_RESOURCE_GROUP', value: resourceGroup().name }
+  { name: 'APIM_NAME', value: apimName }
+  { name: 'BROKER_PROFILES_JSON', value: string(profiles) }
+]
+var oidcEnvironment = empty(credentialOidcIdentity) ? {} : {
+  BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID: credentialOidcIdentity.clientId
+}
 var oboEnvironment = empty(graphObo) ? {} : {
   BROKER_OBO_TENANT_ID: graphObo.tenantId
   BROKER_OBO_CLIENT_ID: graphObo.clientId
-  BROKER_OBO_KEY_URL: graphObo.keyUrl
-  BROKER_OBO_CERTIFICATE_THUMBPRINT: graphObo.certificateThumbprint
+  BROKER_OBO_MANAGED_IDENTITY_CLIENT_ID: graphObo.managedIdentityClientId
 }
-var commonSecrets = concat([{ name: 'broker-key', keyVaultUrl: brokerKeySecretUri, identity: runtimeIdentity.id }],
-  map(oidcSecrets, item => { name: item.name, keyVaultUrl: item.uri, identity: runtimeIdentity.id }))
+var runtimeIdentities = union({ '${runtimeIdentity.id}': {} }, empty(graphObo) ? {} : {
+  '${graphObo.managedIdentityResourceId}': {}
+}, empty(credentialOidcIdentity) ? {} : {
+  '${credentialOidcIdentity.id}': {}
+})
 resource migration 'Microsoft.App/jobs@2025-01-01' = {
   name: 'caj-${stem}-schema'
   location: location
@@ -97,7 +113,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
   name: 'ca-${stem}-credentials'
   location: location
   tags: resourceGroup().tags
-  identity: { type: 'UserAssigned', userAssignedIdentities: { '${runtimeIdentity.id}': {} } }
+  identity: { type: 'UserAssigned', userAssignedIdentities: runtimeIdentities }
   properties: {
     managedEnvironmentId: environment.id
     workloadProfileName: 'Consumption'
@@ -106,13 +122,13 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
       // 専用の内部CAEのILBから、別サブネットにいるAPIMだけがHTTPSで接続します。
       ingress: { external: true, targetPort: 8000, transport: 'http', allowInsecure: false }
       registries: [{ server: registry.properties.loginServer, identity: runtimeIdentity.id }]
-      secrets: commonSecrets
+      secrets: [{ name: 'broker-key', keyVaultUrl: brokerKeySecretUri, identity: runtimeIdentity.id }]
     }
     template: {
       containers: [{
         name: 'credential-broker'
         image: image
-        env: concat(map(items(union(runtimeEnvironment, oboEnvironment)), item => { name: item.key, value: item.value }), [{ name: 'BROKER_SHARED_KEY', secretRef: 'broker-key' }], oidcEnvironment)
+        env: concat(map(items(union(runtimeEnvironment, oboEnvironment, oidcEnvironment)), item => { name: item.key, value: item.value }), [{ name: 'BROKER_SHARED_KEY', secretRef: 'broker-key' }])
         resources: { cpu: json(cpu), memory: memory }
         probes: [for type in ['Startup', 'Readiness', 'Liveness']: {
           type: type
@@ -132,7 +148,7 @@ resource reconciliation 'Microsoft.App/jobs@2025-01-01' = if (deployApplication)
   name: 'caj-${stem}-recon'
   location: location
   tags: resourceGroup().tags
-  identity: { type: 'UserAssigned', userAssignedIdentities: { '${runtimeIdentity.id}': {} } }
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${reconcileIdentity.id}': {} } }
   properties: {
     environmentId: environment.id
     workloadProfileName: 'Consumption'
@@ -141,14 +157,14 @@ resource reconciliation 'Microsoft.App/jobs@2025-01-01' = if (deployApplication)
       replicaTimeout: 1800
       replicaRetryLimit: 0
       scheduleTriggerConfig: { cronExpression: '17 * * * *', replicaCompletionCount: 1, parallelism: 1 }
-      registries: [{ server: registry.properties.loginServer, identity: runtimeIdentity.id }]
+      registries: [{ server: registry.properties.loginServer, identity: reconcileIdentity.id }]
     }
     template: { containers: [{
       name: 'reconcile'
       image: image
       command: ['python', '-m', 'credential_broker.cli']
       args: ['reconcile', '--execute']
-      env: [for item in items(runtimeEnvironment): { name: item.key, value: item.value }]
+      env: reconcileEnvironment
       resources: { cpu: json('0.5'), memory: '1Gi' }
     }] }
   }

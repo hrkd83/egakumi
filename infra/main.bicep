@@ -18,9 +18,6 @@ param managementInitialSerialGeneration string = ''
 @description('Firewallの中間CAの参照とAppGW用公開ルート証明書。中間CAの秘密鍵は渡しません。')
 @secure()
 param firewallTlsInspection object = {}
-@description('接続プロバイダー名をキーにした OAuth client secret。公開設定から分離して渡します。')
-@secure()
-param credentialProviderSecrets object = {}
 @description('AppGW の HTTP 書き換え経路を APIM が見分ける共有値。利用者の認証トークンとは別です。')
 @secure()
 param l7IngressSecret string = ''
@@ -70,7 +67,6 @@ var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
 var portalConfig = configuration.portal
-var entraRolloutEnabled = configuration.?entraRolloutEnabled ?? false
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
 var infrastructureApis = configuration.?infrastructureApiDefinitions ?? configuration.apiDefinitions
@@ -78,9 +74,12 @@ var realtimeEnabled = (gatewayConfig.?realtimeControlEnabled ?? false) || length
 // 文書ジョブとRealtimeは同じサーバー署名鍵を用途別の署名文脈で使用します。
 var ownerTicketEnabled = realtimeEnabled || length(filter(infrastructureApis, api => length(filter(items(api.authorization.operationConstraints), entry => contains(['documentAnalysis', 'documentAnalysisStatus'], entry.value.kind))) > 0)) > 0
 var certConfig = configuration.certificate
+var certificateChallengeAliases = {
+  '${gatewayConfig.publicHostName}': certConfig.azureDnsChallengeAliases.gateway
+  '${portalConfig.publicHostName}': certConfig.azureDnsChallengeAliases.portal
+}
 var acmeDirectoryUrl = certConfig.directory == 'staging' ? 'https://acme-staging-v02.api.letsencrypt.org/directory' : 'https://acme-v02.api.letsencrypt.org/directory'
 var certificateJobName = 'caj-${stem}-tls'
-var portalCertificateJobName = 'caj-${stem}-auth-cert'
 // Pythonの文書受付と同じ正本POST/binary契約だけに、容量と独立した専用WAFを維持します。
 var documentUploadPaths = flatten(map(filter(infrastructureApis, api => (api.?name ?? '') == 'document-analysis-v1' && api.path == 'tools/documents/v1'), api => map(filter(api.operations, operation => operation.name == 'analyze_document' && operation.method == 'POST' && operation.urlTemplate == '/analyze' && api.authorization.operationConstraints[operation.name].kind == 'documentAnalysis' && (api.authorization.operationConstraints[operation.name].?bodyFormat ?? '') == 'binary'), operation => '/${api.path}${operation.urlTemplate}')))
 // 既存の署名付き2操作だけ、可変IDの位置をAppGW用patternへ写します。任意のtemplateは展開しません。
@@ -230,7 +229,7 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     location: location
     foundryLocation: configuration.foundryLocation
     tags: tags
-    tenantId: configuration.azureTenantId
+    tenantId: configuration.tenantId
     apimSubnetId: network!.outputs.subnetIds.apim
     publisherName: servicesConfig.publisherName
     publisherEmail: servicesConfig.publisherEmail
@@ -247,18 +246,6 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     projectDisplayName: servicesConfig.projectDisplayName
     projectDescription: servicesConfig.projectDescription
   }
-}
-
-// 共通policyの設定はAPI公開より先に用意し、Gateway配備と同じ生成元を使います。
-module entraSettings '../apps/api-gateway/deploy/entra-named-values.bicep' = if (deployCore && contains(gatewayConfig.authentication, 'entra')) {
-  name: '${stem}-core-entra-settings'
-  scope: svcGroup
-  params: {
-    apimName: serviceNames.apim
-    tenantId: configuration.?entraTenantId ?? configuration.azureTenantId
-    entra: gatewayConfig.authentication.entra
-  }
-  dependsOn: [services]
 }
 
 // サービス作成後に Private Endpoint と DNS の対応付けを作ります。
@@ -437,12 +424,20 @@ module serviceBindings 'modules/services/service-bindings.bicep' = if (deployCor
 }
 
 
-// 基盤は共通SQLサーバーとスキーマ管理IDを管理します。
-// Gatewayの接続台帳DB・実行ID・CM定義はアプリ配備工程で作成します。
+// Coreは空DB、DBごとのスキーマID、接続回収IDを管理します。
 module credentialIdentities 'modules/services/shared-sql-identity.bicep' = if (deployCore) {
   name: '${stem}-credential-identities'
   scope: idGroup
   params: { stem: stem, location: location, tags: tags }
+}
+module credentialRuntimeIdentity '../apps/credential-broker/deploy/identity.bicep' = if (deployCore) {
+  name: '${stem}-gateway-identity'
+  scope: idGroup
+  params: { stem: stem, location: location, tags: tags }
+}
+module credentialManagerRoles 'modules/services/credential-manager-roles.bicep' = if (deployCore) {
+  name: '${stem}-credential-manager-roles'
+  params: { stem: stem, serviceGroupId: svcGroup.id }
 }
 module credentialSql 'modules/services/shared-sql.bicep' = if (deployCore) {
   name: '${stem}-credential-sql'
@@ -451,19 +446,14 @@ module credentialSql 'modules/services/shared-sql.bicep' = if (deployCore) {
     stem: stem
     location: location
     tags: tags
-    tenantId: configuration.azureTenantId
-    schemaIdentity: credentialIdentities!.outputs.schema
+    tenantId: configuration.tenantId
+    administration: configuration.sqlAdministration
+    brokerDatabaseSettings: configuration.credentialBroker
+    portalDatabaseSettings: configuration.portalAuthentication
     diagnosticSettingProperties: diagnosticSettingProperties
   }
   dependsOn: [monitoring]
 }
-module sharedEntraSecrets 'modules/services/shared-entra-secrets.bicep' = if (deployCore) {
-  name: '${stem}-shared-entra-secrets'
-  scope: svcGroup
-  params: { vaultName: serviceNames.keyVault, profiles: configuration.credentialProfiles, providerSecrets: credentialProviderSecrets }
-  dependsOn: [services]
-}
-
 // 管理 VM を Azure ホスト PHC に同期し、認証ログを設定。証明書処理より先に完了します。
 module auditConfiguration 'modules/management/management-audit.bicep' = if (deployCore) {
   name: '${stem}-management-audit'
@@ -472,7 +462,7 @@ module auditConfiguration 'modules/management/management-audit.bicep' = if (depl
   dependsOn: [networkBindings]
 }
 
-// 公開TLSとPortalの署名証明書は基盤構築の後段で起動する専用Jobが扱います。
+// 公開TLSは基盤構築の後段で起動する専用Jobが扱います。
 module certificateJobIdentities 'modules/certificates/certificate-identities.bicep' = if (deployCore) {
   name: '${stem}-certificate-job-identities'
   scope: idGroup
@@ -505,9 +495,19 @@ module portalPullIdentity 'modules/container-apps/portal-identity.bicep' = if (d
   params: { stem: stem, location: location, tags: tags }
 }
 
-// Portalアプリの登録前にAzure側の署名ID・非exportable自己署名証明書を準備します。
+// Entraアプリへ登録するフェデレーション用IDをアプリごとに用意します。
 module portalAuthIdentity '../apps/portal/deploy/auth-identity.bicep' = if (deployCore) {
   name: '${stem}-portal-auth-identity'
+  scope: idGroup
+  params: { stem: stem, location: location, tags: tags }
+}
+module graphOboIdentity 'modules/container-apps/graph-obo-identity.bicep' = if (deployCore) {
+  name: '${stem}-graph-obo-identity'
+  scope: idGroup
+  params: { stem: stem, location: location, tags: tags }
+}
+module credentialOidcIdentity 'modules/container-apps/credential-oidc-identity.bicep' = if (deployCore) {
+  name: '${stem}-credential-oidc-identity'
   scope: idGroup
   params: { stem: stem, location: location, tags: tags }
 }
@@ -607,9 +607,7 @@ module portalNetworkBindings 'modules/network/portal-network-bindings.bicep' = i
     vnetId: network!.outputs.vnetId
     agwRouteTableName: network!.outputs.routeTableNames.agw
     agwNsgName: network!.outputs.nsgNames.agw
-    managementNsgName: network!.outputs.nsgNames.management
     agwPrefix: network!.outputs.subnetPrefixes.agw
-    managementPrivateIp: management!.outputs.managementVm.privateIp
     firewallIp: network!.outputs.firewallPrivateIp
     firewallPolicyName: network!.outputs.firewallPolicyName
     apimGatewayFqdn: services!.outputs.apimGatewayHost
@@ -627,17 +625,13 @@ module certificateStorage 'modules/certificates/certificate-storage.bicep' = if 
     stem: stem
     location: location
     tags: tags
-    tenantId: configuration.azureTenantId
+    tenantId: configuration.tenantId
     vaultSkuName: servicesConfig.vaultSkuName
     vaultRetentionDays: servicesConfig.vaultRetentionDays
     vaultPurgeProtection: servicesConfig.vaultPurgeProtection
-    portalVaultName: serviceNames.keyVault
-    portalCertificateName: portalConfig.certificate.certificateName
-    prepareGatewayObo: entraRolloutEnabled
     registryName: portalRegistry!.outputs.name
     pullPrincipalId: certificateJobIdentities!.outputs.pull.principalId
     tlsPrincipalId: certificateJobIdentities!.outputs.tls.principalId
-    portalPrincipalId: certificateJobIdentities!.outputs.portal.principalId
     diagnosticSettingProperties: diagnosticSettingProperties
   }
   dependsOn: [services]
@@ -654,10 +648,8 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     nsgNames: network!.outputs.nsgNames
     firewallPolicyName: network!.outputs.firewallPolicyName
     managementPrivateIp: management!.outputs.managementVm.privateIp
-    keyVaultPrivateIps: endpoints!.outputs.keyVaultPrivateIps
     registryPrivateIps: portalNetwork!.outputs.registryPrivateIps
     tlsVaultId: certificateStorage!.outputs.vaultId
-    oboVaultId: certificateStorage!.outputs.oboVaultId
     storageAccountId: certificateStorage!.outputs.storageAccountId
     vaultPrivateDnsZoneId: network!.outputs.privateDnsZoneIds.keyVault
     blobPrivateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
@@ -702,13 +694,15 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
 var managementClientInventory = deployCore ? {
   schemaVersion: 1
   subscriptionId: subscription().subscriptionId
-  azureTenantId: configuration.azureTenantId
+  tenantId: configuration.tenantId
   managementVmId: management!.outputs.managementVm.id
   managementPrincipalId: management!.outputs.managementVm.principalId
   applications: [portal!.outputs.platform.applicationId]
   jobs: []
-  // App-owned user databases are added from successful Gateway/Portal outputs.
-  sqlDatabases: []
+  sqlDatabases: [
+    { alias: 'credentials', id: credentialSql!.outputs.brokerDatabase.id }
+    { alias: 'portal', id: credentialSql!.outputs.portalDatabase.id }
+  ]
   environments: [portal!.outputs.platform.environmentId, brokerEnvironment!.outputs.platform.environmentId]
   workspace: { id: monitoring.outputs.monitoring.workspaceId, customerId: monitoring.outputs.monitoring.workspaceCustomerId }
   auditStorage: map(['collectPlatform', 'collectFoundry'], collector => {
@@ -829,22 +823,18 @@ output certificateBootstrap object = deployCore ? {
   certificateVaultName: certificateStorage!.outputs.vaultName
   certificateSecretUri: certificateSecretUri
   jobName: certificateJobName
-  portalJobName: portalCertificateJobName
   jobPlan: {
     location: location
     tags: tags
     environmentId: certificateEnvironment!.outputs.id
     registryServer: portalRegistry!.outputs.server
     jobName: certificateJobName
-    portalJobName: portalCertificateJobName
     pullIdentityId: certificateJobIdentities!.outputs.pull.id
     tlsIdentity: certificateJobIdentities!.outputs.tls
-    portalIdentity: certificateJobIdentities!.outputs.portal
     dnsIdentityId: dnsJobIdentity!.id
     dnsClientId: dnsJobIdentity!.properties.clientId
     storageUrl: certificateStorage!.outputs.storageUrl
     receiptContainerName: certificateStorage!.outputs.receiptContainerName
-    portalStateContainerName: certificateStorage!.outputs.portalStateContainerName
     tlsConfig: {
       mode: certConfig.mode
       hostname: gatewayConfig.publicHostName
@@ -854,6 +844,8 @@ output certificateBootstrap object = deployCore ? {
       certificateName: certConfig.certificateName
       dnsPlugin: certConfig.plugin
       azureDnsSubscriptionId: certConfig.azureDnsSubscriptionId
+      azureDnsValidationZoneResourceId: certConfig.azureDnsValidationZoneResourceId
+      azureDnsChallengeAliases: certificateChallengeAliases
       azureDnsManagedIdentityResourceId: dnsJobIdentity!.id
       moduleVersion: certConfig.moduleVersion
       directoryUrl: acmeDirectoryUrl
@@ -863,8 +855,6 @@ output certificateBootstrap object = deployCore ? {
       validationTimeoutSeconds: certConfig.validationTimeoutSeconds
       minimumValidDays: certConfig.minimumValidDays
     }
-    portalConfig: { vaultName: serviceNames.keyVault, certificateName: portalConfig.certificate.certificateName, validityMonths: portalConfig.certificate.validityMonths }
-    gatewayOboConfig: entraRolloutEnabled ? { vaultName: certificateStorage!.outputs.oboVaultName, certificateName: 'gateway-obo', validityMonths: 12 } : {}
   }
 } : {}
 
@@ -950,7 +940,7 @@ output cleanup object = {
   serviceResourceGroup: svcGroup.name
   foundryLocation: configuration.foundryLocation
   location: location
-  serviceResourceIds: union({
+  serviceResourceIds: {
     keyVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.keyVault)
     apimVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.apimVault)
     certificateVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-tls')
@@ -960,15 +950,12 @@ output cleanup object = {
     foundryWorkflow: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.foundryWorkflow)
     documentIntelligence: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.CognitiveServices/accounts', serviceNames.documentIntelligence)
     apim: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.ApiManagement/service', serviceNames.apim)
-  }, entraRolloutEnabled ? {
-    oboVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', 'kv-${stem}-obo')
-  } : {})
+  }
 }
 
 output portal object = deployCore ? union(portal!.outputs.platform, {
   authIdentity: portalAuthIdentity!.outputs.identity
   apiAuthIdentity: portalApiAuthIdentity!.outputs.identity
-  authCertificateJobId: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.App/jobs', portalCertificateJobName)
   registryName: portalRegistry!.outputs.name
   registryId: portalRegistry!.outputs.id
   registryServer: portalRegistry!.outputs.server
@@ -980,9 +967,10 @@ output portal object = deployCore ? union(portal!.outputs.platform, {
   registryPrivateIps: portalNetwork!.outputs.registryPrivateIps
   expectedEgressIp: network!.outputs.firewallPublicIpAddress
   publicUrl: 'https://${portalConfig.publicHostName}'
-  // Portal専用DB・秘密参照・アプリ更新はapps/portal/deployの別工程が所有します。
   runtimeIdentity: portalPullIdentity!.outputs.identity
-  schemaIdentity: credentialIdentities!.outputs.schema
+  schemaIdentity: credentialIdentities!.outputs.portalSchema
+  databaseName: credentialSql!.outputs.portalDatabase.name
+  databaseId: credentialSql!.outputs.portalDatabase.id
   sharedSqlServer: credentialSql!.outputs.host
   sharedSqlServerId: credentialSql!.outputs.id
   sharedSqlPrivateEndpointId: credentialNetwork!.outputs.endpointId
@@ -997,7 +985,14 @@ output gatewayFoundation object = deployCore ? {
   apimName: serviceNames.apim
   apimId: services!.outputs.serviceResourceIds.apim
   apimPrincipalId: services!.outputs.principalIds.apim
-  schemaIdentity: credentialIdentities!.outputs.schema
+  credentialOidcIdentity: credentialOidcIdentity!.outputs.identity
+  schemaIdentity: credentialIdentities!.outputs.brokerSchema
+  runtimeIdentity: credentialRuntimeIdentity!.outputs.identity
+  reconcileIdentity: credentialIdentities!.outputs.reconcile
+  credentialManagerRoleIds: credentialManagerRoles!.outputs.ids
+  databaseName: credentialSql!.outputs.brokerDatabase.name
+  databaseId: credentialSql!.outputs.brokerDatabase.id
+  graphOboIdentity: graphOboIdentity!.outputs.identity
   sqlServer: credentialSql!.outputs.host
   sqlServerId: credentialSql!.outputs.id
   sqlPrivateEndpointId: credentialNetwork!.outputs.endpointId

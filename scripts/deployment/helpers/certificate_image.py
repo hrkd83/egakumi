@@ -19,7 +19,7 @@ def _sources(root):
     root = Path(root).resolve()
     sources = [root / 'apps/certificate-jobs' / name
                for name in ('Dockerfile', 'job.py', 'certificate-job.ps1', 'staging-ca.crt')]
-    return sources + [root / 'infra/guest' / name for name in ('certificate.ps1', 'portal-auth-certificate.ps1')]
+    return sources + [root / 'infra/guest/certificate.ps1']
 
 
 def source_bundle(root=REPOSITORY):

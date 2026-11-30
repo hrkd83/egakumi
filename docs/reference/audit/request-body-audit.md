@@ -25,4 +25,4 @@ Foundryのエージェントを追加するときは、[本文監査の有効化
 - App GatewayのTransaction ID、APIMの要求ID、Foundryの要求IDとTrace IDで、照合できる事実を調べる。Firewallは一致候補の通信を表示し、候補が一つに決まらない記録を明示する。 [監査の識別情報](audit-identification.md)
 - 合成の秘密マーカーを使い、クエリ、WAFの一致値、資格情報ヘッダー、監査ログ検索のKQL本文が対象ログやBlobへ流れないことを確認する。
 - Log Analyticsで90日の設定を確認し、専用の検証先で保管先への書き込み、Locked WORMによる上書き・削除の拒否を確認する。監査Blobは調査担当者の期限付き権限で閲覧する。
-- Data Exportの失敗、Event Hubsへの送信失敗、Captureの未着、索引の遅延を区別し、通知経路を確認する。本文監査については、[専用の受入条件](gateway-payload-audit-design.md#受入条件)のHTTP、SSE、別テナントを確認する。
+- Data Exportの失敗、Event Hubsへの送信失敗、Captureの未着、索引の遅延を区別し、通知経路を確認する。本文監査については、[専用の受入条件](gateway-payload-audit-design.md#受入条件)のHTTP、SSE、同一テナントの認証を確認する。

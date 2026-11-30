@@ -11,9 +11,9 @@
 | Foundryのモデル・容量・版の変更 | [Foundryモデル管理](foundry.md) |
 | 例外の購読キー発行・上限設定、CMプールの増設 | [購読キーと本人接続プール](access-and-keys.md) |
 | 本人接続の定期処理、SQL台帳と障害復旧 | [Credential Brokerの運用](credential-broker.md) |
-| Entra client secret・公開TLS・DNS用IDの更新 | [認証情報と公開TLSの更新](secrets-and-certificates.md) |
-| PortalのEntra署名証明書の更新 | [Portal認証証明書](portal-authentication.md) |
-| 公開TLSとPortal署名証明書のJobを確認 | [証明書Job](certificate-jobs.md) |
+| 公開TLS・DNS用IDの更新 | [認証情報と公開TLSの更新](secrets-and-certificates.md) |
+| Portal・Credential・Gateway OBO・Graph用アプリのフェデレーションを確認・切替 | [フェデレーション資格情報](portal-authentication.md) |
+| 公開TLSの証明書Jobを確認 | [証明書Job](certificate-jobs.md) |
 | WAF・外向き通信・監視・サービス容量の調整 | [基盤設定](platform-settings.md) · [NSG](network-security-groups.md) |
 | 管理VMへの接続・権限の付与と回収・Serial Console | [管理VMへの本人接続](management-vm-access.md) |
 | Foundryエージェントの本文と長期保管 | [本文監査の有効化](foundry-agent-audit.md) |

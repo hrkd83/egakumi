@@ -127,7 +127,7 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 | --- | --- | --- | --- | --- |
 | `allow-mgmt-vm-certificate-validation` | A・HTTP80、HTTPS443 | `CERT-VALIDATION`（7宛先） | [`FLOW-MGMT-CERTIFICATE-VALIDATION`](network-communication-requirements.md#flow-mgmt-certificate-validation)。保守処理の証明書／PKI確認 | `allow-internet-egress`。共通のPKI検証先への接続を許可 |
 | `allow-mgmt-vm-linux-packages` | A・HTTP80、HTTPS443 | `LINUX-PACKAGES` | [`FLOW-MGMT-LINUX-PACKAGES`](network-communication-requirements.md#flow-mgmt-linux-packages)。Ubuntu、PowerShell、Azure CLI等の準備 | `allow-internet-egress`。初期構築から保守clientを再現する配布依存 |
-| `allow-mgmt-vm-aca-dev-https` | A・HTTPS443 | 構築リージョンの `<region>.azurecontainerapps.dev` | [`FLOW-MGMT-ACA-DEV`](network-communication-requirements.md#flow-mgmt-aca-dev)。ACA App／Jobのログ、exec等のDev gateway接続 | `allow-internet-egress`。単一リージョンの共用gatewayへ接続し、対象App／Job操作は本人のAzure RBACで制限 |
+| `allow-mgmt-vm-aca-dev-https` | A・HTTPS443 | 構築リージョンの `<region>.azurecontainerapps.dev` | [`FLOW-MGMT-ACA-DEV`](network-communication-requirements.md#flow-mgmt-aca-dev)。期限付きのApp・Jobライブ取得とApp exec | `allow-internet-egress`。対象App・Jobの操作は本人への時限RBACで認可 |
 | `allow-mgmt-vm-approved-services` | A・HTTPS443 | `MGMT-SERVICES` | [`FLOW-MGMT-APPROVED-SERVICES`](network-communication-requirements.md#flow-mgmt-approved-services)。配布、ARM、構築した公開Hostの保守確認 | `allow-internet-egress`、該当するARMタグ許可。共通配布先と構築Hostから生成 |
 
 送信元は全件管理VMサブネット。ACA Dev gatewayはリージョン共用であり、当Firewall規則だけで接続対象のApp／Jobを限定しない。ログ閲覧、exec、環境token、Jobログ等の本人認証とAzure RBACの条件は[通信要件](network-communication-requirements.md)で別に管理する。
@@ -182,7 +182,7 @@ TLS検査によるURLの記録は、取り込み前の変換を通るLog Analyti
 | `FW-D05` | APIM NTPはAPIMサブネット・UDP123・宛先`*`を維持し、管理VMはホストPHCを使う | APIMはDNS回答差を回避するNSG328と組み合わせる。管理VMのPHC／VMBusは仮想ホストからの非IP連携 |
 | `FW-D06` | 同じHTTPSでもEntra／ARM／Monitor／build等の用途を規則名で分離する | 同じタグやNetwork RuleとApplication Ruleの重複を明記し、特定の後段規則hitは保証しない |
 | `FW-D07` | 証明書確認7宛先を維持する | 基盤互換到達性を失わない。全宛先の毎回利用、将来の証明書購入方式とは区別 |
-| `FW-D08` | 管理VM ACA Dev gatewayを単一構築リージョンに常設許可する | 管理VMからのログ・exec等の保守経路を成立させる。対象操作は保守担当者本人への一時RBACで認可 |
+| `FW-D08` | 管理VMのACA Dev gateway経路を構築リージョンに限定する | ライブ取得・execは対象App・Jobに対する本人への一時RBACで認可する。保存ログの照会は `AzureMonitor` 経路を使う |
 | `FW-D09` | 任意Internet Network Rule、自由なFW宛先配列、ipify probeを作らない | 必要な固定FQDN・生成済み業務宛先と暗黙Denyで管理 |
 | `FW-D10` | AppGW専用の2規則でTLS検査 | この2経路を復号後に再暗号化し、検査ログはURLを除去して保存する |
 
@@ -197,7 +197,7 @@ TLS検査によるURLの記録は、取り込み前の変換を通るLog Analyti
 | [`FLOW-APIM-FOUNDRY`](network-communication-requirements.md#flow-apim-foundry)、[`FLOW-APIM-KV`](network-communication-requirements.md#flow-apim-kv)、[`FLOW-APPGW-KV`](network-communication-requirements.md#flow-appgw-kv) | APIM／AppGW → 構築Foundry／Vault PE | PEの直接到達。サービス・タグの基盤許可と自PE接続を区別 |
 | [`FLOW-MGMT-KV`](network-communication-requirements.md#flow-mgmt-kv)、[`FLOW-MGMT-FOUNDRY`](network-communication-requirements.md#flow-mgmt-foundry)、[`FLOW-MGMT-ACR`](network-communication-requirements.md#flow-mgmt-acr)、[`FLOW-MGMT-SQL`](network-communication-requirements.md#flow-mgmt-sql) | 管理VM → 各構築PE | VNet内保守。送受信NSGと用途別MI／RBAC・DB権限で制御 |
 | [`FLOW-MGMT-AUDIT-PLATFORM`](network-communication-requirements.md#flow-mgmt-audit-platform)、[`FLOW-MGMT-AUDIT-FOUNDRY`](network-communication-requirements.md#flow-mgmt-audit-foundry) | 管理VM → 構築監査Blob PE | 監査閲覧の直接到達。外部Storageタグ依存とは別 |
-| [`FLOW-MGMT-APIM`](network-communication-requirements.md#flow-mgmt-apim)、[`FLOW-MGMT-ACA-HTTPS`](network-communication-requirements.md#flow-mgmt-aca-https) | 管理VM → APIM／ACA内部endpoint | VNet内保守の直接経路。外部Dev gateway接続とは別 |
+| [`FLOW-MGMT-APIM`](network-communication-requirements.md#flow-mgmt-apim)、[`FLOW-MGMT-PORTAL`](network-communication-requirements.md#flow-mgmt-portal) | 管理VM → Gateway・Portal公開FQDN | FirewallのFQDN許可を経由して公開AppGWのWAFに接続。バックエンド正常性の確認はAzure管理面 |
 
 将来ハブ＆スポークへ手動変更するときは、実経路がFirewall通過へ変わる通信を特定してから、企業のDNS・UDR・SNAT・NSG・FWを一緒に見直す。本書の直接通信表を、将来用の未使用FW許可として初期投入しない。構築後に資材を再実行しない契約の手動変更は、初期資材の再適用で維持されるとは保証しない。
 

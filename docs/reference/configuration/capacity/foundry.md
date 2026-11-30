@@ -4,7 +4,7 @@
 
 初期配備する28モデルの名前・版・配備種別を、サービス別configの `modelDeployments` で管理する。初回は `prod`・`stg`・`dev` 共通で、新規配備ごとにAzureのモデル・SKU情報で確認できる最小容量を選ぶ。1ユニットが許容される場合は1で配備し、SKUがより大きい最小値を求める場合はその値を使う。 [Foundryのサービス別config](../../../../infra/config/capacity/foundry.json) · [設定項目](../config-options.md#モデル配列の要素servicesmodeldeployments)
 
-構築の事前検査は、対象サブスクリプションでモデル・版・SKUの提供、容量の許容値、クォータの残り、配備可能な容量を照合する。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限に収める。同じ利用枠を使う新規配備の容量はアカウントをまたいで合算する。新規配備の最小容量や割当を確認できない場合は構築を停止する。 [構築前の容量確認](../../../setup/08-build-infra.md#資源を作らずに追加確認する場合) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [AzureのモデルSKU情報](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#capacityconfig) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
+構築の事前検査は、対象サブスクリプションでモデル・版・SKUの提供、容量の許容値、クォータの残り、配備可能な容量を照合する。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限に収める。同じ利用枠を使う新規配備の容量はアカウントをまたいで合算する。新規配備の最小容量や割当を確認できない場合は構築を停止する。 [構築前の容量確認](../../../setup/05-build-infra.md#資源を作らずに追加確認する場合) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [AzureのモデルSKU情報](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#capacityconfig) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
 
 構築後は、モデルを使う環境に割り当てられたクォータと必要な処理量を見て、Microsoft Foundryポータルで配備ごとの容量を設定する。この運用上の割当でGatewayの上流を検証する。 [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
 

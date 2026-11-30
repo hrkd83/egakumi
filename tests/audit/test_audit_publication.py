@@ -153,7 +153,9 @@ class AuditPublicationTests(unittest.TestCase):
     self.assertEqual(controls['tokenLimitOperationIds'],expected)
     self.assertEqual(settings['backendAuthentication'],'credentialConnection' if api.get('credentialConnection') else api['backendAuthentication']['mode'])
     self.assertEqual(settings['serviceClass'],api['serviceClass'])
-    self.assertEqual(root.find('outbound')[0].attrib['fragment-id'],'core-backend-audit')
+    outbound=list(root.find('outbound'))
+    capture,=root.findall('./outbound/include-fragment[@fragment-id="core-backend-audit"]')
+    self.assertLess(outbound.index(capture),outbound.index(root.find('./outbound/base')))
     if api['apiType'] in ('websocket','mcp'):
      # クエリ拒否のローカル応答だけに本文を作れます。転送要求やSSE応答の本文変換は認めません。
      local_error_bodies=root.findall('.//return-response/set-body')
@@ -778,7 +780,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
      for value in [*node.attrib.values(),node.text or '']:
       self.assertNotRegex(value,r'(?:Request|Response)\s*\.\s*Body\b')
  def test_native_protocols_and_all_transitive_fragments_never_access_opaque_bodies(self):
-  self.parameters.update(publishApis=True,l7IngressSecretIdentifier='',entraTenantId=self.config['entraTenantId'])
+  self.parameters.update(publishApis=True,l7IngressSecretIdentifier='',tenantId=self.config['tenantId'])
   service=ET.fromstring(render_audit_policy((CORE/'apps/api-gateway/policies/service.xml').read_text()
     .replace('__L7_INGRESS_REQUIRED__','false').replace('__L7_INGRESS_EXPECTED__','')))
   native_count=0

@@ -53,14 +53,13 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 | FW全件読戻し | 初期構成、証明書JobのRCGとcollection | 優先度、action、種別、送信元・宛先、プロトコル・ポート、TLS検査対象が資材と一致する。APIMのUDP123許可とPremiumのIDPSモードも照合する。 |
 | 公開入口 | CLIENT、APPGW-APIM、APPGW-ACA | 公開TLS、HTTPリダイレクト、APIM正常API、Portalのhealthと画面、L7入口保護を確認。両バックエンドのHTTPSプローブとFirewallのTLS検査・非対象経路の拒否も確認。healthだけを全APIの認可確認にしない |
 | 本文監査経路 | AppGW → Firewall → YARP → APIM | AppGWの監査VIPへの経路、FirewallのTLS検査、YARPからAPIMへの直接HTTPSを確認する。監査以外のサブネットからAPIM業務443への直通を拒否し、監査用ACAからEvent Hubs・Blob・ACRの各PEへの接続を照合する。 |
-| PortalとGateway | ACA-APIM、ACA-SQL | Portalの試用は公開Gatewayを経由する。Portal用実行IDのAPIM管理API呼出しが拒否されることも確認 |
+| PortalとGateway | MGMT-PORTAL、APPGW-ACA、ACA-APIM、ACA-SQL | 許可した接続元から公開Portalのヘルス・サインイン・コールバックを確認し、AppGWのWAF、FirewallのTLS検査、正常なPortalバックエンドと照合する。管理VMからPortal内部VIPへのTCP443・31443は拒否される。Portalの試用は公開Gatewayを経由し、Portal用実行IDのAPIM管理API呼出しは拒否される |
 | Broker分離 | APIM-BROKER、ACA-KV、ACA-SQL、ACA-ACR、ACA-ARM、ACA-ENTRA | APIMからBrokerへの許可、Portal用ACA・AppGW・管理VMからの拒否、Brokerの起動・SQL・CM・OBO・監査、PortalとBrokerが別々のACA環境を使うことを確認する。 |
 | PE接続 | APIM/ACA/管理VMとFoundry/KV/SQL/ACR/監査Blob | DNS回答とPE全IP、往復制御、サービスTLSと認可を照合する。 |
 | Vault分離と証明書 | APPGW-KV、APIM-KV、ACA-KV、MGMT-KV | 各VaultのPrivate EndpointとDNS回答、ネットワーク設定、実効RBACを照合。公開証明書の初回発行・自動更新・実配信、APIM専用VaultからのNamed Value取得・更新、対象外の接続とSecret読取の拒否を確認 |
 | ACAの現構成依存 | イメージ取得、App/Job起動、標準DNS、管理ID、監視、リビジョン切替、再起動、スケール | 構築ACRと公開MCRの用途を区別する。Portal、Broker、証明書JobそれぞれのPE接続と起動・更新・復旧を確認する。 |
-| 監査Blob・保存ログ | MGMT-AUDIT-PLATFORM/FOUNDRY、MGMT-MONITOR | 担当者本人の作業権限で構築コンテナーとWorkspaceを読み、付与前・回収後は拒否される。監査Blobへの書込み・削除権限は付けない |
-| ACA App/環境のログ・App exec | MGMT-ARM、MGMT-ACA-DEV | 対象App/revision/replica/containerとtoken scopeを確認し、ログ本文/有限execの結果を取得。環境tokenをログ専用の保証として扱わない |
-| ACA Jobログ | ACA-SQL等のJob処理とMGMT-ACA-DEV | 対象Jobのtoken認可、保存ログ、実行が存続する場合のライブログを区別。schema Jobは配備更新工程の正常実行に合わせて確認 |
+| 監査Blob・保存ログ | MGMT-AUDIT-PLATFORM/FOUNDRY、MGMT-MONITOR | 担当者本人の作業権限で対象コンテナーとWorkspaceの許可されたログを読む。対象外のログ、ACA App・Job・環境のDev APIトークン発行、監査Blobの書込み・削除は拒否される。付与を回収し、新規読取の拒否を確認する |
+| ACA App・Jobのライブ保守 | MGMT-ARM、MGMT-ACA-DEV | 対象AppまたはJobへ担当者本人の権限を期限付きで付与し、指定対象で承認済みのライブ取得または有限execが成立することを確認する。他の資源と回収後の新規トークン発行は拒否される。発行済みトークンと既存セッションの存続を保護証跡に記録する |
 | SQL直接保守 | MGMT-SQL | 対象DBだけで一時付与した本人のユーザーと最小権限で接続し、ODBC 18のTLSと証明書検証を確認する。別DBと回収後の新規接続は拒否される |
 | 本人のVM接続 | 管理ネットワーク、VMのEntra SSH、一時RBACとLinuxグループ | 付与前・回収後の新規SSHを拒否し、付与期間中だけ本人がsudoなしで接続し資材を使用できる。既存セッション終了・ユーザー鍵の扱い・証明書用IDの分離を確認する |
 | VM基盤・監査 | 非NSGのIMDS、DHCP、Agent、AMA、Disk、Boot | 実MI/版/実効設定/転送と保存を確認。managed内部保存を顧客NIC通信へ推測対応付けしない |
@@ -80,15 +79,15 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 | 高・管理VMから共用資源 | 担当者本人への一時RBAC・DB権限と、無人の証明書Jobの実行IDを用途別にする。 | 付与前・回収後に保守操作を拒否し、付与中に対象だけを操作できることを確かめる。証明書Jobは初回発行・自動更新と対象外secretの読取拒否を確認する。 [管理VMの一時権限](../operations/management-vm-access.md) |
 | 高・公開入口の迂回 | AppGWが再暗号化し、Firewall経由で監査中継・PortalのACAへ送る。APIMは監査サブネットからの業務HTTPSを許可する。APIMにもAppGWの信頼済み入口確認がある。別経路からの到達や信頼情報の漏えいで境界が弱くなる | 有効なNSG・ルート・SNIを読戻し、外部入口、バックエンドの直接接続、許可されていないサブネットからの到達を確認する。AppGWとAPIMの監査を要求IDで照合する |
 | 高・TLS検査とログ | 検査したURLはFirewallのApplication Rule／Threat Intelログの`TargetUrl`に含まれる可能性があり、OAuthの戻り先には一回限りの値が含まれ得る | URLを記録するカテゴリには取り込み時の削除を適用し、加工前のStorage直送を分ける。合成マーカーのある要求でWorkspace・Storageの双方を確認する。 [Application Ruleログの項目](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwapplicationrule) · [Threat Intelログの項目](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwthreatintel) |
-| 高・Portalと接続所有者 | Portalのプロセスは、同じアプリに割り当てた認証SQL用IDとトークン暗号鍵用IDを使う。侵害時は両方に影響し得る。Entraは同じPortalクライアントで同意済みの別用途にも更新トークンを交換できる | 固定鍵版、期限、認証世代、SQLセッションを照合する。別本人、失効、更新競合、複数レプリカでの停止、インシデント時のセッション失効と鍵更新を受け入れる。 [PortalのID割当](../../apps/portal/deploy/application.bicep) · [Entra追加認証と残る影響](../setup/10-egakumi-portal.md#一度の登録依頼に含める設定) |
+| 高・Portalと接続所有者 | Portalのプロセスは、同じアプリに割り当てた認証SQL用IDとトークン暗号鍵用IDを使う。侵害時は両方に影響し得る。Entraは同じPortalクライアントで同意済みの別用途にも更新トークンを交換できる | 固定鍵版、期限、認証世代、SQLセッションを照合する。別本人、失効、更新競合、複数レプリカでの停止、インシデント時のセッション失効と鍵更新を受け入れる。 [PortalのID割当](../../apps/portal/deploy/application.bicep) · [Entra追加認証と残る影響](../setup/10-entra-portal.md#一度の登録依頼に含める設定) |
 | 高・公開Portalへの権限集中 | APIM購読は基盤管理者がAzureポータルで管理する。Portalの実行IDは認証・試用のSQLとKey Vaultを使用する | [PortalとAPIMの管理境界](#portalとapimの管理境界)を確認する |
-| 高・Key Vaultの読取範囲 | 公開TLSのPFXとACME状態は専用Vaultへ保存し、AppGWの読取を対象PFXに絞る。APIMの読取はNamed Value専用Vaultの範囲。Brokerがそこから読めるのはAPIMと共有するSecret 1件。 | APIMによる業務用・公開TLS用・OBO署名用Vaultと、BrokerによるAPIM専用Vaultの共有鍵以外への許可されていない操作が拒否されることを確認する。[Vaultの設定](../../infra/modules/services/services.bicep) · [RBACの設定](../../infra/modules/services/service-bindings.bicep) |
+| 高・Key Vaultの読取範囲 | 公開TLSのPFXとACME状態は専用Vaultへ保存し、AppGWの読取を対象PFXに絞る。APIMの読取はNamed Value専用Vaultの範囲。Brokerがそこから読めるのはAPIMと共有するSecret 1件。 | APIMによる業務用・公開TLS用Vaultと、BrokerによるAPIM専用Vaultの共有鍵以外への許可されていない操作が拒否されることを確認する。[Vaultの設定](../../infra/modules/services/services.bicep) · [RBACの設定](../../infra/modules/services/service-bindings.bicep) |
 | 高・PortalからBrokerへの横移動 | Brokerは専用の内部ACA環境とサブネットに配備する。アプリの業務接続をAPIMに限定し、Broker側でも共有鍵・本人・権限を照合する。同じVNetのPEとAzure管理・監視サービスは用途別に利用する | Portal用ACAからBrokerへの直接到達を拒否し、公開Gateway経由の正規処理が成立することを確認する。APIM由来の異常な要求と、Broker実行IDによる対象外の秘密・DB・ARM操作も拒否されることを確認する。 [Broker環境の分離](#credential-broker環境の分離) |
 | 中・接続先、長時間通信と障害 | 検査用中間CAとDNSが経路の信頼点になる。CA失効、証明書名の違い、長い接続の切断はGateway全体へ波及し得る | CAアクセスを専用IDと対象secretへ絞り、切替と期限を運用で確認する。正しい経路と証明書不一致、JSON、SSE、WebSocket、MCPを試験し、タイムアウトとIDPSを監査で識別する |
 
 ### PortalとAPIMの管理境界
 
-Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用でき、APIM購読の作成、キー取得・再生成、停止、ポリシーの更新が拒否されることを確認する。APIMからPortal内部のACAに直接接続できず、PortalからGatewayへは公開HTTPS経路で到達することを確認する。例外発行のキーはAPIMで停止し、停止後の要求が拒否されることを確認する。[Portalの配備](../setup/13-deploy-portal.md) · [購読キーの運用](../operations/access-and-keys.md)
+Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用でき、APIM購読の作成、キー取得・再生成、停止、ポリシーの更新が拒否されることを確認する。APIMからPortal内部のACAに直接接続できず、PortalからGatewayへは公開HTTPS経路で到達することを確認する。例外発行のキーはAPIMで停止し、停止後の要求が拒否されることを確認する。[Portalの配備](../setup/15-deploy-portal.md) · [購読キーの運用](../operations/access-and-keys.md)
 
 ### Credential Broker環境の分離
 
@@ -98,17 +97,17 @@ Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用で
 | 正規経路と拒否 | APIMから専用Broker FQDNへHTTPS443で到達し、TLS証明書名を照合する。到達しても無効な共有鍵・本人・権限で処理されない。Portal用ACA、AppGW、管理VMおよび外部からの直接アクセスを拒否し、Portalは公開Gateway経由のBearer試用でGraph OBOを利用する。購読キー向けCMの本人接続は外部クライアントで確認する |
 | Brokerの基盤依存 | ACR login/data PEからのイメージ取得、業務用Key Vault PE、SQL PE、Entra/JWKS、ARMおよびACAの管理通信を使い、起動・スケール・定期照合を確認する。Firewallログ、NSGの設定、実行ログから、到達性と認可失敗を切り分ける |
 | API・資格情報 | 通常のGateway APIとプロファイル照会、購読キーのCM接続・継続利用、Credentialの公開コールバック、本人BearerのGraph OBOを試す。異なる本人、期限切れ、依存先障害、誤ったscopeで停止する。トークンやsecretを監査に残さない |
-| 更新・保守・撤去 | Gateway配備とBroker単体更新で、環境IDとFQDN、App／Job、期待imageと正常revisionを照合する。管理VMのinventoryは両環境を含み、ログ・execの権限を当該資源へ限定できる。撤去時は所有する子資源、両環境・サブネット・各Azure管理RGの消失を順に確認する |
+| 更新・保守・撤去 | Gateway配備とBroker単体更新で、環境IDとFQDN、App／Job、期待imageと正常revisionを照合する。保存ログは対象Workspaceから照会し、ライブ保守だけを当該App・Jobの時限権限で行う。撤去時は所有する子資源、両環境・サブネット・各Azure管理RGの消失を順に確認する |
 
-[Gateway配備](../setup/12-deploy-gateway.md) · [保守範囲](../operations/management-vm-access.md)
+[Gateway配備](../setup/14-deploy-gateway.md) · [保守範囲](../operations/management-vm-access.md)
 
 ### 公開TLS用Key Vaultの分離
 
 | 確認対象 | 新規環境で受け入れる契約 |
 | --- | --- |
-| VaultとPE | 業務用・APIM専用・公開TLS用・OBO署名用のFQDNがそれぞれ自身のPEに解決される。公開TLS用とAPIM専用は `publicNetworkAccess: Disabled`、`networkAcls.defaultAction: Deny`、`networkAcls.bypass: AzureServices` を指定する。業務用Vaultの例外は `None`。各Vaultの設定と役割、Named Valueの参照・更新と対象外への接続を読み戻す |
-| 証明書の初回発行と更新 | 対象PFX・ACME状態の専用ACA Jobによる操作と、対象PFXのAppGWによる参照を確認する。業務用VaultのPortal認証証明書や通常のsecretと混同しない。公開2ホストの実TLSを証明書と照合する |
-| APIMの実効権限 | 標準Gateway証明書を使用。入口、Broker、所有者チケットのNamed ValueがAPIM専用Vaultから設定どおり取得・更新できることを確認する。APIMの実行IDで業務用・公開TLS用・OBO署名用Vaultへの操作が拒否されることを確認する |
+| VaultとPE | 業務用・APIM専用・公開TLS用のFQDNがそれぞれ自身のPEに解決される。公開TLS用とAPIM専用は `publicNetworkAccess: Disabled`、`networkAcls.defaultAction: Deny`、`networkAcls.bypass: AzureServices` を指定する。業務用Vaultの例外は `None`。各Vaultの設定と役割、Named Valueの参照・更新と対象外への接続を読み戻す |
+| 証明書の初回発行と更新 | 対象PFX・ACME状態の専用ACA Jobによる操作と、対象PFXのAppGWによる参照を確認する。対象PFXの参照先を公開TLS用Vaultで照合する。公開2ホストの実TLSを証明書と照合する |
+| APIMの実効権限 | 標準Gateway証明書を使用。入口、Broker、所有者チケットのNamed ValueがAPIM専用Vaultから設定どおり取得・更新できることを確認する。APIMの実行IDで業務用・公開TLS用Vaultへの操作が拒否されることを確認する |
 | TLS Vaultの監査 | 公開TLS用Vaultに配備する`core-audit`の`AuditEvent`と送信先を読み戻す。対象オブジェクトに対する正規の読取・証明書更新と、未許可操作の結果を保護証跡で確認する |
 
 [公開証明書の運用](../operations/secrets-and-certificates.md#tls証明書を更新し公開httpsまで確認する) · [APIM管理プレーンの参照仕様](https://learn.microsoft.com/en-us/azure/api-management/breaking-changes/trusted-service-connectivity-retirement-march-2026#scenarios-that-are-not-affected-by-the-breaking-change)
@@ -118,8 +117,8 @@ Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用で
 | 対象 | 資材上の制御と実環境での確認 |
 | --- | --- |
 | OBOの信頼境界 | BrokerはAPIM内部の共有鍵と検証済み本人を照合する。Entraが元のトークンを検証し、Graphの対象は固定の本人取得とする。同意不足・別人・期限切れ・条件付きアクセス時の停止を確認する |
-| 署名と秘密の権限 | Brokerの実行IDによるOBO署名を専用鍵に、秘密の読み取りをBrokerとCredentialの専用secretに限定する。Azureで、有効な版と実証明書の組、対象外の鍵・secretの拒否を確認する。|
-| トークンの監査 | APIMの通常診断と権限付きデバッグ、Firewall、Brokerのログを確認する。元のBearer・署名済みclient assertion・Graphトークン・追加認証claimsが通常監査に保存されず、デバッグの利用者と取得範囲が限定されることを確認する |
+| フェデレーションと秘密の権限 | OBO専用マネージドIDをBrokerに割り当て、APIアプリの発行者・サブジェクト・オーディエンスと照合する。Brokerの秘密の読み取りはBrokerとCredentialの専用secretに絞る。別のIDや未許可secretによる試験で拒否を確認する |
+| トークンの監査 | APIMの通常診断と権限付きデバッグ、Firewall、Brokerのログを確認する。元のBearer・マネージドIDのclient assertion・Graphトークン・追加認証claimsが通常監査に保存されず、デバッグの利用者と取得範囲が限定されることを確認する |
 | 管理VM | 保守時だけ担当者本人に権限を付与し、終了時に回収する。PIMを利用する場合は、Azure基盤側のライセンスと会社の承認体制を確認する |
 
 ### 手動追加したAPIの公開前確認

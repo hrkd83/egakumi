@@ -3,7 +3,7 @@ import json
 import re
 import secrets
 
-from .portal_auth_certificate import application_vault_origin
+from .key_vault_naming import application_vault_origin
 from .private_permissions import check_private_permissions
 
 SECRET = 'core-portal-api-auth-key'
@@ -18,12 +18,10 @@ def deployment_settings(config, portal, identity_scope):
     settings = config['portal'].get('apiAuthentication', {})
     if settings.get('enabled') is not True:
         return {}
-    authentication = config['portal']['authentication']
     gateway = config['gateway']['authentication']['entra']
     identity = portal.get('apiAuthIdentity')
     expected = identity_scope + 'id-' + config['resourceStem'] + '-portal-api-auth'
-    if (authentication['tenantId'] != config['entraTenantId']
-            or gateway['requiredScope'] != 'Gateway.Invoke'
+    if (gateway['requiredScope'] != 'Gateway.Invoke'
             or not isinstance(identity, dict) or str(identity.get('id', '')).casefold() != expected.casefold()):
         raise ValueError('Portal API authentication requires the dedicated identity and the Gateway API registration')
     return {'identity': identity, 'scope': 'api://' + gateway['audience'] + '/Gateway.Invoke',
@@ -53,7 +51,7 @@ def ensure_initial_key(config, workspace, transport, save_json):
              f"/providers/Microsoft.KeyVault/vaults/kv-{config['resourceStem']}/secrets/{SECRET}")
     url = scope + '?api-version=' + API_VERSION
     path = workspace.checked(workspace.state / 'portal-api-auth-key.json')
-    binding = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')}
+    binding = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
     settings = config.get('portal', {}).get('apiAuthentication', {})
     pinned_version = settings.get('keyVersion')
     record = {}

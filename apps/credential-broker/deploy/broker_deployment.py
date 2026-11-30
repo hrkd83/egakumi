@@ -9,8 +9,9 @@ import time
 
 from deployment.helpers.credential_image import checked, source_bundle
 from deployment.helpers.credential_broker_lifecycle import broker_environment_id, broker_https_ingress, uses_broker_environment
+from deployment.helpers import credential_oidc_identity
 from deployment.helpers.credential_pools import broker_session_settings, logical_profiles, resource_names
-from deployment.helpers.paths import REPOSITORY, local_paths
+from deployment.helpers.paths import REPOSITORY
 
 APP_API = "2025-01-01"
 BROKER_MODULE = REPOSITORY / 'apps/credential-broker/deploy/broker.bicep'
@@ -20,7 +21,7 @@ def prepare_broker_only_update(config, state, transport):
     """現在の設定と実資源を照合し、Broker・SQLジョブだけの更新入力を作ります。"""
     # Gateway全体の配備と同じ基盤照合を再利用します。実行時importで循環を避けます。
     from deployment.deploy_gateway import foundation_inputs, verify_foundation
-    from deployment.helpers.gateway_obo_certificate import deployment_settings, runtime_environment
+    from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
     snapshot = {}
     class ReadOnly:
         def request(self, method, path, body=None, headers=None):
@@ -38,25 +39,34 @@ def prepare_broker_only_update(config, state, transport):
     foundation = foundation_inputs(config, state)
     verify_foundation(config, foundation, reader)
     names, scope = resource_names(config), group_scope(config)
-    id_scope = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['id']
-    runtime_id = id_scope + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/' + names['runtimeIdentity']
-    runtime = checked(reader, 'GET', runtime_id + '?api-version=2023-01-31', label='Read existing Broker identity')
-    if (runtime.get('id', '').lower() != runtime_id.lower() or runtime.get('name') != names['runtimeIdentity']
-            or runtime.get('properties', {}).get('tenantId', '').lower() != config['azureTenantId'].lower()):
-        raise ValueError('Existing Broker identity differs from the selected Azure tenant')
-    runtime = {'id': runtime['id'], 'name': runtime['name'], **runtime['properties']}
-    for identity in (runtime, foundation['schemaIdentity']):
-        if (identity.get('tenantId', '').lower() != config['azureTenantId'].lower()
-                or any(not re.fullmatch(r'[0-9a-fA-F-]{36}', str(identity.get(key, ''))) for key in ('clientId', 'principalId'))):
-            raise ValueError('Existing Broker identities are incomplete')
+    runtime = foundation['runtimeIdentity']
+    runtime_id = runtime['id']
+    graph_obo = deployment_settings(config, state)
+    expected_obo = runtime_environment(graph_obo)
+    identity_ids = {runtime_id.lower()}
+    if graph_obo:
+        obo_id = graph_obo['managedIdentityResourceId']
+        obo_identity = checked(reader, 'GET', obo_id + '?api-version=2023-01-31',
+            label='Read dedicated Graph OBO identity').get('properties', {})
+        if (obo_id.lower() in identity_ids | {foundation[key]['id'].lower() for key in ('schemaIdentity', 'reconcileIdentity')}
+                or obo_identity.get('tenantId', '').lower() != config['tenantId'].lower()
+                or obo_identity.get('clientId', '').lower() != graph_obo['managedIdentityClientId'].lower()
+                or obo_identity.get('principalId', '').lower() != graph_obo['managedIdentityPrincipalId'].lower()):
+            raise ValueError('The Graph OBO identity differs from the verified dedicated identity')
+        identity_ids.add(obo_id.lower())
+    oidc_identity = credential_oidc_identity.deployment_settings(config, state)
+    credential_oidc_identity.verify_identity(oidc_identity, reader)
+    if oidc_identity:
+        identity_ids.add(oidc_identity['id'].lower())
     app_id = scope + '/providers/Microsoft.App/containerApps/' + names['application']
     app = checked(reader, 'GET', app_id + '?api-version=' + APP_API, label='Read existing Broker application')
     props = app.get('properties', {})
     containers = props.get('template', {}).get('containers', [])
+    existing_identity_ids = {key.lower() for key in app.get('identity', {}).get('userAssignedIdentities', {})}
     if (app.get('id', '').lower() != app_id.lower() or props.get('provisioningState') != 'Succeeded'
             or props.get('latestReadyRevisionName') != props.get('latestRevisionName')
             or len(containers) != 1
-            or {key.lower() for key in app.get('identity', {}).get('userAssignedIdentities', {})} != {runtime_id.lower()}
+            or existing_identity_ids != identity_ids
             or not uses_broker_environment(props, foundation['brokerEnvironmentId'])):
         raise ValueError('The existing Broker must be ready with its verified runtime identity')
     environment = props.get('configuration', {})
@@ -70,13 +80,12 @@ def prepare_broker_only_update(config, state, transport):
     if len(env) != len(env_rows):
         raise ValueError('Existing Broker environment has duplicate settings')
     profiles = logical_profiles(config)
-    login = config.get('gateway', {}).get('authentication', {}).get('credentialLogin', {})
     session = broker_session_settings(config)
     if json.loads(env.get('BROKER_PROFILES_JSON', {}).get('value', '{}')) != profiles:
         raise ValueError('Current credential tenant/client/pool profiles differ from the existing Broker')
     expected = {'AZURE_SQL_SERVER': foundation['sqlServer'], 'AZURE_SQL_DATABASE': names['database'],
         'AZURE_SUBSCRIPTION_ID': config['subscriptionId'], 'AZURE_RESOURCE_GROUP': config['resourceGroupNames']['svc'],
-        'AZURE_TENANT_ID': config['azureTenantId'], 'AZURE_CLIENT_ID': runtime['clientId'],
+        'AZURE_TENANT_ID': config['tenantId'], 'AZURE_CLIENT_ID': runtime['clientId'],
         'APIM_NAME': foundation['apimName'], 'APIM_PRINCIPAL_ID': foundation['apimPrincipalId'],
         'BROKER_PUBLIC_ORIGIN': 'https://' + config['gateway']['publicHostName']}
     timing = {'idleTimeoutSeconds': 'BROKER_IDLE_TIMEOUT_SECONDS', 'absoluteLifetimeSeconds': 'BROKER_ABSOLUTE_LIFETIME_SECONDS',
@@ -84,34 +93,20 @@ def prepare_broker_only_update(config, state, transport):
         'rotationHandoffSeconds': 'BROKER_ROTATION_HANDOFF_SECONDS', 'rotationCandidateTtlSeconds': 'BROKER_ROTATION_CANDIDATE_TTL_SECONDS',
         'transactionLifetimeSeconds': 'BROKER_TRANSACTION_TTL_SECONDS', 'loginCallsPerMinute': 'BROKER_LOGIN_CALLS_PER_MINUTE'}
     expected.update({target: str(session[key]) for key, target in timing.items()})
-    graph_obo = deployment_settings(config, local_paths(config, REPOSITORY))
-    expected.update(runtime_environment(graph_obo))
+    expected.update(expected_obo)
+    expected.update(credential_oidc_identity.runtime_environment(oidc_identity))
     if any(env.get(key, {}).get('value') != value for key, value in expected.items()):
         raise ValueError('Broker-only update cannot change existing connection or session settings')
     secrets_rows = environment.get('secrets', [])
     secrets = {item['name']: item for item in secrets_rows}
     if len(secrets) != len(secrets_rows):
         raise ValueError('Existing Broker has duplicate secret references')
-    vault = 'https://' + foundation['vaultName'] + '.vault.azure.net/secrets/'
-    def secret_reference(name, uri):
-        value = secrets.get(name, {})
-        if (value.get('value') or value.get('keyVaultUrl') != uri or value.get('identity', '').lower() != runtime_id.lower()):
-            raise ValueError('Broker-only update requires the existing Managed Identity Key Vault references')
     broker_uri = 'https://' + foundation['apimVaultName'] + '.vault.azure.net/secrets/core-credential-broker-key'
-    if env.get('BROKER_SHARED_KEY', {}).get('secretRef') != 'broker-key':
+    shared_key = secrets.get('broker-key', {})
+    if (env.get('BROKER_SHARED_KEY', {}).get('secretRef') != 'broker-key' or shared_key.get('value')
+            or shared_key.get('keyVaultUrl') != broker_uri or shared_key.get('identity', '').lower() != runtime_id.lower()):
         raise ValueError('Existing Broker shared-key reference differs from the supported contract')
-    secret_reference('broker-key', broker_uri)
-    oidc = {}
-    for name, profile in profiles.items():
-        key = profile['clientSecretEnv']
-        reference = env.get(key, {}).get('secretRef')
-        uri = vault + ('core-oidc-identity' if login.get('identity') else 'core-credential-' + name)
-        if not isinstance(reference, str) or not reference:
-            raise ValueError('Existing OIDC secret settings differ from current credential profiles')
-        secret_reference(reference, uri)
-        oidc[key] = {'env': key, 'uri': uri, 'name': reference}
-    if (set(env) != set(expected) | {'BROKER_SHARED_KEY', 'BROKER_PROFILES_JSON'} | set(oidc)
-            or set(secrets) != {'broker-key'} | {item['name'] for item in oidc.values()}):
+    if set(env) != set(expected) | {'BROKER_SHARED_KEY', 'BROKER_PROFILES_JSON'} or set(secrets) != {'broker-key'}:
         raise ValueError('Broker-only update cannot remove unrecognized environment or secret settings')
     database = scope + '/providers/Microsoft.Sql/servers/' + names['sqlServer'] + '/databases/' + names['database']
     db = checked(reader, 'GET', database + '?api-version=2023-08-01', label='Read existing credential database metadata')
@@ -130,7 +125,7 @@ def prepare_broker_only_update(config, state, transport):
             label='Read existing Broker job backup')
         if job.get('id', '').lower() != (scope + '/providers/Microsoft.App/jobs/' + name).lower():
             raise ValueError('Existing Broker job differs from the selected resource')
-        identity = foundation['schemaIdentity'] if name == names['schemaJob'] else runtime
+        identity = foundation['schemaIdentity'] if name == names['schemaJob'] else foundation['reconcileIdentity']
         if ({key.lower() for key in job.get('identity', {}).get('userAssignedIdentities', {})} != {identity['id'].lower()}
                 or not uses_broker_environment(job.get('properties', {}), foundation['brokerEnvironmentId'])):
             raise ValueError('Existing Broker job identity or environment differs from the selected resource')
@@ -151,14 +146,13 @@ def prepare_broker_only_update(config, state, transport):
         raise ValueError('Existing Broker CPU and memory do not match a supported resource pair')
     values = {'stem': config['resourceStem'], 'location': config['location'],
         'registryName': foundation['registryName'], 'runtimeIdentity': runtime, 'schemaIdentity': foundation['schemaIdentity'],
-        'sqlServer': foundation['sqlServer'], 'database': names['database'], 'profiles': profiles,
+        'reconcileIdentity': foundation['reconcileIdentity'],
+        'sqlServer': foundation['sqlServer'], 'database': foundation['databaseName'], 'profiles': profiles,
         'publicOrigin': expected['BROKER_PUBLIC_ORIGIN'], 'apimPrincipalId': foundation['apimPrincipalId'],
-        'apimName': foundation['apimName'], 'brokerKeySecretUri': broker_uri, 'oidcSecrets': list(oidc.values()),
+        'apimName': foundation['apimName'], 'brokerKeySecretUri': broker_uri, 'credentialOidcIdentity': oidc_identity,
         'minReplicas': scale['minReplicas'], 'maxReplicas': scale['maxReplicas'],
         'cpu': str(cpu), 'memory': memory, 'imageDigest': '',
         'deployApplication': False, 'schemaAction': 'observe-schema', **{key: session[key] for key in timing}}
-    if graph_obo:
-        values['graphObo'] = graph_obo
     _, source_hash = source_bundle()
     if graph_obo:
         values['graphObo'] = graph_obo
@@ -297,6 +291,22 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
     expected_image = values['registryName'] + '.azurecr.io/credential-broker@' + image_digest
     if len(deployed_containers) != 1 or deployed_containers[0].get('image') != expected_image:
         raise ValueError('The ready Broker application does not run the verified current image')
+    from deployment.helpers.gateway_obo_identity import runtime_environment
+
+    graph_obo = values.get('graphObo', {})
+    oidc_identity = values.get('credentialOidcIdentity', {})
+    expected_identities = {values['runtimeIdentity']['id'].lower()}
+    if graph_obo:
+        expected_identities.add(graph_obo['managedIdentityResourceId'].lower())
+    if oidc_identity:
+        expected_identities.add(oidc_identity['id'].lower())
+    identities = deployed_app.get('identity', {}).get('userAssignedIdentities', {})
+    expected_env = {**runtime_environment(graph_obo), **credential_oidc_identity.runtime_environment(oidc_identity)}
+    actual_env = [row for row in deployed_containers[0].get('env', []) if row['name'] in expected_env]
+    if ({key.lower() for key in identities} != expected_identities or len(actual_env) != len(expected_env)
+            or any(row.get('secretRef') for row in actual_env)
+            or {row['name']: row.get('value') for row in actual_env} != expected_env):
+        raise ValueError('The ready Broker application does not use the verified federated identities')
     record('application-ready', {'schemaVersion': 4, 'applicationUpdated': True})
     return {'status': 'ready', 'schemaVersion': 4, 'imageDigest': image_digest, 'apiPublicationPerformed': False,
         'changesEntraOrPortal': False, 'changesModelCapacity': False}

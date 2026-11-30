@@ -25,7 +25,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サービス・タグはAzureが管理する範囲であり、
 そのサービスへの認証・認可を意味しない。同じタグを使う複数の用途は説明で区別する。
 
-企業のIP制限、独自DNS、ハブ＆スポーク、管理VMのSSH接続元は、基盤構築後に環境ごとの要件に合わせてAzureポータルで設定する。 [企業ネットワークとの接続](../setup/11-hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
+企業のIP制限、独自DNS、ハブ＆スポーク、管理VMのSSH接続元は、基盤構築後に環境ごとの要件に合わせてAzureポータルで設定する。 [企業ネットワークとの接続](../setup/06-hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
 
 | Bicep | 定義区間 |
 | --- | --- |
@@ -33,7 +33,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Document Intelligence／Key Vault全PE IP・監査のVIP／Event Hubs／Blob PE・終端拒否 |
 | [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP・監査用ACAの終端拒否 |
 | [credential-broker-network.bicep](../../infra/modules/network/credential-broker-network.bicep) | 共有SQL全PE IP・APIMからPortal／Brokerそれぞれの内部VIPへの許可 |
-| [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS・Graph OBO用Key Vault、証明書の状態保存BlobのPE間の許可 |
+| [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS用Key Vault、証明書の状態保存BlobのPE間の許可 |
 
 ## AppGW（agw）
 
@@ -54,7 +54,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-audit-https-egress` | AppGWサブネットCIDR | 監査用ACAのVIP /32 | TCP／443 | [監査用規則の正本](../../infra/modules/network/nsg/audit-rules.json) |
 | 121 | `allow-aca-https-egress` | AppGWサブネットCIDR | ACA共有VIP /32 | TCP／443 | `N-AGW-OUT-03` |
-| 220 | `allow-key-vault-https-egress` | AppGWサブネットCIDR | Key Vault PE全IP /32 | TCP／443 | `N-AGW-OUT-04` |
+| 221 | `allow-public-tls-vault-https-egress` | AppGWサブネットCIDR | 公開TLS用Key VaultのPE全IP /32 | TCP／443 | [証明書用規則の正本](../../infra/modules/network/nsg/certificate-rules.json) |
 
 ## APIM（apim）
 
@@ -104,7 +104,6 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-apim-foundry-https-ingress` | APIMサブネットCIDR | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `B-PE-05` |
-| 220 | `allow-appgw-key-vault-https-ingress` | AppGWサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-01` |
 | 221 | `allow-apim-key-vault-https-ingress` | APIMサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | `B-PE-02` |
 | 222 | `allow-aca-key-vault-https-ingress` | Portal・BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `B-PE-03` |
 | 223 | `allow-mgmt-vm-key-vault-https-ingress` | 管理VM private IP /32 | 業務用・APIM専用Key VaultのPE全IP /32 | TCP／443 | `B-PE-04` |
@@ -116,11 +115,8 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 229 | `allow-mgmt-vm-audit-platform-blob-https-ingress` | 管理VM private IP /32 | 基盤監査Storage（`collectPlatform`）のBlob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-AUDIT-PLATFORM-BLOB-HTTPS` |
 | 230 | `allow-mgmt-vm-audit-foundry-blob-https-ingress` | 管理VM private IP /32 | collectFoundry監査Storage Blob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-AUDIT-FOUNDRY-BLOB-HTTPS` |
 | 231 | `allow-appgw-public-tls-vault-https-ingress` | AppGWサブネットCIDR | 公開TLS用Key Vault PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
-| 232 | `allow-certificate-jobs-private-https-ingress` | 証明書用ACAサブネットCIDR | 公開TLS用・業務用Key Vault、ACR、証明書状態Blobの各PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
+| 232 | `allow-certificate-jobs-private-https-ingress` | 証明書用ACAサブネットCIDR | 公開TLS用Key Vault、ACR、証明書状態Blobの各PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
 | 233 | `allow-mgmt-vm-certificate-blob-https-ingress` | 管理VM private IP /32 | 証明書ジョブの状態Storage Blob PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
-| 234 | `allow-certificate-obo-vault-https-ingress` | 証明書用ACAサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
-| 235 | `allow-broker-obo-vault-https-ingress` | BrokerサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
-| 236 | `allow-management-obo-vault-https-ingress` | 管理VM private IP /32 | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
 | 237 | `allow-audit-event-hubs-https-ingress` | 監査用ACAサブネットCIDR | Event Hubs PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-EVENT-HUBS` |
 | 238 | `allow-audit-platform-blob-https-ingress` | 監査用ACAサブネットCIDR | 基盤監査StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ARCHIVE` |
 | 239 | `allow-audit-acr-https-ingress` | 監査用ACAサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ACR` |
@@ -147,11 +143,9 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 221 | `allow-acr-https-egress` | 管理VM private IP /32 | ACR PE全IP /32 | TCP／443 | `B-MGMT-03` |
 | 223 | `allow-foundry-https-egress` | 管理VM private IP /32 | Foundry・Document IntelligenceのPE全IP /32 | TCP／443 | `B-MGMT-21` |
 | 224 | `allow-sql-1433-egress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-MGMT-OUT-SQL` |
-| 226 | `allow-aca-https-egress` | 管理VM private IP /32 | ACA共有VIP /32 | TCP／443 | `N-MGMT-OUT-ACA-HTTPS` |
 | 227 | `allow-audit-platform-blob-https-egress` | 管理VM private IP /32 | 基盤監査Storage（`collectPlatform`）のBlob PE全IP /32 | TCP／443 | `N-MGMT-OUT-AUDIT-PLATFORM-BLOB-HTTPS` |
 | 228 | `allow-audit-foundry-blob-https-egress` | 管理VM private IP /32 | collectFoundry監査Storage Blob PE全IP /32 | TCP／443 | `N-MGMT-OUT-AUDIT-FOUNDRY-BLOB-HTTPS` |
 | 229 | `allow-certificate-blob-https-egress` | 管理VM private IP /32 | 証明書ジョブの状態Storage Blob PE全IP /32 | TCP／443 | [証明書ジョブのNSG定義](../../infra/modules/network/nsg/certificate-rules.json) |
-| 230 | `allow-obo-vault-https-egress` | 管理VM private IP /32 | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
 | 320 | `allow-azure-resource-manager-egress` | 管理VMサブネットCIDR | `AzureResourceManager`タグ | TCP／443 | `B-MGMT-06` |
 | 321 | `allow-entra-egress` | 管理VMサブネットCIDR | `AzureActiveDirectory`タグ | TCP／443 | `B-MGMT-07` |
 | 322 | `allow-monitor-egress` | 管理VMサブネットCIDR | `AzureMonitor`タグ | TCP／443 | `B-MGMT-08` |
@@ -163,21 +157,22 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 
 ### ACA Dev API向けFirewall許可
 
-管理VMのACAライブ保守通信は、NSGのInternet宛TCP443許可に加え、Firewallの
-`rcg-egress`（400）／`allow-vm-egress`（210）にある`allow-mgmt-vm-aca-dev-https`で許可します。
+App・Jobの期限付きライブ保守では、管理VMのNSGでInternet宛TCP443を許可し、Firewallの `rcg-egress`（400）／`allow-vm-egress`（210）にある `allow-mgmt-vm-aca-dev-https` を使います。日常の保存ログ照会は `AzureMonitor` の経路を使います。 [管理VMの保守操作](management-client.md)
 送信元は構築した管理サブネットのCIDR、宛先はACAと同じ構築リージョンから生成する
 単一の`<region>.azurecontainerapps.dev`、プロトコルはHTTPS443です。初期常設とし、
 作成フラグや追加FQDNの公開入力は設けません。TLS inspectionは無効です。
 
 この宛先はリージョン共用のDev gatewayです。Firewallは資源パスやテナントを限定しないため、
-構築したApp・環境・Jobへの操作は、担当者本人へ作業時に付与したAzure RBACと保守clientのinventoryで制限します。
+構築したApp・Jobへの操作は、担当者本人へ作業時に付与したAzure RBACと保守クライアントの対象一覧で制限します。
 [公式CLI](https://github.com/Azure/azure-cli/blob/51552fd56854d33f646a031bbbf024cf1fbc4d42/src/azure-cli/azure/cli/command_modules/containerapp/custom.py)が扱う
 metadata返却先・replicaの`logStreamEndpoint`を照合し、TLS、ライブログ本文、execを個別に検証します。
 規則の作成・読戻しだけで、各保守操作の成功とは判定しません。
 
 ## Portal用ACA（portal）
 
-APIM→ACAのHTTPS443、ACA→SQL PEのTCP1433、ACA→Key Vault PEのHTTPS443は、
+Portalの業務HTTPSはAppGWとFirewallを通します。管理VMからも、許可された接続元としてPortalの公開FQDNでヘルスを確認します。管理VMから内部VIPへのTCP443・31443は両側のNSGで拒否します。 [Portalの保守確認](management-client.md#portalの公開経路とバックエンドを確認する)
+
+ACA→SQL PEのTCP1433とACA→Key Vault PEのHTTPS443は、
 初期構成ではVNet内の直接経路を使います。ACA／APIMの既定の`0.0.0.0/0`経路より、
 VNet・Private Endpointへの具体的な経路が優先されるため、Firewall規則には登録しません。
 通信の許可は送信元と宛先のNSGに記録します。Firewallには現在の経路で通過する通信だけを登録し、
@@ -192,7 +187,6 @@ Portal用のACA環境は、必要な受信と送信を明示して両方向の�
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-firewall-https-ingress` | FirewallサブネットCIDR | PortalサブネットCIDR | TCP／443, 31443 | `B-ACA-03` |
-| 222 | `allow-mgmt-vm-https-ingress` | 管理VM private IP /32 | PortalサブネットCIDR | TCP／443, 31443 | `N-ACA-IN-MGMT-HTTPS` |
 | 320 | `allow-azure-load-balancer-ingress` | `AzureLoadBalancer`タグ | PortalサブネットCIDR | TCP／30000-32767 | `B-ACA-05` |
 | 321 | `allow-aca-internal-ingress` | PortalサブネットCIDR | PortalサブネットCIDR | Any／Any | `B-ACA-INTERNAL-IN` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `N-ACA-IN-TERMINAL` |
@@ -231,7 +225,6 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `N-BROKER-KEY-VAULT-HTTPS-EGRESS` |
-| 224 | `allow-obo-vault-https-egress` | BrokerサブネットCIDR | OBO署名用Key Vault PE全IP /32 | TCP／443 | [OBOのNSG定義](../../infra/modules/network/nsg/obo-rules.json) |
 | 225 | `allow-apim-key-vault-https-egress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
 | 221 | `allow-sql-1433-egress` | BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `N-BROKER-SQL-1433-EGRESS` |
 | 222 | `allow-acr-https-egress` | BrokerサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-BROKER-ACR-HTTPS-EGRESS` |
@@ -311,13 +304,13 @@ DHCP、host time等を通常NSGのAllowへ置き換えない。[非NSG通信と�
 
 初回構築とGateway・Portalの個別配備が完了したら、公開入口を制限する環境ではAzureポータルでApp GatewayサブネットのNSGを開く。受信規則 `allow-client-http-ingress` と `allow-client-https-ingress` の送信元を、環境で許可するIPv4 CIDRに変更する。許可範囲には利用者、配備runner、公開ヘルスを確認する端末の送信元を含める。プロキシやNATを経由する場合は、App Gatewayから見える外向きIPv4アドレスを使う。
 
-基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/14-verify-deployment.md#gatewayとportalの実接続)
+基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/16-verify-deployment.md#gatewayとportalの実接続)
 
 制限後に `azd up` または `azd provision` で共用基盤を再配備すると、現行の固定規則との差を検出して基盤配備前に停止する。再配備が必要な場合は、手動変更の扱いを運用担当者が確認する。
 
 ## 新規構築と構築の再開
 
-新規構築は同じ固定Bicepと[正式構築手順](../setup/08-build-infra.md)を使う。
+新規構築は同じ固定Bicepと[正式構築手順](../setup/05-build-infra.md)を使う。
 同じNSGの子ルールへの書込は、`batchSize(1)`と`dependsOn`で直列化する。
 モジュールは`network → networkBindings → portalNetwork → portal → portalNetworkBindings → credentialNetwork`の
 順で実行し、各モジュール内でも同じNSGを更新する子ルールに依存関係を置く。

@@ -9,21 +9,94 @@ import os
 import stat
 import unittest
 from unittest import mock
+from uuid import UUID
 
 from deployment import lifecycle
 from deployment.helpers import cleanup, ingress
-from tests.support.configuration_fixtures import connection_fixture
+from deployment.helpers.credential_provider_federation import PROVIDER_API
+from tests.support.cleanup_fixtures import CredentialTransport, FakeTransport, ModelTransport
+from tests.support.configuration_fixtures import connection_fixture, public_fixture
 from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport
 
 
 class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
     """Run the real hook and cleanup against bounded, read-only fake ARM replies."""
 
+    def partial_public_parameters(self):
+        parameters, options = public_fixture()
+        parameters["environmentName"] = self.config["environmentName"]
+        parameters["gateway"]["authentication"].pop("entra")
+        return parameters, options
+
+    def write_public_parameters(self, parameters, options):
+        lifecycle.protected_json(self.paths.params, parameters)
+        lifecycle.protected_json(self.paths.params.parent / "options.json", options)
+
+    def test_partial_credential_registration_allows_clear_and_teardown(self):
+        parameters, options = self.partial_public_parameters()
+        parameters.pop("credentialProviders")
+        self.write_public_parameters(parameters, options)
+        self.config = lifecycle.load_configuration(self.paths.params, foundation_only=True)
+        state_path = self.paths.state / "latest.json"
+        lifecycle.protected_json(state_path, lifecycle.state_from_outputs(self.config, self.outputs()))
+        lifecycle.protected_json(self.paths.parameters, {"fixture": "SYNTHETIC_PRIVATE_INPUT"})
+        transport = FakeTransport()
+
+        with mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(lifecycle.main(["validate", "--config", str(self.paths.params)]), 1)
+            self.assertEqual(lifecycle.main(["clear-inputs", "--config", str(self.paths.params)]), 0)
+            self.assertFalse(self.paths.parameters.exists())
+            self.assertEqual(lifecycle.main(["predown", "--config", str(self.paths.params)]), 0)
+            self.assertTrue(self.paths.parameters.exists())
+            self.assertEqual(lifecycle.main(["postdown", "--config", str(self.paths.params)]), 0)
+
+        pre = json.loads((self.paths.state / "cleanup-predown.json").read_text())
+        post = json.loads((self.paths.state / "cleanup-postdown.json").read_text())
+        self.assertEqual(pre["result"]["status"], "ready-for-azd-down")
+        self.assertEqual(post["result"]["status"], "complete")
+        self.assertFalse(self.paths.parameters.exists())
+        self.assertEqual(json.loads(self.paths.params.read_text()), parameters)
+        self.assertTrue(state_path.exists())
+        self.assertTrue(transport.calls)
+        self.assertFalse(transport.mutations())
+
+    def test_teardown_retains_only_registered_graph_and_additional_provider_targets(self):
+        parameters, options = self.partial_public_parameters()
+        options["credentialProviders"]["additional"] = [
+            {"name": name, "displayName": name, "resourceUri": "https://service.example.com"}
+            for name in ("registered-extra", "unregistered-extra")
+        ]
+        parameters["credentialProviders"]["additional"] = [
+            {"name": "registered-extra", "clientId": str(UUID(int=218, version=4))},
+        ]
+        self.write_public_parameters(parameters, options)
+
+        self.config = lifecycle.load_configuration(self.paths.params, teardown=True)
+        state = lifecycle.state_from_outputs(self.config, self.outputs())
+        apim_id = state["serviceResourceIds"]["apim"]
+        prefix = apim_id + "/authorizationProviders/"
+        targets = [prefix + "graph-delegated-" + suffix for suffix in "abcdefghijkl"] + [prefix + "registered-extra"]
+        transport = CredentialTransport(ModelTransport({"id": "unused-synthetic-model-account"}, []))
+        transport.resources[apim_id] = {"id": apim_id, "name": apim_id.rsplit("/", 1)[-1],
+            "type": "Microsoft.ApiManagement/service", "location": self.config["location"],
+            "tags": {"product": self.config["productName"], "environment": self.config["environmentName"]}}
+        deployed = [targets[0], targets[-1]]
+        for provider_id in deployed:
+            transport.resources[provider_id] = {"id": provider_id, "name": provider_id.rsplit("/", 1)[-1],
+                "type": "Microsoft.ApiManagement/service/authorizationProviders"}
+            transport.provider_headers[provider_id] = {"ETag": '"synthetic-version"'}
+
+        result = cleanup.pre_down(self.paths.params, state, transport,
+                                  max_checks=2, wait_seconds=0, apim_max_checks=2, apim_wait_seconds=0)
+        self.assertCountEqual([row["resourceId"] for row in result["apiManagement"]["credentialProviders"]], targets)
+        self.assertEqual([row["id"] for row in transport.mutations()], [*deployed, apim_id])
+        self.assertTrue(all(row["path"].endswith("?api-version=" + PROVIDER_API)
+                            for row in transport.mutations()[:-1]))
+
     def prepare_postdown(self, *, credential_manager):
         if credential_manager:
             providers = copy.deepcopy(connection_fixture()["credentialProviders"])
-            for provider in providers:
-                provider["clientSecretFile"] = str(self.paths.secrets / "synthetic-oauth.txt")
             self.config["credentialProviders"] = providers
         self.state = lifecycle.state_from_outputs(self.config, self.outputs())
         lifecycle.protected_json(self.paths.state / "latest.json", self.state)

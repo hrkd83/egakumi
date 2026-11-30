@@ -311,6 +311,7 @@
     __GRAPH_OBO_ASSERTION_XML__
     <!-- 下流へ転送する前に、入口の資格情報をヘッダーから取り除きます。 -->
     <set-header name="Authorization" exists-action="delete" />
+    <set-header name="Cookie" exists-action="delete" />
     <set-header name="__KEY_HEADER__" exists-action="delete" />
     <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
     <set-header name="api-key" exists-action="delete" />
@@ -342,6 +343,8 @@
   <backend><forward-request timeout="240" buffer-response="false" /></backend>
   <!-- 正常に裏側応答を受け取った後の処理。必要な変換と安全な監査情報だけを追加します。 -->
   <outbound>
+    <!-- 下流サービスからGateway公開オリジンへのCookie設定を防ぎます。 -->
+    <set-header name="Set-Cookie" exists-action="delete" />
     <include-fragment fragment-id="core-backend-audit" />
     <base />
     <!-- core-http-credential-outbound-start -->

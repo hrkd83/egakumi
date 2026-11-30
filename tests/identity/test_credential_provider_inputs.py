@@ -1,14 +1,11 @@
 """合成した接続定義だけで、所有区分・名前照合・既存内部契約の保持を検証する。"""
 import copy
-from pathlib import Path
 import sys
 import unittest
-from unittest import mock
-from tests import REPOSITORY
+from uuid import UUID
 
 
 sys.dont_write_bytecode = True
-CORE = REPOSITORY
 
 from deployment.helpers.credential_provider_inputs import compose_credential_providers
 from deployment.helpers.credential_pools import physical_providers
@@ -29,9 +26,7 @@ class CredentialProviderInputsTests(unittest.TestCase):
         self.tenant = "11111111-1111-4111-8111-111111111111"
         self.options = {"graphDelegated": {
             "displayName": "Delegated Graph connection",
-            "scopes": "openid profile email offline_access https://graph.microsoft.com/User.Read",
             "pool": {"count": 12, "capacity": 8000},
-            "clientSecretFile": "./secrets/graph-client.secret",
         }}
         self.registrations = {"graphDelegated": {
             "clientId": "22222222-2222-4222-8222-222222222222",
@@ -42,23 +37,18 @@ class CredentialProviderInputsTests(unittest.TestCase):
             self.options, self.registrations, self.tenant, fail=fail,
         )
 
-    def add_oauth(self, name="Example-OAuth"):
+    def add_entra(self, name="Example-Entra"):
         definition = {
             "name": name,
-            "displayName": "Synthetic external OAuth connection",
-            "identityProvider": "oauth2",
-            "scopes": "read offline_access",
-            "authorizationUrl": "https://identity.example.com/authorize",
-            "tokenUrl": "https://identity.example.com/token",
-            "refreshUrl": "https://identity.example.com/refresh",
+            "displayName": "Synthetic Entra connection",
+            "resourceUri": "https://service.example.com",
             "identityEndpoint": "https://identity.example.com/me",
             "identityIdProperty": "subject",
             "connectionNames": ["example-service"],
         }
         registration = {
             "name": name,
-            "clientId": "synthetic-string-client-id",
-            "clientSecretFile": "./synthetic-secrets/external.secret",
+            "clientId": str(UUID(int=501 + len(self.registrations.get("additional", [])), version=4)),
         }
         self.options.setdefault("additional", []).append(definition)
         self.registrations.setdefault("additional", []).append(registration)
@@ -97,22 +87,22 @@ class CredentialProviderInputsTests(unittest.TestCase):
             self.assertEqual(self.compose(), expected)
 
     def test_matches_names_independently_of_registration_order(self):
-        first_definition, first_registration = self.add_oauth("Example-First")
-        second_definition, second_registration = self.add_oauth("Example-Second")
+        first_definition, first_registration = self.add_entra("Example-First")
+        second_definition, second_registration = self.add_entra("Example-Second")
         self.registrations["additional"].reverse()
         providers = self.compose()
         self.assertEqual(providers[1:], [
-            {**first_definition, **first_registration},
-            {**second_definition, **second_registration},
+            {**first_definition, **first_registration, "identityProvider": "aad", "oauthTenantId": self.tenant},
+            {**second_definition, **second_registration, "identityProvider": "aad", "oauthTenantId": self.tenant},
         ])
 
-    def test_preserves_oauth_string_id_and_all_definition_fields(self):
-        definition, registration = self.add_oauth()
+    def test_additional_registration_uses_the_build_tenant(self):
+        definition, registration = self.add_entra()
         provider = self.compose()[1]
-        self.assertEqual(provider, {**definition, **registration})
-        self.assertEqual(provider["name"], "Example-OAuth")
-        self.assertEqual(provider["clientId"], "synthetic-string-client-id")
-        self.assertNotIn("oauthTenantId", provider)
+        self.assertEqual(provider, {**definition, **registration, "identityProvider": "aad", "oauthTenantId": self.tenant})
+        self.assertEqual(provider["name"], "Example-Entra")
+        self.assertEqual(provider["clientId"], registration["clientId"])
+        self.assertEqual(provider["oauthTenantId"], self.tenant)
 
     def test_standard_graph_client_id_rejects_non_guid_syntax_without_echoing_values(self):
         sentinel = "synthetic-private-client-that-must-not-appear"
@@ -132,42 +122,15 @@ class CredentialProviderInputsTests(unittest.TestCase):
                 self.registrations["graphDelegated"]["clientId"] = value
                 self.assertEqual(self.compose()[0]["clientId"], value)
 
-    def test_additional_oauth_client_id_stays_a_general_string_after_standard_guid_validation(self):
-        _, registration = self.add_oauth()
-        registration["clientId"] = "external-client-synthetic@identity.example.com"
-        self.assertEqual(self.compose()[1]["clientId"], registration["clientId"])
-
-    def test_additional_aad_preserves_its_independent_tenant_and_pool(self):
-        definition, registration = self.add_oauth("Example-Aad")
-        definition["identityProvider"] = "aad"
-        definition["resourceUri"] = "https://service.example.com"
-        definition["identityEndpoint"] = "https://service.example.com/me"
-        for field in ("authorizationUrl", "tokenUrl", "refreshUrl"):
-            definition.pop(field)
-        definition["pool"] = {"count": 2, "capacity": 4000}
-        definition["connectionNames"] = []
-        registration["oauthTenantId"] = "33333333-3333-4333-8333-333333333333"
-        self.assertEqual(self.compose()[1], {**definition, **registration})
-        self.assertNotEqual(self.compose()[1]["oauthTenantId"], self.tenant)
-
     def test_optional_additional_connections_default_without_overwriting_explicit_names(self):
-        definition, _ = self.add_oauth()
+        definition, _ = self.add_entra()
         definition.pop("connectionNames")
         self.assertEqual(self.compose()[1]["connectionNames"], [])
         definition["connectionNames"] = ["fixed-synthetic-connection"]
         self.assertEqual(self.compose()[1]["connectionNames"], ["fixed-synthetic-connection"])
 
-    def test_secret_references_are_retained_without_file_reads(self):
-        _, registration = self.add_oauth()
-        registration["clientSecretFile"] = "../synthetic-secrets/reference-only.secret"
-        with mock.patch("builtins.open", side_effect=AssertionError("must not read files")), \
-                mock.patch.object(Path, "open", side_effect=AssertionError("must not read files")):
-            providers = self.compose()
-        self.assertEqual(providers[0]["clientSecretFile"], self.options["graphDelegated"]["clientSecretFile"])
-        self.assertEqual(providers[1]["clientSecretFile"], registration["clientSecretFile"])
-
     def test_inputs_and_mutable_output_fields_do_not_alias(self):
-        self.add_oauth()
+        self.add_entra()
         original_options = copy.deepcopy(self.options)
         original_registrations = copy.deepcopy(self.registrations)
         providers = self.compose()
@@ -181,7 +144,7 @@ class CredentialProviderInputsTests(unittest.TestCase):
 
     def test_requires_both_standard_inputs_and_each_standard_field(self):
         for target_name, fields in (
-            ("options", ("displayName", "scopes", "pool", "clientSecretFile")),
+            ("options", ("displayName", "pool")),
             ("registrations", ("clientId",)),
         ):
             prefix = "config" if target_name == "options" else "params"
@@ -200,8 +163,7 @@ class CredentialProviderInputsTests(unittest.TestCase):
     def test_rejects_fixed_standard_fields_from_each_public_owner(self):
         fixed = (
             "name", "identityProvider", "oauthTenantId", "resourceUri",
-            "authorizationUrl", "tokenUrl", "refreshUrl", "connectionNames",
-            "identityEndpoint", "identityIdProperty",
+            "connectionNames", "identityEndpoint", "identityIdProperty",
         )
         for target_name in ("options", "registrations"):
             target = getattr(self, target_name)["graphDelegated"]
@@ -219,13 +181,13 @@ class CredentialProviderInputsTests(unittest.TestCase):
                 self.options["graphDelegated"][field] = "synthetic-private-value"
                 self.assert_failure("config.credentialProviders.graphDelegated")
                 self.options["graphDelegated"].pop(field)
-        for field in ("displayName", "scopes", "pool", "clientSecretFile"):
+        for field in ("displayName", "pool"):
             with self.subTest(owner="params", field=field):
                 self.registrations["graphDelegated"][field] = "synthetic-private-value"
                 self.assert_failure("params.credentialProviders.graphDelegated")
                 self.registrations["graphDelegated"].pop(field)
-        definition, registration = self.add_oauth()
-        for field in ("clientId", "clientSecretFile", "oauthTenantId"):
+        definition, registration = self.add_entra()
+        for field in ("clientId", "oauthTenantId"):
             with self.subTest(owner="additional config", field=field):
                 definition[field] = "synthetic-private-value"
                 self.assert_failure("config.credentialProviders.additional[0]")
@@ -237,30 +199,29 @@ class CredentialProviderInputsTests(unittest.TestCase):
                 registration.pop(field)
 
     def test_rejects_missing_and_unmatched_additional_registrations(self):
-        self.add_oauth()
+        self.add_entra()
         self.registrations["additional"] = []
         self.assert_failure("config.credentialProviders.additional[0].name")
         self.options["additional"] = []
         self.registrations["additional"] = [{
             "name": "unknown-synthetic-provider",
             "clientId": "synthetic-private-id",
-            "clientSecretFile": "synthetic-private-secret-reference",
         }]
         message = self.assert_failure("params.credentialProviders.additional[0].name")
         for value in self.registrations["additional"][0].values():
             self.assertNotIn(value, message)
 
     def test_matching_is_exact_even_though_duplicate_detection_is_case_insensitive(self):
-        _, registration = self.add_oauth()
+        _, registration = self.add_entra()
         registration["name"] = registration["name"].lower()
         self.assert_failure("params.credentialProviders.additional[0].name")
 
     def test_rejects_duplicate_names_and_standard_collisions_in_each_owner(self):
-        self.add_oauth()
+        self.add_entra()
         for target_name in ("options", "registrations"):
             target = getattr(self, target_name)["additional"]
             prefix = "config" if target_name == "options" else "params"
-            for duplicate_name in ("Example-OAuth", "example-oauth"):
+            for duplicate_name in ("Example-Entra", "example-oauth"):
                 with self.subTest(target=target_name, name=duplicate_name):
                     duplicate = copy.deepcopy(target[0])
                     duplicate["name"] = duplicate_name
@@ -275,7 +236,7 @@ class CredentialProviderInputsTests(unittest.TestCase):
             target[0]["name"] = original_name
 
     def test_rejects_missing_additional_display_name_in_config(self):
-        definition, _ = self.add_oauth()
+        definition, _ = self.add_entra()
         definition.pop("displayName")
         self.assert_failure("config.credentialProviders.additional[0].displayName")
 
@@ -298,7 +259,7 @@ class CredentialProviderInputsTests(unittest.TestCase):
                     target["additional"] = value
                     self.assert_failure(f"{prefix}.credentialProviders.additional")
             target.pop("additional")
-        definition, registration = self.add_oauth()
+        definition, registration = self.add_entra()
         for target, prefix in ((definition, "config"), (registration, "params")):
             original_name = target["name"]
             for value in (None, 7, "", "   ", " Synthetic-Name "):

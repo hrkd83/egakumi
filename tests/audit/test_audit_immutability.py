@@ -19,7 +19,6 @@ from urllib.error import HTTPError, URLError
 
 from deployment import lifecycle
 from deployment.helpers import cleanup
-from deployment.helpers import prepare_secrets as secret_preparation
 from deployment.helpers.configuration import normalize_configuration
 from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
 

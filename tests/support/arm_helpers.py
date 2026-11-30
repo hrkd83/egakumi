@@ -149,7 +149,7 @@ class PolicyExpression(ArmExpression):
         return value
 
     def evaluate(self, parameters, index=0, tree=None, bindings=None):
-        parameters = {"entraTenantId": "99999999-9999-4999-8999-999999999999", **parameters}
+        parameters = {"tenantId": "99999999-9999-4999-8999-999999999999", **parameters}
         tree = self.tree if tree is None else tree
         bindings = {} if bindings is None else bindings
         if tree[0] != "call":

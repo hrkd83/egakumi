@@ -54,7 +54,7 @@ def _bindings(config, state):
     """AIサービスの名前とIDを照合し、アカウント別のURL差込み値を返す。"""
     if not isinstance(state, dict) or not isinstance(state.get("outputs"), dict):
         raise ValueError("Standard API publication requires a completed infrastructure deployment record")
-    for key in ("subscriptionId", "azureTenantId", "resourceStem"):
+    for key in ("subscriptionId", "tenantId", "resourceStem"):
         _same(state.get(key), config[key], "Infrastructure deployment " + key)
     outputs = state["outputs"]
     for actual in (state.get("resourceGroupNames"), outputs.get("resourceGroups")):

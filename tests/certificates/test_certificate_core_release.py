@@ -25,7 +25,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             'id': gateway_id(self.config),
             'publicUrl': 'https://' + self.config['gateway']['publicHostName'],
         }
-        self.issued = {'tls': {'status': 'issued'}, 'portal': {'status': 'issued'}, 'imageDigest': 'sha256:' + 'a' * 64}
+        self.issued = {'tls': {'status': 'issued'}, 'imageDigest': 'sha256:' + 'a' * 64}
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name).resolve()
@@ -67,8 +67,6 @@ class CertificateCoreReleaseTests(unittest.TestCase):
              mock.patch.object(lifecycle, '_bind_management_serial_password'), \
              mock.patch.object(lifecycle, 'verify_core_network_after_deployment'), \
              mock.patch('deployment.helpers.certificate_jobs.complete_initial_certificates', side_effect=issue), \
-             mock.patch('deployment.helpers.portal_auth_certificate.store_initial_certificate',
-                        side_effect=lambda *args: events.append('portal-public-certificate')), \
              mock.patch.object(lifecycle, 'deploy_public_ingress',
                                side_effect=lambda *args: events.append('appgw') or self.gateway), \
              mock.patch.object(lifecycle, 'require_appgw_backend_tls_ready'), \
@@ -133,7 +131,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
 
     def test_only_owned_provisional_ingress_can_resume_the_native_hook(self):
         config, outputs = self.config, self.outputs
-        state = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem', 'resourceGroupNames')}
+        state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'resourceGroupNames')}
         state.update(apimInstanceId=lifecycle.apim_instance_id(config), gatewayPlan=outputs['gatewayPlan'],
                      ingressMonitoringPlan=outputs['ingressMonitoringPlan'])
         state_path = self.path / 'public-ingress-pending.json'
@@ -161,18 +159,18 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                 lifecycle.require_core_appgw_ready(config, transport)
 
     def test_public_entry_waits_for_owned_issuance_and_live_tls(self):
-        self.assertEqual(self.finish(), ['prepared-state', 'issue', 'portal-public-certificate', 'appgw',
+        self.assertEqual(self.finish(), ['prepared-state', 'issue', 'appgw',
                                          'live-tls', 'ingress-settings', 'public-dns', 'published-state'])
 
     def test_public_dns_waits_for_deployed_audit_backend(self):
         self.assertEqual(self.finish(audit_enabled=True), [
-            'prepared-state', 'issue', 'portal-public-certificate', 'audit-workloads', 'prepared-state',
+            'prepared-state', 'issue', 'audit-workloads', 'prepared-state',
             'appgw', 'audit-backend', 'live-tls', 'ingress-settings', 'public-dns', 'published-state',
         ])
 
     def test_unhealthy_audit_backend_leaves_dns_pending(self):
         self.assertEqual(self.finish(audit_enabled=True, audit_health_error=True), [
-            'prepared-state', 'issue', 'portal-public-certificate', 'audit-workloads', 'prepared-state',
+            'prepared-state', 'issue', 'audit-workloads', 'prepared-state',
             'appgw', 'audit-backend',
         ])
 
@@ -181,7 +179,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
 
     def test_appgw_with_unconfirmed_leaf_never_advertises_public_dns_or_complete_state(self):
         self.assertEqual(self.finish(live_tls_error=True),
-                         ['prepared-state', 'issue', 'portal-public-certificate', 'appgw', 'live-tls'])
+                         ['prepared-state', 'issue', 'appgw', 'live-tls'])
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { AzureCliCredential, ManagedIdentityCredential } from "@azure/identity";
+import { ManagedIdentityCredential } from "@azure/identity";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { getAuthEnvironment, type AuthEnvironment } from "../auth-environment.ts";
@@ -21,7 +21,7 @@ export class ApiAuthenticationError extends Error {
 
 /** API用OAuthと暗号鍵の固定参照です。クライアント入力で上書きできません。 */
 export type ApiAuthenticationSettings = {
-  auth: AuthEnvironment & { certificate: NonNullable<AuthEnvironment["certificate"]> };
+  auth: AuthEnvironment;
   gatewayOrigin: string;
   scope: string;
   callback: string;
@@ -29,7 +29,7 @@ export type ApiAuthenticationSettings = {
   vaultSecret: string;
   activeVersion: string;
   allowedVersions: ReadonlySet<string>;
-  keyIdentity?: string;
+  keyIdentity: string;
 };
 
 const secretUrl = /^(https:\/\/[a-z0-9-]+\.vault\.azure\.net\/secrets\/[a-z0-9-]+)\/([a-f0-9]{32})$/;
@@ -40,7 +40,7 @@ export function apiAuthenticationEnabled(): boolean {
   return process.env.PORTAL_API_AUTH_ENABLED === "true";
 }
 
-/** 証明書認証、Gatewayの公開オリジン、版固定の鍵をまとめて検証します。 */
+/** Portalの認証、Gatewayの公開オリジン、版固定の暗号鍵をまとめて検証します。 */
 export function readApiAuthenticationSettings(): ApiAuthenticationSettings {
   if (!apiAuthenticationEnabled()) {
     throw new ApiAuthenticationError("ApiAuthenticationDisabled", 404);
@@ -52,17 +52,16 @@ export function readApiAuthenticationSettings(): ApiAuthenticationSettings {
     const scope = process.env.PORTAL_API_AUTH_SCOPE ?? "";
     const match = /^api:\/\/([a-f0-9-]{36})\/([A-Za-z.]+)$/.exec(scope);
     const audience = match?.[1];
-    const keyIdentity = process.env.PORTAL_API_AUTH_KEY_CLIENT_ID;
+    const keyIdentity = z.uuid().parse(process.env.PORTAL_API_AUTH_KEY_CLIENT_ID);
     const previous = (process.env.PORTAL_API_AUTH_PREVIOUS_KEY_VERSIONS ?? "").split(",").filter(Boolean);
-    if (!auth.certificate || !auth.baseURL.startsWith("https:") || !gatewayOrigin || !key ||
+    if (!auth.baseURL.startsWith("https:") || !gatewayOrigin || !key ||
       !z.uuid().safeParse(audience).success || audience === auth.microsoftClientId ||
       match?.[0] !== scope || match[2] !== "Gateway.Invoke" ||
-      (auth.certificate.mode === "managed-identity" && !z.uuid().safeParse(keyIdentity).success) ||
       previous.length > 4 || previous.some((item) => !version.test(item))) {
       throw new Error();
     }
     return {
-      auth: { ...auth, certificate: auth.certificate }, gatewayOrigin, scope,
+      auth, gatewayOrigin, scope,
       callback: new URL("/api/api-auth/callback", auth.baseURL).href,
       entra: `https://login.microsoftonline.com/${auth.microsoftTenantId}`,
       vaultSecret: key[1], activeVersion: key[2], allowedVersions: new Set([key[2], ...previous]), keyIdentity,
@@ -118,10 +117,7 @@ export class ApiAuthCryptography {
   constructor(settings: ApiAuthenticationSettings, fetcher: typeof globalThis.fetch = globalThis.fetch) {
     this.settings = settings;
     this.fetcher = fetcher;
-    const certificate = settings.auth.certificate;
-    this.credential = certificate.mode === "managed-identity"
-      ? new ManagedIdentityCredential({ clientId: settings.keyIdentity! })
-      : new AzureCliCredential({ tenantId: certificate.azureTenantId, processTimeoutInMs: 8_000 });
+    this.credential = new ManagedIdentityCredential({ clientId: settings.keyIdentity });
   }
 
   private async fetchKey(keyVersion: string): Promise<Buffer> {

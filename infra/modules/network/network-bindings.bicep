@@ -78,7 +78,6 @@ var rulesByNsg = [
     auditEnabled
       ? allowRule('allow-audit-https-egress', auditPriorities.agw['allow-audit-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], ['${auditPrivateIp}/32'], ['443'])
       : allowRule('allow-apim-https-egress', nsgPriorities.groups.agw.rules['allow-apim-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], ['${apimPrivateIp}/32'], ['443'])
-    allowRule('allow-key-vault-https-egress', nsgPriorities.groups.agw.rules['allow-key-vault-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], coreVaultAddresses, ['443'])
   ]
   concat(auditEnabled ? [] : [
     allowRule('allow-mgmt-vm-https-ingress', nsgPriorities.groups.apim.rules['allow-mgmt-vm-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], [subnetPrefixes.apim], ['443'])
@@ -88,7 +87,6 @@ var rulesByNsg = [
   ])
   concat([
     allowRule('allow-apim-foundry-https-ingress', nsgPriorities.groups.pep.rules['allow-apim-foundry-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
-    allowRule('allow-appgw-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-appgw-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.agw], map(keyVaultPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-apim-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-apim-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], apimVaultAddresses, ['443'])
     allowRule('allow-broker-apim-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-broker-apim-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.broker], apimVaultAddresses, ['443'])
     allowRule('allow-aca-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-aca-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.portal, subnetPrefixes.broker], coreVaultAddresses, ['443'])
@@ -109,7 +107,6 @@ var rulesByNsg = [
     allowRule('allow-audit-foundry-blob-https-egress', nsgPriorities.groups.management.rules['allow-audit-foundry-blob-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
   ])
   [
-    allowRule('allow-mgmt-vm-https-ingress', nsgPriorities.groups.portal.rules['allow-mgmt-vm-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], [subnetPrefixes.portal], ['443', '31443'])
     allowRule('allow-appgw-https-egress', nsgPriorities.groups.portal.rules['allow-appgw-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], ['${appGatewayPublicIpAddress}/32'], ['443'])
     allowRule('allow-key-vault-https-egress', nsgPriorities.groups.portal.rules['allow-key-vault-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], coreVaultAddresses, ['443'])
   ]

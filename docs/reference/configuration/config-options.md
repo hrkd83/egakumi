@@ -1,8 +1,8 @@
 # 標準configのリファレンス
 
-Portal認証証明書はparamsの`portal.certificate`で設定し、KV自己署名・非exportable RSA、既定12か月・60日前更新準備です。Portal Client IDは初期構築後に手動登録してから入力します。[構築順序](../../setup/10-egakumi-portal.md)と[更新運用](../../operations/portal-authentication.md)を参照してください。
+Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/10-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
 
-[初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/07-params.md)
+[初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/04-params.md)
 
 
 3環境の標準configは初回構築でそのまま使います。このページは既定値と、SKU・モデル・保護機能を見直す場合の参照資料です。環境固有のID・IP・公開名はparamsで管理します。
@@ -17,7 +17,7 @@ Portal認証証明書はparamsの`portal.certificate`で設定し、KV自己署�
 | `infra/config/stg.json` | 本番と同じ公開入口と認証方式 | ステージングの機能受入条件 |
 | `infra/config/dev.json` | APIM Developer、短い監査保持 | 機能確認と撤去の条件 |
 
-[第07章](../../setup/07-params.md)の準備コマンドが、profileに対応する正本の相対パスをparamsの`configFile`に設定します。SKU・ゾーン・Foundryのモデル定義などは、選択したprofileに合わせて[サービス別JSON](../../../infra/config/capacity/)から合成します。App Gateway・APIM・Broker・Broker SQLの数量は、標準値を記入済みの公開例をもとに、保護paramsの `capacity` で指定します。 [容量の入力項目](parameters.md#環境ごとに確定する容量)
+[第04章](../../setup/04-params.md)で、profileに対応する正本の相対パスをparamsの`configFile`で確認します。SKU・ゾーン・Foundryのモデル定義などは、選択したprofileに合わせて[サービス別JSON](../../../infra/config/capacity/)から合成します。App Gateway・APIM・Broker・Broker SQLの数量は、標準値を記入済みの公開例をもとに、保護paramsの `capacity` で指定します。 [容量の入力項目](parameters.md#環境ごとに確定する容量)
 
 ## 標準設定を調整する場合
 
@@ -36,7 +36,7 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 
 ## 公開証明書の設定
 
-証明書はAzure Public DNSのDNS-01認証で自動発行・更新します。`certificate.mode`は`dnsPlugin`、プラグインは資材固定の`Azure`を使用します。証明書DNS名はparamsのGateway／Portal公開名2件から内部生成し、入力する項目とIDの権限は [環境別params](../../setup/07-params.md) と [公開DNSの準備](../../setup/05-public-dns.md) を参照してください。
+証明書はAzure Public DNSのDNS-01認証で自動発行・更新します。`certificate.mode`は`dnsPlugin`、プラグインは資材固定の`Azure`を使用します。Gateway／Portalの公開名から証明書のSANを生成し、対応するCNAMEの宛先へ検証専用ゾーンのTXTを作ります。必要な入力とUAMIの権限は [環境別params](../../setup/04-params.md) · [公開DNSの準備](../../setup/02-public-dns.md) を参照してください。
 
 ## configリファレンス
 
@@ -47,18 +47,16 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 
 以下はconfig側のSKU・ゾーン・ポート・モデル配備・通信と保護機能の標準設定です。リージョン・タグ・このVNet内のIP計画・アプリ登録・VMログイン主体は前節のparamsへ記載します。標準APIはAPI正本を常用し、追加Foundry権限と監査readerは初期空に固定します。VNetとFirewallのDNSはBicep内でAzure提供DNSに固定し、JSONの入力項目にはしません。NSG／Firewallの初期規則、APIMの外部NTP許可と管理VMのAzureホスト時刻同期も資材内で固定します。API・権限の要素形式は[paramsの記述形式](../gateway/api-definitions.md#api権限の記述形式)で説明します。`environmentName`は命名用です。test/dev/prodという文字列でSKU・保持・保護を切り替えません。
 
-`[]`は空配列、`{}`は空オブジェクトです。空配列の意味は項目ごとに異なります。追加OAuthプロバイダーの相対ファイル参照は、記載したparamsのフォルダーを基準に解決します。両ファイルの`$schema`はエディター補助、`$comment`は説明で、Azureへ送信しません。
+`[]`は空配列、`{}`は空オブジェクトです。両ファイルの`$schema`はエディター補助、`$comment`は説明で、Azureへ送信しません。
 
 初期Projectの表示名は`egakumi`、実リソース名は`proj-<環境>-<製品>`です。表示名とリソース名は[MicrosoftのProject定義](https://learn.microsoft.com/en-us/azure/templates/microsoft.cognitiveservices/2025-06-01/accounts/projects)でも別の属性です。
 
 #### 環境の標準ファイル
 
-初回構築ではプロファイルのファイル名をそのまま使います。各パスの解決先は `.local/<environment>/` です。ToolsとCredentialのシークレットは `azd up` の非表示入力で保存し、Firewallの公開ルートCA証明書はあらかじめ所定の場所へ配置します。
+初回構築ではプロファイルのファイル名をそのまま使います。各パスの解決先は `.local/<environment>/` です。Firewallの公開ルートCA証明書は基盤構築前に配置します。
 
 | configの項目 | 同じ環境での保存先 |
 | --- | --- |
-| `credentialProviders.graphDelegated.clientSecretFile` | `secrets/entra-client-secret.txt` |
-| `gateway.authentication.credentialLogin.identity.clientSecretFile` | `secrets/entra-credential-secret.txt` |
 | `management.sshPublicKeyFile` | `secrets/management-ssh.pub` |
 | `firewallTlsInspection.rootCaCertificateFile` | `secrets/firewall-root-ca.cer` |
 
@@ -80,7 +78,7 @@ NSGは全サブネットの通信要件に対応する固定の初期集合をBi
 
 標準構成では、AppGWと公開IPの `zones` を配備時に省略します。両方とも、可用性ゾーンに対応するリージョンではAzureが自動でゾーン冗長に配置します。可用性ゾーンのないリージョンではリージョン内配置になります。ゾーン番号を明示する場合は、AppGWと公開IPの指定を揃えます。 [AppGW v2の可用性ゾーン](https://learn.microsoft.com/en-us/azure/reliability/reliability-application-gateway-v2#configure-availability-zone-support) · [Standard公開IPの可用性ゾーン](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses#availability-zone)
 
-企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../setup/11-hub-spoke.md)で確認します。
+企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../setup/06-hub-spoke.md)で確認します。
 
 #### Firewallの機能設定（network.firewall）
 
@@ -125,7 +123,6 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | 業務用 | `kv-<環境名>-<製品名>` | `pe-<環境名>-<製品名>-kv` |
 | APIM専用 | `kv-<環境名>-<製品名>-api` | `pe-<環境名>-<製品名>-kv-api` |
 | 公開TLS証明書用 | `kv-<環境名>-<製品名>-tls` | `pe-<環境名>-<製品名>-kv-tls` |
-| Graph OBO署名用 | `kv-<環境名>-<製品名>-obo` | `pe-<環境名>-<製品名>-kv-obo` |
 
 環境名は最大4文字、製品名は最大12文字です。用途の接尾辞を含むKey Vault名は最大24文字です。Key Vault名はAzure全体で一意である必要があります。 [Azureの命名規則](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault)
 
@@ -135,7 +132,7 @@ Claudeのモデル・APIはAzureポータルで追加します。配備条件、
 
 #### 公開入口（gateway）
 
-共通認可の購読キーヘッダーは資材固定の`api-key`です。Bearerは認証時に`Gateway.Invoke`を検証します。例外の購読キーはその購読と利用範囲を検証します。Graphの本人接続にはBearerでOBO、購読キーでCMを利用します。[共通認証の設定](../../setup/07-params.md#gateway全体の認証とapiごとの認可)を参照してください。
+共通認可の購読キーヘッダーは資材固定の`api-key`です。Bearerは認証時に`Gateway.Invoke`を検証します。例外の購読キーはその購読と利用範囲を検証します。Graphの本人接続にはBearerでOBO、購読キーでCMを利用します。[共通認証の設定](../../setup/04-params.md#gateway全体の認証とapiごとの認可)を参照してください。
 
 公開入口はAppGWのHTTP／HTTPSです。AppGWが`X-Core-L7-Ingress`を上書きし、APIMの共通ポリシーが入口証明を常設で検査します。APIMへ直接届く要求の拒否は実機試験でも確認します。
 
@@ -177,7 +174,7 @@ APIの初回公開は標準定義を使います。Azureポータルから業務
 
 #### Linux管理VM（management）
 
-管理VMはUbuntu 24.04 LTS amd64＋SSH公開鍵認証です。現在の自動構築が対応するイメージはCanonical / ubuntu-24_04-lts / serverで、別ディストリビューション・custom imageを指定して動作保証するものではありません。SSHのパスワード認証・RDPは構成しません。初期VMのSerial Console用ローカル認証は[配備工程](../../setup/08-build-infra.md)で別に準備します。OSログ収集はLinux AMA/DCRで行います。公開TLSの取得・更新は固定版PowerShellを含むイメージで動く、専用ACAのJobが担当します。
+管理VMはUbuntu 24.04 LTS amd64＋SSH公開鍵認証です。現在の自動構築が対応するイメージはCanonical / ubuntu-24_04-lts / serverで、別ディストリビューション・custom imageを指定して動作保証するものではありません。SSHのパスワード認証・RDPは構成しません。初期VMのSerial Console用ローカル認証は[配備工程](../../setup/05-build-infra.md)で別に準備します。OSログ収集はLinux AMA/DCRで行います。公開TLSの取得・更新は固定版PowerShellを含むイメージで動く、専用ACAのJobが担当します。
 
 管理VMはUbuntu 24.04のChronyでAzureホストのPHCを同期元にします。ゲスト設定、管理VM側で観測する時刻とAPIMの外部NTPは [時刻同期の設計](../architecture/platform-communications.md#管理vmのazureホスト時刻とapimの外部ntp) を参照してください。
 
@@ -259,7 +256,7 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 3. 本番は組織PKI、テストは分離した検証用PKIで中間CAを準備します。公式例はRSA 4096ビット、エクスポート可能な鍵、クリティカルな`KeyUsage`の`keyCertSign`、クリティカルな`BasicConstraints`の`CA:TRUE`と`pathlen:1`を使います。有効期限まで1年以上ある中間CAを、当該中間証明書と秘密鍵だけを含むパスワードなしPFXにします。公開ルートで中間証明書を検証し、ルートの秘密鍵はPKI側で保護します。[中間CA要件とテスト用証明書の作成例](https://learn.microsoft.com/en-us/azure/firewall/premium-certificates#intermediate-ca-certificate-requirements)
 4. Vaultの **Certificates** で中間CAのPFXをインポートします。有効な証明書バージョンに対応する **Secret Identifier** を取得します。識別子が`/secrets/<name>/<version>`になっていることを確認します。**Certificate Identifier** を指定すると失敗します。
 5. `params.local.json`の`firewallTlsInspection`に専用IDの `managedIdentityResourceId` とバージョン付き `intermediateCaSecretId` を設定します。共通configで定義した `.local/<environment>/secrets/firewall-root-ca.cer` に単一のX.509公開証明書（DERまたはPEM）を保護保存します。構築資材は参照と公開証明書を渡します。
-6. [新規テスト環境](../../setup/08-build-infra.md)で、Firewallが指定バージョンを取得し、APIMのApp Gatewayプローブが正常になり、Portal本体配備後にはPortalのプローブも正常になることを確認します。独立したテストでは、存在しないバージョン、無許可の専用ID、対応しない有効なルートを使った場合に検査が成立しないことを確認します。証明書検証を無効化せず、正しい参照へ戻して正常化を確認します。Portal認証の実試用前に監査ログの[クエリ保護](../../testing/log-privacy.md#firewallのtls検査ログ)も確認します。[App GatewayのバックエンドTLS](https://learn.microsoft.com/en-us/azure/application-gateway/ssl-overview)
+6. [新規テスト環境](../../setup/05-build-infra.md)で、Firewallが指定バージョンを取得し、APIMのApp Gatewayプローブが正常になり、Portal本体配備後にはPortalのプローブも正常になることを確認します。独立したテストでは、存在しないバージョン、無許可の専用ID、対応しない有効なルートを使った場合に検査が成立しないことを確認します。証明書検証を無効化せず、正しい参照へ戻して正常化を確認します。Portal認証の実試用前に監査ログの[クエリ保護](../../testing/log-privacy.md#firewallのtls検査ログ)も確認します。[App GatewayのバックエンドTLS](https://learn.microsoft.com/en-us/azure/application-gateway/ssl-overview)
 
 中間CA更新時はKey Vaultの新しいバージョンを明示し、チェーンや発行元が変わる場合はApp Gatewayの信頼も含めて切替を計画します。プローブと業務通信、IDPSログをテスト環境で確認してから本番へ適用します。[既知のTLS検査制約](https://learn.microsoft.com/en-us/troubleshoot/azure/firewall/firewall-known-issues)
 

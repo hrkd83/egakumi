@@ -15,7 +15,6 @@ CPU・メモリは1レプリカあたり。レプリカ数の範囲は常駐ア�
 | Broker SQLのスキーマJob | 0.5 vCPU・1 GiB、並列1、上限600秒 | 同左 | 同左 | 初回スキーマ作成と再実行 |
 | Brokerの照合・回収Job | 0.5 vCPU・1 GiB、毎時、並列1、上限1,800秒 | 同左 | 同左 | 本番想定の登録数で定期照合が完了し、業務APIとSQLが同時に動作することを確認 |
 | 公開TLSの発行・更新Job | 1 vCPU・2 GiB、並列1、上限3,300秒 | 同左 | 同左 | 初回発行、DNS待ち、更新、再実行時の排他 |
-| Portal認証・Gateway OBOの署名証明書Job | 1 vCPU・2 GiB、並列1、上限900秒 | 同左 | 同左 | 用途別に実行。初回作成と更新。公開TLSとは別Job |
 | 監査中継のYARP | 2 vCPU・4 GiB、**25〜50** | 1 vCPU・2 GiB、1〜2 | 同左 | 業務経路全体で500／1,000 RPS、同時SSE 12,000／24,000本、15分SSE、監査キューの個別検証 |
 | 監査Blobの索引Job | 1 vCPU・2 GiB、5分間隔、並列1、上限290秒 | 同左 | 同左 | Capture着信の検索用索引・遅着の再走査 |
 | 非同期の検査ワーカー（将来） | 1 vCPU・2 GiBの常駐アプリ、**2〜16**を試験候補にする | 同CPU・メモリ、平時1〜2 | 同CPU・メモリ、1〜2 | Event Hubsのバイト数・イベント数、検査サービスの並列・利用枠、滞留の回復。長期保管の第一候補はEvent Hubs Capture |
@@ -24,7 +23,7 @@ CPU・メモリは1レプリカあたり。レプリカ数の範囲は常駐ア�
 
 **Portal**はAPIカタログ・ログイン・手動試用の容量を持つ。CodexやClaude CodeはGatewayへ直接接続するため、Portalの容量にはGatewayの500 RPSを割り当てない。
 
-**Broker**はGraphなどの本人接続を使う業務要求で、応答を待つ経路に入る。GPTやClaudeの推論だけならBrokerは0回。現行GraphのBearer経路ではOBO交換を1回行い、BrokerがEntraへ交換を要求し、アプリ署名が必要なときはKey Vaultを使う。Credential Managerの個人接続ではセッションの事前認可と使用直前の検証でBrokerを通常2回呼び、両方でSQLを使う。Gatewayのモデル以外の要求を通常100 RPS・ストレス200 RPSとしたとき、全件がOBOならBrokerは100／200 RPS、全件が個人接続なら200／400 RPS。2経路を別々に試験し、接続開始・更新・再試行の負荷も別に加える。 [Graph OBOポリシー](../../../../apps/api-gateway/policies/snippets/authentication/graph-obo/graph-obo.xml) · [Brokerの接続契約](../../../../apps/credential-broker/README.md)
+**Broker**はGraphなどの本人接続を使う業務要求で、応答を待つ経路に入る。GPTやClaudeの推論だけならBrokerは0回。GraphのBearer経路ではBrokerが専用マネージドIDのトークンをクライアントアサーションとして使い、EntraへOBO交換を1回要求する。Credential Managerの個人接続ではセッションの事前認可と使用直前の検証でBrokerを通常2回呼び、両方でSQLを使う。Gatewayのモデル以外の要求を通常100 RPS・ストレス200 RPSとしたとき、全件がOBOならBrokerは100／200 RPS、全件が個人接続なら200／400 RPS。2経路を別々に試験し、接続開始・更新・再試行の負荷も別に加える。 [Graph OBOポリシー](../../../../apps/api-gateway/policies/snippets/authentication/graph-obo/graph-obo.xml) · [Brokerの接続契約](../../../../apps/credential-broker/README.md)
 
 Brokerの試験開始値は、1レプリカが50 RPSで応答時間と成功率の基準を満たすという仮定。通常200 RPSには4レプリカと停止時の予備1、ストレス400 RPSには8レプリカを要するため、最小5・最大10から始める。1レプリカと複数レプリカで処理能力を計測する。通常ピークの99.9%以上の正常完了、経路別p95/p99、SQLとKey Vaultを含む依存先の容量を合わせて確認する。照合Jobは30,000件の合成登録を起点に業務負荷と同時に実行し、30分以内に完了することを確認する。 [Credential Managerの制限](https://learn.microsoft.com/en-us/azure/api-management/credentials-overview#limits)
 

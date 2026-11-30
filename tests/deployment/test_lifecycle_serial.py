@@ -59,7 +59,7 @@ class SerialLifecycleTests(unittest.TestCase):
             "id": serial._owner(self.config)[0], "type": "Microsoft.Compute/virtualMachines",
             "location": self.config["location"], "tags": {
                 "product": self.config["productName"], "environment": self.config["environmentName"]},
-            "identity": {"type": "SystemAssigned", "principalId": "33333333-3333-4333-8333-333333333333", "tenantId": self.config["azureTenantId"]},
+            "identity": {"type": "SystemAssigned", "principalId": "33333333-3333-4333-8333-333333333333", "tenantId": self.config["tenantId"]},
             "properties": {"provisioningState": "Succeeded", "vmId": "22222222-2222-4222-8222-222222222222",
                 "osProfile": {"adminUsername": self.config["management"]["adminUsername"],
                               "linuxConfiguration": {"disablePasswordAuthentication": True}}},

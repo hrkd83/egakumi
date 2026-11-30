@@ -20,8 +20,7 @@ const version = randomBytes(16).toString("hex");
 const settings: ApiAuthenticationSettings = {
   auth: {
     baseURL: portal, secret: randomBytes(32).toString("base64url"), microsoftTenantId: tenantId,
-    microsoftClientId: clientId, certificate: { keyId: `https://vault.example.invalid/keys/portal/${version}`,
-      mode: "managed-identity", thumbprint: randomBytes(20).toString("hex"), identityClientId: randomUUID() },
+    microsoftClientId: clientId, authIdentityClientId: randomUUID(),
   },
   callback: `${portal}/api/api-auth/callback`, entra, gatewayOrigin: gateway, scope,
   vaultSecret: "https://vault.example.invalid/secrets/api-auth",
@@ -89,7 +88,7 @@ test("追加認証はアクセス用claimsだけを固定tenant・scopeのauthor
   }
 });
 
-test("更新要求は固定scopeと証明書を使い、invalid_grantを内部障害と区別する", async () => {
+test("更新要求は固定scopeとアプリのアサーションを使い、invalid_grantを内部障害と区別する", async () => {
   const oauth = new PortalApiOAuth(settings, async (_url, options) => {
     const body = options?.body as URLSearchParams;
     assert.equal(body.get("grant_type"), "refresh_token");
@@ -109,12 +108,9 @@ test("API試用は明示的に有効化し、Gateway.Invokeの固定scopeと版�
     BETTER_AUTH_URL: portal,
     BETTER_AUTH_SECRET: settings.auth.secret,
     MICROSOFT_CLIENT_ID: clientId,
-    MICROSOFT_CLIENT_SECRET: undefined,
     MICROSOFT_TENANT_ID: tenantId,
-    PORTAL_AUTH_KEY_ID: `${azureVault.origin}/keys/portal/${version}`,
-    PORTAL_AUTH_CERTIFICATE_THUMBPRINT: settings.auth.certificate.thumbprint,
-    PORTAL_AUTH_SIGNING_MODE: "managed-identity",
-    PORTAL_AUTH_IDENTITY_CLIENT_ID: settings.auth.certificate.identityClientId,
+    AZURE_TENANT_ID: tenantId,
+    PORTAL_AUTH_IDENTITY_CLIENT_ID: settings.auth.authIdentityClientId,
     PORTAL_GATEWAY_URL: gateway,
     PORTAL_API_AUTH_ENABLED: "false",
     PORTAL_API_AUTH_SCOPE: scope,

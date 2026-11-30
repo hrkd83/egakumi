@@ -95,12 +95,10 @@ if __package__ in (None, ""):
 
 from .helpers.paths import AZD_PROJECT_NAME, REPOSITORY, STANDARD_CONFIG_PROFILES, configuration_path, local_paths, private_parent
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
-from .helpers.configuration import ConfigurationError, build_bicep_configuration, entra_tenant_id, load_configuration, load_firewall_tls_inspection, load_secret_inputs
+from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_firewall_tls_inspection, load_secret_inputs
 from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, prepare_settings
-from .helpers.prepare_secrets import SecretPreparationError, prepare_secrets
-from .helpers.dns_selection import DnsSelectionError, select_dns_provider
-from .helpers.public_dns import configure_public_dns
+from .helpers.public_dns import configure_public_dns, verify_acme_delegation
 from .helpers.log_privacy import (
     ARCHIVE, EXPORT_TABLES, LogPrivacyError, ensure_workspace_link,
     existing_workspace_link as read_workspace_privacy_link, resource_ids as log_privacy_resource_ids,
@@ -164,7 +162,7 @@ def require_core_appgw_ready(config, transport):
             raise
         plan = state.get("gatewayPlan")
         monitoring = state.get("ingressMonitoringPlan")
-        if (any(state.get(key) != config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem"))
+        if (any(state.get(key) != config[key] for key in ("subscriptionId", "tenantId", "resourceStem"))
                 or state.get("resourceGroupNames") != config["resourceGroupNames"]
                 or state.get("apimInstanceId") != apim_instance_id(config)
                 or not isinstance(plan, dict) or not isinstance(monitoring, dict)):
@@ -631,7 +629,7 @@ class ArmTransport:
     def __init__(self, config: dict):
         """接続先のサブスク・テナントを固定し、リダイレクトしないクライアントを用意する。"""
         self.subscription = config["subscriptionId"]
-        self.tenant = config["azureTenantId"]
+        self.tenant = config["tenantId"]
         self.token = None
         self.expires = 0
         self._token_lock = threading.Lock()
@@ -722,7 +720,7 @@ class ArmTransport:
                 raise DeploymentError(f"ARM {method} {parsed.path} connection failed ({cause}); {action}") from error
 
 
-def local_preflight(config: dict, *, check_power_shell: bool = True, configuration_source: Path | None = None) -> None:
+def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
     """選択環境・依存関係を検査し、必要な秘密とSSH鍵をAzure操作前にローカル準備する。"""
     # Bicep consumes the reviewed static rendering. Stop before any Azure write
     # if input types/API routes changed without regenerating that source asset.
@@ -737,7 +735,7 @@ def local_preflight(config: dict, *, check_power_shell: bool = True, configurati
     environment_name = os.environ.get("AZURE_ENV_NAME")
     if environment_name and environment_name != config["environmentName"]:
         raise DeploymentError("The selected azd environment name differs from configuration.environmentName")
-    for variable, key in (("AZURE_SUBSCRIPTION_ID", "subscriptionId"), ("AZURE_TENANT_ID", "azureTenantId")):
+    for variable, key in (("AZURE_SUBSCRIPTION_ID", "subscriptionId"), ("AZURE_TENANT_ID", "tenantId")):
         if os.environ.get(variable) and os.environ[variable].lower() != config[key].lower():
             raise DeploymentError(f"{variable} differs from the selected configuration")
     load_firewall_tls_inspection(config)
@@ -754,25 +752,6 @@ def local_preflight(config: dict, *, check_power_shell: bool = True, configurati
     # パラメーター読取の互換性を、RP登録や監視資源作成より前に実測する。
     check_parameter_bridge(config)
 
-    # 初回に必要な秘密は、対象と取得先を短く案内してから端末で非表示入力します。
-    # ローカル準備に失敗・中断した場合はSSH鍵もAzure資源も作りません。
-    # 既に準備済みなら秘密を表示せず再利用し、azdの次のhookで再入力させません。
-    try:
-        if configuration_source is not None:
-            # Azure Public DNSの前提を案内します。事業者やIDは構築前のparamsで
-            # 確定済みであり、azd upでは選択・入力・params更新を行いません。
-            select_dns_provider(configuration_source, config)
-        prepare_secrets(config, local_paths(config, ROOT).root)
-    except (KeyboardInterrupt, EOFError):
-        raise DeploymentError("Secret input was cancelled; no Azure resources were changed.") from None
-    except (SecretPreparationError, ConfigurationError, DnsSelectionError) as error:
-        # これらは入力値を埋め込まない専用エラーです。不足している設定名や
-        # 対話端末が必要という、安全で対処可能な案内だけを呼出元へ渡します。
-        raise DeploymentError(str(error)) from None
-    except (ValueError, OSError, UnicodeError):
-        # 入力値を含み得る例外の本文は、構築ログへ持ち出さないよう抑制します。
-        raise DeploymentError("Secret preparation did not complete. Review the preparation instructions above; no Azure resources were changed.") from None
-
     # Azureへの要求より前に行う構築の準備です。
     # validate/renderは鍵を作らず、既存の公開鍵は従来どおりそのまま使います。
     # 秘密鍵はこの端末のsecrets内だけに保ち、後段は公開鍵だけを読み込みます。
@@ -787,7 +766,7 @@ def local_preflight(config: dict, *, check_power_shell: bool = True, configurati
 def azure_preflight(config: dict) -> None:
     """Azure CLIのログイン先が設定のテナント・サブスクと一致することを読む。"""
     account = run(["az", "account", "show", "--subscription", config["subscriptionId"], "-o", "json"])
-    if account["id"].lower() != config["subscriptionId"].lower() or account["tenantId"].lower() != config["azureTenantId"].lower():
+    if account["id"].lower() != config["subscriptionId"].lower() or account["tenantId"].lower() != config["tenantId"].lower():
         raise DeploymentError("Azure login does not match the configured tenant/subscription")
 
 
@@ -1026,7 +1005,7 @@ def _monitoring_export_reapply_ready(config: dict, template: dict, deployment: d
         previous = local_paths(config, ROOT).state / 'latest.json'
         if previous.exists():
             prior = json.loads(previous.read_text())
-            if any(prior.get(key) != config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')):
+            if any(prior.get(key) != config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')):
                 return None
             known = prior.get('monitoring', {})
             if known.get('workspaceCustomerId') and (not same(known.get('workspaceId'), ids['workspace'])
@@ -1156,8 +1135,7 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
     service_locations = {"keyVault": config["location"], "apim": config["location"]}
     service_locations.update({key: config["foundryLocation"] for key in AI_ACCOUNT_KEYS if key in service_ids})
     state = {
-        "subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
-        "entraTenantId": entra_tenant_id(config),
+        "subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
         "resourceStem": config["resourceStem"], "resourceGroupNames": config["resourceGroupNames"],
         "apimInstanceId": apim_instance_id(config),
         "capacityProfile": profile,
@@ -1166,7 +1144,7 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
         "serviceLocations": service_locations,
         "outputs": outputs,
     }
-    for key in ("apimVault", "certificateVault", "oboVault"):
+    for key in ("apimVault", "certificateVault"):
         if key in service_ids:
             service_locations[key] = config["location"]
     try:
@@ -1187,7 +1165,7 @@ def _read_core_checkpoint(config: dict) -> dict | None:
     if not isinstance(previous, dict):
         raise DeploymentError("Preserve and review the existing deployment state before rebuilding because its ownership could not be verified")
     if (any(not isinstance(previous.get(key), str) or previous[key].casefold() != config[key].casefold()
-            for key in ("subscriptionId", "azureTenantId", "resourceStem"))
+            for key in ("subscriptionId", "tenantId", "resourceStem"))
             or previous.get("resourceGroupNames") != config["resourceGroupNames"]
             or previous.get("capacityProfile") != config.get("capacityProfile")):
         raise DeploymentError("Existing application infrastructure checkpoint belongs to a different infrastructure environment")
@@ -1291,16 +1269,21 @@ def lock_and_verify_policies(storage: dict, transport: ArmTransport) -> None:
 
 def configure_app_insights_cap(config: dict, outputs: dict) -> None:
     """ARM資格情報を標準入力でPowerShellへ渡し、Application Insightsの日次上限を設定・再読取する。"""
-    auth = arm_access_token(config["subscriptionId"], config["azureTenantId"])
+    auth = arm_access_token(config["subscriptionId"], config["tenantId"])
     account = run(["az", "account", "show", "--subscription", config["subscriptionId"], "-o", "json"])
     executable = locate_powershell()
     run([executable, "-NoLogo", "-NoProfile", "-File", str(ROOT / "scripts/deployment/helpers/set-app-insights-cap.ps1")], environment=powershell_environment(executable), payload={
-        "tenantId": config["azureTenantId"], "subscriptionId": config["subscriptionId"],
+        "tenantId": config["tenantId"], "subscriptionId": config["subscriptionId"],
         "accountId": account["user"]["name"], "accessToken": auth["accessToken"],
         "resourceGroupName": config["resourceGroupNames"]["monitor"],
         "appInsightsName": outputs["monitoring"]["appInsightsName"],
         "dailyCapGb": config["monitoring"]["appInsightsDailyCapGb"],
     })
+
+
+def _verify_acme_dns(config: dict) -> None:
+    dns_transport = ArmTransport({**config, "subscriptionId": config["certificate"]["azureDnsSubscriptionId"]})
+    verify_acme_delegation(config, dns_transport)
 
 
 def _preprovision(config: dict) -> None:
@@ -1315,13 +1298,14 @@ def _preprovision(config: dict) -> None:
     _read_application_infrastructure_checkpoint(config)
     state_path = local_paths(config, ROOT).state / "latest.json"
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
-    same_environment = all(state.get(key) == config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem"))
+    same_environment = all(state.get(key) == config[key] for key in ("subscriptionId", "tenantId", "resourceStem"))
     if same_environment and state.get("outputs", {}).get("auditEvidence"):
         raise DeploymentError("Use a new environment for the standard audit deployment. Preserve the previous deployment and its retained evidence.")
     local_preflight(config)
     # 第2段階: ログイン先・固定名・残り利用枠を読取で確認する。
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
+    _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
@@ -1568,8 +1552,6 @@ def finish_public_dns(config, outputs, transport):
 def finish_certificate_core(config, outputs, transport, serial_password, l7_secret, firewall_root_ca):
     """基盤の依存先を記録し、初回発行・公開・DNSを同じ順序で完了する。"""
     from .helpers.certificate_jobs import complete_initial_certificates
-    from .helpers.gateway_obo_certificate import store_initial as store_gateway_obo_certificate
-    from .helpers.portal_auth_certificate import store_initial_certificate
     from .helpers.payload_audit import deploy_workloads as deploy_payload_audit
     from operations.common import OperationContext, OperationError
 
@@ -1584,16 +1566,13 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             verify_core_network_after_deployment(config, transport)
             issued = complete_initial_certificates(config, outputs, transport, protected_json,
                                                    workspace=workspace, repository=ROOT)
-            store_initial_certificate(config, workspace, issued["portal"], protected_json)
-            if "gatewayObo" in issued:
-                store_gateway_obo_certificate(config, workspace, issued["gatewayObo"], protected_json)
             if outputs.get("payloadAuditBootstrap"):
                 print("監査中継と索引Jobを非公開ACR経由で配備しています。", flush=True)
                 payload_audit = deploy_payload_audit(config, outputs, transport, protected_json, workspace, repository=ROOT)
                 outputs = {**outputs, "payloadAuditBootstrap": payload_audit}
                 _save_deployment_state(config, outputs)
             pending_path = workspace.state / "public-ingress-pending.json"
-            pending = {key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")}
+            pending = {key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
             pending.update(apimInstanceId=apim_instance_id(config), gatewayPlan=outputs["gatewayPlan"],
                            ingressMonitoringPlan=outputs["ingressMonitoringPlan"])
             protected_json(pending_path, pending)
@@ -1659,7 +1638,9 @@ def main(argv=None) -> int:
         validate_parameters = None
         if args.command in ("validate", "preprovision"):
             validate_parameters = lambda config: _validate_parameter_registrations(config, source)
-        config = load_configuration(source, validate_parameters=validate_parameters)
+        foundation_commands = ("capacity", "clear-inputs", "preprovision", "postprovision", "predown", "postdown")
+        config = load_configuration(source, validate_parameters=validate_parameters,
+                                    foundation_only=args.command in foundation_commands)
         workspace = local_paths(config, ROOT)
         workspace.checked(source)
         workspace.check_selection(config)
@@ -1703,7 +1684,7 @@ def main(argv=None) -> int:
                     state["applicationInfrastructure"] = inventory
 
                 options = {"checkpoint": checkpoint} if args.command == "predown" else {}
-                receipt = {"subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
+                receipt = {"subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
                            "apimInstanceId": apim_instance_id(config),
                            "resourceStem": config["resourceStem"], "result": operation(source, state, ArmTransport(config), **options),
                            "observedAtUtc": datetime.now(timezone.utc).isoformat()}

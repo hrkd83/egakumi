@@ -143,6 +143,61 @@ function Test-CertificateDnsPattern([string]$Name,[bool]$AllowWildcard) {
     if ([Net.IPAddress]::TryParse($dns,[ref]$address)) {return $false}
     return $true
 }
+
+function Read-CertificateDnsChallengeAliases([string[]]$Domains) {
+    $zoneId=[string](Get-Setting 'azureDnsValidationZoneResourceId' '')
+    $zoneReference=[regex]::Match($zoneId,
+        '^/subscriptions/(?<subscription>[0-9a-fA-F-]{36})/resourceGroups/[^/]+/providers/Microsoft\.Network/dnsZones/(?<zone>[^/]+)$',
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $zone=$zoneReference.Groups['zone'].Value
+    $subscription=[Guid]::Empty
+    if (-not $zoneReference.Success -or -not (Test-CertificateDnsPattern $zone $false) -or
+        -not [Guid]::TryParse($zoneReference.Groups['subscription'].Value,[ref]$subscription) -or
+        $subscription -eq [Guid]::Empty -or $subscription.ToString() -ine [string](Get-Setting 'azureDnsSubscriptionId' '')) {
+        throw 'Invalid certificate validation DNS zone'
+    }
+    $configured=Get-Setting 'azureDnsChallengeAliases' $null
+    if ($Domains.Count -ne 2 -or $configured -isnot [pscustomobject]) {
+        throw 'Certificate DNS challenge aliases must cover the two public hostnames'
+    }
+    $properties=@($configured.PSObject.Properties)
+    if ($properties.Count -ne $Domains.Count) {throw 'Certificate DNS challenge aliases must cover the two public hostnames'}
+    $aliases=[hashtable]::new([StringComparer]::Ordinal)
+    foreach ($domain in $Domains) {
+        $property=$properties | Where-Object {$_.Name -ceq $domain}
+        if ($null -eq $property -or -not (Test-CertificateDnsPattern $domain $false)) {
+            throw 'Certificate DNS challenge aliases must cover the two public hostnames'
+        }
+        $target=$property.Value
+        if ($target -isnot [string] -or -not (Test-CertificateDnsPattern $target $false) -or
+            -not $target.EndsWith('.'+$zone,[StringComparison]::Ordinal) -or
+            $Domains -ccontains $target -or $aliases.ContainsValue($target)) {
+            throw 'Invalid or duplicate certificate DNS challenge alias target'
+        }
+        $aliases.Add($domain,$target)
+    }
+    return $aliases
+}
+
+function Assert-CertificateOrderDnsChallengeAliases($Order, [hashtable]$Aliases) {
+    if (-not $Order.PSObject.Properties['identifiers'] -or -not $Order.PSObject.Properties['DnsAlias']) {
+        throw 'Existing ACME order DNS challenge aliases do not match the configuration'
+    }
+    # Posh-ACME 4.34.0 retains the submitted identifier order and pairs aliases by index.
+    $identifiers=@($Order.identifiers)
+    $recorded=@($Order.DnsAlias)
+    if ($identifiers.Count -ne $Aliases.Count -or $recorded.Count -ne $Aliases.Count) {
+        throw 'Existing ACME order DNS challenge aliases do not match the configuration'
+    }
+    $observed=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($index=0; $index -lt $identifiers.Count; $index++) {
+        $identifier=$identifiers[$index]
+        if ($identifier.type -cne 'dns' -or -not $observed.Add($identifier.value) -or
+            -not $Aliases.ContainsKey($identifier.value) -or $recorded[$index] -cne $Aliases[$identifier.value]) {
+            throw 'Existing ACME order DNS challenge aliases do not match the configuration'
+        }
+    }
+}
 <#
 .SYNOPSIS
 SANのDNS名が実ホスト名に利用できるか判定します。
@@ -832,7 +887,7 @@ valid の公開証明書と保護 PFX が欠けた場合も Complete で同じ�
 .OUTPUTS
 専用 ACME cache を更新。標準出力なし。
 #>
-function Resume-ExistingAcmeOrder($Order) {
+function Resume-ExistingAcmeOrder($Order, [hashtable]$DnsChallengeAliases) {
     # Only unfinished work is resumed here. Do not route it through a forced
     # renewal, which replaces an existing ready order in Posh-ACME 4.34.0.
     $name=[string]$Order.Name
@@ -850,6 +905,7 @@ function Resume-ExistingAcmeOrder($Order) {
         $account.status -ne 'valid' -or $name -ne $script:Config.certificateName) {
         throw 'Existing ACME order identity is invalid'
     }
+    if ($null -ne $DnsChallengeAliases) {Assert-CertificateOrderDnsChallengeAliases $Order $DnsChallengeAliases}
     $challenged=$false;$finalized=$false
     for ($attempt=0; $attempt -lt 32; $attempt++) {
         $warnings=@()
@@ -863,6 +919,7 @@ function Resume-ExistingAcmeOrder($Order) {
             (@($fresh.Plugin | Sort-Object -Unique) -join ',') -cne [string]$script:Config.dnsPlugin) {
             throw 'Existing ACME order changed during resume'
         }
+        if ($null -ne $DnsChallengeAliases) {Assert-CertificateOrderDnsChallengeAliases $fresh $DnsChallengeAliases}
         $expiry=[DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse([string]$fresh.expires,[ref]$expiry) -or
             ($fresh.status -ne 'valid' -and $expiry -le [DateTimeOffset]::UtcNow)) {
@@ -919,18 +976,20 @@ function Resolve-CertificateJobOrder($Intent, $Order, [bool]$SameDomains) {
     return $Order
 }
 
-function New-CertificateJobOrder($Previous, [string[]]$Domains, [hashtable]$PluginArguments, [string]$Password) {
+function New-CertificateJobOrder($Previous, [string[]]$Domains, [hashtable]$PluginArguments, [string]$Password, [hashtable]$DnsChallengeAliases) {
     $previousLocation=if ($null -eq $Previous) {''} else {[string]$Previous.location}
     # Before the first CA mutation, make an ambiguous call recoverable or block
     # it for reconciliation. Never replace a previous order from a stale replica.
     Save-CertificateJobOrderIntent @{status='requesting'; previous=$previousLocation}
     $settings=@{ Domain=$Domains; Name=$script:Config.certificateName; Plugin=$script:Config.dnsPlugin; PluginArgs=$PluginArguments;
+        DnsAlias=@(foreach ($domain in $Domains) {$DnsChallengeAliases[$domain]});
         KeyLength='2048'; PfxPassSecure=(ConvertTo-SecureString $Password -AsPlainText -Force);
         DnsSleep=([int](Get-Setting 'dnsSleepSeconds' 60)); ValidationTimeout=([int](Get-Setting 'validationTimeoutSeconds' 120));
         Force=$true }
     New-PAOrder @settings *> $null
     $order=Get-PAOrder -Name $script:Config.certificateName
     if ($null -eq $order -or -not $order.location -or $order.location -ceq $previousLocation) {throw 'New ACME order was not confirmed'}
+    Assert-CertificateOrderDnsChallengeAliases $order $DnsChallengeAliases
     # Save the order before DNS challenge/finalize, so a replacement replica
     # resumes the same CA order after the Blob lease expires.
     Save-AcmeState
@@ -946,7 +1005,7 @@ DNS-01 の TXT は各注文の検証時だけ作成・回収します。azd down
 .OUTPUTS
 対象 Key Vault の証明書を利用可能な状態にします。標準出力なし。
 #>
-function Ensure-Certificate {
+function Ensure-Certificate([hashtable]$DnsChallengeAliases) {
     $script:Stage='certificate-inspection'
     $script:RotationOutcome=''
     $rotationThumbprint=Get-PlannedRotationThumbprint
@@ -1024,11 +1083,11 @@ function Ensure-Certificate {
         if ($null -ne $jobOrderIntent) {
             $order=Resolve-CertificateJobOrder $jobOrderIntent $order $sameDomains
             Set-PAOrder -Name $name -Plugin $script:Config.dnsPlugin -PluginArgs $pluginArguments *> $null
-            Resume-ExistingAcmeOrder $order
+            Resume-ExistingAcmeOrder $order $DnsChallengeAliases
         } elseif ($null -eq $order -or -not $sameDomains) {
             if ($ContainerJob) {
-                $order=New-CertificateJobOrder $order $domains $pluginArguments $password
-                Resume-ExistingAcmeOrder $order
+                $order=New-CertificateJobOrder $order $domains $pluginArguments $password $DnsChallengeAliases
+                Resume-ExistingAcmeOrder $order $DnsChallengeAliases
             } else {
                 # SANが増減したときだけ既存注文を置き換えます。通常更新・再試行ではForceしません。
                 # Posh-ACME 4.34.0はMainDomainだけの変更をSAN差分と判定しないため、
@@ -1055,7 +1114,7 @@ function Ensure-Certificate {
             $resume=$status -in @('pending','ready','processing') -or
                 ($status -eq 'valid' -and (-not $hasCompletedCertificate -or -not $cacheFilesPresent))
             if ($resume) {
-                Resume-ExistingAcmeOrder $order
+                Resume-ExistingAcmeOrder $order $DnsChallengeAliases
                 $recovered=Get-PACertificate -Name $name
                 if ($status -eq 'valid' -and -not (Test-CachedAcmeCertificate $recovered $password $cacheDays $rotationReference)) {
                     # Complete can restore the same old certificate after a VM
@@ -1069,13 +1128,13 @@ function Ensure-Certificate {
                     }
                     if (-not $sameCurrentLeaf) {throw 'Recovered ACME certificate is not a usable replacement'}
                     if ($ContainerJob) {
-                        $order=New-CertificateJobOrder $order $domains $pluginArguments $password
-                        Resume-ExistingAcmeOrder $order
+                        $order=New-CertificateJobOrder $order $domains $pluginArguments $password $DnsChallengeAliases
+                        Resume-ExistingAcmeOrder $order $DnsChallengeAliases
                     } else {Submit-Renewal -Name $name -PluginArgs $pluginArguments -Force *> $null}
                 }
             } elseif ($ContainerJob) {
-                $order=New-CertificateJobOrder $order $domains $pluginArguments $password
-                Resume-ExistingAcmeOrder $order
+                $order=New-CertificateJobOrder $order $domains $pluginArguments $password $DnsChallengeAliases
+                Resume-ExistingAcmeOrder $order $DnsChallengeAliases
             } else {
                 Submit-Renewal -Name $name -PluginArgs $pluginArguments -Force *> $null
             }
@@ -1310,6 +1369,7 @@ try {
     [void](Get-PlannedRotationThumbprint)
     if ($script:Config.keyVaultName -notmatch '^[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$' -or $script:Config.certificateName -notmatch '^[a-zA-Z0-9-]{1,80}$') {throw 'Invalid public certificate configuration'}
     $domains=@(Get-CertificateHostnames 'hostnames')
+    $dnsChallengeAliases=if ($ContainerJob) {Read-CertificateDnsChallengeAliases $domains}
     foreach ($required in @(Get-CertificateHostnames 'requiredHostnames')) {
         $covered=$false
         foreach ($pattern in $domains) {if (Test-CertificateHostnameCoverage $pattern $required) {$covered=$true;break}}
@@ -1331,7 +1391,7 @@ try {
     }
     if ($ContainerJob) {
         if (-not $CheckOnly) {
-            Ensure-Certificate
+            Ensure-Certificate $dnsChallengeAliases
             Ensure-ApimCertificateChain
         }
         $script:Stage='certificate-readback'

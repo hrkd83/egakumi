@@ -277,7 +277,7 @@ try:
         raise SystemExit('Another maintenance preparation is active') from None
 
     ownership = {'schemaVersion': 1, **{key: inventory[key].casefold() for key in
-        ('subscriptionId', 'azureTenantId', 'managementVmId', 'managementPrincipalId')}}
+        ('subscriptionId', 'tenantId', 'managementVmId', 'managementPrincipalId')}}
     stamp = root / '.owner.json'
     if stamp.exists() or stamp.is_symlink():
         if json.loads(read_private(stamp)) != ownership:
@@ -293,7 +293,7 @@ try:
     target = root / 'inventory.json'
     if target.exists() or target.is_symlink():
         previous = namespace['validate_inventory'](json.loads(read_private(target, operator_read=True)))
-        for key in ('schemaVersion','subscriptionId','azureTenantId','managementVmId','managementPrincipalId','workspace','auditStorage'):
+        for key in ('schemaVersion','subscriptionId','tenantId','managementVmId','managementPrincipalId','workspace','auditStorage'):
             if previous.get(key) != inventory.get(key):
                 raise SystemExit('Existing inventory identity differs; reconcile before preparing the client')
         # Read and merge only while holding the guest lock. Later App phases

@@ -139,7 +139,7 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
 
     def test_foreign_or_invalid_checkpoint_blocks_rebuild_before_local_or_azure_changes(self):
         invalid = [None, [], [self.state], 'invalid-state']
-        for key in ('subscriptionId', 'azureTenantId', 'resourceStem'):
+        for key in ('subscriptionId', 'tenantId', 'resourceStem'):
             invalid.append({**self.state, key: 'different-environment', 'applicationInfrastructure': self.inventory})
         invalid.append({**self.state, 'resourceGroupNames': {}, 'applicationInfrastructure': self.inventory})
         for inventory in (None, {}, [{}], [{**self.inventory[0], 'resourceGroupId': cleanup._rg_id(self.config, 'svc')}]):

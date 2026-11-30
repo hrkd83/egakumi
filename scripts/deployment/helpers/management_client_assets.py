@@ -19,7 +19,7 @@ ARM_API = '2022-09-01'
 COMPUTE_API = '2024-07-01'
 APP_API = '2025-01-01'
 SQL_API = '2023-08-01'
-FIXED_KEYS = ('schemaVersion', 'subscriptionId', 'azureTenantId', 'managementVmId',
+FIXED_KEYS = ('schemaVersion', 'subscriptionId', 'tenantId', 'managementVmId',
               'managementPrincipalId', 'workspace', 'auditStorage')
 FAMILIES = {'applicationIds': 'applications', 'jobIds': 'jobs', 'environmentIds': 'environments',
             'sqlDatabaseIds': 'sqlDatabases'}
@@ -76,7 +76,7 @@ def _expected_targets(config):
 def management_client_inventory(config, state):
     """旧stateを推定で補わず、今回の構築出力と一致した内部inventoryだけを返す。"""
     if (not isinstance(state, dict) or any(state.get(key) != config[key]
-            for key in ('subscriptionId', 'azureTenantId', 'resourceStem'))):
+            for key in ('subscriptionId', 'tenantId', 'resourceStem'))):
         raise ValueError('The management client deployment state differs from the selected configuration')
     value = state.get('outputs', {}).get('managementClientInventory')
     if not isinstance(value, dict) or not value:
@@ -87,7 +87,7 @@ def management_client_inventory(config, state):
         raise ValueError('The provisioned management client inventory is invalid') from None
     vm = ('/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['maint']
           + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt')
-    if (value['subscriptionId'] != config['subscriptionId'] or value['azureTenantId'] != config['azureTenantId']
+    if (value['subscriptionId'] != config['subscriptionId'] or value['tenantId'] != config['tenantId']
             or value['managementVmId'].casefold() != vm.casefold()):
         raise ValueError('The constructed management client identity differs from the selected environment')
     environments = expected_maintenance_environments(config, state)

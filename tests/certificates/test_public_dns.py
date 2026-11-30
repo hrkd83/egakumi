@@ -23,7 +23,7 @@ def zone(name="example.com", group="separate-dns-rg", subscription=DNS_SUB):
             "name": name, "type": "Microsoft.Network/dnsZones", "location": "global"}
 
 
-def record(name, *, selected_zone=None, kind="A", target=None, addresses=None, ttl=300, metadata=None):
+def record(name, *, selected_zone=None, kind="A", target=None, addresses=None, ttl=300, metadata=None, cname=None):
     selected_zone = selected_zone or zone()
     props = {"TTL": ttl}
     if target is not None:
@@ -32,6 +32,8 @@ def record(name, *, selected_zone=None, kind="A", target=None, addresses=None, t
         props["ARecords"] = copy.deepcopy(addresses)
     if metadata is not None:
         props["metadata"] = copy.deepcopy(metadata)
+    if cname is not None:
+        props["CNAMERecord"] = {"cname": cname}
     return {"id": selected_zone["id"] + "/" + kind + "/" + name,
             "name": name, "type": "Microsoft.Network/dnsZones/" + kind,
             "etag": '"record-v1"', "properties": props}
@@ -71,7 +73,8 @@ class DnsTransport:
         if method == "GET" and resource_id.casefold() == collection.casefold():
             if self.pages is None:
                 return response({"value": self.zones})
-            number = parse_qs(uri.query).get("$skiptoken", ["0"])[0]
+            query = {key.casefold(): value for key, value in parse_qs(uri.query).items()}
+            number = query.get("$skiptoken", ["0"])[0]
             return response(self.pages[int(number)])
         key = resource_id.casefold()
         if method == "GET":
@@ -89,7 +92,7 @@ class DnsTransport:
 
 class PublicDnsTests(unittest.TestCase):
     def setUp(self):
-        self.config = {"subscriptionId": CORE_SUB, "azureTenantId": "33333333-3333-3333-3333-333333333333",
+        self.config = {"subscriptionId": CORE_SUB, "tenantId": "33333333-3333-3333-3333-333333333333",
                        "resourceStem": "test-unit", "resourceGroupNames": {"nw": "rg-test-unit-nw"},
                        "gateway": {"publicHostName": "gateway.example.com"},
                        "portal": {"publicHostName": "portal.example.com"},
@@ -98,6 +101,40 @@ class PublicDnsTests(unittest.TestCase):
         self.outputs = {"gateway": {"publicIpId": PIP_ID, "publicIp": ADDRESS}}
         self.core = CoreTransport()
         self.dns = DnsTransport()
+
+    def test_acme_delegation_reads_matching_cnames_outside_the_validation_zone(self):
+        validation = zone("acme.example.com")
+        self.config["certificate"].update(
+            azureDnsValidationZoneResourceId=validation["id"],
+            azureDnsChallengeAliases={"gateway": "gateway.acme.example.com", "portal": "portal.acme.example.com"},
+        )
+        dns = DnsTransport(zones=[zone(), validation], records=[
+            record("_acme-challenge.gateway", kind="CNAME", cname="GATEWAY.acme.example.com."),
+            record("_acme-challenge.portal", kind="CNAME", cname="portal.acme.example.com"),
+        ])
+        public_dns.verify_acme_delegation(self.config, dns)
+        self.assertEqual(len(dns.calls), 5)
+        self.assertTrue(all(DNS_SUB in call["path"] for call in dns.calls))
+        self.assertEqual(dns.mutations(), [])
+
+    def test_acme_preflight_stops_if_target_is_wrong_chained_or_overlaid(self):
+        validation = zone("acme.example.com")
+        target = "gateway.acme.example.com"
+        self.config["certificate"].update(azureDnsValidationZoneResourceId=validation["id"],
+            azureDnsChallengeAliases={"gateway": target, "portal": "portal.acme.example.com"})
+        valid = record("_acme-challenge.gateway", kind="CNAME", cname=target)
+        for records, zones, message in (
+            ([], [zone(), validation], "read gateway challenge CNAME failed"),
+            ([record("_acme-challenge.gateway", kind="CNAME", cname="other.acme.example.com")],
+             [zone(), validation], "gateway challenge CNAME differs"),
+            ([valid, record("gateway", selected_zone=validation, kind="CNAME", cname="other.acme.example.com")],
+             [zone(), validation], "gateway validation name is available for TXT"),
+            ([valid], [zone(), validation, zone(target)], "gateway challenge target does not belong"),
+        ):
+            dns = DnsTransport(zones=zones, records=records)
+            with self.subTest(message=message), self.assertRaisesRegex(public_dns.PublicDnsError, message):
+                public_dns.verify_acme_delegation(self.config, dns)
+            self.assertEqual(dns.mutations(), [])
 
     def configure(self):
         return public_dns.configure_public_dns(self.config, self.outputs, self.core, self.dns)
@@ -198,7 +235,7 @@ class PublicDnsTests(unittest.TestCase):
 
     def test_paginated_zone_list_is_exhausted_before_zone_selection(self):
         collection = f"https://management.azure.com/subscriptions/{DNS_SUB}/providers/Microsoft.Network/dnsZones"
-        self.dns.pages = [{"value": [zone()], "nextLink": collection + "?api-version=2018-05-01&$skiptoken=1"},
+        self.dns.pages = [{"value": [zone()], "nextLink": collection + "?api-version=2018-05-01&$skipToken=1"},
                           {"value": [zone(group="another-rg")], "nextLink": ""}]
         with self.assertRaisesRegex(public_dns.PublicDnsError, "more than one"):
             self.configure()

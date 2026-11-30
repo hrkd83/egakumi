@@ -8,6 +8,8 @@ from __future__ import annotations
 import copy
 import string
 
+from .credential_provider_federation import read_provider_federation
+
 
 def physical_providers(configuration: dict) -> list[dict]:
     result = []
@@ -27,43 +29,24 @@ def physical_providers(configuration: dict) -> list[dict]:
 
 
 def verify_existing_provider_registrations(configuration: dict, apim_id: str, transport) -> None:
-    """接続を持つCM providerのアプリ登録を上書きする前に停止する。"""
+    """Gateway配備前に、対象のすべてのCM providerのフェデレーション設定を照合する。"""
     for expected in physical_providers(configuration):
-        provider_id = apim_id + "/authorizationProviders/" + expected["name"]
-        response = transport.request("GET", provider_id + "?api-version=2024-05-01")
-        status = response.get("statusCode")
-        if status == 404:
-            continue
-        if status != 200:
-            raise ValueError("Existing Credential Manager provider could not be verified")
-        try:
-            provider = response["body"]
-            properties = provider["properties"]
-            grant = properties["oauth2"]["grantTypes"]["authorizationCode"]
-            kind = expected["identityProvider"]
-            client_matches = (grant["clientId"].casefold() == expected["clientId"].casefold()
-                              if kind == "aad" else grant["clientId"] == expected["clientId"])
-            tenant_matches = kind != "aad" or grant["tenantId"].casefold() == expected["oauthTenantId"].casefold()
-            matches = (provider["id"].casefold() == provider_id.casefold()
-                       and properties["identityProvider"] == kind and client_matches and tenant_matches)
-        except (AttributeError, KeyError, TypeError):
-            raise ValueError("Existing Credential Manager provider registration could not be verified") from None
-        if not matches:
-            raise ValueError("Existing Credential Manager provider uses a different registration; prepare a separate provider for migration")
+        read_provider_federation(expected, apim_id, transport)
 
 
 def logical_profiles(configuration: dict) -> dict:
     login = configuration.get("gateway", {}).get("authentication", {}).get("credentialLogin", {})
     selected = login.get("providerNames", [])
-    identity = login.get("identity")
+    if not selected:
+        return {}
+    identity = login["identity"]
     physical = physical_providers(configuration)
     result = {}
-    for index, name in enumerate(selected):
+    for name in selected:
         provider = next(item for item in configuration["credentialProviders"] if item["name"] == name)
         result[name] = {
-            "tenantId": identity["tenantId"] if identity else provider["oauthTenantId"],
-            "clientId": identity["clientId"] if identity else provider["clientId"],
-            "clientSecretEnv": "OIDC_SECRET_IDENTITY" if identity else f"OIDC_SECRET_{index}",
+            "tenantId": identity["tenantId"],
+            "clientId": identity["clientId"],
             "identityEndpoint": provider["identityEndpoint"],
             "identityIdProperty": provider["identityIdProperty"],
             "pools": [{"name": item["name"], "capacity": item.get("poolCapacity", 8000)}

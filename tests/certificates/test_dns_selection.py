@@ -26,6 +26,10 @@ class AzureDnsPrerequisiteTests(unittest.TestCase):
         self.config = {"certificate": {
             "mode": "dnsPlugin", "plugin": "Azure", "azureDnsSubscriptionId": SUBSCRIPTION,
             "azureDnsManagedIdentityResourceId": IDENTITY,
+            "azureDnsValidationZoneResourceId": (
+                f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-dns/providers/Microsoft.Network/dnsZones/acme.example.com"
+            ),
+            "azureDnsChallengeAliases": {"gateway": "gateway.acme.example.com", "portal": "portal.acme.example.com"},
         }}
         self.output = io.StringIO()
 
@@ -42,7 +46,7 @@ class AzureDnsPrerequisiteTests(unittest.TestCase):
         self.assertEqual(self.config, before)
         self.assertFalse(self.source.exists())
         text = self.output.getvalue()
-        for required in ("Azure Public DNS", "NS委任", "マネージドID", "DNS Zone Contributor", "DNS-01"):
+        for required in ("Azure Public DNS", "NS委任", "マネージドID", "CNAME", "TXT", "DNS-01"):
             self.assertIn(required, text)
         for unsupported in ("Cloudflare", "Route53", "PFX", "1.", "選択 ["):
             self.assertNotIn(unsupported, text)
@@ -69,7 +73,7 @@ class AzureDnsPrerequisiteTests(unittest.TestCase):
                 self.assertFalse(self.source.exists())
 
     def test_missing_or_invalid_azure_identity_is_not_prompted_for(self):
-        for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId"):
+        for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
             for bad in (None, "invalid-synthetic-identity"):
                 config = copy.deepcopy(self.config)
                 if bad is None:

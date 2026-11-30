@@ -9,6 +9,9 @@ from urllib.parse import parse_qs, urlsplit
 from .settings import guid
 
 
+TOKEN_EXCHANGE_SCOPE = "api://AzureADTokenExchange/.default"
+
+
 class IdentityError(RuntimeError):
     """OAuth の応答・token を例外文へ含めない。"""
 
@@ -26,12 +29,11 @@ class JwtVerifier:
 
     def verify(self, token, profile, nonce):
         import jwt
-        identity = profile.identity_app
-        endpoint = f"https://login.microsoftonline.com/{identity.tenant_id}/discovery/v2.0/keys"
+        endpoint = f"https://login.microsoftonline.com/{profile.tenant_id}/discovery/v2.0/keys"
         client = self._keys.setdefault(endpoint, jwt.PyJWKClient(endpoint, cache_keys=True))
         key = client.get_signing_key_from_jwt(token)
-        claims = jwt.decode(token, key.key, algorithms=["RS256"], audience=identity.client_id,
-            issuer=f"https://login.microsoftonline.com/{identity.tenant_id}/v2.0", leeway=30,
+        claims = jwt.decode(token, key.key, algorithms=["RS256"], audience=profile.client_id,
+            issuer=f"https://login.microsoftonline.com/{profile.tenant_id}/v2.0", leeway=30,
             options={"require": ["exp", "iat", "iss", "aud", "sub", "oid", "tid", "nonce"]})
         if not isinstance(claims.get("nonce"), str) or not hmac.compare_digest(claims["nonce"], nonce):
             raise IdentityError("Identity verification failed")
@@ -39,19 +41,35 @@ class JwtVerifier:
 
 
 class OidcClient:
-    def __init__(self, origin, *, application_factory=None, verifier=None):
+    def __init__(self, origin, *, managed_identity_client_id="", application_factory=None, verifier=None, credential=None):
         self.redirect_uri = origin + "/auth/connections/browser/identity-callback"
         self.application_factory = application_factory
         self.verifier = verifier or JwtVerifier()
+        if managed_identity_client_id and credential is None:
+            from azure.identity import ManagedIdentityCredential
+
+            credential = ManagedIdentityCredential(client_id=managed_identity_client_id)
+        self.credential = credential
+
+    def close(self):
+        if self.credential is not None:
+            self.credential.close()
+
+    def _client_assertion(self):
+        if self.credential is None:
+            raise IdentityError("Identity federation unavailable")
+        token = self.credential.get_token(TOKEN_EXCHANGE_SCOPE).token
+        if not isinstance(token, str) or not token:
+            raise IdentityError("Identity federation unavailable")
+        return token
 
     def _application(self, profile):
         # token cache は処理ごとのメモリー内だけで使用し、SQL やファイルへ保存しません。
         if self.application_factory:
             return self.application_factory(profile)
         import msal
-        identity = profile.identity_app
-        return msal.ConfidentialClientApplication(identity.client_id, client_credential=identity.client_secret,
-            authority="https://login.microsoftonline.com/" + identity.tenant_id,
+        return msal.ConfidentialClientApplication(profile.client_id, client_credential={"client_assertion": self._client_assertion},
+            authority="https://login.microsoftonline.com/" + profile.tenant_id,
             token_cache=msal.TokenCache(), exclude_scopes=["offline_access"])
 
     def begin(self, profile):

@@ -27,11 +27,11 @@ PRINCIPAL = '12345678-1234-4234-8234-123456789006'
 
 def fixture():
     config = {'subscriptionId': '12345678-1234-4234-8234-123456789000',
-              'azureTenantId': '12345678-1234-4234-8234-123456789001',
+              'tenantId': '12345678-1234-4234-8234-123456789001',
               'resourceStem': 'test-sample', 'resourceGroupNames': {'maint': 'rg-test-sample-maint', 'svc': 'rg-test-sample-svc'}}
     base = '/subscriptions/' + config['subscriptionId']
     vm = base + '/resourceGroups/rg-test-sample-maint/providers/Microsoft.Compute/virtualMachines/vm-test-sample-mgmt'
-    state = {**{key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')},
+    state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},
              'outputs': {'portal': {'registryName': 'acrtestsample'}, 'managementVm': {'id': vm}}}
     return config, state
 

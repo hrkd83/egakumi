@@ -190,13 +190,12 @@ class McpOAuthDiscoveryTests(unittest.TestCase):
             for resource_type in resource_types(template):
                 self.assertFalse(str(resource_type).startswith("Microsoft.ApiManagement/service/apis"))
                 self.assertNotEqual(resource_type, "Microsoft.ApiManagement/service/backends")
-        for suffix in ('services', 'core-entra-settings', 'credential-sql', 'certificate-storage'):
+        for suffix in ('services', 'credential-sql', 'certificate-storage'):
             module, = [resource for resource in resources
                        if f"-{suffix}'" in resource.get('name', '')
                        and 'tenantId' in resource.get('properties', {}).get('parameters', {})]
-            expected = ("[coalesce(tryGet(parameters('configuration'), 'entraTenantId'), parameters('configuration').azureTenantId)]"
-                        if suffix == 'core-entra-settings' else "[parameters('configuration').azureTenantId]")
-            self.assertEqual(module['properties']['parameters']['tenantId']['value'], expected)
+            self.assertEqual(module['properties']['parameters']['tenantId']['value'],
+                             "[parameters('configuration').tenantId]")
 
 
 if __name__ == "__main__":

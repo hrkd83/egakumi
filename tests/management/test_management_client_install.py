@@ -14,6 +14,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from uuid import UUID
 
 import tests.management.test_management_client_assets_bicep as fixtures
 
@@ -209,16 +210,21 @@ class ManagementClientInstallTests(unittest.TestCase):
     def test_core_reprepare_preserves_both_constructed_sql_aliases(self):
         self.prepare(self.inventory)
         target = self.root / 'inventory.json'
-        base = self.inventory['managementVmId'].split('/providers/', 1)[0]
-        for alias in ('credentials', 'portal'):
-            added = copy.deepcopy(self.inventory)
-            added['sqlDatabases'] = [{'alias': alias, 'id': base + '/providers/Microsoft.Sql/servers/sql-fixture/databases/sqldb-fixture-' + alias}]
-            self.prepare(added)
+        databases = self.inventory['sqlDatabases']
+        self.assertEqual({item['alias'] for item in databases}, {'credentials', 'portal'})
+        for database in databases:
+            with self.subTest(alias=database['alias']):
+                incoming = copy.deepcopy(self.inventory)
+                incoming['sqlDatabases'] = [database]
+                self.prepare(incoming)
+                saved = json.loads(target.read_text(encoding='utf-8'))
+                self.assertEqual(saved['sqlDatabases'], databases)
         self.prepare(self.inventory)
         saved = json.loads(target.read_text(encoding='utf-8'))
-        self.assertEqual({item['alias'] for item in saved['sqlDatabases']}, {'credentials', 'portal'})
+        self.assertEqual(saved['sqlDatabases'], databases)
         conflicting = copy.deepcopy(self.inventory)
-        conflicting['sqlDatabases'] = [{'alias': 'portal', 'id': base + '/providers/Microsoft.Sql/servers/sql-fixture/databases/sqldb-another-portal'}]
+        portal = next(item for item in conflicting['sqlDatabases'] if item['alias'] == 'portal')
+        portal['id'] = portal['id'].rsplit('/', 1)[0] + '/sqldb-another-portal'
         before = target.read_bytes()
         with self.assertRaisesRegex(SystemExit, 'alias differs'):
             self.prepare(conflicting)
@@ -281,7 +287,8 @@ class ManagementClientInstallTests(unittest.TestCase):
         self.root = Path(self.directory.name).resolve() / 'another-maintenance'
         self.prepare(self.inventory)
         altered = copy.deepcopy(self.inventory)
-        altered['managementPrincipalId'] = '55555555-5555-4555-8555-555555555555'
+        principal = UUID(self.inventory['managementPrincipalId'])
+        altered['managementPrincipalId'] = str(UUID(int=principal.int ^ 1))
         before = (self.root / 'inventory.json').read_bytes()
         with self.assertRaisesRegex(SystemExit, 'ownership'):
             self.prepare(altered)

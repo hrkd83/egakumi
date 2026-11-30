@@ -13,7 +13,7 @@ from .apim_audit import render_audit_policy
 from .apim_ingress import TRUSTED_INGRESS_ID
 from .apim_browser_exception import BROWSER_EXCEPTION_ID, BROWSER_EXCEPTION_VARIABLE
 from .apim_common_authentication import (
-    COMMON_AUTHENTICATION_FRAGMENT_ID, ENTRA_AUTHENTICATION_ERROR_FRAGMENT_ID, STAGING_ACCESS_ROLE,
+    COMMON_AUTHENTICATION_FRAGMENT_ID, ENTRA_AUTHENTICATION_ERROR_FRAGMENT_ID,
     render_common_authentication_fragments, expand_common_authentication_fragments,
 )
 
@@ -74,12 +74,12 @@ def entra_authentication_settings(config: dict) -> dict:
     if "entra" not in authentication:
         # Entra設定を持たない既存キー構成だけは互換性を維持する。
         return {"enabled": False}
-    from .configuration import _entra_authentication, entra_tenant_id
+    from .configuration import _entra_authentication
     settings = _entra_authentication(copy.deepcopy(authentication["entra"]))
     login = authentication.get("credentialLogin")
     if login is not None and not isinstance(login, dict):
         raise ValueError("gateway.authentication.credentialLogin must be an object")
-    settings.update(enabled=True, tenantId=entra_tenant_id(config),
+    settings.update(enabled=True, tenantId=config["tenantId"],
                     apiNames=_entra_api_names(config.get("apiDefinitions", []), credential_login_configured=login is not None))
     return _entra_policy_settings(settings)
 
@@ -118,11 +118,8 @@ def _entra_policy_settings(settings: dict | None) -> dict | None:
         return None
     if not isinstance(settings, dict) or type(settings.get("enabled", False)) is not bool:
         raise ValueError("Entra authentication enabled must be a boolean")
-    if set(settings) - {"enabled", "tenantId", "audience", "requiredScope", "apiNames", "userLimits", "requiredAppRole"}:
+    if set(settings) - {"enabled", "tenantId", "audience", "requiredScope", "apiNames", "userLimits"}:
         raise ValueError("Entra authentication contains unsupported settings")
-    # 旧配備のチェックポイントを照合するため、既存のロール付きポリシーを検査する。
-    if "requiredAppRole" in settings and (not settings.get("enabled") or settings["requiredAppRole"] != STAGING_ACCESS_ROLE):
-        raise ValueError("Entra authentication requires the fixed staging access role")
     if not settings.get("enabled", False):
         return None
     result = copy.deepcopy(settings)
@@ -259,9 +256,8 @@ def _authentication_block(policy: str, *, entra: dict | None = None,
     if not any(node.get("fragment-id") == COMMON_AUTHENTICATION_FRAGMENT_ID for node in document.iter("include-fragment")):
         raise ValueError(MIGRATION_REQUIRED)
     enabled = bool(entra and entra.get("enabled", True))
-    render_options = {"entra_enabled": enabled, "required_app_role": (entra or {}).get("requiredAppRole", "")}
-    trusted = render_common_authentication_fragments(**render_options) if fragments is None else fragments
-    document = ET.fromstring(expand_common_authentication_fragments(policy, trusted, **render_options))
+    trusted = render_common_authentication_fragments(entra_enabled=enabled) if fragments is None else fragments
+    document = ET.fromstring(expand_common_authentication_fragments(policy, trusted, entra_enabled=enabled))
     inbound = document.findall("inbound")
     matches = [node for node in document.iter() if node.get("id") == COMMON_AUTHENTICATION_ID]
     if (document.tag != "policies" or len(inbound) != 1 or len(matches) != 1

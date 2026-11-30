@@ -19,7 +19,7 @@ apps/
 
 ## 配備する
 
-初回構築では、`azd up`による基盤構築と公開証明書のEntra登録を済ませた後、[Gatewayを個別配備](../../../docs/setup/12-deploy-gateway.md)します。個別更新・再試行では、構築済み基盤と同じparamsを使い、リポジトリのルートから実行します。
+初回構築では、`azd up`による基盤構築とAPIアプリへのフェデレーション資格情報の登録を済ませた後、[Gatewayを個別配備](../../../docs/setup/14-deploy-gateway.md)します。個別更新・再試行では、構築済み基盤と同じparamsを使い、リポジトリのルートから実行します。
 
 ```bash
 python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE"
@@ -28,7 +28,7 @@ python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --ex
 
 1行目は保存済み基盤の配備記録からのローカル計画、2行目はAzureへの配備です。`--deployment-name`を指定するCIでは、計画時にも基盤配備結果をAzureから読み取ります。認証窓口のイメージ作成・登録後、credentials DB・CM・実行用ID、SQL初期化、Broker・照合ジョブ、API・ポリシー・製品、対象パスへのWAF調整の順に進みます。SQL初期化や起動が失敗した場合はAPI登録へ進みません。
 
-既存のDB・CM接続・購読は同じIDで更新します。paramsやconfigを書き換えず、秘密値をイメージへ入れません。[apis/](../apis/)にある標準API正本を常用で解決します。公開params/configの`apiDefinitions`・`publishApis`によるAPI選択・切替は廃止し、旧項目は空配列やfalseでも拒否します。定義は`<API名>.json`の1 API 1ファイルで管理し、モデルの配備設定とCMプロバイダーの設定を含めません。標準Graphのアプリ登録・秘密参照はparamsの`credentialProviders.graphDelegated`、表示名・scope・poolはconfigの同slotで管理します。追加providerは定義／登録を`additional[]`の論理名で照合します。今回の配置整理だけで既存アプリID・secret・選択CM由来の本人確認fallbackを切り替えません。
+既存のDB・CM接続・購読は同じIDで更新します。paramsやconfigを書き換えず、秘密値をイメージへ入れません。[apis/](../apis/)にある標準API正本を常用で解決します。公開params/configの`apiDefinitions`・`publishApis`によるAPI選択・切替は廃止し、旧項目は空配列やfalseでも拒否します。定義は`<API名>.json`の1 API 1ファイルで管理し、モデルの配備設定とCMプロバイダーの設定を含めません。標準GraphのClient IDはparamsの`credentialProviders.graphDelegated`、表示名とpoolはconfigの同じ項目で管理します。追加のEntra providerは定義と登録を`additional[]`の論理名で照合します。CMの各物理providerはフェデレーション資格情報を登録してからGateway配備に進みます。Brokerの本人確認はCredentialアプリと専用UAMIを使います。
 
 `released-apis`（表示名`Released APIs`）はリリース済みAPIをまとめた製品です。例外発行する購読キーのスコープは、利用者に必要なAPIの範囲を見て管理者が選びます。`released: true`のAPIはGateway配備でこの製品に関連付けます。追加APIの既定は`false`です。`false`へ変更して配備すると、そのAPIと生成MCPの製品との関連を解除します。API本体、検証製品、購読はそのまま使えます。
 
@@ -40,7 +40,7 @@ Azure Speechを公開する場合は、SSMLの`/models/azure-speech/v1/synthesiz
 
 PIIのApp Gateway WAFは、RESTの`g-pii-rest`、MCPの`g-pii-mcp`、Portalの`p-pii-redact`を各入口に適用します。Gateway側のデータ欄の除外はRESTの`text`とMCPの`params.arguments.text`に限定します。運用中のWAF設定は`scripts/operations/waf.py`で確認・更新します。 [PIIの設定と受入確認](../../../docs/testing/waf-compatibility.md#pii入口の除外をrestとmcpへ分ける)
 
-[詳細な配備手順](../../../docs/setup/12-deploy-gateway.md)・[API定義](../README.md)・[認証窓口](../../credential-broker/README.md)・[運用と更新](../../../docs/operations/README.md)
+[詳細な配備手順](../../../docs/setup/14-deploy-gateway.md)・[API定義](../README.md)・[認証窓口](../../credential-broker/README.md)・[運用と更新](../../../docs/operations/README.md)
 
 ## 継続配備
 

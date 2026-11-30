@@ -1,6 +1,6 @@
 # Portalを修正・更新・切り戻す
 
-Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/10-egakumi-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/13-deploy-portal.md)します。署名鍵の版とthumbprintは保護stateを参照し、[認証証明書の更新](portal-authentication.md)で管理します。
+Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/10-entra-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/15-deploy-portal.md)します。アプリとマネージドIDの組を[フェデレーション資格情報の運用](portal-authentication.md)で照合します。
 
 [共通手順](common.md) · [運用テスト](../testing/operations-tests.md)
 
@@ -17,7 +17,7 @@ Portalの業務APIは、認証済みの要求で未許可のquery名・空名・
 1. 共通手順で同じ環境のparams・state・Tenant・Subscription・APIM識別子を確認する。別の構築・更新・撤去が実行中なら開始しない。
 2. 対象画面、変更前後の表示、利用者ロール、合否を判断する入力・期待結果を一つに絞る。例えば既存の説明文を一か所変更し、同じ画面から代表APIを一度試す。
 3. 変更前のソースrevision、稼働中のPortalイメージdigest・revision、対象画面と確認用データを保護した作業記録へ保存する。切戻し先イメージがACRに残っていることも確認する。
-4. API契約・認証・DB・キー・署名鍵・環境設定を変更しない試験条件を選ぶ。これらも変える必要がある改修は、影響と復旧方法を別に確定してから実施する。
+4. API契約・認証・DB・キー・認証用マネージドID・環境設定を変更しない試験条件を選ぶ。これらも変える必要がある改修は、影響と復旧方法を別に確定してから実施する。
 
 ## 2. 対象を修正してローカルで確認する
 

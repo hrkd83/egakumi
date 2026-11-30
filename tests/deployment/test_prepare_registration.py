@@ -56,7 +56,8 @@ class RegistrationTests(unittest.TestCase):
         executable.assert_not_called()
 
     def test_minimal_naming_inputs_do_not_require_entra_or_subscription_validation(self):
-        config = {**INPUT, "subscriptionId": "<AZURE_SUBSCRIPTION_ID>", "credentialProviders": [{"clientSecretFile": "/unread/secret"}],
+        config = {**INPUT, "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
+                  "credentialProviders": {"graphDelegated": {"clientId": "<GRAPH_APP_CLIENT_ID>"}},
                   "configFile": "/unread/config"}
         with mock.patch.object(Path, "read_text", side_effect=AssertionError("No referenced files may be read")):
             values = registration.registration_inputs(config)
@@ -80,7 +81,8 @@ class RegistrationTests(unittest.TestCase):
             path = root / ".local/test/params.local.json"
             path.parent.mkdir(parents=True, mode=0o700)
             (root / ".local").chmod(0o700)
-            path.write_text(json.dumps({**INPUT, "configFile": "unread-config.json", "credentialProviders": [{"clientSecretFile": "unread-secret"}]}))
+            path.write_text(json.dumps({**INPUT, "configFile": "unread-config.json",
+                "credentialProviders": {"graphDelegated": {"clientId": "<GRAPH_APP_CLIENT_ID>"}}}))
             path.chmod(0o600)
             with mock.patch.object(registration, "ROOT", root), \
                  mock.patch.dict(os.environ, {"PRIVATE_SENTINEL": "DO_NOT_PRINT", "WORKFORCE_REGISTRATION_RESOURCE_STEM": "old-value"}), \

@@ -20,7 +20,7 @@ import ssl
 import time
 import uuid
 
-from deployment.helpers.portal_auth_certificate import public_tls_vault_name
+from deployment.helpers.key_vault_naming import public_tls_vault_name
 from operations.common import OperationContext, OperationError
 
 NETWORK_API = '2024-05-01'

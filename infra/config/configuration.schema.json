@@ -38,13 +38,18 @@
     "subscriptionId": {
       "$ref": "#/$defs/guid"
     },
-    "azureTenantId": {
+    "tenantId": {
       "$ref": "#/$defs/guid",
-      "description": "Azureリソースが属するテナントID。構築、Key Vault、Azure RBAC、管理APIの認証に使用します。"
+      "description": "Azureサブスクリプション、アプリ登録、フェデレーション用マネージドIDに共通のテナントIDです。"
     },
-    "entraTenantId": {
-      "$ref": "#/$defs/guid",
-      "description": "OAuth接続で利用する既定のEntra認証テナントID。省略時はazureTenantIdと同じです。"
+    "sqlAdministration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entraDbaGroupId", "entraDbaGroupName"],
+      "properties": {
+        "entraDbaGroupId": { "$ref": "#/$defs/guid" },
+        "entraDbaGroupName": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
     },
     "location": {
       "type": "string",
@@ -813,15 +818,15 @@
         },
         "domainNames": {
           "type": "array",
-          "minItems": 1,
-          "maxItems": 100,
+          "minItems": 2,
+          "maxItems": 2,
           "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 3,
             "maxLength": 253
           },
-          "description": "発行する証明書のDNS名。例: [\"*.example.com\"]。左端一階層のワイルドカード、または通常のホスト名を指定。省略時はGatewayの公開名。Gatewayの公開名を覆う必要があり、ワイルドカードはapex・深い階層を含みません。独立コンソールの証明書は別管理です。"
+          "description": "GatewayとPortalの公開ホスト名から合成する2つのDNS名です。"
         },
         "azureDnsSubscriptionId": {
           "type": "string",
@@ -831,7 +836,22 @@
         "azureDnsManagedIdentityResourceId": {
           "type": "string",
           "pattern": "^/subscriptions/[^/]+/resource[Gg]roups/[^/]+/providers/Microsoft\\.ManagedIdentity/userAssignedIdentities/[^/]+$",
-          "description": "事前作成しDNS操作権限を付与したユーザー割り当てMIの完全なリソースID。構築前にparamsへ記入し、管理VMへ紐づけます。Client IDやObject IDではありません。"
+          "description": "探索の読取と検証専用ゾーン内のTXT操作を許可した、証明書Job用のユーザー割り当てMIのリソースIDです。"
+        },
+        "azureDnsValidationZoneResourceId": {
+          "type": "string",
+          "pattern": "^/subscriptions/[^/]+/resource[Gg]roups/[^/]+/providers/Microsoft\\.Network/dnsZones/[^/]+$",
+          "description": "DNS用Subscription内のACME検証専用の公開DNSゾーンの完全なリソースIDです。"
+        },
+        "azureDnsChallengeAliases": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gateway", "portal"],
+          "properties": {
+            "gateway": {"type": "string", "minLength": 3, "maxLength": 253},
+            "portal": {"type": "string", "minLength": 3, "maxLength": 253}
+          },
+          "description": "GatewayとPortalの検証用CNAMEが指す、検証専用ゾーン内の異なる2つのFQDNです。"
         }
       },
       "required": [
@@ -839,7 +859,9 @@
         "contactEmail",
         "plugin",
         "azureDnsSubscriptionId",
-        "azureDnsManagedIdentityResourceId"
+        "azureDnsManagedIdentityResourceId",
+        "azureDnsValidationZoneResourceId",
+        "azureDnsChallengeAliases"
       ],
       "additionalProperties": false,
       "description": "公開証明書はAzure Public DNSの権威ゾーンと専用マネージドIDを使い、DNS-01で発行・更新します。"
@@ -1145,7 +1167,7 @@
         "authentication": {
           "type": "object",
           "additionalProperties": false,
-          "description": "専用Portalアプリの登録情報。基盤用Entraアプリを分離した標準構成ではテナントにentraTenantIdを補い、鍵とthumbprintは保護stateから取得します。",
+          "description": "共通のtenantIdにある専用Portalアプリの登録情報です。",
           "required": [
             "clientId"
           ],
@@ -1157,27 +1179,7 @@
             "clientId": {
               "type": "string",
               "format": "uuid"
-            },
-            "keyId": {
-              "type": "string",
-              "pattern": "^https:\\/\\/[a-zA-Z0-9-]+\\.vault\\.azure\\.net/keys/[a-zA-Z0-9-]+/[a-fA-F0-9]{32}$"
-            },
-            "requiredAppRole": {
-              "const": "Gateway.Staging.Access",
-              "description": "旧配備のPortal認証で使われたApp Roleです。新規配備のプロファイルからは設定しません。"
-            },
-            "certificateThumbprint": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{40}$"
             }
-          },
-          "dependentRequired": {
-            "keyId": [
-              "certificateThumbprint"
-            ],
-            "certificateThumbprint": [
-              "keyId"
-            ]
           }
         },
         "apiAuthentication": {
@@ -1190,30 +1192,6 @@
           "properties": {
             "enabled": {
               "type": "boolean"
-            }
-          }
-        },
-        "certificate": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "KV自己署名・非exportable RSA認証証明書。12か月/60日前は運用既定値です。",
-          "properties": {
-            "certificateName": {
-              "type": "string",
-              "pattern": "^[a-z0-9-]{1,127}$",
-              "default": "portal-auth"
-            },
-            "validityMonths": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 24,
-              "default": 12
-            },
-            "renewBeforeDays": {
-              "type": "integer",
-              "minimum": 7,
-              "maximum": 90,
-              "default": 60
             }
           }
         }
@@ -2021,8 +1999,7 @@
         "displayName",
         "identityProvider",
         "clientId",
-        "clientSecretFile",
-        "scopes",
+        "resourceUri",
         "connectionNames"
       ],
       "properties": {
@@ -2035,39 +2012,15 @@
           "minLength": 1
         },
         "identityProvider": {
-          "enum": [
-            "aad",
-            "oauth2"
-          ]
+          "const": "aad"
         },
         "clientId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "clientSecretFile": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/guid"
         },
         "oauthTenantId": {
           "$ref": "#/$defs/guid"
         },
-        "scopes": {
-          "type": "string",
-          "minLength": 1
-        },
         "resourceUri": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "authorizationUrl": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "tokenUrl": {
-          "type": "string",
-          "pattern": "^https://[^\\s]+$"
-        },
-        "refreshUrl": {
           "type": "string",
           "pattern": "^https://[^\\s]+$"
         },
@@ -2112,45 +2065,7 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "identityProvider": {
-                "const": "aad"
-              }
-            },
-            "required": [
-              "identityProvider"
-            ]
-          },
-          "then": {
-            "required": [
-              "resourceUri"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "identityProvider": {
-                "const": "oauth2"
-              }
-            },
-            "required": [
-              "identityProvider"
-            ]
-          },
-          "then": {
-            "required": [
-              "authorizationUrl",
-              "tokenUrl",
-              "refreshUrl"
-            ]
-          }
-        }
-      ]
+      }
     },
     "queryObservationReference": {
       "type": "string",
@@ -2174,7 +2089,7 @@
     "entraAuthentication": {
       "type": "object",
       "additionalProperties": false,
-      "description": "業務APIへ追加する社員のEntra委任認証です。tenantはentraTenantIdを使い、対象は業務APIの正本と生成MCPから自動的に求めます。購読キーがある要求はキー認証、キーなしBearer要求は委任トークン認証を使います。有効・無効やクライアント・APIの選択は設けず、指定時は全項目を必須とします。Entra設定を省略した既存構成はキー認証との互換性を維持します。",
+      "description": "業務APIへ追加する社員のEntra委任認証です。tenantIdを使い、対象は業務APIの正本と生成MCPから自動的に求めます。購読キーがある要求はキー認証、キーなしBearer要求は委任トークン認証を使います。",
       "required": [
         "audience",
         "requiredScope",
@@ -2184,30 +2099,6 @@
         "audience": {
           "$ref": "#/$defs/guid",
           "description": "v2アクセストークンの宛先となるAPI用アプリのApplication client IDです。api://のscope URIは指定しません。"
-        },
-        "obo": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "keyId",
-            "certificateThumbprint"
-          ],
-          "description": "Gateway OBOが使う手動更新済みの固定Key Vault版。初回は構築結果を使用します。",
-          "properties": {
-            "keyId": {
-              "type": "string",
-              "pattern": "/keys/gateway-obo/[a-f0-9]{32}$",
-              "format": "uri"
-            },
-            "certificateThumbprint": {
-              "type": "string",
-              "pattern": "^[A-Fa-f0-9]{64}$"
-            }
-          }
-        },
-        "requiredAppRole": {
-          "const": "Gateway.Staging.Access",
-          "description": "旧配備のGateway認可で使われたApp Roleです。新規配備のプロファイルからは設定しません。"
         },
         "requiredScope": {
           "type": "string",
@@ -2295,20 +2186,15 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "clientId",
-        "clientSecretFile"
+        "clientId"
       ],
-      "description": "CMの外部API用clientから独立した接続窓口のOIDC本人確認です。基盤用Entraアプリを分離した標準構成ではテナントにentraTenantIdを補います。",
+      "description": "CMの外部API用clientから独立した接続窓口のOIDC本人確認です。共通のtenantIdを使います。",
       "properties": {
         "tenantId": {
           "$ref": "#/$defs/guid"
         },
         "clientId": {
           "$ref": "#/$defs/guid"
-        },
-        "clientSecretFile": {
-          "type": "string",
-          "minLength": 1
         }
       }
     }
@@ -2318,7 +2204,7 @@
     "productName",
     "environmentName",
     "subscriptionId",
-    "azureTenantId",
+    "tenantId",
     "location",
     "network",
     "services",

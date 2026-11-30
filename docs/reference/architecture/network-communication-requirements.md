@@ -23,9 +23,9 @@
 | Firewallの記録範囲 | 実際にFirewallを通る通信だけをルールにする | PEへ直接接続するSQL/Key Vault等に、将来の迂回を想定したFW規則を置かない。通信要件は本書で記録する |
 | 引渡し後の企業接続 | ハブ＆スポーク、中央DNS、企業NTP、許可元IPを手動で調整 | 初期構築の固定資材を企業設定の再適用手段としない。再実行は手動変更を戻し得るため、必要になった場合は別途差分と所有範囲を確認する |
 
-設定・経路の実装元は[network.bicep](../../../infra/modules/network/network.bicep)、[network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep)、[Portalの経路binding](../../../infra/modules/network/portal-network-bindings.bicep)である。[ハブ＆スポーク移行手順](../../setup/11-hub-spoke.md)は、初期要件と企業側変更の所有範囲を分けて読む。
+設定・経路の実装元は[network.bicep](../../../infra/modules/network/network.bicep)、[network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep)、[Portalの経路binding](../../../infra/modules/network/portal-network-bindings.bicep)である。[ハブ＆スポーク移行手順](../../setup/06-hub-spoke.md)は、初期要件と企業側変更の所有範囲を分けて読む。
 
-業務用・APIM専用・公開TLS用・Graph OBO署名用の各Key VaultにPrivate Endpointを作り、同じ `privatelink.vaultcore.azure.net` ゾーンへ各Vaultのレコードを登録する。 [証明書用Jobの通信](../../operations/certificate-jobs.md)
+業務用・APIM専用・公開TLS用の各Key VaultにPrivate Endpointを作り、同じ `privatelink.vaultcore.azure.net` ゾーンへ各Vaultのレコードを登録する。 [証明書用Jobの通信](../../operations/certificate-jobs.md)
 
 ## 主な業務経路
 
@@ -69,7 +69,7 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | モデル、音声、PII、文書解析等の上流API | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
 | <a id="flow-apim-broker"></a>`FLOW-APIM-BROKER` | APIM → 専用ACA内部VIPのCredential Broker | TCP443 / HTTPS。Broker NSGは443と31443 | 本人確認、CM、本人トークンのOBO交換 | VNet直接。APIM Outboundの宛先はBroker VIP、Brokerの業務InboundはAPIMサブネット |
 | <a id="flow-apim-kv"></a>`FLOW-APIM-KV` | APIM → APIM専用Key Vault PE | TCP443 / HTTPS | Named Valueに対応する入口、Brokerと所有者チケットの秘密を参照 | PE直接。APIM Outbound、PE Inbound、専用VaultのRBAC。Brokerから同じVaultへは共有鍵のSecretだけを読める。APIMのサーバー証明書はAzure管理の標準証明書 |
-| <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別秘密と署名鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
+| <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別の秘密と暗号化鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
 | <a id="flow-aca-sql"></a>`FLOW-ACA-SQL` | ACA App/Job → SQL PE群 | TCP1433、SQL接続時のTLS | 本人接続、Portal認証と試用、schema初期化・更新 | PE直接。ACA Outbound、PE Inbound。SQL権限は用途別の実行IDへ割り当てる |
 | <a id="flow-aca-acr"></a>`FLOW-ACA-ACR` | ACA → 構築ACR PEの全IP | TCP443 / HTTPS | App/Jobイメージ取得 | PE直接。login/dataのPE全IPを両NSGへ設定 |
 | <a id="flow-aca-appgw"></a>`FLOW-ACA-APPGW` | Portal用ACA → 構築AppGW public IP | TCP443 / HTTPS、WSS | Portalサーバーから公開Gateway APIを呼ぶ | FW経由。Portal用ACA Outbound、AppGW Inbound |
@@ -87,10 +87,10 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-mgmt-acr"></a>`FLOW-MGMT-ACR` | 管理VM → ACR PEの全IP | TCP443 / HTTPS | イメージ配備・取得の保守 | PE直接。管理VM Outbound、PE Inbound |
 | <a id="flow-mgmt-sql"></a>`FLOW-MGMT-SQL` | 管理VM → SQL PE群 | TCP1433、SQL接続時のTLS | 構築Gateway/PortalのDB直接保守 | PE直接。管理VM Outbound、PE Inbound。担当者本人のEntra認証、作業期間中の対象DB内の権限、ODBC clientが必要 |
 | <a id="flow-mgmt-apim"></a>`FLOW-MGMT-APIM` | 管理VM → 公開Gateway、APIM管理用ARM | TCP443 / HTTPS | 業務APIの保守確認とAPIMの管理 | Gatewayの業務疎通はAppGW・Firewall・中継を経由する。APIM管理操作はAzureの管理面を使う |
-| <a id="flow-mgmt-aca-https"></a>`FLOW-MGMT-ACA-HTTPS` | 管理VM → Portal用ACAの内部VIP | TCP443 / HTTPS。Portal用ACA NSGは443と31443 | Portalのprivate HTTPS入口確認 | VNet直接。Brokerの保守ログ・execは対象環境に許可されたDev APIを使う |
+| <a id="flow-mgmt-portal"></a>`FLOW-MGMT-PORTAL` | 許可された保守端末 → Portal公開FQDN | TCP443 / HTTPS | 公開ヘルスとサインインの確認 | 管理VMからはFirewallのFQDN許可を経由し、公開AppGWのWAFを通る。バックエンド正常性はAzure管理面で確認 |
 | <a id="flow-mgmt-audit-platform"></a>`FLOW-MGMT-AUDIT-PLATFORM` | 管理VM → 基盤監査Storage（`collectPlatform`）のBlob PE群 | TCP443 / HTTPS | APIM、Firewall、WAFなどの基盤監査Blobの閲覧 | PE直接。管理VM Outbound227、PE Inbound229。構築コンテナー単位の読取権限 |
 | <a id="flow-mgmt-audit-foundry"></a>`FLOW-MGMT-AUDIT-FOUNDRY` | 管理VM → collectFoundry監査StorageのBlob PE群 | TCP443 / HTTPS | Foundry側監査Blobの閲覧 | PE直接。管理VM Outbound228、PE Inbound230。Foundry APIへの接続とは別 |
-| <a id="flow-mgmt-aca-dev"></a>`FLOW-MGMT-ACA-DEV` | 管理VM → 構築リージョンのACA Dev gateway | TCP443 / HTTPS、WSS | App/環境/Jobのライブログ、App exec | FW経由。NSGのInternet443とFWの単一リージョン宛FQDN規則。本人のARM token、対象リソースのRBAC、対象実行の存続も必要 |
+| <a id="flow-mgmt-aca-dev"></a>`FLOW-MGMT-ACA-DEV` | 管理VM → 構築リージョンのACA Dev gateway | TCP443 / HTTPS、WSS | 対象App・Jobの期限付きライブ取得、App exec | FW経由。NSGのInternet443とFWの単一リージョン宛FQDN規則。本人のARMトークン、対象App・Jobへの時限RBAC、対象実行の存続が必要 |
 
 保守操作の権限とclientは[管理VMの保守操作](../../operations/management-client.md#管理vmから保守データを取得する)を参照する。NSGのTCP1433/443許可だけで、SQL保守、Blob閲覧、ACA execが認可されるわけではない。手動Jobのログ確認のためだけにDDLや初期データ更新を再実行しない。
 
@@ -118,7 +118,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-aca-load-balancer"></a>`FLOW-ACA-LOAD-BALANCER` | AzureLoadBalancer → ACAサブネット | TCP30000–32767 | ACA基盤probe。FW非通過 |
 | <a id="flow-aca-internal"></a>`FLOW-ACA-INTERNAL` | ACAサブネット内 → 同サブネット | 全プロトコル・全ポート | managed基盤の内部通信。同じACAサブネット内の両方向を明示許可する。 |
 | <a id="flow-aca-arm"></a>`FLOW-ACA-ARM` | Broker用ACA → ARM | TCP443 / HTTPS | Credential Managerの操作と照合。FW経由 |
-| <a id="flow-aca-entra"></a>`FLOW-ACA-ENTRA` | ACA → Entra ID基盤 | TCP443 / HTTPS | Portalの認可コード交換、BrokerのOBOによるGraphアクセストークン取得。既存の`AzureActiveDirectory`サービス タグにEntraサインインとMicrosoft Graphが含まれる。 [Azureサービス タグ](https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview) |
+| <a id="flow-aca-entra"></a>`FLOW-ACA-ENTRA` | ACA → Entra ID基盤 | TCP443 / HTTPS | 用途別のマネージドIDを使ったPortalの認可コード交換、BrokerのOBOによるGraphアクセストークン取得。既存の`AzureActiveDirectory`サービス タグにEntraサインインとMicrosoft Graphが含まれる。 [Azureサービス タグ](https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview) |
 | <a id="flow-aca-monitor"></a>`FLOW-ACA-MONITOR` | ACA → AzureMonitorタグ | TCP443 / HTTPS | 監視・ログ送信。FW経由 |
 | <a id="flow-aca-mcr"></a>`FLOW-ACA-MCR` | ACA → Microsoft Container Registry | TCP443 / HTTPS | Microsoft提供イメージ取得。FW経由。構築ACR PEとは別 |
 | <a id="flow-aca-platform-packages"></a>`FLOW-ACA-PLATFORM-PACKAGES` | ACA → AzureFrontDoor.FirstPartyと基盤パッケージ配布先 | TCP443 / HTTPS | CDN経由のパッケージも含め、NSGから構築Firewallへ到達させる。Firewallの許可済みFQDNに限定する |
@@ -195,7 +195,7 @@ FWの許可先が一定でも、各通信が常に発生するという意味で
 | 証明書のproduction/staging選択 | 資材が用意したCA接続先の選択 | OCSP/CRLとACME発行の違い、公開TLS/入口保護を維持 |
 | Firewall SKU、IDPS、Threat Intelligence等 | 検査機能・動作mode | 固定Allow集合の作成有無とは別。TLS inspectionが自動で有効になるとは扱わない |
 
-構築設定の入力範囲は [環境別params](../../setup/07-params.md) と [標準config](../configuration/config-options.md) を参照する。
+構築設定の入力範囲は [環境別params](../../setup/04-params.md) と [標準config](../configuration/config-options.md) を参照する。
 
 ## 初回構築後の確認
 

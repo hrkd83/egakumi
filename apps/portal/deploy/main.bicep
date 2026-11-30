@@ -1,4 +1,4 @@
-// PortalのDB・SQL初期化ジョブ・アプリと、専用のGateway向け通信規則を配備します。
+// CoreのDBを使うPortalのSQL初期化ジョブ・アプリと、Gateway向け通信規則を配備します。
 targetScope = 'resourceGroup'
 
 param stem string
@@ -9,9 +9,10 @@ param registryName string
 param runtimeIdentity object
 param schemaIdentity object
 param sqlServer string
-param databaseSettings object
+param sqlServerId string
+param databaseName string
+param databaseResourceId string
 param vaultName string
-param authentication object
 param authIdentity object
 param apiAuthentication object = {}
 param clientId string
@@ -29,14 +30,6 @@ param signingSecret string = ''
 param deployApplication bool = false
 param imageDigest string
 
-module authKeyAccess 'auth-key-access.bicep' = {
-  name: '${stem}-portal-auth-key-access'
-  params: {
-    vaultName: vaultName
-    keyName: split(authentication.keyId, '/')[4]
-    authIdentity: authIdentity
-  }
-}
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: vaultName }
 resource apiAuthSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = {
   parent: vault
@@ -55,14 +48,9 @@ module gatewayEgress 'gateway-egress.bicep' = {
   params: { stem: stem, portalPrefix: portalPrefix, gatewayOrigin: gatewayOrigin }
 }
 
-module database 'database.bicep' = {
-  name: '${stem}-portal-database'
+module sessionSecret 'signing-secret.bicep' = {
+  name: '${stem}-portal-signing-secret'
   params: {
-    stem: stem
-    location: location
-    tags: tags
-    sqlServer: sqlServer
-    settings: databaseSettings
     vaultName: vaultName
     runtimeIdentity: runtimeIdentity
     signingSecret: signingSecret
@@ -81,7 +69,7 @@ module schema 'schema-job.bicep' = {
     runtimeIdentity: runtimeIdentity
     schemaIdentity: schemaIdentity
     sqlServer: sqlServer
-    database: database.outputs.database
+    database: databaseName
   }
 }
 
@@ -96,40 +84,38 @@ module application 'application.bicep' = if (deployApplication) {
     runtimeIdentity: runtimeIdentity
     imageDigest: imageDigest
     sqlServer: sqlServer
-    database: database.outputs.database
+    database: databaseName
     clientId: clientId
     tenantId: tenantId
     publicOrigin: publicOrigin
     gatewayOrigin: gatewayOrigin
-    authentication: authentication
     authIdentity: authIdentity
     apiAuthentication: apiAuthentication
-    signingSecretUri: database.outputs.signingSecretUri
+    signingSecretUri: sessionSecret.outputs.signingSecretUri
     expectedEgressIp: expectedEgressIp
   }
-  dependsOn: [authKeyAccess, apiAuthReader]
+  dependsOn: [apiAuthReader]
 }
 
 output migrationJob string = schema.outputs.name
 output applicationName string = 'ca-${stem}-portal'
-output databaseId string = database.outputs.databaseId
+output databaseId string = databaseResourceId
 output managementMaintenance object = {
-  sqlDatabaseIds: [database.outputs.databaseId]
+  sqlDatabaseIds: [databaseResourceId]
   applicationIds: deployApplication ? [application!.outputs.id] : []
   jobIds: [schema.outputs.id]
   environmentIds: [schema.outputs.environmentId]
 }
 output authentication object = {
   sqlServer: sqlServer
-  sqlServerId: database.outputs.sqlServerId
-  database: database.outputs.database
-  databaseId: database.outputs.databaseId
+  sqlServerId: sqlServerId
+  database: databaseName
+  databaseId: databaseResourceId
   runtimeIdentity: runtimeIdentity
   schemaIdentity: schemaIdentity
-  certificateAuthentication: authentication
   authIdentity: authIdentity
   tenantId: tenantId
   clientId: clientId
-  signingSecretUri: database.outputs.signingSecretUri
+  signingSecretUri: sessionSecret.outputs.signingSecretUri
   publicUrl: publicOrigin
 }

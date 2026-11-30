@@ -1,4 +1,4 @@
-"""ローカル認証の準備が秘密値・既存設定・Azureへ影響しないことを検査する。"""
+"""ローカルSQLの準備が秘密値・既存設定・Azureへ影響しないことを検査する。"""
 from __future__ import annotations
 
 import json
@@ -17,22 +17,7 @@ class LocalPortalPreparationTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve() / "repository"
         self.root.mkdir()
-        self.configuration = {
-            "environmentName": "demo",
-            "azureTenantId": "<AZURE_TENANT_ID>",
-            "portal": {"authentication": {
-                "clientId": "<PORTAL_ENTRA_CLIENT_ID>",
-                "tenantId": "<ENTRA_TENANT_ID>",
-            }},
-        }
-        def certificate(configuration, workspace):
-            return {**configuration["portal"]["authentication"],
-                    "keyId": "https://vault.example.invalid/keys/portal-auth/" + "a" * 32,
-                    "certificateThumbprint": "b" * 40}
-
-        binding = patch.object(preparation, "deployment_authentication", side_effect=certificate)
-        binding.start()
-        self.addCleanup(binding.stop)
+        self.configuration = {"environmentName": "demo"}
         # ACLのOS差を避け、実ファイルは各テストの一時フォルダーだけに限定する。
         self.protection = patch.object(preparation, "protect_new_file", lambda path: path.chmod(0o600))
         self.protection.start()
@@ -54,8 +39,7 @@ class LocalPortalPreparationTests(unittest.TestCase):
                          Path(result["sqlAdminEnvironmentFile"]))
 
     def test_plan_only_needs_the_environment_and_never_reads_values(self):
-        with patch.object(preparation, "deployment_authentication", side_effect=AssertionError("certificate state read")), \
-                patch.object(preparation, "read_environment", side_effect=AssertionError("settings read")):
+        with patch.object(preparation, "read_environment", side_effect=AssertionError("settings read")):
             result = preparation.prepare({"environmentName": "demo"}, self.root,
                                          execute=False, accept_sql_eula=False)
         self.assertEqual("plan", result["mode"])
@@ -74,11 +58,9 @@ class LocalPortalPreparationTests(unittest.TestCase):
         self.assertEqual("sa", admin["PORTAL_SQL_USER"])
         self.assertEqual(runtime["PORTAL_SQL_PASSWORD"], admin["PORTAL_SQL_RUNTIME_PASSWORD"])
         self.assertNotEqual(runtime["PORTAL_SQL_PASSWORD"], admin["MSSQL_SA_PASSWORD"])
-        self.assertEqual("azure-cli", runtime["PORTAL_AUTH_SIGNING_MODE"])
-        self.assertEqual("b" * 40, runtime["PORTAL_AUTH_CERTIFICATE_THUMBPRINT"])
-        self.assertNotIn("MICROSOFT_CLIENT_SECRET", runtime)
-        self.assertNotIn("MICROSOFT_CLIENT_SECRET", admin)
-        self.assertGreaterEqual(len(runtime["BETTER_AUTH_SECRET"]), 32)
+        self.assertEqual(set(runtime), set(preparation.expected_settings()) | {"PORTAL_SQL_PASSWORD"})
+        self.assertEqual(admin, preparation.admin_settings(runtime, admin["MSSQL_SA_PASSWORD"]))
+        self.assertFalse(result["entraBrowserSignIn"])
         self.assertFalse(result["containerStarted"])
         self.assertFalse((self.root / "apps/portal/.env.local").exists())
         self.assertFalse((self.root / "secrets").exists())
@@ -123,7 +105,7 @@ class LocalPortalPreparationTests(unittest.TestCase):
                     self.prepare(execute=True, accept_sql_eula=True)
                 self.assertEqual(previous, path.read_bytes())
         incomplete = dict(original)
-        incomplete.pop("BETTER_AUTH_SECRET")
+        incomplete.pop("PORTAL_SQL_PASSWORD")
         path.write_text(preparation.encode_environment(incomplete), encoding="utf-8")
         previous = path.read_bytes()
         with self.assertRaisesRegex(preparation.PreparationError, "generated local format"):
@@ -145,8 +127,7 @@ class LocalPortalPreparationTests(unittest.TestCase):
         target.write_text("OWNER_SETTING=keep\n", encoding="utf-8")
         for execute in (False, True):
             with self.subTest(execute=execute), \
-                    patch.object(preparation, "read_environment", side_effect=AssertionError("settings read")), \
-                    patch.object(preparation, "deployment_authentication", side_effect=AssertionError("certificate state read")):
+                    patch.object(preparation, "read_environment", side_effect=AssertionError("settings read")):
                 with self.assertRaisesRegex(preparation.PreparationError, r"\.local/<environment>/portal/runtime\.env"):
                     self.prepare(execute=execute, accept_sql_eula=True)
         self.assertEqual("OWNER_SETTING=keep\n", target.read_text())
@@ -165,11 +146,12 @@ class LocalPortalPreparationTests(unittest.TestCase):
             self.prepare(execute=True, accept_sql_eula=True)
         self.assertEqual([], list(outside.iterdir()))
 
-    def test_configuration_change_is_reported_without_rewriting_files(self):
+    def test_sql_configuration_change_is_reported_without_rewriting_files(self):
         first = self.prepare(execute=True, accept_sql_eula=True)
         path = Path(first["runtimeEnvironmentFile"])
+        runtime = preparation.read_environment(path)
+        path.write_text(preparation.encode_environment({**runtime, "PORTAL_SQL_PORT": "14331"}), encoding="utf-8")
         previous = path.read_bytes()
-        self.configuration["portal"]["authentication"]["clientId"] = "different-client"
         with self.assertRaisesRegex(preparation.PreparationError, "selected configuration"):
             self.prepare(execute=True, accept_sql_eula=True)
         self.assertEqual(previous, path.read_bytes())

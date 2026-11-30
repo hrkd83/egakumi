@@ -83,7 +83,7 @@ def _read_credential(config: dict, path: Path, *, verify_registration=False) -> 
     except (OSError, ValueError):
         raise ValueError("L7 ingress credential file is invalid") from None
     if not isinstance(current, dict) or any(current.get(key) != config[key]
-            for key in ("subscriptionId", "azureTenantId", "resourceStem")):
+            for key in ("subscriptionId", "tenantId", "resourceStem")):
         raise ValueError("L7 ingress credential belongs to a different environment")
     value = current.get("value")
     if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{128}", value):
@@ -102,7 +102,7 @@ def prepare_credential(config: dict, root: Path, purpose: str, write_protected, 
     current = _read_credential(config, path, verify_registration=record_registration)
     created = current is None
     if created:
-        current = {key: config[key] for key in ("subscriptionId", "azureTenantId", "resourceStem")}
+        current = {key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem")}
         current["value"] = secrets.token_hex(64)
     record_generation = record_registration and "generation" not in current
     if record_generation:

@@ -54,14 +54,14 @@ def build_targets(config, state):
 
 def render_build_script(config, targets, data, source_hash, build_tag, root=REPOSITORY):
     if (not re.fullmatch(r'[a-z0-9]+\.azurecr\.io', targets['registryServer'])
-            or not re.fullmatch(r'[0-9a-fA-F-]{36}', config['azureTenantId'])
+            or not re.fullmatch(r'[0-9a-fA-F-]{36}', config['tenantId'])
             or not re.fullmatch(r'[0-9a-f]{64}', source_hash)
             or not re.fullmatch(r'build-[0-9a-f]{32}', build_tag)):
         raise ValueError('Invalid credential image build inputs')
     script = (Path(root) / 'apps/credential-broker/deploy/build-image.sh').read_text(encoding='utf-8').replace('\r\n', '\n')
     startup_check = ('import os; from pathlib import Path; import credential_broker.cli; import credential_broker.app; '
                      'assert os.getuid() == 10001; assert "CREATE TABLE broker.Pools" in Path("/app/sql/001_initial.sql").read_text()')
-    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['azureTenantId'],
+    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['tenantId'],
                        '__SOURCE_BASE64__': base64.b64encode(data).decode(), '__SOURCE_SHA256__': source_hash,
                        '__BUILD_TAG__': build_tag, '__STARTUP_CHECK__': startup_check,
                        '__SOURCE_SUBDIRECTORIES__': repr(('credential_broker', 'sql')),

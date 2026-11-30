@@ -8,8 +8,8 @@ APIMの公開料金表には、Credential Managerのprovider数や接続登録�
 
 | サービス | 容量を測る単位と受入 |
 | --- | --- |
-| Entra・マネージドID | 初回サインイン、OBO交換、同時起動・資格情報更新を別に集計し、テナント・アプリごとの429・遅延を測る。Azureと利用者Entraが異なる構成でも試験する。 |
+| Entra・マネージドID | 共通の `tenantId` を使う環境で、初回サインイン、OBO交換、同時起動、トークン更新を別に集計し、テナント・アプリごとの429応答と遅延を測る。 |
 | Microsoft Graph・APIM Credential Manager | Graphはアプリ・テナント・APIのスロットリングを確認する。個人CMではAPIMの本人照合とGraphの業務呼び出しを両方数える。CMの認可呼び出し枠は1接続あたり最大250回/分で、実際の処理量はAPIM・Broker SQLの容量や接続先の制限に依存する。 [Graphの枠](https://learn.microsoft.com/en-us/graph/throttling-limits) · [Credential Managerの枠](https://learn.microsoft.com/en-us/azure/api-management/credentials-overview#limits) |
 | 追加REST・MCPの提供先 | 提供先が公布したRPS、同時接続、処理・ストリーム時間、429の扱いを個別に登録する。異なる提供先での余剰を相互に使える前提を置かない。 |
 
-ACMEの発行・再試行は共有ドメインの注文枠を消費する。環境並行構築ではARM・DNS更新・RBAC付与・登録のスロットリングと再開を試験する。 [公開DNSと発行手順](../../../setup/05-public-dns.md) · [ARMのスロットリング](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling)
+ACMEの発行・再試行は共有ドメインの注文枠を消費する。環境並行構築ではARM・DNS更新・RBAC付与・登録のスロットリングと再開を試験する。 [公開DNSと発行手順](../../../setup/02-public-dns.md) · [ARMのスロットリング](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling)

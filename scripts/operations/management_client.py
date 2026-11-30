@@ -164,7 +164,7 @@ def load_inventory():
 def validate_inventory(inventory):
     """構築出力から生成する内部inventoryのscopeも、VM内と同じ規則で検査する。"""
     if (not isinstance(inventory, dict) or inventory.get('schemaVersion') != 1
-            or not _guid(inventory.get('subscriptionId')) or not _guid(inventory.get('azureTenantId'))
+            or not _guid(inventory.get('subscriptionId')) or not _guid(inventory.get('tenantId'))
             or not _guid(inventory.get('managementPrincipalId'))):
         raise MaintenanceError('A complete constructed-resource maintenance inventory is required')
     scope = '/subscriptions/' + inventory['subscriptionId'] + '/resourceGroups/'
@@ -261,7 +261,7 @@ class OperatorIdentity:
             raise MaintenanceError('An explicit operator Entra object ID is required')
         self.inventory, self.transport, self.tokens = inventory, transport, {}
         self.operator_object_id = operator_object_id.casefold()
-        self.tenant_id = inventory['azureTenantId'].casefold()
+        self.tenant_id = inventory['tenantId'].casefold()
         self.run = run or subprocess.run
         self.verified = False
 
@@ -567,26 +567,6 @@ def app_logs(inventory, resource_id, kind, revision, replica, container, tail, i
     _log_capture(prefix + path, token, tail, transport, output)
 
 
-def environment_logs(inventory, resource_id, tail, identity, transport, output):
-    _valid_tail(tail)
-    target = owned_target(inventory, 'environments', resource_id)
-    metadata = _arm_metadata(target, APP_API, identity, transport)
-    endpoint = metadata.get('properties', {}).get('eventStreamEndpoint')
-    expected = _dev_path(target, 'managedEnvironments') + '/eventstream'
-    if endpoint is None:
-        # This fallback, only for a missing endpoint, follows the pinned official
-        # stream_environment_logs implementation. It is not an inferred App URL.
-        location = metadata.get('location')
-        if not isinstance(location, str) or not re.fullmatch(r'[a-zA-Z0-9 ]{1,64}', location):
-            raise MaintenanceError('The ACA environment lacks an official endpoint or valid Azure location')
-        endpoint = 'https://' + location.replace(' ', '').lower() + '.azurecontainerapps.dev' + expected
-    endpoint = _dev_endpoint(endpoint)
-    if not urlsplit(endpoint).path.casefold().endswith(expected.casefold()):
-        raise MaintenanceError('The environment stream endpoint belongs to another resource')
-    token = _operation_token(target, APP_API, identity, transport)
-    _log_capture(endpoint, token, tail, transport, output)
-
-
 def job_logs(inventory, resource_id, execution, replica, container, tail, identity, transport, output):
     _valid_tail(tail)
     target = owned_target(inventory, 'jobs', resource_id)
@@ -666,7 +646,7 @@ def parser():
     blob.add_argument('--resource-id', required=True)
     blob.add_argument('--container', required=True)
     blob.add_argument('--blob', required=True)
-    query = commands.add_parser('workspace-query')
+    query = commands.add_parser('workspace-query', help='Query stored logs with Log Analytics read permission')
     query.add_argument('--resource-id', required=True)
     query.add_argument('--query-file', required=True)
     sql = commands.add_parser('sql-query', help='Protected SQL batch on a constructed database as the named operator')
@@ -674,21 +654,18 @@ def parser():
     sql.add_argument('--query-file', required=True)
     sql.add_argument('--seconds', type=int, default=60)
     sql.add_argument('--max-rows', type=int, default=1000)
-    app = commands.add_parser('app-logs')
+    app = commands.add_parser('app-logs', help='Live App logs with a temporary App-scoped Dev API grant')
     app.add_argument('--resource-id', required=True)
     app.add_argument('--type', choices=('console', 'system'), required=True)
     for name in ('revision', 'replica', 'container'):
         app.add_argument('--' + name)
     app.add_argument('--tail', type=int, default=50)
-    environment = commands.add_parser('environment-logs')
-    environment.add_argument('--resource-id', required=True)
-    environment.add_argument('--tail', type=int, default=50)
-    job = commands.add_parser('job-logs')
+    job = commands.add_parser('job-logs', help='Live Job logs with a temporary Job-scoped Dev API grant')
     job.add_argument('--resource-id', required=True)
     for name in ('execution', 'replica', 'container'):
         job.add_argument('--' + name, required=True)
     job.add_argument('--tail', type=int, default=50)
-    execute = commands.add_parser('app-exec', help='Explicit App command; command exit status is not asserted by this protocol')
+    execute = commands.add_parser('app-exec', help='Explicit App command with a temporary App-scoped Dev API grant')
     execute.add_argument('--resource-id', required=True)
     for name in ('revision', 'replica', 'container'):
         execute.add_argument('--' + name, required=True)
@@ -729,8 +706,6 @@ def main(argv=None):
         elif arguments.operation == 'app-logs':
             app_logs(inventory, arguments.resource_id, arguments.type, arguments.revision, arguments.replica,
                      arguments.container, arguments.tail, identity, transport, output)
-        elif arguments.operation == 'environment-logs':
-            environment_logs(inventory, arguments.resource_id, arguments.tail, identity, transport, output)
         elif arguments.operation == 'job-logs':
             job_logs(inventory, arguments.resource_id, arguments.execution, arguments.replica, arguments.container,
                      arguments.tail, identity, transport, output)

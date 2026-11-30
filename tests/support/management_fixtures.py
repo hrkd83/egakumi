@@ -6,7 +6,7 @@ def maintenance_metadata(subscription_id):
     return {
         'principalId': '55555555-5555-4555-8555-555555555555',
         'roleDefinitionIds': {key: scope + f'{index}0000000-0000-4000-8000-000000000000'
-                              for index, key in enumerate(('appLogs', 'appExec', 'environmentLogs', 'jobLogs'), 1)},
+                              for index, key in enumerate(('appLiveLogs', 'appExec', 'jobLiveLogs'), 1)},
     }
 
 
@@ -16,7 +16,7 @@ def client_inventory(config):
     service = base + config['resourceGroupNames']['svc'] + '/providers/'
     monitor = base + config['resourceGroupNames']['monitor'] + '/providers/'
     return {
-        'schemaVersion': 1, 'subscriptionId': config['subscriptionId'], 'azureTenantId': config['azureTenantId'],
+        'schemaVersion': 1, 'subscriptionId': config['subscriptionId'], 'tenantId': config['tenantId'],
         'managementPrincipalId': maintenance_metadata(config['subscriptionId'])['principalId'],
         'managementVmId': base + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt',
         'applications': [service + 'Microsoft.App/containerApps/ca-' + config['resourceStem'] + '-portal'],
