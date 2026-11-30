@@ -16,7 +16,6 @@
 | `location` | 公開例のAzureリージョン | ネットワーク・APIM・管理VM等 |
 | `foundryLocation` | 公開例のAzureリージョン | Foundry 4つ、Document Intelligence、これらの診断を保存する監査Storageのリージョン。モデル・サービスの提供と利用枠を確認 |
 | `network.addressSpaces` | 公開例10.40系の独立した合成CIDR | VNet。利用者のIP計画を確認 |
-| `network.stagingClientAddressPrefixes` | `stg` 必須。管理者用IPv4 CIDRを1件以上 | App GatewayのHTTP/HTTPS入口の許可元。稼働確認には管理者用の接続元を使う |
 | `network.subnetPrefixes.agw` | VNet内IPv4 CIDR | AppGW |
 | `network.subnetPrefixes.pep` | VNet内IPv4 CIDR | Private Endpoint |
 | `network.subnetPrefixes.firewall` | VNet内IPv4 CIDR | AzureFirewallSubnet |
@@ -57,7 +56,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 ### 公開例のVNet割り当て
 
-3環境の公開例は、初回から5つの `/24` をVNetの `addressSpaces` に登録します。8つのサブネットは最初の4区画に配置します。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
+3環境の公開例は、初回から5つの `/24` をVNetの `addressSpaces` に登録します。9つのサブネットは最初の4区画に配置します。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
 
 | 区画 | paramsのキー | CIDRの公開例 | サブネット名 |
 | --- | --- | --- | --- |

@@ -71,20 +71,11 @@ def entra_authentication_settings(config: dict) -> dict:
     authentication = gateway.get("authentication", {})
     if not isinstance(authentication, dict):
         raise ValueError("gateway.authentication must be an object")
-    staging = config.get("capacityProfile") == "stg"
     if "entra" not in authentication:
-        if staging:
-            raise ValueError("APIM staging requires Entra authentication")
         # Entra設定を持たない既存キー構成だけは互換性を維持する。
         return {"enabled": False}
     from .configuration import _entra_authentication, entra_tenant_id
-    normalized = copy.deepcopy(authentication["entra"])
-    required_app_role = normalized.pop("requiredAppRole", None) if isinstance(normalized, dict) else None
-    if required_app_role != (STAGING_ACCESS_ROLE if staging else None):
-        raise ValueError("APIM staging requires the fixed Entra app role")
-    settings = _entra_authentication(normalized)
-    if required_app_role is not None:
-        settings["requiredAppRole"] = required_app_role
+    settings = _entra_authentication(copy.deepcopy(authentication["entra"]))
     login = authentication.get("credentialLogin")
     if login is not None and not isinstance(login, dict):
         raise ValueError("gateway.authentication.credentialLogin must be an object")
@@ -129,6 +120,7 @@ def _entra_policy_settings(settings: dict | None) -> dict | None:
         raise ValueError("Entra authentication enabled must be a boolean")
     if set(settings) - {"enabled", "tenantId", "audience", "requiredScope", "apiNames", "userLimits", "requiredAppRole"}:
         raise ValueError("Entra authentication contains unsupported settings")
+    # 旧配備のチェックポイントを照合するため、既存のロール付きポリシーを検査する。
     if "requiredAppRole" in settings and (not settings.get("enabled") or settings["requiredAppRole"] != STAGING_ACCESS_ROLE):
         raise ValueError("Entra authentication requires the fixed staging access role")
     if not settings.get("enabled", False):

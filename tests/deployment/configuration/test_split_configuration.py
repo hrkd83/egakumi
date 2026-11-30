@@ -7,12 +7,14 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from uuid import UUID
 from tests.support.schema_helpers import local_schema_validator, read_schema, schema_path
 from tests.support.configuration_fixtures import bind_credential_fixture_id, fixture, profile_options, public_parameters
 from tests import REPOSITORY
 
 CORE = REPOSITORY
 from deployment.helpers.capacity_profiles import compose_capacity_options
+from deployment.helpers.apim_authentication import entra_authentication_settings
 from deployment.helpers.configuration import (ConfigurationError, build_bicep_configuration,
                            load_configuration, load_configuration_source,
                            normalize_configuration, PARAMETER_OWNED_PATHS)
@@ -400,6 +402,23 @@ class SplitConfigurationTests(unittest.TestCase):
             with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "must declare its capacityProfile"):
                 compose_capacity_options(path, raw)
 
+    def test_standard_staging_and_production_use_the_same_entra_contract(self):
+        for profile in ("stg", "prod"):
+            with self.subTest(profile=profile):
+                parameters = self.standard_parameters(profile)
+                parameters["portal"]["authentication"] = {"clientId": str(UUID(int=123, version=4))}
+                self.write(self.parameters, parameters)
+
+                config = load_configuration(self.parameters)
+                gateway = entra_authentication_settings(config)
+
+                self.assertEqual(config["capacityProfile"], profile)
+                self.assertTrue(gateway["enabled"])
+                self.assertEqual(gateway["requiredScope"], "Gateway.Invoke")
+                self.assertNotIn("requiredAppRole", gateway)
+                self.assertEqual(config["portal"]["authentication"]["tenantId"], config["entraTenantId"])
+                self.assertNotIn("requiredAppRole", config["portal"]["authentication"])
+
     def test_standard_capacity_rejects_missing_values_instead_of_falling_back(self):
         paths = (
             ("capacity",),
@@ -418,6 +437,14 @@ class SplitConfigurationTests(unittest.TestCase):
             self.write(self.parameters, parameters)
             with self.subTest(path=path), self.assertRaisesRegex(ConfigurationError, "capacity"):
                 load_configuration(self.parameters)
+
+    def test_short_audit_tiering_requires_an_archive_compatible_storage_sku(self):
+        self.write(self.parameters, self.standard_parameters("stg"))
+        raw = load_configuration_source(self.parameters)
+        raw["monitoring"]["auditStorageSku"] = "Standard_ZRS"
+
+        with self.assertRaisesRegex(ConfigurationError, r"monitoring\.auditStorageSku.*Archive tier"):
+            normalize_configuration(raw)
 
     def test_standard_capacity_rejects_unsupported_sizing_and_unowned_settings(self):
         invalid = (

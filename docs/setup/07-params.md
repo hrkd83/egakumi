@@ -25,7 +25,7 @@
 
 ## 7-2. 環境別paramsと自動生成IDを確認する
 
-第1章の[準備コマンド](01-prerequisites.md#1-5-環境別のローカル領域を準備する)で、選んだ公開exampleからparamsを作成します。本番向けの標準構成は`--profile prod`を選びます。管理者だけが使う検証は `stg`、開発は `dev` を選びます。環境名は最大4文字、製品名は最大12文字です。環境名はSKUの選択とは独立です。
+第1章の[準備コマンド](01-prerequisites.md#1-5-環境別のローカル領域を準備する)で、選んだ公開exampleからparamsを作成します。本番は `--profile prod`、ステージング検証は `stg`、開発は `dev` を選びます。環境名は最大4文字、製品名は最大12文字です。環境名はSKUの選択とは独立です。
 
 ```sh
 export DEPLOY_LOCAL_DIRECTORY="$(pwd)/.local/${DEPLOY_ENVIRONMENT}"
@@ -46,8 +46,8 @@ APIM名・用途別WAF名・EntraのCM戻り先・ライフサイクル所有確
 
 ## 7-3. 環境の値を記入する
 
-1. `subscriptionId`・`azureTenantId`・`entraTenantId`・製品／環境名・3リージョンを確定する。
-2. `network.addressSpaces`と`network.subnetPrefixes`をIP計画へ合わせる。[公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て)を参考に、導入先で使用可能な範囲を確認する。`stg` では `network.stagingClientAddressPrefixes` に管理者が実際に使う接続元IPv4 CIDRを指定する。
+1. `subscriptionId`・`azureTenantId`・`entraTenantId`・製品／環境名と、基盤の `location`・Foundry の `foundryLocation` を確定する。
+2. `network.addressSpaces`と`network.subnetPrefixes`をIP計画へ合わせる。[公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て)を参考に、導入先で使用可能な範囲を確認する。公開入口の接続元を絞る場合は、構築後にAzureポータルで設定する。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 3. Gateway／Portalの公開FQDN、APIM発行者、監視通知先、ACME連絡先を記入する。証明書DNS名は公開FQDN2件から自動生成する。
 4. 第05章と第06章で確認したDNS側Subscription IDとUAMIの完全なResource IDを設定する。DNS-01プラグインは資材でAzureへ固定する。
 5. `management.adminUsername`を設定する。保守時の本人権限は[管理VMの運用](../operations/management-vm-access.md)に従う。

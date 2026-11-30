@@ -6,7 +6,7 @@
 
 ## CMのWeb戻り先を確認する
 
-[第01章](01-prerequisites.md)で環境別paramsのひな型とAPIM識別子を準備してから、リポジトリのルートで実行します。このコマンドはローカルのBicep CLIで登録用の名前とURIを計算します。
+[第01章](01-prerequisites.md)で用意した環境別paramsにAPIM識別子が保存されていることを確認し、`productName`・`environmentName`・`gateway.publicHostName`を導入先の値に揃えます。そのうえで、リポジトリのルートで実行します。このコマンドはローカルのBicep CLIで登録用の名前とURIを計算します。
 
 ```sh
 python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FILE"

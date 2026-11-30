@@ -86,10 +86,6 @@ class ParameterIpOwnershipTests(unittest.TestCase):
             options, parameters = public_documents(name)
             network = copy.deepcopy(parameters["network"])
             with self.subTest(name=name):
-                if name == "stg":
-                    staging_sources = network.pop("stagingClientAddressPrefixes")
-                    self.assertTrue(staging_sources)
-                    self.assertTrue(all(ip_network(prefix).prefixlen > 0 for prefix in staging_sources))
                 expected = json.loads(json.dumps(NETWORK_INPUTS).replace("10.40.", f"10.{octet}."))
                 self.assertEqual(network, expected)
                 self.assertNotIn("firewall", parameters["network"])

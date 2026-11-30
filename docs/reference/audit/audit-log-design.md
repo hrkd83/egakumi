@@ -52,7 +52,7 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 
 ## 構築リソースの診断一覧
 
-配備するすべてのリソースを対象に、下表のいずれかへ分類する。列挙した監査分類を各リソースの診断設定で有効にする。ゲストログとApplication Insightsは固有の収集経路を使う。メトリクスやトラブルシューティング用のログは、日常監視に必要なものだけをLog Analyticsへ送り、7年保管の対象は下表で明示する。
+配備するすべてのリソースを対象に、下表のいずれかへ分類する。列挙した監査分類を各リソースの診断設定で有効にする。ゲストログとApplication Insightsは固有の収集経路を使う。メトリクスやトラブルシューティング用のログは、日常監視に必要なものだけをLog Analyticsへ送り、監査Blobに保管する対象は下表で明示する。
 
 | 配備 | リソースとスコープ | Log Analyticsで取得するもの | 本番の7年保管 |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 
 ## 保持と運用
 
-- **Log Analyticsは3環境とも90日**。対象テーブルはAnalyticsプランとし、テーブル個別の保持が上書きされていないことを読み戻す。監査BlobはGRS・Locked WORMと保護付き追記を使い、保持期間は `prod`・`stg` が2,557日、`dev` が7日。長期保管の対象は取り込み時からBlobにも保存し、Log Analyticsの保持期間を過ぎた記録は保存期間内にBlobで調べる。 [Log Analyticsの設定](../../../infra/config/capacity/azure-monitor.json) · [監査Storageの設定](../../../infra/config/capacity/storage.json)
+- **Log Analyticsは3環境とも90日**。対象テーブルはAnalyticsプランとし、テーブル個別の保持が上書きされていないことを読み戻す。監査BlobはGRS・Locked WORMと保護付き追記を使い、保護期間は `prod` が2,557日、`stg` と `dev` が21日。保管対象は取り込み時からBlobにも保存する。本番ではLog Analyticsの保持期間を過ぎた記録をBlobの保護期間内に調べられる。 [Log Analyticsの設定](../../../infra/config/capacity/azure-monitor.json) · [監査Storageの設定](../../../infra/config/capacity/storage.json)
 - **保管経路は監査分類ごとに一つ**。変換が必要な表とApplication Insights経由の表はData Export。標準診断から並行保管する場合は発生元と同リージョン、Data Exportはワークスペースと同リージョンのStorageを使う。既存の信頼済みサービス例外でAzure Monitorの書き込みを認め、読み取りはPrivate EndpointとRBACで担当者に限定する。
 - **Foundry本文の7年保管は現物で受入**。`AppGenAIContent` は既存のエクスポート設定に含まれていない。エージェントを追加するときに合成用のトレースでテーブルを確認し、90日の保持とData Exportを設定してから利用者に公開する。設定の作成結果に加え、保護付き設定のまま合成の入力・出力が `am-*` のBlobに届くことを確認する。標準の継続配送が成立しない場合は、本文の長期保管を未対応と記録し、別の実装判断にする。
 - **配送エラーを監視する**。Data Exportは最大12時間再試行し、重複・未達が起こり得る。標準の失敗メトリクスとテーブルの最終着信時刻を確認し、障害時は90日以内にAzure Monitorのクエリから対象期間の記録を抽出してWORMへ補完する。標準構築に常駐保存ワーカーや定期移送Jobは追加しない。

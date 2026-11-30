@@ -2,7 +2,7 @@
 
 前：[08. 共用基盤を構築](08-build-infra.md) · [README](../../README.md) · 次：[10. ハブ＆スポーク（任意）](10-hub-spoke.md) · [11. Gatewayを配備](11-deploy-gateway.md)
 
-[第08章](08-build-infra.md#8-5-基盤構築の完了を確認する)で取得した公開証明書2枚を、認証用の`entraTenantId`の各アプリに登録します。この作業はEntraの登録・同意の権限を持つ担当が実施します。公開`.cer`だけを渡し、秘密の署名鍵はKey Vault内で管理します。
+[第08章](08-build-infra.md#8-5-基盤構築の完了を確認する)で取得した公開証明書2枚を、認証用の`entraTenantId`の各アプリに登録します。証明書の登録とPortalアプリの構成は全プロファイルで共通です。この作業はEntraの登録・同意の権限を持つ担当が実施します。公開`.cer`だけを渡し、秘密の署名鍵はKey Vault内で管理します。
 
 | 基盤の配備出力 | Entraでの登録先 | 確認すること |
 | --- | --- | --- |
@@ -88,13 +88,7 @@ Portalログインで要求する`openid profile email`はOIDCのscopeです。A
 6. 必要な管理者同意を実施し、許可の種類・対象API・同意状態を確認します。Entra担当が必要とする申請・承認は組織の手続きに従います。
 7. 「概要」のDirectory tenant IDとApplication client IDを構築担当へ安全に渡します。Object IDをClient IDの代わりに入力しません。利用者割当必須や条件付きアクセスがある場合は、受入用の利用者も許可されていることを確認します。
 
-同じ作業の最後に、2件のWeb戻り先、公開証明書と期限、OIDCの委任アクセス許可、APIの`Gateway.Invoke`、管理者同意、受入利用者の割当を保存後の画面で再確認します。構築担当へはDirectory tenant ID・新PortalのApplication client IDと、この確認が完了した結果を引き継ぎます。登録だけをPortalログインやPortalのAPI試用の成功に数えません。
-
-### stgの管理者アクセス
-
-`stg` 専用のアプリ登録で「アプリ ロール」から、表示名を任意、許可するメンバーの種類を「ユーザー/グループ」、値を `Gateway.Staging.Access` として有効なロールを作成します。「エンタープライズ アプリケーション」から同じアプリを開き、「ユーザーとグループ」で管理者・承認済み検証ユーザーにこのロールを割り当てます。「プロパティ」の「割り当てが必要ですか」も有効にします。グループ割当を利用できない場合はユーザーを個別に割り当てます。
-
-Portalはサインイン時にPortal宛てのIDトークンでこのロールを確認します。同じ管理者がGateway試用を行えるよう、[APIアプリ側の割当](02-entra-api.md#stgの管理者アクセス)も確認します。
+同じ作業の最後に、2件のWeb戻り先、公開証明書と期限、OIDCの委任アクセス許可、APIの`Gateway.Invoke`、管理者同意を保存後の画面で再確認します。構築担当へはDirectory tenant ID・新PortalのApplication client IDと、この確認が完了した結果を引き継ぎます。登録だけをPortalログインやPortalのAPI試用の成功に数えません。
 
 ## 登録情報をparamsに追加する
 

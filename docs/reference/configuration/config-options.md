@@ -14,7 +14,7 @@ Portal認証証明書はparamsの`portal.certificate`で設定し、KV自己署�
 | 正本 | 主な初期構成 | 選ぶときの確認 |
 | --- | --- | --- |
 | `infra/config/prod.json` | 本番用SKU・ゾーン、約7年の監査保持 | SKU・ゾーンと保護の受入条件 |
-| `infra/config/stg.json` | 本番と同じSKUと保護、管理者用入口 | 接続元IPv4 CIDRとEntraアプリロール |
+| `infra/config/stg.json` | 本番と同じ公開入口と認証方式 | ステージングの機能受入条件 |
 | `infra/config/dev.json` | APIM Developer、短い監査保持 | 機能確認と撤去の条件 |
 
 [第07章](../../setup/07-params.md)の準備コマンドが、profileに対応する正本の相対パスをparamsの`configFile`に設定します。SKU・ゾーン・Foundryのモデル定義などは、選択したprofileに合わせて[サービス別JSON](../../../infra/config/capacity/)から合成します。App Gateway・APIM・Broker・Broker SQLの数量は、標準値を記入済みの公開例をもとに、保護paramsの `capacity` で指定します。 [容量の入力項目](parameters.md#環境ごとに確定する容量)
@@ -168,7 +168,7 @@ API公開前には、通常HTTP用の配備出力`ingressSecrets`と、常設L7�
 | --- | --- |
 | `gateway.authentication.entra.userLimits` | requestRate=1000／60秒、tokensPerMinute=null、tokenQuota=null |
 | `gateway.authentication.credentialLogin` | providerNames=`["graph-delegated"]`と共通セッション値。明示transactionLifetimeSeconds=600秒を保持 |
-| `credentialProviders.graphDelegated` | displayName=`Delegated Graph connection`、定義済みのGraph委任scope、接続プールは `prod` で12×8,000、`stg` で2×1,000、`dev` で2×100 |
+| `credentialProviders.graphDelegated` | displayName=`Delegated Graph connection`、定義済みのGraph委任scope、全プロファイルで12プール・各8,000件の接続登録枠 |
 | `credentialProviders.additional[]` | name・displayName・identityProvider・scopesとプロトコル別定義。params側登録と1対1照合 |
 
 Graphと本人接続窓口のClient IDはparamsに、標準の秘密ファイル参照はconfigに設定します。標準Graph名・プロトコル・tenant・Graph URL・本人ID契約は資材固定です。追加の接続設定は、対応するプロバイダー登録と合わせて確認します。
@@ -211,7 +211,8 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 | `monitoring.workspaceDailyQuotaGb` | `-1` | 日次取り込み上限、GB。-1は上限なし。 |
 | `monitoring.auditStorageSku` | 全環境：`"Standard_GRS"` | 監査Storageの冗長化SKU。 |
 | `monitoring.auditImmutabilityMode` | 全環境：`"Locked"` | Disabled/Unlocked/Locked。Lockedは保持期間中解除できず、撤去が停止する。 |
-| `monitoring.auditRetentionDays` | `prod`・`stg`：`2557`／`dev`：`7` | 不変保管で削除を保護する日数。ファイルの自動削除期限ではない。Disabled時はポリシー未適用。 |
+| `monitoring.auditRetentionDays` | `prod` は `2557`、`stg` と `dev` は `21` | 監査Blobの不変保護期間と本文監査索引を作成後の日数で削除する条件に使う。監査本文はWORMの保護期限後に運用で削除する。Disabled時は不変保護ポリシーを適用しない。 |
+| `monitoring.auditPayloadTiers` | `prod` は `1`・`1095`・`30`、`stg` と `dev` は `1`・`16`・`2` | `coldAfterCreationDays` はColdへ移すまでの作成後日数。`archiveAfterModificationDays` と `archiveAfterTierChangeDays` はArchiveへ移すために両方満たす最終更新後・最終層変更後の日数。 |
 | `monitoring.appInsightsDailyCapGb` | `100` | Application Insightsの日次上限。Log Analyticsの上限と独立する。 |
 | `monitoring.appInsightsIngestionWarningGb` | `80` | 日次取り込み量の警告値。課金停止上限ではない。 |
 | `monitoring.enableLogAlerts` | 全環境：`true` | ログ検索アラートを有効化。着信・権限の反映後に発報を確認する。 |

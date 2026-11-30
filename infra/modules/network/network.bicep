@@ -43,7 +43,6 @@ param diagnosticSettingProperties object
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
 var subnetNames = loadJsonContent('subnet-names.json')
-var clientIngressPrefixes = config.?stagingClientAddressPrefixes ?? ['0.0.0.0/0']
 
 var addressSpaces = config.?addressSpaces ?? ['10.40.0.0/24', '10.40.1.0/24', '10.40.2.0/24', '10.40.3.0/24', '10.40.4.0/24']
 var subnetPrefixes = config.?subnetPrefixes ?? {
@@ -76,8 +75,8 @@ var nsgDefinitions = [
     key: 'agw'
     suffix: 'agw'
     rules: [
-      allowRule('allow-client-http-ingress', nsgPriorities.groups.agw.rules['allow-client-http-ingress'].priority, 'Inbound', 'Tcp', clientIngressPrefixes, [subnetPrefixes.agw], ['80'])
-      allowRule('allow-client-https-ingress', nsgPriorities.groups.agw.rules['allow-client-https-ingress'].priority, 'Inbound', 'Tcp', clientIngressPrefixes, [subnetPrefixes.agw], ['443'])
+      allowRule('allow-client-http-ingress', nsgPriorities.groups.agw.rules['allow-client-http-ingress'].priority, 'Inbound', 'Tcp', ['0.0.0.0/0'], [subnetPrefixes.agw], ['80'])
+      allowRule('allow-client-https-ingress', nsgPriorities.groups.agw.rules['allow-client-https-ingress'].priority, 'Inbound', 'Tcp', ['0.0.0.0/0'], [subnetPrefixes.agw], ['443'])
       allowRule('allow-gateway-manager-ingress', nsgPriorities.groups.agw.rules['allow-gateway-manager-ingress'].priority, 'Inbound', 'Tcp', ['GatewayManager'], ['*'], ['65200-65535'])
       allowRule('allow-azure-load-balancer-ingress', nsgPriorities.groups.agw.rules['allow-azure-load-balancer-ingress'].priority, 'Inbound', '*', ['AzureLoadBalancer'], ['*'], ['*'])
     ]

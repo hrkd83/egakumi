@@ -43,17 +43,25 @@ class ImmutabilityTests(unittest.TestCase):
             self.assertFalse(transport.mutations())
 
     def test_all_locked_policies_are_retained_without_put(self):
-        transport = ScriptedTransport([response_policy("Locked")])
-        self.assertEqual(lifecycle.prepare_immutability(self.storage, transport),
-                         self.storage["immutabilityPolicyIds"])
-        self.assertFalse(transport.mutations())
+        for requested_days in (2557, 7):
+            with self.subTest(requested_days=requested_days):
+                requested = {**self.storage, "retentionInDays": requested_days}
+                transport = ScriptedTransport([response_policy("Locked", days=2557)])
+                self.assertEqual(lifecycle.prepare_immutability(requested, transport),
+                                 self.storage["immutabilityPolicyIds"])
+                self.assertFalse(transport.mutations())
 
     def test_retained_locked_policy_must_meet_requested_retention_and_append_settings(self):
-        for before in (response_policy("Locked", days=2556), response_policy("Locked", append=False)):
-            with self.subTest(properties=before["body"]["properties"]):
+        for requested_days, before in (
+            (2557, response_policy("Locked", days=2556)),
+            (2557, response_policy("Locked", append=False)),
+            (21, response_policy("Locked", days=7)),
+        ):
+            with self.subTest(requested_days=requested_days, properties=before["body"]["properties"]):
                 transport = ScriptedTransport([before])
+                requested = {**self.storage, "retentionInDays": requested_days}
                 with self.assertRaisesRegex(lifecycle.DeploymentError, "retention/append"):
-                    lifecycle.prepare_immutability(self.storage, transport)
+                    lifecycle.prepare_immutability(requested, transport)
                 self.assertFalse(transport.mutations())
 
     def test_unknown_policy_state_is_not_treated_as_safe_to_update(self):

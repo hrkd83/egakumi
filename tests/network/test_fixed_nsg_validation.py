@@ -36,7 +36,6 @@ def fixture_config():
 
 def fixture_bindings(config):
     bindings = {'subnets': copy.deepcopy(config['network']['subnetPrefixes']),
-            'agwClientSources': nsg._agw_client_sources(config),
             'ips': {'apim': '10.70.2.68', 'portal': '10.70.2.196', 'management': '10.70.2.132',
                     'broker': str(ip_network(config['network']['subnetPrefixes']['broker'])[4]),
                     'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'},
@@ -273,18 +272,25 @@ class FixedNsgValidationTests(unittest.TestCase):
                         priorities = {(rule['direction'], rule['priority']) for rule in rules.values()}
                         self.assertEqual(len(priorities), len(rules))
 
-    def test_staging_nsg_requires_approved_client_sources_on_both_listener_ports(self):
-        config = fixture_config()
-        config['capacityProfile'] = 'stg'
-        config['network']['stagingClientAddressPrefixes'] = ['203.0.113.128/26']
-        transport = MemoryTransport(config)
-        nsg.verify_fixed_nsg_after_deployment(config, transport)
+    def test_all_profiles_accept_the_same_application_gateway_listener_sources(self):
+        for profile in ('dev', 'stg', 'prod'):
+            with self.subTest(profile=profile):
+                config = {**fixture_config(), 'capacityProfile': profile}
+                transport = MemoryTransport(config)
+                nsg.verify_fixed_nsg_before_deployment(config, transport)
+                nsg.verify_fixed_nsg_after_deployment(config, transport)
 
-        open_config = copy.deepcopy(config)
-        open_config.pop('capacityProfile')
-        unrestricted = MemoryTransport(open_config)
-        with self.assertRaises(nsg.FixedNsgError):
-            nsg.verify_fixed_nsg_before_deployment(config, unrestricted)
+    def test_narrowed_application_gateway_listener_stops_redeployment_before_writes(self):
+        for suffix in ('http', 'https'):
+            with self.subTest(listener=suffix):
+                transport = MemoryTransport(self.config)
+                rules = transport.resources[transport.nsg_id('agw')]['properties']['securityRules']
+                listener = next(rule for rule in rules if rule['name'] == f'allow-client-{suffix}-ingress')
+                listener['properties']['sourceAddressPrefix'] = '203.0.113.128/26'
+
+                with self.assertRaisesRegex(nsg.FixedNsgError, 'manually modified'):
+                    nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+                self.assertFalse(transport.mutations())
 
     def setUp(self):
         self.config = fixture_config()

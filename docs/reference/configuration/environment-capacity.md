@@ -7,40 +7,50 @@
 | 環境 | 利用者 | 機能と容量 | 受入 |
 | --- | --- | --- | --- |
 | `prod` | 本番利用を認可した利用者 | 全機能を有効化し、本番の処理量、同時接続、縮退時の容量を確保 | 通常ピーク500 RPS・同時SSE 12,000本を60分、ストレス1,000 RPS・同時SSE 24,000本を15分、平均60秒のSSEを混在させる試験、240秒超および15分のSSE |
-| `stg` | 指定した管理者と承認済みの検証ID | `prod` と同じSKU・ポリシー・閉域接続・診断・保全・ゾーン設定方式。ユニット数やレプリカ数などの容量を最小化 | 同じ認証・検査・公開経路で機能受入。容量受入をここで実施するときは、試験中だけ `prod` と同じ容量とバックエンド条件に合わせる |
-| `dev` | 指定した開発者・検証ID | 本番と同じ認証・API・ネットワーク制御・診断・保全の機能を使える最小構成。SKUを下げる場合は、必要機能と運用手順が成立するSKUを選ぶ | 開発時の構築、API・モデル試用、保守・復旧手順の機能受入 |
+| `stg` | ステージングの検証利用者 | 本番相当のアクセス制御・閉域接続を小規模な容量で運用。監査本文の保管・層移行・復元・保護期限後の削除を短い周期で検証 | 認証・検査・公開経路の機能受入。容量受入を行う場合は `prod` の容量とバックエンド条件に合わせる |
+| `dev` | 指定した開発者・検証ID | 認証・API・ネットワーク制御・監査を開発向けの小規模な容量で運用。監査本文の層移行・復元を短い周期で検証 | 開発時の構築、API・モデル試用、保守・復旧手順の機能受入 |
 
 ## 公開例の初期配備値
 
 | 対象 | `prod` | `stg` | `dev` |
 | --- | --- | --- | --- |
 | [App Gateway・WAF](capacity/application-gateway.md) | `WAF_v2`、Prevention、20〜30インスタンス | `WAF_v2`、Prevention、1〜2 | `WAF_v2`、Prevention、1〜2 |
-| [Firewall・Policy](capacity/firewall.md) | Premium、TLS検査、IDPS `Deny`、標準の自動スケール | 同左 | 同左 |
-| [APIM](capacity/apim.md) | Classic Premium、12ユニット、内部VNet統合、自動ゾーン分散 | 同SKU・同統合・同ゾーン方式、1ユニット | Classic Developer、内部VNet統合、1ユニット |
-| [Foundry・Document Intelligence](capacity/foundry.md) | language・audio・creative・workflowの4アカウントに12・5・5・6件を配備。文書解析用に `FormRecognizer` `S0` 1件を作成。各モデルは最小容量で始め、公開前にクォータと処理量に合わせて調整 | 同じリソース構成・SKU・モデル／版／配備種別。初期容量は配備ごとの最小値。接続先ごとの経路も少量で検証 | 同じリソース構成・SKU・モデル／版／配備種別。初期容量は配備ごとの最小値。同じバックエンド機能を確認 |
-| [ACA](capacity/container-apps.md) | 機能ごとにCPU・メモリ・レプリカ数を配備 | 同じWorkload Profiles環境。常駐アプリのレプリカを縮小 | 開発・試用に必要な最小容量 |
-| [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | 同左 | 同左 |
-| [Azure SQL](capacity/azure-sql.md) | 共有論理サーバー1つ、DBはBroker `GP_Gen5_4`、Portal認証 `GP_Gen5_2`。 | 同じGeneral Purpose、Broker・Portal認証は各 `GP_Gen5_2` | Broker `GP_Gen5_2`。Portal認証はBasic 5 DTU |
-| [Key Vault](capacity/key-vault.md) | Standard。公開TLS用、業務用、APIM専用、OBO署名用の4用途を分離。 | 同左 | 同左 |
-| [ACR](capacity/acr.md) | Premium 1個・Private Endpoint・公開アクセス無効 | 同左 | 同左 |
-| [標準監査ストレージ](capacity/storage.md) | 用途別2アカウントのStorageV2 `Standard_GRS`、Locked WORM 2,557日 | 同左 | 同じ保全・復元機能を用意し、Locked WORMは合成データで7日の初期値。StorageV2 `Standard_GRS` |
-| [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、90日 | Premium 1 PU、16パーティション、7日 | Standard 1 TU、8パーティション、7日 |
-| [Azure Monitor](capacity/azure-monitor.md) | Log Analytics `PerGB2018` 1つ・90日、ワークスペース型Application Insights、診断・Data Export。ワークスペースは日次上限なし。Application Insightsは100 GB/日、80 GBで警報 | 同左 | 同じ収集・検索・エクスポートを検証 |
-| [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB、閉域保守・ACRビルド | 同左 | 同じ保守・ビルド手順を維持する初期値として同左 |
-| [ネットワークとDNS](capacity/network.md) | VNet、サブネット、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS。公開Azure DNSゾーンは事前準備 | 同じネットワーク機能、入口は管理者用の接続元に限定 | 同じネットワーク機能、環境別の接続先 |
-| [Credential Manager・外部API](capacity/credential-manager.md) | 接続登録・認可枠、Entra・Graph・各バックエンドのクォータを個別に確認 | 同じ機能を管理者の負荷で確認 | 同じ機能を最小負荷で確認 |
+| [App Gatewayの公開HTTP／HTTPS](../../operations/network-security-groups.md#appgwagw) | TCP 80・443、初期許可元 `0.0.0.0/0` | TCP 80・443、初期許可元 `0.0.0.0/0` | TCP 80・443、初期許可元 `0.0.0.0/0` |
+| [Gateway・Portalの認証](../identity/gateway-authentication.md) | GatewayはEntra Bearer `Gateway.Invoke` と購読キー。PortalはEntra OIDC | GatewayはEntra Bearer `Gateway.Invoke` と購読キー。PortalはEntra OIDC | GatewayはEntra Bearer `Gateway.Invoke` と購読キー。PortalはEntra OIDC |
+| [Firewall・Policy](capacity/firewall.md) | Premium、TLS検査、IDPS `Deny`、自動スケール | Premium、TLS検査、IDPS `Deny`、自動スケール | Premium、TLS検査、IDPS `Deny`、自動スケール |
+| [APIM](capacity/apim.md) | Classic Premium、12ユニット（入力範囲2〜12）、内部VNet統合、自動ゾーン分散 | Classic Premium、1ユニット（入力範囲1〜12）、内部VNet統合、自動ゾーン方式 | Classic Developer、1ユニット固定、内部VNet統合、可用性ゾーン非対応 |
+| [APIMの管理用Public IP](capacity/apim.md) | 専用Standard IPv4を1個 | 専用Standard IPv4を1個 | 専用Standard IPv4を1個 |
+| [APIMの容量アラート](capacity/apim.md) | Capacity 80%超 | Capacity 80%超 | Capacityアラート対象外 |
+| [Foundry・Document Intelligence](capacity/foundry.md) | language・audio・creative・workflowに12・5・5・6件、モデルごとの最小初期容量。`FormRecognizer` `S0` 1件 | language・audio・creative・workflowに12・5・5・6件、モデルごとの最小初期容量。`FormRecognizer` `S0` 1件 | language・audio・creative・workflowに12・5・5・6件、モデルごとの最小初期容量。`FormRecognizer` `S0` 1件 |
+| [Credential Broker](capacity/container-apps.md) | 1 vCPU・2 GiB／レプリカ、5〜10レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ |
+| [Portal](capacity/container-apps.md) | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ |
+| [本文監査中継](capacity/container-apps.md) | 2 vCPU・4 GiB／レプリカ、25〜50レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ |
+| [Broker SQL](capacity/azure-sql.md) | `GP_Gen5_4`、4 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 |
+| [Portal認証SQL](capacity/azure-sql.md) | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 14日 | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 7日 | Basic 5 DTU、2 GiB、非ゾーン冗長、Geo、PITR 7日 |
+| [Graph委任接続](capacity/credential-manager.md) | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 |
+| [Key Vault](capacity/key-vault.md) | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 |
+| [ACR](capacity/acr.md) | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 |
+| [標準監査ストレージ](capacity/storage.md) | StorageV2 `Standard_GRS` 2個、Locked WORM 2,557日 | StorageV2 `Standard_GRS` 2個、Locked WORM 21日 | StorageV2 `Standard_GRS` 2個、Locked WORM 21日 |
+| [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | `Standard_LRS` | `Standard_LRS` |
+| [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、保持90日 | Premium 1 PU、16パーティション、保持7日 | Standard 1 TU、8パーティション、保持7日 |
+| [Event Hubsの実行時監査ログ](capacity/event-hubs.md) | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` は収集対象外 |
+| [本文監査索引の再走査と削除](../audit/gateway-payload-audit-design.md) | 再走査97日、作成後2,557日超で削除対象 | 再走査14日、作成後21日超で削除対象 | 再走査14日、作成後21日超で削除対象 |
+| [監査本文Blobの層移行](capacity/storage.md) | Hotで着信、作成後1日超でCold、最終更新後1,095日超かつ最終層変更後30日超でArchive | Hotで着信、作成後1日超でCold、最終更新後16日超かつ最終層変更後2日超でArchive | Hotで着信、作成後1日超でCold、最終更新後16日超かつ最終層変更後2日超でArchive |
+| [Azure Monitor](capacity/azure-monitor.md) | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export |
+| [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
+| [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-`stg` でも保護期間中のWORMデータは残る。撤去時は保護されたBlobを保持し、作り直しを繰り返す検証は保持が短い `dev` を使う。 [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。既存環境ではLocked WORMの実値を読み戻す。7日でロック済みの環境を21日の設定で更新するには、承認を得たうえで先に保持期間を延長する。21日を超えて保護されている既存Blobには、有効な保護期限を適用する。 `stg` と `dev` の層移行・復元・削除の試験は初回受入で開始できる。 [短期ライフサイクルの受入](../../setup/13-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
-## 環境の選択とstgへのアクセス
+## 環境の選択と公開入口
 
 - `params/{prod,stg,dev}.example.json` と `infra/config/{prod,stg,dev}.json` を使う。準備コマンドで `--profile prod|stg|dev` を必須にし、サンプルと正本の組を選択する。`environmentName` は従来どおり最大4文字のリソース識別子とし、SKUは名前から推測しない。保護されたparamsの `configFile` は、選択した標準configを指す生成項目とする。初回、再開、個別配備、更新、撤去で同じプロファイルを使う。配備出力とチェックポイントにもプロファイルを記録し、操作前に照合する。
 - paramsは導入先の容量、リージョン、VNet・サブネット、公開名、ID等の環境入力を持つ。paramsの容量は各公開例から引き継ぎ、必須値が欠落していれば設定検証で停止する。configでSKU・ゾーン・冗長化・保持・共通機能と、Foundryのモデル・版・配備SKUを管理する。3環境の公開DNS、Entraアプリ、マネージドID、秘密、運用状態を分ける。ハブに接続するVNetのアドレスは重複させない。
-- `stg` は管理用VPN／踏み台等の承認済み送信元をparamsで必須にする。App GatewayサブネットのHTTP/HTTPS許可をその送信元に絞り、Azureの管理通信と正常性プローブを維持する。初回構築・証明書確認・PortalからのAPI試用で使う既定の内部経路と送信元を実環境相当の経路で確認する。管理経路外からは到達を拒否する。 [App GatewayのNSG要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#inbound-rules)
-- `stg` のPortalとGatewayのBearer認証では、環境専用Entraアプリに割り当てた管理者・検証IDを許可する。必要なアプリロールは受信側でも検証し、環境間のトークンを拒否する。購読キーは機能受入で必要な場合だけ `stg` 専用を発行し、同じ管理経路に限定する。ネットワーク制限、本人認証、RBACは別々に受入確認する。 [Entraアプリの割り当て](https://learn.microsoft.com/en-us/entra/identity-platform/howto-restrict-your-app-to-a-set-of-users)
+- App GatewayサブネットのHTTP/HTTPSの初期許可元は全プロファイルで `0.0.0.0/0`。環境の要件に応じて、構築後にAzureポータルで接続元を絞る。 [公開入口の制限](../../operations/network-security-groups.md#構築後に公開入口を絞る)
+- 各環境のPortalサインインとGatewayのBearer認証には、それぞれの環境用のEntraアプリを使う。トークンの認証テナントと宛先を検証し、Gatewayでは `Gateway.Invoke` も確認する。購読キーは対象環境で必要な場合に発行する。ネットワーク制限、本人認証、RBACは別々に受入確認する。
 
 ## Azureでの受入順序
 
-1. [新規構築手順](../../../README.md#新規クローンから構築する)で共用基盤を構築し、GatewayとPortalを個別に配備する。対象リージョンでSKU、ゾーン、容量枠を確認し、`stg` では接続元とアプリロールの許可・拒否も確認する。
+1. [新規構築手順](../../../README.md#新規クローンから構築する)で共用基盤を構築し、GatewayとPortalを個別に配備する。対象リージョンでSKU、ゾーン、容量枠を確認する。公開入口を絞った環境では、許可範囲の内外から接続を確認する。
 2. 合成バックエンドで通常・ストレス負荷をかけ、RPS、同時SSE、99.9%以上の正常完了、15分のSSE、縮退時の余力を計測する。Foundry・認証・ツールは各サービスの実クォータと実測で確認する。 [負荷試験の判定基準](../../testing/gateway-capacity.md#azureでの受入目標)
 3. 監査中継、[Event Hubs](capacity/event-hubs.md)、Capture、索引Jobを含む標準経路で同じ業務負荷をかける。第三者製品を接続した後は、検査の遅れと追いつく時間も測る。

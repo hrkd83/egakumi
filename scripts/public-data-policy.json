@@ -6555,6 +6555,11 @@
     {
       "path": "docs/images/entra-api-setup/03-register-form.png",
       "sha256": "47180e3f895bc2dc2ace55e35343d495878c25bf816974bb9a217edcb3a1590f",
+      "reason": "Previously reviewed version of the public Entra registration screenshot, retained for history checks."
+    },
+    {
+      "path": "docs/images/entra-api-setup/03-register-form.png",
+      "sha256": "535e404d6386780a085462cc5c75ec6ca5460336003fde20322b851f0560f152",
       "reason": "User-requested Entra setup screenshot at 1920x1080. Tenant/subscription identifiers and secrets masked; original pixels outside masking preserved and reviewed in protected evidence."
     },
     {
