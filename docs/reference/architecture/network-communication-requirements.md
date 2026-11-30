@@ -103,7 +103,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-appgw-gateway-manager"></a>`FLOW-APPGW-GATEWAY-MANAGER` | GatewayManager → AppGW | TCP65200–65535 | 採用AppGW v2の基盤管理Inbound。業務リスナーと別。FW非通過 |
 | <a id="flow-appgw-load-balancer"></a>`FLOW-APPGW-LOAD-BALANCER` | AzureLoadBalancer → AppGW | NSGは全プロトコル・全ポート | 基盤probe用の常設Allow。タグ内を広く許可する採用判断であり、全ポートで業務通信が発生するという意味ではない |
 | <a id="flow-apim-management"></a>`FLOW-APIM-MANAGEMENT` | ApiManagement → APIM | TCP3443 | classic APIMの管理通信。管理専用UDRと復路も確認 |
-| <a id="flow-apim-load-balancer"></a>`FLOW-APIM-LOAD-BALANCER` | AzureLoadBalancer → APIM | NSGは全プロトコル・全ポート | 公式probe要件のTCP6390を包含。AppGWとAnyへ統一した判断であり、最小ポート許可と同義ではない |
+| <a id="flow-apim-load-balancer"></a>`FLOW-APIM-LOAD-BALANCER` | AzureLoadBalancer → APIM | TCP6390、6391 | Classic APIMの基盤の正常性プローブと、任意の個別マシンの正常性監視。 [Classic APIMの必要なポート](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports) |
 | <a id="flow-apim-counter-sync"></a>`FLOW-APIM-COUNTER-SYNC` | APIMインスタンス間 | UDP4290 | rate-limit counter同期。APIM両方向NSG。FW非通過 |
 | <a id="flow-apim-internal-cache"></a>`FLOW-APIM-INTERNAL-CACHE` | APIMインスタンス間 | TCP6381–6383 | 内部cache依存。APIM両方向NSG。FW非通過 |
 | <a id="flow-apim-storage"></a>`FLOW-APIM-STORAGE` | APIM → Storageタグ | TCP443 / HTTPS | APIM自身の基盤Storage。FW経由。ACAアプリのStorage依存とは別 |
@@ -115,7 +115,7 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-apim-credential-manager"></a>`FLOW-APIM-CREDENTIAL-MANAGER` | APIM → AzureConnectorsタグ | TCP443 / HTTPS | CMの接続基盤。FW経由。利用する本人OAuth providerは別に整理 |
 | <a id="flow-apim-internet"></a>`FLOW-APIM-INTERNET` | APIM → Internetタグ | TCP80、443 | APIM NSG側の外向き許可枠。FWは下表の具体的なFQDN用途で制限。全Internet宛がFWでAllowになるわけではない |
 | <a id="flow-apim-ntp"></a>`FLOW-APIM-NTP` | APIM → 外部時刻源 | UDP123 | FW経由。NSGはInternet、FW宛先は`*`。DNS回答差で時刻同期を遮断しない。内部daemonの可視性とAPIMの時刻応答を区別 |
-| <a id="flow-aca-load-balancer"></a>`FLOW-ACA-LOAD-BALANCER` | AzureLoadBalancer → ACAサブネット | TCP30000–32767 | ACA基盤probe。FW非通過。AppGW/APIMのAny判断をACAへ適用しない |
+| <a id="flow-aca-load-balancer"></a>`FLOW-ACA-LOAD-BALANCER` | AzureLoadBalancer → ACAサブネット | TCP30000–32767 | ACA基盤probe。FW非通過 |
 | <a id="flow-aca-internal"></a>`FLOW-ACA-INTERNAL` | ACAサブネット内 → 同サブネット | 全プロトコル・全ポート | managed基盤の内部通信。同じACAサブネット内の両方向を明示許可する。 |
 | <a id="flow-aca-arm"></a>`FLOW-ACA-ARM` | Broker用ACA → ARM | TCP443 / HTTPS | Credential Managerの操作と照合。FW経由 |
 | <a id="flow-aca-entra"></a>`FLOW-ACA-ENTRA` | ACA → Entra ID基盤 | TCP443 / HTTPS | Portalの認可コード交換、BrokerのOBOによるGraphアクセストークン取得。既存の`AzureActiveDirectory`サービス タグにEntraサインインとMicrosoft Graphが含まれる。 [Azureサービス タグ](https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview) |

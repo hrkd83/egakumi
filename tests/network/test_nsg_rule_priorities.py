@@ -336,6 +336,15 @@ class NsgRulePriorityTests(unittest.TestCase):
                     with self.subTest(group=g, rule=name, multiple=multiple):
                         self.assertEqual(canonical(properties), expected)
 
+    def test_apim_load_balancer_health_probes_use_documented_tcp_ports(self):
+        rules = self.compiled_rules(self.parameters())['apim']
+        probe = canonical(rules['allow-azure-load-balancer-ingress'])
+        self.assertEqual(probe, {
+            'direction': 'Inbound', 'priority': 323, 'access': 'Allow', 'protocol': 'Tcp',
+            'sourcePort': '*', 'source': ['AzureLoadBalancer'], 'destination': ['*'],
+            'destinationPorts': ['6390', '6391'],
+        })
+
     def test_broker_listener_and_vnet_accept_only_apim_and_aca_platform_paths(self):
         parameters = self.parameters()
         rules = self.compiled_rules(parameters)

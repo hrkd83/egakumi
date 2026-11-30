@@ -75,7 +75,7 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | 320 | `allow-api-management-ingress`<br>`N-APIM-IN-03` | `tag:ApiManagement` → `subnet:apim` | TCP／3443 | [FLOW-APIM-MANAGEMENT](network-communication-requirements.md#flow-apim-management) | APIM VNet配置のAzure管理基盤TCP3443。ApiManagementタグにより管理基盤の動的アドレス範囲へ追従する。 | `subnet:apim` |
 | 321 | `allow-apim-ratelimits-counter-sync-ingress`<br>`N-APIM-IN-COUNTER` | `subnet:apim` → `subnet:apim` | UDP／4290 | [FLOW-APIM-COUNTER-SYNC](network-communication-requirements.md#flow-apim-counter-sync) | APIMインスタンス間のレート制限counter同期。内部CIDR宛でもAzure製品仕様の通信として300番台に分類する。 | `subnet:apim` |
 | 322 | `allow-apim-internal-cache-ingress`<br>`N-APIM-IN-CACHE` | `subnet:apim` → `subnet:apim` | TCP／6381-6383 | [FLOW-APIM-INTERNAL-CACHE](network-communication-requirements.md#flow-apim-internal-cache) | APIMインスタンス間の内部cache通信。TCP6381–6383を製品の基盤依存として明示する。 | `subnet:apim` |
-| 323 | `allow-azure-load-balancer-ingress`<br>`N-APIM-IN-04` | `tag:AzureLoadBalancer` → Any | Any／Any | [FLOW-APIM-LOAD-BALANCER](network-communication-requirements.md#flow-apim-load-balancer) | Azure Load Balancerの基盤probe。AppGWと同じく送信元タグ以外をAnyとする採用判断を反映する。 | 固定literal／Azureタグのみ |
+| 323 | `allow-azure-load-balancer-ingress`<br>`N-APIM-IN-04` | `tag:AzureLoadBalancer` → Any | TCP／6390、6391 | [FLOW-APIM-LOAD-BALANCER](network-communication-requirements.md#flow-apim-load-balancer) | Classic APIMの基盤の正常性プローブと個別マシンの正常性監視を許可する。 | 固定literal／Azureタグのみ |
 | 4096 | `deny-any-ingress`<br>`N-APIM-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-APIM-IN-DENY` | 監査中継、Azure管理基盤と内部同期の列挙以外の新規受信を拒否する。 | 固定literal／Azureタグのみ |
 
 #### Outbound
@@ -158,7 +158,7 @@ Portal用の内部環境のサブネットに、次の規則を適用する。
 | --- | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-firewall-https-ingress`<br>`B-ACA-03` | `subnet:firewall` → `subnet:portal` | TCP／443, 31443 | [FLOW-APPGW-ACA](network-communication-requirements.md#flow-appgw-aca) | FirewallからPortalのHTTPS ingressと基盤node portへ到達する。 | `subnet:firewall`, `subnet:portal` |
 | 222 | `allow-mgmt-vm-https-ingress`<br>`N-ACA-IN-MGMT-HTTPS` | `ip:management` → `subnet:portal` | TCP／443, 31443 | [FLOW-MGMT-ACA-HTTPS](network-communication-requirements.md#flow-mgmt-aca-https) | 管理VMからACA private HTTPS ingressを確認・保守する。Dev API gatewayへの外部HTTPSとは別通信である。 | `ip:management`, `subnet:portal` |
-| 320 | `allow-azure-load-balancer-ingress`<br>`B-ACA-05` | `tag:AzureLoadBalancer` → `subnet:portal` | TCP／30000-32767 | [FLOW-ACA-LOAD-BALANCER](network-communication-requirements.md#flow-aca-load-balancer) | ACA基盤のLoad Balancer probe。ACAの公開仕様に沿ってTCP node port範囲を許可し、AppGW／APIMのAny判断を横展開しない。 | `subnet:portal` |
+| 320 | `allow-azure-load-balancer-ingress`<br>`B-ACA-05` | `tag:AzureLoadBalancer` → `subnet:portal` | TCP／30000-32767 | [FLOW-ACA-LOAD-BALANCER](network-communication-requirements.md#flow-aca-load-balancer) | ACA基盤のLoad Balancer probe。ACAの公開仕様に沿ってTCP node port範囲を許可する。 | `subnet:portal` |
 | 321 | `allow-aca-internal-ingress`<br>`B-ACA-INTERNAL-IN` | `subnet:portal` → `subnet:portal` | Any／Any | [FLOW-ACA-INTERNAL](network-communication-requirements.md#flow-aca-internal) | managed基盤の同一サブネット内通信を許可する。 | `subnet:portal` |
 | 4096 | `deny-any-ingress`<br>`N-ACA-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-ACA-IN-DENY` | 明示許可以外の新規受信を拒否する。 | 固定literalのみ |
 
@@ -247,7 +247,8 @@ Azure提供DNS、VM IMDS、DHCP、Agent host channel、ホスト時刻提供、l
 | `DEC-NSG-STANDARD-DNS` | VNet／Firewall上流をAzure提供DNSに固定 | 通常のcustom DNS TCP／UDP53規則や作成スイッチを初期集合へ追加しない。 |
 | `DEC-NSG-NTP` | APIMのInternet宛UDP123とNSG328を維持 | VNet標準DNSとFirewallの独立したFQDN回答差でAPIM NTPを遮断しない。APIM時刻確認は通信許可と分けて実証する。 |
 | `DEC-NSG-MGMT-HOST-TIME` | 管理VMはAzureホストPHCを唯一のChrony同期元にする | VMBus／PHCは仮想ホストからの非IP連携である。同期状態はVMのChronyで確認する。 |
-| `DEC-NSG-LB-ANY` | AppGW／APIMのLB受信は送信元以外Any | AzureLoadBalancerタグを明示し、両製品の基盤probe許可を統一する。ACAのnode port要件へは横展開しない。 |
+| `DEC-NSG-LB-ANY` | AppGWのLB受信は送信元以外Any | AppGWの基盤プローブの送信元をAzureLoadBalancerタグで明示する。 |
+| `DEC-NSG-APIM-LB-PROBE` | APIMのLB受信はTCP 6390、6391 | 基盤の正常性プローブ用のTCP 6390と、任意の個別マシン監視に備えてTCP 6391を許可する。 [Classic APIMの必要なポート](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports) |
 | `DEC-NSG-TERMINAL-DENY` | 全NSGの受信とAPIM／管理VM／ACAの送信に終端拒否 | ACAの製品依存と接続経路を明示したうえで既定Allowより先に拒否する。 |
 | `DEC-SQL-PROXY` | 共有SQLはProxy、SQL向け送受信4規則はTCP1433 | 宛先を構築SQL PEへ限定し、Portalの接続・認証処理で利用する。 [Proxyの採用理由](sql-connectivity.md)を参照。 |
 | `DEC-NSG-AUDIT-BLOB-PE` | 監査Storage2組へBlob PEと管理VM送受信4規則を常設 | 監査Blobのprivate閲覧を用意し、対象コンテナーのData Reader権限を作業期間中だけ担当者本人へ付与する。 |
