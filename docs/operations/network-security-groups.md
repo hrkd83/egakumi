@@ -66,7 +66,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 | 320 | `allow-api-management-ingress` | `ApiManagement`タグ | APIMサブネットCIDR | TCP／3443 | `N-APIM-IN-03` |
 | 321 | `allow-apim-ratelimits-counter-sync-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | UDP／4290 | `N-APIM-IN-COUNTER` |
 | 322 | `allow-apim-internal-cache-ingress` | APIMサブネットCIDR | APIMサブネットCIDR | TCP／6381-6383 | `N-APIM-IN-CACHE` |
-| 323 | `allow-azure-load-balancer-ingress` | `AzureLoadBalancer`タグ | Any | Any／Any | `N-APIM-IN-04` |
+| 323 | `allow-azure-load-balancer-ingress` | `AzureLoadBalancer`タグ | Any | TCP／6390、6391 | `N-APIM-IN-04` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `N-APIM-IN-TERMINAL` |
 
 ### Outbound
@@ -282,7 +282,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 NSGはstatefulなので、受信で許可した接続の応答のための逆方向Allowは作成しない。
 [既定規則と接続状態](https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview)
 
-AppGWとAPIMのAzureLoadBalancer受信は、送信元タグ以外をAnyに統一して明示する。
+AppGWのAzureLoadBalancer受信は、送信元タグ以外をAnyとする。APIMのAzureLoadBalancer受信は、基盤の正常性プローブ用のTCP 6390と、個別マシンの正常性監視用のTCP 6391に限定する。 [Classic APIMの必要なポート](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports)
 全NSGの受信末尾にDenyを置く。
 APIM、管理VM、Portal・Broker・証明書・本文監査の各ACAの送信末尾にもDenyを置く。AppGWとPEの送信末尾には置かない。
 

@@ -91,7 +91,7 @@ var nsgDefinitions = [
       allowRule('allow-api-management-ingress', nsgPriorities.groups.apim.rules['allow-api-management-ingress'].priority, 'Inbound', 'Tcp', ['ApiManagement'], [subnetPrefixes.apim], ['3443'])
       allowRule('allow-apim-ratelimits-counter-sync-ingress', nsgPriorities.groups.apim.rules['allow-apim-ratelimits-counter-sync-ingress'].priority, 'Inbound', 'Udp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['4290'])
       allowRule('allow-apim-internal-cache-ingress', nsgPriorities.groups.apim.rules['allow-apim-internal-cache-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['6381-6383'])
-      allowRule('allow-azure-load-balancer-ingress', nsgPriorities.groups.apim.rules['allow-azure-load-balancer-ingress'].priority, 'Inbound', '*', ['AzureLoadBalancer'], ['*'], ['*'])
+      allowRule('allow-azure-load-balancer-ingress', nsgPriorities.groups.apim.rules['allow-azure-load-balancer-ingress'].priority, 'Inbound', 'Tcp', ['AzureLoadBalancer'], ['*'], ['6390', '6391'])
       allowRule('allow-storage-egress', nsgPriorities.groups.apim.rules['allow-storage-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['Storage'], ['443'])
       allowRule('allow-sql-egress', nsgPriorities.groups.apim.rules['allow-sql-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['Sql'], ['1433'])
       allowRule('allow-key-vault-egress', nsgPriorities.groups.apim.rules['allow-key-vault-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['AzureKeyVault'], ['443'])

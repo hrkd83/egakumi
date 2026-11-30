@@ -252,7 +252,7 @@
           "direction": "Inbound",
           "priority": 323,
           "access": "Allow",
-          "protocol": "*",
+          "protocol": "Tcp",
           "sourcePort": "*",
           "source": [
             "tag:AzureLoadBalancer"
@@ -261,7 +261,8 @@
             "literal:*"
           ],
           "destinationPorts": [
-            "*"
+            "6390",
+            "6391"
           ]
         },
         "deny-any-ingress": {
