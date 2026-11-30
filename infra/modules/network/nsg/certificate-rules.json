@@ -30,7 +30,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": ["subnet:certificate"],
-        "destination": ["ips:certificateVault", "ips:keyVault", "ips:registry", "ips:certificateBlob"],
+        "destination": ["ips:certificateVault", "ips:registry", "ips:certificateBlob"],
         "destinationPorts": ["443"]
       },
       "allow-mgmt-vm-certificate-blob-https-ingress": {

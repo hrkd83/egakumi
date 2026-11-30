@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+from uuid import UUID
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
@@ -17,30 +18,29 @@ from tests.support.management_fixtures import client_core_outputs
 
 
 def fixture():
+    tenant_id = '22222222-2222-4222-8222-222222222222'
     config = {
         'subscriptionId': '11111111-1111-4111-8111-111111111111',
-        'azureTenantId': '22222222-2222-4222-8222-222222222222',
+        'tenantId': tenant_id,
         'resourceStem': 'test-sample', 'location': 'japaneast',
         'services': {'apimInstanceId': 'abc123'},
         'resourceGroupNames': {'svc': 'rg-test-sample-svc', 'id': 'rg-test-sample-id', 'nw': 'rg-test-sample-nw',
                                'maint': 'rg-test-sample-maint', 'monitor': 'rg-test-sample-monitor'},
         'network': {'subnetPrefixes': {'portal': '192.0.2.0/26', 'apim': '192.0.2.64/26'}},
-        'entraTenantId': '44444444-4444-4444-8444-444444444444',
         'tags': {}, 'productName': 'sample', 'environmentName': 'test',
         'portalAuthentication': {},
+        'sqlAdministration': {'entraDbaGroupId': str(UUID(int=67, version=4)), 'entraDbaGroupName': 'Synthetic DBA Group'},
         'credentialProviders': [{'name': 'graph-delegated', 'clientId': '33333333-3333-4333-8333-333333333333',
-                                  'oauthTenantId': '44444444-4444-4444-8444-444444444444'}],
+                                   'oauthTenantId': tenant_id}],
         'portal': {'publicHostName': 'portal.example.com', 'apiAuthentication': {'enabled': True}, 'authentication': {
-            'tenantId': '44444444-4444-4444-8444-444444444444',
-            'clientId': '33333333-3333-4333-8333-333333333333',
-            'keyId': 'https://kv-test-sample.vault.azure.net/keys/portal-auth/' + 'a'*32,
-            'certificateThumbprint': 'a'*40}},
+             'clientId': '33333333-3333-4333-8333-333333333333'}},
         'gateway': {'publicHostName': 'gateway.example.com', 'authentication': {'entra': {
             'audience': '55555555-5555-4555-8555-555555555555', 'requiredScope': 'Gateway.Invoke'}}},
         'apiDefinitions': [],
     }
     identities = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/rg-test-sample-id/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
-    state = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')}
+    sql_server_id = portal.group_scope(config) + '/providers/Microsoft.Sql/servers/sql-test-sample'
+    state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
     state['apimInstanceId'] = 'abc123'
     state['outputs'] = {
         **client_core_outputs(config),
@@ -48,11 +48,17 @@ def fixture():
         'gateway': {'publicUrl': 'https://gateway.example.com'},
         'portal': {'applicationName': 'ca-test-sample-portal', 'environmentName': 'cae-test-sample',
             'registryName': 'acrtestsample', 'pullIdentityId': identities + 'id-test-sample-portal-pull',
-            'runtimeIdentity': {'id': identities + 'id-test-sample-portal-pull'},
-            'schemaIdentity': {'id': identities + 'id-test-sample-credential-schema'},
-            'authIdentity': {'id': identities + 'id-test-sample-portal-auth'},
+            'runtimeIdentity': {'id': identities + 'id-test-sample-portal-pull', 'name': 'id-test-sample-portal-pull',
+                                'clientId': str(UUID(int=61, version=4)), 'principalId': str(UUID(int=62, version=4))},
+            'schemaIdentity': {'id': identities + 'id-test-sample-portal-schema', 'name': 'id-test-sample-portal-schema',
+                               'clientId': str(UUID(int=63, version=4)), 'principalId': str(UUID(int=64, version=4))},
+            'authIdentity': {'id': identities + 'id-test-sample-portal-auth',
+                             'clientId': '44444444-4444-4444-8444-444444444444',
+                             'principalId': str(UUID(int=66, version=4))},
             'apiAuthIdentity': {'id': identities + 'id-test-sample-portal-api-auth'},
             'sharedSqlServer': 'sql-test-sample.database.windows.net',
+            'sharedSqlServerId': sql_server_id,
+            'databaseName': 'sqldb-test-sample-portal', 'databaseId': sql_server_id + '/databases/sqldb-test-sample-portal',
             'applicationId': portal.group_scope(config) + '/providers/Microsoft.App/containerApps/ca-test-sample-portal'},
     }
     return config, state
@@ -60,10 +66,6 @@ def fixture():
 
 class PortalDeploymentTests(unittest.TestCase):
     def setUp(self):
-        # 証明書stateの境界は専用試験で確認し、配備順序のfixtureへ登録済み設定を渡します。
-        authentication = mock.patch.object(portal, 'deployment_authentication', side_effect=lambda config, workspace, slot: config['portal']['authentication'])
-        authentication.start()
-        self.addCleanup(authentication.stop)
         # Native ACL behavior is checked by the dedicated Serial integration
         # suite. This offline CLI fixture clears environment/subprocess state.
         if os.name == 'nt':
@@ -141,7 +143,8 @@ class PortalDeploymentTests(unittest.TestCase):
         self.assertEqual(values['networkResourceGroup'], 'rg-test-sample-nw')
         self.assertEqual(values['portalPrefix'], config['network']['subnetPrefixes']['portal'])
         self.assertFalse(values['deployApplication'])
-        self.assertEqual(values['tenantId'], config['credentialProviders'][0]['oauthTenantId'])
+        self.assertEqual(values['tenantId'], config['tenantId'])
+        self.assertEqual(values['authIdentity'], original['outputs']['portal']['authIdentity'])
         self.assertEqual(state, original)
 
     def test_portal_firewall_source_must_match_the_live_environment_and_subnet(self):
@@ -165,17 +168,27 @@ class PortalDeploymentTests(unittest.TestCase):
                     subnet['id'] += '-other'
                 identities = {values[key]['id'] for key in ('runtimeIdentity', 'schemaIdentity', 'authIdentity')}
                 sql_id = portal.group_scope(config) + '/providers/Microsoft.Sql/servers/sql-test-sample'
-                inventory = {environment_id: environment, subnet_id: subnet, sql_id: {'properties': {
-                    'fullyQualifiedDomainName': values['sqlServer'], 'publicNetworkAccess': 'Disabled'}}}
+                database_id = values['databaseResourceId']
+                inventory = {environment_id: environment, subnet_id: subnet,
+                    database_id: {'id': database_id, 'properties': {'status': 'Online'}},
+                    sql_id: {'id': sql_id, 'properties': {'fullyQualifiedDomainName': values['sqlServer'],
+                        'publicNetworkAccess': 'Disabled', 'administrators': {'principalType': 'Group',
+                        'sid': config['sqlAdministration']['entraDbaGroupId'], 'tenantId': config['tenantId'],
+                        'azureADOnlyAuthentication': True}}}}
 
                 def request(method, url, body):
                     self.assertEqual(method, 'GET')
                     self.assertIsNone(body)
                     resource_id = url.split('?', 1)[0]
+                    if resource_id == sql_id:
+                        self.assertEqual(url, sql_id + '?$expand=administrators/activedirectory&api-version=2023-08-01')
                     if resource_id in identities:
+                        registration = next(values[key] for key in ('runtimeIdentity', 'schemaIdentity', 'authIdentity')
+                                            if values[key]['id'] == resource_id)
                         resource = {'id': resource_id, 'name': resource_id.rsplit('/', 1)[1],
-                                    'properties': {'clientId': config['subscriptionId'],
-                                                   'principalId': config['azureTenantId']}}
+                                    'properties': {'tenantId': config['tenantId'],
+                                                   'clientId': registration['clientId'],
+                                                   'principalId': registration['principalId']}}
                     else:
                         resource = inventory[resource_id]
                     return {'statusCode': 200, 'body': resource}
@@ -299,6 +312,21 @@ class PortalDeploymentTests(unittest.TestCase):
                         boundary.assert_not_called()
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
 
+    def test_sql_preflight_rejects_password_authentication_before_reading_the_database(self):
+        config, state = fixture()
+        values = portal.deployment_inputs(config, state)
+        server_id = values['sqlServerId']
+        transport = mock.Mock()
+        transport.request.return_value = {'statusCode': 200, 'body': {'id': server_id, 'properties': {
+            'fullyQualifiedDomainName': values['sqlServer'], 'publicNetworkAccess': 'Disabled',
+            'administrators': {'principalType': 'Group', 'sid': config['sqlAdministration']['entraDbaGroupId'],
+                               'tenantId': config['tenantId'], 'azureADOnlyAuthentication': False}}}}
+        with self.assertRaisesRegex(ValueError, 'Core SQL must be private and use the selected Entra DBA group'):
+            portal.verify_database(config, server_id, values['sqlServer'], values['databaseResourceId'],
+                                   transport, portal.checked)
+        transport.request.assert_called_once_with(
+            'GET', server_id + '?$expand=administrators/activedirectory&api-version=2023-08-01', None)
+
     def test_core_output_supplies_portal_schema_identity(self):
         config, state = fixture()
         output = state['outputs']['portal']
@@ -306,7 +334,7 @@ class PortalDeploymentTests(unittest.TestCase):
         self.assertEqual(portal.deployment_inputs(config, state)['schemaIdentity'], output['schemaIdentity'])
 
     def test_portal_requires_runtime_schema_and_sql_outputs(self):
-        for missing in ('runtimeIdentity', 'schemaIdentity', 'sharedSqlServer'):
+        for missing in ('runtimeIdentity', 'schemaIdentity', 'sharedSqlServer', 'sharedSqlServerId', 'databaseName', 'databaseId'):
             config, state = fixture()
             output = state['outputs']['portal']
             del output[missing]

@@ -34,7 +34,7 @@ def source_bundle(sources):
 def render_private_build_script(root, config, target, data, source_hash, build_tag, *,
                                 repository, marker, names, startup_check):
     if (not re.fullmatch(r"[a-z0-9]+\.azurecr\.io", target["registryServer"])
-            or not re.fullmatch(r"[0-9a-fA-F-]{36}", config["azureTenantId"])
+            or not re.fullmatch(r"[0-9a-fA-F-]{36}", config["tenantId"])
             or not re.fullmatch(r"[0-9a-f]{64}", source_hash)
             or not re.fullmatch(r"build-[0-9a-f]{32}", build_tag)
             or not re.fullmatch(r"[a-z0-9-]+", repository)
@@ -46,7 +46,7 @@ def render_private_build_script(root, config, target, data, source_hash, build_t
         raise ValueError("Image build script is not an approved regular file")
     script = path.read_text(encoding="utf-8")
     values = {
-        "__REGISTRY__": target["registryServer"], "__TENANT__": config["azureTenantId"],
+        "__REGISTRY__": target["registryServer"], "__TENANT__": config["tenantId"],
         "__SOURCE_BASE64__": base64.b64encode(data).decode(), "__SOURCE_SHA256__": source_hash,
         "__BUILD_TAG__": build_tag, "__IMDS_ORIGIN__": IMDS_ORIGIN, "__IMAGE_REPOSITORY__": repository,
         "__RESULT_MARKER__": marker, "__REQUIRED_SOURCE_NAMES__": repr(tuple(sorted(names))),

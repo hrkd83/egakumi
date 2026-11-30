@@ -35,7 +35,7 @@ OPERATION_POLICY_DIRECTORY = POLICY_DIRECTORY / "operation-policies/credential-l
 
 
 def settings(configuration: dict) -> dict | None:
-    """公開済みの設定だけを取り出す。client secret や CM token は含めない。"""
+    """Gatewayに必要な本人接続設定を取り出す。"""
     login = configuration.get("gateway", {}).get("authentication", {}).get("credentialLogin")
     if login is None:
         return None
@@ -45,10 +45,10 @@ def settings(configuration: dict) -> dict | None:
     profiles = [{"name": name, "tenantId": profile["tenantId"]}
                 for name, profile in logical_profiles(configuration).items()]
     group = configuration["resourceGroupNames"]["svc"]
-    # OIDC本人確認アプリはbroker専用です。保護ファイル参照をAPIMへ公開しません。
+    # OIDC本人確認アプリの登録はBrokerが使用します。
     public_login = {key: value for key, value in login.items() if key != "identity"}
     return {**public_login, "publicOrigin": "https://" + configuration["gateway"]["publicHostName"],
-            "azureTenantId": configuration["azureTenantId"],
+            "tenantId": configuration["tenantId"],
             "keyHeader": configuration["gateway"]["authentication"]["subscriptionKeyHeader"],
             "apimResourceId": f"/subscriptions/{configuration['subscriptionId']}/resourceGroups/{group}/providers/Microsoft.ApiManagement/service/{apim_name(configuration)}",
             "profiles": profiles, "providers": providers}

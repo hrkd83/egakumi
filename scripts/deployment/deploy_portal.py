@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portal専用のDB・SQL初期化・コンテナーを配備する。既定は計画、--executeで実行。"""
+"""CoreのPortal専用DBに対するSQL初期化とPortalコンテナーを配備する。"""
 from __future__ import annotations
 
 import os
@@ -24,12 +24,12 @@ from deployment.helpers.configuration import load_configuration
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.portal_authentication import prepare_secret
-from deployment.helpers.portal_auth_certificate import deployment_authentication
 from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt
 from deployment.helpers.portal_gateway import configure_portal_callback_waf, require_appgw_backend_tls_ready
 from deployment.helpers.public_health_http import read_public_json
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
+from deployment.helpers.sql_foundation import database_binding, identity_binding, verify_database, verify_identity
 from deployment.helpers.credential_image import checked
 from deployment.helpers.subnet_names import subnet_resource_id
 from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, state_from_outputs
@@ -56,7 +56,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
     """現在のinfraが保存した基盤出力から、今回の環境だけを参照する。"""
     if image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', image_digest):
         raise ValueError('Use an immutable sha256 image digest')
-    if (any(state.get(key) != config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem'))
+    if (any(state.get(key) != config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem'))
             or state.get('apimInstanceId') != apim_instance_id(config)
             or state.get('capacityProfile') != config.get('capacityProfile')):
         raise ValueError('Infrastructure deployment state differs from the selected configuration')
@@ -87,22 +87,14 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
             raise ValueError('Portal foundation output differs from the selected environment: ' + key)
     if str(portal.get('applicationId', '')).lower() != (svc + 'Microsoft.App/containerApps/' + expected['applicationName']).lower():
         raise ValueError('Portal application scope differs from the selected service group')
-    runtime = portal.get('runtimeIdentity')
-    schema = portal.get('schemaIdentity')
-    if not isinstance(runtime, dict) or not isinstance(schema, dict):
-        raise ValueError('Current Portal foundation identity outputs are required')
-    for identity, name in ((runtime, f'id-{stem}-portal-pull'), (schema, f'id-{stem}-credential-schema')):
-        if str(identity.get('id', '')).lower() != (identities + name).lower():
-            raise ValueError('Portal SQL identity differs from the selected foundation')
-    sql_server = portal.get('sharedSqlServer')
-    if sql_server != f'sql-{stem}.database.windows.net':
-        raise ValueError('Shared SQL server is missing from the completed foundation')
+    runtime = identity_binding(config, portal.get('runtimeIdentity'), 'portal-pull')
+    schema = identity_binding(config, portal.get('schemaIdentity'), 'portal-schema')
+    sql_server_id, database_name, database_id = database_binding(config, portal, 'portal', server_key='sharedSqlServer')
     management_client_inventory(config, state)
     authentication = config['portal'].get('authentication', {})
-    if not authentication or not all(authentication.get(key) for key in ('tenantId', 'clientId', 'keyId', 'certificateThumbprint')):
-        raise ValueError('Complete the dedicated Portal Entra registration and load the issued certificate state before deploying')
-    if not authentication['keyId'].startswith('https://' + f'kv-{stem}.vault.azure.net/keys/'):
-        raise ValueError('Portal authentication key must belong to the selected infrastructure vault')
+    tenant_id = config['tenantId']
+    if not authentication.get('clientId'):
+        raise ValueError('Complete the dedicated Portal Entra registration in the foundation tenant before deploying')
     auth_identity = portal.get('authIdentity')
     if not isinstance(auth_identity, dict) or str(auth_identity.get('id', '')).lower() != (identities + f'id-{stem}-portal-auth').lower():
         raise ValueError('The dedicated authentication identity is missing from the initial foundation')
@@ -112,10 +104,11 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
         'stem': stem, 'location': config['location'],
         'tags': {**config.get('tags', {}), 'product': config['productName'], 'environment': config['environmentName'], 'azd-env-name': config['environmentName']},
         'environmentName': expected['environmentName'], 'registryName': expected['registryName'],
-        'runtimeIdentity': runtime, 'schemaIdentity': schema, 'sqlServer': sql_server,
-        'databaseSettings': config['portalAuthentication'], 'vaultName': f'kv-{stem}',
-        'clientId': authentication['clientId'], 'tenantId': authentication['tenantId'],
-        'authentication': authentication, 'authIdentity': auth_identity,
+        'runtimeIdentity': runtime, 'schemaIdentity': schema, 'sqlServer': portal['sharedSqlServer'],
+        'sqlServerId': sql_server_id, 'databaseName': database_name, 'databaseResourceId': database_id,
+        'vaultName': f'kv-{stem}',
+        'clientId': authentication['clientId'], 'tenantId': tenant_id,
+        'authIdentity': auth_identity,
         'apiAuthentication': api_authentication,
         'publicOrigin': 'https://' + config['portal']['publicHostName'],
         # 基盤の配備出力との一致を確認した公開ドメインを使い、共通購読キーは配備しません。
@@ -129,16 +122,15 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
 
 def verify_foundation(config, values, transport):
     """今回使う共通リソースだけを読み、現在のマネージドID情報を取得する。"""
-    for key in ('runtimeIdentity', 'schemaIdentity', 'authIdentity'):
-        expected_id = values[key]['id']
-        body = checked(transport, 'GET', expected_id + '?api-version=2023-01-31', label='Read Portal identity')
-        properties = body.get('properties', {})
-        if str(body.get('id', '')).lower() != expected_id.lower():
-            raise ValueError('Portal identity response targeted another resource')
-        identity = {'id': body['id'], 'name': body['name'], 'clientId': properties.get('clientId'), 'principalId': properties.get('principalId')}
-        if not all(re.fullmatch(r'[0-9a-fA-F-]{36}', str(identity[field] or '')) for field in ('clientId', 'principalId')):
-            raise ValueError('Portal managed identity is incomplete')
-        values[key] = identity
+    for key in ('runtimeIdentity', 'schemaIdentity'):
+        verify_identity(config, values[key], transport, checked)
+    identity = values['authIdentity']
+    body = checked(transport, 'GET', identity['id'] + '?api-version=2023-01-31', label='Read Portal authentication identity')
+    properties = body.get('properties', {})
+    if (str(body.get('id', '')).casefold() != identity['id'].casefold()
+            or properties.get('tenantId') != values['tenantId']
+            or any(properties.get(field) != identity.get(field) for field in ('clientId', 'principalId'))):
+        raise ValueError('The Portal authentication identity has changed; verify its federated credential before deployment')
     if values.get('apiAuthentication'):
         identity = values['apiAuthentication']['identity']
         expected_id = identity['id']
@@ -151,11 +143,7 @@ def verify_foundation(config, values, transport):
                        for key in ('clientId', 'principalId'))):
             raise ValueError('Portal API storage identity differs from the selected foundation')
     prefix = group_scope(config) + '/providers/'
-    sql_id = prefix + 'Microsoft.Sql/servers/sql-' + values['stem']
-    server = checked(transport, 'GET', sql_id + '?api-version=2023-08-01', label='Read shared SQL server')
-    if (server.get('properties', {}).get('fullyQualifiedDomainName') != values['sqlServer']
-            or server.get('properties', {}).get('publicNetworkAccess') != 'Disabled'):
-        raise ValueError('Shared SQL server must use its existing private connection')
+    verify_database(config, values['sqlServerId'], values['sqlServer'], values['databaseResourceId'], transport, checked)
     environment_id = prefix + 'Microsoft.App/managedEnvironments/' + values['environmentName']
     environment = checked(transport, 'GET', environment_id + '?api-version=' + APP_API,
                           label='Read existing Container Apps environment')
@@ -302,7 +290,7 @@ def verify_public(origin, *, api_authentication=False, timeout=180, sleep=time.s
 def deploy_release(config, values, template, transport, *, state=None,
                    client_prepare=update_management_client_assets):
     """SQLの準備が成功した場合だけ、新しいアプリを公開して疎通確認する。"""
-    print('ポータル: DB・実行権限・SQL初期化ジョブを配備します。', flush=True)
+    print('ポータル: 実行権限と Core DB 用の SQL 初期化ジョブを配備します。', flush=True)
     initialized = deploy_template(config, values, template, transport)
     client_prepare(config, state, initialized, transport, component='portal')
     # 初回の署名鍵は作成済み。2段階目は同じ値の新規バージョンも作成しません。
@@ -333,7 +321,6 @@ def main(argv=None):
     parser.add_argument('--state-file', type=Path)
     parser.add_argument('--deployment-name', help='Completed infrastructure deployment at subscription scope, when using CI or no local state file')
     parser.add_argument('--image-digest', help='Use an already registered portal image instead of building it')
-    parser.add_argument('--certificate-slot', choices=('current', 'candidate', 'previous'), default='current')
     parser.add_argument('--execute', action='store_true')
     args = parser.parse_args(argv)
     config = load_configuration(args.config)
@@ -350,8 +337,6 @@ def main(argv=None):
             {key: value['value'] for key, value in result.get('properties', {}).get('outputs', {}).items()})
     else:
         state = json.loads(Path(args.state_file).read_text(encoding='utf-8'))
-    resolved_authentication = deployment_authentication(config, workspace, args.certificate_slot)
-    config['portal']['authentication'] = resolved_authentication
     values = deployment_inputs(config, state, args.image_digest, workspace=workspace)
     data, source_hash = (None, None) if args.image_digest else source_bundle()
     build_record = workspace.state / 'portal-build.json'
@@ -365,7 +350,7 @@ def main(argv=None):
         'imageBuild': values['imageDigest'] is None,
         'apiAuthenticationEnabled': bool(values['apiAuthentication'].get('scope')),
         'imageReuseVerificationPending': not args.execute and not args.image_digest,
-        'steps': ['verify-gateway-backend-tls', 'verify-portal-subnet', 'build-and-push-image', 'prepare-database-and-permissions', 'initialize-sql', 'configure-portal-auth-callback-waf', 'update-application', 'verify-expected-image-and-https-ingress', 'verify-public-health']}
+        'steps': ['verify-core-database', 'verify-gateway-backend-tls', 'verify-portal-subnet', 'build-and-push-image', 'prepare-runtime-permissions', 'initialize-sql', 'configure-portal-auth-callback-waf', 'update-application', 'verify-expected-image-and-https-ingress', 'verify-public-health']}
     protected_json(workspace.state / 'portal-plan.json', {**plan, 'parameters': values, 'sourceSha256': source_hash})
     if not args.execute:
         print(json.dumps(plan, ensure_ascii=False))
@@ -387,7 +372,7 @@ def main(argv=None):
     values['signingSecret'] = signing_secret(config, values, transport)
     gateway_readiness = deploy_release(config, values, template, transport, state=state)
     result = {'status': 'deployed', 'database': plan['database'], 'application': plan['application'],
-        'authentication': values['authentication'],
+        'authentication': 'federatedIdentity',
         'sqlInitialized': True, 'applicationReady': True, 'publicHealthVerified': True,
         'apiAuthenticationHealthVerified': bool(values.get('apiAuthentication', {}).get('scope')),
         'imageDigest': values['imageDigest'], 'publicUrl': values['publicOrigin'], 'azdUpExecuted': False,

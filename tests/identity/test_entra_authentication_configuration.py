@@ -64,7 +64,7 @@ class EntraConfigurationTests(unittest.TestCase):
 
     def test_canonical_resource_and_authentication_tenant_do_not_change_azure_tenant(self):
         raw = api_fixture()
-        raw["entraTenantId"] = "22222222-2222-4222-8222-222222222222"
+        raw["tenantId"] = "22222222-2222-4222-8222-222222222222"
         settings = entra_fixture()
         settings["audience"] = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
         settings["requiredScope"] = "Gateway_Invoke-v2"
@@ -72,8 +72,7 @@ class EntraConfigurationTests(unittest.TestCase):
         normalized = actual["gateway"]["authentication"]["entra"]
         self.assertEqual(normalized["audience"], settings["audience"].lower())
         self.assertEqual(normalized["requiredScope"], "Gateway_Invoke-v2")
-        self.assertEqual(actual["entraTenantId"], raw["entraTenantId"])
-        self.assertNotEqual(actual["entraTenantId"], actual["azureTenantId"])
+        self.assertEqual(actual["tenantId"], raw["tenantId"])
         self.assertNotIn("tenantId", normalized)
         self.assertNotIn("enabled", normalized)
         self.assertNotIn("apiNames", normalized)
@@ -205,7 +204,7 @@ class EntraConfigurationTests(unittest.TestCase):
         original = copy.deepcopy(actual)
         settings = entra_authentication_settings(actual)
         self.assertTrue(settings["enabled"])
-        self.assertEqual(settings["tenantId"], actual["entraTenantId"])
+        self.assertEqual(settings["tenantId"], actual["tenantId"])
         self.assertEqual(settings["apiNames"], ["models"])
         self.assertNotIn("allowedClientIds", settings)
         self.assertEqual(actual, original)
@@ -218,7 +217,7 @@ class EntraConfigurationTests(unittest.TestCase):
         values = entra_named_value_settings(actual)
         self.assertEqual(tuple(values), ENTRA_NAMED_VALUES)
         self.assertEqual(values, entra_authentication_named_values(entra_authentication_settings(actual)))
-        self.assertEqual(values["core-entra-tenant-id"], actual["entraTenantId"])
+        self.assertEqual(values["core-entra-tenant-id"], actual["tenantId"])
         self.assertEqual(json.loads(values["core-entra-user-limits"]), entra_fixture()["userLimits"])
         self.assertEqual(actual, original)
         actual["gateway"]["authentication"].pop("entra")
@@ -324,11 +323,9 @@ class EntraSchemaTests(unittest.TestCase):
         self.assertEqual(auth(combined)["properties"]["entra"], {"$ref": "#/$defs/entraAuthentication"})
         public = params["$defs"]["entraAuthentication"]
         resolved = combined["$defs"]["entraAuthentication"]
-        self.assertEqual(set(public["properties"]), {"audience", "obo"})
+        self.assertEqual(set(public["properties"]), {"audience"})
         self.assertEqual(set(auth(options)["properties"]["entra"]["properties"]), {"userLimits"})
-        self.assertEqual(set(resolved["properties"]), {"audience", "requiredScope", "requiredAppRole", "userLimits", "obo"})
-        self.assertEqual(public["properties"]["obo"], resolved["properties"]["obo"])
-        self.assertCountEqual(public["properties"]["obo"]["required"], ["keyId", "certificateThumbprint"])
+        self.assertEqual(set(resolved["properties"]), {"audience", "requiredScope", "userLimits"})
         self.assertIn("entra", configuration.PARAMETER_GATEWAY_NESTED_KEYS["authentication"])
 
     def test_internal_schema_requires_complete_definition_without_a_public_toggle(self):
@@ -451,7 +448,8 @@ class EntraPublicationBoundaryTests(unittest.TestCase):
         fixture_test.setUp()
         add_common_authentication_inventory(fixture_test)
         config, state = fixture_test.config, fixture_test.state
-        config["entraTenantId"] = "55555555-5555-4555-8555-555555555555"
+        config["tenantId"] = "55555555-5555-4555-8555-555555555555"
+        state["tenantId"] = config["tenantId"]
         config["gateway"]["authentication"]["entra"] = entra_fixture()
         config["gateway"]["authentication"]["entra"]["userLimits"] = {
             "requestRate": {"calls": 1000, "renewalPeriodSeconds": 60},

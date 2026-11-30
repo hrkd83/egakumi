@@ -332,8 +332,9 @@ class AuditContextTests(unittest.TestCase):
    self.assertEqual(inbound.index(settings),inbound.index(source)+1)
    self.assertLess(inbound.index(settings),inbound.index(root.find('./inbound/base')))
    self.assertIsNotNone(root.find('./inbound/include-fragment[@fragment-id="core-audit-context"]'))
-   first=list(root.find('outbound'))[0]
-   self.assertEqual(first.attrib.get('fragment-id'),'core-backend-audit')
+   outbound=list(root.find('outbound'))
+   capture,=root.findall('./outbound/include-fragment[@fragment-id="core-backend-audit"]')
+   self.assertLess(outbound.index(capture),outbound.index(root.find('./outbound/base')))
   root=ET.fromstring(render_audit_policy(policy_fixture_path(CORE/'apps/api-gateway/policies','rest.xml').read_text(encoding='utf-8')))
   error=list(root.find('on-error'));guard=root.find('on-error/choose[@id="core-audit-body-model-error"]')
   self.assertEqual(error[0].tag,'base')

@@ -1,6 +1,6 @@
 # Credential Brokerの運用
 
-初期配備は[第12章](../setup/12-deploy-gateway.md)で行う。
+初期配備は[第14章](../setup/14-deploy-gateway.md)で行う。
 
 ## 台帳と保守権限
 
@@ -14,7 +14,9 @@ SQLの主要テーブルは`broker.Pools`、`broker.Connections`、`broker.Trans
 
 SQLの実行用ユーザーはマネージドIDのクライアントIDをSIDとして登録する。Azure RBACの割当で使うオブジェクトIDとは用途が異なる。[Microsoft公式のCREATE USERの例](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-user-transact-sql?view=azuresqldb-current#k-create-a-contained-database-user-from-a-microsoft-entra-principal-without-validation)に従う。
 
-管理VMからの直接保守は、担当者本人のEntra IDに、DBAが承認済みの構築DBとオブジェクトのSQL権限を手動付与し、終了時に回収する。初期構築ではスキーマジョブと通常アプリのIDに必要なSQL権限を用意する。本人への付与と回収、初回構築直後のDBA権限、回収後の接続確認は[管理VMからのSQL保守手順](management-sql-access.md)に従う。
+管理VMからの直接保守は、担当者本人のEntra IDに、DBAが承認済みの構築DBとオブジェクトのSQL権限を手動付与し、終了時に回収する。Core のDB作成後に、DBA が接続台帳DB内のスキーマ用ユーザーを作成する。スキーマジョブは通常実行と回収用の別々のユーザーを作り、必要なテーブル単位の権限を付与する。 [管理VMからのSQL初期化と保守手順](management-sql-access.md)
+
+Broker の Azure RBAC は、本人用として登録した物理 provider ごとの接続読取・作成・削除、ログイン URL 発行、接続 ACL 設定に限る。定期照合の ID は同じ provider 内で接続の読取と削除だけを行う。APIM は接続単位の ACL に登録されたシステム割り当て ID で接続トークンを利用する。 [APIM の Azure RBAC 操作](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration)
 
 ## 接続の照合と回収
 
@@ -25,6 +27,8 @@ SQLの実行用ユーザーはマネージドIDのクライアントIDをSIDと�
 1回の実行は最大100件、開始から300秒まで新しい回収を受け付ける。各接続を300秒のleaseで確保し、SQLで先に`deleting`と古い証明の無効化を確定する。CMの個別GETで対象のID・型・名前を確認し、SQLの確保状態を再検証して`If-Match`付きDELETEを送る。有効なETagはその値を使い、ヘッダー自体がない場合だけ、明示されたSQL検証が成功すれば`If-Match: *`を使う。空・不正・複数・ワイルドカード値のETagをこの代替へ切り替えない。新規割当には別の世代名を使い、既存対応の接続名は維持する。CMの個別GET 404と同じ回収lease・接続をSQLで確認した後だけ、対応表の削除と容量減算を一つのトランザクションで確定する。CMの接続状態値は未使用期間の判定元にしない。SQL検証不成立・不正ETag・412・通信失敗・削除結果不明・削除保留では枠を保持し、`LastCheckedAt`の試行順で次回に再試行する。利用者が解除を要求済みの`deleting`接続は、60日未満でも同じ確認手順で再試行する。
 
 `reconcile`の計画モードは読取・件数集計だけで、定期ジョブは`reconcile --execute`で回収まで実行する。単体テストの偽SQL/HTTPで確認した処理順と、実SQLのロック・実CMの条件付き削除・正式ジョブの実行履歴を区別して記録する。結果の`cmCleanupAttempted`は削除確認callbackの論理的な試行であり、HTTP DELETEの実送信回数とは区別する。
+
+権限の受入では、限定ロールで初回接続、ACL設定、ログイン URL 発行、本人の `/me`、解除、定期回収が成功することを確認する。割当外の provider や provider 自体の設定変更を認めず、回収用 ID で接続作成・ログイン URL 発行・DDL を実行できないことも確認する。証跡には成功・拒否の結果だけを残す。
 
 CM側だけに残る接続を確認したpoolは`broker.Pools.AllocationBlocked=1`として、新規割当を止める。CMの実在接続・本人対応表・`Allocated`件数を運用者が照合・修復してから解除する。通常の照合や`migrate`では解除しない。既存の正常な接続はGraph本人照合を継続する。
 

@@ -14,7 +14,6 @@ param tenantId string
 param publicOrigin string
 @description('構築設定の公開ドメインから作る、Model Gatewayの固定HTTPSオリジンです。')
 param gatewayOrigin string
-param authentication object
 param authIdentity object
 param apiAuthentication object = {}
 param signingSecretUri string
@@ -22,15 +21,7 @@ param expectedEgressIp string
 
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' existing = { name: environmentName }
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
-var certificateVariables = {
-  PORTAL_AUTH_KEY_ID: authentication.keyId
-  PORTAL_AUTH_CERTIFICATE_THUMBPRINT: authentication.certificateThumbprint
-  PORTAL_AUTH_SIGNING_MODE: 'managed-identity'
-  PORTAL_AUTH_IDENTITY_CLIENT_ID: authIdentity.clientId
-}
 var trialScope = apiAuthentication.?scope ?? ''
-var requiredAppRole = authentication.?requiredAppRole ?? ''
-var accessVariables = empty(requiredAppRole) ? {} : { PORTAL_AUTH_REQUIRED_APP_ROLE: requiredAppRole }
 var apiAuthenticationVariables = empty(apiAuthentication) ? {} : {
   PORTAL_API_AUTH_ENABLED: empty(trialScope) ? 'false' : 'true'
   PORTAL_API_AUTH_SCOPE: trialScope
@@ -38,19 +29,18 @@ var apiAuthenticationVariables = empty(apiAuthentication) ? {} : {
   PORTAL_API_AUTH_KEY_CLIENT_ID: apiAuthentication.identity.clientId
   PORTAL_API_AUTH_PREVIOUS_KEY_VERSIONS: join(apiAuthentication.previousKeyVersions, ',')
 }
-var variables = union(certificateVariables, accessVariables, apiAuthenticationVariables, {
+var variables = union(apiAuthenticationVariables, {
   NODE_ENV: 'production'
   HOSTNAME: '0.0.0.0'
   PORT: '3000'
   BETTER_AUTH_URL: publicOrigin
   MICROSOFT_CLIENT_ID: clientId
-  MICROSOFT_TENANT_ID: tenantId
+  PORTAL_AUTH_IDENTITY_CLIENT_ID: authIdentity.clientId
   PORTAL_SQL_SERVER: sqlServer
   PORTAL_SQL_DATABASE: database
   PORTAL_SQL_AUTH: 'managed-identity'
   PORTAL_CANONICAL_SQL_SERVER: sqlServer
   PORTAL_CANONICAL_SQL_DATABASE: database
-  AZURE_TENANT_ID: tenant().tenantId
   AZURE_CLIENT_ID: runtimeIdentity.clientId
   PORTAL_GATEWAY_URL: gatewayOrigin
   EXPECTED_EGRESS_IP: expectedEgressIp
@@ -83,6 +73,8 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         name: 'portal'
         image: '${registry.properties.loginServer}/portal@${imageDigest}'
         env: concat(map(items(variables), item => { name: item.key, value: item.value }), [
+          { name: 'MICROSOFT_TENANT_ID', value: tenantId }
+          { name: 'AZURE_TENANT_ID', value: tenantId }
           { name: 'BETTER_AUTH_SECRET', secretRef: 'auth-signing-secret' }
         ])
         resources: { cpu: json('0.5'), memory: '1Gi' }

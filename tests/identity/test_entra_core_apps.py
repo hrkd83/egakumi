@@ -8,11 +8,10 @@ import uuid
 
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.configuration_fixtures import public_fixture
-from deployment.helpers.configuration import (build_bicep_configuration, load_configuration_source,
+from deployment.helpers.configuration import (build_bicep_configuration, entra_app_separation_enabled, load_configuration_source,
                                                normalize_configuration)
-from deployment.helpers.certificate_jobs import _arguments
 from deployment.helpers.paths import LocalPaths
-from deployment.helpers.portal_auth_certificate import application_vault_origin
+from deployment.helpers.key_vault_naming import application_vault_origin
 from deployment.helpers.portal_api_auth import (CONTENT_TYPE, GENERATION, SECRET, TAGS,
                                                 ensure_initial_key)
 from deployment.lifecycle import protected_json
@@ -44,27 +43,24 @@ class EntraCoreAppsTests(unittest.TestCase):
     def test_greenfield_core_accepts_three_registrations_then_validates_the_portal(self):
         config = self.configured()
         self.assertNotIn('codex', config)
-        self.assertEqual(config['entraTenantId'], config['azureTenantId'])
+        self.assertEqual(config['tenantId'], self.params['tenantId'])
         self.assertNotIn('authentication', config['portal'])
         projected = build_bicep_configuration(config)
-        self.assertTrue(projected['entraRolloutEnabled'])
+        self.assertTrue(entra_app_separation_enabled(config))
         self.assertNotIn('codex', projected)
-        self.assertEqual(_arguments(config, 'portal', 'initial', {'purpose': 'gateway-obo'}),
-                         {'purpose': 'gateway-obo'})
-        self.params['portal']['authentication'] = {'clientId': client('portal'), 'tenantId': config['entraTenantId']}
+        self.params['portal']['authentication'] = {'clientId': client('portal')}
         portal_config = self.configured()
         self.assertTrue(portal_config['portal']['apiAuthentication']['enabled'])
         self.assertNotIn('codex', portal_config)
 
-    def test_trial_requires_the_foundation_identities_and_rejects_reused_clients(self):
+    def test_public_configuration_requires_credential_and_rejects_reused_clients(self):
         auth = self.params['gateway']['authentication']
         credential = auth.pop('credentialLogin')
         self.params['portal']['apiAuthentication'] = {'enabled': True}
-        with self.assertRaisesRegex(ValueError, 'dedicated API, Tools and Credential'):
+        with self.assertRaisesRegex(ValueError, r'gateway\.authentication\.credentialLogin'):
             self.configured()
         auth['credentialLogin'] = credential
-        self.params['portal']['authentication'] = {
-            'clientId': client('tools'), 'tenantId': self.params['entraTenantId']}
+        self.params['portal']['authentication'] = {'clientId': client('tools')}
         with self.assertRaisesRegex(ValueError, 'distinct client ID'):
             self.configured()
 
@@ -104,16 +100,11 @@ class EntraCoreAppsTests(unittest.TestCase):
             call()
         self.assertEqual(requests.count('PUT'), 1)
 
-    def test_generic_portal_job_cannot_switch_to_an_arbitrary_certificate(self):
+    def test_disabling_portal_api_trial_preserves_gateway_obo(self):
+        self.params['portal']['apiAuthentication'] = {'enabled': False}
         config = self.configured()
-        with self.assertRaisesRegex(ValueError, 'invalid inputs'):
-            _arguments(config, 'portal', 'initial', {'purpose': 'other'})
-        self.params['gateway']['authentication'].pop('credentialLogin')
-        without_credential_login = self.configured()
-        self.assertFalse(build_bicep_configuration(without_credential_login).get('entraRolloutEnabled', False))
-        self.assertFalse(without_credential_login['portal'].get('apiAuthentication', {}).get('enabled', False))
-        with self.assertRaisesRegex(ValueError, 'invalid inputs'):
-            _arguments(without_credential_login, 'portal', 'initial', {'purpose': 'gateway-obo'})
+        self.assertTrue(entra_app_separation_enabled(config))
+        self.assertFalse(config['portal']['apiAuthentication']['enabled'])
 
     def test_compiled_portal_mounts_the_reader_only_in_the_interactive_app(self):
         template = compile_bicep('apps/portal/deploy/main.bicep')

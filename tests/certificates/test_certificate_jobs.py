@@ -38,13 +38,19 @@ class CertificateJobTests(TestCase):
         self.addCleanup(temporary.cleanup)
         self.workspace = LocalPaths(Path(temporary.name).resolve(), 'test')
         self.workspace.ensure()
-        self.config = {'subscriptionId': synthetic_id(7), 'azureTenantId': synthetic_id(8),
+        dns_subscription = synthetic_id(17)
+        validation_zone_id = (f'/subscriptions/{dns_subscription}'
+                              '/resourceGroups/rg-fixture-dns/providers/Microsoft.Network/dnszones/acme.example.com')
+        self.config = {'subscriptionId': synthetic_id(7), 'tenantId': synthetic_id(8),
                        'location': 'testregion', 'resourceStem': 'fixture',
                        'resourceGroupNames': {'svc': 'rg-fixture-svc', 'maint': 'rg-fixture-maint'},
-                       'certificate': {'certificateName': 'public-tls', 'contactEmail': 'build@example.com'},
+                       'certificate': {'certificateName': 'public-tls', 'contactEmail': 'build@example.com',
+                                       'azureDnsSubscriptionId': dns_subscription,
+                                       'azureDnsValidationZoneResourceId': validation_zone_id,
+                                       'azureDnsChallengeAliases': {'gateway': 'gateway.acme.example.com',
+                                                                    'portal': 'portal.acme.example.com'}},
                        'gateway': {'publicHostName': 'gateway.example.com'},
-                       'portal': {'certificate': {'certificateName': 'portal-signing'},
-                                  'publicHostName': 'portal.example.com'}}
+                       'portal': {'publicHostName': 'portal.example.com'}}
         self.subscription = '/subscriptions/' + self.config['subscriptionId']
         svc = self.subscription + '/resourceGroups/rg-fixture-svc'
         self.vm = self.subscription + '/resourceGroups/rg-fixture-maint/providers/Microsoft.Compute/virtualMachines/vm-fixture-mgmt'
@@ -54,23 +60,27 @@ class CertificateJobTests(TestCase):
         storage = svc + '/providers/Microsoft.Storage/storageAccounts/' + storage_name
         self.vault_origin = f'https://{vault_name}.vault.azure.net'
         id_scope = svc + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
+        self.config['certificate']['azureDnsManagedIdentityResourceId'] = id_scope + 'dns'
         bootstrap = {'resourceGroup': 'rg-fixture-svc', 'location': 'testregion',
                      'environmentId': env, 'environmentName': 'cae-fixture-certificate',
                      'registryId': registry, 'registryName': 'acrfixture', 'registryServer': 'acrfixture.azurecr.io',
-                     'jobName': 'caj-fixture-tls', 'portalJobName': 'caj-fixture-auth-cert',
+                     'jobName': 'caj-fixture-tls',
                      'receiptContainerName': 'certificate-jobs', 'storageAccountName': storage_name,
                      'storageAccountId': storage, 'storageUrl': f'https://{storage_name}.blob.core.windows.net',
                      'certificateVaultName': vault_name,
                      'certificateSecretUri': self.vault_origin + '/secrets/public-tls',
                      'imageDigest': 'sha256:' + 'd' * 64}
-        bootstrap['jobPlan'] = {**{key: bootstrap[key] for key in ('environmentId', 'registryServer', 'jobName',
-                              'portalJobName', 'storageUrl', 'receiptContainerName')},
-                              'pullIdentityId': id_scope + 'pull', 'tlsIdentity': {'id': id_scope + 'tls', 'clientId': synthetic_id(1)},
-                              'portalIdentity': {'id': id_scope + 'portal', 'clientId': synthetic_id(2)},
+        bootstrap['jobPlan'] = {**{key: bootstrap[key] for key in ('location', 'environmentId',
+                              'registryServer', 'jobName', 'storageUrl', 'receiptContainerName')},
+                              'tags': {}, 'pullIdentityId': id_scope + 'pull',
+                              'tlsIdentity': {'id': id_scope + 'tls', 'clientId': synthetic_id(1)},
                               'dnsIdentityId': id_scope + 'dns', 'dnsClientId': synthetic_id(3),
-                              'tlsConfig': {'keyVaultName': vault_name, 'certificateName': 'public-tls'},
-                              'portalConfig': {'certificateName': 'portal-signing'},
-                              'portalStateContainerName': 'portal-certificate-state'}
+                              'tlsConfig': {'keyVaultName': vault_name, 'certificateName': 'public-tls',
+                                            'azureDnsSubscriptionId': dns_subscription,
+                                            'azureDnsManagedIdentityResourceId': id_scope + 'dns',
+                                            'azureDnsValidationZoneResourceId': validation_zone_id,
+                                            'azureDnsChallengeAliases': {'gateway.example.com': 'gateway.acme.example.com',
+                                                                         'portal.example.com': 'portal.acme.example.com'}}}
         self.outputs = {'managementVm': {'id': self.vm}, 'certificateBootstrap': bootstrap}
         self.target = jobs._targets(self.config, self.outputs)
         self.job = self.target['tlsJobId']
@@ -83,24 +93,20 @@ class CertificateJobTests(TestCase):
         path.touch(mode=0o600, exist_ok=True)
         path.write_text(json.dumps(state), encoding='utf-8')
 
-    def job_definition(self, mode='tls'):
+    def job_definition(self):
         plan = self.target['jobPlan']
-        runtime = plan[mode + 'Identity']
-        identity = {plan['pullIdentityId']: 'None', runtime['id']: 'Main'}
-        environment = {'CERTIFICATE_MODE': mode, 'CERTIFICATE_ACTION': 'renew' if mode == 'tls' else 'initial',
+        runtime = plan['tlsIdentity']
+        identity = {plan['pullIdentityId']: 'None', runtime['id']: 'Main', plan['dnsIdentityId']: 'Main'}
+        environment = {'CERTIFICATE_MODE': 'tls', 'CERTIFICATE_ACTION': 'renew',
                        'CERTIFICATE_STORAGE_URL': self.target['storageUrl'], 'CERTIFICATE_STORAGE_AUDIENCE': jobs.STORAGE_AUDIENCE,
-                       'CERTIFICATE_RECEIPT_CONTAINER': self.target['receiptContainers'][mode],
-                       'CERTIFICATE_CONFIG_JSON': json.dumps(plan[mode + 'Config']), 'CERTIFICATE_CLIENT_ID': runtime['clientId'],
-                       'CERTIFICATE_DNS_CLIENT_ID': plan['dnsClientId'] if mode == 'tls' else '',
-                       'CERTIFICATE_PORTAL_STATE_CONTAINER': plan['portalStateContainerName'] if mode == 'portal' else ''}
-        if mode == 'tls':
-            identity[plan['dnsIdentityId']] = 'Main'
-            environment['CERTIFICATE_ACCOUNT_EMAIL'] = None
-        items = [{'name': name, 'value': value} if value is not None
-                 else {'name': name, 'secretRef': 'acme-account-contact'} for name, value in environment.items()]
-        return {'id': self.target[mode + 'JobId'], 'identity': {'type': 'UserAssigned', 'userAssignedIdentities': dict.fromkeys(identity, {})},
+                       'CERTIFICATE_RECEIPT_CONTAINER': self.target['receiptContainerName'],
+                       'CERTIFICATE_CONFIG_JSON': json.dumps(plan['tlsConfig']), 'CERTIFICATE_CLIENT_ID': runtime['clientId'],
+                       'CERTIFICATE_DNS_CLIENT_ID': plan['dnsClientId']}
+        items = [{'name': name, 'value': value} for name, value in environment.items()]
+        items.append({'name': 'CERTIFICATE_ACCOUNT_EMAIL', 'secretRef': 'acme-account-contact'})
+        return {'id': self.target['tlsJobId'], 'identity': {'type': 'UserAssigned', 'userAssignedIdentities': dict.fromkeys(identity, {})},
                 'properties': {'environmentId': self.target['environmentId'], 'provisioningState': 'Succeeded',
-                    'configuration': {'triggerType': 'Schedule' if mode == 'tls' else 'Manual', 'registries': [
+                    'configuration': {'triggerType': 'Schedule', 'registries': [
                         {'server': self.target['registryServer'], 'identity': plan['pullIdentityId']}],
                         'identitySettings': [{'identity': key, 'lifecycle': phase} for key, phase in identity.items()]},
                     'template': {'containers': [{'name': 'certificate-worker', 'image': self.image, 'env': items}]}}}
@@ -158,7 +164,7 @@ class CertificateJobTests(TestCase):
         self.assertEqual(jobs._response_execution_id({'name': name}, self.job), self.exec)
         self.assertEqual(jobs._response_execution_id({'id': self.exec, 'name': name}, self.job), self.exec)
         for fields in ({'id': self.exec, 'name': 'another-run'},
-                       {'id': self.target['portalJobId'] + '/executions/' + name, 'name': name},
+                       {'id': self.job.rsplit('/', 1)[0] + '/different-job/executions/' + name, 'name': name},
                        {'id': None, 'name': name}, {'name': '../another-run'}):
             self.assertIsNone(jobs._response_execution_id(fields, self.job))
 
@@ -203,14 +209,31 @@ class CertificateJobTests(TestCase):
         changed = self.job_definition()
         changed['identity']['userAssignedIdentities']['/a/different/identity'] = {}
         with self.assertRaisesRegex(ValueError, 'configuration differs'):
-            jobs._template(changed, self.target, 'tls', 'initial', {}, 'a' * 32, self.image)
+            jobs._template(changed, self.target, 'initial', {}, 'a' * 32, self.image)
         with self.assertRaisesRegex(ValueError, 'does not attest'):
-            jobs._result(self.config, self.target, 'tls', 'initial', {}, 'a' * 32,
+            jobs._result(self.config, self.target, 'tls', 'initial', 'a' * 32,
                          self.receipt('a' * 32, dns_names=['gateway.example.com']), now=12)
 
     def test_tls_job_rejects_a_different_worker_vault_or_certificate_before_start(self):
         settings = self.outputs['certificateBootstrap']['jobPlan']['tlsConfig']
         for key, value in (('keyVaultName', 'kv-fixture'), ('certificateName', 'different-certificate')):
+            transport, save = mock.Mock(), mock.Mock()
+            with self.subTest(setting=key), mock.patch.dict(settings, {key: value}), \
+                    self.assertRaisesRegex(ValueError, 'certificate job outputs differ'):
+                jobs.run_certificate_action(self.config, self.outputs, transport, save,
+                    workspace=self.workspace, mode='tls', action='renew')
+            transport.request.assert_not_called()
+            save.assert_not_called()
+
+    def test_tls_job_rejects_mismatched_dns_configuration_before_start(self):
+        settings = self.outputs['certificateBootstrap']['jobPlan']['tlsConfig']
+        for key, value in (
+                ('azureDnsSubscriptionId', synthetic_id(18)),
+                ('azureDnsManagedIdentityResourceId', settings['azureDnsManagedIdentityResourceId'] + '-other'),
+                ('azureDnsValidationZoneResourceId', settings['azureDnsValidationZoneResourceId']
+                 .replace('acme.example.com', 'another.example.com')),
+                ('azureDnsChallengeAliases', {'gateway.example.com': 'portal.acme.example.com',
+                                              'portal.example.com': 'gateway.acme.example.com'})):
             transport, save = mock.Mock(), mock.Mock()
             with self.subTest(setting=key), mock.patch.dict(settings, {key: value}), \
                     self.assertRaisesRegex(ValueError, 'certificate job outputs differ'):
@@ -232,32 +255,10 @@ class CertificateJobTests(TestCase):
         transport.request.assert_not_called()
         save.assert_not_called()
 
-    def test_obo_job_targets_the_dedicated_vault(self):
-        self.config['gateway']['authentication'] = {
-            'entra': {'audience': synthetic_id(30)},
-            'credentialLogin': {'identity': {'clientId': synthetic_id(31)}, 'providerNames': ['graph-delegated']},
-        }
-        plan = self.outputs['certificateBootstrap']['jobPlan']
-        plan['gatewayOboConfig'] = {'vaultName': 'kv-fixture-obo', 'certificateName': 'gateway-obo', 'validityMonths': 12}
-        self.target = jobs._targets(self.config, self.outputs)
-        template = jobs._template(self.job_definition('portal'), self.target, 'portal', 'initial',
-                                  {'purpose': 'gateway-obo'}, 'a' * 32, self.image)
-        environment = {item['name']: item['value'] for item in template['containers'][0]['env']}
-        self.assertEqual(json.loads(environment['CERTIFICATE_CONFIG_JSON']), plan['gatewayOboConfig'])
-        self.assertEqual(environment['CERTIFICATE_PORTAL_STATE_OBJECT'], 'gateway-obo')
-        plan['gatewayOboConfig']['vaultName'] = 'kv-fixture'
-        with self.assertRaisesRegex(ValueError, 'certificate job outputs differ'):
-            jobs._targets(self.config, self.outputs)
-
     def test_private_receipt_chunks_are_bound_and_temp_role_and_commands_removed(self):
-        for mode, container in (('tls', 'certificate-jobs'), ('portal', 'portal-certificate-state')):
-            with self.subTest(mode=mode):
-                self.check_private_receipt(mode, container)
-
-    def check_private_receipt(self, mode, container):
+        container = self.target['receiptContainerName']
         transport = mock.Mock()
         payload = self.receipt('a' * 32)
-        payload['mode'] = mode
         payload['result']['publicCertificate'] += 'A' * 3500
         encoded = json.dumps(payload).encode()
         scope = self.target['storageAccountId'] + '/blobServices/default/containers/' + container
@@ -286,20 +287,20 @@ class CertificateJobTests(TestCase):
                     'instanceView': {'executionState': 'Succeeded', 'exitCode': 0, 'output': result}}}
             return arm(201)
         transport.request.side_effect = request
-        self.assertEqual(jobs.read_private_receipt(self.target, transport, {'mode': mode, 'attemptId': 'a' * 32}, mock.Mock(),
+        self.assertEqual(jobs.read_private_receipt(self.target, transport, {'mode': 'tls', 'attemptId': 'a' * 32}, mock.Mock(),
                                                    monotonic=self.time, sleep=self.time.sleep), payload)
         self.assertTrue(role.startswith(scope + '/providers/Microsoft.Authorization/roleAssignments/'))
         self.assertEqual(cloud, {})
         self.assertGreaterEqual(sum(call.args[0] == 'PUT' for call in transport.request.call_args_list), 3)
 
-    def test_portal_execution_rejects_tls_receipt_container(self):
-        portal_job = self.job_definition('portal')
-        jobs._template(portal_job, self.target, 'portal', 'initial', {}, 'a' * 32, self.image)
-        containers = portal_job['properties']['template']['containers']
+    def test_tls_execution_rejects_an_unrelated_receipt_container(self):
+        job = self.job_definition()
+        jobs._template(job, self.target, 'initial', {}, 'a' * 32, self.image)
+        containers = job['properties']['template']['containers']
         receipt = next(item for item in containers[0]['env'] if item['name'] == 'CERTIFICATE_RECEIPT_CONTAINER')
-        receipt['value'] = 'certificate-jobs'
+        receipt['value'] = 'unrelated-container'
         with self.assertRaisesRegex(ValueError, 'runtime environment differs'):
-            jobs._template(portal_job, self.target, 'portal', 'initial', {}, 'a' * 32, self.image)
+            jobs._template(job, self.target, 'initial', {}, 'a' * 32, self.image)
 
     def test_private_registry_requirements_are_verified_without_enabling_bypass(self):
         value = {'sku': {'name': 'Premium'}, 'properties': {'adminUserEnabled': False,
@@ -348,13 +349,13 @@ class CertificateJobTests(TestCase):
     def test_initial_orchestration_deploys_only_after_private_image_is_approved(self):
         with mock.patch.object(certificate_image, 'build_or_reuse', return_value='sha256:' + 'd' * 64) as build, \
              mock.patch.object(jobs, 'deploy_jobs') as deploy, \
-             mock.patch.object(jobs, 'run_certificate_action', side_effect=[{'tls': True}, {'portal': True}]) as run:
+             mock.patch.object(jobs, 'run_certificate_action', return_value={'tls': True}) as run:
             root = mock.Mock()
             root.attach_mock(build, 'build')
             root.attach_mock(deploy, 'deploy')
             root.attach_mock(run, 'action')
             result = jobs.complete_initial_certificates(self.config, self.outputs, mock.Mock(), self.save,
                                                         workspace=self.workspace)
-        self.assertEqual([call[0] for call in root.mock_calls], ['build', 'deploy', 'action', 'action'])
+        self.assertEqual([call[0] for call in root.mock_calls], ['build', 'deploy', 'action'])
         self.assertEqual(deploy.call_args.kwargs['account_email'], 'build@example.com')
-        self.assertEqual(result, {'tls': {'tls': True}, 'portal': {'portal': True}, 'imageDigest': 'sha256:' + 'd' * 64})
+        self.assertEqual(result, {'tls': {'tls': True}, 'imageDigest': 'sha256:' + 'd' * 64})

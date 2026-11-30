@@ -1,4 +1,4 @@
-// Portalの署名とAPI保存鍵の読取りに、それぞれ専用のIDを用意します。
+// PortalのEntraフェデレーションとAPIトークン暗号鍵の読取りに、それぞれ専用のIDを用意します。
 targetScope = 'resourceGroup'
 param stem string
 param location string

@@ -22,6 +22,6 @@ def rate_publication_fixture():
         "credentialLogin": {},
         "subscriptionKeyHeader": config["gateway"]["authentication"]["subscriptionKeyHeader"],
         "publicHostName": config["gateway"]["publicHostName"],
-        "entraTenantId": config["entraTenantId"],
+        "tenantId": config["tenantId"],
     }
     return template, config, parameters

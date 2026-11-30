@@ -12,10 +12,10 @@ import os
 import stat
 import unittest
 from unittest import mock
+from uuid import UUID
 
 from deployment import lifecycle
 from deployment.helpers import cleanup
-from deployment.helpers import prepare_secrets as secret_preparation
 from deployment.helpers.configuration import normalize_configuration
 from deployment.helpers.foundry_accounts import ai_account_ids
 from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
@@ -26,6 +26,24 @@ from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport
 
 class LifecycleTests(LifecycleFixture, unittest.TestCase):
     """azdの各段階を正しい順で実行し、失敗時に止まることを検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
+    def test_acme_delegation_failure_stops_before_provider_registration(self):
+        dns_subscription = str(UUID(int=23, version=4))
+        self.config["certificate"]["azureDnsSubscriptionId"] = dns_subscription
+        with mock.patch.object(lifecycle, "local_preflight"), \
+             mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "ArmTransport") as transport, \
+             mock.patch.object(lifecycle, "_verify_acme_dns", wraps=type(self)._real_dns_preflight), \
+             mock.patch.object(lifecycle, "verify_acme_delegation", side_effect=ValueError("challenge CNAME missing")) as verify, \
+             mock.patch.object(lifecycle, "register_providers") as register:
+            with self.assertRaisesRegex(ValueError, "challenge CNAME missing"):
+                lifecycle.preprovision(self.config)
+        self.assertEqual(transport.call_args.args[0]["subscriptionId"], dns_subscription)
+        self.assertEqual(transport.call_args.args[0]["tenantId"], self.config["tenantId"])
+        verify.assert_called_once_with(self.config, transport.return_value)
+        register.assert_not_called()
+
+    _real_dns_preflight = staticmethod(lifecycle._verify_acme_dns)
+
     def test_foundation_postprovision_preserves_api_configuration_and_cleans_inputs(self):
         """基盤の再配置は API の説明や公開設定を書き換えず、入口だけを仕上げる。"""
         outputs = self.outputs()
@@ -67,7 +85,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.postprovision(self.config)
         dns_config = factory.call_args_list[1].args[0]
         self.assertEqual(dns_config["subscriptionId"], "22222222-2222-2222-2222-222222222222")
-        self.assertEqual(dns_config["azureTenantId"], self.config["azureTenantId"])
+        self.assertEqual(dns_config["tenantId"], self.config["tenantId"])
         self.public_dns.assert_called_once_with(self.config, outputs, core, dns)
         self.assertEqual(json.loads((lifecycle.ROOT / ".local/test/state/public-dns.json").read_text(encoding="utf-8")), {"status": "configured"})
 
@@ -219,9 +237,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_arm_token_selects_subscription_only_and_verifies_returned_directory(self):
-        auth = {"subscription": self.config["subscriptionId"], "tenant": self.config["azureTenantId"], "accessToken": "SECRET_FIXTURE"}
+        auth = {"subscription": self.config["subscriptionId"], "tenant": self.config["tenantId"], "accessToken": "SECRET_FIXTURE"}
         with mock.patch.object(lifecycle, "run", return_value=auth) as run:
-            actual = lifecycle.arm_access_token(self.config["subscriptionId"], self.config["azureTenantId"])
+            actual = lifecycle.arm_access_token(self.config["subscriptionId"], self.config["tenantId"])
         self.assertEqual(actual, auth)
         self.assertIn("--subscription", run.call_args.args[0])
         self.assertNotIn("--tenant", run.call_args.args[0])
@@ -229,7 +247,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         for invalid in ({**auth, "tenant": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, {**auth, "subscription": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, {**auth, "accessToken": ""}, {"accessToken": "SECRET_FIXTURE"}):
             with mock.patch.object(lifecycle, "run", return_value=invalid):
                 with self.assertRaises(lifecycle.DeploymentError) as error:
-                    lifecycle.arm_access_token(self.config["subscriptionId"], self.config["azureTenantId"])
+                    lifecycle.arm_access_token(self.config["subscriptionId"], self.config["tenantId"])
                 self.assertNotIn("SECRET_FIXTURE", str(error.exception))
 
     @unittest.skipIf(os.name == "nt", "POSIX mode check")
@@ -246,12 +264,12 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_public_configuration_and_secret_parameters_are_separate(self):
         secret_inputs = {
             "sshPublicKey": "SYNTHETIC_SSH_PUBLIC_KEY",
-            "credentialProviderSecrets": {"provider-fixture": "PRIVATE_PROVIDER_SECRET_FIXTURE"},
+            "l7IngressSecret": "PRIVATE_INGRESS_SECRET_FIXTURE",
         }
         values = lifecycle.parameters(self.config, "core", secrets=secret_inputs)["parameters"]
         public = json.dumps(values["configuration"]["value"])
         self.assertNotIn("SYNTHETIC_SSH_PUBLIC_KEY", public)
-        self.assertNotIn("PRIVATE_PROVIDER_SECRET_FIXTURE", public)
+        self.assertNotIn("PRIVATE_INGRESS_SECRET_FIXTURE", public)
         self.assertNotIn("sshPublicKeyFile", public)
         for name, value in secret_inputs.items():
             self.assertEqual(values[name]["value"], value)
@@ -708,7 +726,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertIn("observedAtUtc", receipt)
         generated = json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]
         self.assertNotIn("dnsPluginArgumentsJson", generated)
-        self.assertEqual(generated["credentialProviderSecrets"]["value"], {})
         self.assertEqual(generated["l7IngressSecret"]["value"], "")
         self.arm_environment.assert_called_once_with([
             "azd", "env", "set", "EGAKUMI_ARM_PARAMETERS_FILE",

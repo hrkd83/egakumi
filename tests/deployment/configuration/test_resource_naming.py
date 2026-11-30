@@ -48,20 +48,20 @@ class ResourceNamingTests(unittest.TestCase):
         vaults = {item["name"] for item in storage["resources"] if item["type"] == "Microsoft.KeyVault/vaults"}
         self.assertEqual(vaults, {
             "[format('kv-{0}-tls', parameters('stem'))]",
-            "[format('kv-{0}-obo', parameters('stem'))]",
         })
         self.assertEqual(storage["outputs"]["vaultName"]["value"], "[format('kv-{0}-tls', parameters('stem'))]")
         cleanup = self.template["outputs"]["cleanup"]["value"]
         self.assertEqual(cleanup["certificateVaultName"], "[format('kv-{0}-tls', variables('stem'))]")
-        for vault_name in (
-            "variables('serviceNames').apimVault",
-            "format('kv-{0}-tls', variables('stem'))",
-            "format('kv-{0}-obo', variables('stem'))",
+        for service, vault_name in (
+            ("keyVault", "variables('serviceNames').keyVault"),
+            ("apimVault", "variables('serviceNames').apimVault"),
+            ("certificateVault", "format('kv-{0}-tls', variables('stem'))"),
         ):
-            self.assertIn(
-                "resourceId(subscription().subscriptionId, format('rg-{0}-svc', variables('stem')), "
-                f"'Microsoft.KeyVault/vaults', {vault_name})",
-                cleanup["serviceResourceIds"])
+            with self.subTest(service=service):
+                self.assertEqual(
+                    cleanup["serviceResourceIds"][service],
+                    "[resourceId(subscription().subscriptionId, format('rg-{0}-svc', variables('stem')), "
+                    f"'Microsoft.KeyVault/vaults', {vault_name})]")
         groups = [item for item in self.template["resources"]
                   if item["type"] == "Microsoft.Resources/resourceGroups"]
         self.assertEqual({item["name"] for item in groups}, {

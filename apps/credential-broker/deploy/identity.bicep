@@ -1,4 +1,4 @@
-// Gatewayアプリだけが使用する実行IDです。基盤で作成した共有スキーマ管理IDを参照します。
+// Coreが作成し、Credential Broker本体だけが使う実行IDです。
 targetScope = 'resourceGroup'
 param stem string
 param location string

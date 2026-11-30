@@ -1,8 +1,8 @@
-# 11. ハブ＆スポーク接続（任意）
+# 06. ハブ＆スポーク接続（任意）
 
-前：[10. egakumi-portalを新規登録](10-egakumi-portal.md) · [README](../../README.md) · 次：[12. Gatewayの個別配備](12-deploy-gateway.md)
+前：[05. 共用基盤の構築](05-build-infra.md) · [README](../../README.md) · 次：[07. SQLユーザーの準備](07-sql-bootstrap.md)
 
-企業ハブを使う環境では、[基盤](08-build-infra.md)の構築後、GatewayとPortalの個別配備前にハブへ接続します。この順にすると、イメージ作成と非公開ACRへの登録、SQL初期化、APIへの接続を実際に使う経路で検証できます。独立VNetを使う環境は[第12章](12-deploy-gateway.md)へ進みます。
+企業ハブを使う環境では、[基盤](05-build-infra.md)の構築後、SQLユーザーの準備やアプリ配備の前にハブへ接続します。この順にすると、非公開ACR・SQL・APIへの接続を実際に使う経路で検証できます。独立VNetを使う環境は[第07章](07-sql-bootstrap.md)へ進みます。
 
 企業ポリシーで初回から中央DNS・集約出口・ハブ接続が必須の場合は、`azd up`の前にネットワーク担当者と配備方法を決めます。基盤自身も証明書の初回発行にAzure DNS・ACMEへの経路と非公開ACR・Key Vaultへの到達性を必要とします。ハブのFirewall・DNS・ExpressRoute／VPN・変更権限は企業ごとに異なるため、許可する通信と切戻しの順序を確認します。 [Azureのハブ＆スポークの設計](https://learn.microsoft.com/azure/architecture/networking/architecture/hub-spoke)
 
@@ -43,7 +43,7 @@ VNetの「DNSサーバー」を変更する前に、各利用元から切替先�
 | 対象 | 確認する名前と応答 |
 | --- | --- |
 | APIMとACAの入口 | 専用のAPIM Gateway FQDN、およびPortal・Broker・本文監査用ACAのアプリFQDNが、それぞれの内部VIPに解決 |
-| Key Vault・Foundry・Document Intelligence | Key Vault用1ゾーンで業務用・APIM専用・公開TLS用・Graph OBO署名用の各FQDNが自身のPEに解決。Foundryの4アカウントはCognitive Services、OpenAI、Foundry Servicesの3ゾーン、Document IntelligenceはCognitive Servicesのゾーンで確認 |
+| Key Vault・Foundry・Document Intelligence | Key Vault用1ゾーンで業務用・APIM専用・公開TLS用の各FQDNが自身のPEに解決。Foundryの4アカウントはCognitive Services、OpenAI、Foundry Servicesの3ゾーン、Document IntelligenceはCognitive Servicesのゾーンで確認 |
 | SQL・ACR・Event Hubs・Blob | SQLサーバー名、ACRのログイン用とリージョンデータ用の名前、Event Hubsの名前空間名、基盤監査・Foundry監査・証明書状態のBlobサービス名が、それぞれ対象のPEに解決 |
 
 - **ローカルゾーンを維持：** 中央DNSからAzure側Resolver等へ転送し、必要なVNetリンクを準備する。ピアリングだけではPrivate DNSの名前解決は共有されない。
@@ -65,7 +65,7 @@ VNetの「DNSサーバー」を変更する前に、各利用元から切替先�
 1. DNS・全ルート・伝搬・NSG／FW・ゾーン関連付けを保存し、変更対象と切戻し方法を決める。
 2. 双方向ピアリング、集約FWの許可・復路、中央DNSの転送・ゾーン参照を先に準備する。
 3. 必要なNSG／FW許可を追加してから、DNS・出口・伝搬を対象ごとに変更する。
-4. 名前解決と実効ルートを確認する。AppGWから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIM・Event Hubs宛、APIMからFoundry・Document Intelligence・専用Vault宛、管理VMから非公開ACR・SQL宛、証明書Jobの依存先を照合する。APIM業務用HTTPSへの直通が監査用ACA以外の未許可元から拒否されることを確認する。Gateway・Portalを個別配備した後、実APIと本文の保存を[第14章](14-verify-deployment.md)で確認する。
+4. 名前解決と実効ルートを確認する。AppGWから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIM・Event Hubs宛、APIMからFoundry・Document Intelligence・専用Vault宛、管理VMから非公開ACR・SQL宛、証明書Jobの依存先を照合する。APIM業務用HTTPSへの直通が監査用ACA以外の未許可元から拒否されることを確認する。Gateway・Portalを個別配備した後、実APIと本文の保存を[第16章](16-verify-deployment.md)で確認する。
 5. 不合格なら保存した値へ戻し、同じ通信を再確認する。企業共有資源の既存設定は戻し対象に含めない。
 
 変更・反映待ち・保持・追加設備の概算費用を実施前に確認します。
@@ -84,4 +84,4 @@ VNetの「DNSサーバー」を変更する前に、各利用元から切替先�
 - DNS・往復経路・NSG／FWを照合し、変更後の通信を新規接続で確認した。
 - 基盤の再配備・撤去で維持する設定と、企業側で管理・撤去する設定を明確にした。
 
-基盤とEntra登録、ハブ接続の確認が完了したら[Gatewayの個別配備](12-deploy-gateway.md)へ進みます。アプリ配備後にネットワークを変更した場合は、公開API・Portal認証・SQL／ACRへの接続を再確認します。 [更新・撤去の手順](../operations/README.md)
+ハブ接続の確認が完了したら[第07章のSQLユーザー準備](07-sql-bootstrap.md)へ進みます。アプリ配備後にネットワークを変更した場合は、公開API・Portal認証・SQL／ACRへの接続を再確認します。 [更新・撤去の手順](../operations/README.md)

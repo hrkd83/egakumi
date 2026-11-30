@@ -34,9 +34,9 @@
 | `tag:...` | Azureサービスタグ | 名称・プロトコル・ポートは資材固定。タグのIP集合を公開入力で上書きしない。 |
 | `literal:*`／`literal:0.0.0.0/0` | Any／全IPv4アドレス | 資材固定。 |
 
-公開TLS用Vaultと証明書Jobの結果Blobは、[証明書用の追加NSG規則](../../../infra/modules/network/nsg/certificate-rules.json)で扱う。AppGWから公開TLS用Vault（`ips:certificateVault`）への送受信、専用JobからVault・Blob・ACRへの受信、管理VMと結果Blob（`ips:certificateBlob`）の送受信を、各Private EndpointのIPに限定する。Jobサブネット自身の許可と末尾拒否は[証明書用ネットワーク資材](../../../infra/modules/certificates/certificate-network.bicep)を参照する。
+公開TLS用Vaultと証明書Jobの結果Blobは、[証明書用の追加NSG規則](../../../infra/modules/network/nsg/certificate-rules.json)で扱う。AppGWから公開TLS用Vault（`ips:certificateVault`）への送受信、専用Jobから公開TLS用Vault・結果Blob・ACRへの送受信、管理VMと結果Blob（`ips:certificateBlob`）の送受信を、各Private EndpointのIPに限定する。Jobサブネット自身の許可と末尾拒否は[証明書用ネットワーク資材](../../../infra/modules/certificates/certificate-network.bicep)を参照する。
 
-Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jobの発行、管理VMからの担当者本人による証明書更新を許可する。管理VMの送信元は専用NICの `/32` に限定し、更新に必要なAzure RBACを保守時間中だけ担当者に付与する。 [Graph OBO署名用Vaultの規則](../../../infra/modules/network/nsg/obo-rules.json)
+Portal認証とGateway OBOで、各Container AppはAzure Container Appsが提供するマネージドIDのエンドポイントから用途別UAMIのトークンを取得し、Entraで交換する。 [ACAとEntraの通信](network-communication-requirements.md#flow-aca-entra)
 
 規則表の依存欄には、各規則へ入る構築情報を列挙する。基本構成の規則集合は固定であり、依存欄の値が作成スイッチを意味することはない。PEや資源の作成後に動的規則を設定し、終端Denyは必要なAllowが揃った後に設定する。
 
@@ -63,7 +63,7 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | --- | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-audit-https-egress` | `subnet:agw` → 監査用ACAのVIP | TCP／443 | [FLOW-APPGW-APIM](network-communication-requirements.md#flow-appgw-apim) | HTTPSをFirewallで検査してから監査中継へ送る。 | AppGWサブネット、監査VIP |
 | 121 | `allow-aca-https-egress`<br>`N-AGW-OUT-03` | `subnet:agw` → `ip:portal` | TCP／443 | [FLOW-APPGW-ACA](network-communication-requirements.md#flow-appgw-aca) | PortalとprobeをACA共有VIPのHTTPS443へ送る。AppGWが再暗号化し、FirewallのTLS検査を経由してACAのHTTPS入口へ接続する。 | `subnet:agw`, `ip:portal` |
-| 220 | `allow-key-vault-https-egress`<br>`N-AGW-OUT-04` | `subnet:agw` → `ips:keyVault` | TCP／443 | [FLOW-APPGW-KV](network-communication-requirements.md#flow-appgw-kv) | 業務用Vault PEへのネットワーク許可。公開リスナー証明書は証明書専用規則と専用VaultのRBACで扱う。 | `subnet:agw`, `ips:keyVault` |
+| 221 | `allow-public-tls-vault-https-egress` | `subnet:agw` → `ips:certificateVault` | TCP／443 | [FLOW-APPGW-KV](network-communication-requirements.md#flow-appgw-kv) | 公開HTTPSリスナー用の証明書を、専用VaultのPrivate Endpoint経由で読み取る。 | `subnet:agw`, `ips:certificateVault` |
 
 ### APIM（`apim`）
 
@@ -105,7 +105,6 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-apim-foundry-https-ingress`<br>`B-PE-05` | `subnet:apim` → `ips:foundry` | TCP／443 | [FLOW-APIM-FOUNDRY](network-communication-requirements.md#flow-apim-foundry) | APIMからFoundry PEへ到達する業務HTTPS。送信側規則と同じ構築PE全IPを宛先に使う。 | `subnet:apim`, `ips:foundry` |
-| 220 | `allow-appgw-key-vault-https-ingress`<br>`B-PE-01` | `subnet:agw` → `ips:keyVault` | TCP／443 | [FLOW-APPGW-KV](network-communication-requirements.md#flow-appgw-kv) | AppGWから業務用Vault PEへのネットワーク許可。公開TLS用Vaultは証明書専用規則で許可する。 | `subnet:agw`, `ips:keyVault` |
 | 221 | `allow-apim-key-vault-https-ingress`<br>`B-PE-02` | `subnet:apim` → `ips:apimKeyVault` | TCP／443 | [FLOW-APIM-KV](network-communication-requirements.md#flow-apim-kv) | APIMから専用Key Vault PEへの接続を許可する。 | `subnet:apim`, `ips:apimKeyVault` |
 | 222 | `allow-aca-key-vault-https-ingress`<br>`B-PE-03` | `subnet:portal`, `subnet:broker` → `ips:keyVault` | TCP／443 | [FLOW-ACA-KV](network-communication-requirements.md#flow-aca-kv) | Credential Broker等のACAワークロードから業務用Key Vault PEへのHTTPS。VNet直接経路の受信許可である。 | `subnet:portal`, `subnet:broker`, `ips:keyVault` |
 | 223 | `allow-mgmt-vm-key-vault-https-ingress`<br>`B-PE-04` | `ip:management` → `ips:keyVault`, `ips:apimKeyVault` | TCP／443 | [FLOW-MGMT-KV](network-communication-requirements.md#flow-mgmt-kv) | 管理VMから業務用とAPIM専用のKey Vaultを保守する。担当者本人のデータ面の権限は別途付与する。 | `ip:management`, `ips:keyVault`, `ips:apimKeyVault` |
@@ -138,7 +137,6 @@ Graph OBO署名用VaultのPrivate Endpointには、Brokerの署名、証明書Jo
 | 221 | `allow-acr-https-egress`<br>`B-MGMT-03` | `ip:management` → `ips:registry` | TCP／443 | [FLOW-MGMT-ACR](network-communication-requirements.md#flow-mgmt-acr) | 構築ACRのimage保守・取得／送信。registry/data endpointを含む構築PE全IPへ許可する。 | `ip:management`, `ips:registry` |
 | 223 | `allow-foundry-https-egress`<br>`B-MGMT-21` | `ip:management` → `ips:foundry` | TCP／443 | [FLOW-MGMT-FOUNDRY](network-communication-requirements.md#flow-mgmt-foundry) | Foundryのprivate API保守。管理VMを全資源の保守拠点とするためAPIM以外の実行主体を許可する。 | `ip:management`, `ips:foundry` |
 | 224 | `allow-sql-1433-egress`<br>`N-MGMT-OUT-SQL` | `ip:management` → `ips:sql` | TCP／1433 | [FLOW-MGMT-SQL](network-communication-requirements.md#flow-mgmt-sql) | 保守者が管理VMからGateway／Portalの構築DBへ到達する経路。DB側で保守者本人の権限を確認する。 | `ip:management`, `ips:sql` |
-| 226 | `allow-aca-https-egress`<br>`N-MGMT-OUT-ACA-HTTPS` | `ip:management` → `ip:portal` | TCP／443 | [FLOW-MGMT-ACA-HTTPS](network-communication-requirements.md#flow-mgmt-aca-https) | ACA private ingressのHTTPS確認・保守。リージョン共用Dev APIへのログ／exec通信とは別宛先である。 | `ip:management`, `ip:portal` |
 | 227 | `allow-audit-platform-blob-https-egress`<br>`N-MGMT-OUT-AUDIT-PLATFORM-BLOB-HTTPS` | `ip:management` → `ips:auditPlatformBlob` | TCP／443 | [FLOW-MGMT-AUDIT-PLATFORM](network-communication-requirements.md#flow-mgmt-audit-platform) | 基盤監査Storage（`collectPlatform`）のBlobを、対象コンテナーの読取権限を付与された保守者本人が閲覧する。 | `ip:management`, `ips:auditPlatformBlob` |
 | 228 | `allow-audit-foundry-blob-https-egress`<br>`N-MGMT-OUT-AUDIT-FOUNDRY-BLOB-HTTPS` | `ip:management` → `ips:auditFoundryBlob` | TCP／443 | [FLOW-MGMT-AUDIT-FOUNDRY](network-communication-requirements.md#flow-mgmt-audit-foundry) | collectFoundry監査Blobのprivate閲覧。Foundry API通信と分け、構築Blob PE全IPへ許可する。 | `ip:management`, `ips:auditFoundryBlob` |
 | 320 | `allow-azure-resource-manager-egress`<br>`B-MGMT-06` | `subnet:management` → `tag:AzureResourceManager` | TCP／443 | [FLOW-MGMT-ARM](network-communication-requirements.md#flow-mgmt-arm) | 資源情報取得・更新、保守token／diagnostics取得等のARM操作。到達許可と操作ごとのRBACを分ける。 | `subnet:management` |
@@ -157,7 +155,6 @@ Portal用の内部環境のサブネットに、次の規則を適用する。
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 120 | `allow-firewall-https-ingress`<br>`B-ACA-03` | `subnet:firewall` → `subnet:portal` | TCP／443, 31443 | [FLOW-APPGW-ACA](network-communication-requirements.md#flow-appgw-aca) | FirewallからPortalのHTTPS ingressと基盤node portへ到達する。 | `subnet:firewall`, `subnet:portal` |
-| 222 | `allow-mgmt-vm-https-ingress`<br>`N-ACA-IN-MGMT-HTTPS` | `ip:management` → `subnet:portal` | TCP／443, 31443 | [FLOW-MGMT-ACA-HTTPS](network-communication-requirements.md#flow-mgmt-aca-https) | 管理VMからACA private HTTPS ingressを確認・保守する。Dev API gatewayへの外部HTTPSとは別通信である。 | `ip:management`, `subnet:portal` |
 | 320 | `allow-azure-load-balancer-ingress`<br>`B-ACA-05` | `tag:AzureLoadBalancer` → `subnet:portal` | TCP／30000-32767 | [FLOW-ACA-LOAD-BALANCER](network-communication-requirements.md#flow-aca-load-balancer) | ACA基盤のLoad Balancer probe。ACAの公開仕様に沿ってTCP node port範囲を許可する。 | `subnet:portal` |
 | 321 | `allow-aca-internal-ingress`<br>`B-ACA-INTERNAL-IN` | `subnet:portal` → `subnet:portal` | Any／Any | [FLOW-ACA-INTERNAL](network-communication-requirements.md#flow-aca-internal) | managed基盤の同一サブネット内通信を許可する。 | `subnet:portal` |
 | 4096 | `deny-any-ingress`<br>`N-ACA-IN-TERMINAL` | Any → Any | Any／Any | `POLICY-ACA-IN-DENY` | 明示許可以外の新規受信を拒否する。 | 固定literalのみ |
@@ -195,7 +192,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 | 優先度 | 規則名／設計ID | 送信元 → 宛先 | プロトコル／宛先ポート | 通信・判断ID | 用途・採用理由 | 構築情報への依存 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 220 | `allow-key-vault-https-egress`<br>`N-BROKER-KEY-VAULT-HTTPS-EGRESS` | `subnet:broker` → `ips:keyVault` | TCP／443 | [FLOW-ACA-KV](network-communication-requirements.md#flow-aca-kv) | 業務用Vaultの専用secret参照・OBO署名。 | `subnet:broker`, `ips:keyVault` |
+| 220 | `allow-key-vault-https-egress`<br>`N-BROKER-KEY-VAULT-HTTPS-EGRESS` | `subnet:broker` → `ips:keyVault` | TCP／443 | [FLOW-ACA-KV](network-communication-requirements.md#flow-aca-kv) | 業務用Vaultの専用secret参照。 | `subnet:broker`, `ips:keyVault` |
 | 221 | `allow-sql-1433-egress`<br>`N-BROKER-SQL-1433-EGRESS` | `subnet:broker` → `ips:sql` | TCP／1433 | [FLOW-ACA-SQL](network-communication-requirements.md#flow-aca-sql) | credentials DBと初期化・定期照合Jobの接続。 | `subnet:broker`, `ips:sql` |
 | 222 | `allow-acr-https-egress`<br>`N-BROKER-ACR-HTTPS-EGRESS` | `subnet:broker` → `ips:registry` | TCP／443 | [FLOW-ACA-ACR](network-communication-requirements.md#flow-aca-acr) | ACA App／JobのACRイメージ取得。 | `subnet:broker`, `ips:registry` |
 | 223 | `allow-arm-https-egress`<br>`N-BROKER-ARM-HTTPS-EGRESS` | `subnet:broker` → `tag:AzureResourceManager` | TCP／443 | [FLOW-ACA-ARM](network-communication-requirements.md#flow-aca-arm) | CMとBrokerの照合で使うARM API。 | `subnet:broker` |

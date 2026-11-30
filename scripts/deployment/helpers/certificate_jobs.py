@@ -14,10 +14,9 @@ import uuid
 from operations.management_client import IMDS_ORIGIN, STORAGE_AUDIENCE
 
 from . import certificate_image
-from .configuration import entra_app_separation_enabled
 from .credential_image import checked, checked_response
+from .key_vault_naming import public_tls_vault_name
 from .paths import REPOSITORY
-from .portal_auth_certificate import certificate_record, gateway_obo_vault_name, public_tls_vault_name
 from .private_permissions import check_private_permissions
 
 APP_API = '2025-07-01'
@@ -28,8 +27,7 @@ ATTEMPT = re.compile(r'[0-9a-f]{32}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 EXECUTION = re.compile(r'[a-zA-Z0-9-]{1,100}')
 VM_RESULT = 'EGAKUMI_CERT_JOB_RESULT='
-ACTIONS = {'tls': {'initial', 'renew', 'check'},
-           'portal': {'initial', 'prepare', 'inspect', 'activate', 'retire'}}
+ACTIONS = {'initial', 'renew', 'check'}
 
 
 def _guid(value):
@@ -67,15 +65,15 @@ def _targets(config, outputs):
         vm = subscription + '/resourceGroups/' + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt'
         app_scope = svc + '/providers/Microsoft.App'
         ids = b['jobPlan']
+        certificate = config['certificate']
+        challenge_aliases = {config[component]['publicHostName']: certificate['azureDnsChallengeAliases'][component]
+                             for component in ('gateway', 'portal')}
         stem = config['resourceStem']
         registry = 'acr' + stem.replace('-', '')
         storage = b['storageAccountName']
         environment = b['environmentId']
         cert_vault = b['certificateVaultName']
-        names = (b['jobName'], b['portalJobName'])
-        expected_names = (f'caj-{stem}-tls', f'caj-{stem}-auth-cert')
-        expected_obo = {'vaultName': gateway_obo_vault_name(stem), 'certificateName': 'gateway-obo',
-                        'validityMonths': 12} if entra_app_separation_enabled(config) else {}
+        name = b['jobName']
         if (outputs['managementVm']['id'].casefold() != vm.casefold()
                 or b['resourceGroup'] != config['resourceGroupNames']['svc']
                 or b['location'] != config['location']
@@ -85,26 +83,30 @@ def _targets(config, outputs):
                 or not re.fullmatch(r'[a-z0-9]{3,24}', storage)
                 or b['storageAccountId'].casefold() != (svc + '/providers/Microsoft.Storage/storageAccounts/' + storage).casefold()
                 or b['storageUrl'].rstrip('/') != 'https://' + storage + '.blob.core.windows.net'
-                or names != expected_names
-                or any(not re.fullmatch(r'[a-z][a-z0-9-]{0,29}[a-z0-9]', name) for name in names)
+                or name != f'caj-{stem}-tls'
+                or not re.fullmatch(r'[a-z][a-z0-9-]{0,29}[a-z0-9]', name)
                 or b['environmentName'] != f'cae-{stem}-certificate'
                 or environment.casefold() != (app_scope + '/managedEnvironments/' + b['environmentName']).casefold()
                 or cert_vault != public_tls_vault_name(stem)
                 or ids['tlsConfig']['keyVaultName'] != cert_vault
-                or ids['tlsConfig']['certificateName'] != config['certificate']['certificateName']
+                or ids['tlsConfig']['certificateName'] != certificate['certificateName']
+                or ids['tlsConfig']['azureDnsSubscriptionId'] != certificate['azureDnsSubscriptionId']
+                or ids['tlsConfig']['azureDnsValidationZoneResourceId'] != certificate['azureDnsValidationZoneResourceId']
+                or ids['tlsConfig']['azureDnsChallengeAliases'] != challenge_aliases
+                or ids['dnsIdentityId'].casefold() != certificate['azureDnsManagedIdentityResourceId'].casefold()
+                or ids['tlsConfig']['azureDnsManagedIdentityResourceId'].casefold() != ids['dnsIdentityId'].casefold()
                 or b['certificateSecretUri'].rstrip('/') !=
-                    f"https://{cert_vault}.vault.azure.net/secrets/{config['certificate']['certificateName']}"
+                    f"https://{cert_vault}.vault.azure.net/secrets/{certificate['certificateName']}"
                 or ids['environmentId'].casefold() != environment.casefold() or ids['registryServer'] != b['registryServer']
-                or ids['jobName'] != b['jobName'] or ids['portalJobName'] != b['portalJobName']
+                or ids['jobName'] != name
                 or ids['storageUrl'].rstrip('/') != b['storageUrl'].rstrip('/')
-                or ids['receiptContainerName'] != b['receiptContainerName']
-                or ids.get('gatewayOboConfig', {}) != expected_obo
-                or ids['portalStateContainerName'] != 'portal-certificate-state'):
+                or ids['receiptContainerName'] != b['receiptContainerName']):
             raise ValueError()
-        return {**b, 'stem': stem, 'subscription': subscription, 'svc': svc, 'vmId': vm,
-                'tlsJobId': app_scope + '/jobs/' + b['jobName'],
-                'portalJobId': app_scope + '/jobs/' + b['portalJobName'],
-                'receiptContainers': {'tls': b['receiptContainerName'], 'portal': ids['portalStateContainerName']}}
+        plan = {key: ids[key] for key in ('location', 'tags', 'environmentId', 'registryServer', 'jobName',
+                'pullIdentityId', 'tlsIdentity', 'dnsIdentityId', 'dnsClientId', 'storageUrl',
+                'receiptContainerName', 'tlsConfig')}
+        return {**b, 'jobPlan': plan, 'stem': stem, 'subscription': subscription, 'svc': svc,
+                'vmId': vm, 'tlsJobId': app_scope + '/jobs/' + name}
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ValueError('The certificate job outputs differ from the selected infrastructure deployment') from None
 
@@ -158,9 +160,9 @@ def deploy_jobs(target, digest, transport, *, account_email, repository=REPOSITO
         if body and str(body.get('id', '')).casefold() != deployment_id.casefold():
             raise ValueError('Certificate job deployment belongs to another resource')
         if state == 'Succeeded':
-            for output in ('tlsJobId', 'portalJobId'):
-                if str(properties.get('outputs', {}).get(output, {}).get('value', '')).casefold() != target[output].casefold():
-                    raise ValueError('The deployed certificate job differs from the selected resource')
+            deployed = properties.get('outputs', {}).get('tlsJobId', {}).get('value', '')
+            if str(deployed).casefold() != target['tlsJobId'].casefold():
+                raise ValueError('The deployed certificate job differs from the selected resource')
             return
         if state in ('Failed', 'Canceled'):
             raise ValueError('Certificate job deployment failed')
@@ -179,41 +181,26 @@ def _version_id(value, vault, category, name):
             and re.fullmatch(re.escape(f'https://{vault}.vault.azure.net/{category}/{name}/') + r'[0-9a-f]{32}', value))
 
 
-def _arguments(config, mode, action, values):
-    if mode not in ACTIONS or action not in ACTIONS[mode] or not isinstance(values, dict):
+def _arguments(mode, action, values):
+    if mode != 'tls' or action not in ACTIONS or not isinstance(values, dict):
         raise ValueError('Unsupported certificate job action')
-    if mode == 'tls':
-        if not values or action == 'renew' and set(values) == {'rotateFromThumbprint'} and isinstance(
-                values['rotateFromThumbprint'], str) and re.fullmatch(r'[0-9a-fA-F]{40}', values['rotateFromThumbprint']):
-            return values
-    else:
-        if action == 'initial' and entra_app_separation_enabled(config) and values == {'purpose': 'gateway-obo'}:
-            return values
-        expected = {'initial': set(), 'prepare': {'requestId', 'currentKeyId'},
-                    'inspect': {'certificateId'}, 'activate': {'certificateId'},
-                    'retire': {'certificateId', 'currentKeyId'}}[action]
-        portal = config['portal']['certificate']
-        vault = 'kv-' + config['resourceStem']
-        if (set(values) == expected
-                and ('requestId' not in values or isinstance(values['requestId'], str) and ATTEMPT.fullmatch(values['requestId']))
-                and ('certificateId' not in values or _version_id(values['certificateId'], vault, 'certificates', portal['certificateName']))
-                and ('currentKeyId' not in values or _version_id(values['currentKeyId'], vault, 'keys', portal['certificateName']))):
-            return values
+    if not values or action == 'renew' and set(values) == {'rotateFromThumbprint'} and isinstance(
+            values['rotateFromThumbprint'], str) and re.fullmatch(r'[0-9a-fA-F]{40}', values['rotateFromThumbprint']):
+        return values
     raise ValueError('The certificate job action has invalid inputs')
 
 
-def _template(job, target, mode, action, args, attempt, image):
-    expected = target[mode + 'JobId']
+def _template(job, target, action, args, attempt, image):
+    expected = target['tlsJobId']
     props = job.get('properties', {})
     template = copy.deepcopy(props.get('template', {}))
     containers = template.get('containers') or []
     # Start permits overriding the entire execution. Bind the known execution
     # identity to the exact fixed Job image and only these nonsecret arguments.
     plan = target['jobPlan']
-    runtime = plan[mode + 'Identity']
-    identities = {plan['pullIdentityId'].casefold(): 'None', runtime['id'].casefold(): 'Main'}
-    if mode == 'tls':
-        identities[plan['dnsIdentityId'].casefold()] = 'Main'
+    runtime = plan['tlsIdentity']
+    identities = {plan['pullIdentityId'].casefold(): 'None', runtime['id'].casefold(): 'Main',
+                  plan['dnsIdentityId'].casefold(): 'Main'}
     identity = job.get('identity') or {}
     configuration = props.get('configuration', {})
     registries = configuration.get('registries') or []
@@ -225,7 +212,7 @@ def _template(job, target, mode, action, args, attempt, image):
             or containers[0].get('name') != 'certificate-worker'
             or any(containers[0].get(key) for key in ('command', 'args', 'volumeMounts'))
             or template.get('initContainers') or template.get('volumes')
-            or configuration.get('triggerType') != ('Schedule' if mode == 'tls' else 'Manual')
+            or configuration.get('triggerType') != 'Schedule'
             or (identity.get('type') or '').casefold() != 'userassigned'
             or {key.casefold() for key in (identity.get('userAssignedIdentities') or {})} != set(identities)
             or len(settings) != len(identities)
@@ -236,45 +223,27 @@ def _template(job, target, mode, action, args, attempt, image):
         raise ValueError('The certificate job configuration differs from the deployed identity or image')
     container = containers[0]
     env = container.get('env') or []
-    expected_env = {'CERTIFICATE_MODE': mode, 'CERTIFICATE_CLIENT_ID': runtime['clientId'],
+    expected_env = {'CERTIFICATE_MODE': 'tls', 'CERTIFICATE_CLIENT_ID': runtime['clientId'],
                     'CERTIFICATE_STORAGE_URL': target['storageUrl'],
                     'CERTIFICATE_STORAGE_AUDIENCE': STORAGE_AUDIENCE,
-                    'CERTIFICATE_RECEIPT_CONTAINER': target['receiptContainers'][mode],
-                    'CERTIFICATE_ACTION': 'renew' if mode == 'tls' else 'initial',
-                    'CERTIFICATE_DNS_CLIENT_ID': plan['dnsClientId'] if mode == 'tls' else '',
-                    'CERTIFICATE_PORTAL_STATE_CONTAINER': plan['portalStateContainerName'] if mode == 'portal' else ''}
+                    'CERTIFICATE_RECEIPT_CONTAINER': target['receiptContainerName'],
+                    'CERTIFICATE_ACTION': 'renew', 'CERTIFICATE_DNS_CLIENT_ID': plan['dnsClientId']}
     existing = {item.get('name'): item.get('value') for item in env}
     worker_cfg = existing.get('CERTIFICATE_CONFIG_JSON')
     try:
         actual_cfg = json.loads(worker_cfg)
     except (ValueError, TypeError):
         actual_cfg = None
-    names = set(expected_env) | {'CERTIFICATE_CONFIG_JSON'}
-    if mode == 'tls':
-        names.add('CERTIFICATE_ACCOUNT_EMAIL')
-        if [item.get('secretRef') for item in env if item.get('name') == 'CERTIFICATE_ACCOUNT_EMAIL'] != ['acme-account-contact']:
-            raise ValueError('The certificate job account configuration is not a secret reference')
+    names = set(expected_env) | {'CERTIFICATE_CONFIG_JSON', 'CERTIFICATE_ACCOUNT_EMAIL'}
+    if [item.get('secretRef') for item in env if item.get('name') == 'CERTIFICATE_ACCOUNT_EMAIL'] != ['acme-account-contact']:
+        raise ValueError('The certificate job account configuration is not a secret reference')
     if any(item.get('secretRef') for item in env if item.get('name') != 'CERTIFICATE_ACCOUNT_EMAIL'):
         raise ValueError('The certificate job has unexpected configuration secret references')
-
-    def contains_value(name, value):
-        # Container Apps may normalize the empty values of the other mode to null.
-        return name in existing and (existing[name] or '') == value
     if (len(existing) != len(env) or set(existing) != names
-            or not all(contains_value(name, value) for name, value in expected_env.items())
-            or actual_cfg != plan[mode + 'Config']
-            or mode == 'tls' and existing.get('CERTIFICATE_ACCOUNT_EMAIL')):
+            or any(existing[name] != value for name, value in expected_env.items())
+            or actual_cfg != plan['tlsConfig'] or existing.get('CERTIFICATE_ACCOUNT_EMAIL')):
         raise ValueError('The certificate job runtime environment differs from the deployed identity or storage')
-    changes = {'CERTIFICATE_ATTEMPT_ID': attempt, 'CERTIFICATE_ACTION': action,
-               'CERTIFICATE_ARGUMENTS_JSON': json.dumps(args, separators=(',', ':'), sort_keys=True)}
-    if args.get('purpose') == 'gateway-obo':
-        expected_obo = {'vaultName': gateway_obo_vault_name(target['stem']),
-                        'certificateName': 'gateway-obo', 'validityMonths': 12}
-        if plan.get('gatewayOboConfig') != expected_obo:
-            raise ValueError('The Gateway OBO certificate plan differs from the selected foundation')
-        changes['CERTIFICATE_CONFIG_JSON'] = json.dumps(expected_obo, separators=(',', ':'), sort_keys=True)
-        changes['CERTIFICATE_ARGUMENTS_JSON'] = '{}'
-        changes['CERTIFICATE_PORTAL_STATE_OBJECT'] = 'gateway-obo'
+    changes = {'CERTIFICATE_ATTEMPT_ID': attempt, 'CERTIFICATE_ACTION': action}
     if 'rotateFromThumbprint' in args:
         changes['CERTIFICATE_ROTATE_FROM_THUMBPRINT'] = args['rotateFromThumbprint']
     replaced = set(changes) | {'CERTIFICATE_ROTATE_FROM_THUMBPRINT'}
@@ -532,10 +501,9 @@ def _cleanup_resource(transport, path, verify, *, sleep, monotonic):
 def read_private_receipt(target, transport, record, save, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900):
     """管理VMへ一時読取を付け、PEから公開証明書のreceiptだけを読んで回収する。"""
     attempt = record['attemptId']
-    mode = record.get('mode')
-    if not ATTEMPT.fullmatch(attempt) or mode not in ('tls', 'portal'):
+    if not ATTEMPT.fullmatch(attempt) or record.get('mode') != 'tls':
         raise ValueError('A receipt requires the recorded certificate job attempt')
-    container = target['receiptContainers'][mode]
+    container = target['receiptContainerName']
     vm_path = target['vmId'] + '?api-version=' + COMPUTE_API
     vm = checked(transport, 'GET', vm_path, label='Read certificate receipt VM')
     principal = vm.get('identity', {}).get('principalId')
@@ -636,22 +604,12 @@ def _covers(host, dns_name):
     return host == dns_name or dns_name.startswith('*.') and host.count('.') == dns_name.count('.') and host.endswith(dns_name[1:])
 
 
-def _result(config, target, mode, action, args, attempt, payload, *, now=None):
+def _result(config, target, mode, action, attempt, payload, *, now=None):
     try:
         if (set(payload) != {'attemptId', 'mode', 'action', 'result'} or payload['attemptId'] != attempt
                 or payload['mode'] != mode or payload['action'] != action or not isinstance(payload['result'], dict)):
             raise ValueError()
         value = payload['result']
-        if mode == 'portal':
-            if action == 'retire':
-                key = re.sub(r'/certificates/', '/keys/', args['certificateId'], count=1)
-                if value != {'retired': True, 'keyId': key}:
-                    raise ValueError()
-                return value
-            result = certificate_record(value, config, certificate_name=args.get('purpose'))
-            if action in ('inspect', 'activate') and result['certificateId'] != args['certificateId']:
-                raise ValueError()
-            return result
         vault = target['certificateVaultName']
         name = config['certificate']['certificateName']
         now = time.time() if now is None else now
@@ -681,13 +639,12 @@ def run_certificate_action(config, outputs, transport, save_json, *, workspace, 
                            monotonic=time.monotonic, timeout=3600):
     """単一Jobと入力を保護stateに固定し、応答不明でも開始要求を重ねない。"""
     target = _targets(config, outputs)
-    args = _arguments(config, mode, action, {} if arguments is None else arguments)
+    args = _arguments(mode, action, {} if arguments is None else arguments)
     image = _job_image(target, image_digest or target.get('imageDigest') or outputs.get('certificateImageDigest'))
     if operation_id is not None and (not isinstance(operation_id, str) or not ATTEMPT.fullmatch(operation_id)):
         raise ValueError('The certificate operation identifier is invalid')
-    root = target[mode + 'JobId']
-    purpose = args.get('purpose', mode)
-    path = workspace.checked(workspace.state / f'certificate-job-{purpose}-{action}.json')
+    root = target['tlsJobId']
+    path = workspace.checked(workspace.state / f'certificate-job-tls-{action}.json')
     record = _load(path)
     identity = {'jobId': root, 'mode': mode, 'action': action, 'image': image,
                 'arguments': args, 'operationId': operation_id}
@@ -700,14 +657,14 @@ def run_certificate_action(config, outputs, transport, save_json, *, workspace, 
     if status == 'failed' and not retry_failed:
         raise ValueError('The saved certificate job failed; review its protected checkpoint before retrying')
     if status == 'completed' and operation_id and matches:
-        return _result(config, target, mode, action, args, record['attemptId'],
+        return _result(config, target, mode, action, record['attemptId'],
                        {'attemptId': record['attemptId'], 'mode': mode, 'action': action, 'result': record['result']})
     use_prior = status in ('requested', 'executed')
     response = None
     if not use_prior:
         job = checked(transport, 'GET', root + '?api-version=' + APP_API, label='Verify the selected certificate job')
         attempt = uuid.uuid4().hex
-        template = _template(job, target, mode, action, args, attempt, image)
+        template = _template(job, target, action, args, attempt, image)
         record = {**identity, 'attemptId': attempt, 'status': 'requested'}
         # Save before the API to reconcile both an accepted-but-lost response and
         # an unexpected local failure. Unknown start result is never auto-resubmitted.
@@ -727,7 +684,7 @@ def run_certificate_action(config, outputs, transport, save_json, *, workspace, 
                        sleep=sleep, monotonic=monotonic, timeout=timeout)
     body = read_private_receipt(target, transport, record, lambda state: save_json(path, state),
                                 sleep=sleep, monotonic=monotonic)
-    result = _result(config, target, mode, action, args, record['attemptId'], body)
+    result = _result(config, target, mode, action, record['attemptId'], body)
     record.update(status='completed', result=result)
     save_json(path, record)
     return result
@@ -736,21 +693,14 @@ def run_certificate_action(config, outputs, transport, save_json, *, workspace, 
 def complete_initial_certificates(config, outputs, transport, save_json, *, workspace,
                                   repository=REPOSITORY, compile_template=None, sleep=time.sleep,
                                   monotonic=time.monotonic):
-    """非公開イメージと両Jobの初回実行を完了してから、公開入口用の証明書結果を返す。"""
+    """非公開イメージと公開TLS Jobの初回実行を完了し、公開入口用の証明書結果を返す。"""
     target = _targets(config, outputs)
     digest = certificate_image.build_or_reuse(config, outputs, transport, save_json, workspace,
                                               repository=repository, sleep=sleep, monotonic=monotonic)
     deploy_jobs(target, digest, transport, account_email=config['certificate']['contactEmail'],
                 repository=repository, compile_template=compile_template,
                 sleep=sleep, monotonic=monotonic)
-    def initial(mode):
-        return run_certificate_action(config, outputs, transport, save_json, workspace=workspace, mode=mode,
-                                      action='initial', image_digest=digest, retry_failed=True,
-                                      sleep=sleep, monotonic=monotonic)
-    issued = {'tls': initial('tls'), 'portal': initial('portal'), 'imageDigest': digest}
-    if entra_app_separation_enabled(config) and not config['gateway']['authentication']['entra'].get('obo'):
-        issued['gatewayObo'] = run_certificate_action(
-            config, outputs, transport, save_json, workspace=workspace, mode='portal', action='initial',
-            arguments={'purpose': 'gateway-obo'}, image_digest=digest, retry_failed=True,
-            sleep=sleep, monotonic=monotonic)
-    return issued
+    issued = run_certificate_action(config, outputs, transport, save_json, workspace=workspace, mode='tls',
+                                    action='initial', image_digest=digest, retry_failed=True,
+                                    sleep=sleep, monotonic=monotonic)
+    return {'tls': issued, 'imageDigest': digest}

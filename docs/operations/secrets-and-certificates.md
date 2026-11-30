@@ -1,82 +1,13 @@
-# EntraのsecretとTLS証明書を更新する
+# 公開TLSと運用資格情報を更新する
 
-Portal専用EntraアプリはKV内の非exportable自己署名鍵によるclient assertionを使います。HTTPS証明書・CM client secret・Cookie署名鍵とは別用途です。初期生成は構築時の専用ACA Jobで実行し、更新は[Portal認証の運用](portal-authentication.md)の専用スクリプトを使います。
+Entraアプリのフェデレーション資格情報は [フェデレーション資格情報の運用](portal-authentication.md) を参照してください。このページでは公開TLSとDNS用の資格情報を扱います。
 
 [共通手順](common.md) · [Entra準備](../../README.md#新規クローンから構築する) · [運用テスト](../testing/operations-tests.md)
 
 構築済み環境の通常更新に使う。共通手順で同じparams・state・資源IDを照合する。
 以下のスクリプトは既定では計画だけを保護記録へ保存する。内容を確認してから
 同じコマンドに`--execute`を付けて反映する。実環境への反映と受入を行うまでは、
-資材・ローカル検証と実測を区別する。`azd up`・`azd provision`は使わない。
-
-## Entra client secretを期限前に切り替える
-
-入口は[entra_secret.py](../../scripts/operations/entra_secret.py)。同じアプリの旧値を保持し、
-新値の作成、全利用先への切替、確認後の旧値廃止を別stageに分ける。
-既存CLIのテナントは対象プロファイルのEntraテナントと一致している必要がある。
-Graphでアプリの資格情報を管理できない場合は停止し、新しい権限・同意は自動付与しない。
-
-1. 対象の論理プロファイル、Client ID、全物理CM provider、共有KVとBroker・CM照合ジョブの参照を確認する。旧credentialのkey ID・有効期限を非秘密metadataで
-   特定する。Valueとkey IDを取り違えず、新旧を併存できる期間内に作業する。
-2. 同じ環境の新規保存先を選ぶ。receiptは`state/operations/`、新Valueは`secrets/`内とし、
-   既存の`clientSecretFile`へ新規作成結果を直接上書きしない。
-
-```sh
-export OPS_SECRET_RECEIPT="$DEPLOY_LOCAL_DIRECTORY/state/operations/entra-rotation.json"
-export OPS_NEXT_SECRET="$DEPLOY_LOCAL_DIRECTORY/secrets/entra-next.txt"
-python3 -B scripts/operations/entra_secret.py --config "$DEPLOY_PARAMS_FILE" \
-  --profile '<CREDENTIAL_PROFILE_NAME>' --receipt "$OPS_SECRET_RECEIPT" \
-  --stage create --old-key-id '<OLD_CREDENTIAL_KEY_ID>' --new-secret-file "$OPS_NEXT_SECRET"
-```
-
-3. 計画後、同じコマンドに`--execute`を付ける。既存credentialをresetせず、
-   `addPassword`で一つ追加し、Valueを新しい600ファイルへ保存する。旧値は有効なまま残る。
-   作成要求や保存結果が不明なら再作成せず、receiptの段階・operation IDとEntraの
-   credential metadataを照合する。Valueは作成後に再取得できない。
-4. 次を計画・反映する。現在の保護入力は別の600ファイルへ退避し、同じClient IDの
-   対象入力を新値へ揃える。Gateway配備が、対象のKey Vault参照とCMまたはCredential本人確認の設定を更新する。
-
-```sh
-python3 -B scripts/operations/entra_secret.py --config "$DEPLOY_PARAMS_FILE" \
-  --profile '<CREDENTIAL_PROFILE_NAME>' --receipt "$OPS_SECRET_RECEIPT" --stage switch
-```
-
-GはCM・Broker・SQL・API・WAF等も扱うため、予定外差分があれば開始しない。
-共有KVへの書込みは管理プレーンの既存モジュールで行い、公開範囲やデータ用権限を
-追加しない。対象RGへの配備・`Microsoft.KeyVault/vaults/secrets/write`権限は必要。
-秘密入りの生成ARM入力は600で扱い、CLI引数・標準出力へ値を渡さず使用後に回収する。
-
-Entra画面等で新Valueを既に作成した場合は、新しいreceiptを選び、`switch`に
-`--new-secret-file`・`--old-key-id`・`--new-key-id`を指定できる。新値は現在の入力と
-別の600ファイルへ保管し、作成済みValueをもう一度作り直さない。
-
-5. 切替receiptが`switched-auth-unverified`であることを読む。KVの存在を読むだけのPを
-   再実行しても、共有KVの値を書き込む操作にはならない。版を固定しないContainer Appsは
-   通常30分以内に新版を取得し、該当環境変数を使うactive revisionが自動再起動する。
-   取得待ちは他の読取・記録作業と並行する。再起動だけを新版取得の証拠にしない。
-   [Microsoftの参照仕様](https://learn.microsoft.com/en-us/azure/container-apps/manage-secrets#key-vault-secret-uri-and-secret-rotation)
-6. 新しいブラウザセッションでPortalへ正規サインインし、Bearerによる試用を確認する。CM経路は外部クライアントで対象profileの新しい本人接続を認証して実APIを取得する。全CM provider、Broker、CM照合ジョブも確認する。キャッシュ済みトークンの
-   一回の成功だけを切替完了にしない。
-7. 上記を自分で確認した担当者だけが、次を計画・反映する。2フラグは担当者の確認申告であり、
-   スクリプトが本人認証を自動実証した証拠ではない。切替receiptと現在の保護入力を照合し、
-   指定した旧key IDだけを廃止する。新旧が曖昧、切替失敗、入力変更ありの場合は停止する。
-
-```sh
-python3 -B scripts/operations/entra_secret.py --config "$DEPLOY_PARAMS_FILE" \
-  --profile '<CREDENTIAL_PROFILE_NAME>' --receipt "$OPS_SECRET_RECEIPT" --stage retire \
-  --verified-new-sign-in --verified-new-connection
-```
-
-廃止後にもう一度新規サインイン・本人接続・代表APIを確認する。新しい期限と次回担当を
-記録する。旧値を退避した保護ファイルは組織の秘密管理方針で回収し、Gitへ含めない。
-
-**途中失敗と切戻し：** receiptの`*-requested`で止まった場合は、同じoperation IDの
-ARM配備、Gの配備記録とジョブを読み、実行中・完了・失敗を先に判別する。進行中は
-別の更新を重ねない。要求が不明な`create`・`retire`は盲目的に再送しない。
-切替を試みた後で旧credentialがまだ有効なら、同じreceiptの`--stage rollback`を
-計画・反映し、退避した旧入力→KV→CMへ戻す。切戻し後も認証確認は別途必要。
-旧値が期限切れ・失効済みの場合は戻さず、新しい有効値への更新漏れを修正する。
-本人接続の一括削除、Portalの署名・保存データ暗号化鍵の一括再生成は行わない。
+資材・ローカル検証と実測を区別する。日常の証明書確認・更新・同期はこのページの運用コマンドで行う。
 
 ## TLS証明書を更新し、公開HTTPSまで確認する
 
@@ -126,6 +57,8 @@ DNS権限・Key Vault権限と経路・ACAのスケジュール・参照の対�
 
 ## DNS用マネージドIDと権限を更新する
 
-Azure Public DNSは事前作成したUAMIを使います。IDを変更する場合は、新しいIDへDNS権限を付与し、paramsの`certificate.azureDnsManagedIdentityResourceId`と、必要なら`certificate.azureDnsSubscriptionId`を更新して同じ環境へ反映します。公開TLS Jobへの関連付け・実際の証明書更新を確認してから旧権限を回収します。外部で作成したDNS用ID・公開ゾーンは基盤の撤去対象に含めません。
+公開TLS JobはDNS用UAMIでゾーンを探索し、検証専用ゾーンでTXTを操作します。ID変更時は、新しいIDへ[ゾーン探索と検証TXT操作のロール](../setup/03-dns-identity.md#4-ゾーン読取と検証txtを別々のスコープで割り当てる)を割り当て、`certificate.azureDnsManagedIdentityResourceId`を更新します。
 
-IDや権限の変更前に[DNS事前準備](../setup/05-public-dns.md)を確認してください。
+検証先の変更時は[DNS事前準備](../setup/02-public-dns.md)に従い、検証専用ゾーンへのNS委任と、2件のチャレンジ用CNAMEの宛先をDNS担当者と照合します。`certificate.azureDnsValidationZoneResourceId`と`certificate.azureDnsChallengeAliases`に対応する値を設定します。DNS用Subscriptionを変更する場合は、公開ゾーンと検証専用ゾーンを同じ変更先に揃えます。
+
+ID・検証先の変更は、同じ環境への[基盤設定の反映](../setup/05-build-infra.md)で公開TLS Jobへ適用します。Jobの設定とHTTPS配信を照合し、実際に新しいID・検証先で更新できることを確認してから旧権限を回収します。外部管理の公開ゾーン・検証専用ゾーン・CNAME・DNS用IDは基盤の撤去後も管理します。

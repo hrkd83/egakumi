@@ -3,9 +3,6 @@ from __future__ import annotations
 
 import copy
 
-from .configuration import entra_app_separation_enabled
-
-
 def apply_initial_configuration(configuration: dict, *, fail) -> dict:
     """公開入力を検査・合成した後、既存の内部設定契約へ固定値を補う。"""
     result = copy.deepcopy(configuration)
@@ -38,10 +35,6 @@ def apply_initial_configuration(configuration: dict, *, fail) -> dict:
     authentication["subscriptionKeyHeader"] = "api-key"
     if isinstance(authentication.get("entra"), dict):
         authentication["entra"]["requiredScope"] = "Gateway.Invoke"
-    login = section(authentication, "credentialLogin", "gateway.authentication.credentialLogin") if "credentialLogin" in authentication else {}
-    identity = login.get("identity")
-    if isinstance(identity, dict) and not entra_app_separation_enabled(result):
-        identity["tenantId"] = result.get("entraTenantId")
     monitoring = section(result, "monitoring", "monitoring")
     monitoring["auditAllowedIpAddresses"] = []
     monitoring["auditReaders"] = []

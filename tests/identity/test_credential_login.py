@@ -22,7 +22,7 @@ OWNER="22222222-2222-4222-8222-222222222222"
 def digest(value):return base64.b64encode(hashlib.sha256(value.encode()).digest()).decode()
 def settings():
  return {"providerNames":["graph-delegated"],**credential_login.SESSION_POLICY_DEFAULTS,"transactionLifetimeSeconds":600,"loginCallsPerMinute":10,
-  "publicOrigin":"https://gateway.example.com","keyHeader":"api-key","azureTenantId":TENANT,
+  "publicOrigin":"https://gateway.example.com","keyHeader":"api-key","tenantId":TENANT,
   "profiles":[{"name":"graph-delegated","tenantId":TENANT}],
   "providers":[{"name":"graph-delegated-a","sourceName":"graph-delegated","oauthTenantId":TENANT,"identityEndpoint":"https://graph.microsoft.com/v1.0/me","identityIdProperty":"id"}]}
 def expression(value):

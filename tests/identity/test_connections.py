@@ -5,9 +5,9 @@ Bicepのコンパイル結果からprovider・connection・Access policyの結�
 
 from tests.support.bicep_helpers import compile_bicep
 
-import json
 import unittest
 from tests import REPOSITORY
+from deployment.helpers.credential_provider_federation import CONNECTION_GRANT, PROVIDER_API
 
 
 CORE = REPOSITORY
@@ -29,31 +29,20 @@ class ConnectionDeploymentTests(unittest.TestCase):
     def test_only_connection_resources_are_created(self):
         created = {r["type"] for r in self.resources if not r.get("existing")}
         self.assertEqual(created, {
-            "Microsoft.ApiManagement/service/authorizationProviders",
             "Microsoft.ApiManagement/service/authorizationProviders/authorizations",
             "Microsoft.ApiManagement/service/authorizationProviders/authorizations/accessPolicies",
         })
-        self.assertTrue(all(r["apiVersion"] == "2024-05-01" for r in self.resources))
-
-    def test_secret_is_required_secure_and_never_returned(self):
-        parameter = self.template["parameters"]["clientSecret"]
-        self.assertEqual(parameter["type"].lower(), "securestring")
-        self.assertNotIn("defaultValue", parameter)
-        self.assertNotIn("clientSecret", json.dumps(self.template["outputs"]))
-        self.assertNotIn("authorizationCodeParameters", json.dumps(self.template["outputs"]))
 
     def test_personal_connections_cannot_be_replaced_by_client_credentials(self):
-        provider = self.resource("authorizationProviders")
-        self.assertEqual(set(provider["properties"]["oauth2"]["grantTypes"]), {"authorizationCode"})
         connection = self.resource("authorizationProviders/authorizations")
+        self.assertEqual(connection["apiVersion"], PROVIDER_API)
         self.assertEqual(connection["properties"], {
-            "authorizationType": "OAuth2", "oauth2grantType": "AuthorizationCode",
+            "authorizationType": "OAuth2", "oauth2grantType": CONNECTION_GRANT,
         })
-        self.assertNotIn("status", connection["properties"])
-        self.assertEqual(self.template["parameters"]["connectionNames"]["defaultValue"], [])
 
     def test_only_apim_system_identity_gets_credential_access(self):
         access = self.resource("authorizationProviders/authorizations/accessPolicies")
+        self.assertEqual(access["apiVersion"], "2024-05-01")
         self.assertEqual(access["properties"], {
             "objectId": "[parameters('apimPrincipalId')]", "tenantId": "[parameters('tenantId')]",
         })

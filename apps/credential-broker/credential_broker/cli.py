@@ -16,7 +16,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .store import SqlStore, StoreError, StoreConflict, StoreUnavailable, _name
-from .cm import connection_metadata_status, delete_authorization
+from .cm import CONNECTION_API, connection_metadata_status, delete_authorization
 
 
 SCHEMA = Path(__file__).resolve().parents[1] / "sql" / "001_initial.sql"
@@ -36,6 +36,13 @@ RUNTIME_TABLE_PERMISSIONS = {
     "Sessions": "SELECT, INSERT, UPDATE, DELETE",
     "SubjectSecurity": "SELECT, INSERT, UPDATE",
     "SessionRotationCandidates": "SELECT, INSERT, DELETE",
+}
+RECONCILE_TABLE_PERMISSIONS = {
+    "Pools": "SELECT, UPDATE",
+    "Connections": "SELECT, UPDATE, DELETE",
+    "Transactions": "SELECT, UPDATE, DELETE",
+    "Sessions": "SELECT, UPDATE, DELETE",
+    "SessionRotationCandidates": "SELECT, DELETE",
 }
 
 
@@ -101,6 +108,38 @@ def migration_runtime_client_id(environment):
         raise ValueError("SQL runtime and schema identities must be nonzero and distinct")
     _identifier(environment.get("SQL_RUNTIME_USER_NAME"))
     return str(runtime)
+
+
+def migration_reconcile_principal(environment, runtime_client_id):
+    try:
+        reconcile = uuid.UUID(environment.get("SQL_RECONCILE_CLIENT_ID"))
+        other_ids = {uuid.UUID(runtime_client_id), uuid.UUID(environment["AZURE_CLIENT_ID"])}
+    except (ValueError, AttributeError, KeyError, TypeError):
+        raise ValueError("SQL reconciliation identity requires a nonzero client ID") from None
+    name = environment.get("SQL_RECONCILE_USER_NAME")
+    _identifier(name)
+    if (not reconcile.int or reconcile in other_ids
+            or name.casefold() == environment["SQL_RUNTIME_USER_NAME"].casefold()):
+        raise ValueError("The SQL reconciliation identity must be separate from runtime and schema")
+    return name, reconcile.bytes_le
+
+
+def grant_reconcile_access(store, name, sid):
+    """照合・回収ジョブが使う接続台帳の権限だけを付与する。"""
+    identifier = _identifier(name)
+    with store._db(transaction=True) as cursor:
+        cursor.execute("SELECT name,sid,type FROM sys.database_principals WHERE name=? OR sid=?", name, sid)
+        principals = cursor.fetchall()
+        if principals and (len(principals) != 1 or principals[0][0] != name
+                or bytes(principals[0][1]) != sid or principals[0][2] != "E"):
+            raise StoreConflict("Existing SQL reconciliation principal differs from the configured identity")
+        if not principals:
+            cursor.execute("CREATE USER " + identifier + " WITH SID=0x" + sid.hex() + ", TYPE=E;")
+        cursor.execute("SELECT 1 FROM sys.database_role_members WHERE member_principal_id=USER_ID(?)", name)
+        if cursor.fetchone() is not None:
+            raise StoreConflict("The SQL reconciliation principal must not inherit database roles")
+        for table, permissions in RECONCILE_TABLE_PERMISSIONS.items():
+            cursor.execute("GRANT " + permissions + " ON OBJECT::broker." + _identifier(table) + " TO " + identifier)
 
 
 def migrate(store, *, runtime_client_id, runtime_user_name, profiles, schema_path=SCHEMA):
@@ -370,6 +409,7 @@ def main(argv=None):
     check.add_argument("--execute", "--apply", action="store_true")
     args = parser.parse_args(argv)
     runtime_client_id = migration_runtime_client_id(os.environ) if args.command == "migrate" else None
+    reconcile_principal = migration_reconcile_principal(os.environ, runtime_client_id) if args.command == "migrate" else None
     store = SqlStore.from_environment()
     if args.command == "observe-schema":
         result = schema_snapshot(store)
@@ -378,6 +418,7 @@ def main(argv=None):
         result = migrate(store, runtime_client_id=runtime_client_id,
                          runtime_user_name=os.environ["SQL_RUNTIME_USER_NAME"],
                          profiles=json.loads(os.environ["BROKER_PROFILES_JSON"]))
+        grant_reconcile_access(store, *reconcile_principal)
     else:
         import httpx
         from azure.identity import ManagedIdentityCredential
@@ -391,7 +432,7 @@ def main(argv=None):
                 try:
                     token = credential.get_token("https://management.azure.com/.default").token
                     response = client.get("https://management.azure.com" + resource
-                                          + ("" if "?" in resource else "?api-version=2024-05-01"),
+                                          + ("" if "?" in resource else "?api-version=" + CONNECTION_API),
                                           headers={"Authorization": "Bearer " + token})
                     return response.status_code, response.json() if response.status_code == 200 else None
                 except Exception:

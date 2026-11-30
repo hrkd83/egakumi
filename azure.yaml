@@ -18,8 +18,6 @@ hooks:
   # 課金設備の作成前: 対象Subscription・利用枠・固定名・RPを確認する。
   # 監視先を準備してから、同じazdの本体配備へ進む。Entraアプリは自動作成しない。
   preprovision:
-    # 秘密入力の案内・準備確認・非表示入力を実行端末へ接続します。
-    interactive: true
     shell: sh
     run: python3 scripts/deployment/lifecycle.py preprovision
   # 本体配備後: 実配置を記録し、証明書参照・入口設定・Azure公開DNSのAエイリアスを確認する。

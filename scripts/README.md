@@ -16,10 +16,11 @@
 
 ## 新規構築の順序
 
-1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、Entraの登録情報を準備します。
-2. [paramsの手順](../docs/setup/07-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼びます。
-3. [APIのEntraアプリ更新](../docs/setup/09-update-egakumi-api.md)と[PortalのEntraアプリ登録](../docs/setup/10-egakumi-portal.md)を済ませ、[Gateway](../docs/setup/12-deploy-gateway.md)、[Portal](../docs/setup/13-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
-4. [受入確認](../docs/setup/14-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。
+1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、共通のテナントと構築対象を確認します。
+2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼びます。
+3. [SQLユーザーの準備](../docs/setup/07-sql-bootstrap.md)を済ませ、[APIのEntraアプリ登録](../docs/setup/08-entra-api.md)から[Graph用アプリの登録](../docs/setup/11-entra-graph.md)まで順に進めます。[APIMのプロバイダー準備](../docs/setup/12-apim-providers.md)を行い、[Graph用のフェデレーション資格情報を登録・照合](../docs/setup/13-entra-graph-federation.md)します。
+4. [Gateway](../docs/setup/14-deploy-gateway.md)、[Portal](../docs/setup/15-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
+5. [受入確認](../docs/setup/16-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"

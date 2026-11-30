@@ -177,13 +177,13 @@ def build_targets(config, state):
 
 def render_build_script(config, targets, data, source_hash, build_tag, root=REPOSITORY):
     if (not re.fullmatch(r'[a-z0-9]+\.azurecr\.io', targets['registryServer'])
-            or not re.fullmatch(r'[0-9a-fA-F-]{36}', config['azureTenantId'])
+            or not re.fullmatch(r'[0-9a-fA-F-]{36}', config['tenantId'])
             or not re.fullmatch(r'[0-9a-f]{64}', source_hash)
             or not re.fullmatch(r'build-[0-9a-f]{32}', build_tag)
             or len(data) > MAX_INLINE_BYTES or hashlib.sha256(data).hexdigest() != source_hash):
         raise ValueError('Invalid portal image build inputs')
     script = (Path(root) / 'apps/portal/deploy/build-image.sh').read_text(encoding='utf-8').replace('\r\n', '\n')
-    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['azureTenantId'],
+    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['tenantId'],
                        '__SOURCE_BASE64__': base64.b64encode(data).decode(), '__SOURCE_SHA256__': source_hash,
                        '__BUILD_TAG__': build_tag}.items():
         script = script.replace(key, value)

@@ -12,9 +12,7 @@ param firewallPolicyName string
 param apimGatewayFqdn string
 param portalBackendHost string
 param agwNsgName string
-param managementNsgName string
 param agwPrefix string
-param managementPrivateIp string
 param auditBackendHost string = ''
 param auditDefaultDomain string = ''
 param auditStaticIp string = ''
@@ -79,14 +77,8 @@ var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 
 // NSGには固定の初期集合を登録し、構築資材のCIDR・割当IPだけを宛先に差し込みます。
 resource agwNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: agwNsgName }
-resource managementNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: managementNsgName }
 resource appgwPortalOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: agwNsg
   name: 'allow-aca-https-egress'
   properties: allowRule('allow-aca-https-egress', nsgPriorities.groups.agw.rules['allow-aca-https-egress'].priority, 'Outbound', 'Tcp', [agwPrefix], ['${staticIp}/32'], ['443']).properties
-}
-resource managementPortalHttpsOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
-  parent: managementNsg
-  name: 'allow-aca-https-egress'
-  properties: allowRule('allow-aca-https-egress', nsgPriorities.groups.management.rules['allow-aca-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], ['${staticIp}/32'], ['443']).properties
 }

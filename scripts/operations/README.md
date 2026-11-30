@@ -8,14 +8,12 @@
 | --- | --- | --- |
 | `release.py` | `--component gateway/portal/all`で既存の個別配備を利用。単体は`--image-digest`で互換な旧版へ切戻し | なし |
 | `model.py` | config正本の一配備を`--name`と`--intent create/update`で選ぶ。容量はPATCH、版変更は追加の明示指定 | 現物を読んで比較する |
-| `entra_secret.py` | `--stage create/switch/rollback/retire`で新値作成、KV／CM切替、確認後の旧値廃止を分ける | 既定計画では変更しない。各stageの前提は手順参照 |
 | `certificate.py` | `--stage check/renew/sync`で証明書用Container Apps JobとAppGW・公開TLSを確認する。期限前の更新は`--stage renew --rotate` | 既定計画は通信なし。実際の確認にも`--execute`を使う |
-| `portal_auth_certificate.py` | Portal用署名証明書の初期状態を確認し、署名Jobによる更新・配備切替・復旧を行う | 既定計画は通信なし |
 | `waf.py` | 既存の用途別WAFのreconcilerを`--scope gateway/portal/all`で利用 | なし |
 | `monitoring.py` | 対象Action groupのメール宛先、または既存アラート1規則の閾値を更新 | 現物を読んで比較する |
 | `inspect_credential_connections.py` | 対象APIMのCredential Manager接続を確認する | 対象を確認してから、接続の一覧を読み取る |
 
-`management_client.py` は構築時に管理VMへ配置される保守クライアントの正本です。運用者本人の権限で、構築時に登録した対象のSQL・ACA・監査へアクセスします。 [管理VMの保守手順](../../docs/operations/README.md)
+`management_client.py` は構築時に管理VMへ配置する保守クライアントです。運用者本人の権限で `workspace-query` から保存ログを照会します。App・Jobのライブ取得とApp execには、対象に付与された期限付き特権を使います。SQLと監査Blobは構築済みの対象へ接続します。 [管理VMの保守手順](../../docs/operations/management-client.md)
 
 ```sh
 python3 -B scripts/operations/release.py --config "$DEPLOY_PARAMS_FILE" --component all
@@ -33,4 +31,4 @@ python3 -B scripts/operations/release.py --config "$DEPLOY_PARAMS_FILE" --compon
 - ETagを提供するAPIでは条件付き更新する。APIが提供しない場合の直前比較は、外部操作との原子的な競合防止を保証しない。現物読戻しと、他の保守を同時実行しない前提を守る。
 - `applied`や`completed`はスクリプトの工程完了である。新規サインイン・本人接続・業務API・通知受信等、手順に指定する受入まで自動的にPASSへ変えない。
 
-初回は[共用基盤を構築](../../docs/setup/08-build-infra.md)してからアプリを個別配備する。利用終了の撤去は`azd down`で行う。通常保守のために基盤全体を作り直さない。
+初回は[共用基盤を構築](../../docs/setup/05-build-infra.md)してからアプリを個別配備する。利用終了の撤去は`azd down`で行う。通常保守のために基盤全体を作り直さない。

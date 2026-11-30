@@ -178,7 +178,7 @@ Pythonのdocstring、PowerShellのhelp、Bicepの入力説明、policy XMLとshe
 
 `infra/`は共通基盤です。Gatewayは`apps/api-gateway/`と`apps/credential-broker/`の資材を統合配備し、Portalは`apps/portal/`から配備します。証明書Jobのワーカーと管理VMのOS設定・保守クライアントは[infra/guest/](infra/guest/)に置き、BrokerとPortalのイメージ構築は各アプリの`deploy/build-image.sh`に置きます。初回の`azd up`はAPIM、共通SQLサーバー、ネットワーク、Private Endpoint、ACA環境、非公開ACRを用意します。`azd provision`も同じ基盤の構築工程を実行し、`postprovision`で認証用公開証明書2枚と入口設定を確認します。証明書のEntra登録とPortalアプリの登録後にGatewayを配備し、APIと製品の登録が成功したらPortalを配備します。
 
-初回構築では[空環境からの構築手順](docs/setup/08-build-infra.md)に沿って段階的に行います。標準APIは[API正本](apps/api-gateway/apis/)から解決します。[環境別params](docs/setup/07-params.md)には環境固有の入力を置きます。基盤に必要なWAF・監査ログの情報も同じ正本から準備します。環境別endpointを解決したAPI配列をparamsへ書き戻しません。
+初回構築では[空環境からの構築手順](docs/setup/05-build-infra.md)に沿って段階的に行います。標準APIは[API正本](apps/api-gateway/apis/)から解決します。[環境別params](docs/setup/04-params.md)には環境固有の入力を置きます。基盤に必要なWAF・監査ログの情報も同じ正本から準備します。環境別endpointを解決したAPI配列をparamsへ書き戻しません。
 
 構築済み環境の更新・途中失敗からの再開では、同じparamsと基盤の配備記録 `.local/<environment>/state/latest.json`を使ってGateway／Portalの個別コマンドを実行できます。アプリの更新だけで基盤の再構築は不要です。既存CLIを別プロセスで呼び、今回の終了コードで後続工程へ進むため、以前の成功記録を今回の成功と扱いません。
 
@@ -211,7 +211,7 @@ python3 -B scripts/policy/render_apim_policy.py --config "$DEPLOY_PARAMS_FILE" \
 
 通常の構築・更新は[準備コマンド](docs/setup/01-prerequisites.md#1-5-環境別のローカル領域を準備する)で公開例から作成した環境別paramsと、その参照先configを使います。[標準API定義](apps/api-gateway/apis/)を常用で読み、Gateway配備時に基盤の配備出力から接続先を解決します。標準導入で回帰用の合成設定やbindingsを別に作る必要はありません。
 
-設定を変更するときは [params](docs/setup/07-params.md)・[config](docs/reference/configuration/config-options.md)・Schemaを揃え、[ローカル確認](#ローカル確認)を実行します。配備・API公開・撤去では同じ正本設定を使います。
+設定を変更するときは [params](docs/setup/04-params.md)・[config](docs/reference/configuration/config-options.md)・Schemaを揃え、[ローカル確認](#ローカル確認)を実行します。配備・API公開・撤去では同じ正本設定を使います。
 
 以下は目的を限定した開発用補助です。公開用の入力・結果例は、実値から独立した架空データだけに限定します。実環境を扱う入力・出力は環境別の`.local/<environment>/`に限定します。ルートの`.state/`・`secrets/`等へ実情報を保存しません。通常の導入手順と分けます。
 

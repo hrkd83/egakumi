@@ -64,7 +64,7 @@ class SnapshotConcurrencyTests(unittest.TestCase):
         delegate = SnapshotTransport(snapshot, concurrent=True)
         expected_headers = {entry[0]: entry[1] for entry in snapshot.values()}
         client = lifecycle.ArmTransport({"subscriptionId": APIM.split("/")[2],
-                                         "azureTenantId": "22222222-2222-4222-8222-222222222222"})
+                                         "tenantId": "22222222-2222-4222-8222-222222222222"})
         client.opener = mock.Mock()
 
         def open_request(request, *, timeout):

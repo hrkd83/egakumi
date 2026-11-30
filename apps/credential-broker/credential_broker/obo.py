@@ -2,12 +2,8 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import re
-from threading import Lock
-import time
-from uuid import uuid4
 
 import httpx
 import jwt
@@ -22,9 +18,7 @@ GATEWAY_SCOPE = "Gateway.Invoke"
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 CLIENT_ASSERTION = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 CLIENT_CAPABILITIES = '{"access_token":{"xms_cc":{"values":["cp1"]}}}'
-KEY_VAULT_SCOPE = "https://vault.azure.net/.default"
-CLIENT_ASSERTION_LIFETIME_SECONDS = 120
-CLIENT_ASSERTION_CACHE_SECONDS = 60
+TOKEN_EXCHANGE_SCOPE = "api://AzureADTokenExchange/.default"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.~+/=-]{1,24000}")
 CLAIM_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 
@@ -33,14 +27,6 @@ class GraphOboError(RuntimeError):
     def __init__(self, status=503, claims=""):
         self.status, self.claims = status, claims
         super().__init__("Graph OBO request failed")
-
-
-def base64url(value):
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
-
-
-def json_segment(value):
-    return base64url(json.dumps(value, separators=(",", ":")).encode())
 
 
 def unique_json_items(pairs):
@@ -89,20 +75,18 @@ def claims_challenge(value):
 
 
 class GraphOboClient:
-    def __init__(self, settings, client, credential, *, clock=time.time):
+    def __init__(self, settings, client, credential):
         self.settings = settings
         self.client = client
         self.credential = credential
-        self.clock = clock
         self.issuer = f"https://login.microsoftonline.com/{settings.tenant_id}/v2.0"
         self.token_url = f"https://login.microsoftonline.com/{settings.tenant_id}/oauth2/v2.0/token"
-        self._assertion_lock = Lock()
-        self._cached_assertion = None
 
     @classmethod
     def from_settings(cls, settings):
-        return cls(settings.graph_obo, httpx.Client(timeout=5.0, trust_env=False, follow_redirects=False),
-                   ManagedIdentityCredential(client_id=settings.managed_identity_client_id, retry_total=0))
+        obo = settings.graph_obo
+        return cls(obo, httpx.Client(timeout=5.0, trust_env=False, follow_redirects=False),
+                   ManagedIdentityCredential(client_id=obo.managed_identity_client_id, retry_total=0))
 
     def close(self):
         self.client.close()
@@ -139,34 +123,11 @@ class GraphOboClient:
             return response.status_code, payload
 
     def _client_assertion(self):
-        # Freeze the cache at this client's tenant, application and certificate version.
-        with self._assertion_lock:
-            start = int(self.clock())
-            if self._cached_assertion is not None:
-                issued_at, signed = self._cached_assertion
-                if 0 <= start - issued_at < CLIENT_ASSERTION_CACHE_SECONDS:
-                    return signed
-            self._cached_assertion = None
-            signed = self._sign_client_assertion(start)
-            self._cached_assertion = start, signed
-            return signed
-
-    def _sign_client_assertion(self, start):
-        header = {"alg": "PS256", "typ": "JWT", "x5t#S256": self.settings.certificate_thumbprint}
-        claims = {"aud": self.token_url, "iss": self.settings.client_id, "sub": self.settings.client_id,
-                  "jti": str(uuid4()), "iat": start, "nbf": start - 5,
-                  "exp": start + CLIENT_ASSERTION_LIFETIME_SECONDS}
-        unsigned = json_segment(header) + "." + json_segment(claims)
-        digest = base64url(hashlib.sha256(unsigned.encode("ascii")).digest())
-        token = self.credential.get_token(KEY_VAULT_SCOPE).token
-        status, response = self._post(self.settings.key_url + "/sign", params={"api-version": "2025-07-01"},
-                                      json={"alg": "PS256", "value": digest},
-                                      headers={"Authorization": "Bearer " + token})
-        signature = response.get("value")
-        if (status != 200 or response.get("kid") != self.settings.key_url or not isinstance(signature, str)
-                or re.fullmatch(r"[A-Za-z0-9_-]{342,683}", signature) is None):
+        # 利用者の assertion と区別し、クライアント認証には専用 ID のトークンを使う。
+        token = self.credential.get_token(TOKEN_EXCHANGE_SCOPE).token
+        if not isinstance(token, str) or TOKEN_PATTERN.fullmatch(token) is None:
             raise GraphOboError()
-        return unsigned + "." + signature
+        return token
 
     def exchange(self, assertion, caller):
         if not self._assertion_matches_caller(assertion, caller):

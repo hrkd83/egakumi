@@ -1,7 +1,6 @@
 """公開設定と Secret 環境変数を分け、起動時に不足を検出する。"""
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass, field
 import json
 import os
@@ -37,55 +36,33 @@ def https_url(value: str, *, origin=False) -> str:
 
 
 @dataclass(frozen=True)
-class OidcIdentity:
-    """本人確認用のEntraアプリです。CM providerの業務API資格情報とは別の責務です。"""
-    tenant_id: str
-    client_id: str
-    client_secret: str = field(repr=False)
-
-
-@dataclass(frozen=True)
 class Profile:
     name: str
     tenant_id: str
     client_id: str
-    client_secret: str = field(repr=False)
     identity_endpoint: str = "https://graph.microsoft.com/v1.0/me"
     identity_id_property: str = "id"
     pools: tuple[tuple[str, int], ...] = ()
-
-    @property
-    def identity_app(self) -> OidcIdentity:
-        """旧JSON契約も維持し、独立設定から渡されたOIDCアプリとして取得します。"""
-        return OidcIdentity(self.tenant_id, self.client_id, self.client_secret)
-
 
 @dataclass(frozen=True)
 class GraphOboSettings:
     tenant_id: str
     client_id: str
-    key_url: str
-    certificate_thumbprint: str
+    managed_identity_client_id: str
 
     @classmethod
     def from_environment(cls, env):
-        tenant, client, key, thumbprint = (
+        tenant, client, identity = (
             env.get("BROKER_OBO_" + name, "") for name in (
-                "TENANT_ID", "CLIENT_ID", "KEY_URL", "CERTIFICATE_THUMBPRINT"
+                "TENANT_ID", "CLIENT_ID", "MANAGED_IDENTITY_CLIENT_ID"
             )
         )
-        if (tenant, client, key, thumbprint) == ("", "", "", ""):
+        if (tenant, client, identity) == ("", "", ""):
             return None
-        endpoint = urlsplit(https_url(key))
-        if (not re.fullmatch(r"[a-z][a-z0-9-]{1,22}[a-z0-9]\.vault\.azure\.net", endpoint.hostname)
-                or not re.fullmatch(r"/keys/gateway-obo/[a-f0-9]{32}", endpoint.path)
-                or key != f"https://{endpoint.hostname}{endpoint.path}"
-                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", thumbprint)):
-            raise SettingsError("Graph OBO certificate configuration is invalid or incomplete")
-        decoded = base64.urlsafe_b64decode(thumbprint + "=")
-        if base64.urlsafe_b64encode(decoded).decode("ascii").rstrip("=") != thumbprint:
-            raise SettingsError("Graph OBO certificate configuration is invalid or incomplete")
-        return cls(guid(tenant), guid(client), key, thumbprint)
+        tenant, client, identity = guid(tenant), guid(client), guid(identity)
+        if tenant != guid(env.get("AZURE_TENANT_ID")) or identity == guid(env.get("AZURE_CLIENT_ID")):
+            raise SettingsError("Graph OBO requires a dedicated managed identity in the application tenant")
+        return cls(tenant, client, identity)
 
 
 @dataclass(frozen=True)
@@ -108,6 +85,7 @@ class Settings:
     rotation_candidate_ttl_seconds: int = 600
     login_calls_per_minute: int = 10
     graph_obo: GraphOboSettings | None = None
+    oidc_managed_identity_client_id: str = ""
 
     @classmethod
     def from_environment(cls, env=None):
@@ -121,12 +99,19 @@ class Settings:
             source = json.loads(required("BROKER_PROFILES_JSON"))
             if not isinstance(source, dict):
                 raise ValueError()
+            tenant_id = guid(required("AZURE_TENANT_ID"))
+            runtime_identity = guid(required("AZURE_CLIENT_ID"))
+            graph_obo = GraphOboSettings.from_environment(env)
+            oidc_identity = guid(required("BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID")) if source else ""
+            if oidc_identity and (oidc_identity == runtime_identity
+                                  or graph_obo and oidc_identity == graph_obo.managed_identity_client_id):
+                raise ValueError()
             profiles, pool_names = {}, set()
             for name, item in source.items():
-                if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", name) or not isinstance(item, dict):
+                if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", name) or not isinstance(item, dict)
+                        or set(item) != {"tenantId", "clientId", "pools", "identityEndpoint", "identityIdProperty"}):
                     raise ValueError()
-                secret_env = item["clientSecretEnv"]
-                if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", secret_env):
+                if guid(item["tenantId"]) != tenant_id:
                     raise ValueError()
                 pools = []
                 for pool in item["pools"]:
@@ -141,8 +126,11 @@ class Settings:
                 prop = item["identityIdProperty"]
                 if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", prop):
                     raise ValueError()
-                profiles[name] = Profile(name, guid(item["tenantId"]), guid(item["clientId"]),
-                    required(secret_env), https_url(item["identityEndpoint"]), prop, tuple(pools))
+                profiles[name] = Profile(name, tenant_id, guid(item["clientId"]),
+                    https_url(item["identityEndpoint"]), prop, tuple(pools))
+            oidc_clients = {profile.client_id for profile in profiles.values()}
+            if len(oidc_clients) > 1 or oidc_identity in oidc_clients:
+                raise ValueError()
             transaction_ttl = int(env.get("BROKER_TRANSACTION_TTL_SECONDS", "300"))
             idle_timeout = int(env.get("BROKER_IDLE_TIMEOUT_SECONDS", "604800"))
             absolute_lifetime = int(env.get("BROKER_ABSOLUTE_LIFETIME_SECONDS", "2592000"))
@@ -166,9 +154,9 @@ class Settings:
                 raise ValueError()
             return cls(https_url(required("BROKER_PUBLIC_ORIGIN"), origin=True), shared, profiles,
                 guid(required("AZURE_SUBSCRIPTION_ID")), group, apim, guid(required("APIM_PRINCIPAL_ID")),
-                guid(required("AZURE_TENANT_ID")), guid(required("AZURE_CLIENT_ID")), transaction_ttl,
+                tenant_id, runtime_identity, transaction_ttl,
                 idle_timeout, absolute_lifetime, rotation_interval, rotation_grace, rotation_handoff,
-                rotation_candidate_ttl, login_limit, GraphOboSettings.from_environment(env))
+                rotation_candidate_ttl, login_limit, graph_obo, oidc_identity)
         except (ValueError, KeyError, TypeError, AttributeError):
             raise SettingsError("Broker configuration is invalid or incomplete") from None
 

@@ -59,7 +59,7 @@ class UpWorkflowTests(LifecycleFixture, unittest.TestCase):
         workflows = project.split("workflows:\n", 1)[1].split("hooks:\n", 1)[0]
         self.assertEqual(workflows.split(), ["up:", "-", "azd:", "provision"])
         self.assertEqual(set(hooks()), {"preprovision", "postprovision", "predown", "postdown"})
-        self.assertEqual(hooks()["preprovision"]["interactive"], "true")
+        self.assertEqual(hooks()["preprovision"]["shell"], "sh")
         self.assertEqual(hook_arguments("preprovision", "lifecycle.py"), ["preprovision"])
         self.assertEqual(hook_arguments("postprovision", "lifecycle.py"), ["postprovision"])
 

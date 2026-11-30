@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GatewayのDB・CM・Broker・APIを順に配備する。既定は計画のみ、--executeで実行。"""
+"""CoreのDBを使うGatewayのCM・SQLジョブ・Broker・APIを順に配備する。"""
 from __future__ import annotations
 
 import os
@@ -22,10 +22,8 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deployment.helpers.configuration import (
-    build_bicep_configuration, load_configuration_source, load_credential_provider_secrets,
-    load_credential_identity_secret,
-)
+from deployment.helpers.configuration import build_bicep_configuration, load_configuration_source
+from deployment.helpers import credential_oidc_identity
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.subnet_names import subnet_resource_id
@@ -36,6 +34,8 @@ from deployment.helpers.credential_image import (
 from deployment.helpers.credential_broker_lifecycle import broker_environment_id, prepare_secret, uses_broker_environment
 from deployment.helpers.credential_pools import credential_login_enabled, resource_names, verify_existing_provider_registrations
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
+from deployment.helpers.credential_manager_roles import role_ids, verify_role_definitions
+from deployment.helpers.sql_foundation import database_binding, identity_binding, verify_database, verify_identity
 from deployment.helpers.ingress import configure_named_values, require_shared_ingress
 from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, state_from_outputs
 from catalog.standard_apis import resolve_publication_configuration
@@ -63,7 +63,7 @@ def group_scope(config):
 
 def foundation_inputs(config, state):
     """現在のinfraが保存した共通基盤出力だけを参照する。"""
-    if (any(state.get(key) != config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem'))
+    if (any(state.get(key) != config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem'))
             or state.get('apimInstanceId') != apim_instance_id(config)
             or state.get('capacityProfile') != config.get('capacityProfile')):
         raise ValueError('Infrastructure deployment state differs from the selected configuration')
@@ -90,11 +90,11 @@ def foundation_inputs(config, state):
             raise ValueError('Foundation output differs from this environment: ' + name)
     if not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+\.azurecontainerapps\.io', str(foundation.get('brokerEnvironmentDomain', ''))):
         raise ValueError('The foundation output must record the private Broker environment domain')
-    identity = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['id']}"
-                f'/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-{stem}-credential-schema')
-    schema = foundation.get('schemaIdentity')
-    if not isinstance(schema, dict) or str(schema.get('id', '')).lower() != identity.lower():
-        raise ValueError('The provisioned schema identity differs from this environment')
+    database_binding(config, foundation, 'credentials', server_key='sqlServer')
+    for key, purpose in (('schemaIdentity', 'credential-schema'), ('runtimeIdentity', 'credential-broker'),
+                         ('reconcileIdentity', 'credential-reconcile')):
+        identity_binding(config, foundation.get(key), purpose)
+    role_ids(config, foundation)
     management_client_inventory(config, state)
     vault = 'https://' + expected['apimVaultName'] + '.vault.azure.net/secrets/'
     features = output.get('ingressSecrets', {})
@@ -121,14 +121,11 @@ def verify_foundation(config, foundation, transport):
             or not re.fullmatch(r'[0-9a-fA-F-]{36}', str(principal or ''))):
         raise ValueError('The selected internal APIM and its managed identity must be ready')
     foundation['apimPrincipalId'] = principal
-    schema = checked(transport, 'GET', foundation['schemaIdentity']['id'] + '?api-version=2023-01-31',
-                     label='Read shared SQL schema identity')
-    foundation['schemaIdentity'] = {'id': schema['id'], 'name': schema['name'], **schema['properties']}
-    server = checked(transport, 'GET', service + 'Microsoft.Sql/servers/sql-' + config['resourceStem']
-                     + '?api-version=2023-08-01', label='Read shared SQL server')
-    if (server.get('properties', {}).get('fullyQualifiedDomainName') != foundation['sqlServer']
-            or server.get('properties', {}).get('publicNetworkAccess') != 'Disabled'):
-        raise ValueError('The shared SQL server must use its existing private connection')
+    for key in ('schemaIdentity', 'runtimeIdentity', 'reconcileIdentity'):
+        verify_identity(config, foundation[key], transport, checked)
+    verify_database(config, foundation['sqlServerId'], foundation['sqlServer'], foundation['databaseId'], transport, checked)
+    verify_role_definitions(config, foundation,
+        lambda path: checked(transport, 'GET', path, label='Read Core Credential Manager role'))
     environment = checked(transport, 'GET', foundation['brokerEnvironmentId'] + '?api-version=' + APP_API,
                           label='Read Broker Container Apps environment')
     properties = environment.get('properties', {})
@@ -208,7 +205,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
                    document_waf=configure_gateway_document_waf, data_waf=configure_data_waf, progress=print,
                    publication_checkpoint=None, record_stage=None, client_prepare=update_management_client_assets):
     """SQL成功後だけアプリとAPIを更新する。共有鍵・CM接続・既存SQLデータは維持する。"""
-    progress('Gateway: 資格情報DB・CM・SQL初期化ジョブを配備します。', flush=True)
+    progress('Gateway: CM と Core DB 用の SQL 初期化ジョブを配備します。', flush=True)
     initialized = deploy(config, values, templates['gateway'], transport)
     client_prepare(config, state, initialized, transport, component='gateway')
     values['brokerKey'] = ''  # 2段階目に同じ鍵の新バージョンを作らない。
@@ -244,7 +241,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
 
 
 def publication_scope(config, plan):
-    return {**{key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')},
+    return {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},
             'apimId': plan['apimId'], 'deploymentId': plan['deploymentId']}
 
 
@@ -359,10 +356,13 @@ def run_gateway(args, source, workspace):
     digest = args.image_digest or reusable_image(config, image_state, source_hash, build_record, transport=transport)
     values = {'configuration': build_bicep_configuration(config), 'foundation': foundation,
               'imageDigest': digest or '', 'deployApplication': False}
-    from deployment.helpers.gateway_obo_certificate import deployment_settings as gateway_obo_settings
-    graph_obo = gateway_obo_settings(config, workspace)
+    from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
+    graph_obo = gateway_obo_settings(config, state)
     if graph_obo:
         values['graphObo'] = graph_obo
+    oidc = credential_oidc_identity.deployment_settings(config, state)
+    if oidc:
+        values['credentialOidcIdentity'] = oidc
     summary = {'status': 'planned', 'azureWrites': 0, 'azdUpRequired': False,
         'apiSelection': 'specified' if source.get('apiDefinitions') else 'standard',
         'apiCount': len(config['apiDefinitions']), 'credentialBrokerEnabled': True,
@@ -370,7 +370,7 @@ def run_gateway(args, source, workspace):
         'database': resource_names(config)['database'],
         'imageBuild': not digest,
         'imageReuseVerificationPending': not args.execute and not args.image_digest,
-        'steps': ['build-or-reuse-image', 'prepare-database-and-credential-manager', 'initialize-sql',
+        'steps': ['build-or-reuse-image', 'prepare-broker-runtime-bindings', 'initialize-sql',
                   'update-broker-and-apim-settings', 'publish-apis-products', 'reconcile-released-api-membership', 'remove-default-apim-samples']
                  + (['configure-gateway-identity-callback-waf'] if login_enabled else [])
                  + (['configure-gateway-speech-waf'] if speech_content_type_paths(config) else [])
@@ -381,15 +381,21 @@ def run_gateway(args, source, workspace):
     if not args.execute:
         print(json.dumps({**summary, 'plan': str(args.output)}, ensure_ascii=False))
         return 0
-    # コンパイルと秘密入力の読取に失敗した場合、Azureの変更はまだ始めません。
+    # コンパイルと基盤・フェデレーションの照合を終えてからAzureを変更します。
     templates = {'gateway': run_json(['az', 'bicep', 'build', '--file', str(MODULE), '--stdout']),
                  'apis': run_json(['az', 'bicep', 'build', '--file', str(api_publication.MODULE), '--stdout'])}
-    values['credentialProviderSecrets'] = load_credential_provider_secrets(config)
-    if config.get('gateway', {}).get('authentication', {}).get('credentialLogin', {}).get('identity'):
-        values['credentialIdentitySecret'] = load_credential_identity_secret(config)
     verify_foundation(config, foundation, transport)
+    credential_oidc_identity.verify_identity(oidc, transport)
+    verify_existing_provider_registrations(config, publication_plan['apimId'], transport)
     if graph_obo:
-        verify_existing_provider_registrations(config, publication_plan['apimId'], transport)
+        identity = checked(transport, 'GET', graph_obo['managedIdentityResourceId'] + '?api-version=2023-01-31',
+                           label='Read Graph OBO identity')
+        props = identity.get('properties', {})
+        if (str(identity.get('id', '')).casefold() != graph_obo['managedIdentityResourceId'].casefold()
+                or props.get('tenantId') != graph_obo['tenantId']
+                or props.get('clientId') != graph_obo['managedIdentityClientId']
+                or props.get('principalId') != graph_obo['managedIdentityPrincipalId']):
+            raise ValueError('The Graph OBO identity has changed; verify its federated credential before deployment')
     values['brokerKey'] = broker_secret(config, foundation, transport)
     if not digest:
         values['imageDigest'] = build_image(config, image_state, transport, data=data, source_hash=source_hash,

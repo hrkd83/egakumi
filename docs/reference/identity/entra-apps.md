@@ -1,15 +1,15 @@
 # Entraアプリと認可
 
-共用基盤の構築では、認証テナントに4つのシングルテナントアプリを登録します。Azure配備と利用者認証のテナントは、それぞれのparamsで指定します。 [テナントの設定](../../setup/07-params.md#azureとentraのテナント指定)
+共用基盤の構築後、同じ `tenantId` のEntraテナントに4つのシングルテナントアプリを登録します。 [テナントの設定](../../setup/04-params.md#azureとentraのテナント指定)
 
 | アプリ | 使う場所 | Entraの設定と配備入力 |
 | --- | --- | --- |
-| `egakumi-api` | Gatewayへの委任アクセスと、Graphに対するOn-Behalf-Of（OBO） | `api://<API_APP_CLIENT_ID>/Gateway.Invoke` を公開します。アクセストークンをv2にし、Graphの委任 `User.Read` を設定します。Client IDは `gateway.authentication.entra.audience` に指定し、基盤が生成したOBO用の公開証明書を登録します。 |
-| `egakumi-tools` | APIM Credential ManagerのGraph用OAuthプロバイダー | Graphの委任 `User.Read` と、APIMのOAuth同意画面からのWeb戻り先を設定します。 `credentialProviders.graphDelegated` にこのアプリのClient IDと保護されたsecretファイルの参照を指定します。 |
-| `egakumi-credential` | Credential Brokerがブラウザーで利用者本人を確認する | Gateway上の `/auth/connections/browser/identity-callback` をWeb戻り先に設定します。本人確認に `openid profile` を使い、Graphのデータ権限は付けません。 `gateway.authentication.credentialLogin.identity` にClient IDと保護されたsecretファイルの参照を指定します。 |
-| `egakumi-portal` | Portalへのログインと、画面からのBearer API試用 | Web戻り先は `/api/auth/callback/microsoft` と `/api/api-auth/callback` です。OIDCと `Gateway.Invoke` の委任許可を設定し、基盤が生成したPortal署名用の公開証明書を登録します。 `portal.authentication` にTenant IDとClient IDを指定します。 |
+| `egakumi-api` | Gatewayへの委任アクセスと、Graphに対するOn-Behalf-Of（OBO） | `api://<API_APP_CLIENT_ID>/Gateway.Invoke` を公開します。アクセストークンをv2にし、Graphの委任 `User.Read` を設定します。Client IDは `gateway.authentication.entra.audience` に指定し、基盤のGateway OBO専用マネージドIDのフェデレーション資格情報を登録します。 |
+| `egakumi-graph` | APIM Credential ManagerのGraph用OAuthプロバイダー | Graphの委任 `User.Read` とAPIMのWeb戻り先を設定します。`credentialProviders.graphDelegated.clientId` にこのアプリのClient IDを指定し、APIMが返したフェデレーション資格情報を登録します。 |
+| `egakumi-credential` | Credential Brokerがブラウザーで利用者本人を確認する | `/auth/connections/browser/identity-callback`をWeb戻り先に設定し、`openid profile`の同意と本人確認専用マネージドIDのフェデレーション資格情報を登録します。`gateway.authentication.credentialLogin.identity.clientId` にClient IDを指定します。 |
+| `egakumi-portal` | Portalへのログインと、画面からのBearer API試用 | Web戻り先は `/api/auth/callback/microsoft` と `/api/api-auth/callback` です。OIDCと `Gateway.Invoke` の委任許可を設定し、基盤のPortal認証専用マネージドIDのフェデレーション資格情報を登録します。 `portal.authentication.clientId` にPortalアプリのClient IDを指定します。 |
 
-アプリごとの詳細は、[第02章](../../setup/02-entra-api.md)、[第03章](../../setup/03-entra-tools.md)、[第04章](../../setup/04-entra-credential.md)、[第09章](../../setup/09-update-egakumi-api.md)、[第10章](../../setup/10-egakumi-portal.md)に従います。ToolsとCredentialのsecretは用途ごとに別々の保護ファイルへ置きます。APIのOBOとPortalの署名はそれぞれのKey Vault鍵を使います。
+設定は[第08章のAPI](../../setup/08-entra-api.md)、[第09章のCredential](../../setup/09-entra-credential.md)、[第10章のPortal](../../setup/10-entra-portal.md)、[第11章のGraph用アプリ](../../setup/11-entra-graph.md)に従います。
 
 ## Gatewayの利用者認可
 
@@ -24,9 +24,29 @@ Portalは前者を含むBearer試用を提供します。購読キーの例外�
 
 ## 構築と受入
 
-1. 基盤構築前にAPI、Tools、Credentialの3アプリを登録し、公開DNS・ID・paramsを準備します。基盤の `azd up` がOBO・Portal用の公開証明書を生成します。 [基盤の構築](../../setup/08-build-infra.md)
-2. [APIアプリを更新](../../setup/09-update-egakumi-api.md)し、OBO用公開証明書とGraphの委任許可への管理者同意を確認します。続いて[Portalアプリを新規登録](../../setup/10-egakumi-portal.md)し、Portal用公開証明書と委任許可への管理者同意を確認して、paramsを完成させます。
-3. Gateway、Portalの順に個別配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。[Gatewayの配備](../../setup/12-deploy-gateway.md) · [Portalの配備](../../setup/13-deploy-portal.md)
-4. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/14-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
+1. 公開DNS・DNS用ID・paramsを準備し、`azd up` でAPIM、DB、OBO・Credential・Portal認証の専用マネージドIDを作成します。 [基盤の構築](../../setup/05-build-infra.md)
+2. DBAがDBユーザーを準備し、Entra担当がAPI・Credential・Portal・Graphを順に登録します。 [Graph用アプリの登録](../../setup/11-entra-graph.md)
+3. 構築担当がGraph用アプリのClient IDでAPIMプロバイダーを準備し、Entra担当へ信頼情報を渡します。Entra担当が`egakumi-graph`へ資格情報を登録し、4アプリのフェデレーションを照合します。 [APIMのプロバイダー準備](../../setup/12-apim-providers.md) · [Graph用の資格情報登録と照合](../../setup/13-entra-graph-federation.md)
+4. Gateway、Portalの順に個別配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。 [Gatewayの配備](../../setup/14-deploy-gateway.md) · [Portalの配備](../../setup/15-deploy-portal.md)
+5. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/16-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
 
 CodexをOAuthクライアントとして使う場合は、共用基盤の配備後に利用者側でアプリを別途登録します。ChatGPT Enterpriseとの使い分けも同じ手順で確認できます。 [Codexの任意構成](../../tips/codex-gateway-oauth.md)
+
+## プールとフェデレーション資格情報の上限
+
+この資材ではAPIM Credential Managerの物理プロバイダー1個を1プールとして使います。APIMがプロバイダーごとに返す発行者・サブジェクト・オーディエンスを読み戻し、同じアプリでサブジェクトの異なるプールには資格情報を各1件登録します。標準のGraph 12プールが異なるサブジェクトを返す場合、Graph用アプリに12件を登録し、8件の余裕があります。構築CLIは1つのClient IDに対応する物理プロバイダーの総数を20個までに制限します。 [Entraの上限](https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredentials-overview?view=graph-rest-1.0) · [APIMの上限](https://learn.microsoft.com/en-us/azure/api-management/credentials-overview#limits)
+
+| 単位 | 上限・標準値 |
+| --- | --- |
+| Entraアプリ1件 | フェデレーション資格情報20件。委任スコープとプール内の利用者接続はこの枠を使わない |
+| APIMインスタンス1台 | Credential Managerプロバイダー1,000個 |
+| Credential Managerプロバイダー1個 | 利用者接続10,000件。資材の標準値は1プールあたり8,000件 |
+
+## Work IQへの拡張
+
+委任スコープの追加はフェデレーション資格情報を消費しません。Work IQに接続するには、組織での有効化、必要な委任権限への管理者同意、Work IQ向けの委任トークンが必要です。Graph用プロバイダーはGraphをリソースに指定しているため、Work IQには別のトークン取得経路を用意します。 [Work IQの認証](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/api-overview#authentication-and-security) · [Work IQの委任権限](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/permissions)
+
+- **Bearer経路**は、APIアプリのフェデレーションを使い、OBOでWork IQ向けのトークンを取得する案です。
+- **購読キー経路**でCMを使う場合は、`egakumi-workiq` をWork IQ専用のEntraアプリとし、Work IQのリソースを指定するプロバイダーを使う設計です。Graphは `egakumi-graph` とGraph用プロバイダーを使います。CMはプロバイダーごとに対象リソースを一つ指定します。 [APIMのEntraプロバイダー仕様](https://learn.microsoft.com/en-us/azure/api-management/credentials-configure-common-providers#microsoft-entra-provider)
+
+GraphとWork IQでそれぞれ12プールを持ち、APIMが各プールに異なるサブジェクトを返す場合、各Entraアプリに12件ずつ登録します。20件の枠は各アプリに適用されます。Work IQ側は今後の設計です。CM用資材のリソースURIはHTTPSに限定されており、Work IQのApplication ID URIは `api://workiq.svc.cloud.microsoft` です。CMのEntraプロバイダーが使うOAuth v1エンドポイントで認可・更新まで動くかを確認してから実装します。 [Work IQのApplication ID URI](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/permissions#application-id-uri)

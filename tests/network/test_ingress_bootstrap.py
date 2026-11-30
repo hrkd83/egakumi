@@ -45,7 +45,7 @@ class IngressBootstrapTests(unittest.TestCase):
         self.root = Path(self.directory.name).resolve()
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}))
         self.config = {"subscriptionId": "11111111-1111-4111-8111-111111111111",
-            "azureTenantId": "22222222-2222-4222-8222-222222222222", "resourceStem": "test-fixture",
+            "tenantId": "22222222-2222-4222-8222-222222222222", "resourceStem": "test-fixture",
             "location": "japaneast", "environmentName": "test",
             "services": {"apimInstanceId": "abc123"},
             "resourceGroupNames": {"svc": "rg-test-fixture-svc"},
@@ -169,7 +169,7 @@ class IngressBootstrapTests(unittest.TestCase):
         path = ingress.secret_path(self.config, self.root)
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(json.loads(path.read_text())["azureTenantId"], self.config["azureTenantId"])
+        self.assertEqual(json.loads(path.read_text())["tenantId"], self.config["tenantId"])
 
     def test_realtime_key_is_independent_and_reused_when_reselected(self):
         self.config["apiDefinitions"] = [{"authorization": {"operationConstraints": {"create": {"kind": "realtimeCreate"}}}}]
@@ -432,7 +432,7 @@ class IngressBootstrapTests(unittest.TestCase):
         regional = ("https://management.azure.com/subscriptions/" + self.config["subscriptionId"]
                     + "/providers/Microsoft.ApiManagement/locations/japaneast/operationResults/fixture?api-version=" + ingress.API)
         service = "https://management.azure.com" + self.apim_id
-        invalid = [regional.replace(self.config["subscriptionId"], self.config["azureTenantId"]),
+        invalid = [regional.replace(self.config["subscriptionId"], self.config["tenantId"]),
             regional.replace("japaneast", "westus2"), regional.replace("operationResults", "unrelated"),
             regional.replace("fixture?", "../?"), regional.replace("fixture?", "%2e%2e?"),
             regional.replace("fixture?", "nested%2Ffixture?"), regional.replace("fixture?", "fixture/extra?"),

@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from tests.support.configuration_fixtures import bind_dns_subscription
 from unittest import mock
 
 from tests.support.configuration_fixtures import bind_credential_fixture_id, profile_options
@@ -59,12 +61,11 @@ def local_only(event, arguments):
 sys.addaudithook(local_only)
 from deployment.helpers import configuration
 from deployment import lifecycle
-from deployment.helpers import prepare_secrets
 
 for module in (configuration, lifecycle):
     if not Path(module.__file__).resolve().is_relative_to(root):
         raise AssertionError("The isolated copy must provide its own implementation")
-if any(actual != root for actual in (lifecycle.ROOT, prepare_secrets.ROOT)):
+if lifecycle.ROOT != root:
     raise AssertionError("Moved deployment modules must keep using the repository root")
 if len(sys.argv) > 5:
     # API配列は公開paramsでは選択せず、配備側が生成した内部JSONだけに設定します。
@@ -138,7 +139,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
         raw = json.loads((self.root / "params" / (profile + ".example.json")).read_text())
         self.assertNotIn("codex", raw)
         bind_credential_fixture_id(raw)
-        raw.update(subscriptionId=SUBSCRIPTION, azureTenantId=TENANT, entraTenantId=TENANT)
+        raw.update(subscriptionId=SUBSCRIPTION, tenantId=TENANT)
         standard = json.loads((self.root / "infra/config" / (profile + ".json")).read_text(encoding="utf-8"))
         self.assertNotIn("subscriptionKeyHeader", raw["gateway"]["authentication"])
         self.assertEqual(standard["gateway"]["authentication"]["credentialLogin"]["providerNames"], ["graph-delegated"])
@@ -149,7 +150,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
         raw["gateway"]["publicHostName"] = PUBLIC_HOST
         self.assertNotIn("domainNames", raw["certificate"])
         raw["certificate"]["contactEmail"] = "operator@fresh-clone.example"
-        raw["certificate"]["azureDnsSubscriptionId"] = SUBSCRIPTION
+        bind_dns_subscription(raw["certificate"], SUBSCRIPTION)
         raw["certificate"]["azureDnsManagedIdentityResourceId"] = DNS_IDENTITY
         raw["services"].update(publisherName="Fresh clone organization", publisherEmail="operator@fresh-clone.example")
         raw["monitoring"]["operatorEmailAddresses"] = ["operator@fresh-clone.example"]
@@ -179,24 +180,21 @@ class FreshCloneReadinessTests(unittest.TestCase):
         self.assertTrue(report["valid"])
         self.assertEqual(arm["parameters"]["configuration"]["value"], public)
         self.assertEqual(public["subscriptionId"], SUBSCRIPTION)
-        self.assertEqual(public["azureTenantId"], TENANT)
-        self.assertEqual(public["entraTenantId"], TENANT)
+        self.assertEqual(public["tenantId"], TENANT)
+        self.assertEqual(public["tenantId"], TENANT)
         self.assertEqual(public["gateway"]["publicHostName"], PUBLIC_HOST)
         self.assertEqual(public["certificate"]["plugin"], "Azure")
         self.assertEqual(public["certificate"]["azureDnsSubscriptionId"], SUBSCRIPTION)
         self.assertEqual(public["certificate"]["azureDnsManagedIdentityResourceId"], DNS_IDENTITY)
-        self.assertEqual(public["credentialProviders"][0]["name"], "graph-delegated")
-        self.assertEqual(public["credentialProviders"][0]["clientId"], GATEWAY)
-        self.assertEqual(public["credentialProviders"][0]["oauthTenantId"], TENANT)
-        self.assertEqual(public["credentialProviders"][0]["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
-        self.assertEqual(public["credentialProviders"][0]["connectionNames"], [])
-        auth = public["gateway"]["authentication"]
-        credential = auth["credentialLogin"]["identity"]
-        self.assertEqual(credential["tenantId"], TENANT)
         self.assertNotIn("authentication", public["portal"])
-        self.assertEqual(public["credentialProfiles"]["graph-delegated"]["clientId"], credential["clientId"])
-        self.assertEqual(public["credentialProfiles"]["graph-delegated"]["clientSecretEnv"], "OIDC_SECRET_IDENTITY")
-        self.assertTrue(public["entraRolloutEnabled"])
+        if "credentialProviders" in parameters:
+            provider, = public["credentialProviders"]
+            self.assertEqual((provider["name"], provider["clientId"], provider["oauthTenantId"]),
+                             ("graph-delegated", GATEWAY, TENANT))
+            self.assertEqual(provider["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
+        else:
+            self.assertEqual(public["credentialProfiles"], {})
+            self.assertEqual(public["gateway"]["authentication"], {"subscriptionKeyHeader": "api-key"})
         self.assertNotIn("codex", public)
         self.assertEqual(set(public["resourceGroupNames"]), {"id", "nw", "monitor", "svc", "maint"})
         self.assertEqual(public["monitoring"]["retentionInDays"], 90)
@@ -205,7 +203,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
         self.assertNotIn("configFile", public)
         for field in ("sshPublicKeyFile", "pluginArgumentsFile", "clientSecretFile"):
             self.assertNotIn('"' + field + '"', arguments.read_text())
-        for secure_input in ("sshPublicKey", "dnsPluginArgumentsJson", "credentialProviderSecrets"):
+        for secure_input in ("sshPublicKey", "firewallTlsInspection"):
             self.assertNotIn(secure_input, arm["parameters"])
         self.assertEqual(self.standard_config_checksums(), self.standards_before)
         self.assert_no_private_inputs()
@@ -220,7 +218,10 @@ class FreshCloneReadinessTests(unittest.TestCase):
         }
         for profile, expected in capacity.items():
             with self.subTest(profile=profile):
-                report, public = self.check_in_isolated_process(profile, self.enterprise_parameters(profile))
+                params = self.enterprise_parameters(profile)
+                del params["gateway"]["authentication"], params["credentialProviders"]
+                report, public = self.check_in_isolated_process(profile, params)
+                self.assertEqual(public["sqlAdministration"], params["sqlAdministration"])
                 standard = profile_options(profile, self.root)
                 self.assertEqual(report["modelNames"], [item["name"] for item in standard["services"]["modelDeployments"]])
                 self.assertEqual(report["apiNames"], [])
@@ -272,9 +273,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
             "load_api_definitions(Path('apps/api-gateway/apis') / (name + '.json'))]}))"],
             cwd=self.root, text=True, capture_output=True, timeout=30, check=True)
         template = json.loads(prepare.stdout)
-        replacements = {"TENANT_ID": TENANT, "CM_CLIENT_ID": GATEWAY,
-            "CM_CLIENT_SECRET_FILE": "./secrets/entra-client-secret.txt",
-            "PUBLIC_HOST_NAME": PUBLIC_HOST}
+        replacements = {"TENANT_ID": TENANT, "CM_CLIENT_ID": GATEWAY, "PUBLIC_HOST_NAME": PUBLIC_HOST}
         payload = json.dumps(template)
         for name, value in replacements.items():
             payload = payload.replace("__" + name + "__", value)

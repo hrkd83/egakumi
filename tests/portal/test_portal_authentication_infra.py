@@ -1,8 +1,6 @@
 """Portal配備がDBを所有し、共通基盤を変更しないことを確認する。"""
 from tests.support.schema_helpers import read_schema
 from tests.support.bicep_helpers import compile_bicep
-from tests.network.test_parameter_ip_ownership import NetworkArmExpression
-from tests.waf.test_ssml_waf import GatewayExpression
 
 import copy
 import json
@@ -11,7 +9,6 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
-from uuid import UUID
 
 from jsonschema import Draft202012Validator
 from tests import REPOSITORY
@@ -21,7 +18,6 @@ ROOT = REPOSITORY
 from deployment.helpers.configuration import normalize_configuration, build_bicep_configuration, ConfigurationError
 from deployment.helpers.portal_authentication import prepare_secret, remove_secret
 from deployment.helpers.ingress import secret_path
-from deployment.lifecycle import parameters
 from tests.support.configuration_fixtures import profile_options
 from tests.support.configuration_fixtures import fixture
 
@@ -75,12 +71,12 @@ class PortalAuthenticationOptionsTests(unittest.TestCase):
 
 class PortalSigningSecretTests(unittest.TestCase):
     def setUp(self):
-        self.folder = tempfile.TemporaryDirectory(prefix="portal-signing-key-")
+        self.folder = tempfile.TemporaryDirectory(prefix="portal-authentication-")
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name).resolve()
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": "1"}))
         self.config = {"subscriptionId": "11111111-1111-4111-8111-111111111111",
-                       "azureTenantId": "22222222-2222-4222-8222-222222222222",
+                       "tenantId": "22222222-2222-4222-8222-222222222222",
                        "resourceStem": "test-fixture", "environmentName": "test"}
 
     def write_protected(self, path, value):
@@ -101,7 +97,7 @@ class PortalSigningSecretTests(unittest.TestCase):
 
     def test_other_environment_key_cannot_be_reused_or_removed(self):
         prepare_secret(self.config, self.root, self.write_protected)
-        foreign = {**self.config, "azureTenantId": "33333333-3333-4333-8333-333333333333"}
+        foreign = {**self.config, "tenantId": "33333333-3333-4333-8333-333333333333"}
         with self.assertRaisesRegex(ValueError, "different environment"):
             prepare_secret(foreign, self.root, self.write_protected)
         with self.assertRaisesRegex(ValueError, "different environment"):
@@ -132,7 +128,7 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
                     and resource["name"] == "[format('{0}-" + name + "', "
                     + ("variables" if target == "core" else "parameters") + "('stem'))]")
 
-    def test_portal_certificate_job_pulls_private_image_with_the_dedicated_identity(self):
+    def test_public_tls_job_pulls_private_image_with_the_dedicated_identity(self):
         jobs = compile_bicep('infra/modules/certificates/certificate-jobs.bicep')
         resources = jobs['resources']
         if isinstance(resources, dict):
@@ -142,84 +138,49 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         self.assertEqual(parameters['accountEmail']['type'].casefold(), 'securestring')
         self.assertIn('imageDigest', parameters)
         self.assertIn('identitySettings', json.dumps(job['properties']['configuration']))
-        self.assertIn('Manual', json.dumps(job['properties']['configuration']))
-        self.assertIn('CERTIFICATE_MODE', json.dumps(job['properties']['template']))
+        self.assertEqual(job['properties']['configuration']['triggerType'], 'Schedule')
+        container, = job['properties']['template']['containers']
+        self.assertIn({'name': 'CERTIFICATE_MODE', 'value': 'tls'}, container['env'])
 
-    def test_dedicated_signer_has_only_public_read_and_sign_on_the_key_scope(self):
-        resources = self.module('portal-auth-key-access', 'portal')['properties']['template']['resources']
-        role = next(item for item in resources if item['type'].endswith('/roleDefinitions'))
-        self.assertEqual(role['properties']['permissions'][0]['dataActions'], ['Microsoft.KeyVault/vaults/keys/read', 'Microsoft.KeyVault/vaults/keys/sign/action'])
-        assignments = [item for item in resources if item['type'].endswith('/roleAssignments')]
-        self.assertEqual({item['properties']['principalId'] for item in assignments},
-                         {"[parameters('authIdentity').principalId]"})
-        self.assertTrue(all('Microsoft.KeyVault/vaults/keys' in item['scope'] for item in assignments))
+    def test_portal_federation_and_api_token_storage_have_distinct_identities(self):
+        portal = self.module('portal-auth-identity')['properties']
+        storage = self.module('portal-api-auth-identity')['properties']
+        self.assertEqual(portal['template']['parameters']['purpose']['defaultValue'], 'portal-auth')
+        self.assertEqual(storage['parameters']['purpose']['value'], 'portal-api-auth')
+        for module in (portal, storage):
+            template = module['template']
+            identity, = template['resources']
+            self.assertEqual(identity['type'], 'Microsoft.ManagedIdentity/userAssignedIdentities')
+            self.assertEqual(identity['name'], "[format('id-{0}-{1}', parameters('stem'), parameters('purpose'))]")
+            self.assertEqual(set(template['outputs']['identity']['value']), {'id', 'clientId', 'principalId'})
+        self.assertIn('authIdentity', self.main['outputs']['portal']['value'])
+        self.assertIn('apiAuthIdentity', self.main['outputs']['portal']['value'])
+        reader, = [item for item in self.templates['portal']['resources']
+                   if item['type'] == 'Microsoft.Authorization/roleAssignments']
+        self.assertEqual(reader['properties']['principalId'], "[parameters('apiAuthentication').identity.principalId]")
+        self.assertIn('Microsoft.KeyVault/vaults/secrets', reader['scope'])
+        self.assertIn('core-portal-api-auth-key', reader['scope'])
 
-    def test_certificate_worker_can_disable_a_portal_key_but_only_read_the_obo_key(self):
-        storage = compile_bicep('infra/modules/certificates/certificate-storage.bicep')
-        modules = storage['resources']
-        if isinstance(modules, dict):
-            modules = modules.values()
-        key_module = next(item for item in modules if '-portal-job-key-operations' in item.get('name', ''))
-        self.assertEqual(key_module['properties']['parameters']['principalId'], {'value': "[parameters('portalPrincipalId')]"})
-        template = key_module['properties']['template']
-        resources = template['resources']
-        if isinstance(resources, dict):
-            resources = resources.values()
-        role = next(item for item in resources if item['type'].endswith('/roleDefinitions'))
-        permission, = role['properties']['permissions']
-        self.assertEqual(permission['actions'], [])
-        granted = GatewayExpression(permission['dataActions'], template['variables'])
-        self.assertIs(template['parameters']['allowDisable']['defaultValue'], True)
-        self.assertEqual(granted.evaluate({'allowDisable': True}), [
-            'Microsoft.KeyVault/vaults/keys/read', 'Microsoft.KeyVault/vaults/keys/update/action'])
-        obo = next(item for item in modules if '-gateway-obo-key-reader' in item.get('name', ''))
-        self.assertEqual(obo['properties']['parameters']['keyName']['value'], 'gateway-obo')
-        configured = obo['properties']['parameters']['allowDisable']['value']
-        self.assertIs(configured, False)
-        self.assertEqual(granted.evaluate({'allowDisable': configured}), ['Microsoft.KeyVault/vaults/keys/read'])
-        assignment = next(item for item in resources if item['type'].endswith('/roleAssignments'))
-        self.assertIn('Microsoft.KeyVault/vaults/keys', assignment['scope'])
-        self.assertEqual(assignment['properties']['principalType'], 'ServicePrincipal')
+    def test_graph_obo_foundation_provides_the_federated_client_identity(self):
+        template = self.module('graph-obo-identity')['properties']['template']
+        identity, = template['resources']
+        self.assertEqual(identity['type'], 'Microsoft.ManagedIdentity/userAssignedIdentities')
+        self.assertEqual(identity['name'], "[format('id-{0}-graph-obo', parameters('stem'))]")
+        self.assertEqual(set(template['outputs']['identity']['value']), {'id', 'clientId', 'principalId'})
+        self.assertIn('graphOboIdentity', self.main['outputs']['gatewayFoundation']['value'])
 
-    def test_obo_certificate_worker_uses_a_private_standard_vault_with_diagnostics(self):
-        storage = compile_bicep('infra/modules/certificates/certificate-storage.bicep')
-        resources = storage['resources']
-        if isinstance(resources, dict):
-            resources = list(resources.values())
-        obo_vault_name = "[format('kv-{0}-obo', parameters('stem'))]"
-        vault, = [item for item in resources if item['type'] == 'Microsoft.KeyVault/vaults'
-                  and item['name'] == obo_vault_name]
-        self.assertEqual(vault['condition'], "[parameters('prepareGatewayObo')]")
-        properties = GatewayExpression(vault['properties'], storage.get('variables', {})).evaluate({
-            'tenantId': str(UUID(int=1)), 'vaultPurgeProtection': True, 'vaultRetentionDays': 90,
-        })
-        self.assertEqual(properties['sku']['name'], 'standard')
-        self.assertEqual(properties['networkAcls']['bypass'], 'None')
-        self.assertEqual(properties['publicNetworkAccess'], 'Disabled')
-        self.assertTrue(properties['enableRbacAuthorization'])
-        self.assertTrue(properties['enablePurgeProtection'])
-        obo_vault_scope = f"[resourceId('Microsoft.KeyVault/vaults', {obo_vault_name[1:-1]})]"
-        diagnostics = [item for item in resources if item['type'] == 'Microsoft.Insights/diagnosticSettings'
-                       and item['scope'] == obo_vault_scope]
-        self.assertEqual({item['name'] for item in diagnostics}, {'core-audit', 'core-metrics'})
-
-    def test_database_is_separate_and_reuses_existing_server(self):
-        module = self.module("portal-database", "portal")
-        self.assertNotIn("condition", module)
-        template = module["properties"]["template"]
-        resources = template["resources"]
-        self.assertNotIn("Microsoft.Sql/servers", {item["type"] for item in resources})
-        self.assertNotIn("Microsoft.Network/privateEndpoints", {item["type"] for item in resources})
-        database, = [item for item in resources if item["type"] == "Microsoft.Sql/servers/databases"]
-        self.assertIn("first(split(parameters('sqlServer'), '.'))", database["name"])
-        self.assertIn("format('sqldb-{0}-portal', parameters('stem'))", database["name"])
-        self.assertIn("if(equals(parameters('settings').sqlTier, 'Basic'), createObject()", template["variables"]["databaseSku"])
-        self.assertIn("family", template["variables"]["databaseSku"])
-        self.assertNotIn("portalAuthenticationSecret", self.main["parameters"])
-        self.assertFalse(any("portal-authentication" in item.get("name", "") for item in self.main["resources"]))
+    def test_core_owns_the_separate_portal_database_and_basic_sku(self):
+        sql = self.module("credential-sql")["properties"]["template"]
+        definition = sql["variables"]["databases"][1]
+        self.assertEqual(definition, {"name": "[format('sqldb-{0}-portal', parameters('stem'))]",
+                                      "settings": "[parameters('portalDatabaseSettings')]"})
+        database, = [item for item in sql["resources"] if item["type"] == "Microsoft.Sql/servers/databases"]
+        self.assertIn("'Basic'", database["sku"])
+        self.assertIn("'family', 'Gen5'", database["sku"])
+        self.assertEqual(self.templates["portal"]["outputs"]["databaseId"]["value"], "[parameters('databaseResourceId')]")
 
     def test_secret_read_rights_are_scoped_to_each_workload(self):
-        resources = self.module("portal-database", "portal")["properties"]["template"]["resources"]
+        resources = self.module("portal-signing-secret", "portal")["properties"]["template"]["resources"]
         secrets = [item for item in resources if item["type"] == "Microsoft.KeyVault/vaults/secrets"]
         secret, = secrets
         self.assertIn("core-portal-auth-secret", secret["name"])
@@ -239,10 +200,12 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         server, = [item for item in sql["resources"] if item["type"] == "Microsoft.Sql/servers"]
         self.assertEqual(server["properties"]["publicNetworkAccess"], "Disabled")
         self.assertIs(server["properties"]["administrators"]["azureADOnlyAuthentication"], True)
-        self.assertEqual(server["properties"]["administrators"]["sid"], "[parameters('schemaIdentity').principalId]")
+        self.assertEqual(server["properties"]["administrators"]["sid"], "[parameters('administration').entraDbaGroupId]")
+        self.assertEqual(server["properties"]["administrators"]["principalType"], "Group")
         self.assertEqual(self.templates["portal"]["parameters"]["signingSecret"]["type"].lower(), "securestring")
         self.assertNotIn("authentication", self.main["outputs"]["portal"]["value"])
-        for key in ("runtimeIdentity", "schemaIdentity", "sharedSqlServer", "sharedSqlServerId", "sharedSqlPrivateEndpointId"):
+        for key in ("runtimeIdentity", "schemaIdentity", "sharedSqlServer", "sharedSqlServerId", "sharedSqlPrivateEndpointId",
+                    "databaseName", "databaseId"):
             self.assertIn(key, self.main["outputs"]["portal"]["value"])
 
     def test_migration_is_manual_and_application_only_follows_explicit_second_phase(self):
@@ -326,14 +289,14 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         for name, expression in {
             'PORTAL_SQL_AUTH': "'managed-identity'",
             'PORTAL_CANONICAL_SQL_SERVER': "parameters('sqlServer')", 'PORTAL_CANONICAL_SQL_DATABASE': "parameters('database')",
-            'AZURE_CLIENT_ID': "parameters('runtimeIdentity').clientId", 'MICROSOFT_TENANT_ID': "parameters('tenantId')",
-            'AZURE_TENANT_ID': 'tenant().tenantId', 'PORTAL_GATEWAY_URL': "parameters('gatewayOrigin')",
+            'AZURE_CLIENT_ID': "parameters('runtimeIdentity').clientId", 'PORTAL_GATEWAY_URL': "parameters('gatewayOrigin')",
+            'PORTAL_AUTH_IDENTITY_CLIENT_ID': "parameters('authIdentity').clientId",
         }.items():
             self.assertIn("'" + name + "', " + expression, environment)
-        certificate_variables = template['variables']['certificateVariables']
-        self.assertEqual(certificate_variables["PORTAL_AUTH_KEY_ID"], "[parameters('authentication').keyId]")
-        self.assertEqual(certificate_variables["PORTAL_AUTH_CERTIFICATE_THUMBPRINT"],
-                         "[parameters('authentication').certificateThumbprint]")
+        container, = app['properties']['template']['containers']
+        for name in ('MICROSOFT_TENANT_ID', 'AZURE_TENANT_ID'):
+            self.assertIn(f"createObject('name', '{name}', 'value', parameters('tenantId'))", container['env'])
+        self.assertIn("parameters('authIdentity').id", app['identity']['userAssignedIdentities'])
         self.assertEqual(self.module("portal-application", "portal")["properties"]["parameters"]["gatewayOrigin"],
                          {"value": "[parameters('gatewayOrigin')]"})
         self.assertEqual(app["properties"]["configuration"]["ingress"]["targetPort"], 3000)

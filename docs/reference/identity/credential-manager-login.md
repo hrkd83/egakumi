@@ -50,11 +50,11 @@
 
 ## Entraと基盤の準備
 
-[Tools](../../setup/03-entra-tools.md)にCMの戻り先とGraph委任権限を設定し、[Credential](../../setup/04-entra-credential.md)に本人確認の戻り先とOIDCを設定する。本人確認は`openid profile`を要求する。両アプリに専用のclient secretを用意し、Webの戻り先と構築時の保護ファイル参照を対応付ける。
+[Graph用アプリ](../../setup/11-entra-graph.md)にCMの戻り先とGraph委任権限を設定し、APIMの準備後に[物理プロバイダーごとのフェデレーション資格情報](../../setup/13-entra-graph-federation.md)を登録する。[Credential](../../setup/09-entra-credential.md)には本人確認の戻り先と専用マネージド ID のフェデレーション資格情報を設定する。本人確認は`openid profile`を要求する。
 
 論理プロファイル`graph-delegated`に対して、初期値は`graph-delegated-a`〜`graph-delegated-l`の12プール、各8,000件。プールと接続名をクライアントに選択させない。[接続台帳とプールの設計](credential-pool-design.md)を参照する。
 
-Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBO署名は対象のKey Vault鍵に限定する。[Gatewayの配備](../../setup/12-deploy-gateway.md)を参照する。
+Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBOは、APIアプリに登録した専用マネージドIDのフェデレーション資格情報を使う。[Gatewayの配備](../../setup/14-deploy-gateway.md)を参照する。
 
 ### 本人確認callbackのWAF調整
 
@@ -158,7 +158,7 @@ Content-Type: application/json
 
 いずれも開始時と同じ呼出主体の購読キーまたはBearerと、`X-Core-Connection-Session`を使用する。更新確定のHTTP例も、Bearer利用時は`api-key`を`Authorization: Bearer <GATEWAY_ACCESS_TOKEN>`へ置き換える。自由入力UPNやObject IDで対象を選ばせない。現行値・旧値・候補は同じ失効に従う。アプリ側でも保存値を削除する。SQLで毎回確認するため失効は次の要求から反映するが、既に開始した下流処理の取り消しは保証しない。
 
-CMの確定した更新不能・接続失効は認証案内へ戻す。一時的なCM/Graph障害、通常のGraph権限不足、基盤のclient secret期限切れを、利用者の再認証ループへ置き換えない。未知のCM状態は503として停止する。Entraの条件付きアクセス・MFA要求を無視しない。現在のCMログインリンクAPIでは任意claimsの引き渡しを保証できないため、Graphのclaims challengeは403`ConnectionClaimsRequired`で利用を停止する。自動ログインを繰り返して解決したことにはしない。claims要求をCMのフローで満たせる範囲は、実テナントの受入試験で確認する。
+CMの確定した更新不能・接続失効は認証案内へ戻す。一時的なCM/Graph障害、通常のGraph権限不足、フェデレーション設定の不整合を、利用者の再認証ループへ置き換えない。未知のCM状態は503として停止する。Entraの条件付きアクセス・MFA要求を無視しない。現在のCMログインリンクAPIでは任意claimsの引き渡しを保証できないため、Graphのclaims challengeは403`ConnectionClaimsRequired`で利用を停止する。自動ログインを繰り返して解決したことにはしない。claims要求をCMのフローで満たせる範囲は、実テナントの受入試験で確認する。
 
 SQLでの独自失効とEntra側の失効は別である。Entraの変更が独自セッションへ即時届くとは扱わず、Graphの拒否・CMの更新不能を検知した時点で利用を停止する。Entraが短いサインイン頻度や追加MFAを要求すれば従う。再認証はMicrosoftの既存SSOを利用するため、追加操作の要否はEntraが決める。
 

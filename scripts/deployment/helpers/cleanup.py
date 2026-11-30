@@ -27,9 +27,10 @@ from .configuration import API_NAME, load_configuration
 from .ingress import apim_name_matches
 from .apim_naming import apim_instance_id, apim_name, apim_vault_name
 from .credential_pools import resource_names
+from .credential_provider_federation import FIC_GRANT, PROVIDER_API
 from .foundry_accounts import AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, ai_account_ids, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
-from .portal_auth_certificate import gateway_obo_vault_name, public_tls_vault_name
+from .key_vault_naming import public_tls_vault_name
 from .portal_resources import resource_names as portal_resource_names
 from .subnet_names import subnet_resource_id
 
@@ -60,7 +61,6 @@ API = {
     "keyVault": "2023-07-01",
     "apimVault": "2023-07-01",
     "certificateVault": "2023-07-01",
-    "oboVault": "2023-07-01",
     **dict.fromkeys(AI_ACCOUNT_KEYS, AI_ACCOUNT_API),
     "apim": "2024-05-01",
     "resources": "2021-04-01",
@@ -73,7 +73,6 @@ SERVICE_TYPES = {
     "keyVault": ("Microsoft.KeyVault", "vaults"),
     "apimVault": ("Microsoft.KeyVault", "vaults"),
     "certificateVault": ("Microsoft.KeyVault", "vaults"),
-    "oboVault": ("Microsoft.KeyVault", "vaults"),
     **dict.fromkeys(AI_ACCOUNT_KEYS, ("Microsoft.CognitiveServices", "accounts")),
     "apim": ("Microsoft.ApiManagement", "service"),
 }
@@ -145,7 +144,7 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
     """配備記録を現在の設定と照合し、別環境のIDで削除を始めないようにする。"""
     if not isinstance(state, Mapping):
         _error("invalid-state", "現在の環境の配備記録が必要です。")
-    for key in ("subscriptionId", "azureTenantId", "resourceStem"):
+    for key in ("subscriptionId", "tenantId", "resourceStem"):
         if not _same(state.get(key), configuration[key]):
             _error("state-environment-mismatch", "配備記録が対象の環境・テナント・サブスクリプションと一致しません。")
     if (state.get("apimInstanceId") != apim_instance_id(configuration)
@@ -202,8 +201,6 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
             _error("invalid-state", "公開TLS証明書用Vaultの名前が今回の配備先と一致しません。", resource_id)
         if key == "apimVault" and parts[-1] != apim_vault_name(configuration["resourceStem"]):
             _error("invalid-state", "APIM用Vaultの名前が今回の配備先と一致しません。", resource_id)
-        if key == "oboVault" and parts[-1] != gateway_obo_vault_name(configuration["resourceStem"]):
-            _error("invalid-state", "Graph OBO署名用Vaultの名前が今回の配備先と一致しません。", resource_id)
         if key == "apim" and not apim_name_matches(configuration, parts[-1]):
             _error("apim-owner-mismatch", "APIMの削除先が今回の命名・配置先と一致しません。", resource_id)
 
@@ -485,9 +482,10 @@ def _credential_provider_identity(provider_id: str, provider: Mapping) -> dict:
     if not isinstance(properties, Mapping):
         _error("credential-provider-metadata-invalid", "OAuth providerの公開識別情報を確認できません。", provider_id)
     result = {}
-    for path in ("identityProvider", "oauth2.redirectUrl", "oauth2.grantTypes.authorizationCode.clientId",
-                 "oauth2.grantTypes.authorizationCode.tenantId", "oauth2.grantTypes.authorizationCode.resourceUri",
-                 "oauth2.grantTypes.authorizationCode.scopes"):
+    grant = "oauth2.grantTypes." + FIC_GRANT
+    federation = "oauth2.federatedIdentityCredentialsProperties"
+    for path in ("identityProvider", "oauth2.redirectUrl", grant + ".clientId", grant + ".tenantId",
+                 grant + ".resourceUri", federation + ".issuer", federation + ".subject", federation + ".audience"):
         current: Any = properties
         for part in path.split("."):
             if not isinstance(current, Mapping):
@@ -547,7 +545,7 @@ def _credential_child_identity(resource_id: str, resource: Mapping, kind: str) -
     return identity
 
 
-def _credential_collection_page(value: str, collection_id: str, *, unfiltered: bool = False) -> str:
+def _credential_collection_page(value: str, collection_id: str, api_version: str, *, unfiltered: bool = False) -> str:
     """継続URLを同じARMホスト・同じ子一覧・同じAPI版に限定する。"""
     try:
         if (not isinstance(value, str) or not value
@@ -560,7 +558,7 @@ def _credential_collection_page(value: str, collection_id: str, *, unfiltered: b
             or parsed.netloc and parsed.hostname != "management.azure.com"
             or parsed.scheme and not parsed.netloc
             or parsed.path.casefold() != collection_id.casefold()
-            or query.get("api-version") != [API["apim"]]
+            or query.get("api-version") != [api_version]
             or unfiltered and (set(query) - {"api-version", "$skip", "$top", "$skiptoken", "$skipToken"}
                                or any(len(values) != 1 for values in query.values()))):
             # 一覧からの消失を証明するとき、継続先へfilter等が追加されて対象が
@@ -580,14 +578,15 @@ def _credential_child_inventory(parent_id: str, kind: str, transport: Transport)
     親を200で所有確認した後の一覧404は、空配列へ読み替えず検証不能として止める。
     """
     collection_id = parent_id + "/" + kind
-    page_path = collection_id + "?api-version=" + API["apim"]
+    version = API["apim"] if kind == "accessPolicies" else PROVIDER_API
+    page_path = collection_id + "?api-version=" + version
     visited, seen, result = set(), set(), []
     while page_path:
-        path = _credential_collection_page(page_path, collection_id, unfiltered=kind == "authorizationProviders")
+        path = _credential_collection_page(page_path, collection_id, version, unfiltered=kind == "authorizationProviders")
         if path in visited or len(visited) >= 1000:
             _error("credential-child-list-unverified", "OAuth接続または接続権限の一覧が循環または過大です。", collection_id)
         visited.add(path)
-        page = _expect_read(_request(transport, "GET", collection_id, API["apim"], path=path), collection_id)
+        page = _expect_read(_request(transport, "GET", collection_id, version, path=path), collection_id)
         if page is None or not isinstance(page.get("value"), list):
             _error("credential-child-list-unverified", "OAuth接続または接続権限の一覧を確認できません。", collection_id)
         for child in page["value"]:
@@ -615,7 +614,8 @@ def _credential_child_inventory(parent_id: str, kind: str, transport: Transport)
 
 def _credential_child_snapshot(resource_id: str, kind: str, transport: Transport) -> dict:
     """一覧に載る子を個別GETし、最初の削除前に所有情報とETagを確認する。"""
-    response = _request(transport, "GET", resource_id, API["apim"])
+    version = API["apim"] if kind == "accessPolicies" else PROVIDER_API
+    response = _request(transport, "GET", resource_id, version)
     resource = _expect_read(response, resource_id)
     if resource is None:
         _error("credential-child-read-unverified", "一覧に載るOAuth接続または接続権限を個別に確認できません。", resource_id)
@@ -637,6 +637,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
     認めるIf-Match:*を使う。同時更新を版で保護できない点は結果へ明記する。
     """
     resource_id, etag = entity["id"], entity["etag"]
+    version = API["apim"] if entity["kind"] == "accessPolicies" else PROVIDER_API
     concurrency = {}
     if entity["kind"] == "provider":
         # 中断したdownを再開すると、既に一覧から消えたproviderの個別GETだけが
@@ -644,7 +645,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
         apim_id = resource_id.rsplit("/", 2)[0]
         listed = _credential_child_inventory(apim_id, "authorizationProviders", transport)
         if resource_id.casefold() not in {item.casefold() for item in listed}:
-            read = _request(transport, "GET", resource_id, API["apim"])
+            read = _request(transport, "GET", resource_id, version)
             resource = _expect_read(read, resource_id)
             if resource is None:
                 return {"resourceId": resource_id, "status": "absent", "httpStatus": 404,
@@ -657,7 +658,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
                     "listAbsenceVerified": True, "identityRevalidated": True,
                     "parentDeletionRequired": True, "deleteRequested": False}
     if refresh or etag is None:
-        response = _request(transport, "GET", resource_id, API["apim"])
+        response = _request(transport, "GET", resource_id, version)
         resource = _expect_read(response, resource_id)
         if resource is None:
             return {"resourceId": resource_id, "status": "absent", "httpStatus": 404,
@@ -670,7 +671,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
         etag = _credential_provider_etag(response, resource_id)
         concurrency = {"identityRevalidated": True, "versionPreconditionApplied": etag is not None,
                        "ifMatchMode": "etag-after-refresh" if etag is not None else "documented-wildcard-missing-etag"}
-    response = _request(transport, "DELETE", resource_id, API["apim"], headers={"If-Match": etag if etag is not None else "*"})
+    response = _request(transport, "DELETE", resource_id, version, headers={"If-Match": etag if etag is not None else "*"})
     if response["statusCode"] not in (200, 202, 204, 404):
         _error("credential-provider-delete-unverified", "OAuth資源の削除要求を確認できません。", resource_id)
     if entity["kind"] == "provider":
@@ -679,7 +680,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
         if response["statusCode"] == 202:
             _error("credential-provider-delete-unverified", "OAuth providerの同期削除を確認できないためAPIMを削除しません。", resource_id)
         if response["statusCode"] in (200, 204):
-            read = _request(transport, "GET", resource_id, API["apim"])
+            read = _request(transport, "GET", resource_id, version)
             resource = _expect_read(read, resource_id)
             if resource is not None:
                 # 実サービスではDELETE成功後に一覧から消えても、個別GETだけが
@@ -702,7 +703,7 @@ def _delete_credential_entity(entity: dict, transport: Transport, *, refresh: bo
             return {"resourceId": resource_id, "status": "absent", "httpStatus": 404,
                     "deletionVerified": True, "deleteRequested": True, **concurrency}
     # 本人接続とaccess policyは、一覧が空でも必ず個別GET404を確認する。
-    _wait_absent(transport, resource_id, API["apim"], max_checks=max_checks,
+    _wait_absent(transport, resource_id, version, max_checks=max_checks,
                  wait_seconds=wait_seconds, sleep=sleep)
     return {"resourceId": resource_id, "status": "absent", "httpStatus": 404,
             "deletionVerified": True, "deleteRequested": True, **concurrency}
@@ -727,7 +728,7 @@ def _delete_credential_providers(provider_ids: list[str], transport: Transport, 
     """
     pending, results = [], []
     for provider_id in provider_ids:
-        response = _request(transport, "GET", provider_id, API["apim"])
+        response = _request(transport, "GET", provider_id, PROVIDER_API)
         provider = _expect_read(response, provider_id)
         if provider is None:
             results.append({"resourceId": provider_id, "status": "absent", "httpStatus": 404,
@@ -1650,7 +1651,7 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     """
     _options(max_checks, wait_seconds)
     _options(apim_max_checks, apim_wait_seconds)
-    configuration = load_configuration(config_path)
+    configuration = load_configuration(config_path, teardown=True)
     current = _validate_state(configuration, state)
     management_targets = _management_preflight(configuration, state, transport)
     portal_targets = _portal_preflight(configuration, state, transport)
@@ -1807,7 +1808,7 @@ def post_down(config_path: str | Path, state: Mapping[str, Any], transport: Tran
     if (isinstance(purge_timeout_seconds, bool) or not isinstance(purge_timeout_seconds, (int, float))
         or not math.isfinite(purge_timeout_seconds) or not 0 < purge_timeout_seconds <= 1800):
         _error("invalid-options", "完全削除の待機上限が不正です。")
-    configuration = load_configuration(config_path)
+    configuration = load_configuration(config_path, teardown=True)
     current = _validate_state(configuration, state)
     application_infrastructure = _application_infrastructure(configuration, state.get('applicationInfrastructure', []))
     group_results = []

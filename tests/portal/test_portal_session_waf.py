@@ -36,15 +36,17 @@ class PortalSessionWafTests(unittest.TestCase):
         if not node or not (ROOT / "apps/portal/node_modules/better-auth").is_dir():
             self.skipTest("Local Node and installed Portal dependencies are required")
         script = """
+import { randomUUID } from 'node:crypto';
 import { getCookies } from 'better-auth/cookies';
 import { createPortalAuthOptions } from './lib/auth-options.ts';
 globalThis.fetch=()=>{throw new Error('offline cookie contract must not use network');};
 const fixture={secret:'synthetic-cookie-contract-secret-32-characters',
  microsoftClientId:'00000000-0000-0000-0000-000000000000',
- microsoftClientSecret:'SYNTHETIC_NOT_A_CREDENTIAL',
+ authIdentityClientId:randomUUID(),
  microsoftTenantId:'ffffffff-ffff-ffff-ffff-ffffffffffff'};
+const assertion=async()=>{throw new Error('offline cookie contract must not request credentials');};
 const cookies=['https://portal.example.com','http://localhost:3000'].map(baseURL=>
- getCookies(createPortalAuthOptions({...fixture,baseURL},undefined)).sessionToken);
+ getCookies(createPortalAuthOptions({...fixture,baseURL},undefined,assertion)).sessionToken);
 console.log(JSON.stringify(cookies));
 """
         result = subprocess.run([node, "--conditions=react-server", "--experimental-strip-types",

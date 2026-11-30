@@ -47,10 +47,7 @@
         "rotationIntervalSeconds": 86400,
         "rotationGraceSeconds": 300,
         "rotationHandoffSeconds": 600,
-        "rotationCandidateTtlSeconds": 600,
-        "identity": {
-          "clientSecretFile": "./secrets/entra-credential-secret.txt"
-        }
+        "rotationCandidateTtlSeconds": 600
       }
     }
   },
@@ -70,9 +67,7 @@
   },
   "credentialProviders": {
     "graphDelegated": {
-      "displayName": "Delegated Graph connection",
-      "scopes": "openid profile email offline_access https://graph.microsoft.com/User.Read",
-      "clientSecretFile": "./secrets/entra-client-secret.txt"
+      "displayName": "Delegated Graph connection"
     }
   },
   "firewallTlsInspection": {

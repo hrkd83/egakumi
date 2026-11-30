@@ -22,22 +22,12 @@ class LocalPortalLauncherTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve() / "repository"
         (self.root / "apps/portal").mkdir(parents=True)
-        self.configuration = {
-            "environmentName": "demo",
-            "azureTenantId": "<AZURE_TENANT_ID>",
-            "portal": {"authentication": {
-                "clientId": "<PORTAL_ENTRA_CLIENT_ID>",
-                "tenantId": "<ENTRA_TENANT_ID>",
-            }},
-        }
-        def certificate(configuration, workspace):
-            return {**configuration["portal"]["authentication"],
-                    "keyId": "https://vault.example.invalid/keys/portal-auth/" + "a" * 32,
-                    "certificateThumbprint": "b" * 40}
-
-        binding = patch.object(preparation, "deployment_authentication", side_effect=certificate)
-        binding.start()
-        self.addCleanup(binding.stop)
+        self.configuration = {"environmentName": "demo"}
+        if os.name == "nt":
+            # ACL自体は専用試験で扱い、この試験では親環境を意図的に空にします。
+            owner_acl = patch("deployment.helpers.private_permissions._windows_owner_acl")
+            owner_acl.start()
+            self.addCleanup(owner_acl.stop)
         with patch.object(preparation, "protect_new_file", lambda path: path.chmod(0o600)):
             result = preparation.prepare(self.configuration, self.root,
                                          execute=True, accept_sql_eula=True)
@@ -83,7 +73,7 @@ class LocalPortalLauncherTests(unittest.TestCase):
         self.assertNotIn("MICROSOFT_CLIENT_SECRET", values)
 
     def test_known_injected_secrets_are_redacted_while_logs_are_relayed(self):
-        keys = ("BETTER_AUTH_SECRET", "PORTAL_SQL_PASSWORD")
+        keys = ("PORTAL_SQL_PASSWORD",)
         lines = ["Ready for synthetic requests.\n",
                  " ".join(self.runtime[key] for key in keys) + "\n"]
         output = io.StringIO()
@@ -108,8 +98,9 @@ class LocalPortalLauncherTests(unittest.TestCase):
     def test_missing_or_insecure_settings_do_not_start_the_command(self):
         self.runtime_path.chmod(0o644)
         with patch.object(launcher.subprocess, "Popen") as start:
-            with self.assertRaisesRegex(preparation.PreparationError, "owner-only"):
-                launcher.run(self.configuration, self.root, ["npm", "run", "dev"])
+            if os.name != "nt":
+                with self.assertRaisesRegex(preparation.PreparationError, "owner-only"):
+                    launcher.run(self.configuration, self.root, ["npm", "run", "dev"])
             self.runtime_path.unlink()
             with self.assertRaisesRegex(preparation.PreparationError, "regular files"):
                 launcher.run(self.configuration, self.root, ["npm", "run", "dev"])
@@ -148,7 +139,7 @@ class PortalLocalCommandContractTests(unittest.TestCase):
 
     def test_package_commands_take_settings_from_the_launcher_environment(self):
         root = Path(__file__).resolve().parents[2]
-        scripts = json.loads((root / "apps/portal/package.json").read_text())["scripts"]
+        scripts = json.loads((root / "apps/portal/package.json").read_text(encoding="utf-8"))["scripts"]
         for name in ("dev", "start", "db:migrate", "db:bootstrap-local"):
             with self.subTest(command=name):
                 self.assertNotIn("--env-file", scripts[name])
@@ -157,7 +148,7 @@ class PortalLocalCommandContractTests(unittest.TestCase):
 
     def test_compose_requires_the_selected_private_admin_environment_file(self):
         root = Path(__file__).resolve().parents[2]
-        compose = (root / "apps/portal/compose.local.yml").read_text()
+        compose = (root / "apps/portal/compose.local.yml").read_text(encoding="utf-8")
         self.assertIn("${PORTAL_LOCAL_SQL_ENV_FILE:?", compose)
         self.assertNotIn("../../secrets/", compose)
         self.assertIn('"127.0.0.1:14330:1433"', compose)

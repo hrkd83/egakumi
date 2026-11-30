@@ -42,7 +42,9 @@ YARPは本線の業務本文、SSEイベント、HTTPステータスを変えず
 
 ## テナントと権限
 
-利用者のBearer認証とGraph OBOには既存のEntraテナント設定を使う。Event Hubs・監査Blob・監視先はAzureリソース側のテナントに配置し、中継、検査ワーカー、保管連携には用途別のAzure側マネージドIDと必要なRBACだけを割り当てる。本文は監査担当の保護された読み取り権限で扱い、通常監視の権限から分ける。監査連携で `egakumi-api` 向けトークンを取得する必要はない。 [既存のテナント設定](../../setup/07-params.md) · [Event HubsとマネージドID](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-capture-managed-identity)
+利用者のBearer認証、Graph OBO、Event Hubs・監査Blob・監視先には共通の `tenantId` を使う。中継、検査ワーカー、保管連携には用途別のマネージドIDと必要なRBACだけを割り当てる。本文は監査担当の保護された読み取り権限で扱い、通常監視の権限から分ける。 [テナントの設定](../../setup/04-params.md) · [Event HubsとマネージドID](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-capture-managed-identity)
+
+本文監査を有効にした環境では、Graphの `/me` 応答に含まれる利用者ID、UPN、メール、従業員IDなども本文の保存対象になる。資格情報向けのマスキングはこれらのプロフィール項目には適用されない。受入時に、プロフィールの保管範囲と本文を閲覧できる担当者を確認する。 [Graph APIの応答項目](../../../apps/api-gateway/apis/graph-profile-v1.json)
 
 ## 調査と復元
 
@@ -55,8 +57,8 @@ YARPは本線の業務本文、SSEイベント、HTTPステータスを変えず
 - App GatewayのWAF、FirewallのTLS検査・遮断、専用ACAからAPIMへの直接TLS、公開・管理VM・別ACAからの業務直通拒否、製品管理通信の成立を確認する。入口証明ヘッダーの欠落・誤値・重複を合成データで試し、拒否されることを確認する。
 - 通常HTTPとSSEの入出力を中継前後で照合する。ヘッダー送出前の待ち、イベント間の無通信、長時間の連続配信、途中切断、WebSocket upgradeを個別に確認する。ACA標準HTTP ingressの240秒の記載を踏まえ、App Gateway・Firewall・APIM・YARPを含む実経路で採用可否を判断する。クライアントやバックエンドが `Content-Encoding: gzip` や `br` を使う場合は本文の欠落が通知されるため、提供予定のAPIで送受信時の形式も確認する。 [Gatewayの容量・性能試験](../../testing/gateway-capacity.md) · [中継の採取対象](../../../apps/gateway-audit/relay/README.md)
 - Event Hubsの停止・復旧、有界キューの飽和、切り替え時の中継停止で、業務転送と監査の状態が区別されることを確認する。保持済みイベントの再処理、欠番検知、WORMによる上書き・削除の拒否、検索・保管・閲覧権限を合成データで確認する。
-- オンライン索引からの特定、Cold・Archiveへの移行、移行後のWORMの継続、Archiveからの復元を確認する。 `stg` と `dev` の短期受入は初回構築手順を使う。Captureが現行のネットワーク制御で成立しない場合は、Private Endpoint経由で書き込む方式を比較してから保管方式を再判断する。 [短期ライフサイクルの受入](../../setup/14-verify-deployment.md#本文監査の短期ライフサイクル)
-- Azureと利用者Entraが異なる条件で、既存の認証・Graph OBO・Credential Managerと監査用マネージドIDがそれぞれ動作することを確認する。監査BlobとLog Analyticsに合成の資格情報が残らないことを確認する。
+- オンライン索引からの特定、Cold・Archiveへの移行、移行後のWORMの継続、Archiveからの復元を確認する。 `stg` と `dev` の短期受入は初回構築手順を使う。Captureが現行のネットワーク制御で成立しない場合は、Private Endpoint経由で書き込む方式を比較してから保管方式を再判断する。 [短期ライフサイクルの受入](../../setup/16-verify-deployment.md#本文監査の短期ライフサイクル)
+- 共通の `tenantId` で、認証・Graph OBO・Credential Managerと監査用マネージドIDがそれぞれ動作することを確認する。監査BlobとLog Analyticsに合成の資格情報が残らないことを確認する。
 - 第三者製品の接続後に、送信対象と追加のマスキング、製品の要求に資格情報が含まれないこと、停止・復旧時の業務応答と検査遅延、監査IDと検査結果の照合を確認する。
 
 標準ingressで長時間SSEが完走しない場合は、切断地点を確認する。ACA ingressの無通信時間が原因なら、Premium ingressの変更可能範囲（4〜30分）で再試験する。標準HTTPSのACA経路で要件を満たせない場合は、内部Standard Load Balancerの443配下にYARPのVM Scale Setを置く構成を比較する。ACAの外部TCP ingressでは443を指定できないため、このHTTPS経路のままTCP ingressへ差し替えることはできない。 [ACA Premium ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-environment-configuration) · [ACAのポート要件](https://learn.microsoft.com/en-us/azure/container-apps/ingress-how-to#ingress-settings) · [Azure Load Balancer](https://learn.microsoft.com/en-us/azure/load-balancer/load-balancer-overview)

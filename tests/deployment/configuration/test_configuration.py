@@ -12,13 +12,15 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+
+from tests.support.configuration_fixtures import bind_dns_subscription
 from unittest import mock
 import xml.etree.ElementTree as ET
 
 
 from tests.support.configuration_fixtures import (
     CORE, configuration, fixture, ssh_fixture_key, api_fixture,
-    profiled_api_fixture, connection_fixture, pii_fixture, pii_key_fixture, bind_credential_fixture_id, profile_options,
+    profiled_api_fixture, connection_fixture, pii_fixture, pii_key_fixture, public_parameters, profile_options,
 )
 from tests.support.schema_helpers import read_schema
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
@@ -30,18 +32,7 @@ class PublicSampleTests(unittest.TestCase):
         manifest = CORE / "params" / (name + ".example.json")
         parameters = json.loads(manifest.read_text(encoding="utf-8"))
         options = profile_options(name)
-        raw = configuration.load_configuration_source(manifest)
-        bind_credential_fixture_id(raw)
-        raw["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-        raw["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-        raw["entraTenantId"] = raw["azureTenantId"]
-        raw["certificate"]["azureDnsSubscriptionId"] = raw["subscriptionId"]
-        raw["certificate"]["azureDnsManagedIdentityResourceId"] = (
-            "/subscriptions/" + raw["subscriptionId"] +
-            "/resourceGroups/rg-dns-fixture/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-dns-fixture")
-        raw["credentialProviders"][0]["clientId"] = "44444444-4444-4444-8444-444444444444"
-        raw["credentialProviders"][0]["oauthTenantId"] = raw["entraTenantId"]
-        raw["services"]["apimInstanceId"] = "abc123"
+        raw = configuration._compose_configuration_source(manifest, public_parameters(name))
         return parameters, options, configuration.normalize_configuration(raw, base_directory=manifest.parent)
 
     def test_apim_identifier_is_required_parameter_owned_and_never_regenerated(self):
@@ -81,26 +72,20 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(parameters["configFile"], "../infra/config/" + name + ".json")
                 self.assertEqual(parameters["productName"], "egakumi")
                 self.assertEqual(parameters["subscriptionId"], "00000000-0000-0000-0000-000000000000")
-                self.assertEqual(parameters["entraTenantId"], "00000000-0000-0000-0000-000000000000")
-                self.assertNotIn("subscriptionKeyHeader", parameters["gateway"]["authentication"])
+                self.assertEqual(parameters["tenantId"], "00000000-0000-0000-0000-000000000000")
+                self.assertEqual(set(parameters["gateway"]), {"publicHostName"})
                 self.assertEqual(actual["gateway"]["authentication"]["subscriptionKeyHeader"], "api-key")
                 self.assertEqual(options["gateway"]["authentication"]["credentialLogin"]["providerNames"], ["graph-delegated"])
-                self.assertEqual(parameters["credentialProviders"]["graphDelegated"]["clientId"], "00000000-0000-0000-0000-000000000000")
-                self.assertNotIn("oauthTenantId", parameters["credentialProviders"]["graphDelegated"])
+                self.assertEqual(set(parameters["sqlAdministration"]), {"entraDbaGroupId", "entraDbaGroupName"})
                 provider = actual["credentialProviders"][0]
                 self.assertEqual(provider["name"], "graph-delegated")
                 expected_pool = options["credentialProviders"]["graphDelegated"]["pool"]
                 self.assertEqual(provider["pool"], expected_pool)
                 self.assertEqual(provider["clientId"], "44444444-4444-4444-8444-444444444444")
-                self.assertEqual(provider["oauthTenantId"], actual["entraTenantId"])
+                self.assertEqual(provider["oauthTenantId"], actual["tenantId"])
                 self.assertEqual(provider["connectionNames"], [])
                 self.assertEqual(provider["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
-                params_identity = parameters["gateway"]["authentication"]["credentialLogin"]["identity"]
-                config_identity = options["gateway"]["authentication"]["credentialLogin"]["identity"]
                 for params_section, config_section, key, filename in (
-                    (parameters["credentialProviders"]["graphDelegated"], options["credentialProviders"]["graphDelegated"],
-                     "clientSecretFile", "entra-client-secret.txt"),
-                    (params_identity, config_identity, "clientSecretFile", "entra-credential-secret.txt"),
                     (parameters["management"], options["management"], "sshPublicKeyFile", "management-ssh.pub"),
                     (parameters["firewallTlsInspection"], options["firewallTlsInspection"],
                      "rootCaCertificateFile", "firewall-root-ca.cer"),
@@ -109,7 +94,6 @@ class PublicSampleTests(unittest.TestCase):
                     self.assertEqual(config_section[key], "./secrets/" + filename)
                 self.assertEqual(parameters["tags"]["purpose"], "egakumi")
                 deployed = configuration.build_bicep_configuration(actual)
-                self.assertNotIn("clientSecretFile", deployed["credentialProviders"][0])
                 self.assertEqual([item["name"] for item in deployed["credentialPhysicalProviders"]],
                                  ["graph-delegated-" + suffix for suffix in "abcdefghijkl"[:expected_pool["count"]]])
                 self.assertEqual(len(deployed["credentialProfiles"]["graph-delegated"]["pools"]), expected_pool["count"])
@@ -119,8 +103,7 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertNotIn("subnetPrefixes", options["network"])
                 self.assertNotIn("modelDeployments", parameters["services"])
                 self.assertNotIn("subscriptionId", options)
-                self.assertNotIn("azureTenantId", options)
-                self.assertNotIn("entraTenantId", options)
+                self.assertNotIn("tenantId", options)
                 self.assertNotIn("publicHostName", options["gateway"])
                 self.assertNotIn("publisherEmail", options["services"])
 
@@ -296,7 +279,6 @@ class PortableFileReferenceTests(unittest.TestCase):
             value = {
                 "management": {"sshPublicKeyFile": "../secrets/management-ssh.pub"},
                 "certificate": {"mode": "dnsPlugin", "plugin": "Azure"},
-                "credentialProviders": [{"clientSecretFile": "../secrets/cm.txt"}],
                 "apiDefinitions": [{"backendUrl": "https://provider.example.com/api"}],
                 "resourceId": "/subscriptions/public-id/resourceGroups/example",
                 "$schema": "https://example.com/schema.json",
@@ -400,20 +382,17 @@ class ConfigurationTests(unittest.TestCase):
         raw = configuration.load_configuration_source(CORE / "params/prod.example.json")
         with self.assertRaisesRegex(configuration.ConfigurationError, "subscriptionId"):
             self.normalize(raw)
-        raw["subscriptionId"], raw["azureTenantId"] = fixture()["subscriptionId"], fixture()["azureTenantId"]
-        bind_credential_fixture_id(raw)
-        raw["entraTenantId"] = raw["azureTenantId"]
-        raw["certificate"]["azureDnsSubscriptionId"] = raw["subscriptionId"]
+        raw["subscriptionId"], raw["tenantId"] = fixture()["subscriptionId"], fixture()["tenantId"]
+        raw["sqlAdministration"] = fixture()["sqlAdministration"]
+        bind_dns_subscription(raw["certificate"], raw["subscriptionId"])
         raw["certificate"]["azureDnsManagedIdentityResourceId"] = (
             "/subscriptions/" + raw["subscriptionId"] +
             "/resourceGroups/rg-dns-fixture/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-dns-fixture")
-        raw["credentialProviders"][0]["clientId"] = "44444444-4444-4444-8444-444444444444"
-        raw["credentialProviders"][0]["oauthTenantId"] = raw["entraTenantId"]
         raw["services"]["apimInstanceId"] = "abc123"
         self.assertEqual(raw["gateway"]["authentication"]["subscriptionKeyHeader"], "api-key")
-        self.assertEqual(raw["gateway"]["authentication"]["credentialLogin"]["providerNames"], ["graph-delegated"])
         actual = self.normalize(raw)
-        self.assertEqual(actual["credentialProviders"][0]["oauthTenantId"], actual["entraTenantId"])
+        self.assertEqual(actual["credentialProviders"], [])
+        self.assertEqual(actual["sqlAdministration"], fixture()["sqlAdministration"])
         self.assertEqual(actual["network"]["firewall"]["sku"], "Premium")
         self.assertEqual(actual["network"]["firewall"]["idpsMode"], "Deny")
         self.assertEqual(actual["services"]["apimSkuName"], "Premium")
@@ -635,7 +614,7 @@ class ConfigurationTests(unittest.TestCase):
         actual = self.normalize(raw)
         self.assertEqual(actual["resourceStem"], "test-" + "p" * 12)
         self.assertEqual(len("ca-" + actual["resourceStem"] + "-credentials"), 32)
-        for purpose in ("api", "tls", "obo"):
+        for purpose in ("api", "tls"):
             with self.subTest(purpose=purpose):
                 self.assertEqual(len(f"kv-{actual['resourceStem']}-{purpose}"), 24)
         for field, value, limit in (("environmentName", "x" * 5, 4), ("productName", "p" * 13, 12)):
@@ -671,17 +650,13 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn("pluginArgumentsFile", rendered)
         self.assertIn("moduleVersion", result["certificate"])
 
-    def test_credential_provider_public_configuration_excludes_secret_path(self):
+    def test_credential_provider_projects_the_registered_application_and_identity_endpoint(self):
         raw = connection_fixture()
         normalized = self.normalize(raw)
-        provider = normalized["credentialProviders"][0]
-        self.assertTrue(Path(provider["clientSecretFile"]).is_absolute())
         public = configuration.build_bicep_configuration(normalized)
-        self.assertNotIn("clientSecretFile", json.dumps(public))
         self.assertEqual(public["credentialProviders"][0]["clientId"], raw["credentialProviders"][0]["clientId"])
         self.assertEqual(public["credentialProviders"][0]["connectionNames"], [])
         self.assertEqual(public["credentialProviders"][0]["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
-        self.assertIn("clientSecretFile", provider)
 
     def test_external_operation_can_pin_backend_query_without_changing_public_route(self):
         raw = connection_fixture()
@@ -726,35 +701,6 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaisesRegex(configuration.ConfigurationError, "backendUrlTemplate"):
                 self.normalize(raw)
 
-    @mock.patch.object(configuration, "load_firewall_tls_inspection", return_value={})
-    def test_credential_provider_secrets_load_only_from_protected_files(self, _firewall_tls):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory)
-            files = {
-                "public-key": ssh_fixture_key(), "provider": "SENTINEL-OAUTH-SECRET",
-            }
-            for name, text in files.items():
-                (target / name).write_text(text)
-                (target / name).chmod(0o600)
-            raw = connection_fixture()
-            raw["management"]["sshPublicKeyFile"] = str(target / "public-key")
-            raw["credentialProviders"][0]["clientSecretFile"] = str(target / "provider")
-            normalized = self.normalize(raw)
-            secrets = configuration.load_secret_inputs(normalized)
-            self.assertEqual(secrets["credentialProviderSecrets"], {"approved-oauth": files["provider"]})
-            public = json.dumps(configuration.build_bicep_configuration(normalized))
-            for marker in (files["provider"], "SENTINEL-DNS-TOKEN", "clientSecretFile"):
-                self.assertNotIn(marker, public)
-            (target / "provider").write_text("")
-            with self.assertRaisesRegex(configuration.ConfigurationError, "must not be empty"):
-                configuration.load_secret_inputs(normalized)
-            if os.name != "nt":
-                (target / "provider").write_text(files["provider"])
-                (target / "provider").chmod(0o644)
-                with self.assertRaisesRegex(configuration.ConfigurationError, "chmod 600") as caught:
-                    configuration.load_secret_inputs(normalized)
-                self.assertNotIn(files["provider"], str(caught.exception))
-
     def test_credential_provider_rejects_plain_secret_or_incomplete_oauth_endpoints(self):
         raw = connection_fixture()
         raw["credentialProviders"][0]["clientSecret"] = "SENTINEL-MISPLACED-SECRET"
@@ -762,19 +708,9 @@ class ConfigurationTests(unittest.TestCase):
             self.normalize(raw)
         self.assertNotIn("SENTINEL-MISPLACED-SECRET", str(caught.exception))
         raw = connection_fixture()
-        raw["gateway"]["authentication"].pop("credentialLogin")
-        raw["apiDefinitions"][0]["credentialConnection"].update(mode="service", connectionName="service-fixed")
-        provider = raw["credentialProviders"][0]
-        provider.pop("resourceUri")
-        provider["connectionNames"] = ["service-fixed"]
-        provider.update(identityProvider="oauth2", authorizationUrl="https://provider.example/authorize", tokenUrl="https://provider.example/token", refreshUrl="https://provider.example/token")
-        self.assertEqual(self.normalize(raw)["credentialProviders"][0]["identityProvider"], "oauth2")
-        for field in ("authorizationUrl", "tokenUrl", "refreshUrl"):
-            with self.subTest(endpoint=field):
-                broken = copy.deepcopy(raw)
-                broken["credentialProviders"][0][field] = "http://provider.example/insecure"
-                with self.assertRaises(configuration.ConfigurationError):
-                    self.normalize(broken)
+        raw["credentialProviders"][0]["resourceUri"] = "http://provider.example/insecure"
+        with self.assertRaisesRegex(configuration.ConfigurationError, "resourceUri"):
+            self.normalize(raw)
 
     def test_personal_credential_connection_uses_shared_login_and_session(self):
         raw = connection_fixture()
@@ -1053,22 +989,13 @@ class ConfigurationTests(unittest.TestCase):
                 self.normalize(raw)
 
 
-    def test_portal_certificate_name_must_differ_from_effective_https_name(self):
+    def test_public_tls_certificate_name_has_a_default_and_accepts_a_valid_identifier(self):
         raw = fixture()
         raw["certificate"].pop("certificateName", None)
         normalized = self.normalize(raw)
         self.assertEqual(normalized["certificate"]["certificateName"], "tls-public")
-        self.assertEqual(normalized["portal"]["certificate"]["certificateName"], "portal-auth")
-
-        for https_name in (None, "tls-public", "TLS-PUBLIC"):
-            with self.subTest(https_name=https_name):
-                collision = copy.deepcopy(raw)
-                if https_name is not None:
-                    collision["certificate"]["certificateName"] = https_name
-                collision["portal"]["certificate"] = {"certificateName": "tls-public"}
-                with self.assertRaisesRegex(configuration.ConfigurationError,
-                                            r"portal\.certificate\.certificateName: must differ"):
-                    self.normalize(collision)
+        raw["certificate"]["certificateName"] = "edge-tls"
+        self.assertEqual(self.normalize(raw)["certificate"]["certificateName"], "edge-tls")
 
     @mock.patch.object(configuration, "load_firewall_tls_inspection", return_value={})
     def test_azure_secret_inputs_do_not_read_or_forward_dns_credentials(self, _firewall_tls):

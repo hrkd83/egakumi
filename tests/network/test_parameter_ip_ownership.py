@@ -45,12 +45,12 @@ def public_documents(name="prod"):
     parameters = json.loads((CORE / f"params/{name}.example.json").read_text(encoding="utf-8"))
     bind_credential_fixture_id(parameters)
     parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-    parameters["azureTenantId"] = "99999999-9999-4999-8999-999999999999"
-    parameters["entraTenantId"] = parameters["azureTenantId"]
+    parameters["tenantId"] = "99999999-9999-4999-8999-999999999999"
+    parameters["tenantId"] = parameters["tenantId"]
     parameters["services"]["apimInstanceId"] = "abc123"
     parameters["credentialProviders"]["graphDelegated"]["clientId"] = "66666666-6666-4666-8666-666666666666"
     dns = fixture()["certificate"]
-    for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId"):
+    for key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
         parameters["certificate"][key] = dns[key]
     options["services"]["modelDeployments"] = []
     parameters["certificate"].pop("domainNames", None)

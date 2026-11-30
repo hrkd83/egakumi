@@ -1,40 +1,28 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { createClientAssertion, validateCertificateAuthentication } from "../lib/client-assertion.ts";
+import { createClientAssertion } from "../lib/client-assertion.ts";
 
-// 実環境から独立した合成値。RSA秘密鍵は試験中のメモリーだけで保持します。
-const tenant = "11111111-1111-4111-8111-111111111111";
-const client = "22222222-2222-4222-8222-222222222222";
-const certificate = { keyId: "https://kv-synthetic.vault.azure.net/keys/portal-auth/" + "a".repeat(32),
-  thumbprint: "a".repeat(40), mode: "managed-identity" as const, identityClientId: client };
+const identity = "22222222-2222-4222-8222-222222222222";
 
-test("client assertionは固定宛先・証明書thumbprint・短い期限・一意jtiを使い、SHA256だけを署名依存へ渡す", async () => {
-  const digests: Uint8Array[] = [];
-  const factory = createClientAssertion(tenant, client, certificate, async (digest) => {
-    digests.push(digest);
-    return new Uint8Array(384).fill(7);
-  }, () => 1_800_000_000_000);
-  const first = await factory();
-  const second = await factory();
-  const [header, payload] = first.split(".").slice(0, 2).map((item) => JSON.parse(Buffer.from(item, "base64url").toString()));
-  assert.equal(header.alg, "RS256");
-  assert.equal(header.x5t, Buffer.from(certificate.thumbprint, "hex").toString("base64url"));
-  assert.equal(payload.aud, `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`);
-  assert.equal(payload.iss, client);
-  assert.equal(payload.sub, client);
-  assert.equal(payload.exp - payload.iat, 300);
-  assert.equal(payload.iat - payload.nbf, 30);
-  assert.notEqual(payload.jti, JSON.parse(Buffer.from(second.split(".")[1], "base64url").toString()).jti);
-  assert.deepEqual(Buffer.from(digests[0]), createHash("sha256").update(first.split(".").slice(0, 2).join(".")).digest());
-  assert.equal(digests[0].length, 32);
+test("実行IDに固定のトークン交換scopeを要求し、アサーションを変更せずに返す", async () => {
+  let calls = 0;
+  const assertion = createClientAssertion(identity, {
+    async getToken(scope, options) {
+      assert.equal(scope, "api://AzureADTokenExchange/.default");
+      assert.ok(options?.abortSignal);
+      calls++;
+      return { token: `synthetic-assertion-${calls}`, expiresOnTimestamp: Date.now() + 300_000 };
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(await assertion(), "synthetic-assertion-1");
+  assert.equal(await assertion(), "synthetic-assertion-2");
 });
 
-test("署名失敗と不完全な設定は入力値を例外へ含めず停止する", async () => {
-  const secretMarker = "synthetic-private-marker";
-  const factory = createClientAssertion(tenant, client, certificate, async () => { throw new Error(secretMarker); });
-  await assert.rejects(factory(), (error: Error) => error.message === "Portal certificate signing unavailable");
-  for (const changed of [{ keyId: certificate.keyId.slice(0, -33) }, { thumbprint: "bad" }, { identityClientId: "bad" }]) {
-    assert.throws(() => validateCertificateAuthentication({ ...certificate, ...changed }), /configuration is invalid/);
-  }
+test("実行ID取得の失敗と空の応答は、入力値を例外へ含めず停止する", async () => {
+  const failure = { message: "Portal federated client assertion unavailable" };
+  const unavailable = createClientAssertion(identity, { async getToken() { throw new Error("synthetic-private-marker"); } });
+  const empty = createClientAssertion(identity, { async getToken() { return { token: "", expiresOnTimestamp: Date.now() }; } });
+  await assert.rejects(unavailable(), failure);
+  await assert.rejects(empty(), failure);
 });

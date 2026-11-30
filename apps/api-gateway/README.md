@@ -2,11 +2,11 @@
 
 業務APIの公開に使うAPI定義、APIMポリシー、Application GatewayのWAFポリシー設定を管理します。
 
-共通基盤と同じparamsを、ルートの`python3 scripts/deployment/deploy_gateway.py --config <params> --execute`へ渡します。GatewayのDB・CM・認証窓口が必要な場合は先に配備し、準備完了後にこのフォルダーのAPIを登録します。初回構築では、`azd up`による共通基盤の作成と、公開証明書のEntra登録を済ませてから[Gatewayを個別配備](../../docs/setup/12-deploy-gateway.md)します。
+共通基盤と同じparamsを、ルートの`python3 scripts/deployment/deploy_gateway.py --config <params> --execute`へ渡します。初回構築では、共通基盤、SQLユーザー、APIMのプロバイダーと[Entraのフェデレーション資格情報の照合](../../docs/setup/13-entra-graph-federation.md)まで完了してから[Gatewayを個別配備](../../docs/setup/14-deploy-gateway.md)します。Gateway配備は認証窓口とCM接続の権限を用意し、準備完了後にこのフォルダーのAPIを登録します。
 
 Credential BrokerのBackendと名前付きの値は、専用内部CAEの既定ドメインからHTTPS URLを生成します。本人接続・Graph OBOの公開前にはBrokerの所属CAEとHTTPS ingressを照合します。 [Credential Brokerの配備境界](../credential-broker/README.md)
 
-標準APIはAPI正本から解決します。標準定義の接続先は構築結果から取得し、環境別paramsの作成と検証は[第07章](../../docs/setup/07-params.md)で行います。
+標準APIはAPI正本から解決します。標準定義の接続先は構築結果から取得し、環境別paramsの作成と検証は[第04章](../../docs/setup/04-params.md)で行います。
 
 配備CLIは、このBicepを一度コンパイルし、[要求の分割処理](deploy/publication_templates.py)で二つのARM要求へ分けます。最初の要求は既存APIMを参照するだけで、照合用の完成XMLと設定を生成します。次の要求はAPI等の資源を配備し、大きな照合用データの代わりに、その生成を特定する小さなIDを出力します。資源定義と生成式は同じ正本を使い、コメントや監査処理を削ってサイズを抑える方式にはしません。
 

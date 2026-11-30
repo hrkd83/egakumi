@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from uuid import uuid4
 from tests import REPOSITORY
 from tests.support.powershell import PWSH
 
@@ -37,8 +38,8 @@ class CertificateWorkerTests(unittest.TestCase):
     def test_linux_certificate_pfx_validation_and_import_retry(self):
         self.run_fixture("certificate-rotation-offline.ps1")
 
-    def test_worker_entry_rejects_unsupported_providers_before_state_or_secret_access(self):
-        """実入口のOS条件だけを代替し、未対応方式が副作用へ届かないことを確認する。"""
+    def test_worker_entry_rejects_unsupported_providers_or_missing_aliases_before_state_or_secret_access(self):
+        """実入口のOS条件だけを代替し、誤った設定が副作用へ届かないことを確認する。"""
         source = (CORE / "infra/guest/certificate.ps1").read_text()
         platform_gate = "if (-not $IsLinux) {throw 'Certificate job requires Linux'}"
         self.assertEqual(source.count(platform_gate), 1)
@@ -49,19 +50,29 @@ class CertificateWorkerTests(unittest.TestCase):
 function New-PrivateDirectory { Write-Output 'UNEXPECTED_STATE_ACCESS'; throw 'Controlled side-effect boundary' }
 function Invoke-Json { Write-Output 'UNEXPECTED_SECRET_ACCESS'; throw 'Controlled side-effect boundary' }
 """ + entry)
+        subscription = str(uuid4())
+        hostnames = ["gateway.example.invalid", "portal.example.invalid"]
         configuration = {
             "mode": "dnsPlugin", "dnsPlugin": "Azure", "hostname": "gateway.example.invalid",
-            "hostnames": ["gateway.example.invalid"], "requiredHostnames": ["gateway.example.invalid"],
+            "hostnames": hostnames, "requiredHostnames": hostnames,
             "keyVaultName": "kv-fixture-tls", "certificateName": "tls-public",
             "directoryUrl": "https://acme-v02.api.letsencrypt.org/directory",
+            "azureDnsSubscriptionId": subscription,
+            "azureDnsValidationZoneResourceId":
+                f"/subscriptions/{subscription}/resourceGroups/dns-test/providers/Microsoft.Network/dnszones/validation.example.invalid",
+            "azureDnsChallengeAliases": {
+                hostnames[0]: "gateway.validation.example.invalid",
+                hostnames[1]: "portal.validation.example.invalid",
+            },
         }
         with tempfile.TemporaryDirectory() as temporary:
             worker = Path(temporary) / "worker.ps1"
             worker.write_text(source)
-            for mode, plugin in (("dnsPlugin", "unrecognized"), ("dnsPlugin", "azure"),
-                                 ("other", "Azure"), ("dnsPlugin", "Azure")):
-                with self.subTest(mode=mode, plugin=plugin):
-                    selected = {**configuration, "mode": mode, "dnsPlugin": plugin}
+            for override, reaches_state in (({"dnsPlugin": "unrecognized"}, False), ({"dnsPlugin": "azure"}, False),
+                                            ({"mode": "other"}, False), ({"azureDnsChallengeAliases": {}}, False),
+                                            ({}, True)):
+                with self.subTest(override=override):
+                    selected = {**configuration, **override}
                     result = subprocess.run(
                         [PWSH, "-NoLogo", "-NoProfile", "-NonInteractive",
                          "-File", str(worker), "-ContainerJob", "-PublicConfigJson", json.dumps(selected)],
@@ -70,9 +81,8 @@ function Invoke-Json { Write-Output 'UNEXPECTED_SECRET_ACCESS'; throw 'Controlle
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertNotIn("UNEXPECTED_SECRET_ACCESS", result.stdout + result.stderr)
-                    self.assertEqual("UNEXPECTED_STATE_ACCESS" in result.stdout,
-                                     mode == "dnsPlugin" and plugin == "Azure")
-                    if plugin != "Azure" or mode != "dnsPlugin":
+                    self.assertEqual("UNEXPECTED_STATE_ACCESS" in result.stdout, reaches_state)
+                    if not reaches_state:
                         self.assertEqual(result.stdout.strip(), "CERTIFICATE_STAGE:configuration")
 
     def test_pinned_module_import_keeps_os_home_and_rejects_missing_home(self):

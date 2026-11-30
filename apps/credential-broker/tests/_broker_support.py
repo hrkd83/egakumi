@@ -22,7 +22,7 @@ KEY = "test-broker-key-" + "a" * 40
 
 
 def settings():
-    profile = Profile(PROFILE, TENANT, CLIENT, "test-oidc-secret", pools=((PROFILE + "-a", 8000),))
+    profile = Profile(PROFILE, TENANT, CLIENT, pools=((PROFILE + "-a", 8000),))
     return Settings(ORIGIN, KEY, {PROFILE: profile}, transaction_ttl=300)
 
 

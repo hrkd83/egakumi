@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
+from deployment.helpers.credential_provider_federation import FIC_GRANT, PROVIDER_API
 
 
 from tests.support.cleanup_fixtures import (
@@ -195,7 +196,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
         self.assertEqual((cm["versionPreconditionApplied"], cm["ifMatchMode"]), (True, "etag-after-refresh"))
 
     def test_missing_provider_etag_refuses_changed_or_unreadable_fresh_metadata(self):
-        for mutation in ("id", "name", "type", "identityProvider", "clientId", "tenantId", "scopes", "redirectUrl", "missing-field", "malformed-field", "malformed-structure", "403"):
+        for mutation in ("id", "name", "type", "identityProvider", "clientId", "tenantId", "resourceUri", "redirectUrl", "missing-field", "malformed-field", "malformed-structure", "403"):
             transport, provider_id = self.missing_etag_transport()
             fresh = {"statusCode": 200, "body": copy.deepcopy(transport.resources[provider_id]), "headers": {}}
             props = fresh["body"]["properties"]
@@ -204,8 +205,8 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 fresh["body"][mutation] += "-foreign"
                 expected = "credential-provider-owner-mismatch"
             elif mutation == "identityProvider": props["identityProvider"] = "oauth2"
-            elif mutation in ("clientId", "tenantId", "scopes"):
-                props["oauth2"]["grantTypes"]["authorizationCode"][mutation] = "changed-public-field"
+            elif mutation in ("clientId", "tenantId", "resourceUri"):
+                props["oauth2"]["grantTypes"][FIC_GRANT][mutation] = "changed-public-field"
             elif mutation == "redirectUrl": props["oauth2"]["redirectUrl"] = "https://different.example/callback"
             elif mutation == "missing-field": props.pop("identityProvider")
             elif mutation == "malformed-field":
@@ -247,7 +248,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
     def test_missing_provider_etag_does_not_compare_or_report_private_fields(self):
         transport, provider_id = self.missing_etag_transport()
         fresh = copy.deepcopy(transport.resources[provider_id])
-        fresh["properties"]["oauth2"]["grantTypes"]["authorizationCode"]["clientSecret"] = "DIFFERENT_PRIVATE_SENTINEL"
+        fresh["properties"]["oauth2"]["grantTypes"][FIC_GRANT]["syntheticPrivateField"] = "DIFFERENT_PRIVATE_SENTINEL"
         transport.provider_fresh_results[provider_id] = {"statusCode": 200, "body": fresh, "headers": {}}
         result = self.pre(transport)
         self.assertTrue(result["apiManagement"]["credentialProviders"][0]["deletionVerified"])
@@ -335,7 +336,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
         transport.cm_collection_pages[collection] = [
             self.listed_provider_page(transport, provider_id),
             {"statusCode": 200, "body": {"value": [unrelated], "nextLink":
-                "https://management.azure.com" + collection + "?api-version=2024-05-01&$skiptoken=1"}, "headers": {}},
+                "https://management.azure.com" + collection + f"?api-version={PROVIDER_API}&$skiptoken=1"}, "headers": {}},
             {"statusCode": 200, "body": {"value": [], "nextLink": ""}, "headers": {}},
         ]
         result = self.pre(transport)
@@ -351,7 +352,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
         transport.cm_collection_pages[collection] = [
             self.listed_provider_page(transport, provider_id),
             {"statusCode": 200, "body": {"value": [], "nextLink": collection +
-                "?api-version=2024-05-01&$skiptoken=1"}, "headers": {}},
+                f"?api-version={PROVIDER_API}&$skiptoken=1"}, "headers": {}},
             {"statusCode": 200, "body": {"value": [target], "nextLink": ""}, "headers": {}},
         ]
         self.assert_code("cleanup-pending", lambda: self.pre(transport))
@@ -366,7 +367,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
         transport.cm_collection_pages[collection] = [
             self.listed_provider_page(transport, provider_id),
             {"statusCode": 200, "body": {"value": [unrelated], "nextLink":
-                "https://management.azure.com" + collection + "?api-version=2024-05-01&$skipToken=opaque"}, "headers": {}},
+                "https://management.azure.com" + collection + f"?api-version={PROVIDER_API}&$skipToken=opaque"}, "headers": {}},
             {"statusCode": 200, "body": {"value": [target], "nextLink": ""}, "headers": {}},
         ]
         self.assert_code("cleanup-pending", lambda: self.pre(transport))
@@ -383,7 +384,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 if scenario == "missing-value": body = {}
                 if scenario == "bad-value": body["value"] = {}
                 if scenario == "bad-next": body["nextLink"] = " "
-                if scenario == "late-403": body["nextLink"] = collection + "?api-version=2024-05-01&$skiptoken=1"
+                if scenario == "late-403": body["nextLink"] = collection + f"?api-version={PROVIDER_API}&$skiptoken=1"
                 transport.cm_collection_pages[collection] = [self.listed_provider_page(transport, provider_id), {"statusCode": status, "body": body, "headers": {}}]
                 if scenario == "late-403":
                     transport.cm_collection_pages[collection].append({"statusCode": 403, "body": {}, "headers": {}})
@@ -407,11 +408,11 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 elif scenario == "nested": item["id"] += "/extra"
                 elif scenario == "encoded": item["id"] += "%2fextra"
                 else:
-                    next_link = "https://management.azure.com" + collection + "?api-version=2024-05-01&$skiptoken=1"
+                    next_link = "https://management.azure.com" + collection + f"?api-version={PROVIDER_API}&$skiptoken=1"
                     if scenario == "host": next_link = next_link.replace("management.azure.com", "outside.invalid")
-                    elif scenario == "version": next_link = next_link.replace("2024-05-01", "2022-08-01")
-                    elif scenario == "duplicate-version": next_link += "&api-version=2024-05-01"
-                    elif scenario == "cycle": next_link = collection + "?api-version=2024-05-01"
+                    elif scenario == "version": next_link = next_link.replace(PROVIDER_API, "2022-08-01")
+                    elif scenario == "duplicate-version": next_link += f"&api-version={PROVIDER_API}"
+                    elif scenario == "cycle": next_link = collection + f"?api-version={PROVIDER_API}"
                     elif scenario == "fragment": next_link += "#part"
                     elif scenario == "credentials": next_link = next_link.replace("https://", "https://private:credential@")
                     elif scenario == "filter": next_link += "&$filter=name%20eq%20%27unrelated%27"
@@ -430,7 +431,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                     if field in ("id", "name", "type"): resource[field] += "-different"
                     elif field == "identityProvider": resource["properties"][field] = "other"
                     elif field == "missing-public-field": resource["properties"].pop("identityProvider")
-                    else: resource["properties"]["oauth2"]["grantTypes"]["authorizationCode"][field] = "other"
+                    else: resource["properties"]["oauth2"]["grantTypes"][FIC_GRANT][field] = "other"
                 transport.after_delete_mutation = change
                 expected = "credential-provider-owner-mismatch" if field in ("id", "name", "type") else "credential-provider-metadata-changed"
                 self.assert_code(expected, lambda: self.pre(transport))
@@ -509,10 +510,11 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 provider_id = next(iter(transport.provider_headers))
                 children = self.credential_children(transport, provider_id, names=("owner-1", "owner-2"), policies=2)
                 collection = provider_id + "/authorizations" if kind == "authorizations" else children[0][0] + "/accessPolicies"
+                version = PROVIDER_API if kind == "authorizations" else "2024-05-01"
                 child_ids = [entry[0] for entry in children] if kind == "authorizations" else children[0][1]
                 transport.cm_collection_pages[collection] = [
                     {"statusCode": 200, "body": {"value": [copy.deepcopy(transport.resources[child_ids[0]])],
-                        "nextLink": "https://management.azure.com" + collection + "?api-version=2024-05-01&$skiptoken=1"}, "headers": {}},
+                        "nextLink": "https://management.azure.com" + collection + f"?api-version={version}&$skiptoken=1"}, "headers": {}},
                     {"statusCode": 200, "body": {"value": [copy.deepcopy(transport.resources[child_ids[1]])],
                         "nextLink": terminal}, "headers": {}},
                 ]
@@ -567,17 +569,18 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 provider_id = next(iter(transport.provider_headers))
                 children = self.credential_children(transport, provider_id, names=("owner-1", "owner-2"), policies=2)
                 collection = provider_id + "/authorizations" if kind == "authorizations" else children[0][0] + "/accessPolicies"
-                normal = "https://management.azure.com" + collection + "?api-version=2024-05-01&$skiptoken=1"
+                version = PROVIDER_API if kind == "authorizations" else "2024-05-01"
+                normal = "https://management.azure.com" + collection + f"?api-version={version}&$skiptoken=1"
                 link = {
                     "host": normal.replace("management.azure.com", "outside.example"),
                     "provider": normal.replace("/approved-oauth/", "/foreign-oauth/"),
-                    "version": normal.replace("2024-05-01", "2023-05-01-preview"),
-                    "duplicate-version": normal + "&api-version=2024-05-01",
+                    "version": normal.replace(version, "2023-05-01-preview"),
+                    "duplicate-version": normal + f"&api-version={version}",
                     "fragment": normal + "#invalid",
                     "credentials": normal.replace("https://", "https://private:credential@"),
                     "scheme": normal.replace("https://", "http://"),
                     "port": normal.replace("management.azure.com", "management.azure.com:444"),
-                    "cycle": "https://management.azure.com" + collection + "?api-version=2024-05-01",
+                    "cycle": "https://management.azure.com" + collection + f"?api-version={version}",
                     "control-character": normal.replace("management.azure.com", "management.azure.\ncom"),
                 }[variant]
                 transport.cm_next_links[collection] = link
@@ -593,6 +596,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 provider_id = next(iter(transport.provider_headers))
                 authorization_id, _ = self.credential_children(transport, provider_id)[0]
                 collection = provider_id + "/authorizations" if kind == "authorizations" else authorization_id + "/accessPolicies"
+                version = PROVIDER_API if kind == "authorizations" else "2024-05-01"
                 if scenario in ("404", "403"):
                     transport.forced["GET", collection] = int(scenario)
                 else:
@@ -600,7 +604,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                     if scenario == "value-missing": body = {}
                     elif scenario == "value-invalid": body["value"] = {}
                     elif scenario == "next-invalid": body["nextLink"] = " "
-                    elif scenario == "later-403": body["nextLink"] = collection + "?api-version=2024-05-01&$skiptoken=1"
+                    elif scenario == "later-403": body["nextLink"] = collection + f"?api-version={version}&$skiptoken=1"
                     transport.cm_collection_pages[collection] = [{"statusCode": 200, "body": body, "headers": {}}]
                     if scenario == "later-403":
                         transport.cm_collection_pages[collection].append({"statusCode": 403, "body": {"error": {"message": "PRIVATE_SENTINEL"}}, "headers": {}})

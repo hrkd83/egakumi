@@ -61,7 +61,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
         for path in self.paths.state.glob('monitoring-reapply-*.json'):
             path.unlink()
         lifecycle.protected_json(self.paths.state / 'latest.json', {
-            **{key: self.config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')},
+            **{key: self.config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},
             'monitoring': {'workspaceId': resource_ids(self.config)['workspace'],
                           'workspaceCustomerId': '11111111-1111-1111-1111-111111111111'}})
         test = self

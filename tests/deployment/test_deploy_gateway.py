@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from uuid import NAMESPACE_URL, uuid5
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
@@ -16,8 +17,7 @@ from deployment import deploy_gateway as gateway
 from deployment.helpers.paths import local_paths
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers import credential_broker_lifecycle
-from deployment.helpers.gateway_obo_certificate import deployment_settings as gateway_obo_settings
-from deployment.helpers.portal_auth_certificate import application_vault_origin, gateway_obo_vault_origin
+from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
 from deployment.lifecycle import protected_json
 from tests.deployment.test_credential_broker_initial_deployment import fixture as broker_fixture, DIGEST, ok
 from tests.support.management_fixtures import client_core_outputs
@@ -32,6 +32,7 @@ def fixture():
     state['apimInstanceId'] = apim_instance_id(config)
     stem, groups = config['resourceStem'], config['resourceGroupNames']
     state['outputs']['gatewayFoundation'] = {
+        **state['outputs']['gatewayFoundation'],
         'resourceGroup': groups['svc'], 'identityResourceGroup': groups['id'],
         'apimName': apim_name(config), 'vaultName': 'kv-' + stem,
         'apimVaultName': 'kv-' + stem + '-api',
@@ -74,32 +75,30 @@ class GatewayDeploymentTests(unittest.TestCase):
             acl.start()
             self.addCleanup(acl.stop)
 
-    def test_graph_obo_uses_api_identity_and_requires_target_vault_and_key_version(self):
+    def test_graph_obo_uses_the_api_app_and_selected_foundation_identity(self):
         config, state = fixture()
         foundation = state['outputs']['gatewayFoundation']
-        config['entraTenantId'] = '88888888-8888-8888-8888-888888888888'
         auth = config['gateway'].setdefault('authentication', {})
         auth['credentialLogin'] = {'identity': {'clientId': config['subscriptionId']},
                                    'providerNames': ['graph-delegated']}
         entra = auth.setdefault('entra', {})
         entra['audience'] = '77777777-7777-4777-8777-777777777777'
         entra['requiredScope'] = 'Gateway.Invoke'
-        with tempfile.TemporaryDirectory() as directory:
-            workspace = local_paths(config, Path(directory).resolve())
-            with self.assertRaisesRegex(ValueError, 'register|Register'):
-                gateway_obo_settings(config, workspace)
-            obo_vault = gateway_obo_vault_origin(config['resourceStem'])
-            key_url = obo_vault + '/keys/gateway-obo/' + 'a' * 32
-            entra['obo'] = {'keyId': key_url, 'certificateThumbprint': '00' * 32}
-            self.assertEqual(gateway_obo_settings(config, workspace), {
-                'tenantId': config['entraTenantId'], 'clientId': entra['audience'],
-                'keyUrl': key_url, 'certificateThumbprint': 'A' * 43,
-            })
-            for wrong_url in (key_url.rsplit('/', 1)[0], key_url.replace('gateway-obo', 'portal-auth'),
-                              key_url.replace(obo_vault, application_vault_origin(config['resourceStem'])), key_url + '?other=value'):
-                with self.subTest(wrong_url=wrong_url), self.assertRaisesRegex(ValueError, 'selected infrastructure vault'):
-                    entra['obo']['keyId'] = wrong_url
-                    gateway_obo_settings(config, workspace)
+        with self.assertRaisesRegex(ValueError, 'selected foundation Graph OBO identity'):
+            gateway_obo_settings(config, state)
+        expected = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['id']}"
+                    f"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-{config['resourceStem']}-graph-obo")
+        client = str(uuid5(NAMESPACE_URL, 'https://example.com/graph-obo/client'))
+        principal = str(uuid5(NAMESPACE_URL, 'https://example.com/graph-obo/principal'))
+        foundation['graphOboIdentity'] = {'id': expected, 'clientId': client, 'principalId': principal}
+        self.assertEqual(gateway_obo_settings(config, state), {
+            'tenantId': config['tenantId'], 'clientId': entra['audience'],
+            'managedIdentityResourceId': expected, 'managedIdentityClientId': client,
+            'managedIdentityPrincipalId': principal,
+        })
+        foundation['graphOboIdentity']['id'] = expected.replace('-graph-obo', '-portal-auth')
+        with self.assertRaisesRegex(ValueError, 'selected foundation Graph OBO identity'):
+            gateway_obo_settings(config, state)
 
     @contextmanager
     def isolated_cli(self, config, state):
@@ -117,7 +116,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                 'source_bundle': (b'public', 'source-hash'),
                 'reusable_image': None,
                 'run_json': {},
-                'load_credential_provider_secrets': [],
+                'verify_existing_provider_registrations': None,
                 'verify_foundation': None,
                 'broker_secret': '',
                 'build_image': DIGEST,
@@ -127,7 +126,10 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed = {name: patches.enter_context(mock.patch.object(gateway, name, return_value=value))
                         for name, value in replacements.items()}
             observed['publication_plan'] = patches.enter_context(
-                mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}))
+                mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={
+                    'apimId': gateway.group_scope(config) + '/providers/Microsoft.ApiManagement/service/' + gateway.apim_name(config)}))
+            observed['verify_oidc_identity'] = patches.enter_context(
+                mock.patch.object(gateway.credential_oidc_identity, 'verify_identity'))
             observed['transport'] = patches.enter_context(mock.patch.object(gateway, 'ArmTransport'))
             patches.enter_context(mock.patch.object(gateway, 'REPOSITORY', folder))
             patches.enter_context(mock.patch.dict(os.environ, {'AZURE_ENV_NAME': config['environmentName'], 'PYTHONDONTWRITEBYTECODE': '1'}, clear=True))
@@ -190,6 +192,9 @@ class GatewayDeploymentTests(unittest.TestCase):
             self.assertEqual(observed["run_json"].call_count, 2)
             self.assertEqual(set(observed["deploy_release"].call_args.args[3]), {"gateway", "apis"})
             observed["publication_plan"].assert_called_once_with(config, state)
+            identity = observed["deploy_release"].call_args.args[2]["credentialOidcIdentity"]
+            self.assertEqual(identity["id"], state["outputs"]["gatewayFoundation"]["credentialOidcIdentity"]["id"])
+            observed["verify_oidc_identity"].assert_called_once_with(identity, observed['transport'].return_value)
 
     def test_cli_refuses_public_or_other_environment_paths_before_building(self):
         """引数で別環境を指定しても、計画・build・Azure要求へ進めない。"""
@@ -208,12 +213,13 @@ class GatewayDeploymentTests(unittest.TestCase):
                              'build_image', 'deploy_release', 'protected_json', 'transport'):
                     observed[name].assert_not_called()
 
-    def test_new_core_state_has_no_precreated_broker_or_database(self):
+    def test_new_core_state_has_the_database_without_a_precreated_broker(self):
         config, state = fixture()
         foundation = gateway.foundation_inputs(config, state)
         del state['outputs']['credentialBroker']
         state['outputs']['gatewayFoundation'] = foundation
         self.assertEqual(gateway.foundation_inputs(config, state), foundation)
+        self.assertTrue(foundation['databaseId'].endswith('/databases/' + foundation['databaseName']))
         self.assertEqual(gateway.build_state(state, foundation)['outputs']['credentialBroker']['registryName'], foundation['registryName'])
         self.assertNotIn('credentialBroker', state['outputs'])
 
@@ -332,13 +338,13 @@ class GatewayDeploymentTests(unittest.TestCase):
             with self.subTest(fail=fail), self.assertRaises(ValueError):
                 self.release(fail)
 
-    def test_disabled_publication_is_rejected_before_compilation_secrets_or_azure(self):
+    def test_disabled_publication_is_rejected_before_compilation_or_azure(self):
         config, state = fixture()
         config['publishApis'] = False
         with self.isolated_cli(config, state) as (arguments, observed):
             with self.assertRaisesRegex(ValueError, 'publishApis=true'):
                 gateway.main(arguments)
-            for name in ('run_json', 'load_credential_provider_secrets', 'transport',
+            for name in ('run_json', 'verify_existing_provider_registrations', 'transport',
                          'build_image', 'deploy_release', 'protected_json'):
                 observed[name].assert_not_called()
 
@@ -466,7 +472,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         self.assertTrue(result['applicationReady'])
         self.assertNotIn('credentialLogin', config['gateway']['authentication'])
 
-    def test_default_plan_is_offline_and_does_not_read_secrets_or_edit_parameters(self):
+    def test_default_plan_is_offline_and_does_not_edit_parameters(self):
         config, state = fixture()
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder).resolve()
@@ -482,19 +488,18 @@ class GatewayDeploymentTests(unittest.TestCase):
                     mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}), \
                     mock.patch.object(gateway, 'source_bundle', return_value=(b'public', 'hash')), \
                     mock.patch.object(gateway, 'reusable_image', return_value=None), \
-                    mock.patch.object(gateway, 'load_credential_provider_secrets') as secrets, \
+                    mock.patch.object(gateway, 'verify_existing_provider_registrations') as providers, \
                     mock.patch.object(gateway, 'run_json') as runner, \
                     mock.patch.object(gateway, 'ArmTransport') as transport, \
                     mock.patch('sys.stdout', new=io.StringIO()):
                 self.assertEqual(gateway.main(['--config', str(params), '--state-file', str(state_file), '--output', str(output)]), 0)
-            secrets.assert_not_called()
+            providers.assert_not_called()
             runner.assert_not_called()
             transport.assert_not_called()
             self.assertEqual(params.read_text(), 'original-user-input')
             plan = json.loads(output.read_text(encoding='utf-8'))
             self.assertEqual(plan['azureWrites'], 0)
             self.assertFalse(plan['azdUpRequired'])
-            self.assertNotIn('credentialProviderSecrets', plan['parameters'])
             self.assertNotIn('brokerKey', plan['parameters'])
 
     def test_speech_waf_follows_api_publication_without_business_login(self):

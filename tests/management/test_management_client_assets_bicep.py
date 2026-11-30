@@ -5,7 +5,9 @@ import re
 import unittest
 
 from tests.support.bicep_helpers import compile_bicep
-from tests.management.test_management_maintenance_rbac import MaintenanceExpression, SUBSCRIPTION
+from tests.support.configuration_fixtures import public_parameters
+from tests.support.management_fixtures import client_core_outputs
+from tests.management.test_management_maintenance_rbac import MaintenanceExpression
 from tests.network.test_nsg_deployment_order import ancestors, dependency_graph, same_template
 from tests.network.test_fixed_nsg_validation import fixture_config
 from deployment.helpers import management_client_assets as assets
@@ -59,40 +61,30 @@ class ManagementClientBicepTests(unittest.TestCase):
 
     def fixture(self):
         config = fixture_config()
-        config['azureTenantId'] = '22222222-2222-4222-8222-222222222222'
-        prefix = '/subscriptions/' + SUBSCRIPTION + '/resourceGroups/'
-        vm_id = prefix + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-test-fixture-mgmt'
-        svc = prefix + config['resourceGroupNames']['svc'] + '/providers/Microsoft.App/'
-        monitor = prefix + config['resourceGroupNames']['monitor'] + '/providers/'
-        management = {'id': vm_id, 'name': 'vm-test-fixture-mgmt', 'principalId': '33333333-3333-4333-8333-333333333333'}
-        platform = {'applicationId': svc + 'containerApps/ca-test-fixture-portal',
-                    'environmentId': svc + 'managedEnvironments/cae-test-fixture'}
-        broker = {'environmentName': 'cae-test-fixture-broker', 'environmentId': platform['environmentId'] + '-broker'}
-        monitoring = {'workspaceId': monitor + 'Microsoft.OperationalInsights/workspaces/law-test-fixture',
-                      'workspaceCustomerId': '44444444-4444-4444-8444-444444444444'}
-        storage = {key: {'id': monitor + 'Microsoft.Storage/storageAccounts/sttestfixture' + suffix,
-                         'name': 'sttestfixture' + suffix}
-                   for key, suffix in (('collectPlatform', 'plat'), ('collectFoundry', 'fndry'))}
-        storage['containerIds'] = [storage[key]['id'] + '/blobServices/default/containers/insights-logs-audit'
-                                   for key in ('collectPlatform', 'collectFoundry')]
-        references = {'test-fixture-management': {'outputs': {'managementVm': {'value': management}}},
-                      'test-fixture-portal': {'outputs': {'platform': {'value': platform}}},
-                      'test-fixture-broker-platform': {'outputs': {'platform': {'value': broker}}},
-                      'test-fixture-monitoring': {'outputs': {'monitoring': {'value': monitoring}, 'storage': {'value': storage}}}}
-        # Symbolic compiler versions may reference the module declaration key.
-        references.update({key: references['test-fixture-' + key] for key in ('management', 'portal', 'monitoring')})
-        references['brokerEnvironment'] = references['test-fixture-broker-platform']
+        config['tenantId'] = public_parameters()['tenantId']
+        outputs = client_core_outputs(config)
+        expected = outputs['managementClientInventory']
+        prefix = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['svc']
+        sql = prefix + '/providers/Microsoft.Sql/servers/sql-test-fixture/databases/sqldb-test-fixture-'
+        expected['sqlDatabases'] = [{'alias': alias, 'id': sql + alias} for alias in ('credentials', 'portal')]
+        platform = {'applicationId': expected['applications'][0], 'environmentId': expected['environments'][0]}
+        broker_db, portal_db = expected['sqlDatabases']
+        modules = {
+            'management': ('management', {'managementVm': outputs['managementVm']}),
+            'portal': ('portal', {'platform': platform}),
+            'brokerEnvironment': ('broker-platform', {'platform': outputs['brokerPlatform']}),
+            'monitoring': ('monitoring', {'monitoring': outputs['monitoring'], 'storage': outputs['auditStorage']}),
+            'credentialSql': ('credential-sql', {'brokerDatabase': {'id': broker_db['id']},
+                                                 'portalDatabase': {'id': portal_db['id']}}),
+        }
+        references = {}
+        for symbol, (suffix, values) in modules.items():
+            # The compiler can refer to the declaration symbol or the deployment name.
+            reference = {'outputs': {key: {'value': value} for key, value in values.items()}}
+            references[symbol] = reference
+            references[config['resourceStem'] + '-' + suffix] = reference
         parameters = {'configuration': config, 'phase': 'core', '__references': references}
-        expected = {'schemaVersion': 1, 'subscriptionId': SUBSCRIPTION, 'azureTenantId': config['azureTenantId'],
-            'managementVmId': vm_id, 'managementPrincipalId': management['principalId'],
-            'applications': [platform['applicationId']], 'jobs': [], 'sqlDatabases': [],
-            'environments': [platform['environmentId'], broker['environmentId']],
-            'workspace': {'id': monitoring['workspaceId'], 'customerId': monitoring['workspaceCustomerId']},
-            'auditStorage': [{'id': storage[key]['id'], 'containers': ['insights-logs-audit']}
-                             for key in ('collectPlatform', 'collectFoundry')]}
-        state = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')}
-        state['outputs'] = {'managementVm': management, 'monitoring': monitoring, 'auditStorage': storage,
-                            'managementClientInventory': expected, 'brokerPlatform': broker}
+        state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}, 'outputs': outputs}
         return config, parameters, expected, state
 
     def test_client_embeds_current_public_source_and_exact_constructed_inventory(self):
@@ -114,7 +106,7 @@ class ManagementClientBicepTests(unittest.TestCase):
         self.assertTrue(properties['treatFailureAsDeploymentFailure'])
         self.assertEqual(properties['timeoutInSeconds'], 1800)
 
-    def test_initial_core_inventory_uses_only_actual_outputs_and_no_uncreated_jobs(self):
+    def test_initial_core_inventory_uses_actual_outputs_including_both_empty_databases(self):
         _, parameters, expected, _ = self.fixture()
         actual = resolve(self.core, self.core['outputs']['managementClientInventory']['value'], parameters)
         self.assertEqual(actual, expected)
@@ -127,7 +119,7 @@ class ManagementClientBicepTests(unittest.TestCase):
                     if same_template(node.get('properties', {}).get('template'), self.client)]
         self.assertEqual(len(selected), 1)
         predecessors = ancestors(graph, selected[0])
-        required = ('credential-network', 'audit-private-dns-link')
+        required = ('credential-network', 'credential-sql', 'audit-private-dns-link')
         names = [node['name'] for key, node in nodes.items() if key in predecessors]
         for suffix in required:
             with self.subTest(suffix=suffix): self.assertTrue(any(suffix in name for name in names))
@@ -143,7 +135,7 @@ class ManagementClientBicepTests(unittest.TestCase):
         self.assertEqual(assets.management_client_inventory(config, state), combined)
         self.assertEqual(len(combined['applications']), 2)
         self.assertEqual(len(combined['jobs']), 3)
-        self.assertEqual({item['alias'] for item in combined['sqlDatabases']}, {'credentials', 'portal'})
+        self.assertEqual(combined['sqlDatabases'], core['sqlDatabases'])
         self.assertEqual(combined['environments'], core['environments'])
 
     def test_broker_firewall_has_only_routed_azure_and_package_traffic(self):
@@ -157,8 +149,6 @@ class ManagementClientBicepTests(unittest.TestCase):
         rules = FixedExpression('[true()]', template).resolve(resource['properties']['ruleCollections'], parameters)
         self.assertEqual([collection['name'] for collection in rules], ['credential-broker-azure'])
         self.assertEqual({rule['ruleType'] for collection in rules for rule in collection['rules']}, {'ApplicationRule'})
-        self.assertNotIn('keyVaultPrivateIps', template['parameters'])
-        self.assertNotIn('enableCredentialBroker', template['parameters'])
         build = next(rule for collection in rules for rule in collection['rules'] if rule['name'] == 'allow-mgmt-vm-python-build')
         self.assertEqual(build['sourceAddresses'], [parameters['managementPrefix']])
         self.assertTrue({'pypi.org', 'files.pythonhosted.org'} <= set(build['targetFqdns']))

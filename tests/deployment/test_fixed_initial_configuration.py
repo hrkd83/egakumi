@@ -11,7 +11,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+
+from tests.support.configuration_fixtures import bind_dns_subscription
 from unittest import mock
+from uuid import UUID
 from tests import REPOSITORY
 
 
@@ -45,17 +48,19 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.manifest.parent.mkdir()
         self.options_file.parent.mkdir()
         self.parameters = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))
-        self.parameters["gateway"]["authentication"].pop("credentialLogin")
         self.parameters.pop("capacity")
         self.options = profile_options("prod", CORE)
         self.parameters["configFile"] = "../shared-options/options.json"
         self.parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
-        self.parameters["azureTenantId"] = "22222222-2222-4222-8222-222222222222"
-        self.parameters["entraTenantId"] = self.parameters["azureTenantId"]
+        self.parameters["tenantId"] = "22222222-2222-4222-8222-222222222222"
         self.parameters["services"]["apimInstanceId"] = "abc123"
-        self.parameters["gateway"]["authentication"]["entra"]["audience"] = "44444444-4444-4444-8444-444444444444"
-        self.parameters["credentialProviders"]["graphDelegated"]["clientId"] = "55555555-5555-4555-8555-555555555555"
-        self.parameters["certificate"]["azureDnsSubscriptionId"] = self.parameters["subscriptionId"]
+        self.parameters["gateway"]["authentication"] = {
+            "entra": {"audience": "44444444-4444-4444-8444-444444444444"},
+            "credentialLogin": {"identity": {"clientId": str(UUID(int=10, version=4))}},
+        }
+        self.parameters["credentialProviders"] = {"graphDelegated": {"clientId": "55555555-5555-4555-8555-555555555555"}}
+        self.parameters["sqlAdministration"]["entraDbaGroupId"] = str(UUID(int=12, version=4))
+        bind_dns_subscription(self.parameters["certificate"], self.parameters["subscriptionId"])
         self.parameters["certificate"]["azureDnsManagedIdentityResourceId"] = (
             "/subscriptions/" + self.parameters["subscriptionId"]
             + "/resourceGroups/rg-dns-synthetic/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-dns-synthetic"
@@ -93,7 +98,7 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.assertTrue(actual["publishApis"])
         self.assertEqual(actual["apiPublicationStatus"], "configured")
         self.assertEqual(actual["apiDefinitions"], [])
-        self.assertEqual(actual["credentialProviders"][0]["oauthTenantId"], self.parameters["entraTenantId"])
+        self.assertEqual(actual["credentialProviders"][0]["oauthTenantId"], self.parameters["tenantId"])
         self.assertEqual(len(physical_providers(actual)), 12)
 
     def test_rejects_every_reviewed_fixed_input_even_when_empty(self):
@@ -144,37 +149,24 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         for key, value in self.options["gateway"]["authentication"]["credentialLogin"].items():
             if key != "identity":
                 self.assertEqual(login[key], value)
-        self.assertEqual(login["identity"]["tenantId"], self.parameters["entraTenantId"])
+        self.assertEqual(login["identity"]["tenantId"], self.parameters["tenantId"])
         self.assertEqual(login["identity"]["clientId"], identity["clientId"])
         self.assertEqual(actual["credentialProviders"][0]["clientId"], self.parameters["credentialProviders"]["graphDelegated"]["clientId"])
         profile = logical_profiles(actual)["graph-delegated"]
         self.assertEqual(profile["clientId"], identity["clientId"])
-        self.assertEqual(profile["clientSecretEnv"], "OIDC_SECRET_IDENTITY")
+        self.assertEqual(profile["tenantId"], self.parameters["tenantId"])
 
-    def test_credential_login_fallback_keeps_selected_provider_registration(self):
+    def test_credential_registration_is_required_in_public_params(self):
+        self.parameters["gateway"]["authentication"]["credentialLogin"].pop("identity")
+        self.assert_rejected("gateway.authentication.credentialLogin.identity")
+
+    def test_standard_graph_and_broker_identity_use_the_shared_tenant(self):
         actual = self.normalized()
-        login = actual["gateway"]["authentication"]["credentialLogin"]
-        self.assertNotIn("identity", login)
-        profile = logical_profiles(actual)["graph-delegated"]
-        self.assertEqual(profile["clientId"], self.parameters["credentialProviders"]["graphDelegated"]["clientId"])
-        self.assertEqual(profile["tenantId"], self.parameters["entraTenantId"])
-        self.assertEqual(profile["clientSecretEnv"], "OIDC_SECRET_0")
-
-    def test_omitted_entra_tenant_uses_azure_tenant_for_standard_graph_and_broker_identity(self):
-        self.parameters.pop("entraTenantId")
-        for use_independent_identity in (False, True):
-            with self.subTest(independent_identity=use_independent_identity):
-                if use_independent_identity:
-                    put(self.parameters, ("gateway", "authentication", "credentialLogin", "identity"), {
-                        "clientId": "77777777-7777-4777-8777-777777777777",
-                    })
-                actual = self.normalized()
-                self.assertEqual(actual["entraTenantId"], self.parameters["azureTenantId"])
-                self.assertEqual(actual["credentialProviders"][0]["oauthTenantId"], self.parameters["azureTenantId"])
-                login = actual["gateway"]["authentication"]["credentialLogin"]
-                if use_independent_identity:
-                    self.assertEqual(login["identity"]["tenantId"], self.parameters["azureTenantId"])
-                self.assertEqual(logical_profiles(actual)["graph-delegated"]["tenantId"], self.parameters["azureTenantId"])
+        tenant = self.parameters["tenantId"]
+        self.assertEqual(actual["tenantId"], tenant)
+        self.assertEqual(actual["credentialProviders"][0]["oauthTenantId"], tenant)
+        self.assertEqual(actual["gateway"]["authentication"]["credentialLogin"]["identity"]["tenantId"], tenant)
+        self.assertEqual(logical_profiles(actual)["graph-delegated"]["tenantId"], tenant)
 
     def test_params_cannot_override_authentication_behavior_owned_by_config(self):
         behavior_paths = (
@@ -227,7 +219,7 @@ class FixedInitialConfigurationTests(unittest.TestCase):
                     self.assert_rejected("config." + key)
             self.options[key] = original
 
-    def test_config_rejects_missing_credential_file_and_foreign_portal_containers(self):
+    def test_config_rejects_foreign_credential_identity_and_portal_containers(self):
         put(self.parameters, ("gateway", "authentication", "credentialLogin", "identity"), {
             "clientId": "77777777-7777-4777-8777-777777777777",
         })
@@ -260,20 +252,17 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         })
         self.options["credentialProviders"]["additional"] = [{
             "name": "synthetic-aad-service", "displayName": "Synthetic additional service",
-            "identityProvider": "aad", "scopes": "read",
             "resourceUri": "https://service.example.com", "connectionNames": ["synthetic-service"],
         }]
         self.parameters["credentialProviders"]["additional"] = [{
             "name": "synthetic-aad-service", "clientId": "88888888-8888-4888-8888-888888888888",
-            "clientSecretFile": "./reference-only/additional.secret",
-            "oauthTenantId": "99999999-9999-4999-8999-999999999999",
         }]
         actual = self.normalized()
+        additional = actual["credentialProviders"][1]
+        self.assertEqual(additional["oauthTenantId"], self.parameters["tenantId"])
+        self.assertEqual(additional["connectionNames"], ["synthetic-service"])
         references = (
             (actual["management"]["sshPublicKeyFile"], "secrets/management-ssh.pub"),
-            (actual["credentialProviders"][0]["clientSecretFile"], "secrets/entra-client-secret.txt"),
-            (actual["credentialProviders"][1]["clientSecretFile"], "reference-only/additional.secret"),
-            (actual["gateway"]["authentication"]["credentialLogin"]["identity"]["clientSecretFile"], "secrets/entra-credential-secret.txt"),
             (actual["firewallTlsInspection"]["rootCaCertificateFile"], "secrets/firewall-root-ca.cer"),
         )
         for reference, filename in references:
@@ -419,10 +408,10 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         loaded = configuration.load_configuration_source(filename)
         self.assertTrue(Path(loaded["management"]["sshPublicKeyFile"]) == Path(original["management"]["sshPublicKeyFile"]),
                         "SSH reference target must survive relocation")
-        self.assertTrue(Path(loaded["credentialProviders"][0]["clientSecretFile"]) == Path(original["credentialProviders"][0]["clientSecretFile"]),
-                        "credential reference target must survive relocation")
+        self.assertEqual(Path(loaded["firewallTlsInspection"]["rootCaCertificateFile"]),
+                         Path(original["firewallTlsInspection"]["rootCaCertificateFile"]))
 
-    def test_unknown_fields_and_invalid_secret_reference_errors_do_not_echo_values(self):
+    def test_unknown_fields_do_not_echo_values(self):
         sentinel = "synthetic-private-value-that-must-not-appear"
         self.parameters["unexpectedOption"] = sentinel
         self.assert_rejected("parameters", sentinel)
@@ -430,8 +419,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.options["unexpectedOption"] = sentinel
         self.assert_rejected("config", sentinel)
         self.options.pop("unexpectedOption")
-        self.options["credentialProviders"]["graphDelegated"]["clientSecretFile"] = " " + sentinel
-        self.assert_rejected("clientSecretFile", sentinel)
 
 
 if __name__ == "__main__":

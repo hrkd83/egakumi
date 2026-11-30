@@ -23,10 +23,9 @@ class ApiStorageKeyTests(unittest.TestCase):
         }
         self.outputs = {"apiAuthIdentity": self.identity}
         self.config = {
-            "entraTenantId": tenant,
+            "tenantId": tenant,
             "resourceStem": "synthetic-test",
             "portal": {
-                "authentication": {"tenantId": tenant},
                 "apiAuthentication": {"enabled": True, "previousKeyVersions": ["a" * 32]},
             },
             "gateway": {
@@ -49,18 +48,18 @@ class ApiStorageKeyTests(unittest.TestCase):
         self.config["portal"]["apiAuthentication"]["enabled"] = False
         self.assertEqual(deployment_settings(self.config, self.outputs, self.identity_scope), {})
 
-    def test_bearer_trial_rejects_mismatched_foundation_identity_and_tenant(self):
+    def test_bearer_trial_rejects_mismatched_foundation_identity_and_gateway_scope(self):
         wrong_identity = {"apiAuthIdentity": {**self.identity, "id": self.identity["id"] + "-other"}}
         with self.assertRaisesRegex(ValueError, "dedicated identity"):
             deployment_settings(self.config, wrong_identity, self.identity_scope)
 
-        self.config["portal"]["authentication"]["tenantId"] = "different-entra"
+        self.config["gateway"]["authentication"]["entra"]["requiredScope"] = "Other.Scope"
         with self.assertRaisesRegex(ValueError, "dedicated identity"):
             deployment_settings(self.config, self.outputs, self.identity_scope)
 
     def test_missing_explicit_storage_key_version_stops_before_any_creation(self):
         self.config.update({
-            "subscriptionId": str(UUID(int=111, version=4)), "azureTenantId": str(UUID(int=113, version=4)),
+            "subscriptionId": str(UUID(int=111, version=4)),
             "resourceGroupNames": {"svc": "rg-synthetic-test-svc"},
         })
         self.config["portal"]["apiAuthentication"]["keyVersion"] = "b" * 32

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Azure資源を作る前に、Entra登録に必要な名前と戻り先URIを計算する。
+"""Entra登録に必要なAPIM名と戻り先URIをローカルで計算する。
 
 保護されたローカルparamsのプロダクト名、環境名、保存済みAPIM識別子、
-Gatewayの公開FQDNから、予定名と戻り先をJSONで返す。
+Gatewayの公開FQDNから、基盤出力と照合する名前と戻り先をJSONで返す。
 名前の計算は実構築と同じBicepの式をローカル実行して行い、Python独自の
 計算で異なる名前になることを避ける。Bicep CLIは事前に必要である。
 Azureログイン、Azure通信、Entraアプリ登録、リソース作成、課金は行わない。

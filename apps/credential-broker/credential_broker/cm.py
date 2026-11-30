@@ -5,6 +5,11 @@ import re
 from urllib.parse import quote, urlsplit
 
 
+CONNECTION_API = "2025-09-01-preview"
+ACCESS_POLICY_API = "2024-05-01"
+CONNECTION_GRANT = "AuthorizationCodeWithFederatedIdentityCredentials"
+
+
 class CmError(RuntimeError):
     pass
 
@@ -17,7 +22,7 @@ def delete_authorization(client, credential, resource_id, *, validate_claim=None
             r"/authorizationProviders/[a-z0-9][a-z0-9._-]{0,79}"
             r"/authorizations/[a-z0-9][a-z0-9._-]{0,79}", resource_id, re.IGNORECASE):
         raise CmError("Connection is not configured")
-    url = "https://management.azure.com" + resource_id + "?api-version=2024-05-01"
+    url = "https://management.azure.com" + resource_id + "?api-version=" + CONNECTION_API
     guarded = callable(validate_claim)
     if validate_claim is not None and not guarded:
         return False
@@ -126,10 +131,10 @@ class CmClient:
             raise CmError("Connection is not configured")
         return self.settings.apim_resource_id + "/authorizationProviders/" + quote(provider, safe="") + "/authorizations/" + quote(connection, safe="")
 
-    def _request(self, method, path, body=None, *, allow_missing=False):
+    def _request(self, method, path, body=None, *, allow_missing=False, api_version=CONNECTION_API):
         try:
             token = self.credential.get_token("https://management.azure.com/.default").token
-            response = self.client.request(method, "https://management.azure.com" + path + "?api-version=2024-05-01",
+            response = self.client.request(method, "https://management.azure.com" + path + "?api-version=" + api_version,
                 json=body, headers={"Authorization": "Bearer " + token, "If-Match": "*"} if method == "PUT"
                 else {"Authorization": "Bearer " + token})
             if allow_missing and response.status_code == 404:
@@ -148,10 +153,11 @@ class CmClient:
     def ensure_connection(self, provider, connection):
         path = self._path(provider, connection)
         if self._request("GET", path, allow_missing=True) is None:
-            self._request("PUT", path, {"properties": {"authorizationType": "OAuth2", "oauth2grantType": "AuthorizationCode"}})
+            self._request("PUT", path, {"properties": {"authorizationType": "OAuth2", "oauth2grantType": CONNECTION_GRANT}})
         # APIM 自身が CM token を利用できるよう、既知の MI だけへ利用権限を設定します。
         self._request("PUT", path + "/accessPolicies/" + self.settings.apim_principal_id,
-            {"properties": {"tenantId": self.settings.azure_tenant_id, "objectId": self.settings.apim_principal_id}})
+            {"properties": {"tenantId": self.settings.azure_tenant_id, "objectId": self.settings.apim_principal_id}},
+            api_version=ACCESS_POLICY_API)
 
     def is_connected(self, provider, connection):
         state = self.connection_status(provider, connection)

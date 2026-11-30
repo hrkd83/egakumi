@@ -25,7 +25,7 @@ from deployment.helpers.apim_browser_exception import expand_browser_exception_f
 from tests.gateway.policies.test_common_authentication import CSHARP, compile_inbound, csharp_expression
 
 from deployment.helpers.apim_common_authentication import (
-    STAGING_ACCESS_ROLE, render_common_authentication_fragments, expand_common_authentication_fragments,
+    render_common_authentication_fragments, expand_common_authentication_fragments,
 )
 
 
@@ -58,15 +58,6 @@ def encoded(value):
 
 
 class EntraRenderingTests(unittest.TestCase):
-    def test_legacy_readback_rejects_an_authentication_fragment_without_its_role(self):
-        expected = {**settings(), "requiredAppRole": STAGING_ACCESS_ROLE}
-        policy = render_service_policy(entra=expected)
-        restricted = render_common_authentication_fragments(entra_enabled=True, required_app_role=STAGING_ACCESS_ROLE)
-        self.assertEqual(read_managed_entra_authentication(policy, expected_entra=expected, fragments=restricted), expected)
-        with self.assertRaises(ValueError):
-            read_managed_entra_authentication(policy, expected_entra=expected,
-                fragments=render_common_authentication_fragments(entra_enabled=True))
-
     def test_disabled_setting_retains_key_policy_without_token_validation(self):
         self.assertEqual(render_service_policy(), render_service_policy(entra={"enabled": False}))
         self.assertNotIn("validate-azure-ad-token", render_service_policy(entra={"enabled": False}))
@@ -112,7 +103,7 @@ class EntraRenderingTests(unittest.TestCase):
         for field, value in (("audience", "api://" + AUDIENCE), ("tenantId", ""),
                              ("allowedClientIds", [CLIENT]), ("apiNames", [{}]),
                              ("apiNames", ["bad/api"]), ("requiredScope", "bad scope"),
-                             ("clientSecretFile", "SYNTHETIC_SECRET_REFERENCE"),
+                             ("unexpectedField", "SYNTHETIC_PRIVATE_VALUE"),
                              ("userLimits", {})):
             bad = settings(); bad[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
@@ -253,20 +244,6 @@ class EntraPolicyTransitionTests(unittest.TestCase):
                 'tenant-id="{{core-entra-tenant-id}}"', 'tenant-id="' + OTHER + '"')
             read_managed_entra_authentication(render_service_policy(entra=settings()),
                                              expected_entra=settings(), fragments=fragments)
-
-    def test_legacy_role_transition_updates_fragment_without_rewriting_global_policy(self):
-        desired = settings()
-        prior = {**desired, "requiredAppRole": STAGING_ACCESS_ROLE}
-        policy = self.policy(prior)
-        prior_fragments = render_common_authentication_fragments(entra_enabled=True, required_app_role=STAGING_ACCESS_ROLE)
-        desired_fragments = render_common_authentication_fragments(entra_enabled=True)
-        updated, global_changed = transition_common_authentication_policy(
-            policy, previous_entra=prior, entra=desired, previous_fragments=prior_fragments)
-        self.assertFalse(global_changed)
-        self.assertEqual(updated, policy)
-        with self.assertRaises(ValueError):
-            read_managed_entra_authentication(updated, expected_entra=desired, fragments=prior_fragments)
-        self.assertEqual(read_managed_entra_authentication(updated, expected_entra=desired, fragments=desired_fragments), desired)
 
     def test_reader_rejects_tampered_authentication_and_error_blocks(self):
         previous = self.policy(settings())

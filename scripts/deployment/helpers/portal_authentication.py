@@ -28,6 +28,6 @@ def remove_secret(config: dict, root: Path) -> None:
         except (OSError, ValueError):
             raise ValueError("Portal signing credential file is invalid") from None
         if not isinstance(current, dict) or any(current.get(key) != config[key]
-                for key in ("subscriptionId", "azureTenantId", "resourceStem")):
+                for key in ("subscriptionId", "tenantId", "resourceStem")):
             raise ValueError("Portal signing credential belongs to a different environment")
     path.unlink(missing_ok=True)

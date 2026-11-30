@@ -40,7 +40,7 @@
 | [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。既存環境ではLocked WORMの実値を読み戻す。7日でロック済みの環境を21日の設定で更新するには、承認を得たうえで先に保持期間を延長する。21日を超えて保護されている既存Blobには、有効な保護期限を適用する。 `stg` と `dev` の層移行・復元・削除の試験は初回受入で開始できる。 [短期ライフサイクルの受入](../../setup/14-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。既存環境ではLocked WORMの実値を読み戻す。7日でロック済みの環境を21日の設定で更新するには、承認を得たうえで先に保持期間を延長する。21日を超えて保護されている既存Blobには、有効な保護期限を適用する。 `stg` と `dev` の層移行・復元・削除の試験は初回受入で開始できる。 [短期ライフサイクルの受入](../../setup/16-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 

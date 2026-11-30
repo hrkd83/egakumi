@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from uuid import UUID
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'apps/credential-broker/deploy'))
 import broker_deployment as deploy
 from deployment.helpers import credential_image as image
 from deployment.helpers import cleanup
+from deployment.helpers.apim_naming import apim_name
 from tests.identity.test_credential_pool_deployment import configured
 
 DIGEST = 'sha256:' + 'a' * 64
@@ -25,24 +27,37 @@ DIGEST = 'sha256:' + 'a' * 64
 
 def fixture():
     config = configured()
+    config['sqlAdministration'] = {'entraDbaGroupId': str(UUID(int=70, version=4)), 'entraDbaGroupName': 'Synthetic DBA Group'}
     base = '/subscriptions/' + config['subscriptionId']
     stem, groups = config['resourceStem'], config['resourceGroupNames']
     identity = base + '/resourceGroups/' + groups['id'] + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
     broker = {
         'applicationName': 'ca-' + stem + '-credentials', 'resourceGroup': groups['svc'],
         'sqlServer': 'sql-' + stem + '.database.windows.net', 'database': 'sqldb-' + stem + '-credentials',
-        'runtimeIdentity': {'id': identity + 'id-' + stem + '-credential-broker',
+        'runtimeIdentity': {'id': identity + 'id-' + stem + '-credential-broker', 'name': 'id-' + stem + '-credential-broker',
                             'principalId': '12345678-1234-4234-8234-123456789001',
                             'clientId': '12345678-1234-4234-8234-123456789002'},
-        'schemaIdentity': {'id': identity + 'id-' + stem + '-credential-schema',
+        'schemaIdentity': {'id': identity + 'id-' + stem + '-credential-schema', 'name': 'id-' + stem + '-credential-schema',
                            'principalId': '12345678-1234-4234-8234-123456789003',
                            'clientId': '12345678-1234-4234-8234-123456789004'},
+        'reconcileIdentity': {'id': identity + 'id-' + stem + '-credential-reconcile', 'name': 'id-' + stem + '-credential-reconcile',
+                              'principalId': str(UUID(int=71, version=4)), 'clientId': str(UUID(int=72, version=4))},
         'environmentName': 'cae-' + stem + '-broker', 'registryName': 'acr' + stem.replace('-', ''),
         'brokerKeySecretUri': 'https://vault.invalid/secrets/key', 'oidcSecrets': [],
         'apimPrincipalId': '12345678-1234-4234-8234-123456789005',
     }
-    state = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')}
-    state['outputs'] = {'credentialBroker': broker, 'managementVm': {
+    server_id = base + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.Sql/servers/sql-' + stem
+    broker['databaseId'] = server_id + '/databases/' + broker['database']
+    roles = base + '/providers/Microsoft.Authorization/roleDefinitions/'
+    foundation = {field: copy.deepcopy(broker[field]) for field in ('runtimeIdentity', 'schemaIdentity', 'reconcileIdentity', 'databaseId')}
+    foundation.update(sqlServerId=server_id, databaseName=broker['database'], credentialManagerRoleIds={
+        'broker': roles + str(UUID(int=73, version=4)), 'reconcile': roles + str(UUID(int=74, version=4))})
+    foundation.update(resourceGroup=groups['svc'], apimName=apim_name(config), brokerEnvironmentName=broker['environmentName'])
+    oidc_name = 'id-' + stem + '-credential-oidc'
+    foundation['credentialOidcIdentity'] = {'id': identity + oidc_name, 'name': oidc_name,
+        'clientId': str(UUID(int=75, version=4)), 'principalId': str(UUID(int=76, version=4))}
+    state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
+    state['outputs'] = {'credentialBroker': broker, 'gatewayFoundation': foundation, 'managementVm': {
         'id': base + '/resourceGroups/' + groups['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + stem + '-mgmt'}}
     return config, state
 

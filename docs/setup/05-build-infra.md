@@ -1,12 +1,12 @@
-# 08. azd upで共用基盤を構築する
+# 05. azd upで共用基盤を構築する
 
-前：[07. 構築パラメーター](07-params.md) · [README](../../README.md) · 次：[09. egakumi-apiを更新](09-update-egakumi-api.md)
+前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. ハブ＆スポーク（任意）](06-hub-spoke.md) · [07. SQLユーザーの準備](07-sql-bootstrap.md)
 
-第02〜04章で登録したEntraアプリと[公開DNS](05-public-dns.md)、環境別paramsを使い、`azd up`で共用基盤を作ります。このリポジトリの`azd up`は共用基盤の準備で終了します。`azd provision`でも同じ工程を実行できます。基盤はAPIM本体、Portal用の仮Container Appと、API OBO用・Portal署名用の公開証明書を準備します。証明書のEntra登録、GatewayのAPI公開、Portal本体の配備は第09〜12章で行います。
+[公開DNS](02-public-dns.md)と環境別paramsを使い、`azd up`で共用基盤を作ります。`azd provision`でも同じ工程を実行できます。基盤はAPIM本体、Portal用の仮Container App、Portal・Broker用のDB、Gateway OBO・Credential本人確認・Portal認証の専用マネージドIDを準備します。Entraアプリは第08〜11章で登録し、第12〜13章でAPIMのプロバイダー準備と信頼設定を完了します。GatewayとPortal本体は第14〜15章で配備します。
 
-この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第05章](05-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
+この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
-## 8-1. 実行フォルダと入力を確認する
+## 5-1. 実行フォルダと入力を確認する
 
 第01章でcloneしたリポジトリのルート（`azure.yaml`のあるフォルダ）で操作します。新しいターミナルを使う場合は、自社の設定表から第1章の`DEPLOY_*`変数を設定し直してください。
 
@@ -24,32 +24,32 @@ python3 scripts/deployment/lifecycle.py validate
 
 `valid: true`、導出された5RG、公開APIの設定状態を確認します。`WORKFORCE_CONFIG`は基盤構築・撤去が読むparamsの入口です。個人用・過去試験用の`.local/<environment>/state/`内の合成設定や、他人のID・URLを含む設定を使いません。
 
-paramsの`services.apimInstanceId`は第1章の初回prepareが公開マーカー`<AUTO_GENERATED_APIM_INSTANCE_ID>`を6文字IDへ置換して保存した値を使います。未解決マーカーは配備入力として受け付けません。第03章で算出したCM戻り先がEntraに保存されていることを確認してください。構築や途中再開で識別子を生成し直すことはありません。撤去後の新規構築は[新しいAPIM識別子を準備](../operations/teardown.md#撤去後に新しく構築する)してから、この章を進めます。
+paramsの`services.apimInstanceId`は第1章の初回prepareが公開マーカー`<AUTO_GENERATED_APIM_INSTANCE_ID>`を6文字IDへ置換して保存した値を使います。構築や途中再開で識別子を生成し直すことはありません。撤去後の新規構築は[新しいAPIM識別子を準備](../operations/teardown.md#撤去後に新しく構築する)してから、この章を進めます。
 
-標準APIの公開は[Gatewayの個別配備](12-deploy-gateway.md)で行います。基盤の初回入力では`portal.publicHostName`を設定し、`portal.authentication`は[第10章](10-egakumi-portal.md#登録情報をparamsに追加する)で追加します。
+基盤の初回入力には、Gateway・Portalの公開FQDNと、共通テナントのSQL管理者グループのObject ID・表示名を設定します。
 
-第01章で作成した環境別paramsを使います。`secrets/`・`state/`・`generated/`は同じ`.local/<environment>/`の下に置き、`.azure/`はazdだけが管理します。まだ秘密や配備記録がないことは正常です。第03章と第04章で用意したTools用とCredential用の各client secretを安全な保管先から非表示入力できる状態にし、第05章と第06章で確認したAzure DNS側Subscription IDとUAMIのリソースIDを用意します。DNS用IDの公開参照はparamsへ事前設定します。Entraのsecretをparams／configへ書き込まず、案内に従って非表示入力します。
+第01章で作成した環境別paramsを使います。`secrets/`・`state/`・`generated/`は同じ`.local/<environment>/`の下に置き、`.azure/`はazdだけが管理します。第02章と第03章で確認したDNS用Subscription ID、検証専用ゾーンとUAMIのリソースID、チャレンジ用CNAMEの宛先2件を[第04章](04-params.md#証明書検証の公開dns設定)で記入します。
 
-## 8-2. Azure CLIとazdの両方へログインする
+## 5-2. Azure CLIとazdの両方へログインする
 
 ```sh
-az login --tenant "$DEPLOY_AZURE_TENANT_ID"
+az login --tenant "$DEPLOY_TENANT_ID"
 az account set --subscription "$DEPLOY_SUBSCRIPTION_ID"
 az account show --query '{subscriptionId:id,tenantId:tenantId}' -o json
 
-azd auth login --tenant-id "$DEPLOY_AZURE_TENANT_ID"
+azd auth login --tenant-id "$DEPLOY_TENANT_ID"
 azd auth login --check-status
 ```
 
 `az` と `azd` の両方に同じ配備者アカウントでログインし、Tenant／Subscriptionがparamsと一致することを確認します。Event Hubs Captureを作成する際に必要な監査Storageの権限は `az` にログインした配備者を対象に確認し、実際の構築では `azd` の認証情報を使います。`DEPLOY_LOCATION`はネットワーク等の配置先で、Foundryの配置先はparamsの別項目です。
 
-## 8-3. azd環境を作る
+## 5-3. azd環境を作る
 
 初めて使うcloneで、新しいazd環境を作成します。azd環境名はparamsの`environmentName`と同じ値にします。
 
 ```sh
 azd env new "$DEPLOY_ENVIRONMENT"
-azd env set AZURE_TENANT_ID "$DEPLOY_AZURE_TENANT_ID"
+azd env set AZURE_TENANT_ID "$DEPLOY_TENANT_ID"
 azd env set AZURE_SUBSCRIPTION_ID "$DEPLOY_SUBSCRIPTION_ID"
 azd env set AZURE_LOCATION "$DEPLOY_LOCATION"
 ```
@@ -70,23 +70,18 @@ python3 scripts/deployment/lifecycle.py capacity
 
 検査の`verified`は、読めた範囲で既知の制限がなかったという結果です。実配備時のサービス容量やMicrosoft側のモデル利用制限まで保証しません。Claudeはazdの構築対象外で、専用のモデル配備・Marketplace確認・RP登録の実装はありません。構築後にGUIで手動追加します。
 
-## 8-4. azd upを実行し、対話入力する
-
-ローカルの通常ターミナルで実行し、対話を有効にします。基盤が正常終了した後、[第09章](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)と[第10章](10-egakumi-portal.md#azureポータルで操作する)で各アプリに公開証明書を登録します。
+## 5-4. azd upを実行する
 
 ```sh
-export AZD_NON_INTERACTIVE=false
 azd up --environment "$DEPLOY_ENVIRONMENT"
 echo "終了コード: $?"
 ```
 
-初回は次の順に案内されます。
+初回は次の項目を確認します。
 
 1. **端末の検査**：ツール・PowerShell依存と、params／環境の整合を確認。
-2. **Azure DNS用IDの確認**：paramsへ事前設定したDNS側Subscription IDとUAMIリソースIDを検査する。不足・不正な参照があれば構築前に停止する。
-3. **秘密入力の案内**：対象アプリ・取得元・保存先を表示し、ToolsのCM用とCredentialの本人確認用のclient secretを用途ごとに非表示入力する。DNS用の秘密入力はない。
-4. **端末の保護保存**：Tools用とCredential用のclient secretをそれぞれ `secrets/entra-client-secret.txt` と `secrets/entra-credential-secret.txt` へ保存し、POSIX権限600とする。同じsecret保存先を使うCM providerが複数ある場合は1回だけ入力する。
-5. **SSH鍵**：公開鍵・秘密鍵が両方ない場合だけ、`.local/<environment>/secrets/` へ管理VM用の鍵対を生成。有効な既存鍵は再利用し、秘密鍵はAzureへ送らない。
+2. **Azure DNSの確認**。DNS用Subscription、検証専用ゾーン、UAMI、CNAMEの宛先の入力を検査し、Azureのゾーンとチャレンジ用CNAMEを読み取って照合する。不足や不一致があれば構築前に停止する。
+3. **SSH鍵**：公開鍵・秘密鍵が両方ない場合だけ、`.local/<environment>/secrets/` へ管理VM用の鍵対を生成。有効な既存鍵は再利用し、秘密鍵はAzureへ送らない。
 
 基盤配備の直前には、所有RGと管理VMの正確なGET結果を確認します。VMが未作成の404の場合だけ、`management.adminUsername`のローカル認証用パスワードを生成し、`.local/<environment>/secrets/management-serial-credential.json`へ保護保存します。元の404・生成世代・基盤の配備への引き渡しの証跡は`.local/<environment>/state/management-serial-initialization.json`へ先に保存し、基盤には非秘密の内部世代だけを渡します。公開params/configにパスワードや作成フラグを追加せず、OSProfileへパスワードを渡しません。
 
@@ -96,15 +91,13 @@ echo "終了コード: $?"
 
 事前チェックは、配備先の一致、必要な秘密情報、追加配備の容量、監査データの保持保護、既存の通信・証明書・稼働アプリの維持を確認します。Azureの応答にある読取メタデータや空の既定値は、実際の設定に影響する項目と分けて扱います。
 
-既存の保護入力とAzure DNS用の公開IDが正常なら再利用します。形式検査だけでsecretの有効性やDNS権限を確認したとは扱いません。DNS用ID・権限の変更は[運用手順](../operations/secrets-and-certificates.md#dns用マネージドidと権限を更新する)を参照してください。
+構築前に[第02章](02-public-dns.md)でNS委任とCNAMEを外部から照会し、[第03章](03-dns-identity.md)でUAMIの有効な権限を確認します。Azure管理APIの読み戻しはAzure側の登録確認に使い、証明書発行の成功は公開TLS Jobで確認します。DNS用ID・権限の変更は[運用手順](../operations/secrets-and-certificates.md#dns用マネージドidと権限を更新する)を参照してください。
 
 ### 入力が保存される場所
 
 | 入力 | 対話直後 | 構築後・運用中 |
 | --- | --- | --- |
-| DNS用公開ID（Azure） | paramsの`certificate.azureDnsSubscriptionId`・`certificate.azureDnsManagedIdentityResourceId` | 証明書用ACA JobからDNS用UAMIを使い、DNS側のRBAC権限で更新 |
-| Tools client secret | `secrets/entra-client-secret.txt` | Graph委任接続のAPIM OAuth providerへsecure入力 |
-| Credential client secret | `secrets/entra-credential-secret.txt` | BrokerのOIDC本人確認専用。Key Vault経由で参照 |
+| DNSの参照 | paramsの`certificate.azureDnsSubscriptionId`、`certificate.azureDnsValidationZoneResourceId`、`certificate.azureDnsManagedIdentityResourceId`、`certificate.azureDnsChallengeAliases` | 証明書用ACA JobがDNS用UAMIで検証専用ゾーンのTXTを操作 |
 | Firewallの公開ルートCA証明書 | `secrets/firewall-root-ca.cer` | 事前配置した証明書をApp Gatewayのバックエンド検証に使用 |
 | 管理VMのSSH秘密鍵 | 端末のsecrets内 | 端末だけで保持。公開鍵だけをVMへ設定 |
 | 初期管理VMのローカル認証パスワード | `.local/<environment>/secrets/management-serial-credential.json`へ自動生成・保護保存 | 初回のsecure入力だけで設定。配備成功後にVM個体へ結び付け、既存VMの更新では上書きしない |
@@ -116,14 +109,14 @@ echo "終了コード: $?"
 
 `preprovision`は生成JSONを保護保存し、その相対パスだけをazd環境の`EGAKUMI_ARM_PARAMETERS_FILE`へ設定します。公開の`infra/main.bicepparam`をazdがhook後と配備直前に評価して、JSONの値を配備パラメーターへ渡します。秘密値を公開テンプレートへ埋め込んだり、azdの`.env`へ設定したりする必要はありません。通常はこの受渡しを手作業で設定しません。
 
-## 8-5. 基盤構築の完了を確認する
+## 5-5. 基盤構築の完了を確認する
 
 1. 基盤構築コマンドの終了コードが`0`であることと、今回の`postprovision`の成功を確認します。
 2. 今回更新された`.local/<environment>/state/latest.json`で、5つのリソースグループ、APIM、App Gateway、Foundry 4つとDocument Intelligence専用リソースの出力を対象環境と照合します。`foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow`、`documentIntelligence` の対応を確認し、`proj-<stem>` はlanguage用Foundryの配下で確認します。同じ環境の`state/public-dns.json`で、Gateway・Portal用Aエイリアスが対象のApp Gateway Public IPに接続されたことを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
-3. 今回の証明書Jobの成功を確認し、`.local/<environment>/generated/`に`gateway-obo-public.cer`と`portal-auth-public.cer`が揃ったことを確認します。両ファイルはEntra認証用の公開証明書です。App GatewayのHTTPSリスナーが使うACME証明書はKey Vaultに保存されます。
-4. Portal用のContainer AppにはMicrosoftのQuickstartイメージが載っています。この時点ではApp GatewayでPortalバックエンドが異常表示でも問題ありません。公開`/api/health`のHTTP 200は第13章のPortal本体配備後に確認します。
+3. 今回の`state/latest.json`で`outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity`を確認します。それぞれの`id`（Resource ID）、`clientId`、`principalId`を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
+4. Portal用のContainer AppにはMicrosoftのQuickstartイメージが載っています。この時点ではApp GatewayでPortalバックエンドが異常表示でも問題ありません。公開`/api/health`のHTTP 200は第15章のPortal本体配備後に確認します。
 
-後続の章でも同じ環境のparams・state・公開証明書を使います。同じ環境に対する構築・配備は順に実行します。基盤が完了したら[09. egakumi-apiを更新](09-update-egakumi-api.md)へ進みます。
+後続の章でも同じ環境のparams・stateを使います。企業ハブを接続する場合は[第06章](06-hub-spoke.md)、独立VNetの場合は[第07章](07-sql-bootstrap.md)へ進みます。
 
 モデルの実処理能力を試験する前に、対象サブスクリプションの承認済みクォータに応じて必要な配備の容量を調整します。基盤を再実行した場合は、配備名・モデル・版・SKUが一致し正常と確認できた既存配備の容量を保持します。既存配備を照合できない場合は原因を確認してから再開します。 [配備容量の変更手順](../operations/foundry.md#容量だけを変更する)
 
@@ -141,7 +134,7 @@ echo "終了コード: $?"
 
 標準API正本を常用で読み込み、接続先は作成済み基盤の出力からメモリー内で解決します。公開paramsにAPI一覧の選択欄は設けず、内部配列も書き戻しません。標準APIに必要なWAFの経路・本文形式と監査ログ等の情報は基盤工程へ先に反映します。
 
-`postprovision`は、第05章で準備したAzure Public DNSゾーンのGateway・Portal用Aエイリアスを、対象環境のAppGW Public IPリソースへ接続します。作成したAエイリアスは同じ環境の`state/public-dns.json`で照合します。
+`postprovision`は、App Gatewayが両公開名の証明書を配信することを確認してから、構築実行者の権限で公開ゾーンのGateway・Portal用Aエイリアスを対象環境のPublic IPリソースへ接続します。作成したAエイリアスは同じ環境の`state/public-dns.json`で照合します。
 
 APIMのドメイン・基盤更新は15分以上かかる場合があります。Developerでは更新中の通信も一時中断し得ます。コマンドを再起動せず、同じ更新の完了を待ちます。[Microsoftの更新仕様](https://learn.microsoft.com/azure/api-management/configure-custom-domain)
 

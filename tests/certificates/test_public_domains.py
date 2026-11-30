@@ -1,27 +1,32 @@
 """GatewayのFQDNと証明書対象を、Azure作成前に同じ設定から検査する。"""
 import unittest
+from uuid import UUID
 
 from tests.support.configuration_fixtures import configuration, fixture
 
 
 class PublicDomainTests(unittest.TestCase):
-    """ワイルドカードの一階層制約を守り、別システムの証明書を要求しない。"""
+    """公開名とDNS-01の委任先を正しく組にする。"""
 
     def test_omitted_certificate_names_cover_gateway_and_portal(self):
         config = configuration.normalize_configuration(fixture())
         self.assertEqual(config['certificate']['domainNames'], ['gateway.example.com', 'portal.example.com'])
         self.assertNotIn('managementApplication', config)
 
-    def test_wildcard_covers_gateway_and_keeps_requested_san(self):
+    def test_certificate_names_are_normalized_to_the_gateway_and_portal_order(self):
         raw = fixture()
-        raw['certificate']['domainNames'] = ['*.EXAMPLE.com']
+        certificate = raw['certificate']
+        certificate['domainNames'] = ['PORTAL.example.com', 'GATEWAY.example.com']
+        zone_scope, name = certificate['azureDnsValidationZoneResourceId'].rsplit('/', 1)
+        certificate['azureDnsValidationZoneResourceId'] = f'{zone_scope}/{name.upper()}'
+        aliases = dict(certificate['azureDnsChallengeAliases'])
+        certificate['azureDnsChallengeAliases']['gateway'] = aliases['gateway'].upper()
         config = configuration.normalize_configuration(raw)
-        self.assertEqual(config['certificate']['domainNames'], ['*.example.com'])
-        self.assertEqual(config['gateway']['publicHostName'], 'gateway.example.com')
-        self.assertEqual(config['portal']['publicHostName'], 'portal.example.com')
-        self.assertNotIn('managementAllowedFqdns', config['network']['firewall'])
+        self.assertEqual(config['certificate']['domainNames'], ['gateway.example.com', 'portal.example.com'])
+        self.assertEqual(config['certificate']['azureDnsValidationZoneResourceId'], f'{zone_scope}/{name}')
+        self.assertEqual(config['certificate']['azureDnsChallengeAliases'], aliases)
 
-    def test_certificate_must_cover_gateway_without_apex_or_deeper_wildcard_expansion(self):
+    def test_certificate_requires_exact_hosts_for_independent_cname_delegation(self):
         for api_host, names in (
             ('example.com', ['*.example.com']),
             ('api.region.example.com', ['*.example.com']),
@@ -48,6 +53,26 @@ class PublicDomainTests(unittest.TestCase):
             with self.subTest(names=names), self.assertRaisesRegex(
                     configuration.ConfigurationError, 'certificate.domainNames'):
                 configuration.normalize_configuration(raw)
+
+    def test_validation_zone_and_aliases_are_scoped_and_distinct(self):
+        for field, transform in (
+            ('azureDnsValidationZoneResourceId', lambda cert: cert.update(
+                azureDnsValidationZoneResourceId=cert['azureDnsValidationZoneResourceId'].replace(
+                    cert['azureDnsSubscriptionId'], str(UUID(int=23, version=4))))),
+            ('azureDnsChallengeAliases', lambda cert: cert['azureDnsChallengeAliases'].update(
+                portal=cert['azureDnsChallengeAliases']['gateway'].upper())),
+            ('azureDnsChallengeAliases', lambda cert: cert['azureDnsChallengeAliases'].update(
+                gateway='unrelated.example.com')),
+        ):
+            raw = fixture()
+            transform(raw['certificate'])
+            with self.subTest(field=field), self.assertRaisesRegex(configuration.ConfigurationError, field):
+                configuration.normalize_configuration(raw)
+        raw = fixture()
+        cert = raw['certificate']
+        cert['azureDnsValidationZoneResourceId'] = cert['azureDnsValidationZoneResourceId'].rsplit('/', 1)[0] + '/example.com'
+        with self.assertRaisesRegex(configuration.ConfigurationError, 'must be separate from the public hostnames'):
+            configuration.normalize_configuration(raw)
 
 
 if __name__ == '__main__':

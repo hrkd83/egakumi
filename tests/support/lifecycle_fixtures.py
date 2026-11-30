@@ -10,7 +10,6 @@ from unittest import mock
 
 from deployment import lifecycle
 from deployment.helpers import cleanup
-from deployment.helpers import prepare_secrets as secret_preparation
 from deployment.helpers import private_permissions
 from deployment.helpers.configuration import normalize_configuration
 from deployment.helpers.paths import local_paths
@@ -65,7 +64,7 @@ class LifecycleFixture:
         self.config["management"]["sshPublicKeyFile"] = str(self.paths.secrets / "management-ssh.pub")
         # 対話準備hookに将来分岐が増えても、実ユーザーの秘密ファイルを
         # 読み書きさせない。すべての秘密参照を同じ一時フォルダーへ閉じ込める。
-        secret_fields = {"pluginArgumentsFile", "clientSecretFile"}
+        secret_fields = {"pluginArgumentsFile"}
         paths_seen = {}
 
         def isolate_secret_paths(value):
@@ -106,7 +105,8 @@ class LifecycleFixture:
             self.addCleanup(acl.stop)
         # Serialの所有・世代・DACLは専用結合試験で検査する。他のhook試験には
         # VM/RGのHTTP要求やnative ACL processを追加せず、入口の呼出しだけを残す。
-        for name, value in (("_prepare_management_serial_password", ""),
+        for name, value in (("_verify_acme_dns", None),
+                            ("_prepare_management_serial_password", ""),
                             ("_confirm_management_serial_target", None),
                             ("_bind_management_serial_password", None),
                             ("require_serial_storage_permissions", None),
@@ -168,18 +168,12 @@ class LifecycleFixture:
             return_value={"status": "available-for-create", "name": "apim-" + self.config["resourceStem"] + "-abc123"})
         self.apim_name = apim_name.start()
         self.addCleanup(apim_name.stop)
-        # 既存hookの単体試験はDNS選択を無操作にします。専用の結合ケース以外が
-        # 誤って実ユーザーのparamsを書き換えないよう、公開設定の再保存も隔離します。
-        selector = mock.patch.object(lifecycle, "select_dns_provider", side_effect=lambda source, config: config, create=True)
-        self.dns_selection = selector.start()
-        self.addCleanup(selector.stop)
         dns = mock.patch.object(lifecycle, "configure_public_dns", return_value={"status": "configured"})
         self.public_dns = dns.start()
         self.addCleanup(dns.stop)
         for module, name, settings in (
             ("deployment.helpers.certificate_jobs", "complete_initial_certificates", {
-                "return_value": {"imageDigest": "synthetic-digest", "tls": {}, "portal": {}}}),
-            ("deployment.helpers.portal_auth_certificate", "store_initial_certificate", {}),
+                "return_value": {"imageDigest": "synthetic-digest", "tls": {}}}),
             ("deployment.lifecycle", "deploy_public_ingress", {
                 "side_effect": lambda config, outputs, *args: {"publicUrl": outputs["endpoints"]["public"]}}),
             ("deployment.lifecycle", "observe_initial_certificate", {}),

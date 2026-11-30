@@ -1,7 +1,7 @@
 # The Python entry point holds and renews the Blob lease for this process.
 param(
-    [ValidateSet('tls', 'portal')][string]$Mode,
-    [ValidateSet('initial', 'renew', 'check', 'prepare', 'inspect', 'activate', 'retire')][string]$Action,
+    [ValidateSet('tls')][string]$Mode,
+    [ValidateSet('initial', 'renew', 'check')][string]$Action,
     [switch]$LibraryOnly
 )
 Set-StrictMode -Version Latest
@@ -99,84 +99,11 @@ function Set-CertificateJobChainTrust(
     $Chain.ChainPolicy.CustomTrustStore.AddRange($anchors)
 }
 
-function Invoke-PortalJobCheckpoint([string]$Method, [hashtable]$State = $null) {
-    $origin = $env:CERTIFICATE_STORAGE_URL
-    $container = $env:CERTIFICATE_PORTAL_STATE_CONTAINER
-    $storage = [Uri]$origin
-    if (-not $storage.IsAbsoluteUri -or $storage.Scheme -ne 'https' -or -not $storage.IsDefaultPort -or
-        $storage.UserInfo -or $storage.Query -or $storage.Fragment -or $storage.AbsolutePath -ne '/' -or
-        $storage.Host -cnotmatch '^[a-z0-9]{3,24}\.blob\.core\.windows\.net$' -or
-        $container -cnotmatch '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$') { throw 'Invalid job checkpoint endpoint' }
-    $stateObject = if ($env:CERTIFICATE_PORTAL_STATE_OBJECT) { $env:CERTIFICATE_PORTAL_STATE_OBJECT } else { 'portal' }
-    if ($stateObject -cnotin @('portal', 'gateway-obo')) { throw 'Invalid certificate checkpoint object' }
-    $uri = "$origin/$container/state/$stateObject.json"
-    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($Method), $uri)
-    $client = New-CertificateHttpClient
-    try {
-        $token = Get-CertificateJobToken 'Storage' $env:CERTIFICATE_CLIENT_ID
-        $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token.access_token)
-        $request.Headers.Add('x-ms-version', '2023-11-03')
-        $request.Headers.Add('x-ms-date', [DateTime]::UtcNow.ToString('R', [Globalization.CultureInfo]::InvariantCulture))
-        if ($Method -eq 'PUT') {
-            $request.Headers.Add('x-ms-blob-type', 'BlockBlob')
-            $json = $State | ConvertTo-Json -Depth 15 -Compress
-            if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 524288) { throw 'Portal certificate checkpoint is too large' }
-            $request.Content = [Net.Http.StringContent]::new($json, [Text.Encoding]::UTF8, 'application/json')
-        }
-        $response = $client.SendAsync($request).GetAwaiter().GetResult()
-        try {
-            if ($Method -eq 'GET' -and [int]$response.StatusCode -eq 404) { return @{} }
-            if (-not $response.IsSuccessStatusCode) { throw 'Portal certificate checkpoint is unavailable' }
-            if ($Method -eq 'GET') {
-                $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-                if ([Text.Encoding]::UTF8.GetByteCount($content) -gt 524288) { throw 'Portal certificate checkpoint is too large' }
-                $parsed = $content | ConvertFrom-Json -AsHashtable
-                if ($parsed -isnot [System.Collections.IDictionary]) { throw 'Portal certificate checkpoint is malformed' }
-                return $parsed
-            }
-        } finally { $response.Dispose() }
-    } finally { $request.Dispose(); $client.Dispose() }
-}
-
-function Get-PortalJobConfiguration([string]$Configuration, [string]$ArgumentsJson, [string]$SelectedAction) {
-    $settings = $Configuration | ConvertFrom-Json -AsHashtable
-    if ($settings -isnot [System.Collections.IDictionary]) { throw 'Invalid Portal certificate job configuration' }
-    $arguments = if ($ArgumentsJson) { $ArgumentsJson | ConvertFrom-Json -AsHashtable } else { @{} }
-    if ($arguments -isnot [System.Collections.IDictionary]) { throw 'Invalid Portal certificate operation input' }
-    $allowed = switch ($SelectedAction) {
-        'initial' { @() }
-        'prepare' { @('requestId', 'currentKeyId') }
-        'inspect' { @('certificateId') }
-        'activate' { @('certificateId') }
-        'retire' { @('certificateId', 'currentKeyId') }
-        default { throw 'Invalid Portal certificate operation' }
-    }
-    if ($arguments.Count -ne @($allowed | Where-Object { $null -ne $_ }).Count) { throw 'Invalid Portal certificate operation input' }
-    foreach ($key in $arguments.Keys) {
-        if ($key -cnotin $allowed -or $arguments[$key] -isnot [string] -or -not $arguments[$key]) {
-            throw 'Invalid Portal certificate operation input'
-        }
-        $settings[$key] = $arguments[$key]
-    }
-    return ($settings | ConvertTo-Json -Depth 15 -Compress)
-}
-
 if ($LibraryOnly) { return }
 try {
-    if ($Mode -eq 'tls') {
-        $workerAction = if ($Action -eq 'initial') { 'Install' } else { 'Renew' }
-        if ($Action -notin @('initial', 'renew', 'check') -or
-            ($Action -ne 'renew' -and $env:CERTIFICATE_ROTATE_FROM_THUMBPRINT)) { throw 'Invalid TLS operation' }
-        & '/app/certificate.ps1' -Action $workerAction -PublicConfigJson $env:CERTIFICATE_CONFIG_JSON -ContainerJob -CheckOnly:($Action -eq 'check') -RotateFromThumbprint $env:CERTIFICATE_ROTATE_FROM_THUMBPRINT
-        exit $LASTEXITCODE
-    }
-    $actionMap = @{ initial = 'Initialize'; prepare = 'Prepare'; inspect = 'Inspect'; activate = 'Activate'; retire = 'Retire' }
-    $configuration = Get-PortalJobConfiguration $env:CERTIFICATE_CONFIG_JSON $env:CERTIFICATE_ARGUMENTS_JSON $Action
-    if ($env:CERTIFICATE_PORTAL_STATE_OBJECT -and ($env:CERTIFICATE_PORTAL_STATE_OBJECT -cne 'gateway-obo' -or
-        $Action -cne 'initial' -or ($configuration | ConvertFrom-Json).certificateName -cne 'gateway-obo')) {
-        throw 'Invalid Gateway OBO certificate operation'
-    }
-    & '/app/portal-auth-certificate.ps1' -Action $actionMap[$Action] -ConfigJson $configuration -ContainerJob
+    $workerAction = if ($Action -eq 'initial') { 'Install' } else { 'Renew' }
+    if ($Action -ne 'renew' -and $env:CERTIFICATE_ROTATE_FROM_THUMBPRINT) { throw 'Invalid TLS operation' }
+    & '/app/certificate.ps1' -Action $workerAction -PublicConfigJson $env:CERTIFICATE_CONFIG_JSON -ContainerJob -CheckOnly:($Action -eq 'check') -RotateFromThumbprint $env:CERTIFICATE_ROTATE_FROM_THUMBPRINT
     exit $LASTEXITCODE
 } catch {
     Write-Output 'CERTIFICATE_STAGE:job-configuration'

@@ -10,9 +10,11 @@ import { createClientAssertion } from "./client-assertion.ts";
  * Microsoftへの認証要求とSQL保存の方針を、実行環境の値から組み立てます。
  * @param environment - サーバーで検証済みの認証設定。
  * @param database - 実行時のSQLアダプター。テストでは専用アダプターを指定できます。
+ * @param clientAssertion - サーバー側のコード交換時にPortal自身の資格情報を取得します。
  * @returns Better Authの設定。構築した時点ではSQL接続や外部通信を行いません。
  */
-export function createPortalAuthOptions(environment: AuthEnvironment, database: BetterAuthOptions["database"]) {
+export function createPortalAuthOptions(environment: AuthEnvironment, database: BetterAuthOptions["database"],
+  clientAssertion = createClientAssertion(environment.authIdentityClientId)) {
   return {
     appName: "egakumi AI Gateway",
     logger: portalAuthLogger,
@@ -26,9 +28,7 @@ export function createPortalAuthOptions(environment: AuthEnvironment, database: 
     socialProviders: {
       microsoft: {
         clientId: environment.microsoftClientId,
-        ...(environment.certificate
-          ? { clientAssertion: createClientAssertion(environment.microsoftTenantId, environment.microsoftClientId, environment.certificate) }
-          : { clientSecret: environment.microsoftClientSecret }),
+        clientAssertion,
         tenantId: environment.microsoftTenantId,
         disableDefaultScope: true,
         scope: ["openid", "profile", "email"],
@@ -38,7 +38,6 @@ export function createPortalAuthOptions(environment: AuthEnvironment, database: 
         getUserInfo: createMicrosoftProfileResolver({
           clientId: environment.microsoftClientId,
           tenantId: environment.microsoftTenantId,
-          requiredAppRole: environment.requiredAppRole,
         }),
       },
     },

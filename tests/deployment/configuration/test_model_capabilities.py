@@ -7,7 +7,7 @@ CORE = REPOSITORY
 from catalog.model_capabilities import apply_model_capabilities, load_model_capabilities
 from catalog.standard_apis import load_api_definitions, API_DEFINITION_DIRECTORY
 from deployment.helpers.configuration import _apis, ConfigurationError
-from tests.gateway.publication.test_api_contract_configuration import contract, TENANT
+from tests.gateway.publication.test_api_contract_configuration import contract
 
 
 class ModelCapabilitiesTests(unittest.TestCase):
@@ -33,14 +33,14 @@ class ModelCapabilitiesTests(unittest.TestCase):
         api = contract()
         outer = api["authorization"]["operationConstraints"]["chat-completions"]
         outer.update(maxOutputTokens=128000, maxOutputTokensByModel={"text-model": 128000, "vision-model": None}, outputTokenLimitKinds={"text-model": "documented", "vision-model": "dynamic"})
-        result = _apis([api], TENANT, {"text-model", "vision-model"}, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})[0]["authorization"]["operationConstraints"]["chat-completions"]
+        result = _apis([api], {"text-model", "vision-model"}, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})[0]["authorization"]["operationConstraints"]["chat-completions"]
         self.assertEqual(result["maxOutputTokens"], 128000)
         self.assertEqual(result["maxOutputTokensByModel"], {"text-model": 128000, "vision-model": None})
         self.assertNotIn("maxOutputTokensByModel", result["modelSettings"]["text-model"])
         for change in [lambda item: item["maxOutputTokensByModel"].update(other=1), lambda item: item["maxOutputTokensByModel"].update({"text-model": None}), lambda item: item["outputTokenLimitKinds"].clear()]:
             broken = copy.deepcopy(api); change(broken["authorization"]["operationConstraints"]["chat-completions"])
             with self.assertRaises(ConfigurationError):
-                _apis([broken], TENANT, {"text-model", "vision-model"}, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})
+                _apis([broken], {"text-model", "vision-model"}, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})
 
     def test_missing_model_capability_is_not_replaced_with_512(self):
         apis = load_api_definitions(API_DEFINITION_DIRECTORY)

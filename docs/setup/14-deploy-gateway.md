@@ -1,6 +1,6 @@
-# 12. Gatewayを個別配備する
+# 14. Gatewayを個別配備する
 
-前：[10. egakumi-portalを新規登録](10-egakumi-portal.md) · [11. ハブ＆スポーク（任意）](11-hub-spoke.md) · [README](../../README.md) · 次：[13. Portalの個別配備](13-deploy-portal.md)
+前：[13. Graph用のフェデレーション資格情報を登録](13-entra-graph-federation.md) · [README](../../README.md) · 次：[15. Portalの個別配備](15-deploy-portal.md)
 
 基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。購読キーの例外発行は基盤管理者がAzureポータルで行う。APIMは各バックエンドへ転送し、要求のメタデータをLog Analyticsへ記録する。 [購読キーの運用](../operations/access-and-keys.md) · [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
@@ -11,22 +11,15 @@
 
 対応表をAzure SQLで管理し、同じ本人には同じCM接続を再利用する。クライアントは論理名`graph-delegated`を指定し、基盤が設定されたプールから割当先を選ぶ。共通configの初期`pool.count=12`・`pool.capacity=8000`を使い、内部の物理名`graph-delegated-a`〜`graph-delegated-l`を保持する。UPNは表示と初期命名に使い、本人確認にはEntraのテナントID・オブジェクトIDを使う。
 
-本書は[第07章](07-params.md)で作成した`DEPLOY_PARAMS_FILE`と、第1章で決めた`DEPLOY_ENVIRONMENT`を使う。別のターミナルでは、実際に構築した環境の値を設定し直す。
+本書は[第04章](04-params.md)で用意し、第08〜11章でアプリ登録情報を追記した`DEPLOY_PARAMS_FILE`と、第1章で決めた`DEPLOY_ENVIRONMENT`を使う。
 
-## 1. Entraの戻り先を確認する
+## 1. APIMとEntraの引き継ぎを確認する
 
-[Tools](03-entra-tools.md)と[Credential](04-entra-credential.md)の登録内容と、それぞれのWeb戻り先を確認する。
-
-| アプリ | 戻り先 | 用途 |
-| --- | --- | --- |
-| egakumi-tools | `https://authorization-manager.consent.azure-apim.net/redirect/apim/<APIM_NAME>` | 購読キー利用者のGraph委任接続とCMの更新 |
-| egakumi-credential | `https://<GATEWAY_HOST>/auth/connections/browser/identity-callback` | 接続窓口の本人確認 |
-
-両者のclient secretの保護ファイル参照を確認する。GraphのBearer呼び出しでは、そのトークンの宛先のegakumi-apiに登録した証明書をBrokerで使う。
+[第12章](12-apim-providers.md)のAPIMプロバイダー準備と、[第13章](13-entra-graph-federation.md)のEntra照合が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
 
 ## 2. 本人接続の設定を確認する
 
-paramsの`credentialProviders.graphDelegated`にはClient IDを設定する。共通configの同じ項目には表示名・scope・pool・秘密ファイル名を置く。`config.gateway.authentication.credentialLogin`にはprovider選択・セッション設定・Credentialアプリ用の秘密ファイル名を置く。標準の論理名`graph-delegated`とtenantは固定資材から導出する。追加providerは双方の`additional[]`で定義と登録を論理名照合する。最終構成の本人確認には`gateway.authentication.credentialLogin.identity`を必須とする。
+paramsの`credentialProviders.graphDelegated`にはGraph用アプリのClient IDを設定する。共通configでは表示名とプール設定を管理する。`config.gateway.authentication.credentialLogin`にはプロバイダー選択とセッション設定を置く。標準の論理名は`graph-delegated`で、テナントには共通の`tenantId`を使う。最終構成の本人確認には`gateway.authentication.credentialLogin.identity`を必須とする。
 
 ```bash
 python3 scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"
@@ -34,11 +27,11 @@ python3 scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"
 
 Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` で指定する。バックアップ・ゾーン冗長化は[サービス別config](../../infra/config/capacity/azure-sql.json)の `credentialBroker` に従う。
 
-## 3. 基盤と証明書の準備完了を確認する
+## 3. 基盤とSQLユーザーの準備完了を確認する
 
-[基盤構築](08-build-infra.md)が完了し、同じ環境の`.local/<environment>/state/latest.json`に今回の出力があることを確認する。[egakumi-apiの更新](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)が済み、OBO用公開証明書の登録とGraphの委任`User.Read`への管理者同意を確認する。企業ハブを使う場合は[第11章](11-hub-spoke.md)の通信確認を終えてから配備する。
+[基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、[第07章のDBユーザー準備](07-sql-bootstrap.md)が完了したことを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。企業ハブを使う場合は[第06章](06-hub-spoke.md)の通信を確認する。
 
-共通基盤とGatewayの設定は同じparams・保護stateを使う。credentials DB、CM、Broker、照合ジョブ、APIM APIはGateway工程が担当する。
+共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
 SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
 
@@ -61,9 +54,9 @@ python3 scripts/deployment/deploy_gateway.py \
 
 1. 共通基盤の実IDを確認し、認証窓口の公開ソースだけを既存管理VMへ転送する。params・secrets・個人セッションはイメージへ含めない。
 2. 管理VMへACRスコープの組み込み`AcrPush`を一時付与し、イメージを作成して非公開ACRへ登録する。実際のdigestを取得し、そのビルドで作成した一時Run Commandと一時権限を回収する。
-3. credentials DB、認証窓口の実行用ID、CMプロバイダー・必要な組み込みロール、専用鍵とAPIMの名前付きの値・バックエンドを配備する。
-4. 同じdigestのSQL初期化ジョブを実行し、テーブル・プール台帳・実行用IDのSQL権限を準備する。初回はスキーマ版4まで適用する。同じ資材で再試行する場合は適用済みのスキーマ、本人対応、取引・セッション、CMプールを引き継ぐ。
-5. SQL初期化に成功してからContainer Appと定期照合ジョブを配備し、認証窓口の正常起動を確認する。Startup・Readiness・Liveness probeは`/health/gateway-caller-v1`でSQL版4とユーザー主体用の列を検査する。初期化に失敗した場合はアプリ更新とAPI登録を停止する。
+3. 基盤のDBとマネージドIDを参照し、第12章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
+4. 第07章で用意したDBユーザーで同じdigestのSQL初期化ジョブを実行し、テーブルとプール台帳を準備する。初回はスキーマ版4まで適用する。同じ資材で再試行する場合は適用済みのスキーマ、本人対応、取引・セッション、CMプールを引き継ぐ。
+5. SQL初期化に成功してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup・Readiness・Liveness probeは`/health/gateway-caller-v1`でSQL版4とユーザー主体用の列を検査する。初期化に失敗した場合はアプリ更新とAPI登録を停止する。
 6. API・バックエンド・Product・ポリシーを登録する。購読キーは[例外発行の運用](../operations/access-and-keys.md)に沿って管理者が発行する。必要な診断ログと初期サンプルの整理も行う。
 
 初回配備とステージ開始前の再試行では、APIMが作成した既定のEcho APIを読み取りで確認する。対象APIMの初期リビジョンだけを許容し、業務APIの配備が確認できてから既存のサンプル整理処理を実行する。[Microsoft Learnの既定Echo APIの例](https://learn.microsoft.com/en-us/azure/api-management/how-to-deploy-self-hosted-gateway-kubernetes-opentelemetry#generate-and-consume-the-opentelemetry-metrics)
@@ -72,11 +65,11 @@ python3 scripts/deployment/deploy_gateway.py \
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 
-ACR・SQLの公開アクセスは無効のまま。追加の常設VMやカスタムロールは作らない。実行者には管理VMのRun Command操作、対象資源の配備、必要なスコープでのロール割当・解除権限が必要。`Owner`、または`Contributor`と`Role Based Access Control Administrator`等の組み込みロールの組合せを使う。通常実行用IDへ`AcrPush`やSQL管理者権限は付けない。
+実行者には管理VMのRun Command操作、対象資源の配備、必要なスコープでのロール割当・解除権限が必要。`Owner`、または`Contributor`と`Role Based Access Control Administrator`等の組み込みロールの組合せを使う。Brokerと定期照合ジョブには、基盤で定義した専用のAPIMロールを対象プロバイダーのスコープに割り当てる。
 
 コマンドが終了コード`0`で完了し、今回更新された`.local/<environment>/state/gateway-deployment.json`が`status: deployed`になることを確認する。イメージ作成と一時資源の回収状況は、同じディレクトリの`credential-broker-build.json`に記録する。基盤の配備記録`latest.json`は後続のPortal配備でも使う。
 
-Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。Gatewayの完了後に[Portalを個別配備する](13-deploy-portal.md)。
+Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。Gatewayの完了後に[Portalを個別配備する](15-deploy-portal.md)。
 
 継続配備では`.github/workflow-templates/gateway.yml.example`が同じコマンドを使う。`--image-digest`は別途作成済みのイメージを指定する場合に使い、通常の初期構築では指定しない。
 
@@ -84,7 +77,7 @@ Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修�
 
 API登録は手順4に含まれるため、別の登録コマンドは不要。配備完了と、Microsoftサインイン・Graphの実通信は分けて確認する。
 
-[本人接続の手順](../reference/identity/credential-manager-login.md)に沿って、購読キーを付けたGraph APIの呼び出しから始める。セッションがないときの409に含まれる認証URLを利用者へ案内し、アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。全体の疎通は[第14章](14-verify-deployment.md)で確認する。
+[本人接続の手順](../reference/identity/credential-manager-login.md)に沿って、購読キーを付けたGraph APIの呼び出しから始める。セッションがないときの409に含まれる認証URLを利用者へ案内し、アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。全体の疎通は[第16章](16-verify-deployment.md)で確認する。
 
 共通ポリシーの反映先は、APIMの「API」→「すべてのAPI」のポリシー。定義は`apps/api-gateway/policies/service.xml`、適用処理は`apps/api-gateway/deploy/api_publication.py`、認証関連の生成処理は`scripts/deployment/helpers/apim_authentication.py`にある。
 

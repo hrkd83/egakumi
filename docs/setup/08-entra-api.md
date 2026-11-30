@@ -1,14 +1,14 @@
-# 02. egakumi-apiを登録し、Gateway.Invokeを公開する
+# 08. egakumi-apiを登録し、Gateway.Invokeを公開する
 
-前：[01. 事前準備](01-prerequisites.md) · [README](../../README.md#新規クローンから構築する) · 次：[03. egakumi-toolsの登録](03-entra-tools.md)
+前：[07. SQLユーザーの準備](07-sql-bootstrap.md) · [README](../../README.md#新規クローンから構築する) · 次：[09. egakumi-credentialを登録](09-entra-credential.md)
 
-APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を準備します。このページは一般化した登録手順であり、特定環境での作業完了や接続成功を示す記録ではありません。
+APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を、[基盤構築](05-build-infra.md)後に新規登録します。Graph OBO用マネージドIDのフェデレーション資格情報も、この章で登録します。
 
-**APIM入口は購読キーの提示を優先し、キーなしのBearer要求をEntraで認可します。** HTTP・WebSocket・MCP・Realtime・CMを含む業務APIの対象は正本から自動生成します。APIMポリシー、本人別利用上限・監査、専用Productの生成と公開controllerは資材の実装範囲です。この全API対応の変更はAzureへ再配備しておらず、登録だけではBearer認可を利用できません。対象環境への反映、呼出元クライアントの設定と接続受入を別途確認します。BearerによるGraph呼び出しでは、このAPIアプリの証明書と委任権限を使ってBrokerがOBO交換します。
+**APIM入口は購読キーの提示を優先し、キーなしのBearer要求をEntraで認可します。** HTTP・WebSocket・MCP・Realtime・CMを含む業務APIの対象は正本から自動生成します。APIMポリシー、本人別利用上限・監査、専用Productの生成と公開controllerは資材の実装範囲です。この全API対応の変更はAzureへ再配備しておらず、登録だけではBearer認可を利用できません。対象環境への反映、呼出元クライアントの設定と接続受入を別途確認します。BearerによるGraph呼び出しでは、Brokerが専用マネージドIDのフェデレーション資格情報と、このAPIアプリの委任許可を使ってOBO交換します。
 
 ## 1. 認証テナントでAPIアプリを登録する
 
-APIアプリの登録手順は全プロファイルで共通です。Entraのアプリ登録を担当できるアカウントで、社員の認証先テナントを選びます。Azure基盤と認証が別テナントの場合は、Azureポータルの右上に表示される現在のディレクトリが認証先であることを確認します。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次を入力します。
+APIアプリの登録手順は全プロファイルで共通です。Entraのアプリ登録を担当できるアカウントで、Azureポータルの現在のディレクトリが第01章で確認した共通テナントと一致することを確認します。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次を入力します。
 
 | 入力欄 | 設定 |
 | --- | --- |
@@ -69,7 +69,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 一覧でURIが省略表示される場合は、スコープ名をコピーして全体を確認します。
 
-**「管理者のみ」は、同意できる人を定める設定です。** [第10章のPortalアプリ登録](10-egakumi-portal.md#azureポータルで操作する)で委任アクセス許可を追加し、管理者がPortalアプリへ同意を付与します。
+**「管理者のみ」は、同意できる人を定める設定です。** [第10章のPortalアプリ登録](10-entra-portal.md#azureポータルで操作する)で委任アクセス許可を追加し、管理者がPortalアプリへ同意を付与します。
 
 ## 4. v2アクセストークンを要求する
 
@@ -85,15 +85,23 @@ v2のAPI向けアクセストークンでは、APIMが検証する`aud`は`<API_
 
 1. 認証テナントの `egakumi-api` で「APIのアクセス許可」を開き、Microsoft Graph の `User.Read` が「委任」として登録されているか確認します。
 2. 未登録の場合は「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で `User.Read` を選び、「アクセス許可の追加」を実行します。
-3. 一覧で API が「Microsoft Graph」、アクセス許可が `User.Read`、種類が「委任」であることを確認します。既定で表示されている場合も、この一覧の確認で完了です。
+3. 一覧で API が「Microsoft Graph」、アクセス許可が `User.Read`、種類が「委任」であることを確認します。既定で表示されている場合は同意の確認に進みます。
 
 [![APIのアクセス許可でMicrosoft Graphの委任User.Readを確認する画面](../images/entra-api-setup/07-graph-user-read-before.png)](../images/entra-api-setup/07-graph-user-read-before.png)
 
-[第09章のAPIアプリ更新](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)で表示される管理者同意の確認ダイアログと、同意後の一覧です。
+4. 状態が未付与の場合は、管理者が「管理者の同意を与えます」を選びます。確認画面で対象アプリと付与する権限を確認してから同意します。
 
 [![Microsoft Graphの委任User.Readへの管理者同意を確定する前の確認ダイアログ](../images/entra-api-setup/08-graph-admin-consent-confirm.png)](../images/entra-api-setup/08-graph-admin-consent-confirm.png)
 
-[![委任User.Readの状態に認証テナントへの付与済みと表示される画面](../images/entra-api-setup/09-graph-user-read-granted.png)](../images/entra-api-setup/09-graph-user-read-granted.png)
+5. `User.Read` の状態がテナントへの付与済みになっていることを確認し、結果を記録します。 [Microsoft EntraのOBOと同意](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)
+
+[![委任User.Readの状態にテナントへの付与済みと表示される画面](../images/entra-api-setup/09-graph-user-read-granted.png)](../images/entra-api-setup/09-graph-user-read-granted.png)
+
+## APIのOBO用フェデレーション資格情報を登録する
+
+1. [第05章の構築結果](05-build-infra.md#5-5-基盤構築の完了を確認する)の `.local/<environment>/state/latest.json` で `outputs.gatewayFoundation.graphOboIdentity` を確認します。Azureポータルで同じテナントのUAMIを開き、Resource ID、Client ID、Principal IDを照合します。
+2. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選択し、照合したGateway OBO専用UAMIを選びます。
+3. 発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を確認します。アプリのClient IDは保護paramsの `gateway.authentication.entra.audience` に追加します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
 ## 後続工程へ引き継ぐもの
 
@@ -102,11 +110,10 @@ v2のAPI向けアクセストークンでは、APIMが検証する`aud`は`<API_
 | 認証テナントとAPIのClient ID | APIMのtenant・issuer・audience検証 |
 | Application ID URIとGateway.Invoke | Portalの委任アクセス許可、管理者同意、要求scope |
 | 単一テナント・scope・token versionの保存後確認 | アプリ登録の受入。接続試験の結果とは別に記録 |
-| Microsoft Graph の委任 `User.Read` の登録確認 | 基盤構築後のOBO設定と管理者同意 |
+| Microsoft Graph の委任 `User.Read` と管理者同意の確認 | GatewayのGraph OBO |
+| Gateway OBO用マネージドIDのフェデレーション資格情報 | BrokerからのGraph OBO交換 |
 
-基盤構築後、第09章でOBO用公開証明書を登録し、Microsoft Graph の委任 `User.Read` に管理者同意を付与します。 [第09章のAPI OBO設定](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)
-
-**APIのClient IDを`credentialProviders.graphDelegated.clientId`や追加providerの`clientId`へ設定しません。** そこはCMの下流OAuthクライアント用です。[paramsの認可設定](07-params.md)の`gateway.authentication.entra.audience`へ引き継ぐ値です。公開paramsには`audience`、共通configには`userLimits`を設定します。委任scopeは資材固定の`Gateway.Invoke`です。有効化・対象API・クライアント許可リストは入力しません。専用Productの所属を閉じた配備段階で資材を照合し、対象環境での実APIMの検証・公開・接続受入を別に確認します。
+**APIのClient IDを`credentialProviders.graphDelegated.clientId`や追加providerの`clientId`へ設定しません。** そこはCMの下流OAuthクライアント用です。[paramsの認可設定](04-params.md)の`gateway.authentication.entra.audience`へ引き継ぐ値です。公開paramsには`audience`、共通configには`userLimits`を設定します。委任scopeは資材固定の`Gateway.Invoke`です。有効化・対象API・クライアント許可リストは入力しません。専用Productの所属を閉じた配備段階で資材を照合し、対象環境での実APIMの検証・公開・接続受入を別に確認します。
 
 掲載画像はフルHD（1920×1080ピクセル）の画面を原寸で撮影し、拡大縮小せずPNGで保存しています。文書上で縮小表示される場合は、画像をクリックして原寸画像を開き、確認してください。
 
@@ -116,4 +123,4 @@ v2のAPI向けアクセストークンでは、APIMが検証する`aud`は`<API_
 
 公式仕様：[Web APIとアクセス許可](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-configure-app-access-web-apis) · [Microsoft Graph形式のアプリマニフェスト](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest) · [アクセストークンのクレーム](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)
 
-次：[03. egakumi-toolsの登録](03-entra-tools.md) · [後続のAPIM認可・アプリ分離計画](../reference/identity/entra-apps.md)
+次：[09. egakumi-credentialを登録](09-entra-credential.md) · [Entraアプリの役割](../reference/identity/entra-apps.md)

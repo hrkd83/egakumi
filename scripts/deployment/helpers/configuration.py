@@ -66,9 +66,9 @@ QUERY_OBSERVATION_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
 TOP_KEYS = {
     "$schema", "$comment", "capacityProfile",
     "schemaVersion", "productName", "environmentName", "subscriptionId",
-    "azureTenantId", "entraTenantId", "location", "foundryLocation", "tags", "network",
+    "tenantId", "location", "foundryLocation", "tags", "network",
     "services", "gateway", "management", "monitoring", "certificate", "firewallTlsInspection", "authorization",
-    "apiDefinitions", "publishApis", "credentialProviders", "portal", "credentialBroker", "portalAuthentication", "codex",
+    "apiDefinitions", "publishApis", "credentialProviders", "portal", "credentialBroker", "portalAuthentication", "sqlAdministration", "codex",
 }
 API_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+\Z")
@@ -79,9 +79,9 @@ SECRET_VALUE_KEYS = {"adminPassword", "password", "pfxPassword", "cloudflareToke
 # 初期構成の定数と構築情報からの導出は資材が所有する。
 PARAMETER_KEYS = {
     "$schema", "$comment", "configFile", "schemaVersion", "productName", "capacity",
-    "environmentName", "subscriptionId", "azureTenantId", "entraTenantId", "services", "gateway",
+    "environmentName", "subscriptionId", "tenantId", "services", "gateway",
     "management", "monitoring", "certificate", "firewallTlsInspection",
-    "credentialProviders", "portal", "codex", "network", "location", "foundryLocation", "tags",
+    "credentialProviders", "portal", "sqlAdministration", "codex", "network", "location", "foundryLocation", "tags",
 }
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
 # VNet・Firewall DNSとNSG初期集合はBicep内で固定し、公開入力では変更しません。
@@ -101,14 +101,16 @@ RETIRED_FIREWALL_INPUTS = {
     "apimAllowedFqdns", "managementAllowedFqdns",
 }
 PARAMETER_SECTION_KEYS = {
-    "portal": {"publicHostName", "authentication", "certificate", "apiAuthentication"},
+    "portal": {"publicHostName", "authentication", "apiAuthentication"},
     "codex": {"clientId"},
     "network": PARAMETER_NETWORK_IP_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
     "gateway": {"publicHostName", "authentication"},
     "management": {"adminUsername"},
+    "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
     "monitoring": {"operatorEmailAddresses"},
-    "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId"},
+    "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
+                    "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
     "firewallTlsInspection": {"managedIdentityResourceId", "intermediateCaSecretId"},
 }
 
@@ -121,7 +123,7 @@ PARAMETER_GATEWAY_NESTED_KEYS = {
     "authentication": {"credentialLogin", "entra"},
 }
 PARAMETER_OWNED_PATHS = (
-    *((key,) for key in ("schemaVersion", "productName", "environmentName", "subscriptionId", "azureTenantId", "entraTenantId",
+    *((key,) for key in ("schemaVersion", "productName", "environmentName", "subscriptionId", "tenantId",
                          "location", "foundryLocation", "tags",
                          )),
     *(("network", key) for key in PARAMETER_NETWORK_IP_KEYS),
@@ -129,9 +131,8 @@ PARAMETER_OWNED_PATHS = (
     *((section, key) for section in ("services", "management", "monitoring", "certificate", "firewallTlsInspection", "portal")
       for key in PARAMETER_SECTION_KEYS[section]),
     ("gateway", "publicHostName"),
-    ("portal",), ("codex",),
+    ("portal",), ("sqlAdministration",), ("codex",),
     ("gateway", "authentication", "entra", "audience"),
-    ("gateway", "authentication", "entra", "obo"),
     ("gateway", "authentication", "credentialLogin", "identity", "clientId"),
     ("credentialProviders", "graphDelegated", "clientId"),
 )
@@ -264,18 +265,12 @@ def _entra_authentication(value: Any) -> dict:
     """同じAPIの委任認証を完全検査する。公開設定に有効・無効の切替を持たせない。"""
     path = "gateway.authentication.entra"
     settings = _object(value, path, {
-        "audience", "requiredScope", "userLimits", "obo",
+        "audience", "requiredScope", "userLimits",
     })
     for name in ("audience", "requiredScope", "userLimits"):
         if name not in settings:
             _fail(path + "." + name, "must be specified for delegated authentication")
     settings["audience"] = _guid(settings.get("audience"), path + ".audience")
-    if "obo" in settings:
-        obo = _object(settings["obo"], path + ".obo", {"keyId", "certificateThumbprint"})
-        _string(obo.get("keyId"), path + ".obo.keyId")
-        thumbprint = _string(obo.get("certificateThumbprint"), path + ".obo.certificateThumbprint")
-        if not re.fullmatch(r"[a-fA-F0-9]{64}", thumbprint):
-            _fail(path + ".obo.certificateThumbprint", "must be the SHA-256 hex digest of the public certificate")
     scope = _string(settings.get("requiredScope"), path + ".requiredScope", maximum=128)
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{0,127}", scope):
         _fail(path + ".requiredScope", "must be one delegated scope name without a resource prefix")
@@ -310,15 +305,14 @@ def _cidrs(value: Any, path: str, *, minimum: int = 0) -> list[str]:
     return result
 
 
-def _host(value: Any, path: str, *, wildcard: bool = False) -> str:
+def _host(value: Any, path: str) -> str:
     """スキーム・ポート・パスを含まないDNS名を検査し、小文字へ統一する。"""
     value = _string(value, path, maximum=253).lower()
-    check = value[2:] if wildcard and value.startswith("*.") else value
-    labels = check.split(".")
+    labels = value.split(".")
     if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
         _fail(path, "must be a DNS hostname without scheme, path or port")
     try:
-        ipaddress.ip_address(check)
+        ipaddress.ip_address(value)
     except ValueError:
         pass
     else:
@@ -449,7 +443,7 @@ def _network(raw: Any) -> dict:
     return n
 
 
-def _normalize_api_backend(api: dict, p: str, api_type: str, entra_tenant_id: str):
+def _normalize_api_backend(api: dict, p: str, api_type: str):
     """Validate fixed downstream routing and authentication without reading credentials."""
     backend = _choice(api.get("backendService"), p + ".backendService",
                       ("foundryOpenAi", "foundryCognitive", "foundryServices", DOCUMENT_ACCOUNT_KEY, "external"))
@@ -783,7 +777,7 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
             settings.setdefault(model, {}).setdefault("maxRequestBytes", base_bytes)
 
 
-def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_origin: str,
+def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
           gateway_authentication: dict) -> list[dict]:
     """APIの経路・プロトコル・バックエンド・認証定義をまとめて検査する。
 
@@ -813,7 +807,7 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
         if path.casefold() == "auth" or path.casefold().startswith("auth/") or path.casefold() == ".well-known/oauth-protected-resource" or path.casefold().startswith(".well-known/oauth-protected-resource/"):
             _fail(p + ".path", "is reserved for the built-in authentication routes")
         paths.add(path.casefold())
-        backend, backend_auth, auth_mode = _normalize_api_backend(api, p, api_type, entra_tenant_id)
+        backend, backend_auth, auth_mode = _normalize_api_backend(api, p, api_type)
         product = _string(api.get("productId"), p + ".productId", maximum=80)
         if not API_NAME.fullmatch(product):
             _fail(p + ".productId", "must be a valid API product identifier")
@@ -861,7 +855,7 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
                     if "backendUrl" in override:
                         _fail(q + ".backendOverride.backendUrl", "is derived from the selected infrastructure service")
                     effective.pop("backendUrl", None)
-                _, effective_auth, effective_mode = _normalize_api_backend(effective, q + ".backendOverride", "http", entra_tenant_id)
+                _, effective_auth, effective_mode = _normalize_api_backend(effective, q + ".backendOverride", "http")
                 if effective_mode not in ("managedIdentity", "speechEntra", "none"):
                     _fail(q + ".backendOverride", "operation overrides do not support secret-bearing authentication")
                 operation["backendOverride"] = {key: effective[key] for key in ("backendService", "backendAudience", "backendAuthentication", "backendHeaders")}
@@ -1021,13 +1015,8 @@ def _apis(raw: Any, entra_tenant_id: str, deployed_models: set[str], gateway_ori
     return result
 
 
-def entra_tenant_id(configuration: dict) -> str:
-    """認証用テナントを返す。省略時はAzureリソース用テナントを使う。"""
-    return configuration.get("entraTenantId", configuration.get("azureTenantId"))
-
-
 def entra_app_separation_enabled(configuration: dict) -> bool:
-    """API、Graph用Tools、本人確認用Credentialを分けた基盤を判定する。"""
+    """API、Graph用アプリ、本人確認用Credentialを分けた基盤を判定する。"""
     authentication = configuration.get("gateway", {}).get("authentication", {})
     login = authentication.get("credentialLogin") or {}
     providers = login.get("providerNames")
@@ -1066,7 +1055,7 @@ def _portal_authentication(value: Any) -> dict:
     return settings
 
 
-def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> dict:
+def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", teardown: bool = False) -> dict:
     """合成済みの入力をコピーし、標準値と派生名を持つ検査済み設定を返す。
 
     元の辞書を書き換えず、名前・ネットワーク・モデル・認証・証明書の関係を検査する。
@@ -1091,8 +1080,11 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
         if not isinstance(value, str) or len(value) > limit or not RESOURCE_NAME_COMPONENT.fullmatch(value):
             _fail(key, f"must start with a lowercase letter and use lowercase letters, digits or internal hyphens (maximum {limit} characters)")
     c["subscriptionId"] = _guid(c.get("subscriptionId"), "subscriptionId")
-    c["azureTenantId"] = _guid(c.get("azureTenantId"), "azureTenantId")
-    c["entraTenantId"] = _guid(entra_tenant_id(c), "entraTenantId")
+    c["tenantId"] = _guid(c.get("tenantId"), "tenantId")
+    if "sqlAdministration" in c:
+        sql = _object(c["sqlAdministration"], "sqlAdministration", PARAMETER_SECTION_KEYS["sqlAdministration"])
+        sql["entraDbaGroupId"] = _guid(sql.get("entraDbaGroupId"), "sqlAdministration.entraDbaGroupId")
+        _string(sql.get("entraDbaGroupName"), "sqlAdministration.entraDbaGroupName", maximum=128)
     for key in ("location", "foundryLocation"):
         # 配置先は企業のデータ所在地・利用枠に関わるため、暗黙の別地域へ配備しません。
         value = c.get(key)
@@ -1194,14 +1186,13 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
         selected = _strings(login.get("providerNames"), q + ".providerNames", minimum=1)
         if len(set(selected)) != len(selected) or any(not API_NAME.fullmatch(name) for name in selected):
             _fail(q + ".providerNames", "must identify unique Credential Manager providers")
-        if "identity" in login:
-            identity_path = q + ".identity"
-            identity = _object(login["identity"], identity_path, {"tenantId", "clientId", "clientSecretFile"})
-            if entra_app_separation_enabled(c):
-                identity.setdefault("tenantId", c["entraTenantId"])
-            for field in ("tenantId", "clientId"):
-                identity[field] = _guid(identity.get(field), identity_path + "." + field)
-            identity["clientSecretFile"] = _secret_path(identity.get("clientSecretFile"), identity_path + ".clientSecretFile", Path(base_directory).resolve())
+        identity_path = q + ".identity"
+        identity = _object(login.get("identity"), identity_path, {"tenantId", "clientId"})
+        identity.setdefault("tenantId", c["tenantId"])
+        for field in ("tenantId", "clientId"):
+            identity[field] = _guid(identity.get(field), identity_path + "." + field)
+        if identity["tenantId"] != c["tenantId"]:
+            _fail(identity_path + ".tenantId", "must match the configured tenant")
         for field, default in SESSION_POLICY_DEFAULTS.items():
             minimum, maximum = SESSION_POLICY_BOUNDS[field]
             _integer(login.setdefault(field, default), q + "." + field, minimum, maximum)
@@ -1305,31 +1296,10 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     _bool(mon.setdefault("enableLogAlerts", False), "monitoring.enableLogAlerts")
     c["monitoring"] = mon
     portal = _object(c.get("portal"), "portal", PARAMETER_SECTION_KEYS["portal"])
-    portal_cert = _object(portal.setdefault("certificate", {}), "portal.certificate", {"certificateName", "validityMonths", "renewBeforeDays"})
-    portal_cert_name = _string(portal_cert.setdefault("certificateName", "portal-auth"),
-                               "portal.certificate.certificateName", maximum=127)
-    if not re.fullmatch(r"[a-z0-9-]+", portal_cert_name):
-        _fail("portal.certificate.certificateName", "must use lowercase letters, digits and hyphens")
-    _integer(portal_cert.setdefault("validityMonths", 12), "portal.certificate.validityMonths", 1, 24)
-    _integer(portal_cert.setdefault("renewBeforeDays", 60), "portal.certificate.renewBeforeDays", 7, 90)
     if "authentication" in portal:
         auth_path = "portal.authentication"
-        auth = _object(portal["authentication"], auth_path, {"tenantId", "clientId", "keyId", "certificateThumbprint"})
-        if entra_app_separation_enabled(c):
-            auth.setdefault("tenantId", c["entraTenantId"])
-        for field in ("tenantId", "clientId"):
-            auth[field] = _guid(auth.get(field), auth_path + "." + field)
-        if ("keyId" in auth) != ("certificateThumbprint" in auth):
-            _fail(auth_path, "explicit key version and thumbprint must be supplied together")
-        if "keyId" in auth:
-            key = _string(auth["keyId"], auth_path + ".keyId")
-            # URLの正規表現を独立させ、公開データ検査でもURLとして誤読させません。
-            if not re.fullmatch(re.escape("https://") + r"[a-z0-9-]+\.vault\.azure\.net/keys/[a-z0-9-]+/[a-f0-9]{32}", key, re.I):
-                _fail(auth_path + ".keyId", "must pin an Azure Key Vault key version")
-            thumbprint = _string(auth["certificateThumbprint"], auth_path + ".certificateThumbprint")
-            if not re.fullmatch(r"[a-fA-F0-9]{40}", thumbprint):
-                _fail(auth_path + ".certificateThumbprint", "must be the public certificate SHA-1 thumbprint paired with the key version")
-            auth["certificateThumbprint"] = thumbprint.lower()
+        auth = _object(portal["authentication"], auth_path, {"clientId"})
+        auth["clientId"] = _guid(auth.get("clientId"), auth_path + ".clientId")
     if "apiAuthentication" in portal:
         path = "portal.apiAuthentication"
         trial = _object(portal["apiAuthentication"], path, {"enabled", "keyVersion", "previousKeyVersions"})
@@ -1341,33 +1311,31 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
         if len(previous) > 4 or len(set(versions)) != len(versions):
             _fail(path, "storage key versions must be distinct and include at most four previous versions")
     portal_host = _host(portal.get("publicHostName"), "portal.publicHostName")
+    if not portal_host.startswith("portal.") or portal_host == g["publicHostName"]:
+        _fail("portal.publicHostName", "must be a distinct portal subdomain")
+    portal["publicHostName"] = portal_host
     cert = c.get("certificate")
     validate_supported_certificate(cert)
-    # 指定がなければGatewayとPortalの実ホスト名をSANへ入れます。ワイルドカードを使う場合は
-    # paramsへ明示します。*.example.comは直下の一階層だけで、apexや深い階層を含みません。
-    domain_names = _strings(cert.setdefault("domainNames", [g["publicHostName"], portal_host]),
-                            "certificate.domainNames", minimum=1)
-    if len(domain_names) > 100:
-        _fail("certificate.domainNames", "must contain at most 100 certificate DNS names")
-    cert["domainNames"] = [_host(value, f"certificate.domainNames[{index}]", wildcard=True)
-                           for index, value in enumerate(domain_names)]
-    if len(set(cert["domainNames"])) != len(cert["domainNames"]):
-        _fail("certificate.domainNames", "must not contain duplicate DNS names")
-    for hostname in (g["publicHostName"],):
-        if not any(name == hostname or name.startswith("*.") and hostname.split(".", 1)[1] == name[2:]
-                   for name in cert["domainNames"]):
-            _fail("certificate.domainNames", "must cover the Gateway hostname")
+    public_hosts = [g["publicHostName"], portal_host]
+    domain_names = _strings(cert.get("domainNames", public_hosts), "certificate.domainNames", minimum=1)
+    if len(domain_names) != 2 or {name.lower() for name in domain_names} != set(public_hosts):
+        _fail("certificate.domainNames", "must match the two public Gateway and Portal hostnames")
+    cert["domainNames"] = public_hosts
+    zone_scope, zone_name = cert["azureDnsValidationZoneResourceId"].rsplit("/", 1)
+    validation_zone = zone_name.lower()
+    if any(name == validation_zone or name.endswith("." + validation_zone) for name in public_hosts):
+        _fail("certificate.azureDnsValidationZoneResourceId", "must be separate from the public hostnames")
+    cert["azureDnsValidationZoneResourceId"] = f"{zone_scope}/{validation_zone}"
+    cert["azureDnsChallengeAliases"] = {
+        role: name.lower() for role, name in cert["azureDnsChallengeAliases"].items()
+    }
     https_cert_name = _string(cert.setdefault("certificateName", "tls-public"),
                               "certificate.certificateName", maximum=80)
     if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", https_cert_name):
         _fail("certificate.certificateName", "must be a Key Vault certificate identifier")
     public_cert_name = https_cert_name.casefold()
-    if portal_cert_name == public_cert_name:
-        _fail("portal.certificate.certificateName", "must differ from the HTTPS certificate name")
-    if public_cert_name == "gateway-obo" or public_cert_name.startswith("core-"):
+    if public_cert_name.startswith("core-"):
         _fail("certificate.certificateName", "must not use a reserved Key Vault object name")
-    if portal_cert_name == "gateway-obo" or portal_cert_name.startswith(("core-", public_cert_name + "-acme-")):
-        _fail("portal.certificate.certificateName", "must not use a reserved Key Vault object name")
     _integer(cert.setdefault("renewBeforeDays", 30), "certificate.renewBeforeDays", 1, 60)
     _integer(cert.setdefault("checkEveryHours", 12), "certificate.checkEveryHours", 1, 24)
     _integer(cert.setdefault("dnsSleepSeconds", 60), "certificate.dnsSleepSeconds", 10, 600)
@@ -1387,13 +1355,13 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     for key in ("projectAdministrators", "projectDevelopers", "foundryReaders"):
         _principals(auth.setdefault(key, []), "authorization." + key)
     c["authorization"] = auth
-    # OAuth接続は公開IDと秘密ファイル参照だけを持つ。公開設定やrender結果に
-    # プロバイダーの秘密そのものを含めない。
+    # Credential Managerは共通テナントのEntraアプリとフェデレーションで接続します。
     providers = _list(c.setdefault("credentialProviders", []), "credentialProviders")
     provider_names = set()
     for i, provider in enumerate(providers):
         q = f"credentialProviders[{i}]"
-        _object(provider, q, {"name", "displayName", "identityProvider", "clientId", "clientSecretFile", "oauthTenantId", "scopes", "resourceUri", "authorizationUrl", "tokenUrl", "refreshUrl", "connectionNames", "identityEndpoint", "identityIdProperty", "pool"})
+        _object(provider, q, {"name", "displayName", "identityProvider", "clientId", "oauthTenantId", "resourceUri",
+                              "connectionNames", "identityEndpoint", "identityIdProperty", "pool"})
         name = _string(provider.get("name"), q + ".name")
         if not API_NAME.fullmatch(name) or name.casefold() in provider_names:
             _fail(q + ".name", "must be a unique resource identifier")
@@ -1405,21 +1373,14 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
             if len(name) > 78 or provider.get("connectionNames"):
                 _fail(q + ".pool", "requires a short logical name and dynamically allocated connections")
         _string(provider.get("displayName"), q + ".displayName")
-        kind = _choice(provider.get("identityProvider"), q + ".identityProvider", ("aad", "oauth2"))
-        _string(provider.get("clientId"), q + ".clientId")
-        if provider["name"] == "graph-delegated" and kind == "aad":
-            # source読込は未入力テンプレートも扱う。実配備用の正規化では
-            # 標準GraphのゼロIDを拒否し、登録済みIDの表記は変更しない。
-            _guid(provider["clientId"], q + ".clientId")
-        provider["clientSecretFile"] = _secret_path(provider.get("clientSecretFile"), q + ".clientSecretFile", base)
-        provider["oauthTenantId"] = _guid(provider.setdefault("oauthTenantId", c["entraTenantId"]), q + ".oauthTenantId")
-        _string(provider.get("scopes"), q + ".scopes")
-        if kind == "aad":
-            _https(provider.get("resourceUri"), q + ".resourceUri")
-        else:
-            for key in ("authorizationUrl", "tokenUrl", "refreshUrl"):
-                _https(provider.get(key), q + "." + key)
-        for name in _strings(provider.get("connectionNames"), q + ".connectionNames", minimum=0 if login and provider["name"] in login["providerNames"] else 1):
+        _choice(provider.get("identityProvider"), q + ".identityProvider", ("aad",))
+        provider["clientId"] = _guid(provider.get("clientId"), q + ".clientId")
+        provider["oauthTenantId"] = _guid(provider.setdefault("oauthTenantId", c["tenantId"]), q + ".oauthTenantId")
+        if provider["oauthTenantId"] != c["tenantId"]:
+            _fail(q + ".oauthTenantId", "must match the configured tenant")
+        _https(provider.get("resourceUri"), q + ".resourceUri")
+        minimum_connections = 0 if teardown or (login and provider["name"] in login["providerNames"]) else 1
+        for name in _strings(provider.get("connectionNames"), q + ".connectionNames", minimum=minimum_connections):
             if not API_NAME.fullmatch(name):
                 _fail(q + ".connectionNames", "must contain explicit connection resource identifiers")
     if login:
@@ -1428,26 +1389,17 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
             _fail(q, "requires an APIM tier supporting Credential Manager")
         for name in login["providerNames"]:
             provider = next((p for p in providers if p["name"] == name), None)
-            if not provider or provider["identityProvider"] != "aad":
+            if not provider:
                 _fail(q + ".providerNames", "personal sign-in requires a registered Entra provider")
-            identity = login.get("identity")
-            if identity and identity["tenantId"] != provider["oauthTenantId"]:
-                _fail(q + ".identity.tenantId", "must match every selected personal connection provider tenant")
             endpoint = _https(provider.get("identityEndpoint"), "credentialProviders.identityEndpoint")
-            identity = urlparse(endpoint)
+            identity_url = urlparse(endpoint)
             resource = urlparse(provider["resourceUri"])
-            if identity.hostname != resource.hostname or identity.query or identity.fragment or identity.username or identity.password or identity.port not in (None, 443):
+            if (identity_url.hostname != resource.hostname or identity_url.query or identity_url.fragment
+                    or identity_url.username or identity_url.password or identity_url.port not in (None, 443)):
                 _fail("credentialProviders.identityEndpoint", "must be a fixed HTTPS identity endpoint on the provider resource host")
             prop = provider.setdefault("identityIdProperty", "id")
             if not isinstance(prop, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", prop):
                 _fail("credentialProviders.identityIdProperty", "must be an explicit identity response property")
-        if login.get("identity"):
-            identity = login["identity"]
-            for provider in providers:
-                if Path(provider["clientSecretFile"]) == Path(identity["clientSecretFile"]) and (
-                        provider["oauthTenantId"] != identity["tenantId"]
-                        or provider["clientId"].lower() != identity["clientId"]):
-                    _fail(q + ".identity.clientSecretFile", "must not share a credential file with a different Entra application")
     # SQL台帳と認証窓口は常設。業務の本人接続設定がなくても構築設定を検査します。
     broker = _object(c.setdefault("credentialBroker", {}), "credentialBroker", {
         "sqlSkuName", "sqlTier", "sqlCapacity", "sqlMaxSizeGB", "backupRetentionDays",
@@ -1472,7 +1424,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     if len(names) != len(set(names)) or len(names) > 1000:
         _fail("credentialProviders", "physical provider names must be unique within the APIM provider limit")
     publish = _bool(c.get("publishApis"), "publishApis")
-    c["apiDefinitions"] = _apis(c.get("apiDefinitions"), c["entraTenantId"], model_names, "https://" + g["publicHostName"], authentication)
+    c["apiDefinitions"] = _apis(c.get("apiDefinitions"), model_names, "https://" + g["publicHostName"], authentication)
     if g["skuName"] == "WAF_v2" and not g["existingWafPolicyId"]:
         from .waf_body import managed_ai_paths
         large_body_paths = managed_ai_paths(c)
@@ -1512,11 +1464,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
     # カタログ用の説明も無料の設定検査で作れることを先に確認する。
     # 説明自体はBicep入力時にだけ追加し、利用者の設定ファイルへは混ぜない。
     with_catalog_descriptions(c)
-    host = _host(portal.get("publicHostName"), "portal.publicHostName")
-    if not host.startswith("portal.") or host == g["publicHostName"]:
-        _fail("portal.publicHostName", "must be a distinct portal subdomain")
-    if not any(name == host or (name.startswith("*.") and host.split(".", 1)[1] == name[2:]) for name in cert["domainNames"]):
-        _fail("certificate.domainNames", "must cover the Portal hostname")
     _validate_separated_entra_apps(c, portal, authentication, providers)
     # 基盤の最初の変更より前に、API公開と同じFW表現可能性を検査します。
     # 内部生成値を公開設定へ保存せず、秘密やURLをエラーへ含めません。
@@ -1531,41 +1478,26 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".") -> d
 def _validate_separated_entra_apps(config, portal, authentication, providers):
     """基盤のアプリ登録をPortalの登録前後で照合する。"""
     api = authentication.get("entra", {})
-    obo = api.get("obo")
-    if obo:
-        if api.get("requiredScope") != "Gateway.Invoke":
-            _fail("gateway.authentication.entra.obo", "requires the Gateway.Invoke delegated scope")
-        from .portal_auth_certificate import gateway_obo_vault_origin
-        prefix = gateway_obo_vault_origin(config["resourceStem"]) + "/keys/gateway-obo/"
-        if not re.fullmatch(re.escape(prefix) + r"[a-f0-9]{32}", obo["keyId"]):
-            _fail("gateway.authentication.entra.obo.keyId", "must pin the dedicated key in this foundation")
+    credential = authentication.get("credentialLogin", {}).get("identity", {})
+    portal_app = portal.get("authentication", {})
+    clients = [client.casefold() for client in (api.get("audience"), credential.get("clientId"),
+                                                portal_app.get("clientId")) if client]
+    distinct = set(clients)
+    if len(distinct) != len(clients) or any(provider["clientId"].casefold() in distinct for provider in providers):
+        _fail("gateway.authentication", "requires a distinct client ID for each application")
     separated = entra_app_separation_enabled(config)
     if "apiAuthentication" in portal:
         trial = _object(portal["apiAuthentication"], "portal.apiAuthentication", {"enabled", "keyVersion", "previousKeyVersions"})
         _bool(trial.get("enabled"), "portal.apiAuthentication.enabled")
         if trial["enabled"] and not separated:
-            _fail("portal.apiAuthentication", "requires the dedicated API, Tools and Credential registrations")
+            _fail("portal.apiAuthentication", "requires the dedicated API, Graph and Credential registrations")
     if not separated:
         return
-    login = authentication.get("credentialLogin", {})
-    credential = login.get("identity", {})
-    tools = next((p for p in providers if p["name"] == "graph-delegated"), {})
-    portal_app = portal.get("authentication", {})
-    if (api.get("requiredScope") != "Gateway.Invoke" or tools.get("identityProvider") != "aad"
-            or tools.get("oauthTenantId") != config["entraTenantId"]
-            or credential.get("tenantId") != config["entraTenantId"] or not credential.get("clientId")):
-        _fail("gateway.authentication", "requires the dedicated API, Tools and Credential registrations in the authentication tenant")
-    clients = [api["audience"], tools["clientId"], credential["clientId"]]
-    if portal_app:
-        if portal_app["tenantId"] != config["entraTenantId"]:
-            _fail("portal.authentication.tenantId", "must match the authentication tenant")
-        clients.append(portal_app["clientId"])
-    if len(set(value.casefold() for value in clients)) != len(clients):
-        _fail("gateway.authentication", "requires a distinct client ID for each application")
-    if tools["clientSecretFile"] == credential["clientSecretFile"]:
-        _fail("credentialProviders.graphDelegated.clientSecretFile", "Tools and Credential must use separate protected files")
-    if portal["certificate"]["certificateName"] == "gateway-obo":
-        _fail("portal.certificate.certificateName", "must differ from the dedicated Gateway signing key")
+    graph_provider = next((p for p in providers if p["name"] == "graph-delegated"), {})
+    if (api.get("requiredScope") != "Gateway.Invoke" or graph_provider.get("identityProvider") != "aad"
+            or graph_provider.get("oauthTenantId") != config["tenantId"]
+            or credential.get("tenantId") != config["tenantId"] or not credential.get("clientId")):
+        _fail("gateway.authentication", "requires the dedicated API, Graph and Credential registrations in the authentication tenant")
     portal.setdefault("apiAuthentication", {"enabled": True})
 
 
@@ -1589,25 +1521,6 @@ def _file_reference_fields(raw: dict):
             for key in keys:
                 if key in settings:
                     yield settings, key, f"{section}.{key}"
-    providers = raw.get("credentialProviders")
-    if isinstance(providers, dict):
-        standard = providers.get("graphDelegated")
-        if isinstance(standard, dict) and "clientSecretFile" in standard:
-            yield standard, "clientSecretFile", "credentialProviders.graphDelegated.clientSecretFile"
-        additional = providers.get("additional", [])
-        if isinstance(additional, list):
-            for i, provider in enumerate(additional):
-                if isinstance(provider, dict) and "clientSecretFile" in provider:
-                    yield provider, "clientSecretFile", f"credentialProviders.additional[{i}].clientSecretFile"
-    if isinstance(providers, list):
-        for i, provider in enumerate(providers):
-            if isinstance(provider, dict) and "clientSecretFile" in provider:
-                yield provider, "clientSecretFile", f"credentialProviders[{i}].clientSecretFile"
-    identity = raw
-    for section in ("gateway", "authentication", "credentialLogin", "identity"):
-        identity = identity.get(section) if isinstance(identity, dict) else None
-    if isinstance(identity, dict) and "clientSecretFile" in identity:
-        yield identity, "clientSecretFile", "gateway.authentication.credentialLogin.identity.clientSecretFile"
 
 
 def _resolve_file_references(raw: dict, base_directory: Path, *, standard_secret_paths: bool = False) -> dict:
@@ -1711,12 +1624,8 @@ def _reject_config_environment_inputs(standard: dict) -> None:
     if "entra" in authentication:
         _object(authentication["entra"], "config.gateway.authentication.entra", {"userLimits"})
     if "credentialLogin" in authentication:
-        login = _object(authentication["credentialLogin"], "config.gateway.authentication.credentialLogin",
-                        {"providerNames", "identity", "transactionLifetimeSeconds", "loginCallsPerMinute", *SESSION_POLICY_DEFAULTS})
-        if "identity" in login:
-            identity = _object(login["identity"], "config.gateway.authentication.credentialLogin.identity", {"clientSecretFile"})
-            if "clientSecretFile" not in identity:
-                _fail("config.gateway.authentication.credentialLogin.identity.clientSecretFile", "is required")
+        _object(authentication["credentialLogin"], "config.gateway.authentication.credentialLogin",
+                {"providerNames", "transactionLifetimeSeconds", "loginCallsPerMinute", *SESSION_POLICY_DEFAULTS})
     if "firewallTlsInspection" in standard:
         tls_inspection = _object(standard["firewallTlsInspection"], "config.firewallTlsInspection", {"rootCaCertificateFile"})
         if "rootCaCertificateFile" not in tls_inspection:
@@ -1749,18 +1658,19 @@ def _reject_fixed_initial_inputs(value: dict, label: str) -> None:
                 _fail(label + "." + ".".join(path), "retired initial input; review the prior setting before using fixed material")
 
 
-def load_configuration_source(path: Path | str) -> dict:
+def load_configuration_source(path: Path | str, *, foundation_only: bool = False) -> dict:
     """paramsが参照するconfigと企業固有入力を合成し、未正規化の設定を返す。
 
     configFileはparamsの場所を基準に読む。共通configの秘密ファイル名は
     paramsがある環境のsecretsを基準にし、configの配置や実行ディレクトリーに依存しない。
-    従来の合成済みJSONも読めるが、企業paramsの入力範囲は小さく制限する。
+    合成済みの内部設定も読み込める。企業paramsは専用の入力契約で検査する。
     """
     source = Path(path).expanduser().resolve()
-    return _compose_configuration_source(source, _read_configuration_source(source))
+    return _compose_configuration_source(source, _read_configuration_source(source), foundation_only=foundation_only)
 
 
-def _compose_configuration_source(source: Path, raw: dict) -> dict:
+def _compose_configuration_source(source: Path, raw: dict, *, foundation_only: bool = False,
+                                  teardown: bool = False) -> dict:
     if "configFile" not in raw:
         return _resolve_file_references(raw, source.parent)
     _reject_fixed_initial_inputs(raw, "params")
@@ -1773,21 +1683,16 @@ def _compose_configuration_source(source: Path, raw: dict) -> dict:
             _object(raw[section], section, allowed)
     if isinstance(raw.get("network"), dict) and "firewall" in raw["network"]:
         _object(raw["network"]["firewall"], "network.firewall", PARAMETER_FIREWALL_KEYS)
-    gateway = raw.get("gateway", {})
-    credential_registered = False
-    if isinstance(gateway, dict):
-        for key, allowed in PARAMETER_GATEWAY_NESTED_KEYS.items():
-            if key in gateway:
-                _object(gateway[key], "gateway." + key, allowed)
-        authentication = gateway.get("authentication", {})
-        if isinstance(authentication, dict):
-            if "entra" in authentication:
-                _object(authentication["entra"], "gateway.authentication.entra", {"audience", "obo"})
-            if "credentialLogin" in authentication:
-                login = _object(authentication["credentialLogin"], "gateway.authentication.credentialLogin", {"identity"})
-                if "identity" in login:
-                    _object(login["identity"], "gateway.authentication.credentialLogin.identity", {"clientId"})
-                    credential_registered = True
+    gateway = _object(raw.get("gateway", {}), "gateway")
+    has_app_registrations = ("authentication" in gateway or "credentialProviders" in raw
+                             or "authentication" in raw.get("portal", {}))
+    foundation_only = foundation_only or teardown or not has_app_registrations
+    if not foundation_only:
+        authentication = _object(gateway.get("authentication"), "gateway.authentication",
+                                 PARAMETER_GATEWAY_NESTED_KEYS["authentication"])
+        _object(authentication.get("entra"), "gateway.authentication.entra", {"audience"})
+        login = _object(authentication.get("credentialLogin"), "gateway.authentication.credentialLogin", {"identity"})
+        _object(login.get("identity"), "gateway.authentication.credentialLogin.identity", {"clientId"})
     reference = _string(raw["configFile"], "configFile", maximum=4096)
     if "://" in reference or "\x00" in reference or Path(reference).suffix.lower() != ".json":
         _fail("configFile", "must reference a local JSON config file")
@@ -1813,37 +1718,46 @@ def _compose_configuration_source(source: Path, raw: dict) -> dict:
     parameters.pop("configFile")
     parameters.pop("capacity", None)
     # configにはファイル名だけを置き、参照先は選択した環境のparamsから決める。
-    # ファイル名だけで認証やTLS検査の登録を有効化しない。
+    # ファイル名だけでTLS検査の登録を有効化しない。
     resolved_standard = _resolve_file_references(standard, source.parent, standard_secret_paths=True)
-    if not credential_registered:
-        resolved_standard.get("gateway", {}).get("authentication", {}).get("credentialLogin", {}).pop("identity", None)
     if "firewallTlsInspection" not in parameters:
         resolved_standard.pop("firewallTlsInspection", None)
     resolved_parameters = _resolve_file_references(parameters, source.parent)
     from .credential_provider_inputs import compose_credential_providers
     provider_options = resolved_standard.pop("credentialProviders", None)
     provider_registrations = resolved_parameters.pop("credentialProviders", None)
-    effective_tenant = entra_tenant_id(resolved_parameters)
+    if foundation_only:
+        resolved_standard.get("gateway", {}).pop("authentication", None)
+        resolved_parameters.get("gateway", {}).pop("authentication", None)
+        portal = resolved_parameters.get("portal", {})
+        portal.pop("authentication", None)
+        portal.pop("apiAuthentication", None)
+        # 撤去は登録済みのCM名を使う。未登録の標準・追加定義から削除対象を作らない。
+        if not teardown or provider_registrations is None:
+            provider_options = provider_registrations = None
+    effective_tenant = resolved_parameters.get("tenantId")
     # 未正規化の部分設定も読める契約を保ち、片側だけの登録は専用合成で拒否する。
     providers = (compose_credential_providers(
         provider_options, provider_registrations,
-        effective_tenant, fail=_fail,
+        effective_tenant, fail=_fail, registered_only=teardown,
     ) if provider_options is not None or provider_registrations is not None else [])
     combined = _merge_configuration(resolved_standard, resolved_parameters)
     if profile is not None:
         combined["capacityProfile"] = profile
-    if effective_tenant is not None or "entraTenantId" in resolved_parameters:
-        combined["entraTenantId"] = effective_tenant
     combined["credentialProviders"] = providers
     from .initial_configuration import apply_initial_configuration
     return apply_initial_configuration(combined, fail=_fail)
 
 
-def load_configuration(path: Path | str, *, validate_parameters: Callable[[dict], None] | None = None) -> dict:
-    """ファイル読込・params/config合成・全体検査を1つの入口として実行する。"""
+def load_configuration(path: Path | str, *, validate_parameters: Callable[[dict], None] | None = None,
+                       foundation_only: bool = False, teardown: bool = False) -> dict:
+    """公開入力を合成して検査する。撤去では基盤入力と登録済みのCMを使う。"""
     source = Path(path).expanduser().resolve()
     raw = _read_configuration_source(source)
-    config = normalize_configuration(_compose_configuration_source(source, raw))
+    if "configFile" in raw:
+        _object(raw.get("sqlAdministration"), "sqlAdministration", PARAMETER_SECTION_KEYS["sqlAdministration"])
+    config = normalize_configuration(_compose_configuration_source(
+        source, raw, foundation_only=foundation_only, teardown=teardown), teardown=teardown)
     if validate_parameters is not None and "configFile" in raw:
         validate_parameters(config)
     return config
@@ -1923,15 +1837,8 @@ def build_bicep_configuration(configuration: dict) -> dict:
     result.pop("$schema", None)
     result.pop("$comment", None)
     result.pop("codex", None)
-    if entra_app_separation_enabled(configuration):
-        result["entraRolloutEnabled"] = True
     result["management"].pop("sshPublicKeyFile", None)
     result.pop("firewallTlsInspection", None)
-    for provider in result["credentialProviders"]:
-        provider.pop("clientSecretFile", None)
-    identity = result.get("gateway", {}).get("authentication", {}).get("credentialLogin", {}).get("identity")
-    if identity:
-        identity.pop("clientSecretFile", None)
     from .credential_pools import physical_providers, logical_profiles, broker_session_settings
     result["credentialPhysicalProviders"] = physical_providers(result)
     result["credentialProfiles"] = logical_profiles(result)
@@ -2005,12 +1912,14 @@ def validate_supported_certificate(certificate: Any) -> None:
         "mode", "certificateName", "contactEmail", "directory", "plugin", "renewBeforeDays",
         "checkEveryHours", "moduleVersion", "dnsSleepSeconds", "validationTimeoutSeconds",
         "minimumValidDays", "domainNames", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
+        "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases",
     })
     if certificate.get("mode") != "dnsPlugin":
         _fail("certificate.mode", "DNS-01 issuance requires dnsPlugin mode")
     if certificate.get("plugin") != "Azure":
         _fail("certificate.plugin", "Azure Public DNS is required; prepare its public authoritative zone before azd up")
     validate_azure_dns_identity(certificate)
+    _validate_azure_dns_challenges(certificate)
 
 
 def validate_azure_dns_identity(certificate: dict, *, require_complete: bool = True) -> None:
@@ -2021,6 +1930,24 @@ def validate_azure_dns_identity(certificate: dict, *, require_complete: bool = T
         return
     _user_assigned_identity_id(certificate.get("azureDnsManagedIdentityResourceId"),
                               "certificate.azureDnsManagedIdentityResourceId")
+
+
+def _validate_azure_dns_challenges(certificate: dict) -> None:
+    """専用の公開ゾーンと、ゾーン内で重複しない2つの委任先を照合する。"""
+    zone_path = "certificate.azureDnsValidationZoneResourceId"
+    zone_id = _string(certificate.get("azureDnsValidationZoneResourceId"), zone_path, maximum=2048)
+    match = re.fullmatch(r"/subscriptions/([^/]+)/resourceGroups/([\w().-]{1,90})/providers/"
+                         r"Microsoft\.Network/dnsZones/([^/]+)", zone_id, re.IGNORECASE)
+    if not match or match[1].lower() != certificate["azureDnsSubscriptionId"].lower():
+        _fail(zone_path, "must identify a public DNS zone in certificate.azureDnsSubscriptionId")
+    zone = _host(match[3], zone_path)
+    aliases_path = "certificate.azureDnsChallengeAliases"
+    aliases = _object(certificate.get("azureDnsChallengeAliases"), aliases_path, {"gateway", "portal"})
+    targets = [_host(aliases.get(role), aliases_path + "." + role) for role in ("gateway", "portal")]
+    if not all(target.endswith("." + zone) for target in targets):
+        _fail(aliases_path, "targets must be beneath the dedicated public validation zone")
+    if targets[0] == targets[1]:
+        _fail(aliases_path, "targets must be distinct")
 
 
 def _user_assigned_identity_id(value: Any, path: str) -> str:
@@ -2200,43 +2127,11 @@ def load_dns_plugin_arguments(certificate: dict) -> str:
     return json.dumps(args, separators=(",", ":"))
 
 
-def load_credential_provider_secrets(configuration: dict) -> dict:
-    """CM用OAuthクライアントのsecretだけを読み、本人確認用資格情報には触れない。"""
-    result = {}
-    for provider in configuration["credentialProviders"]:
-        value = _read_protected_file(provider["clientSecretFile"], "credentialProviders.clientSecretFile")
-        if not value:
-            _fail("credentialProviders.clientSecretFile", "must not be empty")
-        result[provider["name"]] = value
-    return result
-
-
-def load_credential_identity_secret(configuration: dict) -> str:
-    """独立したOIDC本人確認secretだけを実行直前に読み、CM資格情報へ混ぜない。"""
-    identity = configuration.get("gateway", {}).get("authentication", {}).get("credentialLogin", {}).get("identity")
-    if not identity:
-        return ""
-    value = _read_protected_file(identity["clientSecretFile"], "credentialLogin.identity.clientSecretFile")
-    if not value:
-        _fail("credentialLogin.identity.clientSecretFile", "must not be empty")
-    return value
-
-
 def load_secret_inputs(configuration: dict) -> dict:
-    """構築直前に必要な秘密・SSH公開鍵を読み、メモリー内のsecure入力として返す。
-
-    返り値には接続用の秘密が含まれるため、ログ・標準出力・状態記録へ
-    そのまま保存してはいけない。公開設定のrenderとは別の呼出しにしている。
-    """
-    # ここから先だけが秘密ファイルを開く段階。返り値をJSON renderや状態記録へ
-    # 直接出さず、構築hookからsecureパラメーターとして渡す。
+    """SSH公開鍵とFirewallのTLS検査設定を基盤の保護入力として返す。"""
     validate_supported_certificate(configuration["certificate"])
     public_key = load_ssh_public_key(configuration["management"]["sshPublicKeyFile"])
-    secrets: dict[str, Any] = {"sshPublicKey": public_key,
-        "firewallTlsInspection": load_firewall_tls_inspection(configuration),
-        "credentialProviderSecrets": load_credential_provider_secrets(configuration)}
-    # Azure DNS is authenticated by the dedicated certificate Job identity.
-    return secrets
+    return {"sshPublicKey": public_key, "firewallTlsInspection": load_firewall_tls_inspection(configuration)}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -264,10 +264,10 @@ class MemoryTransport:
 class FixedNsgValidationTests(unittest.TestCase):
     def test_active_nsg_catalogs_assign_unique_priorities_per_direction(self):
         for audit in (False, True):
-            for certificate, obo in ((False, False), (True, False), (True, True)):
-                catalog = nsg._fixed_catalog(certificate=certificate, obo=obo, audit=audit)
+            for certificate in (False, True):
+                catalog = nsg._fixed_catalog(certificate=certificate, audit=audit)
                 for group, definition in catalog.items():
-                    with self.subTest(group=group, certificate=certificate, obo=obo, audit=audit):
+                    with self.subTest(group=group, certificate=certificate, audit=audit):
                         rules = definition['rules']
                         priorities = {(rule['direction'], rule['priority']) for rule in rules.values()}
                         self.assertEqual(len(priorities), len(rules))
@@ -390,6 +390,21 @@ class FixedNsgValidationTests(unittest.TestCase):
         with self.assertRaises(nsg.FixedNsgError):
             nsg.verify_fixed_nsg_before_deployment(self.config, transport)
         self.assertEqual(transport.mutations(), [])
+
+    def test_fixed_nsg_validation_rejects_direct_portal_access_from_management(self):
+        for group, direction in (('portal', 'Inbound'), ('management', 'Outbound')):
+            with self.subTest(group=group):
+                transport = MemoryTransport(self.config)
+                parent = transport.resources[transport.nsg_id(group)]
+                ips = transport.bindings['ips']
+                rule = {'priority': 777, 'direction': direction, 'access': 'Allow', 'protocol': 'Tcp',
+                        'sourcePortRange': ['*'], 'destinationPortRange': ['443'],
+                        'sourceAddressPrefix': [ips['management'] + '/32'],
+                        'destinationAddressPrefix': [ips['portal'] + '/32']}
+                parent['properties']['securityRules'].append(transport.child(parent['id'], 'manual-portal-access', rule))
+                with self.assertRaises(nsg.FixedNsgError):
+                    nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+                self.assertFalse(transport.mutations())
 
 
     def test_pending_audit_phase_cannot_ignore_a_rule_whose_binding_is_missing(self):
@@ -548,28 +563,19 @@ class FixedNsgValidationTests(unittest.TestCase):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
         self.assertFalse(transport.mutations())
 
-    def test_obo_vault_ingress_is_limited_to_broker_certificate_jobs_and_management_ip(self):
-        transport = MemoryTransport(self.config)
-        bindings = transport.bindings
-        bindings['subnets']['certificate'] = '192.0.2.0/27'
-        bindings['ipSets']['oboVault'] = ['10.70.1.17']
-        parent_id = transport.nsg_id('pep')
-        parent = transport.resources[parent_id]
-        ingress_sources = {
-            'allow-certificate-obo-vault-https-ingress': bindings['subnets']['certificate'],
-            'allow-broker-obo-vault-https-ingress': bindings['subnets']['broker'],
-            'allow-management-obo-vault-https-ingress': bindings['ips']['management'] + '/32',
-        }
-        rules = nsg._fixed_catalog(certificate=True, obo=True)['pep']['rules']
-        for name, expected_source in ingress_sources.items():
-            policy = nsg._definition(rules[name], bindings)
-            self.assertEqual(policy['sourceAddressPrefix'], [expected_source])
-            self.assertEqual(policy['destinationAddressPrefix'], ['10.70.1.17/32'])
-            parent['properties']['securityRules'].append(transport.child(parent_id, name, policy))
-        nsg.verify_fixed_nsg_inventory({'pep': parent}, bindings, obo=True)
-        parent['properties']['securityRules'][-1]['properties']['sourceAddressPrefix'] = bindings['subnets']['portal']
-        with self.assertRaisesRegex(nsg.FixedNsgError, 'manually modified'):
-            nsg.verify_fixed_nsg_inventory({'pep': parent}, bindings, obo=True)
+    def test_public_tls_worker_private_ingress_is_scoped_to_its_dependencies(self):
+        bindings = fixture_bindings(self.config)
+        bindings["subnets"]["certificate"] = "192.0.2.0/27"
+        pep = ip_network(bindings["subnets"]["pep"])
+        vault, blob = str(pep[17]), str(pep[18])
+        bindings["ipSets"].update(certificateVault=[vault], certificateBlob=[blob])
+        rules = nsg._fixed_catalog(certificate=True)["pep"]["rules"]
+        policy = nsg._definition(rules["allow-certificate-jobs-private-https-ingress"], bindings)
+        self.assertEqual(policy["sourceAddressPrefix"], ["192.0.2.0/27"])
+        destinations = [vault, blob, *bindings["ipSets"]["registry"]]
+        self.assertEqual(policy["destinationAddressPrefix"], sorted(ip + "/32" for ip in destinations))
+        self.assertEqual(policy["destinationPortRange"], ["443"])
+        self.assertEqual(policy["protocol"], "Tcp")
 
     def test_foundry_rules_require_all_five_private_endpoint_bindings(self):
         transport = MemoryTransport(self.config)

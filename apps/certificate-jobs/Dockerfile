@@ -16,7 +16,7 @@ RUN apt-get update \
     && useradd --uid 10001 --home-dir /var/lib/certificate-job --create-home --shell /usr/sbin/nologin certificate \
     && chmod 0700 /var/lib/certificate-job
 WORKDIR /app
-COPY job.py certificate-job.ps1 certificate.ps1 portal-auth-certificate.ps1 staging-ca.crt ./
+COPY job.py certificate-job.ps1 certificate.ps1 staging-ca.crt ./
 RUN chmod 0444 /app/*.ps1 /app/job.py /app/staging-ca.crt
 USER certificate
 ENV HOME=/var/lib/certificate-job

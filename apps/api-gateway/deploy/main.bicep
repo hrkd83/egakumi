@@ -1,59 +1,34 @@
-// GatewayのAPI設定・Credential Manager・SQL接続台帳・Brokerを配備する入口です。
-// 共有APIM本体・SQLサーバー・ネットワーク・ACRとBroker専用CAEは基盤構築で準備します。
+// GatewayのAPI設定・Credential Manager子接続・SQLジョブ・Brokerを配備する入口です。
+// APIM、SQLサーバーと接続台帳DB、専用ID、ネットワーク、ACRとBroker用CAEはCoreで準備します。
 targetScope = 'resourceGroup'
 param configuration object
 param foundation object
 @secure()
-@description('物理CMプロバイダーの作成に使う、論理プロバイダー名ごとのclient secret。')
-param credentialProviderSecrets object = {}
-@secure()
-@description('独立したOIDC本人確認アプリのsecret。CM providerのsecretとは別の入力です。')
-param credentialIdentitySecret string = ''
-@secure()
 @description('初回だけ生成する内部通信の共有鍵。空の場合は既存の鍵を保持します。')
 param brokerKey string = ''
-@description('Graph OBO用のEntraアプリとKey Vault署名鍵。')
+@description('Graph OBO用のEntraアプリとフェデレーション用マネージドID。')
 param graphObo object = {}
+param credentialOidcIdentity object = {}
 param imageDigest string = ''
 @description('SQL初期化成功後の2回目の配備でBroker本体・定期照合・APIM設定を反映します。')
 param deployApplication bool = false
 
 var stem = configuration.resourceStem
 var location = configuration.location
-var tags = union(configuration.tags, { product: configuration.productName, environment: configuration.environmentName, 'azd-env-name': configuration.environmentName })
 var profiles = configuration.credentialProfiles
 var login = configuration.gateway.authentication.?credentialLogin ?? { providerNames: [] }
 var session = configuration.credentialBrokerSession
 var brokerUrl = 'https://${broker.outputs.applicationName}.${broker.outputs.environmentDomain}'
-var identityConfigured = contains(login, 'identity')
-var legacyOidcSecrets = [for name in objectKeys(profiles): { env: profiles[name].clientSecretEnv, uri: 'https://${foundation.vaultName}${environment().suffixes.keyvaultDns}/secrets/core-credential-${name}', name: 'oidc-${name}' }]
-var oidcSecrets = identityConfigured
-  ? [{ env: 'OIDC_SECRET_IDENTITY', uri: 'https://${foundation.vaultName}${environment().suffixes.keyvaultDns}/secrets/core-oidc-identity', name: 'oidc-identity' }]
-  : legacyOidcSecrets
 
-module runtime '../../credential-broker/deploy/identity.bicep' = {
-  name: '${stem}-gateway-identity'
-  scope: resourceGroup(foundation.identityResourceGroup)
-  params: { stem: stem, location: location, tags: tags }
-}
-module database '../../credential-broker/deploy/database.bicep' = {
-  name: '${stem}-gateway-database'
-  params: { stem: stem, location: location, tags: tags, sqlServer: foundation.sqlServer, settings: configuration.credentialBroker }
-}
 module access '../../credential-broker/deploy/broker-access.bicep' = {
   name: '${stem}-gateway-access'
   params: {
-    vaultName: foundation.vaultName
     apimVaultName: foundation.apimVaultName
     registryName: foundation.registryName
-    runtimeIdentity: runtime.outputs.identity
+    runtimeIdentity: foundation.runtimeIdentity
     schemaIdentity: foundation.schemaIdentity
-    legacyProviderNames: identityConfigured ? [] : objectKeys(profiles)
+    reconcileIdentity: foundation.reconcileIdentity
     brokerKey: brokerKey
-    credentialIdentitySecret: credentialIdentitySecret
-    identityConfigured: identityConfigured
-    oboVaultName: empty(graphObo) ? '' : split(split(graphObo.keyUrl, '/')[2], '.')[0]
-    oboKeyName: empty(graphObo) ? '' : split(graphObo.keyUrl, '/')[4]
   }
 }
 
@@ -65,28 +40,19 @@ module providers 'credential-manager.bicep' = [for provider in configuration.cre
     apimName: foundation.apimName
     apimPrincipalId: foundation.apimPrincipalId
     providerName: provider.name
-    displayName: provider.displayName
-    identityProvider: provider.identityProvider
-    clientId: provider.clientId
-    clientSecret: credentialProviderSecrets[provider.sourceName]
-    tenantId: configuration.azureTenantId
-    oauthTenantId: provider.oauthTenantId
-    scopes: provider.scopes
-    resourceUri: provider.?resourceUri ?? ''
-    authorizationUrl: provider.?authorizationUrl ?? ''
-    tokenUrl: provider.?tokenUrl ?? ''
-    refreshUrl: provider.?refreshUrl ?? ''
+    tenantId: configuration.tenantId
     connectionNames: provider.connectionNames
   }
 }]
-module loginAccess 'credential-access.bicep' = [for provider in configuration.credentialPhysicalProviders: if (contains(login.providerNames, provider.sourceName)) {
-  name: 'cm-login-${uniqueString(stem, provider.name)}'
-  params: { apimName: foundation.apimName, providerName: provider.name, apimPrincipalId: foundation.apimPrincipalId }
-  dependsOn: [providers]
-}]
 module brokerAccess 'credential-access.bicep' = [for provider in configuration.credentialPhysicalProviders: if (contains(login.providerNames, provider.sourceName)) {
   name: 'cm-broker-${uniqueString(stem, provider.name)}'
-  params: { apimName: foundation.apimName, providerName: provider.name, apimPrincipalId: runtime.outputs.identity.principalId }
+  params: {
+    apimName: foundation.apimName
+    providerName: provider.name
+    brokerPrincipalId: foundation.runtimeIdentity.principalId
+    reconcilePrincipalId: foundation.reconcileIdentity.principalId
+    roleIds: foundation.credentialManagerRoleIds
+  }
   dependsOn: [providers]
 }]
 
@@ -97,16 +63,17 @@ module broker '../../credential-broker/deploy/broker.bicep' = {
     location: location
     registryName: foundation.registryName
     imageDigest: imageDigest
-    runtimeIdentity: runtime.outputs.identity
+    runtimeIdentity: foundation.runtimeIdentity
     schemaIdentity: foundation.schemaIdentity
+    reconcileIdentity: foundation.reconcileIdentity
     sqlServer: foundation.sqlServer
-    database: database.outputs.database
+    database: foundation.databaseName
     profiles: profiles
     publicOrigin: 'https://${configuration.gateway.publicHostName}'
     apimPrincipalId: foundation.apimPrincipalId
     apimName: foundation.apimName
     brokerKeySecretUri: access.outputs.keySecretUri
-    oidcSecrets: oidcSecrets
+    credentialOidcIdentity: credentialOidcIdentity
     graphObo: graphObo
     idleTimeoutSeconds: session.idleTimeoutSeconds
     absoluteLifetimeSeconds: session.absoluteLifetimeSeconds
@@ -129,7 +96,7 @@ module settings 'apim-settings.bicep' = if (deployApplication) {
   params: {
     names: { apim: foundation.apimName }
     authentication: configuration.gateway.authentication
-    entraTenantId: configuration.?entraTenantId ?? configuration.azureTenantId
+    tenantId: configuration.tenantId
     l7IngressSecretIdentifier: foundation.l7IngressSecretIdentifier
     realtimeTicketSecretIdentifier: foundation.realtimeTicketSecretIdentifier
     credentialBrokerUrl: brokerUrl
@@ -140,9 +107,9 @@ module settings 'apim-settings.bicep' = if (deployApplication) {
 
 output migrationJob string = broker.outputs.migrationJob
 output applicationName string = broker.outputs.applicationName
-output databaseId string = database.outputs.databaseId
+output databaseId string = foundation.databaseId
 output managementMaintenance object = {
-  sqlDatabaseIds: [database.outputs.databaseId]
+  sqlDatabaseIds: [foundation.databaseId]
   applicationIds: broker.outputs.applicationIds
   jobIds: broker.outputs.jobIds
   environmentIds: [broker.outputs.environmentId]
@@ -156,11 +123,12 @@ output credentialBroker object = {
   environmentId: broker.outputs.environmentId
   registryName: foundation.registryName
   sqlServer: foundation.sqlServer
-  database: database.outputs.database
-  databaseId: database.outputs.databaseId
-  runtimeIdentity: runtime.outputs.identity
+  database: foundation.databaseName
+  databaseId: foundation.databaseId
+  runtimeIdentity: foundation.runtimeIdentity
   schemaIdentity: foundation.schemaIdentity
+  reconcileIdentity: foundation.reconcileIdentity
   brokerKeySecretUri: access.outputs.keySecretUri
-  oidcSecrets: oidcSecrets
+  credentialOidcIdentity: credentialOidcIdentity
   privateEndpointId: foundation.sqlPrivateEndpointId
 }

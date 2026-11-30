@@ -9,7 +9,7 @@ import unittest
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_ids, foundry_account_ids
-from deployment.helpers.portal_auth_certificate import gateway_obo_vault_name
+from deployment.helpers.key_vault_naming import public_tls_vault_name
 
 
 from tests.support.cleanup_fixtures import (
@@ -163,23 +163,23 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         self.assertEqual(set(result), {"phase", "status", "resourceGroups", "applicationInfrastructure",
                                        "softDeletedServices"})
 
-    def test_obo_vault_teardown_preserves_protection_and_rejects_another_vault(self):
+    def test_public_tls_vault_teardown_preserves_protection_and_rejects_another_vault(self):
         vault_root = self.svc_rg + "/providers/Microsoft.KeyVault/vaults/"
         service_ids = self.state["serviceResourceIds"]
-        service_ids["oboVault"] = vault_root + "another-vault"
-        self.state["serviceLocations"]["oboVault"] = self.configuration["location"]
+        service_ids["certificateVault"] = vault_root + "another-vault"
+        self.state["serviceLocations"]["certificateVault"] = self.configuration["location"]
         transport = FakeTransport()
         self.assert_code("invalid-state", lambda: self.post(transport))
         self.assertEqual(transport.calls, [])
 
-        service_ids["oboVault"] = vault_root + gateway_obo_vault_name(self.configuration["resourceStem"])
+        service_ids["certificateVault"] = vault_root + public_tls_vault_name(self.configuration["resourceStem"])
         current = cleanup._validate_state(self.configuration, self.state)
-        tombstone = cleanup._tombstone(self.configuration, current, "oboVault")
+        tombstone = cleanup._tombstone(self.configuration, current, "certificateVault")
         transport = FakeTransport({tombstone: {"id": tombstone, "properties": {
-            "vaultId": service_ids["oboVault"], "purgeProtectionEnabled": True,
+            "vaultId": service_ids["certificateVault"], "purgeProtectionEnabled": True,
         }}})
         result = self.post(transport)
-        vault, = [item for item in result["softDeletedServices"] if item["kind"] == "oboVault"]
+        vault, = [item for item in result["softDeletedServices"] if item["kind"] == "certificateVault"]
         self.assertEqual(vault["status"], "retained-protection")
         self.assertFalse(transport.mutations())
         self.assertTrue(all("/roleDefinitions/" not in call["id"] for call in transport.calls))

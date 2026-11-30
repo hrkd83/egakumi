@@ -6,42 +6,34 @@ targetScope = 'subscription'
 @description('構築した製品名と環境名の共通名。ロール定義の安定した名前に使う内部入力です。')
 param resourceStem string
 
-// Appログとexecは別の権限です。exec側はログ用のread/token権限を重複させません。
-// 環境tokenはDev API用で、ログ専用の利用範囲を保証するものではありません。
+// 日常のログ照会にはLog Analyticsの権限を使います。
+// Dev APIトークンを発行できる以下のロールは、必要な作業中だけ対象AppまたはJobに割り当てます。
+var appDevActions = [
+  'Microsoft.App/containerApps/read'
+  'Microsoft.App/containerApps/revisions/read'
+  'Microsoft.App/containerApps/revisions/replicas/read'
+  'Microsoft.App/containerApps/getAuthToken/action'
+]
+
 var definitions = [
   {
-    key: 'appLogs'
-    name: 'ACA app log reader'
-    description: 'Read constructed Container App metadata and stream its console or system logs.'
-    actions: [
-      'Microsoft.App/containerApps/read'
-      'Microsoft.App/containerApps/revisions/read'
-      'Microsoft.App/containerApps/revisions/replicas/read'
-      'Microsoft.App/containerApps/getAuthToken/action'
-    ]
+    key: 'appLiveLogs'
+    name: 'ACA app live diagnostics operator'
+    description: 'Temporarily obtain a Dev API token and stream console or system logs for a specific Container App.'
+    actions: appDevActions
     dataActions: ['Microsoft.App/containerApps/logstream/action']
   }
   {
     key: 'appExec'
     name: 'ACA app exec operator'
-    description: 'Execute commands in a constructed Container App. Metadata and token access use the separate log reader role.'
-    actions: []
+    description: 'Temporarily obtain a Dev API token and execute commands in a specific Container App.'
+    actions: appDevActions
     dataActions: ['Microsoft.App/containerApps/exec/action']
   }
   {
-    key: 'environmentLogs'
-    name: 'ACA environment token reader'
-    description: 'Read a constructed Container Apps environment and obtain its Dev API token. The token is not guaranteed to be log-only.'
-    actions: [
-      'Microsoft.App/managedEnvironments/read'
-      'Microsoft.App/managedEnvironments/getAuthToken/action'
-    ]
-    dataActions: []
-  }
-  {
-    key: 'jobLogs'
-    name: 'ACA job log reader'
-    description: 'Read a constructed Container Apps Job and its child metadata, obtain its token and stream execution logs.'
+    key: 'jobLiveLogs'
+    name: 'ACA job live diagnostics operator'
+    description: 'Temporarily obtain a Dev API token and stream execution logs for a specific Container Apps Job.'
     actions: [
       'Microsoft.App/jobs/read'
       'Microsoft.App/jobs/*/read'
@@ -68,8 +60,7 @@ resource roles 'Microsoft.Authorization/roleDefinitions@2022-04-01' = [for defin
 }]
 
 output roleDefinitionIds object = {
-  appLogs: roles[0].id
+  appLiveLogs: roles[0].id
   appExec: roles[1].id
-  environmentLogs: roles[2].id
-  jobLogs: roles[3].id
+  jobLiveLogs: roles[2].id
 }

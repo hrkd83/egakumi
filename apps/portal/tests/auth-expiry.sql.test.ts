@@ -19,7 +19,7 @@ test("実SQLのPortalセッションは8時間で作成され、期限切れCook
   const objectId = "33333333-3333-4333-8333-333333333333";
   const baseURL = "https://portal.example.invalid";
   const options = createPortalAuthOptions({ baseURL, secret: "isolated-sql-auth-expiry-only-secret-32",
-    microsoftTenantId: tenantId, microsoftClientId: clientId, microsoftClientSecret: "test-only" },
+    microsoftTenantId: tenantId, microsoftClientId: clientId, authIdentityClientId: "44444444-4444-4444-8444-444444444444" },
   { db: runtime, type: "mssql" });
   const auth = betterAuth({ ...options, logger: { disabled: true } });
   const provider = (await auth.$context).socialProviders.find((entry) => entry.id === "microsoft");

@@ -47,7 +47,7 @@ PortalへのサインインとGateway APIの試用を別の認証取引として
 
 ## Azureへ導入・更新する
 
-新規導入は基盤、Entraの公開証明書登録、Gateway、Portalの順です。Portal配備では管理VMでイメージを作り、SQL初期化ジョブの完了後に認証と試用のContainer Appを配備します。[Portal配備手順](../../docs/setup/13-deploy-portal.md)
+新規導入は基盤、Entraのフェデレーション資格情報登録、Gateway、Portalの順です。Portal配備では管理VMでイメージを作り、SQL初期化ジョブの完了後に認証と試用のContainer Appを配備します。[Portal配備手順](../../docs/setup/15-deploy-portal.md)
 
 更新・再試行は構築に使用したparamsとstateで、リポジトリのルートから計画を確認して実行します。
 
@@ -58,7 +58,7 @@ python3 -B scripts/deployment/deploy_portal.py --config "$DEPLOY_PARAMS_FILE" --
 
 ## ローカルで起動する
 
-Node.js 24、Docker Engine・Compose、開発用Entraの戻り先と資格情報を用意します。初回は[ローカル認証テストの準備](../../docs/testing/portal-local-auth.md)に従って、`.local/<environment>/portal/runtime.env`と同じ環境のSQL管理用設定を作成してください。アプリ直下に`.env.local`を作らず、launcherから保護した設定を子プロセスへ渡します。HTTPSでのBearer実接続は配備後の受入で確認します。
+Node.js 24とDocker Engine・Composeを用意します。[ローカルUI・SQL試験の準備](../../docs/testing/portal-local-auth.md)に従い、`.local/<environment>/portal/runtime.env`と同じ環境のSQL管理用設定を作成します。launcherから保護した設定を子プロセスへ渡します。Entraへの実サインインとBearer認証はAzureへ配備した開発環境で確認します。
 
 準備後、`DEPLOY_PARAMS_FILE`と絶対パスの`DEPLOY_LOCAL_DIRECTORY`を設定して、リポジトリ直下から実行します。
 

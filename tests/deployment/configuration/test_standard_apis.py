@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.support.configuration_fixtures import profile_options
+from tests.support.configuration_fixtures import credential_login_fixture, profile_options
 from tests.support.configuration_fixtures import CORE, api_fixture, fixture
 from deployment.helpers import configuration
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names
@@ -22,17 +22,16 @@ def standard_fixture(*, product_name=None):
     raw["credentialProviders"] = [{
         "name": "graph-delegated", "displayName": "Fixture delegated Graph",
         "identityProvider": "aad", "clientId": "44444444-4444-4444-8444-444444444444",
-        "clientSecretFile": "/fixture-private/cm-secret.txt", "oauthTenantId": raw["entraTenantId"],
+        "oauthTenantId": raw["tenantId"],
         "resourceUri": "https://graph.microsoft.com",
-        "scopes": "openid profile email offline_access https://graph.microsoft.com/User.Read",
         "connectionNames": [], "identityEndpoint": "https://graph.microsoft.com/v1.0/me",
         "identityIdProperty": "id", "pool": {"count": 12, "capacity": 8000},
     }]
-    raw["gateway"]["authentication"]["credentialLogin"] = {"providerNames": ["graph-delegated"]}
+    raw["gateway"]["authentication"]["credentialLogin"] = credential_login_fixture("graph-delegated")
     base = configuration.normalize_configuration(raw)
     ai_names = ai_account_names(base["resourceStem"])
     ai_ids = ai_account_ids(base)
-    state = {key: copy.deepcopy(base[key]) for key in ("subscriptionId", "azureTenantId", "resourceStem", "resourceGroupNames")}
+    state = {key: copy.deepcopy(base[key]) for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
     state.update(serviceResourceIds=ai_ids.copy(), outputs={
         "resourceGroups": copy.deepcopy(base["resourceGroupNames"]),
         "names": ai_names, "services": ai_ids,
@@ -157,7 +156,7 @@ class StandardApiTests(unittest.TestCase):
     def test_other_environment_or_untrusted_endpoint_fails(self):
         cases = (
             (("subscriptionId",), "22222222-2222-4222-8222-222222222222"),
-            (("azureTenantId",), "22222222-2222-4222-8222-222222222222"),
+            (("tenantId",), "22222222-2222-4222-8222-222222222222"),
             (("resourceStem",), "other-fixture"),
             (("resourceGroupNames", "svc"), "rg-other-svc"),
             (("outputs", "names", "foundryLanguage"), "aif-other"),

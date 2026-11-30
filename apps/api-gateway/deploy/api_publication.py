@@ -22,7 +22,9 @@ import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
-from deployment.helpers.configuration import API_NAME, entra_app_separation_enabled, entra_tenant_id
+from deployment.helpers.configuration import API_NAME, entra_app_separation_enabled
+from deployment.helpers import credential_oidc_identity
+from deployment.helpers.credential_provider_federation import read_provider_federation
 from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
 from deployment.helpers.apim_egress import APIM_EGRESS_RULE_NAME, validate_apim_egress_rule
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
@@ -151,7 +153,7 @@ def prepare_plan(config: dict, state: dict) -> dict:
     expected_groups = {layer: f"rg-{config['resourceStem']}-{layer}" for layer in LAYERS}
     if config.get("resourceGroupNames") != expected_groups or state.get("resourceGroupNames") != expected_groups:
         raise ValueError("Exactly the five selected infrastructure resource groups are required")
-    for key in ("subscriptionId", "azureTenantId", "resourceStem"):
+    for key in ("subscriptionId", "tenantId", "resourceStem"):
         _assert_same(state.get(key), config[key], "Deployment state")
     if state.get("apimInstanceId") != apim_instance_id(config):
         raise ValueError("Deployment state belongs to a different APIM construction instance")
@@ -179,13 +181,6 @@ def prepare_plan(config: dict, state: dict) -> dict:
     _assert_same(outputs.get("endpoints", {}).get("public", "").rstrip("/"), public_url, "Public Gateway URL")
     for key, name in ai_names.items():
         _assert_same(outputs.get("endpoints", {}).get(key), ai_account_endpoint(key, name), "AI account endpoint")
-    identity = outputs.get("certificateIdentity", {})
-    identity_id = _scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + stem + "-certificate"
-    _assert_same(identity.get("id"), identity_id, "Certificate identity")
-    try:
-        uuid.UUID(identity["clientId"])
-    except (ValueError, KeyError, TypeError):
-        raise ValueError("Certificate identity client ID is invalid") from None
     ingress.require_shared_ingress(config, outputs)
     ticket_on = ingress.owner_ticket_enabled(config)
     features = outputs.get("ingressSecrets", {})
@@ -227,14 +222,13 @@ def prepare_plan(config: dict, state: dict) -> dict:
         "realtimeTicketSecretIdentifier": vault_base + ingress.TICKET_NAME if ticket_on else ""}
     if entra["enabled"]:
         params["entraAuthentication"] = entra
-        obo_configured = entra_app_separation_enabled(config) or config.get("gateway", {}).get("authentication", {}).get("entra", {}).get("obo")
+        obo_configured = entra_app_separation_enabled(config)
         if obo_configured and any(api["name"] == "graph-profile-v1" for api in resolved):
             if "graph-delegated" not in params["credentialLogin"].get("providerNames", ()):
                 raise ValueError("Graph OBO also requires the personal Graph Credential Manager route for API keys")
             params["graphOboEnabled"] = True
     policy_id = _scope(config, "nw") + "/providers/Microsoft.Network/firewallPolicies/afwp-" + stem
-    result = {"schemaVersion": 1, "subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
-        "entraTenantId": entra_tenant_id(config),
+    result = {"schemaVersion": 1, "subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
         "resourceStem": stem, "resourceGroupNames": expected_groups, "azureRequests": 0,
         "commonAuthentication": authentication,
         "entraAuthentication": entra,
@@ -244,7 +238,7 @@ def prepare_plan(config: dict, state: dict) -> dict:
             "releasedApiNames": selected_api_names(resolved, released=True),
             "unreleasedApiNames": selected_api_names(resolved, released=False)},
         "credentialLogin": credential_login.settings(config),
-        "apimId": resource_ids["apim"], "identityId": identity_id,
+        "apimId": resource_ids["apim"],
         "deploymentId": _scope(config, "svc") + "/providers/Microsoft.Resources/deployments/" + stem + "-api-publication",
         "parameters": {key: {"value": value} for key, value in params.items()},
         "webSocketDiagnostics": {
@@ -1083,7 +1077,7 @@ def _has_gateway_caller_probe(containers):
             and http.get("scheme") == "HTTP")
 
 
-def verify_credential_login(config, plan, apim, transport):
+def verify_credential_login(config, plan, apim, transport, *, state):
     """本人接続brokerと全CMプールを読み合わせ、準備不足のままAPIを公開しない。"""
     login = plan.get("credentialLogin")
     if not login:
@@ -1095,6 +1089,20 @@ def verify_credential_login(config, plan, apim, transport):
     broker_principal = identity.get("properties", {}).get("principalId")
     if not isinstance(broker_principal, str) or not broker_principal:
         raise ValueError("Credential broker identity is not provisioned")
+    from deployment.helpers.credential_manager_roles import verify_role_definitions
+    from deployment.helpers.sql_foundation import identity_binding
+    foundation = state.get('outputs', {}).get('gatewayFoundation', {})
+    reconcile = identity_binding(config, foundation.get('reconcileIdentity'), 'credential-reconcile')
+    reconcile_current = require_success(transport.request('GET', reconcile['id'] + '?api-version=2023-01-31'),
+                                        'Read Broker reconciliation identity')
+    _assert_same(reconcile_current.get('id'), reconcile['id'], 'Broker reconciliation identity')
+    for field, expected in (('tenantId', config['tenantId']), ('clientId', reconcile['clientId']),
+                            ('principalId', reconcile['principalId'])):
+        _assert_same(reconcile_current.get('properties', {}).get(field), expected, 'Broker reconciliation identity')
+    role_ids = verify_role_definitions(config, foundation, lambda path: require_success(
+        transport.request('GET', path), 'Read Core Credential Manager role definition'))
+    provider_roles = {broker_principal.casefold(): role_ids['broker'].casefold(),
+                      reconcile['principalId'].casefold(): role_ids['reconcile'].casefold()}
     app_id = _scope(config, "svc") + "/providers/Microsoft.App/containerApps/" + names["application"]
     app = require_success(transport.request("GET", app_id + "?api-version=2025-01-01"), "Read credential broker application")
     _assert_same(app.get("id"), app_id, "Credential broker application")
@@ -1140,18 +1148,33 @@ def verify_credential_login(config, plan, apim, transport):
             "complete the matching SQL and broker deployment before "
             "publishing APIs"
         )
+    # Brokerが作る接続ポリシーは、現在のAPIMシステム割り当てIDだけに利用を許可する。
+    acl_binding = {"APIM_PRINCIPAL_ID": apim.get("identity", {}).get("principalId"),
+                   "AZURE_TENANT_ID": config["tenantId"]}
+    oidc_identity = credential_oidc_identity.deployment_settings(config, state)
+    credential_oidc_identity.verify_identity(oidc_identity, transport)
+    if oidc_identity and not any(_same(identity_id, oidc_identity["id"])
+                                 for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
+        raise ValueError("Attach the dedicated Credential OIDC identity to the Broker before publishing")
+    acl_binding.update(credential_oidc_identity.runtime_environment(oidc_identity))
+    for container in (containers[0], ready_containers[0]):
+        binding = [row for row in container.get("env", []) if row.get("name") in acl_binding]
+        values = {row["name"]: row.get("value") for row in binding}
+        if (len(binding) != len(acl_binding) or any(row.get("secretRef") for row in binding)
+                or any(not _same(values.get(name), expected) for name, expected in acl_binding.items())):
+            raise ValueError("Deploy the current APIM connection access policy binding to the ready Broker revision before publishing")
     if plan.get("parameters", {}).get("graphOboEnabled", {}).get("value") is True:
-        from deployment.helpers.gateway_obo_certificate import deployment_settings, runtime_environment
-        from deployment.helpers.paths import local_paths
-
-        obo_environment = runtime_environment(deployment_settings(config, local_paths(config, ROOT)))
-        if not obo_environment:
-            raise ValueError("Prepare the Graph OBO signing certificate before publishing the Graph API")
+        from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
+        obo_settings = deployment_settings(config, state)
+        if not obo_settings or not any(_same(identity_id, obo_settings["managedIdentityResourceId"])
+                                       for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
+            raise ValueError("Attach the dedicated Graph OBO identity to the Broker before publishing the Graph API")
+        obo_environment = runtime_environment(obo_settings)
         for container in (containers[0], ready_containers[0]):
             rows = [row for row in container.get("env", []) if row.get("name", "").startswith("BROKER_OBO_")]
             if len(rows) != len(obo_environment) or any(row.get("secretRef") for row in rows) or {
                     row["name"]: row.get("value") for row in rows} != obo_environment:
-                raise ValueError("Deploy the exact Graph OBO certificate binding to the ready Broker revision before publishing")
+                raise ValueError("Deploy the exact Graph OBO identity binding to the ready Broker revision before publishing")
     broker_url = "https://" + host
     backend = require_success(transport.request("GET", plan["apimId"] + "/backends/credential-broker?api-version=" + APIM_API), "Read credential broker backend")
     if backend.get("properties", {}).get("url") != broker_url:
@@ -1169,26 +1192,16 @@ def verify_credential_login(config, plan, apim, transport):
             continue
         provider_name = expected["name"]
         provider_id = plan["apimId"] + "/authorizationProviders/" + provider_name
-        provider = require_success(transport.request("GET", provider_id + "?api-version=" + APIM_API), "Read prepared Gateway login provider")
-        properties = provider.get("properties", {})
-        oauth = properties.get("oauth2", {}).get("grantTypes", {}).get("authorizationCode", {})
-        if (not _same(provider.get("id"), provider_id) or properties.get("identityProvider") != "aad"
-                or any(oauth.get(key) != expected[key] for key in ("clientId", "resourceUri", "scopes"))
-                or not _same(oauth.get("tenantId"), expected["oauthTenantId"])):
-            raise ValueError("Gateway login provider differs from the prepared Entra configuration")
-        principal = apim.get("identity", {}).get("principalId")
-        assignments = require_success(transport.request("GET", provider_id + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01"), "Read Gateway login access")
+        read_provider_federation(expected, plan["apimId"], transport)
+        assignments = require_success(transport.request("GET", provider_id + "/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01"), "Read Broker provider access")
         if assignments.get("nextLink"):
-            raise ValueError("Gateway login access listing must be reconciled before publication")
-        # API Management Service Contributorを、対象providerだけに割り当てます。
-        role_id = ("/subscriptions/" + config["subscriptionId"]
-                   + "/providers/Microsoft.Authorization/roleDefinitions/312a565d-c81f-4fd8-895a-4e21e48d571c")
-        for required_principal in (principal, broker_principal):
-            if not any(_same(item.get("properties", {}).get("principalId"), required_principal)
-                       and _same(item.get("properties", {}).get("scope"), provider_id)
-                       and _same(item.get("properties", {}).get("roleDefinitionId"), role_id)
-                       for item in assignments.get("value", [])):
-                raise ValueError("Assign API Management Service Contributor to both APIM and broker identities at each Credential Manager provider scope")
+            raise ValueError("Broker provider access listing must be reconciled before publication")
+        direct_assignments = [(str(item.get('principalId', '')).casefold(), str(item.get('roleDefinitionId', '')).casefold())
+                              for item in (row.get('properties', {}) for row in assignments.get('value', []))
+                              if _same(item.get('scope'), provider_id)
+                              and str(item.get('principalId', '')).casefold() in provider_roles]
+        if sorted(direct_assignments) != sorted(provider_roles.items()):
+            raise ValueError('Assign the exact Core connection roles to the Broker and reconciliation identities at each personal Credential Manager provider')
 
 
 def install_common_authentication(prepared, transport, *, sleep, deadline):
@@ -1417,12 +1430,8 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         raise ValueError("The existing internal API Management deployment is required")
     verify_subscription_products(plan, transport)
     authentication_policy = verify_common_authentication(plan, transport)
-    verify_credential_login(config, plan, apim, transport)
+    verify_credential_login(config, plan, apim, transport, state=state)
     verify_websocket_diagnostics(plan, state, transport)
-    identity = require_success(transport.request("GET", plan["identityId"] + "?api-version=2023-01-31"), "Read existing certificate identity")
-    _owned(identity, plan["identityId"], config, "Certificate identity")
-    if identity.get("properties", {}).get("clientId") != state["outputs"]["certificateIdentity"]["clientId"]:
-        raise ValueError("The certificate identity was recreated; reconcile its infrastructure bindings first")
     fw = plan["firewall"]
     policy = require_success(transport.request("GET", fw["policyId"] + "?api-version=" + NETWORK_API), "Read owned Firewall policy")
     _owned(policy, fw["policyId"], config, "Firewall policy")
@@ -1751,8 +1760,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     sample_cleanup = stage_result["sample_cleanup"]
     # 通常構築と同じ状態形式を使い、APIだけの更新でも撤去用IDが変わらないことを確認する。
     preserved_state = state_from_outputs(config, state["outputs"])
-    return {"schemaVersion": 1, "subscriptionId": config["subscriptionId"], "azureTenantId": config["azureTenantId"],
-        "entraTenantId": entra_tenant_id(config),
+    return {"schemaVersion": 1, "subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
         "resourceStem": config["resourceStem"], "deploymentId": plan["deploymentId"], "apimId": plan["apimId"],
         "firewallUpdated": changed, "commonAuthenticationPolicyUpdated": authentication_policy["changed"],
         "webSocketDiagnostics": websocket_diagnostics,

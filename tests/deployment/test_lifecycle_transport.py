@@ -22,7 +22,6 @@ from urllib.error import HTTPError, URLError
 
 from deployment import lifecycle
 from deployment.helpers import cleanup
-from deployment.helpers import prepare_secrets as secret_preparation
 from deployment.helpers.configuration import normalize_configuration
 from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
 
@@ -318,7 +317,7 @@ class ArmTransportTests(LifecycleFixture, unittest.TestCase):
              mock.patch.object(lifecycle, "arm_access_token", side_effect=fetch_token) as token:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 observed = list(pool.map(lambda unused: read(), range(8)))
-        token.assert_called_once_with(self.config["subscriptionId"], self.config["azureTenantId"])
+        token.assert_called_once_with(self.config["subscriptionId"], self.config["tenantId"])
         self.assertEqual(self.opener.open.call_count, 8)
         self.assertTrue(all(result["body"] == {"ready": True} for result in observed))
         self.assertEqual(self.transport.token, "CONCURRENT_TOKEN_FIXTURE")

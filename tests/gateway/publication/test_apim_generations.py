@@ -25,12 +25,12 @@ class ApimGenerationTests(unittest.TestCase):
         self.paths.ensure()
         stem = self.config['environmentName'] + '-' + self.config['productName']
         groups = {kind: 'rg-' + stem + '-' + kind for kind in ('id', 'nw', 'monitor', 'svc', 'maint')}
-        self.state = {'subscriptionId': self.config['subscriptionId'], 'azureTenantId': self.config['azureTenantId'],
+        self.state = {'subscriptionId': self.config['subscriptionId'], 'tenantId': self.config['tenantId'],
                       'resourceStem': stem, 'apimInstanceId': 'abc123', 'resourceGroupNames': groups,
                       'serviceResourceIds': {'apim': '/subscriptions/' + self.config['subscriptionId']
                           + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.ApiManagement/service/' + apim_name(self.config)},
                       'applicationInfrastructure': []}
-        self.receipt = {key: self.state[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem', 'apimInstanceId')}
+        self.receipt = {key: self.state[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'apimInstanceId')}
         self.receipt['result'] = {'phase': 'postdown', 'status': 'complete-with-protected-retention',
             'resourceGroups': [{'resourceId': '/subscriptions/' + self.config['subscriptionId'] + '/resourceGroups/' + name,
                                 'status': 'absent', 'httpStatus': 404} for name in groups.values()],

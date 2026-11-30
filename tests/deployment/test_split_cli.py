@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from tests.support.configuration_fixtures import bind_dns_subscription
+
 from tests.support.configuration_fixtures import profile_options
 from tests.support.configuration_fixtures import bind_credential_fixture_id
 from tests import REPOSITORY
@@ -51,19 +53,18 @@ class SplitCliTests(unittest.TestCase):
         self.parameters = json.loads((CORE / "params/dev.example.json").read_text())
         self.parameters.pop("capacity")
         bind_credential_fixture_id(self.parameters)
-        self.parameters.update(environmentName="test", subscriptionId=SUBSCRIPTION, azureTenantId=TENANT, entraTenantId=TENANT,
+        self.parameters.update(environmentName="test", subscriptionId=SUBSCRIPTION, tenantId=TENANT,
                                configFile="../../platform/config/options.json")
         self.assertNotIn("subscriptionKeyHeader", self.parameters["gateway"]["authentication"])
         self.assertEqual(self.options["gateway"]["authentication"]["credentialLogin"]["providerNames"], ["graph-delegated"])
         self.assertNotIn("oauthTenantId", self.parameters["credentialProviders"]["graphDelegated"])
         self.parameters["credentialProviders"]["graphDelegated"]["clientId"] = CONNECTION
         self.parameters["services"]["apimInstanceId"] = "abc123"
-        self.parameters["certificate"]["azureDnsSubscriptionId"] = SUBSCRIPTION
+        bind_dns_subscription(self.parameters["certificate"], SUBSCRIPTION)
         self.parameters["certificate"]["azureDnsManagedIdentityResourceId"] = DNS_IDENTITY
         # 企業固有の参照はparamsだけに置きます。標準configの配置や合成先が
-        # 異なるフォルダーでも、同じSSH・CM参照とDNS用IDを保持することを調べます。
+        # 異なるフォルダーでも、同じSSH参照とDNS用IDを保持することを調べます。
         self.options["management"]["sshPublicKeyFile"] = "secrets/nonexistent-management.pub"
-        self.options["credentialProviders"]["graphDelegated"]["clientSecretFile"] = "secrets/nonexistent-connection.txt"
         self.config = self.config_directory / "options.json"
         self.source = self.parameter_directory / "params.local.json"
         self.config.write_text(json.dumps(self.options))
@@ -94,7 +95,6 @@ class SplitCliTests(unittest.TestCase):
         self.assertNotIn("pluginArgumentsFile", rendered["certificate"])
         self.assertEqual(rendered["certificate"]["azureDnsSubscriptionId"], SUBSCRIPTION)
         self.assertEqual(rendered["certificate"]["azureDnsManagedIdentityResourceId"], DNS_IDENTITY)
-        self.assertNotIn("clientSecretFile", rendered["credentialProviders"][0])
         self.assertEqual(rendered["credentialProviders"][0]["clientId"], CONNECTION)
         self.assertEqual(rendered["credentialProviders"][0]["oauthTenantId"], TENANT)
         self.assertNotIn("nonexistent-protected", json.dumps(rendered))

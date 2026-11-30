@@ -8,13 +8,9 @@ param tenantId string
 param vaultSkuName string
 param vaultRetentionDays int
 param vaultPurgeProtection bool
-param portalVaultName string
-param portalCertificateName string
-param prepareGatewayObo bool = false
 param registryName string
 param pullPrincipalId string
 param tlsPrincipalId string
-param portalPrincipalId string
 param diagnosticSettingProperties object
 
 resource tlsVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
@@ -32,25 +28,6 @@ resource tlsVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     enabledForTemplateDeployment: false
     publicNetworkAccess: 'Disabled'
     networkAcls: { defaultAction: 'Deny', bypass: 'AzureServices', ipRules: [], virtualNetworkRules: [] }
-    accessPolicies: []
-  }, vaultPurgeProtection ? { enablePurgeProtection: true } : {})
-}
-
-resource oboVault 'Microsoft.KeyVault/vaults@2023-07-01' = if (prepareGatewayObo) {
-  name: 'kv-${stem}-obo'
-  location: location
-  tags: tags
-  properties: union({
-    tenantId: tenantId
-    sku: { family: 'A', name: 'standard' }
-    enableRbacAuthorization: true
-    enableSoftDelete: true
-    softDeleteRetentionInDays: vaultRetentionDays
-    enabledForDeployment: false
-    enabledForDiskEncryption: false
-    enabledForTemplateDeployment: false
-    publicNetworkAccess: 'Disabled'
-    networkAcls: { defaultAction: 'Deny', bypass: 'None', ipRules: [], virtualNetworkRules: [] }
     accessPolicies: []
   }, vaultPurgeProtection ? { enablePurgeProtection: true } : {})
 }
@@ -79,12 +56,6 @@ resource records 'Microsoft.Storage/storageAccounts/blobServices/containers@2025
   name: 'certificate-jobs'
   properties: { publicAccess: 'None' }
 }
-resource portalCheckpoint 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-01-01' = {
-  parent: blobService
-  name: 'portal-certificate-state'
-  properties: { publicAccess: 'None' }
-  dependsOn: [records]
-}
 // Blob leases require blobs/write. Containers themselves stay outside this role.
 resource blobOperator 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   name: guid(state.id, 'certificate-state-blob-operator')
@@ -102,15 +73,6 @@ resource blobOperator 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
       ]
       notDataActions: []
     }]
-  }
-}
-resource portalStateRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: portalCheckpoint
-  name: guid(portalCheckpoint.id, portalPrincipalId, 'certificate-job-state')
-  properties: {
-    roleDefinitionId: blobOperator.id
-    principalId: portalPrincipalId
-    principalType: 'ServicePrincipal'
   }
 }
 resource tlsStateRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -146,76 +108,10 @@ resource tlsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for rol
   }
 }]
 
-// The worker can create or read managed certificates in the Portal and OBO vaults.
-resource portalVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: portalVaultName }
-resource portalKeyOperations 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
-  name: guid(portalVault.id, 'portal-certificate-job')
-  properties: {
-    roleName: 'Portal certificate generation ${resourceGroup().name}'
-    description: 'Create and read certificates in the application and OBO signing vaults.'
-    type: 'CustomRole'
-    assignableScopes: [resourceGroup().id]
-    permissions: [{
-      actions: []
-      notActions: []
-      dataActions: ['Microsoft.KeyVault/vaults/certificates/read', 'Microsoft.KeyVault/vaults/certificates/create/action']
-      notDataActions: []
-    }]
-  }
-}
-resource portalOperationGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: portalVault
-  name: guid(portalVault.id, portalPrincipalId, portalKeyOperations.id)
-  properties: {
-    roleDefinitionId: portalKeyOperations.id
-    principalId: portalPrincipalId
-    principalType: 'ServicePrincipal'
-  }
-}
-resource oboCertificateGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (prepareGatewayObo) {
-  scope: oboVault
-  name: guid(oboVault.id, portalPrincipalId, portalKeyOperations.id)
-  properties: {
-    roleDefinitionId: portalKeyOperations.id
-    principalId: portalPrincipalId
-    principalType: 'ServicePrincipal'
-  }
-}
-module portalSigningKey 'portal-auth-key-operations.bicep' = {
-  name: '${stem}-portal-job-key-operations'
-  params: {
-    vaultName: portalVaultName
-    keyName: portalCertificateName
-    principalId: portalPrincipalId
-  }
-}
-
-module gatewayOboKey 'portal-auth-key-operations.bicep' = if (prepareGatewayObo) {
-  name: '${stem}-gateway-obo-key-reader'
-  params: {
-    vaultName: oboVault!.name
-    keyName: 'gateway-obo'
-    principalId: portalPrincipalId
-    allowDisable: false
-  }
-}
-
 resource vaultLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-audit'
   scope: tlsVault
   properties: diagnosticSettingProperties['certificate-vault-logs']
-}
-
-resource oboVaultLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (prepareGatewayObo) {
-  name: 'core-audit'
-  scope: oboVault
-  properties: diagnosticSettingProperties['obo-vault-logs']
-}
-
-resource oboVaultMetrics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (prepareGatewayObo) {
-  name: 'core-metrics'
-  scope: oboVault
-  properties: diagnosticSettingProperties['obo-vault-metrics']
 }
 
 resource stateBlobAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
@@ -226,10 +122,7 @@ resource stateBlobAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-previe
 
 output vaultId string = tlsVault.id
 output vaultName string = tlsVault.name
-output oboVaultId string = prepareGatewayObo ? oboVault!.id : ''
-output oboVaultName string = prepareGatewayObo ? oboVault!.name : ''
 output storageAccountId string = state.id
 output storageAccountName string = state.name
 output storageUrl string = 'https://${state.name}.blob.${environment().suffixes.storage}'
 output receiptContainerName string = records.name
-output portalStateContainerName string = portalCheckpoint.name

@@ -23,12 +23,12 @@ OPERATOR_ID = '55555555-5555-5555-5555-555555555555'
 
 
 def operator_account(inventory):
-    return {'tenantId': inventory['azureTenantId'], 'user': {'type': 'user'}, 'environmentName': 'AzureCloud'}
+    return {'tenantId': inventory['tenantId'], 'user': {'type': 'user'}, 'environmentName': 'AzureCloud'}
 
 
 def operator_token(inventory, *, sample='opaque', changes=None):
     return {'accessToken': f'synthetic-{sample}-token', 'tokenType': 'Bearer',
-            'tenant': inventory['azureTenantId'], 'expires_on': int(time.time()) + 3600, **(changes or {})}
+            'tenant': inventory['tenantId'], 'expires_on': int(time.time()) + 3600, **(changes or {})}
 
 
 def cli_response(payload):
@@ -41,7 +41,7 @@ def fixture():
     base = '/subscriptions/' + subscription + '/resourceGroups/rg-fixture-svc/providers/'
     return {
         'schemaVersion': 1, 'subscriptionId': subscription,
-        'azureTenantId': '22222222-2222-4222-8222-222222222222',
+        'tenantId': '22222222-2222-4222-8222-222222222222',
         'managementPrincipalId': '33333333-3333-4333-8333-333333333333',
         'managementVmId': base + 'Microsoft.Compute/virtualMachines/vm-fixture-mgmt',
         'applications': [base + 'Microsoft.App/containerApps/ca-fixture-portal'],
@@ -96,7 +96,7 @@ class ManagementClientTests(unittest.TestCase):
                          ['ad', 'signed-in-user', 'show', '--query', '{id:id}'])
         self.assertEqual(run.call_count, 2 + len(audiences))
         for call, audience in zip(run.call_args_list[2:], audiences):
-            self.assertEqual(call.args[0], [client.AZURE_CLI, 'account', 'get-access-token', '--tenant', inventory['azureTenantId'],
+            self.assertEqual(call.args[0], [client.AZURE_CLI, 'account', 'get-access-token', '--tenant', inventory['tenantId'],
                                            '--resource', audience, '--output', 'json', '--only-show-errors'])
             self.assertEqual(call.kwargs['stderr'], subprocess.DEVNULL)
 
@@ -239,18 +239,6 @@ class ManagementClientTests(unittest.TestCase):
                                 self.identity, self.transport, self.output)
         self.transport.json.assert_not_called()
 
-    def test_environment_full_endpoint_is_preserved_and_fallback_only_for_none(self):
-        target = self.inventory['environments'][0]
-        endpoint = 'https://eastus.azurecontainerapps.dev/proxy' + client._dev_path(target, 'managedEnvironments') + '/eventstream'
-        self.transport.json.side_effect = [{'id': target, 'properties': {'eventStreamEndpoint': endpoint}}, operation_token()]
-        client.environment_logs(self.inventory, target, 50, self.identity, self.transport, self.output)
-        self.assertEqual(self.transport.open.call_args.args[1].split('?')[0], endpoint)
-        self.transport.open.return_value = io.BytesIO(b'fallback-synthetic-log')
-        self.transport.json.side_effect = [{'id': target, 'location': 'East US', 'properties': {}}, operation_token()]
-        client.environment_logs(self.inventory, target, 50, self.identity, self.transport, self.output)
-        self.assertEqual(self.transport.open.call_args.args[1].split('?')[0],
-                         'https://eastus.azurecontainerapps.dev' + client._dev_path(target, 'managedEnvironments') + '/eventstream')
-
     def test_job_logs_use_job_token_and_distinct_official_metadata_and_replica_versions(self):
         target = self.inventory['jobs'][0]
         endpoint = 'https://eastus.azurecontainerapps.dev/proxy' + client._dev_path(target, 'jobs') + '/eventstream'
@@ -340,7 +328,7 @@ class ManagementClientTests(unittest.TestCase):
         with mock.patch.object(os, 'geteuid', return_value=0), mock.patch.object(client, 'load_inventory') as load:
             with self.assertRaisesRegex(client.MaintenanceError, 'without sudo'):
                 client.main(['--operator-object-id', OPERATOR_ID, '--output', 'synthetic-output',
-                             'environment-logs', '--resource-id', 'synthetic-resource'])
+                             'workspace-query', '--resource-id', 'synthetic-resource', '--query-file', 'synthetic.kql'])
             load.assert_not_called()
 
     @unittest.skipUnless(os.name == 'posix', 'Management VM POSIX permissions are tested on Linux')

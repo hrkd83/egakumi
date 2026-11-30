@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
+from deployment.helpers.credential_provider_federation import CONNECTION_GRANT, FIC_GRANT
 
 
 class FakeTransport:
@@ -136,8 +137,9 @@ class CredentialTransport(ModelTransport):
             start = int(parse_qs(parsed.query).get("$skiptoken", ["0"])[0])
             page = {"value": copy.deepcopy(children[start:start + self.cm_page_size])}
             if start + self.cm_page_size < len(children):
+                version = parse_qs(parsed.query)["api-version"][0]
                 page["nextLink"] = self.cm_next_links.get(resource_id,
-                    "https://management.azure.com" + resource_id + "?api-version=2024-05-01&$skiptoken=" + str(start + self.cm_page_size))
+                    f"https://management.azure.com{resource_id}?api-version={version}&$skiptoken={start + self.cm_page_size}")
             return {"statusCode": 200, "body": page, "headers": {}}
         if method == "GET" and resource_id in self.provider_headers:
             count = self.provider_get_counts.get(resource_id, 0) + 1
@@ -241,7 +243,7 @@ class CleanupFixture:
         self.diag_id = f"/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings/diag-test-egakumi-activity"
         self.workspace_id = self.monitor_rg + "/providers/Microsoft.OperationalInsights/workspaces/law-test-egakumi"
         self.state = {
-            "subscriptionId": sub, "azureTenantId": self.configuration["azureTenantId"], "resourceStem": "test-egakumi",
+            "subscriptionId": sub, "tenantId": self.configuration["tenantId"], "resourceStem": "test-egakumi",
             "apimInstanceId": "abc123",
             "resourceGroupNames": groups,
             "storage": {"collectPlatform": {"id": accounts[0]}, "collectFoundry": {"id": accounts[1]}, "immutabilityPolicyIds": self.policy_ids},
@@ -303,10 +305,10 @@ class CleanupFixture:
         self.assertNotIn("PRIVATE_SENTINEL", str(raised.exception))
 
     def credential_transport(self, names=("approved-oauth",), models=0):
-        """所有 APIM と設定済み provider を用意する。実 secret ファイルは作成しない。"""
+        """所有 APIM と設定済み provider を用意する。"""
         self.raw["credentialProviders"] = [{"name": name, "displayName": name, "identityProvider": "aad",
-            "clientId": "44444444-4444-4444-8444-444444444444", "clientSecretFile": "secrets/not-read-by-cleanup.txt",
-            "resourceUri": "https://graph.microsoft.com", "scopes": "User.Read", "connectionNames": ["owner-1"]}
+            "clientId": "44444444-4444-4444-8444-444444444444",
+            "resourceUri": "https://graph.microsoft.com", "connectionNames": ["owner-1"]}
             for name in names]
         self.write_configuration()
         transport = CredentialTransport(self.model_transport(models))
@@ -328,7 +330,7 @@ class CleanupFixture:
             transport.resources[authorization_id] = {
                 "id": authorization_id, "name": name,
                 "type": "Microsoft.ApiManagement/service/authorizationProviders/authorizations",
-                "properties": {"authorizationType": "OAuth2", "oauth2grantType": "AuthorizationCode",
+                "properties": {"authorizationType": "OAuth2", "oauth2grantType": CONNECTION_GRANT,
                                "syntheticPrivateField": "PRIVATE_SENTINEL"},
             }
             transport.provider_headers[authorization_id] = {"ETag": '"authorization-version-1"'}
@@ -340,7 +342,7 @@ class CleanupFixture:
                     "id": policy_id, "name": policy_name,
                     "type": "Microsoft.ApiManagement/service/authorizationProviders/authorizations/accessPolicies",
                     "properties": {"objectId": "44444444-4444-4444-8444-444444444444",
-                                   "tenantId": self.configuration["azureTenantId"]},
+                                   "tenantId": self.configuration["tenantId"]},
                 }
                 transport.provider_headers[policy_id] = {"ETag": '"policy-version-1"'}
                 policy_ids.append(policy_id)
@@ -354,9 +356,12 @@ class CleanupFixture:
         transport.provider_headers[provider_id] = {}
         transport.resources[provider_id]["properties"].update({"identityProvider": "aad", "oauth2": {
             "redirectUrl": "https://authorization-manager.consent.azure-apim.net/redirect/apim/fixture",
-            "grantTypes": {"authorizationCode": {"clientId": "44444444-4444-4444-8444-444444444444",
-                "tenantId": self.configuration["azureTenantId"], "resourceUri": "https://graph.microsoft.com",
-                "scopes": "User.Read", "clientSecret": "PRIVATE_SENTINEL"}}}})
+            "grantTypes": {FIC_GRANT: {"clientId": "44444444-4444-4444-8444-444444444444",
+                "tenantId": self.configuration["tenantId"], "resourceUri": "https://graph.microsoft.com",
+                "syntheticPrivateField": "PRIVATE_SENTINEL"}},
+            "federatedIdentityCredentialsProperties": {
+                "issuer": f"https://login.microsoftonline.com/{self.configuration['tenantId']}/v2.0",
+                "subject": "synthetic-subject", "audience": "api://AzureADTokenExchange"}}})
         return transport, provider_id
 
     def provider_get_inconsistency_transport(self, *, status=200, children=True):
@@ -392,10 +397,11 @@ class CleanupFixture:
 
     def azure_dns_management_transport(self, *, models=0):
         """別RGのDNS用IDを併用する、実際の管理VMの割り当てを再現する。"""
+        from tests.support.configuration_fixtures import bind_dns_subscription
         dns_id = ("/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/rg-shared-dns"
                   "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-shared-dns")
+        bind_dns_subscription(self.raw["certificate"], dns_id.split("/")[2])
         self.raw["certificate"].update(plugin="Azure",
-            azureDnsSubscriptionId="22222222-2222-4222-8222-222222222222",
             azureDnsManagedIdentityResourceId=dns_id)
         self.raw["certificate"].pop("pluginArgumentsFile", None)
         self.write_configuration()

@@ -15,10 +15,10 @@ from tests.support.management_fixtures import client_core_outputs
 
 def fixture():
     config = {'subscriptionId': '11111111-1111-4111-8111-111111111111',
-              'azureTenantId': '22222222-2222-4222-8222-222222222222', 'resourceStem': 'test-fixture',
+              'tenantId': '22222222-2222-4222-8222-222222222222', 'resourceStem': 'test-fixture',
               'productName': 'fixture', 'environmentName': 'test', 'location': 'japaneast', 'tags': {},
               'resourceGroupNames': {kind: 'rg-test-fixture-' + kind for kind in ('svc', 'monitor', 'maint')}}
-    state = {key: config[key] for key in ('subscriptionId', 'azureTenantId', 'resourceStem')}
+    state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
     state['outputs'] = client_core_outputs(config)
     targets = assets._expected_targets(config)
     expected = targets['portal']

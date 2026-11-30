@@ -109,17 +109,13 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(grants[0]["scope"], "[resourceId('Microsoft.KeyVault/vaults', format('kv-{0}-tls', parameters('stem')))]")
         self.assertEqual(grants[0]["properties"]["principalType"], "ServicePrincipal")
 
-    def test_public_tls_and_portal_cannot_write_each_others_receipts(self):
-        grants = [row for row in self.templates["certificate_storage"]["resources"]
+    def test_public_tls_worker_can_write_only_to_its_receipt_container(self):
+        grant, = [row for row in self.templates["certificate_storage"]["resources"]
                   if row["type"] == "Microsoft.Authorization/roleAssignments"
                   and "certificate-state-blob-operator" in row["properties"]["roleDefinitionId"]]
-        self.assertEqual(len(grants), 2)
-        self.assertTrue(all("storageAccounts/blobServices/containers" in row["scope"] for row in grants))
-        scopes = {row["properties"]["principalId"]: row["scope"] for row in grants}
-        self.assertIn("'certificate-jobs'", scopes["[parameters('tlsPrincipalId')]"])
-        self.assertNotIn("'portal-certificate-state'", scopes["[parameters('tlsPrincipalId')]"])
-        self.assertIn("'portal-certificate-state'", scopes["[parameters('portalPrincipalId')]"])
-        self.assertNotIn("'certificate-jobs'", scopes["[parameters('portalPrincipalId')]"])
+        self.assertEqual(grant["properties"]["principalId"], "[parameters('tlsPrincipalId')]")
+        self.assertIn("storageAccounts/blobServices/containers", grant["scope"])
+        self.assertIn("'certificate-jobs'", grant["scope"])
 
     def test_private_registry_preserves_restrictions_with_managed_identity_pull(self):
         registry, = [row for row in self.templates["registry"]["resources"]
@@ -137,48 +133,31 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             "policies": {"azureADAuthenticationAsArmPolicy": {"status": "enabled"}},
         })
 
-    def test_cm_uses_builtin_apim_contributor_only_at_the_provider_scope(self):
-        roles = []
-        login_templates = []
-        def walk(value):
-            if isinstance(value, dict):
-                if value.get("type") == "Microsoft.Authorization/roleDefinitions":
-                    roles.append(value)
-                if "apiManagementContributorRoleId" in value.get("variables", {}):
-                    login_templates.append(value)
-                for item in value.values():
-                    walk(item)
-            elif isinstance(value, list):
-                for item in value:
-                    walk(item)
-        walk(self.templates["main"])
-        self.assertEqual(login_templates, [])
-        # 基盤の保守用カスタムロールと、CM用provider権限を分けて確認する。
-        roles.clear()
-        walk(self.templates["gateway"])
-        signer, = roles
-        self.assertEqual(signer["condition"], "[not(empty(parameters('oboKeyName')))]")
-        permission, = signer["properties"]["permissions"]
-        self.assertEqual(permission["actions"], [])
-        self.assertEqual(permission["dataActions"], ["Microsoft.KeyVault/vaults/keys/sign/action"])
-        # APIMがトークンを取得し、brokerが接続を作成するため、それぞれ同じ限定ロールを使います。
-        self.assertEqual(len(login_templates), 2)
-        self.assertEqual(login_templates[0], login_templates[1])
-        template = login_templates[0]
-        self.assertEqual(template["variables"]["apiManagementContributorRoleId"],
-                         "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '312a565d-c81f-4fd8-895a-4e21e48d571c')]")
-        self.assertEqual(len(template["resources"]), 1)
-        grant = template["resources"][0]
+    def test_cm_connection_roles_have_exact_actions_and_provider_assignments(self):
+        core = self.templates["main"]
+        roles = next(item["properties"]["template"] for item in core["resources"]
+                     if "credential-manager-roles" in item["name"])
+        definition, = roles["resources"]
+        self.assertEqual(definition["type"], "Microsoft.Authorization/roleDefinitions")
+        self.assertEqual(definition["properties"]["assignableScopes"], ["[parameters('serviceGroupId')]"])
+        self.assertEqual(definition["properties"]["type"], "CustomRole")
+        action_prefix = "Microsoft.ApiManagement/service/authorizationProviders/authorizations/"
+        actions = NetworkArmExpression(roles["variables"]["actions"], roles).evaluate({})
+        self.assertEqual(actions, {
+            "broker": [action_prefix + name for name in ("read", "write", "delete", "getLoginLinks/action", "permission/write")],
+            "reconcile": [action_prefix + name for name in ("read", "delete")],
+        })
+        gateway = self.templates["gateway"]
+        module = next(item for item in gateway["resources"] if "cm-broker-" in item["name"])
+        self.assertIn("credentialLogin", gateway["variables"]["login"])
+        template = module["properties"]["template"]
+        grant, = template["resources"]
         self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
-        provider_scope = "resourceId('Microsoft.ApiManagement/service/authorizationProviders', parameters('apimName'), parameters('providerName'))"
-        self.assertEqual(grant["scope"], "[" + provider_scope + "]")
-        self.assertEqual(grant["name"], "[guid(" + provider_scope + ", parameters('apimPrincipalId'), variables('apiManagementContributorRoleId'))]")
-        self.assertEqual(grant["properties"], {
-            "roleDefinitionId": "[variables('apiManagementContributorRoleId')]",
-            "principalId": "[parameters('apimPrincipalId')]",
-            "principalType": "ServicePrincipal"})
-        self.assertNotIn("piiRoleDefinitionId", self.templates["main"]["outputs"]["cleanup"]["value"])
-        self.assertNotIn("piiRoleDefinitionResourceId", self.templates["bindings"].get("outputs", {}))
+        self.assertIn("Microsoft.ApiManagement/service/authorizationProviders", grant["scope"])
+        self.assertEqual(template["variables"]["assignments"], [
+            {"principalId": "[parameters('brokerPrincipalId')]", "roleId": "[parameters('roleIds').broker]"},
+            {"principalId": "[parameters('reconcilePrincipalId')]", "roleId": "[parameters('roleIds').reconcile]"},
+        ])
 
 
     def test_core_bindings_exclude_tool_host_roles_and_provision_only_owned_app_platforms(self):
@@ -243,7 +222,6 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             (services_template, "[parameters('names').keyVault]", "None"),
             (services_template, "[parameters('names').apimVault]", "AzureServices"),
             (tls_template, "[format('kv-{0}-tls', parameters('stem'))]", "AzureServices"),
-            (tls_template, "[format('kv-{0}-obo', parameters('stem'))]", "None"),
         ):
             vault, = [item for item in template["resources"]
                       if item["type"] == "Microsoft.KeyVault/vaults" and item["name"] == name]

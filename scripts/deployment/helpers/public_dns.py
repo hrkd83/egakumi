@@ -89,7 +89,7 @@ def _zones(subscription: str, transport) -> list[dict]:
             raise _error("DNS zone pagination could not be verified")
         try:
             uri = urlparse(path if path.startswith("https://") else "https://management.azure.com" + path)
-            pairs = parse_qsl(uri.query, keep_blank_values=True)
+            pairs = [(key.casefold(), value) for key, value in parse_qsl(uri.query, keep_blank_values=True)]
             valid_uri = (uri.scheme == "https" and uri.hostname == "management.azure.com"
                          and uri.username is None and uri.password is None and uri.port in (None, 443)
                          and not uri.fragment and not uri.params
@@ -132,6 +132,35 @@ def _select_zone(hostname: str, zones: list[dict]) -> tuple[dict, str]:
     zone = selected[0]
     relative = "@" if hostname == zone["name"] else hostname[:-(len(zone["name"]) + 1)]
     return zone, relative
+
+
+def verify_acme_delegation(config: dict, transport) -> None:
+    """配備前に Azure DNS のゾーンと DNS-01 用 CNAME の登録を照合する。"""
+    certificate = config["certificate"]
+    zones = _zones(certificate["azureDnsSubscriptionId"], transport)
+    validation_zone_id = certificate["azureDnsValidationZoneResourceId"].casefold()
+    for section in ("gateway", "portal"):
+        hostname = _hostname(config[section]["publicHostName"])
+        target = certificate["azureDnsChallengeAliases"][section]
+        target_zone, target_name = _select_zone(target, zones)
+        if target_zone["id"].casefold() != validation_zone_id or target_name == "@":
+            raise _error(f"{section} challenge target does not belong to the selected validation zone")
+        source_zone, source_name = _select_zone("_acme-challenge." + hostname, zones)
+        if source_zone["id"].casefold() == validation_zone_id or source_name == "@":
+            raise _error(f"{section} challenge must have a CNAME outside the validation zone")
+        record_id = f"{source_zone['id']}/CNAME/{source_name}"
+        record = _ok(transport.request("GET", record_id + "?api-version=" + DNS_API),
+                     f"read {section} challenge CNAME")
+        properties = record.get("properties") if isinstance(record, dict) else None
+        cname = properties.get("CNAMERecord") if isinstance(properties, dict) else None
+        if (not isinstance(record, dict) or str(record.get("id", "")).casefold() != record_id.casefold()
+                or str(record.get("type", "")).casefold() != "microsoft.network/dnszones/cname"
+                or not isinstance(cname, dict) or not isinstance(cname.get("cname"), str)
+                or cname["cname"].removesuffix(".").casefold() != target):
+            raise _error(f"{section} challenge CNAME differs from the configured validation target")
+        destination = f"{target_zone['id']}/CNAME/{target_name}?api-version={DNS_API}"
+        _ok(transport.request("GET", destination), f"confirm {section} validation name is available for TXT",
+            allowed=(404,))
 
 
 def _record_properties(body, record_id: str) -> dict:

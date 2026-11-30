@@ -306,6 +306,7 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
              mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
              mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
              mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "_verify_acme_dns"), \
              mock.patch.object(lifecycle, "run", return_value={"registrationState": "Registered"}), \
              mock.patch.object(lifecycle, "ensure_host_encryption", side_effect=lifecycle.DeploymentError("EncryptionAtHost pending")), \
              mock.patch.object(lifecycle, "ArmTransport") as arm, \
