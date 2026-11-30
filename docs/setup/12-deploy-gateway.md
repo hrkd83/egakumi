@@ -1,6 +1,6 @@
-# 11. Gatewayを個別配備する
+# 12. Gatewayを個別配備する
 
-前：[09. 基盤構築後のEntra登録](09-egakumi-portal.md) · [10. ハブ＆スポーク（任意）](10-hub-spoke.md) · [README](../../README.md) · 次：[12. Portalの個別配備](12-deploy-portal.md)
+前：[10. egakumi-portalを新規登録](10-egakumi-portal.md) · [11. ハブ＆スポーク（任意）](11-hub-spoke.md) · [README](../../README.md) · 次：[13. Portalの個別配備](13-deploy-portal.md)
 
 基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。購読キーの例外発行は基盤管理者がAzureポータルで行う。APIMは各バックエンドへ転送し、要求のメタデータをLog Analyticsへ記録する。 [購読キーの運用](../operations/access-and-keys.md) · [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
@@ -36,7 +36,7 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 ## 3. 基盤と証明書の準備完了を確認する
 
-[基盤構築](08-build-infra.md)が完了し、同じ環境の`.local/<environment>/state/latest.json`に今回の出力があることを確認する。[基盤構築後のEntra登録](09-egakumi-portal.md)で、egakumi-apiへのOBO用公開証明書の登録とGraphの委任`User.Read`への管理者同意を確認する。企業ハブを使う場合は[第10章](10-hub-spoke.md)の通信確認を終えてから配備する。
+[基盤構築](08-build-infra.md)が完了し、同じ環境の`.local/<environment>/state/latest.json`に今回の出力があることを確認する。[egakumi-apiの更新](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)が済み、OBO用公開証明書の登録とGraphの委任`User.Read`への管理者同意を確認する。企業ハブを使う場合は[第11章](11-hub-spoke.md)の通信確認を終えてから配備する。
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。credentials DB、CM、Broker、照合ジョブ、APIM APIはGateway工程が担当する。
 
@@ -76,7 +76,7 @@ ACR・SQLの公開アクセスは無効のまま。追加の常設VMやカスタ
 
 コマンドが終了コード`0`で完了し、今回更新された`.local/<environment>/state/gateway-deployment.json`が`status: deployed`になることを確認する。イメージ作成と一時資源の回収状況は、同じディレクトリの`credential-broker-build.json`に記録する。基盤の配備記録`latest.json`は後続のPortal配備でも使う。
 
-Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。Gatewayの完了後に[Portalを個別配備する](12-deploy-portal.md)。
+Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。Gatewayの完了後に[Portalを個別配備する](13-deploy-portal.md)。
 
 継続配備では`.github/workflow-templates/gateway.yml.example`が同じコマンドを使う。`--image-digest`は別途作成済みのイメージを指定する場合に使い、通常の初期構築では指定しない。
 
@@ -84,7 +84,7 @@ Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修�
 
 API登録は手順4に含まれるため、別の登録コマンドは不要。配備完了と、Microsoftサインイン・Graphの実通信は分けて確認する。
 
-[本人接続の手順](../reference/identity/credential-manager-login.md)に沿って、購読キーを付けたGraph APIの呼び出しから始める。セッションがないときの409に含まれる認証URLを利用者へ案内し、アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。全体の疎通は[第13章](13-verify-deployment.md)で確認する。
+[本人接続の手順](../reference/identity/credential-manager-login.md)に沿って、購読キーを付けたGraph APIの呼び出しから始める。セッションがないときの409に含まれる認証URLを利用者へ案内し、アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。全体の疎通は[第14章](14-verify-deployment.md)で確認する。
 
 共通ポリシーの反映先は、APIMの「API」→「すべてのAPI」のポリシー。定義は`apps/api-gateway/policies/service.xml`、適用処理は`apps/api-gateway/deploy/api_publication.py`、認証関連の生成処理は`scripts/deployment/helpers/apim_authentication.py`にある。
 

@@ -1,6 +1,6 @@
 # 08. azd upで共用基盤を構築する
 
-前：[07. 構築パラメーター](07-params.md) · [README](../../README.md) · 次：[09. Entraに証明書を登録](09-egakumi-portal.md)
+前：[07. 構築パラメーター](07-params.md) · [README](../../README.md) · 次：[09. egakumi-apiを更新](09-update-egakumi-api.md)
 
 第02〜04章で登録したEntraアプリと[公開DNS](05-public-dns.md)、環境別paramsを使い、`azd up`で共用基盤を作ります。このリポジトリの`azd up`は共用基盤の準備で終了します。`azd provision`でも同じ工程を実行できます。基盤はAPIM本体、Portal用の仮Container Appと、API OBO用・Portal署名用の公開証明書を準備します。証明書のEntra登録、GatewayのAPI公開、Portal本体の配備は第09〜12章で行います。
 
@@ -26,7 +26,7 @@ python3 scripts/deployment/lifecycle.py validate
 
 paramsの`services.apimInstanceId`は第1章の初回prepareが公開マーカー`<AUTO_GENERATED_APIM_INSTANCE_ID>`を6文字IDへ置換して保存した値を使います。未解決マーカーは配備入力として受け付けません。第03章で算出したCM戻り先がEntraに保存されていることを確認してください。構築や途中再開で識別子を生成し直すことはありません。撤去後の新規構築は[新しいAPIM識別子を準備](../operations/teardown.md#撤去後に新しく構築する)してから、この章を進めます。
 
-標準APIの公開は[Gatewayの個別配備](11-deploy-gateway.md)で行います。基盤の初回入力では`portal.publicHostName`を設定し、`portal.authentication`は第09章で追加します。
+標準APIの公開は[Gatewayの個別配備](12-deploy-gateway.md)で行います。基盤の初回入力では`portal.publicHostName`を設定し、`portal.authentication`は[第10章](10-egakumi-portal.md#登録情報をparamsに追加する)で追加します。
 
 第01章で作成した環境別paramsを使います。`secrets/`・`state/`・`generated/`は同じ`.local/<environment>/`の下に置き、`.azure/`はazdだけが管理します。まだ秘密や配備記録がないことは正常です。第03章と第04章で用意したTools用とCredential用の各client secretを安全な保管先から非表示入力できる状態にし、第05章と第06章で確認したAzure DNS側Subscription IDとUAMIのリソースIDを用意します。DNS用IDの公開参照はparamsへ事前設定します。Entraのsecretをparams／configへ書き込まず、案内に従って非表示入力します。
 
@@ -72,7 +72,7 @@ python3 scripts/deployment/lifecycle.py capacity
 
 ## 8-4. azd upを実行し、対話入力する
 
-ローカルの通常ターミナルで実行し、対話を有効にします。基盤が正常終了した後に、第09章でEntraへ証明書を登録します。
+ローカルの通常ターミナルで実行し、対話を有効にします。基盤が正常終了した後、[第09章](09-update-egakumi-api.md#apiのobo用公開証明書を登録する)と[第10章](10-egakumi-portal.md#azureポータルで操作する)で各アプリに公開証明書を登録します。
 
 ```sh
 export AZD_NON_INTERACTIVE=false
@@ -121,9 +121,9 @@ echo "終了コード: $?"
 1. 基盤構築コマンドの終了コードが`0`であることと、今回の`postprovision`の成功を確認します。
 2. 今回更新された`.local/<environment>/state/latest.json`で、5つのリソースグループ、APIM、App Gateway、Foundry 4つとDocument Intelligence専用リソースの出力を対象環境と照合します。`foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow`、`documentIntelligence` の対応を確認し、`proj-<stem>` はlanguage用Foundryの配下で確認します。同じ環境の`state/public-dns.json`で、Gateway・Portal用Aエイリアスが対象のApp Gateway Public IPに接続されたことを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. 今回の証明書Jobの成功を確認し、`.local/<environment>/generated/`に`gateway-obo-public.cer`と`portal-auth-public.cer`が揃ったことを確認します。両ファイルはEntra認証用の公開証明書です。App GatewayのHTTPSリスナーが使うACME証明書はKey Vaultに保存されます。
-4. Portal用のContainer AppにはMicrosoftのQuickstartイメージが載っています。この時点ではApp GatewayでPortalバックエンドが異常表示でも問題ありません。公開`/api/health`のHTTP 200は第12章のPortal本体配備後に確認します。
+4. Portal用のContainer AppにはMicrosoftのQuickstartイメージが載っています。この時点ではApp GatewayでPortalバックエンドが異常表示でも問題ありません。公開`/api/health`のHTTP 200は第13章のPortal本体配備後に確認します。
 
-後続の章でも同じ環境のparams・state・公開証明書を使います。同じ環境に対する構築・配備は順に実行します。基盤が完了したら[09. Entraに証明書を登録](09-egakumi-portal.md)へ進みます。
+後続の章でも同じ環境のparams・state・公開証明書を使います。同じ環境に対する構築・配備は順に実行します。基盤が完了したら[09. egakumi-apiを更新](09-update-egakumi-api.md)へ進みます。
 
 モデルの実処理能力を試験する前に、対象サブスクリプションの承認済みクォータに応じて必要な配備の容量を調整します。基盤を再実行した場合は、配備名・モデル・版・SKUが一致し正常と確認できた既存配備の容量を保持します。既存配備を照合できない場合は原因を確認してから再開します。 [配備容量の変更手順](../operations/foundry.md#容量だけを変更する)
 

@@ -9,7 +9,7 @@
 | `egakumi-credential` | Credential Brokerがブラウザーで利用者本人を確認する | Gateway上の `/auth/connections/browser/identity-callback` をWeb戻り先に設定します。本人確認に `openid profile` を使い、Graphのデータ権限は付けません。 `gateway.authentication.credentialLogin.identity` にClient IDと保護されたsecretファイルの参照を指定します。 |
 | `egakumi-portal` | Portalへのログインと、画面からのBearer API試用 | Web戻り先は `/api/auth/callback/microsoft` と `/api/api-auth/callback` です。OIDCと `Gateway.Invoke` の委任許可を設定し、基盤が生成したPortal署名用の公開証明書を登録します。 `portal.authentication` にTenant IDとClient IDを指定します。 |
 
-アプリごとの詳細は、第 [02章](../../setup/02-entra-api.md)、[03章](../../setup/03-entra-tools.md)、[04章](../../setup/04-entra-credential.md)、[09章](../../setup/09-egakumi-portal.md)に従います。ToolsとCredentialのsecretは用途ごとに別々の保護ファイルへ置きます。APIのOBOとPortalの署名はそれぞれのKey Vault鍵を使います。
+アプリごとの詳細は、[第02章](../../setup/02-entra-api.md)、[第03章](../../setup/03-entra-tools.md)、[第04章](../../setup/04-entra-credential.md)、[第09章](../../setup/09-update-egakumi-api.md)、[第10章](../../setup/10-egakumi-portal.md)に従います。ToolsとCredentialのsecretは用途ごとに別々の保護ファイルへ置きます。APIのOBOとPortalの署名はそれぞれのKey Vault鍵を使います。
 
 ## Gatewayの利用者認可
 
@@ -25,8 +25,8 @@ Portalは前者を含むBearer試用を提供します。購読キーの例外�
 ## 構築と受入
 
 1. 基盤構築前にAPI、Tools、Credentialの3アプリを登録し、公開DNS・ID・paramsを準備します。基盤の `azd up` がOBO・Portal用の公開証明書を生成します。 [基盤の構築](../../setup/08-build-infra.md)
-2. APIアプリにOBOの公開証明書を登録し、別の公開証明書でPortalアプリを登録します。Portalの委任許可に管理者同意を行い、paramsを完成させます。 [証明書登録とPortalアプリの作成](../../setup/09-egakumi-portal.md)
-3. Gateway、Portalの順に個別配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。[Gatewayの配備](../../setup/11-deploy-gateway.md) · [Portalの配備](../../setup/12-deploy-portal.md)
-4. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/13-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
+2. [APIアプリを更新](../../setup/09-update-egakumi-api.md)し、OBO用公開証明書とGraphの委任許可への管理者同意を確認します。続いて[Portalアプリを新規登録](../../setup/10-egakumi-portal.md)し、Portal用公開証明書と委任許可への管理者同意を確認して、paramsを完成させます。
+3. Gateway、Portalの順に個別配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。[Gatewayの配備](../../setup/12-deploy-gateway.md) · [Portalの配備](../../setup/13-deploy-portal.md)
+4. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/14-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
 
 CodexをOAuthクライアントとして使う場合は、共用基盤の配備後に利用者側でアプリを別途登録します。ChatGPT Enterpriseとの使い分けも同じ手順で確認できます。 [Codexの任意構成](../../tips/codex-gateway-oauth.md)

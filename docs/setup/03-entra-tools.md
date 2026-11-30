@@ -39,6 +39,6 @@ python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FIL
 | `entraTenantId` | API・Tools・Credentialで共通の認証用テナントID |
 | `credentialProviders.graphDelegated.clientId` | `egakumi-tools` のアプリケーション（クライアント）ID |
 
-基盤の構築前に、準備したAPIM名とWeb戻り先、委任 `User.Read`、クライアントID、シークレットの有効期限を照合します。接続の動作は[Gateway配備後](11-deploy-gateway.md#5-本人接続を試験する)に確認します。
+基盤の構築前に、準備したAPIM名とWeb戻り先、委任 `User.Read`、クライアントID、シークレットの有効期限を照合します。接続の動作は[Gateway配備後](12-deploy-gateway.md#5-本人接続を試験する)に確認します。
 
 次：[04. egakumi-credentialの登録](04-entra-credential.md)

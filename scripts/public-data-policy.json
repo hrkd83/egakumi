@@ -6603,6 +6603,51 @@
       "reason": "User-requested Entra setup screenshot at 1920x1080. Tenant/subscription identifiers and secrets masked; original pixels outside masking preserved and reviewed in protected evidence."
     },
     {
+      "path": "docs/images/entra-api-setup/01-register-form.png",
+      "sha256": "a98fdbd7c3efc89723f92b412b4b97ae5285038e23675642aa4745be60b665ea",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/02-overview.png",
+      "sha256": "84549bdfd0a0b94657c2e7868591ff0af1343ce421bf95105ab12f79493b848e",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/03-api-uri.png",
+      "sha256": "3203b8ce387957522860af5403713dda63e50276bd6af723553b904c1def1cf1",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/04-scope-form.png",
+      "sha256": "103682ef453295ac2e1387eb5ddb9243f04f85eea19279def2c7602890ff3f88",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/05-expose-api.png",
+      "sha256": "da2f02fb3a7871f91910944072e614689344811e67a67421ff70d92d3470d1e6",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/06-manifest-v2.png",
+      "sha256": "0a6f08a7c4abada827224802eefc4243fd065e3bbfc0d794f96aa816fac7b490",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/07-graph-user-read-before.png",
+      "sha256": "b9699f654e267d4c8dfcb535dd24c2b468768828f8beef5e8fad2d3a7f79c676",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/08-graph-admin-consent-confirm.png",
+      "sha256": "474812fdd1ab7c39359139f558baeb22737511717ff26184731d30174339a6e5",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/entra-api-setup/09-graph-user-read-granted.png",
+      "sha256": "f09e8e2da35c0dde09363f5695fdea043201a7e5ca241fdf80b22632e9293721",
+      "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
       "path": "docs/images/entra-codex-setup/03-register-form.png",
       "sha256": "2a795d831f957defa3b36387ca0a360771dafe35c207038e3d2254b62678c244",
       "reason": "User-requested Entra setup screenshot at 1920x1080. Tenant/subscription identifiers and secrets masked; original pixels outside masking preserved and reviewed in protected evidence."

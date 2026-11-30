@@ -77,7 +77,7 @@ CM用Entraアプリのclient secretが必要な構成では、その秘密入力
 
 `postprovision`は、公開ホスト名に最も長く一致するAzure DNSゾーンを探し、Gateway・PortalのAエイリアスを対象環境のAppGW Public IPリソースへ接続します。構築実行者には、ゾーンの読取とAレコード編集の権限が必要です。既存TTL・メタデータは保持し、別サービスを参照するレコードや同名CNAMEがあれば停止します。結果は`.local/<environment>/state/public-dns.json`へ保存します。
 
-基盤構築の完了後は公開DNS、ブラウザーからのTLS接続、証明書のSAN・期限、公開TLS Jobの実行履歴を確認します。Portalの画面とヘルスは本体配備後に確認します。 [初回構築の受入](13-verify-deployment.md)
+基盤構築の完了後は公開DNS、ブラウザーからのTLS接続、証明書のSAN・期限、公開TLS Jobの実行履歴を確認します。Portalの画面とヘルスは本体配備後に確認します。 [初回構築の受入](14-verify-deployment.md)
 
 標準configは12時間ごとに確認し、残日数30日以内で更新します。UAMIの存続、公開TLS Jobへの関連付け、DNS権限、専用ACA環境からDNS API・Key Vaultへの接続を維持してください。証明書の更新と、AppGWが公開ホストごとに返す証明書の反映は別々に確認します。 [運用手順](../operations/secrets-and-certificates.md#dns用マネージドidと権限を更新する)
 

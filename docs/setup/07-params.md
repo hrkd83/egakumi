@@ -1,6 +1,6 @@
 # 07. paramsを完成させる
 
-基盤の初回構築では、`portal.publicHostName`を設定し、`portal.authentication`は省略します。公開サンプルもこの形です。`azd up`で専用ACA Jobが証明書を準備した後、Entra担当が専用アプリを作成して公開証明書を登録し、`portal.authentication.tenantId`・`clientId`を環境別の保護paramsへ追加します。鍵版とthumbprintは同じ環境の保護stateから読みます。 [08. 基盤構築](08-build-infra.md) · [09. 基盤構築後のEntra登録](09-egakumi-portal.md)
+基盤の初回構築では、`portal.publicHostName`を設定し、`portal.authentication`は省略します。公開サンプルもこの形です。`azd up`で専用ACA Jobが証明書を準備した後、Entra担当が専用アプリを作成して公開証明書を登録し、`portal.authentication.tenantId`・`clientId`を環境別の保護paramsへ追加します。鍵版とthumbprintは同じ環境の保護stateから読みます。 [08. 基盤構築](08-build-infra.md) · [10. egakumi-portalの新規登録](10-egakumi-portal.md#登録情報をparamsに追加する)
 
 前：[06. DNS用マネージドIDの準備](06-dns-identity.md) · [README](../../README.md#新規クローンから構築する) · 次：[08. 基盤を構築する](08-build-infra.md)
 

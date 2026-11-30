@@ -54,7 +54,7 @@
 
 論理プロファイル`graph-delegated`に対して、初期値は`graph-delegated-a`〜`graph-delegated-l`の12プール、各8,000件。プールと接続名をクライアントに選択させない。[接続台帳とプールの設計](credential-pool-design.md)を参照する。
 
-Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBO署名は対象のKey Vault鍵に限定する。[Gatewayの配備](../../setup/11-deploy-gateway.md)を参照する。
+Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBO署名は対象のKey Vault鍵に限定する。[Gatewayの配備](../../setup/12-deploy-gateway.md)を参照する。
 
 ### 本人確認callbackのWAF調整
 

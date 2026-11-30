@@ -35,22 +35,23 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
 | 01 | [事前準備](docs/setup/01-prerequisites.md) | 端末・Azure権限・命名・IP計画を確認し、paramsのひな型とAPIM識別子を用意 |
-| 02 | [egakumi-apiを登録](docs/setup/02-entra-api.md) | GatewayのAPIをEntraに登録し、委任スコープとv2アクセストークンを設定 |
+| 02 | [egakumi-apiを登録](docs/setup/02-entra-api.md) | GatewayのAPIをEntraに登録し、委任スコープ、v2アクセストークン、Graphの委任権限を設定 |
 | 03 | [egakumi-toolsを登録](docs/setup/03-entra-tools.md) | Credential Manager用のWeb戻り先、Graphの委任権限、専用シークレットを設定 |
 | 04 | [egakumi-credentialを登録](docs/setup/04-entra-credential.md) | 本人確認用のWeb戻り先と専用シークレットを設定 |
 | 05 | [公開DNSの準備](docs/setup/05-public-dns.md) | Azure Public DNSゾーンを用意し、NSを委任 |
 | 06 | [DNS用マネージドIDの準備](docs/setup/06-dns-identity.md) | 証明書の発行と更新に使うIDを作成し、DNSの操作権限を付与 |
 | 07 | [paramsを完成させる](docs/setup/07-params.md) | 容量の標準値を確認し、導入先のID・公開名・IPとEntra・DNSの準備結果を記入 |
 | 08 | [基盤を構築する](docs/setup/08-build-infra.md) | `azd up` で共用基盤、Portal初期サンプル、認証用公開証明書2枚を準備 |
-| 09 | [基盤構築後のEntra登録](docs/setup/09-egakumi-portal.md) | `egakumi-api` にGraph OBO用証明書を登録し、`egakumi-portal` を作成・証明書登録してparamsを追記 |
-| 10 | [ハブ＆スポーク接続（任意）](docs/setup/10-hub-spoke.md) | 必要な環境でピアリング・DNS・経路・Firewallを整え、Gateway・Portalの配備前に通信を確認 |
-| 11 | [Gatewayを個別配備する](docs/setup/11-deploy-gateway.md) | `deploy_gateway.py` でBroker・CMと、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 12 | [Portalを個別配備する](docs/setup/12-deploy-portal.md) | `deploy_portal.py` で認証DB・SQL権限・Portal本体を配備し、Portal本体で初期サンプルを置き換え |
-| 13 | [初回構築を受け入れる](docs/setup/13-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 09 | [基盤構築後にegakumi-apiを更新](docs/setup/09-update-egakumi-api.md) | APIアプリにGraph OBO用公開証明書を登録し、`User.Read` の管理者同意を確認 |
+| 10 | [egakumi-portalを新規登録](docs/setup/10-egakumi-portal.md) | Portal専用アプリを登録し、公開証明書・リダイレクトURI・委任権限を設定してparamsを追記 |
+| 11 | [ハブ＆スポーク接続（任意）](docs/setup/11-hub-spoke.md) | 必要な環境でピアリング・DNS・経路・Firewallを整え、Gateway・Portalの配備前に通信を確認 |
+| 12 | [Gatewayを個別配備する](docs/setup/12-deploy-gateway.md) | `deploy_gateway.py` でBroker・CMと、APIMのAPI・ポリシー・バックエンド・製品を配備 |
+| 13 | [Portalを個別配備する](docs/setup/13-deploy-portal.md) | `deploy_portal.py` で認証DB・SQL権限・Portal本体を配備し、Portal本体で初期サンプルを置き換え |
+| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第12章の配備後に確認します。
+基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第13章の配備後に確認します。
 
 Azure基盤は `azureTenantId`、ユーザー認証は `entraTenantId` で指定します。基盤の監査ログはAzure Monitorへ集約します。 [テナントの設定](docs/setup/07-params.md#azureとentraのテナント指定)
 
@@ -79,7 +80,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RGと共通基盤用マネージドIDは`azd up`が作成します。[管理ポータル](docs/setup/12-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。Portal本体・専用DB・SQL初期化・ヘルス監視・WAF調整は`deploy_portal.py`で配備します。認証窓口の実行用ID・credentials DB・CM・アプリは`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RGと共通基盤用マネージドIDは`azd up`が作成します。[管理ポータル](docs/setup/13-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。Portal本体・専用DB・SQL初期化・ヘルス監視・WAF調整は`deploy_portal.py`で配備します。認証窓口の実行用ID・credentials DB・CM・アプリは`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 
@@ -107,7 +108,7 @@ App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.exampl
 - [API・認証・モデル・音声・証明書の仕様](docs/reference/architecture/platform.md)：公開APIの契約と運用上の動作を確認します。
 - [通信要件とネットワーク設計](docs/reference/architecture/network-communication-requirements.md)：業務・保守・Azure基盤通信、[NSGの全規則と判断](docs/reference/architecture/network-security-design.md)、[Firewallの全規則と判断](docs/reference/architecture/firewall-policy-design.md)、[検証と実証結果の管理](docs/testing/network-security-validation.md)を対応付けます。
 - [Foundryモデルカタログ](docs/reference/gateway/foundry-model-catalog.md)：初回に配備するモデルと選定時の確認先を参照します。
-- [企業ネットワークへの接続（任意）](docs/setup/10-hub-spoke.md)：ハブ＆スポーク、中央DNS、経路伝搬等を担当部隊と調整します。
+- [企業ネットワークへの接続（任意）](docs/setup/11-hub-spoke.md)：ハブ＆スポーク、中央DNS、経路伝搬等を担当部隊と調整します。
 - [テスト・検証](docs/testing/README.md)：構築テスト・動作テストの対象、手順、受入条件と、検証用の補助資料をまとめています。
 - [TIPS: CodexをAIゲートウェイにOAuthで接続する](docs/tips/codex-gateway-oauth.md) — Azureポータルで専用アプリを登録し、端末でCodexを手動設定する任意の手順。
 - [音声の回帰試験画面](tests/browser/realtime.html)：`scripts/clients/realtime_browser.py`のローカル専用relayで利用します。PortalやGatewayのAzure配備には含めません。

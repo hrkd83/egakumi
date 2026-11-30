@@ -83,4 +83,4 @@ python3 -B scripts/operations/portal_auth_certificate.py prepare --config "$DEPL
 
 KVの要求が送られたか不明でpendingも結果もない場合、checkpointを削除して再実行せず、運用担当がKVの現物と要求状況を確認してください。由来不明の既存証明書や他要求の証明書を自動採用しません。段階結果と実行記録を調査できるように保持します。保存の途中で失敗した場合も、既存stateを残して同じ段階から再開します。
 
-実環境の証跡は`.local/<environment>/evidence/`へ保存します。公開の検証記録には独立した合成値と一般化した結果だけを記載します。[構築手順](../setup/09-egakumi-portal.md)と[受入試験](../testing/portal-authentication-tests.md)を併せて確認してください。
+実環境の証跡は`.local/<environment>/evidence/`へ保存します。公開の検証記録には独立した合成値と一般化した結果だけを記載します。[構築手順](../setup/10-egakumi-portal.md)と[受入試験](../testing/portal-authentication-tests.md)を併せて確認してください。

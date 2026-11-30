@@ -1,6 +1,6 @@
 # Portalを修正・更新・切り戻す
 
-Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/09-egakumi-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/12-deploy-portal.md)します。署名鍵の版とthumbprintは保護stateを参照し、[認証証明書の更新](portal-authentication.md)で管理します。
+Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/10-egakumi-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/13-deploy-portal.md)します。署名鍵の版とthumbprintは保護stateを参照し、[認証証明書の更新](portal-authentication.md)で管理します。
 
 [共通手順](common.md) · [運用テスト](../testing/operations-tests.md)
 

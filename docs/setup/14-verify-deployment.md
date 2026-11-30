@@ -1,8 +1,8 @@
-# 13. 初回構築の受入を確認する
+# 14. 初回構築の受入を確認する
 
-前：[12. Portalを配備](12-deploy-portal.md) · [README](../../README.md)
+前：[13. Portalを配備](13-deploy-portal.md) · [README](../../README.md)
 
-[基盤](08-build-infra.md)、[Entra登録](09-egakumi-portal.md)、[Gateway](11-deploy-gateway.md)、[Portal](12-deploy-portal.md)の各工程で成功を確認した環境を対象にします。企業ハブを使う場合は、個別配備前に[ハブ接続と経路](10-hub-spoke.md#業務経路と出口を確認する)を照合します。配備結果と実際のAPI・認証・運用の確認を、それぞれ記録します。
+[基盤](08-build-infra.md)、[APIのEntraアプリ更新](09-update-egakumi-api.md)、[PortalのEntraアプリ登録](10-egakumi-portal.md)、[Gateway配備](12-deploy-gateway.md)、[Portal配備](13-deploy-portal.md)の各工程で成功を確認した環境を対象にします。企業ハブを使う場合は、個別配備前に[ハブ接続と経路](11-hub-spoke.md#業務経路と出口を確認する)を照合します。配備結果と実際のAPI・認証・運用の確認を、それぞれ記録します。
 
 ## 配備結果・公開DNS・TLS
 

@@ -1,6 +1,6 @@
 # 標準configのリファレンス
 
-Portal認証証明書はparamsの`portal.certificate`で設定し、KV自己署名・非exportable RSA、既定12か月・60日前更新準備です。Portal Client IDは初期構築後に手動登録してから入力します。[構築順序](../../setup/09-egakumi-portal.md)と[更新運用](../../operations/portal-authentication.md)を参照してください。
+Portal認証証明書はparamsの`portal.certificate`で設定し、KV自己署名・非exportable RSA、既定12か月・60日前更新準備です。Portal Client IDは初期構築後に手動登録してから入力します。[構築順序](../../setup/10-egakumi-portal.md)と[更新運用](../../operations/portal-authentication.md)を参照してください。
 
 [初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/07-params.md)
 
@@ -80,7 +80,7 @@ NSGは全サブネットの通信要件に対応する固定の初期集合をBi
 
 標準構成では、AppGWと公開IPの `zones` を配備時に省略します。両方とも、可用性ゾーンに対応するリージョンではAzureが自動でゾーン冗長に配置します。可用性ゾーンのないリージョンではリージョン内配置になります。ゾーン番号を明示する場合は、AppGWと公開IPの指定を揃えます。 [AppGW v2の可用性ゾーン](https://learn.microsoft.com/en-us/azure/reliability/reliability-application-gateway-v2#configure-availability-zone-support) · [Standard公開IPの可用性ゾーン](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses#availability-zone)
 
-企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../setup/10-hub-spoke.md)で確認します。
+企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../setup/11-hub-spoke.md)で確認します。
 
 #### Firewallの機能設定（network.firewall）
 
