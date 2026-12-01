@@ -245,7 +245,7 @@ class ProtocolConfigurationTests(unittest.TestCase):
             self.normalize(raw)
         raw["services"]["grantApimSecretAccess"] = True
         self.normalize(raw)
-        for other_vault in (f"kv-{stem}", f"kv-{stem}-tls", f"kv-{stem}-obo", "fixture"):
+        for other_vault in (f"kv-{stem}-app", f"kv-{stem}-tls", f"kv-{stem}-obo", "fixture"):
             api["backendAuthentication"]["secretIdentifier"] = f"https://{other_vault}.vault.azure.net/secrets/registered-provider"
             with self.subTest(vault=other_vault), self.assertRaisesRegex(configuration.ConfigurationError, "APIM Named Value vault"):
                 self.normalize(raw)

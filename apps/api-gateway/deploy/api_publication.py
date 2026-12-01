@@ -25,7 +25,8 @@ from urllib.parse import parse_qs, urlsplit
 from deployment.helpers.configuration import API_NAME, entra_app_separation_enabled
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.credential_provider_federation import read_provider_federation
-from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
+from deployment.helpers.apim_naming import apim_instance_id, apim_name
+from deployment.helpers.key_vault_naming import apim_vault_name, application_vault_name
 from deployment.helpers.apim_egress import APIM_EGRESS_RULE_NAME, validate_apim_egress_rule
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
 from deployment.helpers.foundry_accounts import (
@@ -164,7 +165,7 @@ def prepare_plan(config: dict, state: dict) -> dict:
     # 公開処理が使う資源名を現在の設定から導出し、基盤の配備出力と照合する。
     stem = config["resourceStem"]
     ai_names = ai_account_names(stem)
-    names = {"apim": apim_name(config), "keyVault": "kv-" + stem, "apimVault": apim_vault_name(stem),
+    names = {"apim": apim_name(config), "keyVault": application_vault_name(stem), "apimVault": apim_vault_name(stem),
         "project": "proj-" + stem, **ai_names}
     if not isinstance(output_names, dict) or any(output_names.get(key) != name for key, name in names.items()):
         raise ValueError("Infrastructure service names differ from the selected naming policy")

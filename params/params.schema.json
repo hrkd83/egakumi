@@ -19,7 +19,6 @@
     "sqlAdministration",
     "monitoring",
     "certificate",
-    "firewallTlsInspection",
     "location",
     "foundryLocation",
     "tags",
@@ -271,25 +270,6 @@
         "azureDnsChallengeAliases"
       ]
     },
-    "firewallTlsInspection": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "managedIdentityResourceId",
-        "intermediateCaSecretId"
-      ],
-      "description": "Firewall TLS検査用の専用マネージドIDとバージョン付き中間CA参照。",
-      "properties": {
-        "managedIdentityResourceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "intermediateCaSecretId": {
-          "type": "string",
-          "minLength": 1
-        }
-      }
-    },
     "network": {
       "type": "object",
       "additionalProperties": false,
@@ -386,6 +366,10 @@
               "examples": [
                 "10.40.3.128/27"
               ]
+            },
+            "firewallCa": {
+              "type": "string",
+              "description": "Firewall CA更新専用ACAへの委任サブネット。省略時はVNet内の未使用範囲から/27を割り当てます。"
             },
             "audit": {
               "type": "string",

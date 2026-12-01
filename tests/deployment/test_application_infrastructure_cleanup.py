@@ -57,6 +57,53 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         self.assertEqual(retried["portal"]["applicationInfrastructure"], self.inventory)
         self.assertEqual(resumed.mutations(), [])
 
+    def test_firewall_ca_jobs_and_environment_release_the_owned_subnet_and_managed_group(self):
+        ca_environment_id = self.environment_id + "-firewall-ca"
+        ca_subnet_id = self.subnet_prefix + "FirewallCaJobSubnet"
+        ca_managed_group = self.managed_group + "-firewall-ca"
+        inventory = [{"environmentId": ca_environment_id, "resourceGroupId": ca_managed_group}]
+        tags = {"product": "egakumi", "environment": "test", "purpose": "firewall-tls-inspection-ca"}
+        jobs = [self.svc_rg + "/providers/Microsoft.App/jobs/caj-test-egakumi-ca-" + mode
+                for mode in ("bootstrap", "scheduler", "issuer", "applier")]
+        resources = {
+            ca_environment_id: {"id": ca_environment_id, "name": "cae-test-egakumi-firewall-ca",
+                "type": "Microsoft.App/managedEnvironments", "location": "japaneast", "tags": tags,
+                "properties": {"provisioningState": "Succeeded", "infrastructureResourceGroup": ca_managed_group.split("/")[-1],
+                               "vnetConfiguration": {"infrastructureSubnetId": ca_subnet_id}}},
+            ca_subnet_id: {"id": ca_subnet_id, "properties": {"ipConfigurations": []}},
+            ca_managed_group: {"id": ca_managed_group},
+            **{job: {"id": job, "name": job.split("/")[-1], "type": "Microsoft.App/jobs", "location": "japaneast",
+                     "tags": tags, "properties": {"environmentId": ca_environment_id}} for job in jobs},
+        }
+        for resource_id in (ca_environment_id, jobs[0]):
+            with self.subTest(resource_id=resource_id):
+                foreign = FakeTransport(resources)
+                foreign.resources[resource_id]["tags"] = {**tags, "purpose": "another-purpose"}
+                with self.assertRaises(cleanup.CleanupError):
+                    self.pre(foreign)
+                self.assertEqual(foreign.mutations(), [])
+        transport = FakeTransport(resources)
+        snapshots = []
+
+        def checkpoint(items):
+            self.assertEqual(transport.mutations(), [])
+            snapshots.append(items)
+
+        def provider_cleanup(_):
+            self.assertNotIn(ca_environment_id, transport.resources)
+            transport.resources.pop(ca_managed_group, None)
+
+        result = self.pre(transport, checkpoint=checkpoint, sleep=provider_cleanup)
+        self.assertEqual(snapshots, [inventory])
+        self.assertEqual([call["id"] for call in transport.mutations()], [*jobs, ca_environment_id])
+        self.assertEqual(result["firewallCaEnvironment"]["subnet"]["resourceId"], ca_subnet_id)
+        self.assertEqual(result["firewallCaEnvironment"]["subnet"]["status"], "released")
+        self.assertEqual(sum(call["id"] == ca_managed_group for call in transport.calls), 2)
+        self.state["applicationInfrastructure"] = inventory
+        resumed = FakeTransport({ca_managed_group: {"id": ca_managed_group}})
+        self.assert_code("cleanup-pending", lambda: self.pre(resumed))
+        self.assertEqual(resumed.mutations(), [])
+
     def test_broker_app_and_its_dedicated_environment_release_both_owned_subnets(self):
         transport = self.transport()
         broker_environment_id = self.environment_id + "-broker"

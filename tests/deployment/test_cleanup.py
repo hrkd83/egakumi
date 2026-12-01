@@ -159,9 +159,36 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         )
         expected_reads = ({cleanup._rg_id(self.configuration, kind) for kind in ("id", "nw", "monitor", "svc", "maint")}
                           | set(resources))
+        expected_reads.update(self.firewall_ca_tombstones())
         self.assertTrue(all(call["id"] in expected_reads for call in transport.calls if call["method"] == "GET"))
         self.assertEqual(set(result), {"phase", "status", "resourceGroups", "applicationInfrastructure",
                                        "softDeletedServices"})
+
+    def firewall_ca_tombstones(self):
+        prefix = (f"/subscriptions/{self.configuration['subscriptionId']}/providers/Microsoft.KeyVault"
+                  f"/locations/{self.configuration['location']}/deletedVaults/")
+        result = {}
+        for name in ("kv-test-egakumi-rca", "kv-test-egakumi-ica"):
+            tombstone = prefix + name
+            result[tombstone] = {"id": tombstone, "properties": {
+                "vaultId": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/" + name,
+                "purgeProtectionEnabled": True,
+                "tags": {"product": "egakumi", "environment": "test", "purpose": "firewall-tls-inspection-ca"},
+            }}
+        return result
+
+    def test_firewall_ca_vaults_are_observed_without_purge_after_partial_deployment(self):
+        tombstones = self.firewall_ca_tombstones()
+        transport = FakeTransport(tombstones)
+        result = self.post(transport)
+        self.assertEqual(result["status"], "complete-with-protected-retention")
+        retained = {item["resourceId"] for item in result["softDeletedServices"] if item["status"] == "retained-protection"}
+        self.assertEqual(retained, set(tombstones))
+        self.assertEqual(transport.mutations(), [])
+        next(iter(tombstones.values()))["properties"]["purgeProtectionEnabled"] = False
+        transport = FakeTransport(tombstones)
+        self.assert_code("ca-vault-protection-unverified", lambda: self.post(transport))
+        self.assertEqual(transport.mutations(), [])
 
     def test_public_tls_vault_teardown_preserves_protection_and_rejects_another_vault(self):
         vault_root = self.svc_rg + "/providers/Microsoft.KeyVault/vaults/"
@@ -187,7 +214,8 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
 
     def test_postdown_resolves_owned_vaults_and_rejects_other_names(self):
         stem = self.configuration["resourceStem"]
-        for kind, name in (("certificateVault", f"kv-{stem}-tls"), ("apimVault", f"kv-{stem}-api")):
+        for kind, name in (("certificateVault", f"kv-{stem}-tls"), ("apimVault", f"kv-{stem}-api"),
+                           ("keyVault", f"kv-{stem}-app")):
             with self.subTest(kind=kind):
                 owner = self.svc_rg + "/providers/Microsoft.KeyVault/vaults/" + name
                 self.state["serviceResourceIds"][kind] = owner

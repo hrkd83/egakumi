@@ -148,9 +148,13 @@ class LifecycleFixture:
         host_time = mock.patch.object(lifecycle, "require_management_host_time_core_ready", return_value={})
         self.host_time_gate = host_time.start()
         self.addCleanup(host_time.stop)
-        ca_loader = mock.patch.object(lifecycle, "load_firewall_tls_inspection", return_value={})
-        ca_loader.start()
-        self.addCleanup(ca_loader.stop)
+        ca_image = mock.patch.object(lifecycle, "selected_firewall_ca_image", return_value=("test-image", "sha256:test"))
+        ca_image.start()
+        self.addCleanup(ca_image.stop)
+        ca = mock.patch.object(lifecycle, "_firewall_ca")
+        self.firewall_ca = ca.start().return_value
+        self.firewall_ca.prepare.return_value = {}
+        self.addCleanup(ca.stop)
         portal_gate = mock.patch.object(lifecycle, "require_appgw_backend_tls_ready",
                                        return_value={"newGateway": True, "httpMigrationRequired": False})
         self.backend_tls_gate = portal_gate.start()
@@ -258,7 +262,7 @@ class LifecycleFixture:
                                "publicHostName": self.config["gateway"]["publicHostName"]},
             "cleanup": {
                 "serviceResourceIds": {
-                    "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi",
+                    "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-app",
                     "apimVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-api",
                     "certificateVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-tls",
                     "foundryLanguage": prefix + "Microsoft.CognitiveServices/accounts/aif-test-egakumi-language",

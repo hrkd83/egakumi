@@ -28,39 +28,11 @@ var auditEnabled = !empty(auditPrefix)
 
 // NSGには固定の初期集合を登録し、構築資材のCIDR・割当IPだけを宛先に差し込みます。
 
-resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
-  name: 'privatelink.azurecr.io'
-  location: 'global'
-  tags: tags
+module endpoint 'registry-private-link.bicep' = {
+  name: '${stem}-registry-private-connectivity'
+  params: { stem: stem, location: location, tags: tags, registryId: registryId, vnetId: vnetId, pepSubnetId: pepSubnetId }
 }
-resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
-  parent: zone
-  name: 'link-${stem}'
-  location: 'global'
-  properties: { registrationEnabled: false, virtualNetwork: { id: vnetId } }
-}
-resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${stem}-acr'
-  location: location
-  tags: tags
-  properties: {
-    subnet: { id: pepSubnetId }
-    privateLinkServiceConnections: [{
-      name: 'registry'
-      properties: { privateLinkServiceId: registryId, groupIds: ['registry'] }
-    }]
-  }
-}
-resource dnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-01-01' = {
-  parent: endpoint
-  name: 'default'
-  properties: { privateDnsZoneConfigs: [{ name: 'registry', properties: { privateDnsZoneId: zone.id } }] }
-}
-module registryAddresses 'private-endpoint-addresses.bicep' = {
-  name: '${stem}-acr-addresses'
-  params: { privateEndpointNicIds: map(endpoint.properties.networkInterfaces, nic => nic.id) }
-}
-var registryPrivateIps = union([], flatten(registryAddresses.outputs.privateIpsByNic))
+var registryPrivateIps = endpoint.outputs.privateIps
 resource pepNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: pepNsgName }
 resource managementNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: managementNsgName }
 resource portalNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: portalNsgName }
@@ -172,4 +144,4 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
 }
 
 output registryPrivateIps array = registryPrivateIps
-output registryPrivateEndpointId string = endpoint.id
+output registryPrivateEndpointId string = endpoint.outputs.id

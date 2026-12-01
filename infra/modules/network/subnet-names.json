@@ -6,6 +6,7 @@
   "portal": "PortalSubnet",
   "broker": "CredentialBrokerSubnet",
   "certificate": "CertificateJobSubnet",
+  "firewallCa": "FirewallCaJobSubnet",
   "management": "ManagementSubnet",
   "audit": "AuditSubnet"
 }

@@ -3,7 +3,7 @@ import json
 import re
 import secrets
 
-from .key_vault_naming import application_vault_origin
+from .key_vault_naming import application_vault_name, application_vault_origin
 from .private_permissions import check_private_permissions
 
 SECRET = 'core-portal-api-auth-key'
@@ -47,8 +47,9 @@ def _key_metadata(config, resource, body):
 
 def ensure_initial_key(config, workspace, transport, save_json):
     """初回作成を1回だけ要求し、再試行では同じ世代・版を照合する。"""
+    vault_name = application_vault_name(config['resourceStem'])
     scope = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
-             f"/providers/Microsoft.KeyVault/vaults/kv-{config['resourceStem']}/secrets/{SECRET}")
+             f"/providers/Microsoft.KeyVault/vaults/{vault_name}/secrets/{SECRET}")
     url = scope + '?api-version=' + API_VERSION
     path = workspace.checked(workspace.state / 'portal-api-auth-key.json')
     binding = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}

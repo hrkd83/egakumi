@@ -2,7 +2,7 @@
 
 ## Key Vault
 
-公開TLS、業務用、APIMのNamed Valueに用途別のStandard Vaultを使います。Firewall検査用の中間CAは導入先で準備したVaultの版付き参照を使います。 [Key Vaultのスロットリング対策](https://learn.microsoft.com/en-us/azure/key-vault/general/overview-throttling)
+公開TLS、業務用、APIMのNamed Valueに用途別のStandard Vaultを使います。Firewall 検査にはルート署名用と中間 CA 用の専用 Vault を作成します。 [Firewall CA の構成](../../architecture/firewall-ca-lifecycle.md) [Key Vaultのスロットリング対策](https://learn.microsoft.com/en-us/azure/key-vault/general/overview-throttling)
 
 | 用途 | 容量確認 |
 | --- | --- |

@@ -126,8 +126,11 @@ class SerialLifecycleTests(unittest.TestCase):
              mock.patch.object(initial, "initialize_guest", side_effect=verified_initialization), \
              mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
              mock.patch.object(lifecycle, "finish_certificate_core", side_effect=finish), \
+             mock.patch.object(lifecycle, "selected_firewall_ca_image", return_value=("test-image", "sha256:test")), \
+             mock.patch.object(lifecycle, "_firewall_ca") as firewall_ca, \
              contextlib.redirect_stdout(self.output):
             lifecycle.postprovision(self.config)
+        firewall_ca.return_value.deploy_renewal.assert_called_once()
         self.assertEqual(self.receipt()["boundVmId"],self.vm()["body"]["properties"]["vmId"])
         self.assertFalse(self.paths.parameters.exists())
         self.assertNotIn(first,self.output.getvalue())

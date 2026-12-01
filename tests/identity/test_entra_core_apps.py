@@ -70,7 +70,7 @@ class EntraCoreAppsTests(unittest.TestCase):
         transport = Mock()
         requests = []
         arm_resource = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
-                        f"/providers/Microsoft.KeyVault/vaults/kv-{config['resourceStem']}/secrets/{SECRET}")
+                        f"/providers/Microsoft.KeyVault/vaults/kv-{config['resourceStem']}-app/secrets/{SECRET}")
         key_url = application_vault_origin(config["resourceStem"]) + f"/secrets/{SECRET}/" + "a" * 32
         metadata = {'id': arm_resource, 'tags': {}, 'properties': {'secretUriWithVersion': key_url,
                     'contentType': CONTENT_TYPE, 'attributes': {'enabled': True}}}

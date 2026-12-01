@@ -12,7 +12,8 @@ from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
 from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
-from .key_vault_naming import public_tls_vault_name
+from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
+                               public_tls_vault_name, root_ca_vault_name)
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
@@ -22,6 +23,8 @@ CATALOG_DIRECTORY = ROOT / 'infra/modules/network/nsg'
 NSG_TYPE = 'Microsoft.Network/networkSecurityGroups'
 GROUPS = ('agw', 'apim', 'pep', 'management', 'portal', 'broker')
 SUFFIXES = {'agw': 'agw', 'apim': 'apim', 'pep': 'pep', 'management': 'vm', 'portal': 'portal', 'broker': 'broker', 'audit': 'audit'}
+CA_VAULT_BINDINGS = frozenset({('ipSets', 'firewallRootVault'), ('ipSets', 'firewallIntermediateVault')})
+CA_ENDPOINT_BINDINGS = CA_VAULT_BINDINGS | {('ipSets', 'registry'), ('ipSets', 'certificateBlob')}
 _PAIRS = (('sourcePortRange', 'sourcePortRanges'), ('destinationPortRange', 'destinationPortRanges'),
           ('sourceAddressPrefix', 'sourceAddressPrefixes'), ('destinationAddressPrefix', 'destinationAddressPrefixes'))
 
@@ -45,8 +48,10 @@ def _active_groups(config):
     return (*groups, 'audit') if 'audit' in subnet_prefixes else groups
 
 
-def _fixed_catalog(*, certificate=False, audit=False):
+def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False):
     groups = _catalog('core-rules.json')['groups']
+    if not firewall_ca:
+        del groups['pep']['rules']['allow-firewall-ca-https-ingress']
     additions = []
     if certificate:
         additions.append('certificate-rules.json')
@@ -86,6 +91,12 @@ def _scope(config):
             if prefix.prefixlen > 27:
                 raise ValueError()
             prefixes['certificate'] = str(prefix)
+        ca = config['network']['subnetPrefixes'].get('firewallCa')
+        if ca is not None:
+            prefix = ipaddress.ip_network(ca, strict=True)
+            if prefix.prefixlen != 27:
+                raise ValueError()
+            prefixes['firewallCa'] = str(prefix)
         if any(ipaddress.ip_network(v).version != 4 for v in prefixes.values()): raise ValueError()
         expected = {key: '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames'][key]
                     for key in ('nw', 'svc', 'maint', 'monitor')}
@@ -264,6 +275,38 @@ def _verify_aca_egress_path(config, transport, subnet, *, role):
         raise FixedNsgError('The ACA route table does not prove that public traffic uses the owned Firewall') from None
 
 
+def _verify_firewall_ca_subnet(config, raw_subnets, nw, stem, prefixes, *, required):
+    matches = [subnet for subnet in raw_subnets if isinstance(subnet, dict)
+               and str(subnet.get('name', '')).casefold() == SUBNET_NAMES['firewallCa'].casefold()]
+    if not matches and not required:
+        return False
+    if len(matches) != 1 or 'firewallCa' not in prefixes:
+        raise FixedNsgError('The dedicated Firewall CA subnet differs from the deployment scope')
+    subnet = matches[0]
+    p = subnet.get('properties')
+    if (not isinstance(p, dict) or _ref(subnet) != subnet_resource_id(config, 'firewallCa').casefold()
+            or (p.get('addressPrefixes') or [p.get('addressPrefix')]) != [prefixes['firewallCa']]
+            or _ref(p.get('networkSecurityGroup')) != (nw + 'networkSecurityGroups/nsg-' + stem + '-firewall-ca').casefold()
+            or _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-firewall-ca').casefold()
+            or _ref(p.get('natGateway')) != (nw + 'natGateways/nat-' + stem + '-firewall-ca').casefold()
+            or p.get('defaultOutboundAccess') is not False):
+        raise FixedNsgError('The dedicated Firewall CA subnet differs from the deployment scope')
+    return True
+
+
+def _shared_pe_targets(service_prefix, stem):
+    return {
+        'registry': ('acr', service_prefix + 'Microsoft.ContainerRegistry/registries/acr' + stem.replace('-', ''),
+                     ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
+        'certificateBlob': ('certificate-blob', service_prefix + 'Microsoft.Storage/storageAccounts/st'
+                            + stem.replace('-', '') + 'cert', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
+        'firewallRootVault': ('kv-rca', service_prefix + 'Microsoft.KeyVault/vaults/' + root_ca_vault_name(stem),
+                             ['vault'], 'Microsoft.KeyVault/vaults', '2026-02-01'),
+        'firewallIntermediateVault': ('kv-ica', service_prefix + 'Microsoft.KeyVault/vaults/' + intermediate_ca_vault_name(stem),
+                                     ['vault'], 'Microsoft.KeyVault/vaults', '2026-02-01'),
+    }
+
+
 def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=False, permit_pending_bindings=False,
                             _required_bindings=None):
     """Read and verify resource identities, subnet links, PE targets and all NIC IPs."""
@@ -274,26 +317,47 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     allowed_bindings.update(('ipSets', key) for key in
                             ('foundry', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
                              'certificateVault', 'certificateBlob', 'auditEventHub'))
+    allowed_bindings |= CA_VAULT_BINDINGS
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
                                            or not _required_bindings <= allowed_bindings)):
         raise FixedNsgError('The internal partial-build binding inventory is invalid')
     def required(kind, key):
         return _required_bindings is None or (kind, key) in _required_bindings
     groups, stem, prefixes = _scope(config)
-    for identity in groups.values(): _verify_group(config, transport, identity)
+    ca_prelude = (permit_pending_bindings and _required_bindings is not None
+                  and bool(_required_bindings & CA_VAULT_BINDINGS) and _required_bindings <= CA_ENDPOINT_BINDINGS)
+    for key in ('nw', 'svc') if ca_prelude else groups:
+        _verify_group(config, transport, groups[key])
     nw = groups['nw'] + '/providers/Microsoft.Network/'
+    service_prefix = groups['svc'] + '/providers/'
+    shared_targets = _shared_pe_targets(service_prefix, stem)
     vnet_id = nw + 'virtualNetworks/vnet-' + stem
     vnet = _read(config, transport, vnet_id, 'Microsoft.Network/virtualNetworks')
     dhcp = vnet['properties'].get('dhcpOptions', {})
     if not isinstance(dhcp, dict) or dhcp.get('dnsServers') not in (None, []):
         raise FixedNsgError('Fixed initial NSG rules require live Azure-provided VNet DNS')
+    raw_subnets = vnet['properties'].get('subnets')
+    if not isinstance(raw_subnets, list):
+        raise FixedNsgError('The owned VNet subnet inventory differs')
+    firewall_ca_present = _verify_firewall_ca_subnet(config, raw_subnets, nw, stem, prefixes,
+        required=ca_prelude or ('firewallCa' in prefixes and not permit_pending_bindings))
+    if ca_prelude:
+        pep_id = subnet_resource_id(config, 'pep')
+        matches = [subnet for subnet in raw_subnets if _ref(subnet) == pep_id.casefold()]
+        p = matches[0].get('properties') if len(matches) == 1 else None
+        if (not isinstance(p, dict) or (p.get('addressPrefixes') or [p.get('addressPrefix')]) != [prefixes['pep']]
+                or p.get('privateEndpointNetworkPolicies') != 'NetworkSecurityGroupEnabled'
+                or _ref(p.get('networkSecurityGroup')) != (nw + 'networkSecurityGroups/nsg-' + stem + '-pep').casefold()):
+            raise FixedNsgError('The CA prelude requires the owned Private Endpoint subnet and NSG')
+        sets = _read_private_endpoint_sets(config, transport, nw, stem, pep_id, prefixes['pep'], shared_targets,
+                                          required=required)
+        return {'subnets': prefixes, 'ips': {}, 'ipSets': sets}
+    if not firewall_ca_present:
+        prefixes.pop('firewallCa', None)
     policy = _read(config, transport, nw + 'firewallPolicies/afwp-' + stem, 'Microsoft.Network/firewallPolicies')
     dns = policy['properties'].get('dnsSettings', {})
     if (not isinstance(dns, dict) or dns.get('servers') not in (None, []) or dns.get('enableProxy') is not True):
         raise FixedNsgError('Fixed initial NSG rules require live Azure-provided Firewall DNS and its proxy')
-    raw_subnets = vnet['properties'].get('subnets')
-    if not isinstance(raw_subnets, list):
-        raise FixedNsgError('The owned VNet subnet inventory differs')
     certificate_name = SUBNET_NAMES['certificate'].casefold()
     certificate_subnets = [subnet for subnet in raw_subnets if isinstance(subnet, dict)
                            and str(subnet.get('name', '')).casefold() == certificate_name]
@@ -303,7 +367,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if not (permit_pending_bindings and key in ('broker', 'audit')
                 and SUBNET_NAMES[key].casefold() not in found
                 and not _inventory(parents[key])))
-    if len(certificate_subnets) > 1 or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets):
+    if len(certificate_subnets) > 1 or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets) + firewall_ca_present:
         raise FixedNsgError('The owned VNet subnet inventory differs')
     if certificate_subnets:
         certificate = certificate_subnets[0]
@@ -405,9 +469,11 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         **{key: ('foundry' + suffix, service_prefix + foundry_type + '/' + ai_account_name(stem, key),
                  ['account'], foundry_type, '2025-06-01')
            for key, suffix in AI_ACCOUNT_SUFFIXES.items()},
-        'keyVault': ('kv', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem, ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
-        'apimKeyVault': ('kv-api', service_prefix+'Microsoft.KeyVault/vaults/kv-'+stem+'-api', ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
-        'registry': ('acr', service_prefix+'Microsoft.ContainerRegistry/registries/acr'+stem.replace('-', ''), ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
+        'keyVault': ('kv', service_prefix + 'Microsoft.KeyVault/vaults/' + application_vault_name(stem),
+                     ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
+        'apimKeyVault': ('kv-api', service_prefix + 'Microsoft.KeyVault/vaults/' + apim_vault_name(stem),
+                         ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
+        'registry': shared_targets['registry'],
         'sql': ('sql', service_prefix+'Microsoft.Sql/servers/sql-'+stem, ['sqlServer'], 'Microsoft.Sql/servers', '2023-08-01'),
     }
     if 'audit' in subnet_groups:
@@ -424,16 +490,25 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         targets.update({
             'certificateVault': ('kv-tls', service_prefix + 'Microsoft.KeyVault/vaults/'
                                  + public_tls_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
-            'certificateBlob': ('certificate-blob', service_prefix + 'Microsoft.Storage/storageAccounts/st'
-                                + stem.replace('-', '') + 'cert', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
+            'certificateBlob': shared_targets['certificateBlob'],
         })
+    if 'firewallCa' in prefixes:
+        targets.update({key: shared_targets[key] for key in ('firewallRootVault', 'firewallIntermediateVault', 'certificateBlob')})
+    sets = _read_private_endpoint_sets(config, transport, nw, stem, subnet_ids['pep'], prefixes['pep'], targets,
+        required=required, permit_pending_bindings=permit_pending_bindings and _required_bindings is None)
+    if LANGUAGE_ACCOUNT_KEY in sets:
+        sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
+    return {'subnets': prefixes, 'ips': ips, 'ipSets': sets}
+
+
+def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix, targets, *, required,
+                                permit_pending_bindings=False):
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():
         is_ai_account = key in AI_ACCOUNT_SUFFIXES
         if not required('ipSets', 'foundry' if is_ai_account else key): continue
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
-        pending_other = (_required_bindings is None
-                         and (key in audit_collectors or key.startswith('certificate') or key == 'auditEventHub'))
+        pending_other = key in ('auditPlatformBlob', 'auditFoundryBlob', 'certificateVault', 'certificateBlob', 'auditEventHub')
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (permit_pending_bindings and pending_other))
         if pe is None:
@@ -450,7 +525,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
             raise FixedNsgError('The audit Event Hubs namespace must require Private Link and Entra authentication')
         p = pe['properties']; connections = p.get('privateLinkServiceConnections')
         if (p.get('manualPrivateLinkServiceConnections', []) not in ([], None)
-                or _ref(p.get('subnet')) != subnet_ids['pep'].casefold()
+                or _ref(p.get('subnet')) != pep_id.casefold()
                 or not isinstance(connections, list) or len(connections) != 1):
             raise FixedNsgError('The owned Private Endpoint configuration differs')
         connection = connections[0].get('properties', {})
@@ -473,14 +548,12 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
             if not isinstance(entries, list) or not entries: raise FixedNsgError('The endpoint NIC addresses are unavailable')
             for entry in entries:
                 current = entry.get('properties', {})
-                if _ref(current.get('subnet')) != subnet_ids['pep'].casefold(): raise FixedNsgError('The endpoint NIC subnet differs')
-                address = _address(current.get('privateIPAddress'), prefixes['pep'])
+                if _ref(current.get('subnet')) != pep_id.casefold(): raise FixedNsgError('The endpoint NIC subnet differs')
+                address = _address(current.get('privateIPAddress'), pep_prefix)
                 if address in seen_ips: raise FixedNsgError('The endpoint IP inventory is ambiguous')
                 seen_ips.add(address); addresses.append(address)
         sets[key] = sorted(addresses)
-    if LANGUAGE_ACCOUNT_KEY in sets:
-        sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
-    return {'subnets': prefixes, 'ips': ips, 'ipSets': sets}
+    return sets
 
 
 def _bind(tokens, bindings):
@@ -507,7 +580,7 @@ def _definition(rule, bindings):
 def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False):
     """Accept only exact current rule tuples; completion also requires every rule."""
     fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'],
-                           audit='audit' in bindings['subnets'])
+                           audit='audit' in bindings['subnets'], firewall_ca='firewallCa' in bindings['subnets'])
     for group, parent in parents.items():
         current = _inventory(parent)
         expected = fixed[group]['rules']
@@ -531,7 +604,8 @@ def verify_fixed_nsg_before_deployment(config, transport):
     """Use only resources already required by present rules when resuming infrastructure deployment."""
     parents = _parents(config, transport)
     _, _, prefixes = _scope(config)
-    fixed = _fixed_catalog(certificate='certificate' in prefixes, audit='audit' in prefixes)
+    fixed = _fixed_catalog(certificate='certificate' in prefixes, audit='audit' in prefixes,
+                           firewall_ca='firewallCa' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():
         for name in _inventory(parent):

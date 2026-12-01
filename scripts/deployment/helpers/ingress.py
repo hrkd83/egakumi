@@ -11,7 +11,8 @@ import stat
 import time
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from .apim_naming import apim_name, apim_vault_name
+from .apim_naming import apim_name
+from .key_vault_naming import apim_vault_name
 from .paths import local_paths
 
 

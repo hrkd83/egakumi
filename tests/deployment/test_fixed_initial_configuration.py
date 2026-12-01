@@ -263,7 +263,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.assertEqual(additional["connectionNames"], ["synthetic-service"])
         references = (
             (actual["management"]["sshPublicKeyFile"], "secrets/management-ssh.pub"),
-            (actual["firewallTlsInspection"]["rootCaCertificateFile"], "secrets/firewall-root-ca.cer"),
         )
         for reference, filename in references:
             with self.subTest(reference_kind=filename):
@@ -408,8 +407,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         loaded = configuration.load_configuration_source(filename)
         self.assertTrue(Path(loaded["management"]["sshPublicKeyFile"]) == Path(original["management"]["sshPublicKeyFile"]),
                         "SSH reference target must survive relocation")
-        self.assertEqual(Path(loaded["firewallTlsInspection"]["rootCaCertificateFile"]),
-                         Path(original["firewallTlsInspection"]["rootCaCertificateFile"]))
 
     def test_unknown_fields_do_not_echo_values(self):
         sentinel = "synthetic-private-value-that-must-not-appear"

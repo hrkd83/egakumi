@@ -86,7 +86,6 @@ class TenantConfigurationTests(unittest.TestCase):
         with (
             mock.patch.dict('os.environ', {'AZURE_TENANT_ID': OTHER_TENANT,
                                            'AZURE_ENV_NAME': config['environmentName']}, clear=True),
-            mock.patch.object(lifecycle, 'load_firewall_tls_inspection', return_value={}),
             mock.patch.object(lifecycle.shutil, 'which', side_effect=AssertionError('Tool must not start')),
         ):
             with self.assertRaisesRegex(lifecycle.DeploymentError, 'AZURE_TENANT_ID'):

@@ -72,6 +72,14 @@ python3 scripts/deployment/lifecycle.py capacity
 
 ## 5-4. azd upを実行する
 
+既存の VNet 内に Firewall CA 用の /27 を1つ確保します。空き範囲があれば自動で割り当てます。IP 計画で指定する場合は第04章で `network.subnetPrefixes.firewallCa` を設定します。Azure Firewall と Application Gateway を作る前に、同じ `azd up` がルート CA と中間 A を発行します。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
+
+第05章の事前確認として、公開済みの Firewall CA worker イメージの SHA-256 ダイジェストを確認します。リポジトリの [Firewall CA worker 公開ワークフロー](../../.github/workflows/firewall-ca-image.yml) の実行結果に表示された値を、配備シェルの `EGAKUMI_FIREWALL_CA_IMAGE` に設定します。イメージは既定ブランチのレビュー済み資材から作ります。初回リリースでは GitHub Packages の公開範囲を Public に設定し、発行されたダイジェストを認証なしで取得できることを確認します。初回発行と Job の構成は以下の `azd up` に含まれます。
+
+```sh
+export EGAKUMI_FIREWALL_CA_IMAGE='ghcr.io/hrkd83/egakumi-firewall-ca@sha256:<公開ワークフローのダイジェスト>'
+```
+
 ```sh
 azd up --environment "$DEPLOY_ENVIRONMENT"
 echo "終了コード: $?"
@@ -153,3 +161,11 @@ ARMのemail receiverの`status: Enabled`は、メールアドレスの確認完�
 構築後にAzureポータルで公開入口を絞った環境では、固定NSG規則の差分を検出して基盤配備前に停止します。再配備が必要な場合は、先に運用担当者と手動変更の扱いを確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
 途中まで作成された資源にも費用が発生します。撤去する場合は[同じparamsでのdownとstate不足時の扱い](../operations/README.md)へ進みます。構築したcloneの`.azure/`・`.local/<environment>/state/`と設定を消してから撤去を始めないでください。
+
+### Firewall CA の定期更新の配備を再開する
+
+コア、Application Gateway、公開 DNS の構築後に定期 Job の配備だけ失敗した場合は、原因を解消し、同じイメージと構築環境を選択して次を実行します。
+
+```sh
+python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_PARAMS_FILE"
+```

@@ -70,8 +70,5 @@
       "displayName": "Delegated Graph connection"
     }
   },
-  "firewallTlsInspection": {
-    "rootCaCertificateFile": "./secrets/firewall-root-ca.cer"
-  },
   "capacityProfile": "dev"
 }

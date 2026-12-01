@@ -35,8 +35,8 @@ class ResourceNamingTests(unittest.TestCase):
         self.assertEqual(self.variables["stem"],
                          "[format('{0}-{1}', variables('environmentName'), variables('product'))]")
         expected_names = {
-            key: "[format('" + prefix + "-{0}', variables('stem'))]"
-            for key, prefix in (("keyVault", "kv"), ("project", "proj"))
+            "keyVault": "[format('kv-{0}-app', variables('stem'))]",
+            "project": "[format('proj-{0}', variables('stem'))]",
         }
         for key, suffix in (("foundryLanguage", "language"), ("foundryAudio", "audio"), ("foundryCreative", "creative"),
                             ("foundryWorkflow", "workflow"), ("documentIntelligence", "document")):

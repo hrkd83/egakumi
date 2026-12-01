@@ -52,6 +52,10 @@ def fixture_bindings(config):
     if 'audit' in bindings['subnets']:
         bindings['ips']['audit'] = str(ip_network(bindings['subnets']['audit'])[4])
         bindings['ipSets']['auditEventHub'] = [str(ip_network(bindings['subnets']['pep'])[16])]
+    if 'firewallCa' in bindings['subnets']:
+        pep = ip_network(bindings['subnets']['pep'])
+        for key, offset in (('firewallRootVault', 22), ('firewallIntermediateVault', 23), ('certificateBlob', 24)):
+            bindings['ipSets'][key] = [str(pep[offset])]
     return bindings
 
 
@@ -91,8 +95,11 @@ class MemoryTransport:
             'firewall': 'AzureFirewallSubnet',
         }
         has_audit = 'audit' in self.prefixes
+        has_ca = 'firewallCa' in self.prefixes
         if has_audit:
             subnet_names['audit'] = 'AuditSubnet'
+        if has_ca:
+            subnet_names['firewallCa'] = 'FirewallCaJobSubnet'
         self.subnets = {key: self.vnet_id + '/subnets/' + name for key, name in subnet_names.items()}
         for identity in self.groups.values():
             self.resources[identity] = {'id': identity, 'name': identity.rsplit('/', 1)[-1], 'tags': self.tags}
@@ -104,7 +111,12 @@ class MemoryTransport:
             if key in ('portal', 'broker', 'audit'):
                 route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + key
                 properties.update(routeTable={'id': route_table}, defaultOutboundAccess=False)
-            if key != 'firewall':
+            if key == 'firewallCa':
+                properties.update(defaultOutboundAccess=False,
+                    networkSecurityGroup={'id': self.nw + 'networkSecurityGroups/nsg-' + self.stem + '-firewall-ca'},
+                    routeTable={'id': self.nw + 'routeTables/rt-' + self.stem + '-firewall-ca'},
+                    natGateway={'id': self.nw + 'natGateways/nat-' + self.stem + '-firewall-ca'})
+            elif key != 'firewall':
                 properties['networkSecurityGroup'] = {'id': self.nsg_id(key)}
             subnet_properties.append({'id': identity, 'name': identity.rsplit('/', 1)[-1], 'properties': properties})
         self.add(self.vnet_id, 'Microsoft.Network/virtualNetworks', {'subnets': subnet_properties})
@@ -128,7 +140,7 @@ class MemoryTransport:
                 'disableBgpRoutePropagation': True, 'routes': [{'name': 'default-egress', 'properties': {
                     'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
             })
-        manifest = nsg._fixed_catalog(audit=has_audit)
+        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca)
         for key in nsg._active_groups(config):
             rules = [] if empty else [self.child(self.nsg_id(key), name, nsg._definition(rule, self.bindings))
                     for name, rule in manifest[key]['rules'].items()]
@@ -167,7 +179,7 @@ class MemoryTransport:
         foundry_targets = tuple((key, 'foundry' + suffix, svc + foundry_type + '/' + ai_account_name(self.stem, key),
                                  foundry_type, ['account']) for key, suffix in AI_ACCOUNT_SUFFIXES.items())
         targets = (*foundry_targets,
-                   ('keyVault', 'kv', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem, 'Microsoft.KeyVault/vaults', ['vault']),
+                   ('keyVault', 'kv', svc + f'Microsoft.KeyVault/vaults/kv-{self.stem}-app', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
@@ -176,6 +188,12 @@ class MemoryTransport:
         if has_audit:
             namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
             targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
+        if has_ca:
+            vault_prefix = svc + 'Microsoft.KeyVault/vaults/kv-' + self.stem
+            cert_storage = svc + 'Microsoft.Storage/storageAccounts/st' + self.stem.replace('-', '') + 'cert'
+            targets += (('firewallRootVault', 'kv-rca', vault_prefix + '-rca', 'Microsoft.KeyVault/vaults', ['vault']),
+                        ('firewallIntermediateVault', 'kv-ica', vault_prefix + '-ica', 'Microsoft.KeyVault/vaults', ['vault']),
+                        ('certificateBlob', 'certificate-blob', cert_storage, 'Microsoft.Storage/storageAccounts', ['blob']))
         for key, suffix, target_id, kind, group_ids in targets:
             security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key in ('auditEventHub', DOCUMENT_ACCOUNT_KEY) else {}
             self.add(target_id, kind, security,
@@ -247,7 +265,7 @@ class MemoryTransport:
         return {'statusCode': 200 if value else 404, 'body': copy.deepcopy(value)}
 
     def deploy_fixed(self):
-        manifest = nsg._catalog('core-rules.json')
+        manifest = {'groups': nsg._fixed_catalog(firewall_ca='firewallCa' in self.prefixes)}
         for group in nsg.GROUPS:
             identity = self.nsg_id(group)
             if identity not in self.resources:
@@ -300,6 +318,46 @@ class FixedNsgValidationTests(unittest.TestCase):
         self.assertEqual(nsg.read_fixed_nsg_bindings(self.config, transport), transport.bindings)
         self.assertFalse(transport.mutations())
 
+
+    def test_firewall_ca_prelude_verifies_the_fixed_rule_without_a_firewall(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes']['firewallCa'] = '198.51.100.128/27'
+        transport = MemoryTransport(config, empty=True)
+        transport.resources[transport.vnet_id]['properties']['subnets'] = [
+            subnet for subnet in transport.resources[transport.vnet_id]['properties']['subnets']
+            if subnet['id'] in (transport.subnets['pep'], transport.subnets['firewallCa'])
+        ]
+        for key in ('agw', 'apim', 'management', 'portal', 'broker'):
+            del transport.resources[transport.nsg_id(key)]
+        policy = transport.nw + 'firewallPolicies/afwp-' + transport.stem
+        del transport.resources[policy]
+        pep = transport.nsg_id('pep')
+        expected = nsg._fixed_catalog(firewall_ca=True)['pep']['rules']
+        transport.resources[pep]['properties']['securityRules'] = [
+            transport.child(pep, name, nsg._definition(expected[name], transport.bindings))
+            for name in ('deny-any-ingress', 'allow-firewall-ca-https-ingress')
+        ]
+        nsg.verify_fixed_nsg_before_deployment(config, transport)
+        self.assertFalse(any(call['path'].startswith(policy) for call in transport.calls))
+        self.assertFalse(transport.mutations())
+
+        transport.resources[pep]['properties']['securityRules'][1]['properties']['destinationAddressPrefixes'].append('10.70.1.4/32')
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'unknown, manually modified or conflicting child rule'):
+            nsg.verify_fixed_nsg_before_deployment(config, transport)
+        self.assertFalse(transport.mutations())
+
+    def test_complete_network_verifies_the_ca_subnet_and_both_vault_endpoints(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes']['firewallCa'] = '198.51.100.128/27'
+        transport = MemoryTransport(config)
+        nsg.verify_fixed_nsg_after_deployment(config, transport)
+
+        endpoint_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-kv-ica'
+        connection = transport.resources[endpoint_id]['properties']['privateLinkServiceConnections'][0]['properties']
+        connection['privateLinkServiceId'] = connection['privateLinkServiceId'].removesuffix('-ica') + '-tls'
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'service connection is unverified'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        self.assertFalse(transport.mutations())
 
     def test_broker_bindings_reject_shared_route_table_or_public_access(self):
         for issue in ('route-table', 'public-access'):

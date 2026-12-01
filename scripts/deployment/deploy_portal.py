@@ -23,6 +23,7 @@ if __package__ in (None, ""):
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
+from deployment.helpers.key_vault_naming import application_vault_name
 from deployment.helpers.portal_authentication import prepare_secret
 from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt
@@ -106,7 +107,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
         'environmentName': expected['environmentName'], 'registryName': expected['registryName'],
         'runtimeIdentity': runtime, 'schemaIdentity': schema, 'sqlServer': portal['sharedSqlServer'],
         'sqlServerId': sql_server_id, 'databaseName': database_name, 'databaseResourceId': database_id,
-        'vaultName': f'kv-{stem}',
+        'vaultName': application_vault_name(stem),
         'clientId': authentication['clientId'], 'tenantId': tenant_id,
         'authIdentity': auth_identity,
         'apiAuthentication': api_authentication,
