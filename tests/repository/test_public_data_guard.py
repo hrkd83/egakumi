@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -284,6 +285,34 @@ class PublicDataGuardTests(unittest.TestCase):
         self.git("rm", "--quiet", "candidate.txt")
         self.git("commit", "--quiet", "-m", "Remove synthetic rejection fixture")
         self.outcome(self.check("--tracked"), 0)
+        self.outcome(self.check("--all-history"), 1, "unknown-uuid")
+
+    def test_merge_only_content_and_removed_second_parent_content_are_checked(self) -> None:
+        self.git("branch", "side")
+        self.stage("Independent synthetic main content.\n", "main.txt")
+        self.git("commit", "--quiet", "-m", "Add synthetic main content")
+        self.git("checkout", "--quiet", "side")
+        self.stage(self.identifier(), "side.txt")
+        self.git("commit", "--quiet", "-m", "Add synthetic side history")
+        self.git("rm", "--quiet", "side.txt")
+        self.git("commit", "--quiet", "-m", "Remove synthetic side history")
+        self.git("checkout", "--quiet", "main")
+        self.git("merge", "--quiet", "--no-ff", "--no-commit", "side")
+        self.stage("gh" + "p_" + uuid.uuid4().hex + uuid.uuid4().hex, "merge.txt")
+        self.git("commit", "--quiet", "-m", "Add synthetic merge-only content")
+        self.git("branch", "-D", "side")
+        self.git("rm", "--quiet", "merge.txt")
+        self.git("commit", "--quiet", "-m", "Remove synthetic merge-only content")
+        result = self.check("--all-history")
+        self.outcome(result, 1, "unknown-uuid")
+        self.assertIn("credential-pattern", result.stdout)
+
+    def test_local_grafts_cannot_hide_historical_content(self) -> None:
+        self.stage(self.identifier())
+        self.git("commit", "--quiet", "-m", "Add synthetic graft rejection fixture")
+        self.git("rm", "--quiet", "candidate.txt")
+        self.git("commit", "--quiet", "-m", "Remove synthetic graft rejection fixture")
+        (self.repository / ".git" / "info" / "grafts").write_bytes(self.git("rev-parse", "HEAD"))
         self.outcome(self.check("--all-history"), 1, "unknown-uuid")
 
     def test_same_blob_at_a_historical_unapproved_path_is_not_hidden_by_a_later_exception(self) -> None:
@@ -722,7 +751,42 @@ class GitObjectBatchTests(unittest.TestCase):
         with mock.patch.object(self.scanner, "git") as git:
             self.assertEqual(self.scanner.git_objects(self.repository, []), {})
             self.assertEqual(self.scanner.git_commit_metadata(self.repository, []), {})
+            self.assertEqual(self.scanner.git_tree_changes(self.repository, []), set())
             git.assert_not_called()
+
+    def test_tree_changes_batch_covers_empty_commits_deletions_and_path_modes(self):
+        root, child = self.oid.encode(), self.object_id(b"child").encode()
+        payload = self.object_id(b"public synthetic body").encode()
+        zero = b"0" * len(root)
+        added = b":000000 100644 " + zero + b" " + payload + b" A\0example\nname\0"
+        deleted = b":100644 000000 " + payload + b" " + zero + b" D\0example\nname\0"
+        added_link = b":000000 120000 " + zero + b" " + payload + b" A\0example-link\0"
+        output = root + b"\0" + added + child + b"\0" + deleted + added_link
+        with mock.patch.object(self.scanner, "git", return_value=output) as git:
+            self.assertEqual(self.scanner.git_tree_changes(
+                self.repository, [root.decode(), child.decode()]), {
+                    ("example\nname", payload.decode(), "100644"),
+                    ("example-link", payload.decode(), "120000"),
+                })
+            git.assert_called_once()
+        with mock.patch.object(self.scanner, "git", return_value=root + b"\0"):
+            self.assertEqual(self.scanner.git_tree_changes(self.repository, [root.decode()]), set())
+            with self.assertRaises(self.scanner.InspectionError):
+                self.scanner.git_tree_changes(self.repository, [root.decode(), child.decode()])
+
+    def test_email_candidate_skip_preserves_existing_matches_and_offsets(self):
+        prior = re.compile(r"[\w.+%-]+@(?:[\w-]+\.)+[a-zA-Z]{2,63}")
+        fragments = ("sample@domain.example.org", "foo@example.org1@other.example.net",
+                     "-plain.text", "tag+sample@example.com",
+                     "x@bad!..", "@domain.example.org", "x@long." + "a" * 65)
+        for left in fragments:
+            for separator in ("", " ", ":", "\n"):
+                for right in fragments:
+                    text = left + separator + right
+                    expected = [(m.span(), m[0]) for m in prior.finditer(text)]
+                    actual = [(m.span(), m[1]) for m in self.scanner.EMAIL.finditer(text)
+                              if m[1] is not None]
+                    self.assertEqual(actual, expected)
 
     def test_invalid_requested_oid_is_refused_before_git(self):
         for oid in ("short", "a" * 39, "a" * 41, "g" * 40, "a" * 40 + "\n"):
