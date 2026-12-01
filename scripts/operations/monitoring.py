@@ -175,7 +175,8 @@ def _pause(delay, deadline, sleep, monotonic) -> bool:
     return monotonic() < deadline
 
 
-def operate(context, action: str, *, rule_kind: str | None = None, rule: str | None = None,
+def operate(context, action: str, *, action_group: str | None = None,
+            rule_kind: str | None = None, rule: str | None = None,
             threshold: float | None = None, execute: bool = False,
             sleep=time.sleep, monotonic=time.monotonic, timeout: float = 300) -> dict:
     """通知先または一条件の閾値だけを変更し、その他の設定保持を読戻しで確認する。
@@ -184,12 +185,12 @@ def operate(context, action: str, *, rule_kind: str | None = None, rule: str | N
     競合防止を保証しないため、同時保守を避ける。通知テストは送信しない。
     """
     stem = context.config["resourceStem"]
-    group = _scope(context, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-" + stem + "-ops"
+    group_prefix = _scope(context, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-" + stem + "-"
     if action == "recipients":
-        if any(v is not None for v in (rule_kind, rule, threshold)):
-            raise OperationError("Recipient updates do not accept alert condition options")
-        kind, target, resource_type = action, group, "Microsoft.Insights/actionGroups"
-    elif (action == "threshold" and rule_kind in ("metric", "log")
+        if action_group not in (None, "ops", "cert") or any(v is not None for v in (rule_kind, rule, threshold)):
+            raise OperationError("Select an owned recipient group without alert condition options")
+        kind, target, resource_type = action, group_prefix + (action_group or "ops"), "Microsoft.Insights/actionGroups"
+    elif (action == "threshold" and action_group is None and rule_kind in ("metric", "log")
           and rule in (METRIC_RULES if rule_kind == "metric" else LOG_RULES)
           and type(threshold) in (int, float) and math.isfinite(threshold) and threshold >= 0):
         kind = rule_kind
@@ -219,7 +220,7 @@ def operate(context, action: str, *, rule_kind: str | None = None, rule: str | N
         actions = properties.get("actions")
         groups = ([item.get("actionGroupId") for item in actions] if kind == "metric" and isinstance(actions, list) and all(isinstance(item, dict) for item in actions)
                   else actions.get("actionGroups", []) if isinstance(actions, dict) else [])
-        if not isinstance(groups, list) or group.casefold() not in {str(item).casefold() for item in groups}:
+        if not isinstance(groups, list) or (group_prefix + "ops").casefold() not in {str(item).casefold() for item in groups}:
             raise OperationError("The alert does not reference the owned action group")
         criteria = desired["properties"].get("criteria", {}).get("allOf")
         if (not isinstance(criteria, list) or len(criteria) != 1 or not isinstance(criteria[0], dict)
@@ -280,6 +281,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--action", required=True, choices=("recipients", "threshold"))
+    parser.add_argument("--action-group", choices=("ops", "cert"), help="Action Group for recipient updates. Defaults to ops.")
     parser.add_argument("--rule-kind", choices=("metric", "log"))
     parser.add_argument("--rule")
     parser.add_argument("--threshold", type=float)
@@ -289,7 +291,7 @@ def main(argv=None) -> int:
     try:
         context = OperationContext.load(args.config)
         with context.locked() if args.execute else nullcontext():
-            result = operate(context, args.action, rule_kind=args.rule_kind, rule=args.rule,
+            result = operate(context, args.action, action_group=args.action_group, rule_kind=args.rule_kind, rule=args.rule,
                              threshold=args.threshold, execute=args.execute)
         print(json.dumps({"status": result["status"], "changed": result["changed"]}))
         return 0

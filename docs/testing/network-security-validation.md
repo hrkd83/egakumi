@@ -58,6 +58,7 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 | PE接続 | APIM/ACA/管理VMとFoundry/KV/SQL/ACR/監査Blob | DNS回答とPE全IP、往復制御、サービスTLSと認可を照合する。 |
 | Vault分離と証明書 | APPGW-KV、APIM-KV、ACA-KV、MGMT-KV | 各VaultのPrivate EndpointとDNS回答、ネットワーク設定、実効RBACを照合。公開証明書の初回発行・自動更新・実配信、APIM専用VaultからのNamed Value取得・更新、対象外の接続とSecret読取の拒否を確認 |
 | ACAの現構成依存 | イメージ取得、App/Job起動、標準DNS、管理ID、監視、リビジョン切替、再起動、スケール | 構築ACRと公開MCRの用途を区別する。Portal、Broker、証明書JobそれぞれのPE接続と起動・更新・復旧を確認する。 |
+| ACA 環境内の暗号化 | Portal、Broker、本文監査、公開 TLS 更新 Job、Firewall CA 更新 Job | 5環境の `properties.peerTrafficConfiguration.encryption.enabled` が `true` であることを Azure から読み戻す。Portal のサインイン、APIM から Broker への接続、本文監査経路と両証明書 Job の起動を確認する。 |
 | 監査Blob・保存ログ | MGMT-AUDIT-PLATFORM/FOUNDRY、MGMT-MONITOR | 担当者本人の作業権限で対象コンテナーとWorkspaceの許可されたログを読む。対象外のログ、ACA App・Job・環境のDev APIトークン発行、監査Blobの書込み・削除は拒否される。付与を回収し、新規読取の拒否を確認する |
 | ACA App・Jobのライブ保守 | MGMT-ARM、MGMT-ACA-DEV | 対象AppまたはJobへ担当者本人の権限を期限付きで付与し、指定対象で承認済みのライブ取得または有限execが成立することを確認する。他の資源と回収後の新規トークン発行は拒否される。発行済みトークンと既存セッションの存続を保護証跡に記録する |
 | SQL直接保守 | MGMT-SQL | 対象DBだけで一時付与した本人のユーザーと最小権限で接続し、ODBC 18のTLSと証明書検証を確認する。別DBと回収後の新規接続は拒否される |

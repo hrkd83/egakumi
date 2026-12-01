@@ -112,9 +112,9 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
 
 ## 監視通知先・条件を更新し、ログを点検する
 
-正本は[監視の関連付け](../../infra/modules/monitoring/monitoring-bindings.bicep)と
-`monitoring`設定である。通知は既存Action groupのメール宛先を使い、
-障害を自動回収する新しい処理は追加しない。
+異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
+両グループの構築時の宛先は `monitoring.operatorEmailAddresses` から設定する。
+ [監視の関連付け](../../infra/modules/monitoring/monitoring-bindings.bicep) · [証明書 Job の正常通知](secrets-and-certificates.md#証明書-job-の正常通知を確認する)
 
 1. 共通手順で対象環境を確認し、scope・監視対象・通知先・条件・有効状態・評価間隔・
    Action group参照の旧値を保存する。別環境や共有グループを一括変更しない。
@@ -126,6 +126,8 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
    python3 -B scripts/operations/monitoring.py --config "$DEPLOY_PARAMS_FILE" --action recipients
    python3 -B scripts/operations/monitoring.py --config "$DEPLOY_PARAMS_FILE" --action recipients --execute
    ```
+
+   上のコマンドの対象は `ag-<stem>-ops` です。証明書 Job の正常通知先を更新する場合は、計画・実行の両方に `--action-group cert` を指定してください。両方の宛先を変更する場合は、グループごとに計画と読戻しを確認してください。
 
 3. 閾値は対象一規則を選び、config正本または対応するBicepの採用値も合わせる。
    例えば取り込み量は参照configの`monitoring.appInsightsIngestionWarningGb`を更新し、

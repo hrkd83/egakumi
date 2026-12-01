@@ -6,13 +6,14 @@ param ownershipTags object
 param workspaceName string
 param operationsActionGroupResourceId string
 param environmentResourceId string
-param scheduledJobNames array
+param scheduledJobNames object
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: workspaceName
 }
 
-var scopeScheduledJobs = 'where JobName in~ (${join(map(scheduledJobNames, name => '"${name}"'), ', ')}) or ${join(map(scheduledJobNames, name => 'JobName startswith "${name}-"'), ' or ')}'
+var jobNames = map(items(scheduledJobNames), job => job.value)
+var scopeScheduledJobs = 'where JobName in~ (${join(map(jobNames, name => '"${name}"'), ', ')}) or ${join(map(jobNames, name => 'JobName startswith "${name}-"'), ' or ')}'
 var failureQuery = join([
   'union isfuzzy=true'
   '  (ContainerAppConsoleLogs'
@@ -60,5 +61,33 @@ resource alertLogsReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
     principalId: executionAlert.identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '73c42c96-874c-492b-b04d-ab87d138a893')
+  }
+}
+
+resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: 'ag-${resourceStem}-cert'
+}
+
+module certificateNotifications '../monitoring/certificate-notifications.bicep' = {
+  name: '${resourceStem}-ca-notifications'
+  params: {
+    location: location
+    resourceStem: resourceStem
+    tags: ownershipTags
+    workspaceName: workspaceName
+    actionGroupId: certificateActionGroup.id
+    certificateType: 'firewall-ca'
+    environmentResourceId: environmentResourceId
+    workerContainerName: 'worker'
+    jobResults: {
+      '${scheduledJobNames.scheduler}': [
+        'firewall-ca-not-due'
+        'firewall-ca-renewal-requested'
+        'firewall-ca-renewal-queued'
+        'firewall-ca-renewal-in-progress'
+      ]
+      '${scheduledJobNames.issuer}': ['firewall-ca-candidate-issued']
+      '${scheduledJobNames.applier}': ['firewall-ca-rotation-verified']
+    }
   }
 }

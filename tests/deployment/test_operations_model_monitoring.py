@@ -420,6 +420,18 @@ class MonitoringTests(unittest.TestCase):
         values = context.resources[context.group]["properties"]["emailReceivers"]
         self.assertEqual(values[1], {"name": "existing-name", "emailAddress": "old@example.com", "useCommonAlertSchema": False, "status": "Enabled"})
 
+    def test_certificate_recipient_update_targets_only_certificate_action_group(self):
+        context = Context()
+        operations_group = copy.deepcopy(context.resources[context.group])
+        certificate_group = context.group.removesuffix("-ops") + "-cert"
+        context.resources[certificate_group] = {**copy.deepcopy(operations_group), "id": certificate_group,
+                                               "name": certificate_group.rsplit("/", 1)[-1]}
+        result = monitoring.operate(context, "recipients", action_group="cert", execute=True)
+        self.assertEqual(result["status"], "applied")
+        self.assertEqual([write[1] for write in context.mutations()], [certificate_group])
+        self.assertEqual(context.resources[context.group], operations_group)
+        self.assertFalse(result["notificationTestSent"])
+
     def test_unchanged_disabled_receiver_is_not_silently_reenabled(self):
         """既存受信者の購読解除状態が変わったら、更新完了とは記録しない。"""
         context = Context()

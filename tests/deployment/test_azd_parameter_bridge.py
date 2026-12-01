@@ -19,7 +19,7 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment.helpers.azd_parameters import (
-    ARM_PARAMETERS_ENV, ARM_PARAMETER_DEFAULTS, arm_parameters_reference,
+    ARM_PARAMETERS_ENV, ARM_PARAMETER_DEFAULTS, ARM_REQUIRED_OBJECTS, arm_parameters_reference,
     complete_arm_parameters,
 )
 from deployment.helpers.configuration import normalize_configuration
@@ -30,7 +30,8 @@ from tests.support.configuration_fixtures import fixture
 def parameter_document(configuration=None):
     """production producerの正規metadataに、最小の独立した合成入力を組み合わせる。"""
     document = lifecycle_parameters(normalize_configuration(fixture()), "core")
-    document["parameters"] = {"configuration": {"value": configuration or {}}}
+    contact = document["parameters"]["certificateNotificationContact"]
+    document["parameters"] = {"configuration": {"value": configuration or {}}, "certificateNotificationContact": contact}
     return document
 
 
@@ -59,6 +60,7 @@ class ArmParameterContractTests(unittest.TestCase):
         invalid = [{}, {**valid, "parameters": {}}]
         for entries in (
             {"configuration": {"value": []}},
+            {"configuration": {"value": {}}, "certificateNotificationContact": {"value": []}},
             {"configuration": {"value": {}}, "unexpected": {"value": "test"}},
             {"configuration": {"reference": {}}},
         ):
@@ -85,7 +87,7 @@ class ArmParameterContractTests(unittest.TestCase):
         bridge = (ROOT / "infra/main.bicepparam").read_text(encoding="utf-8")
         names = set(re.findall(r"^param (\w+) ", main, re.MULTILINE))
         forwarded = re.findall(r"^param (\w+) =", bridge, re.MULTILINE)
-        self.assertEqual(names, {"configuration", *ARM_PARAMETER_DEFAULTS})
+        self.assertEqual(names, ARM_REQUIRED_OBJECTS | ARM_PARAMETER_DEFAULTS.keys())
         self.assertEqual(set(forwarded), names)
         self.assertEqual(len(forwarded), len(names))
         self.assertNotIn(ARM_PARAMETERS_ENV, main)
@@ -142,6 +144,7 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
         parameters, template = self.compiled_documents(reference)
         self.assertEqual(parameters, complete_arm_parameters(raw))
         self.assertEqual(template["parameters"]["firewallTlsInspection"]["type"], "secureObject")
+        self.assertEqual(template["parameters"]["certificateNotificationContact"]["type"], "secureObject")
         self.assertNotIn("SYNTHETIC_ALPHA", json.dumps(template))
 
     def test_all_values_are_forwarded_and_two_environments_stay_separate(self):
@@ -164,6 +167,9 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
         raw = lifecycle_parameters(config, "core")
         parameters, template = self.compiled_documents(self.write_document("alfa", raw))
         configuration = parameters["parameters"]["configuration"]["value"]
+        contact = parameters["parameters"]["certificateNotificationContact"]["value"]
+        self.assertNotIn("operatorEmailAddresses", configuration["monitoring"])
+        self.assertEqual(contact["operatorEmailAddresses"], config["monitoring"]["operatorEmailAddresses"])
         certificate = configuration["certificate"]
         for key in ("azureDnsSubscriptionId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
             self.assertEqual(certificate[key], config["certificate"][key])
