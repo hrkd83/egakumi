@@ -30,7 +30,7 @@ Portalは前者を含むBearer試用を提供します。購読キーの例外�
 4. Gateway、Portalの順に個別配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。 [Gatewayの配備](../../setup/14-deploy-gateway.md) · [Portalの配備](../../setup/15-deploy-portal.md)
 5. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/16-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
 
-CodexをOAuthクライアントとして使う場合は、共用基盤の配備後に利用者側でアプリを別途登録します。ChatGPT Enterpriseとの使い分けも同じ手順で確認できます。 [Codexの任意構成](../../tips/codex-gateway-oauth.md)
+CodexをOAuthクライアントとして使う場合は、共用基盤の配備後に利用者側でアプリを別途登録します。 [CodexのGateway OAuth手順](../../tips/codex-gateway-oauth.md)
 
 ## プールとフェデレーション資格情報の上限
 

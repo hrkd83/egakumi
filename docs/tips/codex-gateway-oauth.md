@@ -51,17 +51,11 @@ redirect_port = 43127
 
 対象版の組み込みカタログに必要なモデルのメタデータがあることを確認します。独自のモデル別名を使う場合にカタログが必要なら、Gateway管理者が用意したCodex形式のカタログを端末に置き、`model_catalog_json` に絶対パスを設定します。`model` とカタログの `slug` はGatewayが受理する名前に揃えます。 [Codexのモデルカタログ](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#start-with-a-local-modelsjson-file)
 
-### 同じ端末でChatGPT Enterpriseも使う場合
-
-CLIの既定設定を維持する場合は、`config.toml` に上の2つの `[model_providers.egakumi...]` テーブルを追加します。例の先頭3項目は同じディレクトリの `egakumi.config.toml` に置いてください。会社Gatewayは `codex --profile egakumi` で起動し、既存のEnterprise接続は従来の起動方法を使います。独自カタログが必要な場合はプロファイル側に設定します。 [CLIのプロファイル](https://developers.openai.com/codex/config-advanced#profiles)
-
-Desktopは、対象版の「設定」→「Model Providers」で切替が利用できる場合に、Egakumiを選んで新規チャットを開きます。既存のEnterprise接続に戻したときも新規チャットを開き、接続先を確認します。CLIのプロファイルとは別に確認します。 [Desktopでのプロバイダー設定](https://developers.openai.com/codex/enterprise/connect-to-a-gateway)
-
 ## 4. サインインして接続を確認する
 
-1. CLIを起動するかDesktopを再起動し、Egakumiのプロバイダーと対象モデルを選びます。
+1. CLIを起動するかDesktopを再起動し、Egakumiのプロバイダーと対象モデルを選びます。Desktopでプロバイダーの選択に対応している場合は、設定の「Model Providers」でEgakumiを選びます。 [Desktopでのプロバイダー設定](https://developers.openai.com/codex/enterprise/connect-to-a-gateway)
 2. Gatewayのサインイン案内からブラウザーで会社のEntraアカウントにサインインします。MFAや条件付きアクセスは会社の運用に従います。
 3. 新規セッションで機密情報を含まない短い質問を送り、応答の逐次表示と完了を確認します。同じセッションで追加の質問を送り、利用予定のローカルツールも試します。CLIでは `/status` でプロバイダーとモデルを照合します。Gateway管理者は監査ログで利用者・モデル・接続を確認します。
-4. トークン更新または再サインインが成立することを確認します。併用端末ではEnterprise側でも新規セッションを開き、接続先を照合します。
+4. トークン更新または再サインインが成立することを確認します。
 
 端末設定を戻す場合は、今回追加した項目を取り除き、編集した項目を作業前の値へ戻します。組織として利用を停止する場合は、管理者がEntraで専用アプリの割当や同意を見直し、発行済みトークンの有効期限と処理中の接続を別に確認します。
