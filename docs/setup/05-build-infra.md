@@ -148,7 +148,7 @@ APIMのドメイン・基盤更新は15分以上かかる場合があります�
 
 Azure管理の公開IPを使っていた既存APIMに専用の管理用Public IPを割り当てると、APIMのIPアドレスが変わる場合があります。再配備完了後にApp Gatewayのバックエンド正常性とGatewayのHTTPS応答を確認します。 [APIMのIPアドレスの変更条件](https://learn.microsoft.com/azure/api-management/api-management-howto-ip-addresses#changes-to-ip-addresses)
 
-監視通知先の初回登録では、Azureから届く確認メールを**送信から30分以内**にリンクとOTPで確認します。構築完了を待たずに行ってください。OTPは端末・paramsへ入力しません。期限切れならAzure Portalの対象Action Groupの「概要」→「通知」→「再送信」を使い、確認済み状態とテスト通知の実受信を別々に確認します。
+監視通知先の初回登録では、異常通知の `ag-<stem>-ops` と証明書の正常通知の `ag-<stem>-cert` を確認します。Azureから確認メールが届いたら、**送信から30分以内**にリンクとOTPで確認します。構築完了を待たずに行ってください。OTPは端末・paramsへ入力しません。期限切れならAzure Portalの対象Action Groupの「概要」→「通知」→「再送信」を使い、確認済み状態とテスト通知の実受信を別々に確認します。 [証明書 Job の正常通知](../operations/secrets-and-certificates.md#証明書-job-の正常通知を確認する)
 
 ARMのemail receiverの`status: Enabled`は、メールアドレスの確認完了を示す値ではありません。Azure Portalで受信先の確認状態を確認してからテスト通知を送り、要求の受付・Azureの送信完了・受信箱への実到達を区別してください。受付に失敗した要求を、送信済みとして案内しません。
 

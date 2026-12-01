@@ -27,12 +27,13 @@ class CertificateJobWorkerTests(unittest.TestCase):
         self.storage = MagicMock()
         self.storage.read_json.return_value = None
         self.lease = MagicMock()
+        self.outcome = "tls-check-confirmed"
         self.receipt_path = "receipts/" + self.env["CERTIFICATE_ATTEMPT_ID"] + ".json"
 
     def run_job(self):
         with patch.object(worker, "Storage", return_value=self.storage), \
                 patch.object(worker, "Lease", return_value=self.lease), \
-                patch.object(worker, "run_worker", return_value=self.result) as run_worker:
+                patch.object(worker, "run_worker", return_value=(self.result, self.outcome)) as run_worker:
             self.run_worker = run_worker
             return worker.run(self.env)
 
@@ -70,6 +71,26 @@ class CertificateJobWorkerTests(unittest.TestCase):
             self.assertEqual(self.run_job(), "not-due")
         self.run_worker.assert_not_called()
         self.storage.write_json.assert_not_called()
+
+    def test_scheduled_check_and_publication_have_distinct_normal_notifications(self):
+        self.env["CERTIFICATE_ACTION"] = "renew"
+        del self.env["CERTIFICATE_ATTEMPT_ID"]
+        for outcome in ("tls-check-confirmed", "tls-version-published"):
+            with self.subTest(outcome=outcome), patch("builtins.print") as output:
+                self.outcome = outcome
+                self.assertEqual(self.run_job(), "succeeded")
+                output.assert_any_call(f"certificate-maintenance:{outcome}", flush=True)
+
+    def test_scheduled_failure_and_manual_success_do_not_emit_normal_notification(self):
+        with patch("builtins.print") as output:
+            self.assertEqual(self.run_job(), "succeeded")
+            output.assert_called_once_with("certificate-job-expiry-unix:3600", flush=True)
+        self.env["CERTIFICATE_ACTION"] = "renew"
+        del self.env["CERTIFICATE_ATTEMPT_ID"]
+        self.storage.write_json.side_effect = worker.JobError("receipt-write-failed")
+        with patch("builtins.print") as output, self.assertRaisesRegex(worker.JobError, "receipt-write-failed"):
+            self.run_job()
+        output.assert_not_called()
 
     def test_finite_lease_is_verified_and_released_with_exact_identifier(self):
         lease = worker.Lease(self.storage, "locks/tls.lock")

@@ -7,6 +7,7 @@ using './main.bicep'
 var input = loadJsonContent('../${readEnvironmentVariable('EGAKUMI_ARM_PARAMETERS_FILE')}')
 
 param configuration = input.parameters.configuration.value
+param certificateNotificationContact = input.parameters.certificateNotificationContact.value
 param phase = input.parameters.?phase.?value ?? 'core'
 param sshPublicKey = input.parameters.?sshPublicKey.?value ?? ''
 param managementInitialSerialGeneration = input.parameters.?managementInitialSerialGeneration.?value ?? ''

@@ -306,8 +306,8 @@ class IssuanceTests(unittest.TestCase):
     def test_scheduler_and_signer_keep_exact_rehearsal_marker(self):
         rehearsal = self.dev_rehearsal()
         requests = Mock()
-        self.assertTrue(worker.schedule(self.state, requests, self.trust, self.vault,
-                                       now=NOW, rehearsal=rehearsal))
+        self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault,
+                                         now=NOW, rehearsal=rehearsal), "renewal-requested")
         request = requests.initialize.call_args.args[0]
         self.assertEqual(request["rehearsal"], rehearsal)
         b = self.mock_issuance("b")
@@ -337,9 +337,26 @@ class IssuanceTests(unittest.TestCase):
         request = worker._request_for(active, rehearsal=rehearsal)
         requests = Memory(request)
         requests.initialize = Mock(side_effect=SharedStateConflict())
-        self.assertTrue(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW))
+        self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW),
+                         "renewal-requested")
         self.assertNotIn("rehearsal", requests.document)
         self.assertNotEqual(requests.document["id"], request["id"])
+
+    def test_scheduler_distinguishes_completed_check_from_pending_work(self):
+        with self.assertRaisesRegex(SharedStateError, "active Firewall CA"):
+            worker.schedule(self.state, Mock(), self.trust, self.vault, now=NOW)
+        self.setup_request(slot="a")
+        self.vaults["a"]["attributes"]["exp"] = int((NOW + timedelta(days=600)).timestamp())
+        active = self.state.document["active"]
+        request = worker._request_for(active)
+        requests = Memory(request)
+        requests.initialize = Mock(side_effect=SharedStateConflict())
+        self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW), "not-due")
+        requests.initialize.assert_not_called()
+        self.vaults["a"]["attributes"]["exp"] = EXPIRY
+        self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW), "renewal-queued")
+        self.state.document["request"] = request
+        self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW), "renewal-in-progress")
 
     def test_accepted_key_vault_merge_can_reconcile_after_mode_removal(self):
         rehearsal = self.dev_rehearsal()

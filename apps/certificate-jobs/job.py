@@ -19,6 +19,7 @@ import uuid
 
 
 ACTIONS = {"initial", "renew", "check"}
+OUTCOMES = {b"tls-check-confirmed", b"tls-version-published"}
 LEASE_SECONDS = 60
 POLL_SECONDS = 15
 MAX_RESULT_BYTES = 64 * 1024
@@ -230,7 +231,11 @@ def run_worker(lease, mode, action):
             stages = [line for line in stdout.splitlines() if re.fullmatch(b"CERTIFICATE_STAGE:[a-z-]{1,70}", line)]
             detail = stages[-1].split(b":", 1)[1].decode() if stages else "certificate-worker"
             raise JobError(detail)
-        return json.loads(lines[0])
+        outcome_prefix = b"EGAKUMI_CERTIFICATE_OUTCOME:"
+        outcomes = [line[len(outcome_prefix):] for line in stdout.splitlines() if line.startswith(outcome_prefix)]
+        if len(outcomes) != 1 or outcomes[0] not in OUTCOMES:
+            raise JobError("invalid-worker-outcome")
+        return json.loads(lines[0]), outcomes[0].decode("ascii")
     finally:
         if process.poll() is None:
             with contextlib.suppress(ProcessLookupError):
@@ -273,13 +278,15 @@ def run(env):
                 if last + interval * 3600 > time.time():
                     return "not-due"
 
-        result = run_worker(lease, mode, action)
+        result, outcome = run_worker(lease, mode, action)
         validate_result(result)
         lease.verify()
         origin.write_json(name, {**expectation, "result": result}, new=True)
         print(f"certificate-job-expiry-unix:{result['expires']}", flush=True)
         if scheduled and 24 % interval:
             origin.write_json(schedule_name, {"checkedAt": int(time.time())})
+        if scheduled:
+            print(f"certificate-maintenance:{outcome}", flush=True)
         return "succeeded"
 
 

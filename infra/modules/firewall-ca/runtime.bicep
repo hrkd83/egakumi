@@ -318,7 +318,7 @@ resource scheduledJobs 'Microsoft.App/jobs@2025-01-01' = [for (kind, index) in w
       }]
     }
   }
-  dependsOn: [workerStateAssignments, schedulerRequestAssignment, issuerRequestAssignment, issuerSigningAssignment, corePermissions]
+  dependsOn: [workerStateAssignments, schedulerRequestAssignment, issuerRequestAssignment, issuerSigningAssignment, corePermissions, monitor]
 }]
 
 var workspaceIdParts = split(logAnalyticsResourceId, '/')
@@ -332,7 +332,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
     environmentResourceId: environment.id
-    scheduledJobNames: map(workerKinds, kind => caJobName(resourceStem, kind))
+    scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }
 }
 

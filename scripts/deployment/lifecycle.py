@@ -418,6 +418,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                diagnostic_setting_properties: dict | None = None) -> dict:
     """公開設定と必要時だけ秘密入力をまとめ、Bicep用パラメーター形式へ変換する。"""
     configuration = build_bicep_configuration(config)
+    certificate_notification_contact = {"operatorEmailAddresses": configuration["monitoring"].pop("operatorEmailAddresses")}
     # 検証済みの既存宛先は内部の生成集合だけへ引き継ぐ。元のparamsやAPI定義を
     # 書き換えず、基盤再up時も公開済みAPI・構築後の手動追加先を維持する。
     if phase == "core":
@@ -438,6 +439,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
         raise DeploymentError("Generated infrastructure diagnostic properties are incomplete")
     secure_inputs = {key: value for key, value in (secrets or {}).items() if key != "dnsPluginArgumentsJson"}
     values = {"configuration": configuration, "phase": phase,
+              "certificateNotificationContact": certificate_notification_contact,
               "manageAuditImmutabilityPolicies": manage_policies,
               "retainedAuditImmutabilityPolicyIds": list(retained_policy_ids or []),
               "preserveAuditCollection": preserve_collection, "preserveAgentContentExport": preserve_agent_content_export,

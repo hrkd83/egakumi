@@ -8,6 +8,19 @@
 公開TLS用のスクリプトは既定で計画を保護記録へ保存する。内容を確認してから
 同じコマンドに`--execute`を付けて反映する。資材・ローカル検証と、実環境への反映・受入の結果を区別する。
 
+## 証明書 Job の正常通知を確認する
+
+正常通知は `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
+
+| 実行 | 正常通知の内容 |
+| --- | --- |
+| 公開 TLS Job の定期実行 | 現行証明書を確認して継続利用した結果、または新しい証明書を Key Vault へ登録して検証した結果 |
+| Firewall CA の日次確認 | 更新不要、更新を依頼済み、または依頼待ち・更新処理中の状態 |
+| Firewall CA の署名 Job | 発行した中間 CA を Key Vault で検証し、適用候補として記録した結果 |
+| Firewall CA の適用 Job | Firewall Policy の切り替え後に検査経路とバックエンドの正常性を確認し、稼働中参照を確定した結果 |
+
+Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態はログに記録されます。公開 TLS の登録通知が確認する範囲は Key Vault までです。Application Gateway の公開 HTTPS 配信は後述の手順で照合できます。正常通知のルールは公開 TLS と Firewall CA に各1件あり、どちらも Azure Monitor の1分間隔のログ通知として課金されます。 [Azure Monitor の個別ログ通知](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)
+
 ## TLS証明書を更新し、公開HTTPSまで確認する
 
 入口は[certificate.py](../../scripts/operations/certificate.py)です。保護された基盤の配備記録に記録された公開TLS用Key Vaultと、構築済みの公開TLS Job、AppGWの版なし参照、公開ホストを照合します。コマンドは既定で計画を表示します。内容を確認して実際に操作する場合は、同じコマンドに`--execute`を付けます。

@@ -67,6 +67,7 @@ function Export-FixturePfx($Leaf,[string]$Password) {
 function Set-Current($Leaf) {
     $script:Current=[pscustomobject]@{
         cer=[Convert]::ToBase64String($Leaf.RawData)
+        id='synthetic-'+$Leaf.Thumbprint
         sid='https://kv-fixture.vault.azure.net/secrets/tls-public/current'
         attributes=[pscustomobject]@{enabled=$true}
         policy=[pscustomobject]@{key_props=[pscustomobject]@{exportable=$true};secret_props=[pscustomobject]@{contentType='application/x-pkcs12'}}
@@ -77,6 +78,7 @@ function Set-Cache($Leaf) {Write-PrivateFile $script:CachePath (Export-FixturePf
 
 $script:PostCalls=0
 $script:ImportMode='normal'
+$script:PublishedCertificateId=''
 function Get-CurrentCertificate {return $script:Current}
 function Invoke-Json([string]$Uri,[string]$Method='GET',$Body=$null) {
     if ($Method -eq 'GET' -and $Uri -eq ($script:Current.sid+'?api-version=7.4')) {return $script:CurrentSecret}
@@ -140,11 +142,15 @@ try {
     $script:ImportMode='unconfirmed'
     Expect-Failure {Import-Pfx $script:ReplacementPfx $script:Password} 'Certificate import was not confirmed'
     Check ($script:PostCalls -eq 1) 'Unconfirmed import was repeated'
+    Check (-not $script:PublishedCertificateId) 'Unconfirmed import was recorded as published'
     $script:ImportMode='lost-after-write'
     Import-Pfx $script:ReplacementPfx $script:Password
     Check ($script:PostCalls -eq 2) 'Successful import was not verified after a lost response'
+    Check ($script:PublishedCertificateId -ceq $script:Current.id) 'The confirmed version was not recorded'
+    $script:PublishedCertificateId=''
     Import-Pfx $script:ReplacementPfx $script:Password
     Check ($script:PostCalls -eq 2) 'Existing identical certificate was imported again'
+    Check (-not $script:PublishedCertificateId) 'Existing identical certificate was recorded as published'
 } finally {
     foreach ($leaf in $script:Certs) {$leaf.Dispose()}
     $script:FixtureAuthority.Dispose();$caKey.Dispose()

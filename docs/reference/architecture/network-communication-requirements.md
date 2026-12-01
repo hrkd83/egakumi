@@ -78,6 +78,12 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 
 証明書用ACAの専用経路は[証明書Job](../../operations/certificate-jobs.md)、監査の送信先は[監査設計](../audit/audit-log-design.md)を参照する。
 
+### ACA 環境内の暗号化
+
+Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 更新 Job の全環境で `peerTrafficConfiguration.encryption.enabled` を有効にする。ACA が管理する環境専用の証明書で、Ingress プロキシからワークロードまでと、同一環境のアプリ間通信を暗号化する。各アプリはコンテナー内のポートで待ち受け、ACA の Ingress は HTTPS を使用する。 [ACA 環境内の TLS 暗号化](https://learn.microsoft.com/en-us/azure/container-apps/ingress-environment-configuration#peer-to-peer-encryption-in-the-azure-container-apps-environment)
+
+別環境・別サービスとの接続は各経路の HTTPS、WSS、SQL の TLS を使う。アプリのアクセス権限は引き続き Entra、アプリ側の認可、NSG で制御する。ACA のポートに対する HTTP ヘルスプローブ、ローカルの管理 ID エンドポイント、Azure 提供 DNS の名前解決はプラットフォームの経路として扱う。 [ACA の正常性プローブ](https://learn.microsoft.com/en-us/azure/container-apps/health-probes)
+
 ## 管理VMからの保守接続
 
 | 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途 | 経路・制御 |
@@ -128,6 +134,8 @@ AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継�
 | <a id="flow-mgmt-monitor"></a>`FLOW-MGMT-MONITOR` | 管理VM → AzureMonitorタグ | TCP443 / HTTPS | AMA送信・保存ログ照会。FW経由。監査Blob PE閲覧とは別 |
 | <a id="flow-mgmt-agent-storage"></a>`FLOW-MGMT-AGENT-STORAGE` | 管理VM → Storageタグ | TCP443 / HTTPS | Agent/拡張の直接Storage接続等。FW経由。接続済みManaged Disk I/Oやmanaged Boot Diagnostics内部保存をこの接続へ置き換えない |
 | <a id="flow-mgmt-internet"></a>`FLOW-MGMT-INTERNET` | 管理VM → Internetタグ | TCP80、443 | NSG側の外向き許可枠。FWはOS更新、CA、build、ACA Dev等へ用途を分ける |
+
+APIM のレート制限カウンター同期（UDP 4290）と内部キャッシュ（TCP 6381–6383）は APIM サブネット内に限定する。Microsoft の通信要件には暗号化の有無が記載されていない。業務クライアントから APIM への HTTPS や APIM のバックエンド TLS は、それぞれ別の接続で確認する。 [Classic APIM のポート要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports)
 
 ## Firewallを通る外部HTTP/HTTPSの用途分割
 

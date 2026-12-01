@@ -21,6 +21,8 @@ param location string
 param foundryLocation string
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object = {}
+@secure()
+param certificateNotificationContact object
 @minValue(90)
 @maxValue(730)
 @description('Log Analytics 内の検索用ログ保持日数。監査 Storage の保管期間とは別です。')
@@ -64,7 +66,7 @@ var transformations = items(privacy.transforms)
 var exportTables = concat(archive.exportTables, map(transformations, entry => entry.key))
 var analyticsTables = concat(exportTables, [
   'AppMetrics', 'AppPageViews', 'AppBrowserTimings', 'AppAvailabilityResults'
-  'Perf', 'Heartbeat', 'AzureActivity', 'AzureMetrics', 'StorageBlobLogs'
+  'Perf', 'Heartbeat', 'AzureActivity', 'AzureMetrics', 'StorageBlobLogs', 'ContainerAppConsoleLogs'
 ])
 // Storage は小文字と数字だけを許可するためハイフンだけを取り除きます。
 // 名前を途中で切らず、24 文字を超える組合せは配備前の設定検査で拒否します。
@@ -97,6 +99,23 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     ...(!empty(existingWorkspaceDataCollectionRuleResourceId) ? { defaultDataCollectionRuleResourceId: existingWorkspaceDataCollectionRuleResourceId } : {})
   }
 }
+
+resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: 'ag-${resourceStem}-cert'
+  location: 'global'
+  tags: tags
+  properties: {
+    groupShortName: 'cert-${take(resourceStem, 7)}'
+    enabled: true
+    emailReceivers: [for (address, i) in certificateNotificationContact.operatorEmailAddresses: {
+      name: 'certificate-${i}'
+      emailAddress: address
+      useCommonAlertSchema: true
+    }]
+  }
+}
+
+output certificateNotificationActionGroupId string = certificateActionGroup.id
 
 // 監査ログのURL、WAF一致値、本文、クエリ本文をLAWへ保存する前に除去します。
 // 監視の配備後に関連付けだけをPATCHし、基盤配備へ実IDを引き継ぎます。

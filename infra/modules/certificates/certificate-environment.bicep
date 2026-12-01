@@ -12,6 +12,7 @@ resource certificateEnvironment 'Microsoft.App/managedEnvironments@2025-01-01' =
   properties: {
     vnetConfiguration: { infrastructureSubnetId: subnetId, internal: true }
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+    peerTrafficConfiguration: { encryption: { enabled: true } }
     appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }

@@ -71,6 +71,7 @@ $script:ModuleVersion='4.34.0'
 $script:LockStream=$null
 $script:Stage='configuration'
 $script:RotationOutcome=''
+$script:PublishedCertificateId=''
 
 <#
 .SYNOPSIS
@@ -745,6 +746,7 @@ function Import-Pfx([byte[]]$Pfx,[string]$Password) {
         catch {$imported=Get-CurrentCertificate}
         if ($null -eq $imported) {throw 'Certificate import was not confirmed'}
         if ($imported.cer -ne [Convert]::ToBase64String($leaves[0].RawData) -or -not $imported.attributes.enabled) {throw 'Certificate import was not confirmed'}
+        if ($ContainerJob) {$script:PublishedCertificateId=[string]$imported.id}
         # Application Gateway reads the unversioned certificate secret directly;
         # no private key, PFX or password is returned to the deployment caller.
     } finally {foreach ($item in $collection) {$item.Dispose()}; $body=$null; $Password=$null; $Pfx=$null}
@@ -1428,6 +1430,11 @@ try {
                 notBefore=[DateTimeOffset]::new($publicLeaf.NotBefore.ToUniversalTime()).ToUnixTimeSeconds();
                 expires=[DateTimeOffset]::new($publicLeaf.NotAfter.ToUniversalTime()).ToUnixTimeSeconds();
                 publicCertificate=$certificate.cer; dnsNames=@(Get-CertificateDnsNames $publicLeaf)}
+            $outcome=if ($Action -eq 'Renew' -and $script:PublishedCertificateId) {
+                if ($certificate.id -cne $script:PublishedCertificateId) {throw 'The imported certificate is no longer current'}
+                'tls-version-published'
+            } else {'tls-check-confirmed'}
+            Write-Output ('EGAKUMI_CERTIFICATE_OUTCOME:'+$outcome)
             Write-Output ('EGAKUMI_CERTIFICATE_RESULT:' + ($result | ConvertTo-Json -Depth 10 -Compress))
         } finally {$publicLeaf.Dispose()}
     } else {

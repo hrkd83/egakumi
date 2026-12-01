@@ -15,6 +15,7 @@ resource brokerEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
     vnetConfiguration: { infrastructureSubnetId: subnetId, internal: true }
     publicNetworkAccess: 'Disabled'
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+    peerTrafficConfiguration: { encryption: { enabled: true } }
     appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }

@@ -23,12 +23,13 @@ resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = {
   properties: {
     vnetConfiguration: { infrastructureSubnetId: subnetId, internal: true }
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+    peerTrafficConfiguration: { encryption: { enabled: true } }
     appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }
 // CA 自体は基盤構築時に用意します。初回は Azure CLI も使う Microsoft の
 // 初期イメージで起動し、Portal 本体を配置するときに同じ CA のイメージを更新します。
-// ACAのHTTPS ingressが初期イメージのコンテナー内のHTTP:80へ送ります。
+// ACA は環境内の中継を暗号化し、初期イメージはコンテナーの HTTP:80 で待ち受けます。
 // 本体の配備時には apps/portal/deploy/application.bicep が同じ CA の接続ポートを 3000 へ更新します。
 // 既存 CA は hook が確認し、このリソースへの PUT を省いて配置済みアプリを保持します。
 resource app 'Microsoft.App/containerApps@2025-01-01' = if (!existingPortalApp) {

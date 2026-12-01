@@ -130,6 +130,7 @@ resource workerEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
     publicNetworkAccess: 'Disabled'
     vnetConfiguration: { infrastructureSubnetId: workerSubnetId, internal: true }
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+    peerTrafficConfiguration: { encryption: { enabled: true } }
     appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }

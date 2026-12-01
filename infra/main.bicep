@@ -7,6 +7,9 @@ targetScope = 'subscription'
 
 @description('params と config を結合・検証した公開設定。秘密情報は別の secure パラメーターから渡します。')
 param configuration object
+@description('証明書の定期確認と更新が正常に終わったときの通知先。')
+@secure()
+param certificateNotificationContact object
 @allowed(['monitoring', 'core'])
 @description('監視保存先の準備と共用基盤の配備を分ける内部パラメーター。どちらも azd up の中で実行します。')
 param phase string = 'core'
@@ -165,6 +168,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     foundryLocation: configuration.foundryLocation
     tags: tags
     retentionInDays: monitoringConfig.retentionInDays
+    certificateNotificationContact: certificateNotificationContact
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
     auditImmutabilityMode: monitoringConfig.auditImmutabilityMode
@@ -771,6 +775,24 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
   keyVaultCertificateSecretId: certificateSecretUri
   certificateIdentityId: identity.outputs.id
 }) : {}
+module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore) {
+  name: '${stem}-tls-notifications'
+  scope: monitorGroup
+  params: {
+    location: location
+    resourceStem: stem
+    tags: tags
+    workspaceName: monitoring.outputs.monitoring.workspaceName
+    actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
+    certificateType: 'public-tls'
+    environmentResourceId: certificateEnvironment!.outputs.id
+    workerContainerName: 'certificate-worker'
+    jobResults: {
+      '${certificateJobName}': ['tls-check-confirmed', 'tls-version-published']
+    }
+  }
+}
+
 output ingressMonitoringPlan object = deployCore ? {
   resourceGroup: monitorGroup.name
   resourceStem: stem

@@ -247,12 +247,14 @@ def schedule(state, requests, trust, vault, *, now, rehearsal=None):
     rehearsal_interval(trust, rehearsal)
     document = validate_state(state.read().document, trust)
     active = document["active"]
-    if not active or any(document[key] for key in ("request", "candidate", "pending", "issuance")):
-        return False
+    if not active:
+        raise SharedStateError("The active Firewall CA has not been confirmed")
+    if any(document[key] for key in ("request", "candidate", "pending", "issuance")):
+        return "renewal-in-progress"
     reason = renewal_reason(document, vault.pinned_certificate(active)["attributes"], trust,
                             rehearsal=rehearsal, now=now)
     if reason is None:
-        return False
+        return "not-due"
     request = _request_for(active, rehearsal=rehearsal if reason == "rehearsal" else None)
     try:
         requests.initialize(request)
@@ -262,9 +264,9 @@ def schedule(state, requests, trust, vault, *, now, rehearsal=None):
             if (current.document.get("activeSecretId") == active["secretId"]
                     and current.document.get("id") != document.get("lastRequestId")
                     and _request_eligible(current.document, reason, trust, rehearsal)):
-                return False
+                return "renewal-queued"
             lease.replace(current, request)
-    return True
+    return "renewal-requested"
 
 
 def check_root_expiry(public_root):
@@ -274,6 +276,7 @@ def check_root_expiry(public_root):
                             input=der(public_root), capture_output=True, timeout=30)
     if result.returncode:
         print("Firewall CA root expires within 485 days or could not be parsed.")
+    return result.returncode == 0
 
 
 def _pending_operation(vault, path, operation, *, expected_id=None):
@@ -597,8 +600,11 @@ def main():
     elif mode == "scheduler":
         rehearsal = json.loads(os.environ.get("EGAKUMI_CA_REHEARSAL_JSON", "{}"))
         requests = BlobState(os.environ["EGAKUMI_CA_REQUEST_URL"], token=lambda: managed_identity_token(STORAGE_AUDIENCE))
-        check_root_expiry(trust["rootCaData"])
-        print(json.dumps({"renewalRequested": schedule(state, requests, trust, vault, now=now, rehearsal=rehearsal)}))
+        root_healthy = check_root_expiry(trust["rootCaData"])
+        outcome = schedule(state, requests, trust, vault, now=now, rehearsal=rehearsal)
+        print(json.dumps({"renewalCheck": outcome}))
+        if root_healthy:
+            print(f"certificate-maintenance:firewall-ca-{outcome}")
     elif mode == "issuer":
         rehearsal = json.loads(os.environ.get("EGAKUMI_CA_REHEARSAL_JSON", "{}"))
         requests = BlobState(os.environ["EGAKUMI_CA_REQUEST_URL"], token=lambda: managed_identity_token(STORAGE_AUDIENCE))
@@ -607,11 +613,15 @@ def main():
                        verify_policy=lambda pinned, active: require_live_active_policy(
                            pinned, active, token=managed_identity_token))
         print(json.dumps({"candidateIssued": issued}))
+        if issued:
+            print("certificate-maintenance:firewall-ca-candidate-issued")
     elif mode == "applier":
         rehearsal = json.loads(os.environ.get("EGAKUMI_CA_REHEARSAL_JSON", "{}"))
         probe = json.loads(os.environ.get("EGAKUMI_CA_PROBE_JSON", "null"))
-        print(json.dumps(apply_candidate(state, trust, token=managed_identity_token,
-                                         probe_target=probe, rehearsal=rehearsal)))
+        result = apply_candidate(state, trust, token=managed_identity_token, probe_target=probe, rehearsal=rehearsal)
+        print(json.dumps(result))
+        if result["status"] == "rotated":
+            print("certificate-maintenance:firewall-ca-rotation-verified")
     else:
         raise SharedStateError("Unknown Firewall CA Job mode")
 
