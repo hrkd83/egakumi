@@ -1,13 +1,12 @@
-# 公開TLSと運用資格情報を更新する
+# 証明書と運用資格情報を更新する
 
-Entraアプリのフェデレーション資格情報は [フェデレーション資格情報の運用](portal-authentication.md) を参照してください。このページでは公開TLSとDNS用の資格情報を扱います。
+このページでは公開TLS、DNS用の資格情報、FirewallのTLS検査用CAを扱います。Entraアプリのフェデレーション資格情報は [フェデレーション資格情報の運用](portal-authentication.md) を参照してください。
 
 [共通手順](common.md) · [Entra準備](../../README.md#新規クローンから構築する) · [運用テスト](../testing/operations-tests.md)
 
 構築済み環境の通常更新に使う。共通手順で同じparams・state・資源IDを照合する。
-以下のスクリプトは既定では計画だけを保護記録へ保存する。内容を確認してから
-同じコマンドに`--execute`を付けて反映する。実環境への反映と受入を行うまでは、
-資材・ローカル検証と実測を区別する。日常の証明書確認・更新・同期はこのページの運用コマンドで行う。
+公開TLS用のスクリプトは既定で計画を保護記録へ保存する。内容を確認してから
+同じコマンドに`--execute`を付けて反映する。資材・ローカル検証と、実環境への反映・受入の結果を区別する。
 
 ## TLS証明書を更新し、公開HTTPSまで確認する
 
@@ -62,3 +61,21 @@ DNS権限・Key Vault権限と経路・ACAのスケジュール・参照の対�
 検証先の変更時は[DNS事前準備](../setup/02-public-dns.md)に従い、検証専用ゾーンへのNS委任と、2件のチャレンジ用CNAMEの宛先をDNS担当者と照合します。`certificate.azureDnsValidationZoneResourceId`と`certificate.azureDnsChallengeAliases`に対応する値を設定します。DNS用Subscriptionを変更する場合は、公開ゾーンと検証専用ゾーンを同じ変更先に揃えます。
 
 ID・検証先の変更は、同じ環境への[基盤設定の反映](../setup/05-build-infra.md)で公開TLS Jobへ適用します。Jobの設定とHTTPS配信を照合し、実際に新しいID・検証先で更新できることを確認してから旧権限を回収します。外部管理の公開ゾーン・検証専用ゾーン・CNAME・DNS用IDは基盤の撤去後も管理します。
+
+## FirewallのTLS検査用CAを監視・更新する
+
+Firewall は中間 CA で Application Gateway とプライベートバックエンドの間の TLS を検査します。Application Gateway は環境固有のルート公開証明書を信頼します。公開用の Let's Encrypt 証明書は引き続き専用の `caj-<stem>-tls` が更新します。 [構成と権限](../reference/architecture/firewall-ca-lifecycle.md)
+
+### 通常の更新
+
+日次 Job は稼働中の中間 CA の残り有効期間が90日以下になると更新を依頼します。署名 Job は非使用側の名前に新しい鍵と証明書を作ります。適用 Job は Firewall Policy の CA 名とバージョン付き URI を更新し、検査経路の証明書と Application Gateway のバックエンドを確認してから確定します。日次 Job、署名 Job、適用 Job は `rg-<stem>-svc` の Firewall CA 専用 Container Apps 環境にあります。
+
+dev・stg では、稼働中もそれぞれ3日・7日間隔で短サイクル検証を継続します。確定した切り替えは適用 Job の `rotated` と、Blob 状態の稼働中スロット・Secret バージョンで確認します。`restored` は切り戻しを表します。 [実行条件](../reference/architecture/firewall-ca-lifecycle.md#devstg-の短サイクル検証)
+
+Azure ポータルで既存の `law-<stem>` Log Analytics ワークスペースの `ContainerAppConsoleLogs` と各 Job の実行履歴を確認できます。更新失敗や切り戻しが通知されたら、最後に確定した側と Firewall Policy の現在値、バックエンド正常性を照合します。
+
+事前確認で失敗した操作や Azure が HTTP 401・403・429 で拒否した要求は、次回の実行で再試行できます。Firewall Policy または Key Vault への書き込み結果を照合できないときは、自動再送を停止します。保護された状態記録に残る処理段階と、対象リソースの現在値や操作履歴を確認します。
+
+管理者が切り替え対象の Firewall Policy を編集する場合は、更新 Job の実行中でないことを確認します。Blob リースは Job 同士の処理を調整します。Azure ポータルや他のデプロイの Policy 書き込みには別の排他が必要です。通常の証明書更新は AZD と構築端末の保護 params に依存しません。
+
+日次 Job はルート CA の残り有効期間が485日以下の場合も通知します。ルート CA 自体を更新する場合は信頼の変更として扱い、新旧ルートの信頼配備、中間 CA の切り替え、バックエンド検証、旧ルートの信頼回収を計画します。

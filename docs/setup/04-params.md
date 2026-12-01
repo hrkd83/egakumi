@@ -4,7 +4,7 @@
 
 ## このページのゴール
 
-第01章のひな型へ、導入先のID・名前・IP計画・公開名・連絡先、DNS用ID、SQL管理者グループを記入します。`capacity` に記入済みの容量を確認し、導入先の処理量に合わせて調整します。EntraアプリのClient IDは第08〜11章で追記します。 [paramsリファレンス](../reference/configuration/parameters.md)
+第01章のひな型へ、導入先のID・名前・IP計画・公開名・連絡先、DNS用ID、SQL管理者グループを記入し、FirewallのTLS検査用CAを準備します。`capacity` に記入済みの容量を確認し、導入先の処理量に合わせて調整します。EntraアプリのClient IDは第08〜11章で追記します。 [paramsリファレンス](../reference/configuration/parameters.md)
 
 ## 4-1. paramsとconfigの役割
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | `.local/<environment>/params.local.json` | 導入先ごとの容量・ID・公開名・IP計画・連絡先。基盤構築後にアプリClient IDを追記 |
 | `infra/config/{prod,stg,dev}.json` と `infra/config/capacity/` | 環境別のSKU・ゾーン・冗長化、監査保持、Foundryモデルの定義などの標準設定 |
-| `.local/<environment>/secrets/` | 対話入力や保護された鍵生成で保存する秘密ファイル |
+| `.local/<environment>/secrets/` | 対話入力や保護された鍵生成で保存する秘密ファイルと、Firewallの公開ルートCA証明書 |
 | 資材のコード・API正本 | 固定の通信・認証契約、標準API、params/configから導出する内部設定 |
 
 準備コマンドは `../../infra/config/<profile>.json` をparamsのconfig参照へ設定します。管理VMのSSH公開鍵とFirewallの公開ルートCA証明書のファイル名はconfigで定義します。ファイルは同じ環境の `secrets/` に置きます。`.local/` と `.azure/` はチェックアウト直下だけに置き、リンクと所有者専用権限を確認します。

@@ -737,6 +737,26 @@
             "443"
           ]
         },
+        "allow-firewall-ca-https-ingress": {
+          "designRecordId": "N-PEP-IN-FIREWALL-CA-HTTPS",
+          "direction": "Inbound",
+          "priority": 234,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": [
+            "subnet:firewallCa"
+          ],
+          "destination": [
+            "ips:firewallRootVault",
+            "ips:firewallIntermediateVault",
+            "ips:registry",
+            "ips:certificateBlob"
+          ],
+          "destinationPorts": [
+            "443"
+          ]
+        },
         "deny-any-ingress": {
           "designRecordId": "B-PE-14",
           "direction": "Inbound",

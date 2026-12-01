@@ -85,7 +85,7 @@ def publication_fixture():
             operations=[{"name": "invoke", "method": "POST", "urlTemplate": "/invoke"}],
             authorization={"mode": "subscriptionKey",
                 "operationConstraints": {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 32768}}})
-    names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
+    names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture-app", "apimVault": "kv-test-fixture-api",
         **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"}
     svc = publish._scope(config, "svc")
     ids = {key: svc + "/providers/" + value + "/" + names[key] for key, value in {
@@ -407,7 +407,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_standard_service_names_share_the_environment_product_stem(self):
         self.assertEqual(self.plan["parameters"]["names"]["value"], {
-            "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture", "apimVault": "kv-test-fixture-api",
+            "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture-app", "apimVault": "kv-test-fixture-api",
             **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"})
         state = copy.deepcopy(self.state)
         state["outputs"]["names"]["additionalService"] = "fixture-extra"

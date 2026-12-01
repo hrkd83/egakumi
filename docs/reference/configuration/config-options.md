@@ -53,12 +53,11 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 
 #### 環境の標準ファイル
 
-初回構築ではプロファイルのファイル名をそのまま使います。各パスの解決先は `.local/<environment>/` です。Firewallの公開ルートCA証明書は基盤構築前に配置します。
+初回構築ではプロファイルのファイル名をそのまま使います。各パスの解決先は `.local/<environment>/` です。Firewall の CA は [第05章の azd up](../../setup/05-build-infra.md) で発行します。
 
 | configの項目 | 同じ環境での保存先 |
 | --- | --- |
 | `management.sshPublicKeyFile` | `secrets/management-ssh.pub` |
-| `firewallTlsInspection.rootCaCertificateFile` | `secrets/firewall-root-ca.cer` |
 
 #### ネットワークの通信機能（network）
 
@@ -251,14 +250,7 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 
 ## FirewallのTLS検査を準備する
 
-1. Azure Portalの **Managed identities** で対象Azureテナントに専用のユーザー割り当てマネージドIDを作ります。DNSやアプリ用IDと共用せず、配備主体にこのIDをFirewall Policyへ割り当てる権限を付与します。
-2. **Key vaults** でこの中間CA専用のVaultを用意します。**Access configuration** ではVault access policyを選び、**Access policies** で専用IDにSecretのGet／Listを付与します。**Networking** では接続元を制限し、Azure Firewallの信頼済みサービス経由の取得を許可します。インポート作業に使う接続元は必要な時間だけ許可します。[Firewall PremiumのKey Vault要件](https://learn.microsoft.com/en-us/azure/firewall/premium-certificates#azure-key-vault)、[Key Vaultのネットワーク制御](https://learn.microsoft.com/en-us/azure/key-vault/general/network-security)
-3. 本番は組織PKI、テストは分離した検証用PKIで中間CAを準備します。公式例はRSA 4096ビット、エクスポート可能な鍵、クリティカルな`KeyUsage`の`keyCertSign`、クリティカルな`BasicConstraints`の`CA:TRUE`と`pathlen:1`を使います。有効期限まで1年以上ある中間CAを、当該中間証明書と秘密鍵だけを含むパスワードなしPFXにします。公開ルートで中間証明書を検証し、ルートの秘密鍵はPKI側で保護します。[中間CA要件とテスト用証明書の作成例](https://learn.microsoft.com/en-us/azure/firewall/premium-certificates#intermediate-ca-certificate-requirements)
-4. Vaultの **Certificates** で中間CAのPFXをインポートします。有効な証明書バージョンに対応する **Secret Identifier** を取得します。識別子が`/secrets/<name>/<version>`になっていることを確認します。**Certificate Identifier** を指定すると失敗します。
-5. `params.local.json`の`firewallTlsInspection`に専用IDの `managedIdentityResourceId` とバージョン付き `intermediateCaSecretId` を設定します。共通configで定義した `.local/<environment>/secrets/firewall-root-ca.cer` に単一のX.509公開証明書（DERまたはPEM）を保護保存します。構築資材は参照と公開証明書を渡します。
-6. [新規テスト環境](../../setup/05-build-infra.md)で、Firewallが指定バージョンを取得し、APIMのApp Gatewayプローブが正常になり、Portal本体配備後にはPortalのプローブも正常になることを確認します。独立したテストでは、存在しないバージョン、無許可の専用ID、対応しない有効なルートを使った場合に検査が成立しないことを確認します。証明書検証を無効化せず、正しい参照へ戻して正常化を確認します。Portal認証の実試用前に監査ログの[クエリ保護](../../testing/log-privacy.md#firewallのtls検査ログ)も確認します。[App GatewayのバックエンドTLS](https://learn.microsoft.com/en-us/azure/application-gateway/ssl-overview)
-
-中間CA更新時はKey Vaultの新しいバージョンを明示し、チェーンや発行元が変わる場合はApp Gatewayの信頼も含めて切替を計画します。プローブと業務通信、IDPSログをテスト環境で確認してから本番へ適用します。[既知のTLS検査制約](https://learn.microsoft.com/en-us/troubleshoot/azure/firewall/firewall-known-issues)
+初回発行は [第05章の azd up](../../setup/05-build-infra.md) が実行します。証明書の構成・更新・権限は [Firewall CAのライフサイクル](../architecture/firewall-ca-lifecycle.md) を参照してください。
 
 ## configを変更する場合の確認
 

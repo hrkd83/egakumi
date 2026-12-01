@@ -34,7 +34,7 @@ def fixture():
     state['outputs']['gatewayFoundation'] = {
         **state['outputs']['gatewayFoundation'],
         'resourceGroup': groups['svc'], 'identityResourceGroup': groups['id'],
-        'apimName': apim_name(config), 'vaultName': 'kv-' + stem,
+        'apimName': apim_name(config), 'vaultName': f'kv-{stem}-app',
         'apimVaultName': 'kv-' + stem + '-api',
         'schemaIdentity': copy.deepcopy(state['outputs']['credentialBroker']['schemaIdentity']),
         'sqlServer': 'sql-' + stem + '.database.windows.net',

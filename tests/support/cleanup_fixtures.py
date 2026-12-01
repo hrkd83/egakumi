@@ -249,7 +249,7 @@ class CleanupFixture:
             "storage": {"collectPlatform": {"id": accounts[0]}, "collectFoundry": {"id": accounts[1]}, "immutabilityPolicyIds": self.policy_ids},
             "monitoring": {"workspaceId": self.workspace_id},
             "serviceResourceIds": {
-                "keyVault": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/kv-test-egakumi",
+                "keyVault": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/kv-test-egakumi-app",
                 "foundryLanguage": self.svc_rg + "/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi-language",
                 "apim": self.svc_rg + "/providers/Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
             },

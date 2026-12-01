@@ -5135,7 +5135,8 @@
       "reason": "Public Azure Storage Entra token audience, common service endpoint: https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-azure-active-directory.",
       "paths": [
         "scripts/management_client.py",
-        "scripts/operations/management_client.py"
+        "scripts/operations/management_client.py",
+        "scripts/operations/firewall_ca_shared.py"
       ]
     },
     {
@@ -5143,6 +5144,8 @@
       "value": "1.0.0.0",
       "reason": "Public ARM deployment parameters contentVersion constant, not an IP address. Exact value and enumerated source files only.",
       "paths": [
+        "scripts/deployment/firewall_ca.py",
+        "scripts/operations/firewall_ca_worker.py",
         "scripts/operations/maintenance.py",
         "scripts/operations/sql_nsg_upgrade.py"
       ]

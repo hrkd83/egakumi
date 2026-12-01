@@ -4,10 +4,10 @@ from __future__ import annotations
 import copy
 import re
 
-from .apim_naming import apim_name, apim_vault_name
+from .apim_naming import apim_name
 from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import PRIVACY, audit_storage_account_name
-from .key_vault_naming import public_tls_vault_name
+from .key_vault_naming import apim_vault_name, application_vault_name, public_tls_vault_name
 
 
 API = "2021-05-01-preview"
@@ -225,7 +225,8 @@ def canonical_settings(config, phase, preserve_collection=False):
         nsg = resource("nw", "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-{suffix}")
         add(f"nsg-{suffix}", nsg, "Microsoft.Network/networkSecurityGroups", "2025-01-01", "core-audit",
             logs=NSG_LOGS, storage=platform_storage)
-    vaults = {"vault": f"kv-{stem}", "apim-vault": apim_vault_name(stem), "certificate-vault": public_tls_vault_name(stem)}
+    vaults = {"vault": application_vault_name(stem), "apim-vault": apim_vault_name(stem),
+              "certificate-vault": public_tls_vault_name(stem)}
     for key, name in vaults.items():
         vault = resource("svc", "Microsoft.KeyVault/vaults", name)
         add(f"{key}-logs", vault, "Microsoft.KeyVault/vaults", "2023-07-01", "core-audit",

@@ -100,7 +100,7 @@ var publishedHttpWafPaths = flatten(map(infrastructureApis, api => flatten(map(f
 // Raw本文の調整はAzure Speech正本のtts/stt契約だけ。その他のSSML APIへ広げません。
 var speechRawBodyPaths = flatten(map(filter(infrastructureApis, api => (api.?name ?? '') == 'azure-speech-v1' && !contains(api.path, '*') && !contains(api.path, '{') && !contains(api.path, '?')), api => map(filter(api.operations, operation => operation.method == 'POST' && api.authorization.operationConstraints[operation.name].kind == 'registeredOperation' && length(api.authorization.operationConstraints[operation.name].?contentTypes ?? []) == 1 && ((operation.name == 'tts' && operation.urlTemplate == '/synthesize' && (api.authorization.operationConstraints[operation.name].?bodyFormat ?? '') == 'text' && contains(api.authorization.operationConstraints[operation.name].contentTypes, 'application/ssml+xml')) || (operation.name == 'stt' && operation.urlTemplate == '/recognize' && (api.authorization.operationConstraints[operation.name].?bodyFormat ?? '') == 'binary' && contains(api.authorization.operationConstraints[operation.name].contentTypes, 'audio/wav')))), operation => '/${api.path}${operation.urlTemplate}')))
 var serviceNames = {
-  keyVault: 'kv-${stem}'
+  keyVault: 'kv-${stem}-app'
   apimVault: 'kv-${stem}-api'
   foundryLanguage: 'aif-${stem}-language'
   foundryAudio: 'aif-${stem}-audio'
@@ -194,6 +194,8 @@ module network 'modules/network/network.bicep' = if (deployCore) {
     firewallTlsInspection: {
       managedIdentityResourceId: firewallTlsInspection.?managedIdentityResourceId ?? ''
       intermediateCaSecretId: firewallTlsInspection.?intermediateCaSecretId ?? ''
+      intermediateCaName: firewallTlsInspection.?intermediateCaName ?? ''
+      createPolicy: firewallTlsInspection.?createPolicy ?? false
     }
     generatedApimServiceFqdns: configuration.generatedApimServiceFqdns
     gatewayPublicHostName: gatewayConfig.publicHostName

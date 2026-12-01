@@ -14,7 +14,7 @@ GATEWAY = PREFIX + 'rg-test-nw/providers/Microsoft.Network/applicationGateways/a
 APIM = PREFIX + 'rg-test-svc/providers/Microsoft.ApiManagement/service/apim-test-fixture-abc123'
 TLS_VAULT_NAME = 'kv-test-fixture-tls'
 TLS_VAULT = PREFIX + 'rg-test-svc/providers/Microsoft.KeyVault/vaults/' + TLS_VAULT_NAME
-CREDENTIAL_VAULT = PREFIX + 'rg-test-svc/providers/Microsoft.KeyVault/vaults/kv-test-fixture'
+CREDENTIAL_VAULT = PREFIX + 'rg-test-svc/providers/Microsoft.KeyVault/vaults/kv-test-fixture-app'
 TLS_VAULT_HOST = f'{TLS_VAULT_NAME}.vault.azure.net'
 TLS_VAULT_URI = f'https://{TLS_VAULT_HOST}'
 THUMB = 'A' * 40
@@ -112,7 +112,7 @@ class CertificateTests(unittest.TestCase):
 
     def test_bootstrap_mismatch_never_starts_a_certificate_job(self):
         for field, unsafe_value in [('certificateVaultId', CREDENTIAL_VAULT),
-                                    ('certificateVaultName', 'kv-test-fixture'),
+                                    ('certificateVaultName', 'kv-test-fixture-app'),
                                     ('certificateSecretUri', TLS_VAULT_URI + '/secrets/public-gateway/' + 'a' * 32)]:
             ctx = Context()
             ctx.use_certificate_job()[field] = unsafe_value

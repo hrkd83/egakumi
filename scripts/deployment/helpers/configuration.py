@@ -25,9 +25,7 @@ import copy
 import ipaddress
 import json
 import re
-import ssl
 import stat
-import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -41,7 +39,8 @@ if __package__ in (None, ""):
 
 from .catalog_descriptions import with_catalog_descriptions
 from .log_privacy import ARCHIVE_CONTAINERS
-from .apim_naming import apim_instance_id, apim_vault_name
+from .apim_naming import apim_instance_id
+from .key_vault_naming import apim_vault_name
 from .apim_input_contract import validate_input_contract
 from .apim_document_contract import DOCUMENT_API_VERSION
 from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_DEPLOYMENT_LIMIT, LANGUAGE_ACCOUNT_KEY, model_account
@@ -67,7 +66,7 @@ TOP_KEYS = {
     "$schema", "$comment", "capacityProfile",
     "schemaVersion", "productName", "environmentName", "subscriptionId",
     "tenantId", "location", "foundryLocation", "tags", "network",
-    "services", "gateway", "management", "monitoring", "certificate", "firewallTlsInspection", "authorization",
+    "services", "gateway", "management", "monitoring", "certificate", "authorization",
     "apiDefinitions", "publishApis", "credentialProviders", "portal", "credentialBroker", "portalAuthentication", "sqlAdministration", "codex",
 }
 API_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
@@ -80,7 +79,7 @@ SECRET_VALUE_KEYS = {"adminPassword", "password", "pfxPassword", "cloudflareToke
 PARAMETER_KEYS = {
     "$schema", "$comment", "configFile", "schemaVersion", "productName", "capacity",
     "environmentName", "subscriptionId", "tenantId", "services", "gateway",
-    "management", "monitoring", "certificate", "firewallTlsInspection",
+    "management", "monitoring", "certificate",
     "credentialProviders", "portal", "sqlAdministration", "codex", "network", "location", "foundryLocation", "tags",
 }
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
@@ -111,7 +110,6 @@ PARAMETER_SECTION_KEYS = {
     "monitoring": {"operatorEmailAddresses"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
                     "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
-    "firewallTlsInspection": {"managedIdentityResourceId", "intermediateCaSecretId"},
 }
 
 
@@ -128,7 +126,7 @@ PARAMETER_OWNED_PATHS = (
                          )),
     *(("network", key) for key in PARAMETER_NETWORK_IP_KEYS),
     *(("network", "firewall", key) for key in PARAMETER_FIREWALL_KEYS),
-    *((section, key) for section in ("services", "management", "monitoring", "certificate", "firewallTlsInspection", "portal")
+    *((section, key) for section in ("services", "management", "monitoring", "certificate", "portal")
       for key in PARAMETER_SECTION_KEYS[section]),
     ("gateway", "publicHostName"),
     ("portal",), ("sqlAdministration",), ("codex",),
@@ -385,7 +383,7 @@ def _network(raw: Any) -> dict:
         "appGatewayZones", "dnsTtl",
     })
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
-    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit")
+    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit", "firewallCa")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
         _fail("network.subnetPrefixes", "must define agw, firewall, apim, pep, management and portal")
@@ -398,13 +396,13 @@ def _network(raw: Any) -> dict:
     for key in (kind for kind in subnet_kinds if kind in prefixes):
         item = _cidrs([prefixes[key]], "network.subnetPrefixes." + key, minimum=1)[0]
         subnet = ipaddress.ip_network(item)
-        maximum_prefix = {"agw": 24, "pep": 24, "portal": 27, "broker": 27, "certificate": 27}.get(key, 26)
+        maximum_prefix = {"agw": 24, "pep": 24, "portal": 27, "broker": 27, "certificate": 27, "firewallCa": 27}.get(key, 26)
         if subnet.prefixlen > maximum_prefix or not any(subnet.subnet_of(parent) for parent in networks):
             _fail("network.subnetPrefixes." + key, "must fit the address space and meet the designed subnet size")
         subnet_networks.append(subnet)
     if any(left.overlaps(right) for i, left in enumerate(subnet_networks) for right in subnet_networks[i + 1:]):
         _fail("network.subnetPrefixes", "subnets overlap")
-    for key in ("certificate", "broker"):
+    for key in ("certificate", "broker", "firewallCa"):
         if key in prefixes:
             continue
         free = networks
@@ -1066,8 +1064,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     _no_secrets(c)
     # 旧paramsのCodex設定はクライアント専用CLIだけが読む。基盤設定には含めない。
     c.pop("codex", None)
-    if "firewallTlsInspection" in c:
-        c["firewallTlsInspection"] = _firewall_tls_inspection(c["firewallTlsInspection"], Path(base_directory))
     c["portalAuthentication"] = _portal_authentication(c.get("portalAuthentication", {}))
     if "$schema" in c:
         _string(c["$schema"], "$schema", maximum=1024)
@@ -1514,7 +1510,6 @@ def _file_reference_fields(raw: dict):
     """設定でファイル入力と定めた欄だけを列挙する。URLやAzureのIDは含めない。"""
     for section, keys in (
         ("management", ("sshPublicKeyFile",)),
-        ("firewallTlsInspection", ("rootCaCertificateFile",)),
     ):
         settings = raw.get(section)
         if isinstance(settings, dict):
@@ -1626,10 +1621,6 @@ def _reject_config_environment_inputs(standard: dict) -> None:
     if "credentialLogin" in authentication:
         _object(authentication["credentialLogin"], "config.gateway.authentication.credentialLogin",
                 {"providerNames", "transactionLifetimeSeconds", "loginCallsPerMinute", *SESSION_POLICY_DEFAULTS})
-    if "firewallTlsInspection" in standard:
-        tls_inspection = _object(standard["firewallTlsInspection"], "config.firewallTlsInspection", {"rootCaCertificateFile"})
-        if "rootCaCertificateFile" not in tls_inspection:
-            _fail("config.firewallTlsInspection.rootCaCertificateFile", "is required")
     gateway = standard.get("gateway", {})
     if isinstance(gateway, dict) and "grpc" in gateway:
         _fail("config.gateway", "contains unsupported field(s): grpc")
@@ -1720,8 +1711,6 @@ def _compose_configuration_source(source: Path, raw: dict, *, foundation_only: b
     # configにはファイル名だけを置き、参照先は選択した環境のparamsから決める。
     # ファイル名だけでTLS検査の登録を有効化しない。
     resolved_standard = _resolve_file_references(standard, source.parent, standard_secret_paths=True)
-    if "firewallTlsInspection" not in parameters:
-        resolved_standard.pop("firewallTlsInspection", None)
     resolved_parameters = _resolve_file_references(parameters, source.parent)
     from .credential_provider_inputs import compose_credential_providers
     provider_options = resolved_standard.pop("credentialProviders", None)
@@ -1838,7 +1827,6 @@ def build_bicep_configuration(configuration: dict) -> dict:
     result.pop("$comment", None)
     result.pop("codex", None)
     result["management"].pop("sshPublicKeyFile", None)
-    result.pop("firewallTlsInspection", None)
     from .credential_pools import physical_providers, logical_profiles, broker_session_settings
     result["credentialPhysicalProviders"] = physical_providers(result)
     result["credentialProfiles"] = logical_profiles(result)
@@ -1958,54 +1946,6 @@ def _user_assigned_identity_id(value: Any, path: str) -> str:
         _fail(path, "must identify an existing user-assigned managed identity")
     _guid(match[1], path + ".subscriptionId")
     return identity
-
-
-def _firewall_tls_inspection(value: Any, base: Path) -> dict:
-    label = "firewallTlsInspection"
-    settings = _object(value, label, {"managedIdentityResourceId", "intermediateCaSecretId", "rootCaCertificateFile"})
-    return {
-        "managedIdentityResourceId": _string(settings.get("managedIdentityResourceId"),
-                                             label + ".managedIdentityResourceId", maximum=2048),
-        "intermediateCaSecretId": _string(settings.get("intermediateCaSecretId"), label + ".intermediateCaSecretId"),
-        "rootCaCertificateFile": _secret_path(settings.get("rootCaCertificateFile"), label + ".rootCaCertificateFile", base),
-    }
-
-
-def load_firewall_tls_inspection(configuration: dict) -> dict:
-    """BicepへFirewallの参照と公開ルートCAを渡す。秘密鍵は読み込まない。"""
-    label = "firewallTlsInspection.rootCaCertificateFile"
-    settings = _firewall_tls_inspection(configuration.get("firewallTlsInspection"), Path.cwd())
-    _user_assigned_identity_id(settings["managedIdentityResourceId"], "firewallTlsInspection.managedIdentityResourceId")
-    secret = settings["intermediateCaSecretId"]
-    try:
-        uri = urlparse(secret)
-        valid = (uri.scheme == "https" and uri.geturl() == secret and not (uri.params or uri.query or uri.fragment)
-                 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{1,22}[A-Za-z0-9]\.vault\.azure\.net", uri.netloc)
-                 and re.fullmatch(r"/secrets/[A-Za-z0-9-]{1,127}/[A-Fa-f0-9]{32}", uri.path))
-    except ValueError:
-        valid = False
-    if not valid:
-        _fail("firewallTlsInspection.intermediateCaSecretId", "must be a versioned Azure Key Vault secrets URI")
-    certificate = _read_protected_file(settings.pop("rootCaCertificateFile"), label, binary=True)
-    try:
-        if certificate.startswith(b"-----BEGIN CERTIFICATE-----"):
-            pem = certificate.decode("ascii").strip()
-            if not re.fullmatch(r"-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", pem):
-                raise ValueError()
-            certificate = ssl.PEM_cert_to_DER_cert(pem)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_verify_locations(cadata=certificate)
-        authorities = context.get_ca_certs()
-        if len(authorities) != 1 or context.get_ca_certs(binary_form=True) != [certificate]:
-            raise ValueError()
-        authority = authorities[0]
-        if (authority["issuer"] != authority["subject"]
-                or not ssl.cert_time_to_seconds(authority["notBefore"]) <= time.time()
-                < ssl.cert_time_to_seconds(authority["notAfter"])):
-            raise ValueError()
-    except (ValueError, ssl.SSLError, KeyError):
-        _fail(label, "must contain one currently valid public root CA certificate in DER or PEM")
-    return {**settings, "rootCaData": base64.b64encode(certificate).decode("ascii")}
 
 
 def _validate_dns_provider_signature(plugin: str, arguments: dict) -> None:
@@ -2131,7 +2071,7 @@ def load_secret_inputs(configuration: dict) -> dict:
     """SSH公開鍵とFirewallのTLS検査設定を基盤の保護入力として返す。"""
     validate_supported_certificate(configuration["certificate"])
     public_key = load_ssh_public_key(configuration["management"]["sshPublicKeyFile"])
-    return {"sshPublicKey": public_key, "firewallTlsInspection": load_firewall_tls_inspection(configuration)}
+    return {"sshPublicKey": public_key}
 
 
 def main(argv: list[str] | None = None) -> int:

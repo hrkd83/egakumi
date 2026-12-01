@@ -16,53 +16,33 @@ param vaultPrivateDnsZoneId string
 param blobPrivateDnsZoneId string
 param acmeIssuerHost string
 
-resource tlsVaultPe 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${stem}-kv-tls'
-  location: location
-  tags: tags
-  properties: {
-    subnet: { id: subnetIds.pep }
-    privateLinkServiceConnections: [{
-      name: 'vault'
-      properties: { privateLinkServiceId: tlsVaultId, groupIds: ['vault'] }
-    }]
+module tlsVaultPe '../network/service-private-endpoint.bicep' = {
+  name: '${stem}-public-tls-private-link'
+  params: {
+    name: 'pe-${stem}-kv-tls'
+    location: location
+    tags: tags
+    subnetId: subnetIds.pep
+    serviceId: tlsVaultId
+    groupId: 'vault'
+    zoneId: vaultPrivateDnsZoneId
   }
 }
-resource blobPe 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${stem}-certificate-blob'
-  location: location
-  tags: tags
-  properties: {
-    subnet: { id: subnetIds.pep }
-    privateLinkServiceConnections: [{
-      name: 'blob'
-      properties: { privateLinkServiceId: storageAccountId, groupIds: ['blob'] }
-    }]
+module blobPe '../network/service-private-endpoint.bicep' = {
+  name: '${stem}-certificate-blob-private-link'
+  params: {
+    name: 'pe-${stem}-certificate-blob'
+    location: location
+    tags: tags
+    subnetId: subnetIds.pep
+    serviceId: storageAccountId
+    groupId: 'blob'
+    zoneId: blobPrivateDnsZoneId
   }
   dependsOn: [tlsVaultPe]
 }
-resource vaultDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-01-01' = {
-  parent: tlsVaultPe
-  name: 'default'
-  properties: { privateDnsZoneConfigs: [{ name: 'vault', properties: { privateDnsZoneId: vaultPrivateDnsZoneId } }] }
-}
-resource blobDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-01-01' = {
-  parent: blobPe
-  name: 'default'
-  properties: { privateDnsZoneConfigs: [{ name: 'blob', properties: { privateDnsZoneId: blobPrivateDnsZoneId } }] }
-}
-
-module vaultIps '../network/private-endpoint-addresses.bicep' = {
-  name: '${stem}-tls-vault-addresses'
-  params: { privateEndpointNicIds: map(tlsVaultPe.properties.networkInterfaces, nic => nic.id) }
-}
-module blobIps '../network/private-endpoint-addresses.bicep' = {
-  name: '${stem}-certificate-blob-addresses'
-  params: { privateEndpointNicIds: map(blobPe.properties.networkInterfaces, nic => nic.id) }
-}
-
-var vaultCidrs = map(union([], flatten(vaultIps.outputs.privateIpsByNic)), ip => '${ip}/32')
-var blobCidrs = map(union([], flatten(blobIps.outputs.privateIpsByNic)), ip => '${ip}/32')
+var vaultCidrs = map(tlsVaultPe.outputs.privateIps, ip => '${ip}/32')
+var blobCidrs = map(blobPe.outputs.privateIps, ip => '${ip}/32')
 var regionalRegistryStorage = 'Storage.${replace(location, ' ', '')}'
 var certificateDestinations = union(vaultCidrs, blobCidrs, map(registryPrivateIps, ip => '${ip}/32'))
 

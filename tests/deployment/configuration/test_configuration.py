@@ -24,6 +24,8 @@ from tests.support.configuration_fixtures import (
 )
 from tests.support.schema_helpers import read_schema
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
+from deployment.helpers.key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
+                                                 public_tls_vault_name, root_ca_vault_name)
 
 
 class PublicSampleTests(unittest.TestCase):
@@ -87,8 +89,6 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(provider["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
                 for params_section, config_section, key, filename in (
                     (parameters["management"], options["management"], "sshPublicKeyFile", "management-ssh.pub"),
-                    (parameters["firewallTlsInspection"], options["firewallTlsInspection"],
-                     "rootCaCertificateFile", "firewall-root-ca.cer"),
                 ):
                     self.assertNotIn(key, params_section)
                     self.assertEqual(config_section[key], "./secrets/" + filename)
@@ -355,7 +355,7 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(configuration.ConfigurationError):
             self.normalize(raw)
         self.assertEqual(set(self.normalize()["network"]["subnetPrefixes"]),
-                         {"agw", "firewall", "apim", "pep", "management", "portal", "broker", "certificate"})
+                         {"agw", "firewall", "apim", "pep", "management", "portal", "broker", "certificate", "firewallCa"})
 
     def test_names_are_derived_for_exact_five_groups(self):
         actual = self.normalize()
@@ -422,12 +422,17 @@ class ConfigurationTests(unittest.TestCase):
         allocated = tuple(map(ipaddress.ip_network, reserved.values()))
         remaining = next(subnet for subnet in spare.subnets(new_prefix=26)
                          if not any(subnet.overlaps(block) for block in allocated))
-        self.assertEqual(self.normalize(raw)["network"]["subnetPrefixes"], {
-            **reserved, "broker": str(remaining),
-        })
-        only_broker = next(remaining.subnets(new_prefix=27))
-        network["addressSpaces"] = [*reserved.values(), str(only_broker)]
+        normalized = self.normalize(raw)["network"]["subnetPrefixes"]
+        ca = ipaddress.ip_network(normalized.pop("firewallCa"))
+        self.assertEqual(normalized, {**reserved, "broker": str(remaining)})
+        self.assertEqual(ca.prefixlen, 27)
+        self.assertFalse(ca.overlaps(remaining))
+        only_broker, only_ca = remaining.subnets(new_prefix=27)
+        network["addressSpaces"] = [*reserved.values(), str(only_broker), str(only_ca)]
         self.assertEqual(self.normalize(raw)["network"]["subnetPrefixes"]["broker"], str(only_broker))
+        network["addressSpaces"].pop()
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.firewallCa"):
+            self.normalize(raw)
         network["addressSpaces"].pop()
         with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.broker"):
             self.normalize(raw)
@@ -450,8 +455,10 @@ class ConfigurationTests(unittest.TestCase):
             for key in ("clientAddressPrefixes", "certificatePublicProbeEnabled",
                         "operatorAddressPrefixes", "operatorProtocol", "operatorPorts"):
                 self.assertNotIn(key, output["network"])
-            for key in ("addressSpaces", "subnetPrefixes"):
-                self.assertEqual(output["network"][key], raw["network"][key])
+            self.assertEqual(output["network"]["addressSpaces"], raw["network"]["addressSpaces"])
+            self.assertEqual({key: value for key, value in output["network"]["subnetPrefixes"].items()
+                              if key != "firewallCa"}, raw["network"]["subnetPrefixes"])
+            self.assertEqual(ipaddress.ip_network(output["network"]["subnetPrefixes"]["firewallCa"]).prefixlen, 27)
         self.assertEqual(raw, before)
 
     def test_appgw_rule_inputs_are_rejected_even_with_fixed_values(self):
@@ -552,46 +559,6 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(configuration.ConfigurationError):
             self.normalize(raw)
 
-    def test_firewall_tls_input_loads_only_public_root_and_versioned_reference(self):
-        import shutil
-        import ssl
-        import subprocess
-
-        openssl = shutil.which("openssl")
-        if openssl is None:
-            self.skipTest("OpenSSL is required to generate a synthetic test certificate")
-        raw = fixture()
-        authority_host = ".".join(("fixture", "vault", "azure", "net"))
-        secret_container = "https://" + authority_host + "/secrets/inspection-ca"
-        secret_uri = secret_container + "/" + "1" * 32
-        identity = ("/subscriptions/" + raw["subscriptionId"] +
-                    "/resourceGroups/rg-fixture/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-fixture-ca")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            cert, key = root / "ca.cer", root / "ca.key"
-            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                            "-subj", "/CN=fixture.invalid", "-addext", "basicConstraints=critical,CA:TRUE",
-                            "-keyout", str(key), "-out", str(cert)],
-                           check=True, capture_output=True)
-            cert.chmod(0o600)
-            raw["firewallTlsInspection"] = {"managedIdentityResourceId": identity,
-                                            "intermediateCaSecretId": secret_uri,
-                                            "rootCaCertificateFile": str(cert)}
-            resolved = self.normalize(raw)
-            expected = base64.b64encode(ssl.PEM_cert_to_DER_cert(cert.read_text())).decode("ascii")
-            self.assertEqual(configuration.load_firewall_tls_inspection(resolved), {
-                "managedIdentityResourceId": identity, "intermediateCaSecretId": secret_uri, "rootCaData": expected,
-            })
-            self.assertNotIn("firewallTlsInspection", configuration.build_bicep_configuration(resolved))
-            settings = resolved["firewallTlsInspection"]
-            settings["intermediateCaSecretId"] = secret_container
-            with self.assertRaisesRegex(configuration.ConfigurationError, "versioned Azure Key Vault"):
-                configuration.load_firewall_tls_inspection(resolved)
-            settings["intermediateCaSecretId"] = secret_uri
-            settings["rootCaCertificateFile"] = str(key)
-            with self.assertRaisesRegex(configuration.ConfigurationError, "public root CA"):
-                configuration.load_firewall_tls_inspection(resolved)
-
     def test_developer_cannot_have_two_units(self):
         raw = fixture()
         raw["services"]["apimCapacity"] = 2
@@ -614,9 +581,12 @@ class ConfigurationTests(unittest.TestCase):
         actual = self.normalize(raw)
         self.assertEqual(actual["resourceStem"], "test-" + "p" * 12)
         self.assertEqual(len("ca-" + actual["resourceStem"] + "-credentials"), 32)
-        for purpose in ("api", "tls"):
+        for purpose, vault_name in (("app", application_vault_name), ("api", apim_vault_name), ("tls", public_tls_vault_name),
+                                    ("rca", root_ca_vault_name), ("ica", intermediate_ca_vault_name)):
             with self.subTest(purpose=purpose):
-                self.assertEqual(len(f"kv-{actual['resourceStem']}-{purpose}"), 24)
+                name = vault_name(actual["resourceStem"])
+                self.assertEqual(name, f"kv-{actual['resourceStem']}-{purpose}")
+                self.assertEqual(len(name), 24)
         for field, value, limit in (("environmentName", "x" * 5, 4), ("productName", "p" * 13, 12)):
             with self.subTest(field=field), self.assertRaisesRegex(configuration.ConfigurationError, f"{field}.*maximum {limit} characters"):
                 self.normalize({**fixture(), field: value})
@@ -997,8 +967,7 @@ class ConfigurationTests(unittest.TestCase):
         raw["certificate"]["certificateName"] = "edge-tls"
         self.assertEqual(self.normalize(raw)["certificate"]["certificateName"], "edge-tls")
 
-    @mock.patch.object(configuration, "load_firewall_tls_inspection", return_value={})
-    def test_azure_secret_inputs_do_not_read_or_forward_dns_credentials(self, _firewall_tls):
+    def test_azure_secret_inputs_do_not_read_or_forward_dns_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             public_key = Path(directory) / "public-key.pub"
             public_key.write_text(ssh_fixture_key() + "\n")

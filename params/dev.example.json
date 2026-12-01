@@ -1,6 +1,6 @@
 {
   "$schema": "./params.schema.json",
-  "$comment": "公開の入力テンプレートです。GUID・DNS・CIDR・連絡先は実環境から独立した架空例で、prepare_local_environment.pyでチェックアウト直下.local/<environment>/params.local.jsonへ展開し、導入先の値を保護領域で設定します。services.apimInstanceIdの<AUTO_GENERATED_APIM_INSTANCE_ID>は初回自動生成を示すマーカーです。初回prepareが6文字の英小文字・数字IDへ置換して保存し、通常の更新では保存済みIDを保持します。未解決マーカーは実入力として使えません。tenantIdはAzure構築とEntraアプリ登録に共通のテナントです。SQL管理者グループのObject IDと表示名を基盤構築前に設定します。EntraアプリのClient IDは基盤構築後に追記します。購読キーヘッダーapi-keyと委任scope Gateway.Invokeは資材で固定します。firewallTlsInspectionは準備済みの専用ID・中間CAのバージョン参照で置き換えます。秘密値はこのファイルに書かず保護された参照先へ非表示で入力します。 capacityはこの環境の標準容量を明記した必須入力です。企業の処理量に応じて数値を調整します。",
+  "$comment": "公開の入力テンプレートです。GUID・DNS・CIDR・連絡先は実環境から独立した架空例で、prepare_local_environment.pyでチェックアウト直下.local/<environment>/params.local.jsonへ展開し、導入先の値を保護領域で設定します。services.apimInstanceIdの<AUTO_GENERATED_APIM_INSTANCE_ID>は初回自動生成を示すマーカーです。初回prepareが6文字の英小文字・数字IDへ置換して保存し、通常の更新では保存済みIDを保持します。未解決マーカーは実入力として使えません。tenantIdはAzure構築とEntraアプリ登録に共通のテナントです。SQL管理者グループのObject IDと表示名を基盤構築前に設定します。EntraアプリのClient IDは基盤構築後に追記します。購読キーヘッダーapi-keyと委任scope Gateway.Invokeは資材で固定します。秘密値はこのファイルに書かず保護された参照先へ非表示で入力します。 capacityはこの環境の標準容量を明記した必須入力です。企業の処理量に応じて数値を調整します。",
   "schemaVersion": 1,
   "configFile": "../infra/config/dev.json",
   "capacity": {
@@ -73,10 +73,6 @@
       "gateway": "gateway.acme.dev.example.com",
       "portal": "portal.acme.dev.example.com"
     }
-  },
-  "firewallTlsInspection": {
-    "managedIdentityResourceId": "<FIREWALL_CA_MANAGED_IDENTITY_RESOURCE_ID>",
-    "intermediateCaSecretId": "<FIREWALL_CA_VERSIONED_KEY_VAULT_SECRET_URI>"
   },
   "location": "japaneast",
   "foundryLocation": "eastus2",

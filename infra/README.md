@@ -2,9 +2,10 @@
 
 [main.bicep](main.bicep) が `azd up` の入口です。[main.bicepparam](main.bicepparam) は構築フックが生成した入力を渡します。事前登録用の名前とリダイレクトURIは [registration-names.bicepparam](registration-names.bicepparam) から計算します。
 
-| ディレクトリ | 担当する資材 |
+| 資材 | 担当範囲 |
 | --- | --- |
 | [config](config/) | 検証・本番の標準設定と、標準設定・合成済み設定に対応するJSON Schema。初回構築では準備コマンドで選んだprofileの標準値を参照 |
+| [firewall-ca](modules/firewall-ca/) | Firewall の TLS 検査用 CA の [初回発行](modules/firewall-ca/bootstrap.bicep)、[定期更新 Job](modules/firewall-ca/runtime.bicep)、検証通信と監視 |
 | [network](modules/network/) | VNet、[サブネットの命名](modules/network/subnet-names.json)、Firewall、経路、Private Endpoint、[NSGの現行ルール](modules/network/nsg/) |
 | [ingress](modules/ingress/) | App Gateway、WAF、公開TLS参照。初回発行後に [public-ingress.bicep](modules/ingress/public-ingress.bicep) で構築 |
 | [services](modules/services/) | APIM、Foundry、業務用とAPIM専用のKey Vault、共通SQL、サービス間の権限 |

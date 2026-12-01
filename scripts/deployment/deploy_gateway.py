@@ -27,7 +27,8 @@ from deployment.helpers import credential_oidc_identity
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.subnet_names import subnet_resource_id
-from deployment.helpers.apim_naming import apim_instance_id, apim_name, apim_vault_name
+from deployment.helpers.apim_naming import apim_instance_id, apim_name
+from deployment.helpers.key_vault_naming import apim_vault_name, application_vault_name
 from deployment.helpers.credential_image import (
     build_image, checked, read_build_receipt, reusable_image, source_bundle,
 )
@@ -76,7 +77,7 @@ def foundation_inputs(config, state):
     expected = {
         'resourceGroup': config['resourceGroupNames']['svc'],
         'identityResourceGroup': config['resourceGroupNames']['id'],
-        'apimName': apim_name(config), 'vaultName': f'kv-{stem}',
+        'apimName': apim_name(config), 'vaultName': application_vault_name(stem),
         'apimVaultName': apim_vault_name(stem),
         'brokerEnvironmentName': f'cae-{stem}-broker', 'registryName': 'acr' + stem.replace('-', ''),
         'sqlServer': f'sql-{stem}.database.windows.net',

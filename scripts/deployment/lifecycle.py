@@ -95,7 +95,8 @@ if __package__ in (None, ""):
 
 from .helpers.paths import AZD_PROJECT_NAME, REPOSITORY, STANDARD_CONFIG_PROFILES, configuration_path, local_paths, private_parent
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
-from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_firewall_tls_inspection, load_secret_inputs
+from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs
+from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
 from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, prepare_settings
 from .helpers.public_dns import configure_public_dns, verify_acme_delegation
@@ -447,6 +448,11 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
               "existingApimCustomProperties": copy.deepcopy(existing_apim_custom_properties or {}),
               "existingPortalApp": existing_portal_app,
               "existingWorkspaceDataCollectionRuleResourceId": existing_workspace_privacy_dcr_id}
+    return arm_parameter_document(values)
+
+
+def arm_parameter_document(values: dict) -> dict:
+    """Serialize parameter values for an ARM deployment."""
     return {"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
             "contentVersion": "1.0.0.0", "parameters": {key: {"value": value} for key, value in values.items()}}
 
@@ -729,7 +735,6 @@ def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
         check_waf_contract_manifest(check=True)
     except (ValueError, OSError, KeyError, TypeError) as error:
         raise DeploymentError("Regenerate and review the WAF input-contract manifest before deployment") from error
-    load_firewall_tls_inspection(config)
     # 選択先の食い違いはプロセス起動より先に検出する。誤った環境での
     # Azure要求だけでなく、不要なpackage buildも開始させない。
     environment_name = os.environ.get("AZURE_ENV_NAME")
@@ -738,7 +743,6 @@ def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
     for variable, key in (("AZURE_SUBSCRIPTION_ID", "subscriptionId"), ("AZURE_TENANT_ID", "tenantId")):
         if os.environ.get(variable) and os.environ[variable].lower() != config[key].lower():
             raise DeploymentError(f"{variable} differs from the selected configuration")
-    load_firewall_tls_inspection(config)
     for command in ("az", "azd"):
         if shutil.which(command) is None:
             raise DeploymentError(f"Install {command} before deployment")
@@ -1286,6 +1290,12 @@ def _verify_acme_dns(config: dict) -> None:
     verify_acme_delegation(config, dns_transport)
 
 
+def _firewall_ca(config: dict, transport) -> FirewallCa:
+    workspace = local_paths(config, ROOT)
+    dedicated_parameters = workspace.checked(workspace.parameters.with_name("firewall-ca.parameters.json"))
+    return FirewallCa(config, transport, run, ROOT / "infra", dedicated_parameters, protected_json)
+
+
 def _preprovision(config: dict) -> None:
     """検査→Provider登録→固定名・利用枠確認→監査基盤→コア入力の順に準備する。
 
@@ -1294,6 +1304,8 @@ def _preprovision(config: dict) -> None:
     """
     # 第1段階: ローカルで失敗を検出する。ファイルや依存関係の不足で
     # 有料リソースを作ってから停止することを避ける。
+    from operations.common import lock_environment
+
     _assert_current_apim_instance(config)
     _read_application_infrastructure_checkpoint(config)
     state_path = local_paths(config, ROOT).state / "latest.json"
@@ -1302,6 +1314,7 @@ def _preprovision(config: dict) -> None:
     if same_environment and state.get("outputs", {}).get("auditEvidence"):
         raise DeploymentError("Use a new environment for the standard audit deployment. Preserve the previous deployment and its retained evidence.")
     local_preflight(config)
+    firewall_ca_image = selected_firewall_ca_image()
     # 第2段階: ログイン先・固定名・残り利用枠を読取で確認する。
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
@@ -1399,13 +1412,15 @@ def _preprovision(config: dict) -> None:
     # 第5段階: 最後にコア構築用のsecure入力を生成する。通常のazd provisionへ
     # 引き渡し、成功後またはhook失敗時にこの生成ファイルを回収する。
     verify_core_network_before_deployment(config, transport)
+    core_diagnostics = prepare_diagnostic_settings(config, transport, "core")
+    with lock_environment(local_paths(config, ROOT)):
+        secrets["firewallTlsInspection"] = _firewall_ca(config, transport).prepare(firewall_ca_image, core_diagnostics)
     existing_nsg_names = discover_existing_network_security_groups(config, transport)
     existing_routes = discover_existing_route_table_routes(config, transport)
     existing_apim_custom_properties = {}
     existing_apim_hostnames = discover_existing_apim_hostnames(config, transport, custom_properties_out=existing_apim_custom_properties)
     existing_portal_app = discover_existing_portal_app(config, transport)
     existing_apim_egress_fqdns = discover_existing_apim_egress_fqdns(config, transport)
-    core_diagnostics = prepare_diagnostic_settings(config, transport, "core")
 
     _confirm_management_serial_target(config, transport, serial_password)
     _record_management_serial_creation(config, serial_password)
@@ -1597,6 +1612,8 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
 
 def postprovision(config: dict) -> None:
     """今回のazdによる基盤配備を確認し、初回発行と公開入口を仕上げる。"""
+    from operations.common import lock_environment
+
     workspace = local_paths(config, ROOT)
     try:
         env = run(["azd", "env", "get-values", "--environment", config["environmentName"], "-o", "json"])
@@ -1619,6 +1636,8 @@ def postprovision(config: dict) -> None:
         credential = entries["l7IngressSecret"]["value"]
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, initial_password, credential, firewall_root_ca)
+        with lock_environment(workspace):
+            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), outputs)
     finally:
         workspace.parameters.unlink(missing_ok=True)
     print(json.dumps({"deployed": True, "publicUrl": outputs["endpoints"]["public"],
@@ -1626,10 +1645,28 @@ def postprovision(config: dict) -> None:
                       "apiPublicationStatus": "managed-separately"}))
 
 
+def finish_firewall_ca(config):
+    """Resume only the renewal stage after a completed core deployment."""
+    from operations.common import lock_environment
+
+    azure_preflight(config)
+    transport = ArmTransport(config)
+    workspace = local_paths(config, ROOT)
+    with lock_environment(workspace):
+        prior = _read_core_checkpoint(config)
+        if not prior or not prior.get("outputs", {}).get("gateway"):
+            raise DeploymentError("Finish the core and Application Gateway deployment before resuming Firewall CA renewal")
+        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), prior["outputs"])
+    print("Firewall CA renewal deployment completed.")
+
+
 def main(argv=None) -> int:
     """CLI/hookを振り分ける。validate・読取確認・構築・撤去でAzure変更の有無が異なる。"""
+    from operations.common import OperationError
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("validate", "capacity", "clear-inputs", "preprovision", "postprovision", "predown", "postdown"))
+    parser.add_argument("command", choices=("validate", "capacity", "clear-inputs", "preprovision", "postprovision",
+                                            "finish-firewall-ca", "predown", "postdown"))
     parser.add_argument("--config", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
@@ -1638,7 +1675,7 @@ def main(argv=None) -> int:
         validate_parameters = None
         if args.command in ("validate", "preprovision"):
             validate_parameters = lambda config: _validate_parameter_registrations(config, source)
-        foundation_commands = ("capacity", "clear-inputs", "preprovision", "postprovision", "predown", "postdown")
+        foundation_commands = ("capacity", "clear-inputs", "preprovision", "postprovision", "finish-firewall-ca", "predown", "postdown")
         config = load_configuration(source, validate_parameters=validate_parameters,
                                     foundation_only=args.command in foundation_commands)
         workspace = local_paths(config, ROOT)
@@ -1663,6 +1700,8 @@ def main(argv=None) -> int:
             preprovision(config)
         elif args.command == "postprovision":
             postprovision(config)
+        elif args.command == "finish-firewall-ca":
+            finish_firewall_ca(config)
         else:
             from .helpers.cleanup import CleanupError, pre_down, post_down
             if not (local_paths(config, ROOT).state / "latest.json").exists():
@@ -1684,9 +1723,11 @@ def main(argv=None) -> int:
                     state["applicationInfrastructure"] = inventory
 
                 options = {"checkpoint": checkpoint} if args.command == "predown" else {}
+                cleanup_transport = ArmTransport(config)
+                result = operation(source, state, cleanup_transport, **options)
                 receipt = {"subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
                            "apimInstanceId": apim_instance_id(config),
-                           "resourceStem": config["resourceStem"], "result": operation(source, state, ArmTransport(config), **options),
+                           "resourceStem": config["resourceStem"], "result": result,
                            "observedAtUtc": datetime.now(timezone.utc).isoformat()}
                 protected_json(receipt_path, receipt)
                 print(json.dumps(receipt, ensure_ascii=False))
@@ -1700,9 +1741,9 @@ def main(argv=None) -> int:
                           "同名CM再構築は未確認です。同名account競合が起きた場合は、削除・配備の記録を添えて"
                           "Microsoftサポートへ確認してください。", file=sys.stderr)
         return 0
-    except (ValueError, OSError, KeyError, DeploymentError, LogPrivacyError) as error:
+    except (ValueError, OSError, KeyError, DeploymentError, LogPrivacyError, OperationError) as error:
         # 任意の辞書や外部コマンドのstderrを、そのまま利用者向け出力へ混ぜない。
-        message = str(error) if isinstance(error, (DeploymentError, ValueError)) else type(error).__name__
+        message = str(error) if isinstance(error, (DeploymentError, ValueError, OperationError)) else type(error).__name__
         print("Infrastructure operation failed: " + message, file=sys.stderr)
         return 1
 

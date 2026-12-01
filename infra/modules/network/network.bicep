@@ -56,6 +56,7 @@ var subnetPrefixes = config.?subnetPrefixes ?? {
 }
 // The validated infrastructure input defines the dedicated certificate subnet.
 var certificateEnabled = contains(subnetPrefixes, 'certificate')
+var firewallCaEnabled = contains(subnetPrefixes, 'firewallCa')
 var auditEnabled = contains(subnetPrefixes, 'audit')
 // Initial VNet and Firewall upstream DNS use Azure-provided resolution.
 var dnsServers = []
@@ -386,6 +387,16 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
+    }] : [], firewallCaEnabled ? [{
+      name: subnetNames.firewallCa
+      properties: {
+        addressPrefix: subnetPrefixes.firewallCa
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-firewall-ca') }
+        routeTable: { id: resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-firewall-ca') }
+        natGateway: { id: resourceId('Microsoft.Network/natGateways', 'nat-${resourcePrefix}-firewall-ca') }
+        delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
+        defaultOutboundAccess: false
+      }
     }] : [])
   }
 }
@@ -444,8 +455,12 @@ resource appGatewayPublicIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
   }
 }
 
-// Firewall PremiumでHTTPSを検査します。中間CAは専用IDで取得します。
-resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' = {
+// Only initial provisioning owns the parent Policy PUT. Once it exists,
+// core deployments keep the live policy and the dedicated CA applier owns its CA.
+resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = {
+  name: 'afwp-${resourcePrefix}'
+}
+resource initialFirewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' = if (firewallTlsInspection.createPolicy) {
   name: 'afwp-${resourcePrefix}'
   location: location
   tags: tags
@@ -466,7 +481,7 @@ resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' = {
     }
     transportSecurity: {
       certificateAuthority: {
-        name: 'appgw-backend-inspection'
+        name: firewallTlsInspection.intermediateCaName
         keyVaultSecretId: firewallTlsInspection.intermediateCaSecretId
       }
     }
@@ -500,6 +515,7 @@ var managementPlatformDependencies = [
 // APIM / VM が Azure 基盤を利用するための許可。SQL 1433 は APIM 内部基盤向けで、業務 DB の作成ではありません。
 resource platformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   parent: firewallPolicy
+  dependsOn: [initialFirewallPolicy]
   name: 'rcg-platform'
   properties: {
     priority: 300
@@ -810,7 +826,7 @@ output subnetIds object = union({
   management: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.management)
   portal: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.portal)
   broker: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.broker)
-}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {})
+}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {}, firewallCaEnabled ? { firewallCa: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.firewallCa) } : {})
 output subnetPrefixes object = subnetPrefixes
 output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { audit: 'nsg-${resourcePrefix}-audit' } : {}, certificateEnabled ? { certificate: 'nsg-${resourcePrefix}-certificate' } : {})
 output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { audit: routeTables[4].name } : {}, certificateEnabled ? { certificate: certificateRouteTable!.name } : {})
