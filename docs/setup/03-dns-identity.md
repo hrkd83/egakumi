@@ -21,21 +21,25 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 
 1. 新規作成する場合は、[Azure Portal](https://portal.azure.com/)の検索から**マネージドID**を開き、**作成**を選びます。
 
-![Azure PortalでサービスのマネージドIDを検索する](../images/azure-dns-managed-identity/01-search-managed-identities.png)
+   ![Azure PortalでマネージドIDを検索する](../images/03-dns-identity/01-search-managed-identities.png)
 
-2. **基本**でIDを置くSubscription、RG、名前、リージョンを指定します。分離スコープは「なし」です。
+2. **基本 (Basics)** でIDを置くSubscription、RG、名前、リージョンを指定します。分離スコープは「なし」です。
 
-![ユーザー割り当てIDのSubscription・RG・名前・リージョンを設定する](../images/azure-dns-managed-identity/02-create-identity-basics.png)
+   ![ユーザー割り当てIDのSubscription・RG・名前・リージョンを設定する](../images/03-dns-identity/02-create-identity-basics.png)
 
 3. **確認と作成**で対象を照合し、**作成**を選びます。
 
-![マネージドIDの作成内容を確認する](../images/azure-dns-managed-identity/03-create-identity-review.png)
+   ![作成前にマネージドIDの設定を照合する](../images/03-dns-identity/03-create-identity-review.png)
+
+4. **デプロイが完了しました**と表示されたら、**リソースに移動**を選び、作成したマネージドIDを開きます。
+
+   ![マネージドIDのデプロイ完了を確認する](../images/03-dns-identity/04-identity-deployment-complete.png)
 
 ## 3. 構築とRBACの設定に使うIDを控える
 
 対象のUAMIを開き、**プロパティ**で次の値を控えます。画像は項目の場所を示しています。
 
-![マネージドIDのプロパティでリソースIDを確認する](../images/azure-dns-managed-identity/05-identity-properties.png)
+![マネージドIDのプロパティでリソースIDとプリンシパルIDを確認する](../images/03-dns-identity/05-identity-properties.png)
 
 | 値 | 用途 |
 | --- | --- |
@@ -52,11 +56,12 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 | --- | --- | --- |
 | `ACME TXT Operator` | `Microsoft.Network/dnsZones/TXT/read`、`Microsoft.Network/dnsZones/TXT/write`、`Microsoft.Network/dnsZones/TXT/delete` | 検証専用ゾーンの完全なリソースID |
 
-次はBashとAzure CLIで設定する手順です。共通テナントへサインインしてから、入力する値を保護記録と照合します。指定するSubscriptionはDNS側、ゾーンIDは検証専用ゾーン、割り当て先は前節のUAMIのプリンシパルIDです。
+次はBashとAzure CLIで設定する手順です。共通テナントへサインインしてから、DNS側のSubscription、検証専用ゾーンと公開ゾーンのリソースID、前節のUAMIのプリンシパルIDを保護記録と照合します。公開ゾーンのリソースIDは、そのゾーンの **概要 > JSON ビュー** にある `id` を控えます。
 
 ```bash
 read -r -p 'DNS subscription ID: ' DNS_SUBSCRIPTION_ID
 read -r -p 'Validation DNS zone resource ID: ' DNS_VALIDATION_ZONE_RESOURCE_ID
+read -r -p 'Public DNS zone resource ID: ' DNS_PUBLIC_ZONE_RESOURCE_ID
 read -r -p 'DNS managed identity principal ID: ' DNS_UAMI_PRINCIPAL_ID
 az account set --subscription "$DNS_SUBSCRIPTION_ID"
 az account show --query '{subscription:id,tenant:tenantId}' --output table
@@ -85,18 +90,30 @@ JSON
 )"
 ```
 
-`AssignableScopes` はロール定義を使用できる範囲です。実際の割り当て先は検証専用ゾーンです。ロール定義を作成した場合は、先ほどの一覧コマンドで定義を読み戻します。割り当てにはロール定義IDを使います。次のコマンドで定義IDを取得し、1件のGUIDが返ったことを確認します。作成直後に確認できなければ、反映を待って再照会します。
+`AssignableScopes` にはロール定義を利用できるDNS用Subscriptionを指定します。実際にUAMIへ権限を付ける範囲は、割り当てコマンドの `--scope` で指定する検証専用ゾーンです。
+
+ロール定義を作成した場合は、先ほどの一覧コマンドで定義を読み戻します。ポータルでは検証専用ゾーンの **アクセス制御 (IAM) > 役割** で `ACME TXT Operator` を検索します。該当行の **ビュー > アクセス許可** を開き、TXTの読み取り、書き込み、削除の3件を確認します。
+
+![カスタムロールのアクセス許可でTXTの読み取り、書き込み、削除を確認する](../images/03-dns-identity/06-acme-txt-operator-permissions.png)
+
+次のコマンドで対象のロール定義IDを取得し、GUIDが1件返ったことを確認します。作成直後に確認できなければ、反映を待って再照会します。続けて、検証専用ゾーンと公開ゾーンでUAMIへの直接割り当てと継承される割り当てを確認します。
 
 ```bash
 DNS_TXT_ROLE_ID="$(az role definition list --name "$DNS_TXT_ROLE" --scope "$DNS_SCOPE" --query '[].name' --output tsv)"
 printf 'TXT operator role ID: %s\n' "$DNS_TXT_ROLE_ID"
 
-az role assignment list --all --include-inherited \
+az role assignment list --include-inherited \
   --assignee-object-id "$DNS_UAMI_PRINCIPAL_ID" --fill-principal-name false \
+  --fill-role-definition-name false \
   --scope "$DNS_VALIDATION_ZONE_RESOURCE_ID" --output json
+
+az role assignment list --include-inherited \
+  --assignee-object-id "$DNS_UAMI_PRINCIPAL_ID" --fill-principal-name false \
+  --fill-role-definition-name false \
+  --scope "$DNS_PUBLIC_ZONE_RESOURCE_ID" --output json
 ```
 
-割り当ての一覧で、UAMIのプリンシパルID、ロール定義ID、検証専用ゾーンのリソースIDが一致する割り当てを確認します。未割り当ての場合は次のコマンドで作成し、同じ一覧コマンドで読み戻します。
+検証専用ゾーンで、UAMIのプリンシパルID、ロール定義ID、スコープが一致する割り当てを確認します。公開ゾーンへの割り当てが0件で、検証専用ゾーンに未割り当ての場合は、次のコマンドで割り当てます。
 
 ```bash
 az role assignment create \
@@ -104,7 +121,11 @@ az role assignment create \
   --role "$DNS_TXT_ROLE_ID" --scope "$DNS_VALIDATION_ZONE_RESOURCE_ID"
 ```
 
-検証専用ゾーンと公開ゾーンのIAMで、直接割り当てと上位スコープから継承する権限を照合します。既存UAMIで公開ゾーンや他環境のゾーンを読み取り・変更できる割り当てがある場合は、DNS担当者がその割り当てを見直すか、専用UAMIを用意します。定義と割り当ての確認結果は保護記録へ控えます。 [カスタムロールの作成](https://learn.microsoft.com/en-us/cli/azure/role/definition#az-role-definition-create) · [ロールの割り当て](https://learn.microsoft.com/en-us/cli/azure/role/assignment#az-role-assignment-create)
+割り当て後に両方の一覧コマンドを再実行します。検証専用ゾーンに対象の割り当てが1件、公開ゾーンには0件であることを確認します。ポータルでは検証専用ゾーンの **アクセス制御 (IAM) > ロールの割り当て** でUAMIを検索し、役割の列に `ACME TXT Operator` で始まるロール名、スコープの列に **このリソース** が表示されることを確認します。
+
+![検証専用ゾーンのIAMでDNS用UAMIへのロール割り当てとスコープを確認する](../images/03-dns-identity/07-validation-zone-role-assignment.png)
+
+既存UAMIで公開ゾーンや他環境のゾーンを読み取り・変更できる割り当てがある場合は、DNS担当者がその割り当てを見直すか、専用UAMIを用意します。定義と割り当ての確認結果は保護記録へ控えます。 [カスタムロールの作成](https://learn.microsoft.com/en-us/cli/azure/role/definition#az-role-definition-create) · [ロールの割り当て](https://learn.microsoft.com/en-us/cli/azure/role/assignment#az-role-assignment-create)
 
 ## 5. 基盤構築へ引き継ぐ
 

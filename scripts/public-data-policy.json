@@ -6321,6 +6321,41 @@
   ],
   "reviewed_binary_assets": [
     {
+      "path": "docs/images/03-dns-identity/01-search-managed-identities.png",
+      "sha256": "09bbbfcb771d11af197f0cd805745285b90073d7edd33a2ea78ae65ce3911983",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/02-create-identity-basics.png",
+      "sha256": "dd451b4a8d1a15fa0383388eb3a35ae102ce96135676b58fc9bc9eef1cd08a26",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/03-create-identity-review.png",
+      "sha256": "4a6883ae3c41e7732f8802453a0fb3f109fcc69ef6a02df8e9af01b974ae534a",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/04-identity-deployment-complete.png",
+      "sha256": "058cd924778eba305210467c8dd865ec715e6285a199dd65c230d3440082c413",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/05-identity-properties.png",
+      "sha256": "a3a87de0c109a81a0fe51c4e7b1a4ee31862b3085eadb209fda0a2f94e0492f1",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/06-acme-txt-operator-permissions.png",
+      "sha256": "dcaa05f5b536a6c94f021e9c403ba8a8675677e6d40efb27735126b34a812bb0",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
+      "path": "docs/images/03-dns-identity/07-validation-zone-role-assignment.png",
+      "sha256": "661a66210dc00ce01c59ca90eb3fbc7037c55529149721558a532a8ab02af422",
+      "reason": "Reviewed DNS identity walkthrough from a dedicated documentation sample. Portal account, tenant, subscription, and Azure-issued identifiers are masked. Checked pixels, metadata, and embedded content. Exact bytes only."
+    },
+    {
       "path": "docs/images/02-public-dns/01-parent-zone-create.png",
       "sha256": "7cec158ac926438fcc3bb7b7fbb36d7ec937193f587a51b2647303974755f0bf",
       "reason": "Reviewed public DNS walkthrough image using a dedicated documentation sample. Account and subscription details are covered, and PNG metadata and embedded data were checked. Exact bytes only."
