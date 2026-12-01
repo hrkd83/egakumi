@@ -6,7 +6,7 @@
 
 ## ローカルの検査
 
-Python 3.11以上とGitが必要です。外部パッケージは不要です。clone直後にフックを有効にします。
+Python 3.11以上とGit 2.37以上が必要です。外部パッケージは不要です。clone直後にフックを有効にします。
 
 ```sh
 python3 -I -B scripts/install_git_hooks.py
@@ -20,11 +20,11 @@ git config --local --get core.hooksPath
 | --- | --- |
 | pre-commit | ステージされたファイルの実際のバイト列、著者情報、参照名、作業ツリー |
 | commit-msg | コミットメッセージ、著者・コミッター、参照名 |
-| pre-push | 到達可能な全履歴、削除済みファイル、著者・メッセージ・タグ、push対象SHAと送信先参照名 |
+| pre-push | 検査済み基準点でカバーされていない履歴と削除済みファイル、著者・メッセージ、タグ、push対象SHAと送信先参照名 |
 
-pre-pushは全履歴と送信対象を同じ検査プロセスで確認し、Gitオブジェクトをまとめて読み取ります。
-同じコミットやオブジェクトの検査結果は実行内だけで再利用し、次回のpushでは再検査します。
-ファイルのパス・種別が異なる場合はそれぞれ確認し、検査の失敗・時間超過ではpushを停止します。
+pre-pushは通常の履歴と送信対象を一緒にたどり、検査対象の各コミットの著者・メッセージを確認します。ファイルは最初のコミットのツリーと、以後のコミットで最初の親から追加・変更されたものをGitからまとめて読み取ります。変更のないファイルは親側の検査で確認し、マージのもう一方の親も履歴としてたどります。後のコミットで削除されたファイル、移動先や種別が変わったファイル、送信するタグ・参照名も確認します。
+
+同じパス・ファイル種別・Gitオブジェクトの組み合わせは、1回の検査で1度だけ確認します。これにより、コミットごとに全ファイルを列挙していた処理を省けます。手動の `--all-history` は基準点の有無にかかわらず全履歴を検査します。pre-pushの検査は10分、コミット時の検査は5分を上限とし、検査の失敗や時間超過で操作を停止します。
 
 通常の履歴検査は`HEAD`と`refs/heads/`、`refs/remotes/`、`refs/tags/`を起点にします。ツールのローカル実行用名前空間は通常範囲に含めませんが、`--revisions`やpre-pushで明示した参照・SHAは祖先も検査します。
 
@@ -40,6 +40,54 @@ python3 -I -B -m unittest discover -s tests/repository -t . -p test_public_data_
 ローカル検査は、未承認のGUID・クラウドID・ホスト名・メール・IP・端末の絶対パス、代表的な秘密値、認証付きURLを対象にします。UTF-16、URL・Unicodeエスケープ、代表的なBase64も上限付きで検査します。未承認のバイナリー・埋め込み素材・過大なファイル・シンボリックリンクは要確認として停止します。履歴不足・読み取り失敗・不正なポリシー・検査起動失敗も成功扱いにしません。
 
 検出値や本文はログへ出さず、規則名・実行内の連番・行番号だけを表示します。調査時も実値をIssueやCIログへ貼らず、保護したローカル領域で確認します。
+
+## 検査済み基準点
+
+メンテナーは本家の `main` を検査し、合格したコミットと公開検査規則の版を注釈付きGitタグに記録します。タグ名は `public-data-checkpoint-<FULL_COMMIT_SHA>-<RULES_SHA256>` です。タグには本家リポジトリ、`refs/heads/main`、規則のSHA-256を記録し、検査したコミットを指します。規則の版には公開情報スキャナーと許可リストを含めます。
+
+手元に現在の規則の版で発行された基準点タグの候補がある場合、pre-pushは固定された本家リポジトリにHTTPSで1回照会します。手元のタグのオブジェクトIDが本家に公開された同名タグと一致した場合に、そのコミットと祖先の再検査を省きます。未検査のコミットは別ブランチから取り込んだ履歴も含めて検査し、タグと参照名、送信先参照、送信する先端ツリーも確認します。本家への照会に失敗した場合や、現在の規則で使えるタグがない場合は全履歴を検査します。`EGAKUMI_PRIVATE_TERMS_FILE` に企業固有語を指定した場合は、その規則で全履歴を検査します。
+
+### コントリビューターによるタグの取得
+
+コントリビューター側の設定は、上記のフックの有効化だけです。forkからcloneした場合や新しい基準点が手元にない場合は、次のコマンドで本家が公開したタグを取得できます。通常のブランチのpushでは検査用タグを指定する必要はありません。
+
+```sh
+git fetch https://github.com/hrkd83/egakumi 'refs/tags/public-data-checkpoint-*:refs/tags/public-data-checkpoint-*'
+```
+
+### 本家リポジトリでの初回設定
+
+管理者は、基準点を使う変更を `main` に取り込む前に、本家の `Settings` → `Rulesets` → `New tag ruleset` で、`public-data-checkpoint-*` に一致するタグを対象とした次の2つのルールセットを作り、両方を `Active` にします。 [GitHubのルールセット作成手順](https://github.com/github/docs/blob/main/content/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository.md#creating-a-branch-or-tag-ruleset)
+
+| 用途 | 有効にするルール | Bypass list |
+| --- | --- | --- |
+| 検査済み基準点の発行 | `Restrict creations` | 基準点を発行する指定のメンテナーに該当するチーム、ロール、またはGitHub Appだけを登録 |
+| 発行済みタグの保護 | `Restrict updates` と `Restrict deletions` | 空欄 |
+
+メンテナーに付与するバイパスは、発行用ルールセットに限定します。適用後、初回の運用開始前に基準点用のタグ一覧を確認します。次のコマンドが終了コード0で出力なしなら、対象タグは0件です。既存タグがある場合は、すべてのタグで発行経緯と対応する検査結果を確認できた時点で運用を開始します。 [タグで利用できるルール](https://github.com/github/docs/blob/main/content/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets.md#restrict-creations)
+
+```sh
+git ls-remote --refs --tags https://github.com/hrkd83/egakumi 'refs/tags/public-data-checkpoint-*'
+```
+
+### メンテナーによる発行
+
+ルールセットの適用を確認したうえで、変更の内容確認とGitHubの必須チェックを終えて本家の `main` にマージした後、ローカルの `main` を更新して次を実行します。まとめてマージした場合は、まとめた時点の `main` で実行できます。タグの作成には公開用のGit著者情報を使います。
+
+```powershell
+git switch main
+git pull --ff-only https://github.com/hrkd83/egakumi main
+python3 -I -B scripts/check_public_data.py --issue-checkpoint
+```
+
+発行コマンドは本家の `main` と一致することを確認し、履歴検査に合格したコミットへローカルでタグを作成します。初回、検査規則を変更した後、企業固有語の辞書を指定した場合は、対象コミットまでの全履歴を検査します。検査規則が変わらず、取得済みの基準点が有効であれば、新たに取り込んだ履歴を検査します。企業固有語の辞書や検査ログはタグに含めません。コマンドが成功したら、表示されたタグ名を指定して、本家リポジトリのGitタグとして公開します。
+
+```powershell
+$tag = '<TAG_PRINTED_BY_ISSUER>'
+git push https://github.com/hrkd83/egakumi "refs/tags/$tag"
+```
+
+GitHub Actionsは従来の `Secret check` を実行します。公開情報の履歴検査はメンテナーの端末で行い、タグの発行・公開は明示的に実行します。
 
 ## ローカル保存先と確認範囲
 

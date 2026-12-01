@@ -24,6 +24,7 @@ HOOK_NAMES = ("pre-commit", "commit-msg", "pre-push")
 HOOKS_PATH = ".githooks"
 MAX_PUSH_INPUT_BYTES = 4 * 1024 * 1024
 PROCESS_TIMEOUT_SECONDS = 300
+PUSH_SCANNER_TIMEOUT_SECONDS = 600
 
 
 class HookError(Exception):
@@ -92,7 +93,7 @@ def require_guard(root: Path) -> Path:
 
 def run_check(
     root: Path, scanner: Path, arguments: list[str], kind: str,
-    input_bytes: bytes | None = None,
+    input_bytes: bytes | None = None, *, timeout: int = PROCESS_TIMEOUT_SECONDS,
 ) -> int:
     """検査の成否だけを公開し、元データや検査出力をログへ流さない。"""
     environment = os.environ.copy()
@@ -101,7 +102,7 @@ def run_check(
         result = subprocess.run(
             [sys.executable, "-I", "-S", str(scanner), *arguments], cwd=root,
             input=input_bytes, capture_output=True, env=environment,
-            timeout=PROCESS_TIMEOUT_SECONDS, check=False,
+            timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise HookError(
@@ -148,11 +149,11 @@ def run_hook(root: Path, hook: str, arguments: list[str]) -> int:
             ) from error
         if len(updates) > MAX_PUSH_INPUT_BYTES:
             raise HookError("Public-data guard: push input exceeds the limit.")
-        # 同じ検査プロセスで全履歴と送信OIDを確認し、重複履歴の再読込を避ける。
-        # 削除前のコミットも検査し、明示OIDのpushは標準入力の検査で補う。
+        # 公開参照と送信OIDを検査し、本家の保護タグで確認した履歴だけを除外する。
         return run_check(
-            root, scanner, ["--all-history", "--pre-push-refs"],
+            root, scanner, ["--all-history", "--pre-push-refs", "--use-checkpoints"],
             "repository history and push references", updates,
+            timeout=PUSH_SCANNER_TIMEOUT_SECONDS,
         )
     raise HookError("Public-data guard: invalid hook invocation.")
 

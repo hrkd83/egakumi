@@ -33,7 +33,10 @@ UUID = re.compile(
     r"(?i)(?<![a-f0-9])[a-f0-9]{8}(?:-[a-f0-9]{4}){3}"
     r"-[a-f0-9]{12}(?![a-f0-9])"
 )
-EMAIL = re.compile(r"[\w.+%-]+@(?:[\w-]+\.)+[a-zA-Z]{2,63}")
+# Consume a whole candidate local part when the suffix is not an address.
+# Otherwise the regex would try the same suffix at every character in long blobs.
+EMAIL_LOCAL_PART = r"[\w.+%-]+"
+EMAIL = re.compile(rf"({EMAIL_LOCAL_PART}@(?:[\w-]+\.)+[a-zA-Z]{{2,63}})|{EMAIL_LOCAL_PART}")
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://([^\s<>\"'`{}\\]+)")
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 IPV6 = re.compile(r"(?<![\w:])(?:[a-fA-F0-9]{0,4}:){2,}"
@@ -93,7 +96,18 @@ DOCUMENTATION_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
     "2001:db8::/32", "127.0.0.0/8", "::1/128",
 ))
 MAX_TEXT_BYTES = 8 * 1024 * 1024
+GIT_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+RAW_TREE_CHANGE = re.compile(
+    rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) "
+    rb"([0-9a-f]{40}|[0-9a-f]{64}) ([ADMT])"
+)
 POLICY_PATH = "scripts/public-data-policy.json"
+SCANNER_PATH = "scripts/check_public_data.py"
+CHECKPOINT_REPOSITORY = "https://github.com/hrkd83/egakumi"
+CHECKPOINT_REF = "refs/heads/main"
+CHECKPOINT_PREFIX = "public-data-checkpoint-"
+CHECKPOINT_TAG = re.compile(r"public-data-checkpoint-([0-9a-f]{40}|[0-9a-f]{64})-([0-9a-f]{64})")
+CHECKPOINT_LOOKUP_SECONDS = 10
 GENERATED_DEPENDENCY_ROOTS = {
     ".venv", "apps/portal/node_modules", "apps/portal/.next",
 }
@@ -116,19 +130,100 @@ class SafeParser(argparse.ArgumentParser):
         self.exit(2, "public-data-guard: ERROR invalid-arguments; operation refused\n")
 
 
-def git(repository: Path, *args: str, input_data: bytes | None = None) -> bytes:
+def git(repository: Path, *args: str, input_data: bytes | None = None,
+        verify_https: bool = False, timeout: int = 120) -> bytes:
     """固定した引数境界でGitを実行し、失敗時の生ログは外へ出さない。"""
+    environment = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+    if verify_https:
+        environment.pop("GIT_SSL_NO_VERIFY", None)
+        environment.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     try:
         result = subprocess.run(
             ["git", "-C", str(repository), *args], input=input_data,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
-            check=False, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+            check=False, env=environment,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise InspectionError("git-unavailable") from error
     if result.returncode:
         raise InspectionError("git-object-unavailable")
     return result.stdout
+
+
+def rules_sha256(scanner: bytes, policy: bytes) -> str:
+    # Git on Windows commonly checks out the same public source with CRLF.
+    sources = (scanner, policy)
+    digests = (hashlib.sha256(source.replace(b"\r\n", b"\n")).digest() for source in sources)
+    return hashlib.sha256(b"".join(digests)).hexdigest()
+
+
+def checkpoint_rules_sha256(policy: Path | bytes) -> str:
+    policy_bytes = policy.read_bytes() if isinstance(policy, Path) else policy
+    return rules_sha256(Path(__file__).read_bytes(), policy_bytes)
+
+
+def checkpoint_name(commit: str, rules: str) -> str:
+    return f"{CHECKPOINT_PREFIX}{commit}-{rules}"
+
+
+def checkpoint_message(rules: str) -> bytes:
+    return (json.dumps({
+        "format": "egakumi-public-data-v1",
+        "repository": CHECKPOINT_REPOSITORY,
+        "ref": CHECKPOINT_REF,
+        "rulesSha256": rules,
+    }, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def official_refs(repository: Path, pattern: str) -> dict[str, str]:
+    remote = CHECKPOINT_REPOSITORY + ".git"
+    if git(repository, "ls-remote", "--get-url", remote,
+           timeout=CHECKPOINT_LOOKUP_SECONDS).strip() != remote.encode("ascii"):
+        raise InspectionError("checkpoint-official-url-rewritten")
+    try:
+        output = git(repository, "-c", f"http.{remote}.sslVerify=true", "-c",
+                     f"http.{remote}.followRedirects=false", "-c", f"http.{remote}.extraHeader=",
+                     "-c", "credential.helper=", "-c", "credential.interactive=never",
+                     "ls-remote", "--refs", remote, pattern, verify_https=True,
+                     timeout=CHECKPOINT_LOOKUP_SECONDS)
+    except InspectionError as error:
+        raise InspectionError("checkpoint-official-refs-unavailable") from error
+    refs = {}
+    for line in output.decode("ascii").splitlines():
+        oid, separator, ref = line.partition("\t")
+        if not separator or not GIT_OID.fullmatch(oid) or ref in refs:
+            raise InspectionError("checkpoint-invalid-official-refs")
+        refs[ref] = oid
+    return refs
+
+
+def official_main_oid(repository: Path) -> str:
+    oid = official_refs(repository, CHECKPOINT_REF).get(CHECKPOINT_REF)
+    if oid is None:
+        raise InspectionError("checkpoint-official-main-unavailable")
+    return oid
+
+
+def official_checkpoint_refs(repository: Path, rules: str) -> dict[str, str]:
+    prefix = "refs/tags/"
+    # Send only the fixed public pattern. The local rules digest stays local.
+    return {ref: oid for ref, oid in official_refs(repository, prefix + CHECKPOINT_PREFIX + "*").items()
+            if (ref.startswith(prefix) and ref.endswith("-" + rules)
+                and CHECKPOINT_TAG.fullmatch(ref[len(prefix):]))}
+
+
+def checkpoint_commit(raw: bytes, name: str, rules: str) -> str | None:
+    expected = CHECKPOINT_TAG.fullmatch(name)
+    if expected is None or expected[2] != rules:
+        return None
+    commit = expected[1]
+    header, separator, message = raw.partition(b"\n\n")
+    fields = header.split(b"\n")
+    if (separator and len(fields) == 4 and fields[:3] == [
+            b"object " + commit.encode("ascii"), b"type commit", b"tag " + name.encode("ascii"),
+    ] and fields[3].startswith(b"tagger ") and message == checkpoint_message(rules)):
+        return commit
+    return None
 
 
 def git_objects(repository: Path, oids: list[str],
@@ -179,7 +274,8 @@ def git_commit_metadata(repository: Path, oids: list[str]) -> dict[str, str]:
         raise InspectionError("invalid-commit-metadata")
     if not oids:
         return {}
-    output = git(repository, "log", "--no-walk=unsorted",
+    output = git(repository, "log", "--no-walk=unsorted", "--encoding=UTF-8",
+                 "--no-notes", "--no-show-signature",
                  "--format=format:%H%x00%an%n%ae%n%cn%n%ce%n%B%x00", "--stdin",
                  input_data=("\n".join(oids) + "\n").encode("ascii"))
     records = output.split(b"\0")
@@ -192,6 +288,38 @@ def git_commit_metadata(repository: Path, oids: list[str]) -> dict[str, str]:
             raise InspectionError("invalid-commit-metadata")
         result[oid] = records[2 * index + 1].decode("utf-8", "strict")
     return result
+
+
+def git_tree_changes(repository: Path, oids: list[str]) -> set[tuple[str, str, str]]:
+    """Read all additions and modifications relative to the real first parent."""
+    if not oids:
+        return set()
+    if any(not GIT_OID.fullmatch(oid) for oid in oids):
+        raise InspectionError("invalid-git-tree-changes")
+    data = git(repository, "diff-tree", "--stdin", "--root", "--always", "-r", "-z",
+               "--raw", "--no-abbrev", "--no-renames", "--no-relative",
+               "--ignore-submodules=none", "--diff-merges=first-parent",
+               input_data=("\n".join(oids) + "\n").encode("ascii"))
+    if not data.endswith(b"\0"):
+        raise InspectionError("invalid-git-tree-changes")
+    records = iter(data.split(b"\0"))
+    field = next(records)
+    entries = set()
+    for oid in oids:
+        if field != oid.encode("ascii"):
+            raise InspectionError("invalid-git-tree-changes")
+        field = next(records, b"")
+        while field.startswith(b":"):
+            match = RAW_TREE_CHANGE.fullmatch(field)
+            name = next(records, b"")
+            if match is None or not name or len(match[3]) != len(oid) or len(match[4]) != len(oid):
+                raise InspectionError("invalid-git-tree-changes")
+            if match[5] != b"D":
+                entries.add((os.fsdecode(name), match[4].decode("ascii"), match[2].decode("ascii")))
+            field = next(records, b"")
+    if field or next(records, None) is not None:
+        raise InspectionError("invalid-git-tree-changes")
+    return entries
 
 
 def synthetic(value: str) -> bool:
@@ -218,7 +346,8 @@ class Guard:
     def __init__(self, repository: Path, policy: Path) -> None:
         self.repository = repository.resolve()
         try:
-            self.policy = json.loads(policy.read_text(encoding="utf-8"))
+            self.policy_bytes = policy.read_bytes()
+            self.policy = json.loads(self.policy_bytes.decode("utf-8"))
             if self.policy["version"] != 1:
                 raise ValueError
             self.constants = set(self.policy["public_uuids"])
@@ -255,7 +384,6 @@ class Guard:
         self.checked: set[tuple[str, str, str]] = set()
         self.text_checked: set[tuple[str, str, int, bool, int]] = set()
         self.blobs: dict[str, bytes] = {}
-        self.history_checked: set[str] = set()
         self.files = 0
         self.commits = 0
         self.private_terms: list[str] = []
@@ -320,8 +448,10 @@ class Guard:
             if value not in self.constants and not synthetic(value):
                 self.record(path, "unknown-uuid", match.group(), text,
                             match.start())
-        for match in EMAIL.finditer(text):
-            value = match.group()
+        for match in EMAIL.finditer(text) if "@" in text else ():
+            value = match[1]
+            if value is None:
+                continue
             # OData relationship-binding member names are protocol annotations,
             # not mailbox values. Keep the same text in JSON values and all
             # other address-shaped member names subject to email inspection.
@@ -331,7 +461,7 @@ class Guard:
                 continue
             if value not in self.emails and not self.reserved_host(value.split("@")[-1]):
                 self.record(path, "nonpublic-email", value, text, match.start())
-        for match in URL.finditer(text):
+        for match in URL.finditer(text) if "://" in text else ():
             value = match.group()
             try:
                 parsed = urlsplit(value.rstrip(".,;)"))
@@ -634,69 +764,186 @@ class Guard:
         for start in range(0, len(pending), 256):
             self.blobs.update(git_objects(self.repository, pending[start:start + 256]))
 
-    def scan_tag(self, oid: str) -> None:
+    def scan_tag(self, oid: str) -> str:
         """注釈付きタグのメッセージとtaggerを、参照外オブジェクトでも調べる。"""
-        tag = git(self.repository, "cat-file", "tag", oid).decode("utf-8", "strict")
+        raw = git_objects(self.repository, [oid], "tag")[oid]
+        header = raw.partition(b"\n")[0]
+        if not re.fullmatch(rb"object (?:[0-9a-f]{40}|[0-9a-f]{64})", header):
+            raise InspectionError("invalid-tag-object")
+        tag = raw.decode("utf-8", "strict")
         self.scan_text("@tag", tag)
         for line in tag.splitlines():
             if line.startswith("tagger "):
                 tagger_name = line[7:].split(" <", 1)[0]
                 if tagger_name not in self.authors:
                     self.record("@tag", "unapproved-author-name", "")
+        return header[7:].decode("ascii")
 
-    def history(self, revisions: list[str] | None = None) -> None:
-        """公開参照の全履歴、または明示された任意の対象を検査する。"""
+    def require_complete_history(self) -> None:
+        version = re.match(rb"git version (\d+)\.(\d+)(?:\.|\s)",
+                           git(self.repository, "--version"))
+        if version is None or tuple(map(int, version.groups())) < (2, 37):
+            raise InspectionError("history-requires-git-2.37-or-newer")
         if git(self.repository, "rev-parse", "--is-shallow-repository").strip() != b"false":
             raise InspectionError("incomplete-shallow-history")
-        if revisions:
+
+    def inspect_tag_chain(self, oid: str, kind: bytes) -> str | None:
+        for _ in range(16):
+            if kind == b"commit":
+                return oid
+            if kind != b"tag":
+                return None
+            oid = self.scan_tag(oid)
+            kind = git(self.repository, "cat-file", "-t", oid).strip()
+        raise InspectionError("tag-nesting-review-required")
+
+    def history_roots(self, revisions: list[str] | None = None) -> list[str]:
+        """対象の参照名とタグを検査し、動く参照名をコミットIDに固定する。"""
+        if revisions is not None:
             resolved = []
-            for revision in revisions:
+            for revision in dict.fromkeys(revisions):
                 self.scan_text("@requested-refs", revision)
-                object_id = git(self.repository, "rev-parse", "--verify",
-                                "--end-of-options", revision + "^{object}").strip().decode()
-                for _ in range(16):
-                    kind = git(self.repository, "cat-file", "-t", object_id).strip()
-                    if kind == b"commit":
-                        break
-                    if kind != b"tag":
-                        raise InspectionError("unsupported-push-object")
-                    self.scan_tag(object_id)
-                    header = git(self.repository, "cat-file", "tag", object_id).splitlines()[0]
-                    if not re.fullmatch(rb"object [0-9a-f]{40,64}", header):
-                        raise InspectionError("invalid-tag-object")
-                    object_id = header.split()[1].decode()
-                else:
-                    raise InspectionError("tag-nesting-review-required")
-                resolved.append(git(self.repository, "rev-parse", "--verify",
-                                    "--end-of-options", revision + "^{commit}").strip().decode())
-            for revision in resolved:
-                self.check_local_only_tip(revision)
-            revision_args = resolved
-        else:
-            self.check_local_only_tip("HEAD")
-            revision_args = ["HEAD", *self.public_refs()]
+                oid = git(self.repository, "rev-parse", "--verify", "--end-of-options",
+                          revision + "^{object}").strip().decode("ascii")
+                commit = self.inspect_tag_chain(oid, git(self.repository, "cat-file", "-t", oid).strip())
+                if commit is None:
+                    raise InspectionError("unsupported-push-object")
+                self.check_local_only_tip(commit)
+                resolved.append(commit)
+            return resolved
+        head = git(self.repository, "rev-parse", "--verify", "HEAD^{commit}").strip().decode("ascii")
+        self.check_local_only_tip(head)
+        return [head, *self.public_ref_roots()]
+
+    def public_ref_roots(self) -> list[str]:
+        roots = []
+        refs = git(self.repository, "for-each-ref", "--format=%(objectname)%00%(objecttype)%00%(refname)",
+                   "refs/heads/", "refs/remotes/", "refs/tags/")
+        for record in refs.splitlines():
+            oid, kind, name = record.split(b"\0")
+            self.scan_text("@refs", name.decode("utf-8", "strict"))
+            root = self.inspect_tag_chain(oid.decode("ascii"), kind)
+            if root is not None:
+                roots.append(root)
+        return roots
+
+    def verified_checkpoint(self, rules: str, ancestor_of: str | None = None) -> str | None:
+        if self.private_terms:
+            return None
+        prefix = "refs/tags/"
+        try:
+            refs = git(self.repository, "for-each-ref", "--sort=-taggerdate",
+                       "--format=%(refname) %(objectname) %(objecttype)",
+                       f"{prefix}{CHECKPOINT_PREFIX}*-{rules}")
+            candidates = [(ref, oid) for ref, oid, kind in
+                          (record.split() for record in refs.decode("utf-8").splitlines())
+                          if kind == "tag" and ref.startswith(prefix)
+                          and CHECKPOINT_TAG.fullmatch(ref[len(prefix):])]
+            if not candidates:
+                return None
+            official = official_checkpoint_refs(self.repository, rules)
+        except (InspectionError, OSError, ValueError):
+            return None
+        for ref, oid in candidates:
+            if official.get(ref) != oid:
+                continue
+            try:
+                raw = git_objects(self.repository, [oid], "tag")[oid]
+                commit = checkpoint_commit(raw, ref[len(prefix):], rules)
+                if commit is None:
+                    continue
+                if git(self.repository, "cat-file", "-t", commit).strip() != b"commit":
+                    continue
+                if ancestor_of is not None:
+                    git(self.repository, "merge-base", "--is-ancestor", commit, ancestor_of)
+                return commit
+            except (InspectionError, UnicodeError):
+                continue
+        return None
+
+    def pre_push_checkpoint(self) -> str | None:
+        try:
+            return self.verified_checkpoint(checkpoint_rules_sha256(self.policy_bytes))
+        except (InspectionError, OSError, ValueError):
+            return None
+
+    def issue_checkpoint(self) -> str | None:
+        self.require_complete_history()
+        if git(self.repository, "symbolic-ref", "-q", "HEAD").strip() != CHECKPOINT_REF.encode("ascii"):
+            raise InspectionError("checkpoint-requires-local-main")
+        commit = official_main_oid(self.repository)
+        if git(self.repository, "rev-parse", "--verify", "HEAD^{commit}").strip() != commit.encode("ascii"):
+            raise InspectionError("checkpoint-local-main-does-not-match")
+
+        # The running rules must match the rules committed on the official main.
+        rules = checkpoint_rules_sha256(self.policy_bytes)
+        official_rules = rules_sha256(
+            git(self.repository, "show", f"{commit}:{SCANNER_PATH}"),
+            git(self.repository, "show", f"{commit}:{POLICY_PATH}"),
+        )
+        if rules != official_rules:
+            raise InspectionError("checkpoint-rules-do-not-match-main")
+        self.current_metadata()
+        self.check_local_only_tip(commit)
+        checkpoint = self.verified_checkpoint(rules, ancestor_of=commit)
+        self.inspect_history([commit], checkpoint)
+        if self.findings:
+            return None
+        if official_main_oid(self.repository) != commit or checkpoint_rules_sha256(self.policy_bytes) != rules:
+            raise InspectionError("checkpoint-input-changed-during-inspection")
+
+        name = checkpoint_name(commit, rules)
+        ref = f"refs/tags/{name}"
+        matching = git(self.repository, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+        for line in matching.decode("ascii").splitlines():
+            existing_ref, oid = line.split()
+            if existing_ref == ref:
+                raw = git_objects(self.repository, [oid], "tag")[oid]
+                if checkpoint_commit(raw, name, rules) != commit:
+                    raise InspectionError("checkpoint-existing-tag-could-not-be-verified")
+                self.scan_tag(oid)
+                return name if not self.findings else None
+
+        tagger = git(self.repository, "var", "GIT_COMMITTER_IDENT").rstrip(b"\r\n")
+        content = (f"object {commit}\ntype commit\ntag {name}\ntagger ".encode("ascii")
+                   + tagger + b"\n\n" + checkpoint_message(rules))
+        oid = git(self.repository, "mktag", input_data=content).strip().decode("ascii")
+        self.scan_tag(oid)
+        if self.findings:
+            return None
+        # Create the ref only after inspecting the tag object. Never replace a tag.
+        git(self.repository, "update-ref", ref, oid, "")
+        return name
+
+    def inspect_history(self, roots: list[str], checkpoint: str | None = None) -> None:
+        """Inspect selected commit ancestry outside any verified checkpoint."""
+        if not roots:
+            return
+        all_roots = list(dict.fromkeys(roots))
+        if any(not GIT_OID.fullmatch(oid) for oid in all_roots) or (
+                checkpoint is not None and not GIT_OID.fullmatch(checkpoint)):
+            raise InspectionError("invalid-git-history")
+        if checkpoint is not None:
+            all_roots.append(f"^{checkpoint}")
+        revisions = "\n".join(all_roots) + "\n"
         commits = [commit.decode("ascii") for commit in
-                   git(self.repository, "rev-list", *revision_args).splitlines()]
-        pending = [oid for oid in commits if oid not in self.history_checked]
-        metadata = git_commit_metadata(self.repository, pending)
-        trees = {}
-        for oid in pending:
-            entries = []
-            for record in git(self.repository, "ls-tree", "-r", "-z", oid).split(b"\0"):
-                if not record:
-                    continue
-                header, name = record.split(b"\t", 1)
-                mode, object_type, blob = header.split()
-                path = os.fsdecode(name)
-                if self.reject_private_tracking(path):
-                    continue
-                if object_type != b"blob":
-                    self.record(path, "unsupported-git-object", "")
-                    continue
-                entries.append((path, blob.decode(), mode.decode()))
-            trees[oid] = entries
-        self.prefetch_blobs([blob for entries in trees.values() for _, blob, _ in entries])
-        for oid in pending:
+                   git(self.repository, "rev-list", "--stdin",
+                       input_data=revisions.encode("ascii")).splitlines()]
+        metadata = git_commit_metadata(self.repository, commits)
+        entries = []
+        # An unchanged path inherits its checked bytes and mode from the
+        # first parent. For root commits the comparison starts at an empty tree.
+        for path, blob, mode in sorted(git_tree_changes(self.repository, commits)):
+            if self.reject_private_tracking(path):
+                continue
+            if mode == "160000":
+                self.record(path, "unsupported-git-object", "")
+                continue
+            entries.append((path, blob, mode))
+        self.prefetch_blobs([blob for _, blob, _ in entries])
+        for path, blob, mode in entries:
+            self.scan_blob(path, self.blob(blob), mode)
+        for oid in commits:
             self.commits += 1
             metadata_text = metadata[oid]
             self.scan_text("@commit", metadata_text)
@@ -706,31 +953,22 @@ class Guard:
             for name in (fields[0], fields[2]):
                 if name not in self.authors:
                     self.record("@commit", "unapproved-author-name", "")
-            for path, blob, mode in trees[oid]:
-                self.scan_blob(path, self.blob(blob), mode)
-            self.history_checked.add(oid)
-        for name in self.public_refs():
-            self.scan_text("@refs", name)
-            kind = git(self.repository, "cat-file", "-t", name).strip()
-            if kind == b"tag":
-                self.scan_tag(name)
 
-    def pre_push_refs(self, data: str) -> None:
-        """push先の名前と参照外SHA指定も送信前に検査する。"""
+    def push_revisions(self, data: str) -> list[str]:
+        """送信先の名前を検査し、Gitから渡された送信対象を取り出す。"""
         revisions = []
         for line in data.splitlines():
             fields = line.split()
             if len(fields) != 4:
                 raise InspectionError("invalid-pre-push-input")
             local_ref, local_oid, remote_ref, remote_oid = fields
-            if not all(re.fullmatch(r"[0-9a-f]{40,64}", oid)
+            if not all(GIT_OID.fullmatch(oid)
                        for oid in (local_oid, remote_oid)):
                 raise InspectionError("invalid-pre-push-input")
             self.scan_text("@push-refs", local_ref + "\n" + remote_ref)
             if set(local_oid) != {"0"}:
                 revisions.append(local_oid)
-        if revisions:
-            self.history(revisions)
+        return revisions
 
 
 def main() -> int:
@@ -747,27 +985,22 @@ def main() -> int:
     parser.add_argument("--revisions", nargs="+")
     parser.add_argument("--commit-message", type=Path)
     parser.add_argument("--pre-push-refs", action="store_true")
+    parser.add_argument("--use-checkpoints", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--issue-checkpoint", action="store_true",
+                        help="audit official main and create a local checkpoint tag")
     args = parser.parse_args()
+    ordinary_checks = (args.staged, args.tracked, args.worktree, args.worktree_strict,
+                       args.all_history, args.revisions, args.commit_message, args.pre_push_refs)
+    if (args.use_checkpoints and not (args.all_history and args.pre_push_refs)
+            or args.issue_checkpoint and any(ordinary_checks)):
+        parser.error("invalid inspection combination")
     try:
         guard = Guard(args.repository, args.policy)
-        if args.staged:
-            guard.index()
-        if args.worktree or args.worktree_strict:
-            guard.worktree(strict=args.worktree_strict)
-        if args.all_history:
-            guard.history()
-        if args.revisions:
-            guard.history(args.revisions)
-        if args.commit_message:
-            guard.scan_text("@pending-message", args.commit_message.read_text("utf-8"))
-            guard.current_metadata()
-        if args.pre_push_refs:
-            guard.pre_push_refs(sys.stdin.read())
-        if args.tracked or not any((
-                args.staged, args.worktree, args.worktree_strict,
-                args.all_history, args.revisions, args.commit_message,
-                args.pre_push_refs)):
-            guard.tracked()
+        tag = None
+        if args.issue_checkpoint:
+            tag = guard.issue_checkpoint()
+        else:
+            inspect(guard, args)
         if guard.findings:
             for rule, location, line in sorted(guard.findings)[:100]:
                 print(f"public-data-guard: BLOCK {rule} location={location} line={line}")
@@ -775,11 +1008,39 @@ def main() -> int:
                   "values and paths withheld")
             return 1
         print(f"public-data-guard: PASS files={guard.files} commits={guard.commits}")
+        if tag:
+            print(f"public-data-guard: CHECKPOINT {tag}")
         return 0
     except (InspectionError, OSError, UnicodeError, ValueError) as error:
         code = str(error) if isinstance(error, InspectionError) else "inspection-failed"
         print(f"public-data-guard: ERROR {code}; operation refused")
         return 2
+
+
+def inspect(guard: Guard, args: argparse.Namespace) -> None:
+    if args.staged:
+        guard.index()
+    if args.worktree or args.worktree_strict:
+        guard.worktree(strict=args.worktree_strict)
+    if any((args.all_history, args.revisions, args.pre_push_refs)):
+        guard.require_complete_history()
+    public_roots = guard.history_roots() if args.all_history else []
+    explicit_revisions = list(args.revisions or [])
+    if args.pre_push_refs:
+        explicit_revisions.extend(guard.push_revisions(sys.stdin.read()))
+    explicit_roots = guard.history_roots(explicit_revisions) if explicit_revisions else []
+    if explicit_roots and not public_roots:
+        guard.public_ref_roots()
+    checkpoint = guard.pre_push_checkpoint() if args.use_checkpoints else None
+    guard.inspect_history(public_roots + explicit_roots, checkpoint)
+    if args.commit_message:
+        guard.scan_text("@pending-message", args.commit_message.read_text("utf-8"))
+        guard.current_metadata()
+    if args.tracked or not any((
+            args.staged, args.worktree, args.worktree_strict,
+            args.all_history, args.revisions, args.commit_message,
+            args.pre_push_refs)):
+        guard.tracked()
 
 
 if __name__ == "__main__":

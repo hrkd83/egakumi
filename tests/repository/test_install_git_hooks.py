@@ -105,7 +105,7 @@ class InstallGitHookTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, "pre-push must accept a successful check")
         calls = self.calls()
         self.assertEqual(len(calls), 1, "all scopes must share one scanner process")
-        self.assertEqual(calls[0]["arguments"], ["--all-history", "--pre-push-refs"])
+        self.assertEqual(calls[0]["arguments"], ["--all-history", "--pre-push-refs", "--use-checkpoints"])
         self.assertTrue(bytes(calls[0]["stdin"]) == updates, "push stdin must reach the scanner unchanged")
         self.assertEqual((calls[0]["isolated"], calls[0]["no_site"], calls[0]["no_bytecode"]), (1, 1, "1"))
         self.assert_hidden_output(result)
@@ -114,7 +114,7 @@ class InstallGitHookTests(unittest.TestCase):
         result = self.invoke("pre-push", "origin", "https://example.com/repository")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(len(self.calls()), 1)
-        self.assertEqual(self.calls()[0]["arguments"], ["--all-history", "--pre-push-refs"])
+        self.assertEqual(self.calls()[0]["arguments"], ["--all-history", "--pre-push-refs", "--use-checkpoints"])
         self.assertEqual(self.calls()[0]["stdin"], [])
         self.assert_hidden_output(result)
 
@@ -162,6 +162,23 @@ class InstallGitHookTests(unittest.TestCase):
         self.assertEqual(calls[0]["arguments"][0], "--commit-message")
         self.assertTrue(calls[0]["arguments"][1] == str(message), "the message file must reach the scanner")
         self.assert_hidden_output(result)
+
+    def test_only_push_scanner_uses_the_longer_time_limit(self) -> None:
+        message = self.root / "message.txt"
+        message.write_text("Synthetic commit message.\n", encoding="utf-8")
+        cases = (
+            ("pre-commit", [], 300),
+            ("commit-msg", [str(message)], 300),
+            ("pre-push", ["origin", "https://example.com/repository"], 600),
+        )
+        for hook, args, expected in cases:
+            with self.subTest(hook=hook), \
+                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO())), \
+                 mock.patch.object(hooks.subprocess, "run",
+                                   return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(hooks.run_hook(self.root, hook, args), 0)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs["timeout"], expected)
 
     def test_timeout_and_startup_failure_have_distinct_safe_messages(self) -> None:
         cases = (

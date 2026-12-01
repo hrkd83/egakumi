@@ -20,7 +20,7 @@ Linux用スクリプトは`.gitattributes`でLFを指定しています。Window
 
 | ツール | 用途・条件 | 確認コマンド | 導入案内 |
 | --- | --- | --- | --- |
-| Git | クローン・版の確認 | `git --version` | [Git](https://git-scm.com/downloads) |
+| Git 2.37以上 | クローン・公開前の履歴検査 | `git --version` | [Git](https://git-scm.com/downloads) |
 | Python | 3.11以上。通常のup/downには試験用package不要 | `python3 --version` | [Python](https://www.python.org/downloads/) |
 | Azure CLI | Azure管理操作 | `az version` | [Microsoft](https://learn.microsoft.com/cli/azure/install-azure-cli) |
 | Azure Developer CLI | 1.33以上。up/down・環境管理 | `azd version` | [Microsoft](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) |
