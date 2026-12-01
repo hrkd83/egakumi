@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from deployment import lifecycle
+from operations.common import OperationError
 
 
 class HostEncryptionRegistrationTests(unittest.TestCase):
@@ -267,8 +268,14 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
 
     def test_required_provider_cli_failure_reports_stage_without_external_output(self):
         external = "SENSITIVE-REGISTRATION-ERROR-FIXTURE"
-        with mock.patch.object(lifecycle, "run", side_effect=[
-                {"registrationState": "NotRegistered"}, lifecycle.DeploymentError(external)]) as run, \
+        def command(arguments):
+            if arguments[2] == "register":
+                raise lifecycle.DeploymentError(external)
+            if arguments[arguments.index("--namespace") + 1] == "Microsoft.Network":
+                return {"registrationState": "NotRegistered"}
+            return {"registrationState": "Registered"}
+
+        with mock.patch.object(lifecycle, "run", side_effect=command) as run, \
              mock.patch.object(lifecycle, "ensure_host_encryption") as feature, \
              mock.patch.object(lifecycle.time, "sleep") as sleep:
             with self.assertRaises(lifecycle.DeploymentError) as raised:
@@ -281,10 +288,9 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
         self.assertIn("registration state", message)
         self.assertNotIn(external, message)
         self.assertNotIn("corresponding deployment", message)
-        self.assertEqual([call.args[0][:3] for call in run.call_args_list],
-                         [["az", "provider", "show"], ["az", "provider", "register"]])
-        self.assertTrue(all(call.args[0][call.args[0].index("--namespace") + 1] == "Microsoft.Network"
-                            for call in run.call_args_list))
+        writes = [call.args[0] for call in run.call_args_list if call.args[0][2] == "register"]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][writes[0].index("--namespace") + 1], "Microsoft.Network")
         feature.assert_not_called()
         sleep.assert_not_called()
 
@@ -303,6 +309,7 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch.object(lifecycle, "ROOT", Path(directory).resolve()), \
              mock.patch.object(lifecycle, "local_preflight"), \
+             mock.patch.object(lifecycle, "selected_firewall_ca_image", return_value="synthetic-worker-image"), \
              mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
              mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
              mock.patch.object(lifecycle, "azure_preflight"), \
@@ -315,6 +322,18 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
                 lifecycle.preprovision(self.config)
         arm.assert_not_called()
         deploy.assert_not_called()
+
+    def test_preprovision_leaves_generated_inputs_when_environment_is_locked(self):
+        workspace = mock.Mock()
+        occupied = OperationError("Another operation is already running for this environment")
+        with mock.patch.object(lifecycle, "local_paths", return_value=workspace), \
+             mock.patch("operations.common.lock_environment", side_effect=occupied) as lock, \
+             mock.patch.object(lifecycle, "_preprovision") as prepare:
+            with self.assertRaisesRegex(OperationError, "Another operation"):
+                lifecycle.preprovision(self.config)
+        lock.assert_called_once_with(workspace)
+        prepare.assert_not_called()
+        workspace.parameters.unlink.assert_not_called()
 
 
 if __name__ == "__main__":

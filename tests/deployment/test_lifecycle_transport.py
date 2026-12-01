@@ -19,6 +19,7 @@ import threading
 import unittest
 from unittest import mock
 from urllib.error import HTTPError, URLError
+from uuid import UUID
 
 from deployment import lifecycle
 from deployment.helpers import cleanup
@@ -201,6 +202,18 @@ class ProviderRegistrationTests(unittest.TestCase):
     def setUp(self):
         self.config = {"subscriptionId": "11111111-1111-4111-8111-111111111111"}
 
+    def test_standalone_scope_reads_only_registration_fields_from_protected_params(self):
+        scope = {**self.config, "tenantId": str(UUID(int=2)), "environmentName": "dev"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / ".local/dev/params.local.json"
+            source.parent.mkdir(parents=True)
+            source.write_text(json.dumps({**scope, "configFile": "missing.json", "management": {"encryptionAtHost": True}}))
+            with mock.patch.object(lifecycle, "ROOT", root), \
+                 mock.patch.object(lifecycle, "require_serial_storage_permissions") as permissions:
+                self.assertEqual(lifecycle.provider_registration_scope(source), scope)
+            permissions.assert_called_once_with(source.parent, directory=True)
+
     def assert_provider_commands_only(self, calls):
         for call in calls:
             arguments = call.args[0]
@@ -210,8 +223,8 @@ class ProviderRegistrationTests(unittest.TestCase):
             self.assertEqual(arguments[-2:], ["-o", "json"])
 
     def test_missing_standard_registrations_wait_until_registered(self):
-        for namespace in ("Microsoft.Network", "Microsoft.Compute"):
-            for initial in ({}, {"registrationState": "NotRegistered"}):
+        for namespace in ("Microsoft.Network", "Microsoft.Compute", "Microsoft.EventHub"):
+            for initial in ({"registrationState": "NotRegistered"}, {"registrationState": "Unregistered"}):
                 with self.subTest(namespace=namespace, initial=initial):
                     observations = iter([initial, {"registrationState": "Registering"}, {"registrationState": "Registered"}])
                     def command(arguments):
@@ -221,10 +234,12 @@ class ProviderRegistrationTests(unittest.TestCase):
                     with mock.patch.object(lifecycle, "run", side_effect=command) as run, \
                          mock.patch.object(lifecycle.time, "monotonic", return_value=0), \
                          mock.patch.object(lifecycle.time, "sleep") as sleep:
-                        lifecycle.register_providers(self.config)
+                        result = lifecycle.register_providers(self.config)
                     writes = [c.args[0] for c in run.call_args_list if c.args[0][2] == "register"]
                     self.assertEqual(len(writes), 1)
                     self.assertEqual(writes[0][writes[0].index("--namespace") + 1], namespace)
+                    self.assertEqual(result["registrationRequested"], [namespace])
+                    self.assertEqual(result["verifiedRegistered"], list(lifecycle.PROVIDERS))
                     self.assertEqual(sum(c.args[0][2] == "show" and c.args[0][c.args[0].index("--namespace") + 1] == namespace for c in run.call_args_list), 3)
                     sleep.assert_called_once_with(10)
                     self.assert_provider_commands_only(run.call_args_list)
@@ -259,10 +274,21 @@ class ProviderRegistrationTests(unittest.TestCase):
                      mock.patch.object(lifecycle.time, "sleep") as sleep:
                     with self.assertRaisesRegex(lifecycle.DeploymentError, "registration is still pending"):
                         lifecycle.register_providers(self.config)
-                self.assertEqual(sum(c.args[0][2] == "register" for c in run.call_args_list), 1)
+                self.assertFalse(any(c.args[0][2] == "register" for c in run.call_args_list))
                 self.assertEqual(sum(c.args[0][2] == "show" and c.args[0][c.args[0].index("--namespace") + 1] == namespace for c in run.call_args_list), 2)
                 sleep.assert_not_called()
                 self.assert_provider_commands_only(run.call_args_list)
+
+    def test_unknown_registration_state_stops_before_any_write(self):
+        def command(arguments):
+            namespace = arguments[arguments.index("--namespace") + 1]
+            states = {"Microsoft.Network": {"registrationState": "NotRegistered"}, "Microsoft.EventHub": {}}
+            return states.get(namespace, {"registrationState": "Registered"})
+
+        with mock.patch.object(lifecycle, "run", side_effect=command) as run:
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "could not be verified: Microsoft.EventHub"):
+                lifecycle.register_providers(self.config)
+        self.assertFalse(any(call.args[0][2] == "register" for call in run.call_args_list))
 
 
 class ArmTransportTests(LifecycleFixture, unittest.TestCase):

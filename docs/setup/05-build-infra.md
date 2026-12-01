@@ -58,6 +58,14 @@ azd env set AZURE_LOCATION "$DEPLOY_LOCATION"
 
 ### 資源を作らずに追加確認する場合
 
+構築の `preprovision` は、Azure CLI のテナントとサブスクリプションを照合し、監視やネットワークの配備前に必要なリソースプロバイダーを確認・登録します。本文監査で使う `Microsoft.EventHub` も対象です。登録済みのプロバイダーは読取のみ、登録中のものは完了を待機します。ホスト暗号化が有効な構成では、続けて `EncryptionAtHost` の登録を確認します。
+
+プロバイダー登録だけを先に実行する場合は、次のコマンドでフックと同じ登録処理を呼びます。ローカルの params から環境名・サブスクリプション ID・テナント ID を読み、通常構築と同じ環境ロックを使います。登録要求を送ったプロバイダーと、登録済みであることを確認した一覧が JSON で出力されます。
+
+```sh
+python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
+```
+
 次の読取検査は任意です。同じ設定で、現在の利用枠とVMイメージ・モデルの提供を確認します。
 
 ```sh

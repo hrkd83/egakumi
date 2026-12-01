@@ -7,8 +7,8 @@ azdのhookから呼ばれ、設定・秘密ファイル・ログイン先・利�
 監査ログの保存先を先に作ってから、通常のazdによるコア構築へ引き渡す。
 構築後は実Resource IDを記録し、証明書参照などを確認する。この記録を
 撤去時にも使い、別環境や保存義務のある監査ログを誤って削除しない。
-validateはローカル検査、capacityはAzure読取、構築hookは
-Azure変更を伴う。作成後の資源には料金が発生し得る。Graph操作や試験専用の
+validateはローカル検査、capacityはAzure読取、register-providersはProviderの登録だけを行う。
+構築hookはAzure変更を伴う。作成後の資源には料金が発生し得る。Graph操作や試験専用の
 自動撤去タイマーは実装せず、撤去は明示的なazd downで行う。
 
 preprovision引数（python3 scripts/deployment/lifecycle.py preprovision）の目的と実行内容:
@@ -93,7 +93,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "deployment"
 
-from .helpers.paths import AZD_PROJECT_NAME, REPOSITORY, STANDARD_CONFIG_PROFILES, configuration_path, local_paths, private_parent
+from .helpers.paths import (
+    AZD_PROJECT_NAME, REPOSITORY, STANDARD_CONFIG_PROFILES, configuration_path,
+    local_paths, private_output, private_parent,
+)
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
 from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
@@ -144,7 +147,9 @@ PROVIDERS = (
     "Microsoft.OperationalInsights", "Microsoft.Insights", "Microsoft.Storage",
     "Microsoft.Compute", "Microsoft.AlertsManagement",
     "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql", "Microsoft.EventHub",
+    "Microsoft.Authorization", "Microsoft.Resources",
 )
+PROVIDER_STATES = {"Registered", "Registering", "NotRegistered", "Unregistered", "Unregistering"}
 
 
 def require_core_appgw_ready(config, transport):
@@ -776,6 +781,24 @@ def azure_preflight(config: dict) -> None:
         raise DeploymentError("Azure login does not match the configured tenant/subscription")
 
 
+def provider_registration_scope(source: Path) -> dict:
+    """単独のRP登録には、保護されたparamsから配備先を選ぶ3項目だけを読む。"""
+    protected = private_output(source, ROOT)
+    if not protected.is_relative_to(ROOT / ".local"):
+        raise DeploymentError("Provider registration requires a configuration under .local/<environment>")
+    require_serial_storage_permissions(protected.parent, directory=True)
+    try:
+        raw = json.loads(protected.read_text(encoding="utf-8-sig"))
+        scope = {key: raw[key] for key in ("environmentName", "subscriptionId", "tenantId")}
+    except (OSError, KeyError, TypeError, ValueError):
+        raise DeploymentError("Could not read the provider registration scope from the protected configuration") from None
+    guid = r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+    if any(not isinstance(scope[key], str) or not re.fullmatch(guid, scope[key])
+           for key in ("subscriptionId", "tenantId")):
+        raise DeploymentError("Provider registration requires explicit tenant and subscription IDs")
+    return scope
+
+
 def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: dict) -> dict:
     """有料資源を作る前に、同一環境の現在割当と追加必要量を調べて保存する。
 
@@ -904,34 +927,48 @@ def ensure_host_encryption(config: dict) -> None:
         time.sleep(10)
 
 
-def register_providers(config: dict) -> None:
+def register_providers(config: dict) -> dict:
     """必要なResource Providerとホスト暗号化機能を登録し、登録完了を待つ。
 
     企業の別サブスクでも前提を取りこぼさないよう、手作業だけに依存しない。
     待機期限はこの操作の上限であり、環境の自動撤去期限ではない。
     """
-    pending = []
-    for namespace in PROVIDERS:
-        response = _registration_run(["az", "provider", "show", "--namespace", namespace,
-                        "--subscription", config["subscriptionId"], "-o", "json"],
-                        namespace=namespace, stage="provider-show")
-        if response.get("registrationState") != "Registered":
-            _registration_run(["az", "provider", "register", "--namespace", namespace,
-                 "--subscription", config["subscriptionId"], "-o", "json"],
-                 namespace=namespace, stage="provider-register")
-            pending.append(namespace)
+    def provider_command(namespace: str, operation: str, stage: str):
+        return _registration_run(
+            ["az", "provider", operation, "--namespace", namespace,
+             "--subscription", config["subscriptionId"], "-o", "json"],
+            namespace=namespace, stage=stage,
+        )
+
+    def provider_state(namespace: str, stage: str) -> str:
+        response = provider_command(namespace, "show", stage)
+        state = response.get("registrationState") if isinstance(response, dict) else None
+        if not isinstance(state, str) or state not in PROVIDER_STATES:
+            raise DeploymentError(f"Resource provider registration state could not be verified: {namespace} ({stage}). "
+                                  "Infrastructure deployment has not started")
+        return state
+
     # Provider登録の待機上限であり、環境の寿命や自動撤去を制御する時間ではない。
     deadline = time.monotonic() + 1800
+    initial = {namespace: provider_state(namespace, "provider-show") for namespace in PROVIDERS}
+    pending = {namespace: state for namespace, state in initial.items() if state != "Registered"}
+    requested = []
     while pending:
-        pending = [namespace for namespace in pending if _registration_run([
-            "az", "provider", "show", "--namespace", namespace,
-            "--subscription", config["subscriptionId"], "-o", "json"
-        ], namespace=namespace, stage="provider-poll").get("registrationState") != "Registered"]
+        for namespace, state in pending.items():
+            if state in {"NotRegistered", "Unregistered"} and namespace not in requested:
+                provider_command(namespace, "register", "provider-register")
+                requested.append(namespace)
+        pending = {namespace: state for namespace in pending
+                   if (state := provider_state(namespace, "provider-poll")) != "Registered"}
         if pending:
             if time.monotonic() >= deadline:
-                raise DeploymentError("Resource provider registration is still pending. Infrastructure deployment has not started")
+                raise DeploymentError("Resource provider registration is still pending: "
+                                      + ", ".join(pending) + ". Infrastructure deployment has not started")
             time.sleep(10)
     ensure_host_encryption(config)
+    return {"initialStates": initial, "registrationRequested": requested,
+            "verifiedRegistered": list(PROVIDERS),
+            "hostEncryptionPrepared": bool(config.get("management", {}).get("encryptionAtHost", False))}
 
 
 def prepare_diagnostic_settings(config: dict, transport: ArmTransport, phase: str, preserve_collection=False) -> dict:
@@ -1306,8 +1343,6 @@ def _preprovision(config: dict) -> None:
     """
     # 第1段階: ローカルで失敗を検出する。ファイルや依存関係の不足で
     # 有料リソースを作ってから停止することを避ける。
-    from operations.common import lock_environment
-
     _assert_current_apim_instance(config)
     _read_application_infrastructure_checkpoint(config)
     state_path = local_paths(config, ROOT).state / "latest.json"
@@ -1415,8 +1450,7 @@ def _preprovision(config: dict) -> None:
     # 引き渡し、成功後またはhook失敗時にこの生成ファイルを回収する。
     verify_core_network_before_deployment(config, transport)
     core_diagnostics = prepare_diagnostic_settings(config, transport, "core")
-    with lock_environment(local_paths(config, ROOT)):
-        secrets["firewallTlsInspection"] = _firewall_ca(config, transport).prepare(firewall_ca_image, core_diagnostics)
+    secrets["firewallTlsInspection"] = _firewall_ca(config, transport).prepare(firewall_ca_image, core_diagnostics)
     existing_nsg_names = discover_existing_network_security_groups(config, transport)
     existing_routes = discover_existing_route_table_routes(config, transport)
     existing_apim_custom_properties = {}
@@ -1443,11 +1477,15 @@ def _preprovision(config: dict) -> None:
 
 def preprovision(config: dict) -> None:
     """構築前処理を呼び、途中失敗時には生成した秘密入りARM入力ファイルを回収する。"""
-    try:
-        _preprovision(config)
-    except BaseException:
-        local_paths(config, ROOT).parameters.unlink(missing_ok=True)
-        raise
+    from operations.common import lock_environment
+
+    workspace = local_paths(config, ROOT)
+    with lock_environment(workspace):
+        try:
+            _preprovision(config)
+        except BaseException:
+            workspace.parameters.unlink(missing_ok=True)
+            raise
 
 
 def waiting_for_appgw_certificate_role(error):
@@ -1667,8 +1705,8 @@ def main(argv=None) -> int:
     from operations.common import OperationError
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("validate", "capacity", "clear-inputs", "preprovision", "postprovision",
-                                            "finish-firewall-ca", "predown", "postdown"))
+    parser.add_argument("command", choices=("validate", "capacity", "register-providers", "clear-inputs",
+                                            "preprovision", "postprovision", "finish-firewall-ca", "predown", "postdown"))
     parser.add_argument("--config", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
@@ -1677,9 +1715,11 @@ def main(argv=None) -> int:
         validate_parameters = None
         if args.command in ("validate", "preprovision"):
             validate_parameters = lambda config: _validate_parameter_registrations(config, source)
-        foundation_commands = ("capacity", "clear-inputs", "preprovision", "postprovision", "finish-firewall-ca", "predown", "postdown")
-        config = load_configuration(source, validate_parameters=validate_parameters,
-                                    foundation_only=args.command in foundation_commands)
+        foundation_commands = ("capacity", "clear-inputs", "preprovision",
+                               "postprovision", "finish-firewall-ca", "predown", "postdown")
+        config = (provider_registration_scope(source) if args.command == "register-providers"
+                  else load_configuration(source, validate_parameters=validate_parameters,
+                                          foundation_only=args.command in foundation_commands))
         workspace = local_paths(config, ROOT)
         workspace.checked(source)
         workspace.check_selection(config)
@@ -1687,7 +1727,7 @@ def main(argv=None) -> int:
             workspace.parameters.unlink(missing_ok=True)
             print("Generated credential inputs removed. Protected source files are unchanged.")
             return 0
-        if args.command != "validate":
+        if args.command not in ("validate", "register-providers"):
             workspace.ensure()
         if args.command == "validate":
             print(json.dumps({"valid": True, "resourceGroups": config["resourceGroupNames"], "apiPublicationStatus": config["apiPublicationStatus"]}))
@@ -1697,6 +1737,13 @@ def main(argv=None) -> int:
             path = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-monitoring?api-version=2022-09-01"
             previous = require_success(transport.request("GET", path), "Read prior monitoring deployment", allowed=(200, 404))
             report = capacity_preflight(config, transport, previous.get("properties", {}).get("outputs", {}))
+            print(json.dumps(report))
+        elif args.command == "register-providers":
+            from operations.common import lock_environment
+
+            with lock_environment(workspace):
+                azure_preflight(config)
+                report = register_providers(config)
             print(json.dumps(report))
         elif args.command == "preprovision":
             preprovision(config)
