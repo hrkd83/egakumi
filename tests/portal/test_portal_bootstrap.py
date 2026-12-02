@@ -199,13 +199,22 @@ class PortalBootstrapBicepTests(unittest.TestCase):
         resources = network['properties']['template']['resources']
         if isinstance(resources, dict):
             resources = resources.values()
-        endpoint = next(r for r in resources if r['type'] == 'Microsoft.Network/privateEndpoints')
+        registry_link = next(r for r in resources if r['type'] == 'Microsoft.Resources/deployments'
+                             and 'registryId' in r['properties']['parameters'])
+        self.assertEqual(registry_link['properties']['parameters']['registryId']['value'], "[parameters('registryId')]")
+        endpoint_module = next(r for r in registry_link['properties']['template']['resources']
+                               if r['type'] == 'Microsoft.Resources/deployments'
+                               and 'serviceId' in r['properties']['parameters'])
+        self.assertEqual(endpoint_module['properties']['parameters']['serviceId']['value'], "[parameters('registryId')]")
+        endpoint = next(r for r in endpoint_module['properties']['template']['resources']
+                        if r['type'] == 'Microsoft.Network/privateEndpoints')
         self.assertEqual(endpoint['properties']['privateLinkServiceConnections'][0]['properties']['privateLinkServiceId'],
-                         "[parameters('registryId')]")
+                         "[parameters('serviceId')]")
         self.assertTrue(any('portal-network' in item for item in module('portal')['dependsOn']))
         exported_plan = main['outputs']['gatewayPlan']['value']
         self.assertIn("'portalBackendHost', reference(", exported_plan)
-        self.assertIn(".outputs.appHost.value", exported_plan)
+        self.assertIn(".outputs.backendHost.value", exported_plan)
+        self.assertIn(".outputs.plan.value.backendHost", exported_plan)
         ingress = compile_bicep('infra/modules/ingress/public-ingress.bicep')
         gateway = next(item for item in ingress['resources']
                        if 'portalBackendHost' in item.get('properties', {}).get('parameters', {}))
@@ -214,6 +223,26 @@ class PortalBootstrapBicepTests(unittest.TestCase):
         portal_output = main['outputs']['portal']['value']
         for key in ('registryResourceGroup', 'pullIdentityResourceGroup', 'networkResourceGroup'):
             self.assertIn(key, portal_output)
+
+    def test_backend_hosts_use_aca_routes_to_the_workloads(self):
+        portal = next(r['properties']['template'] for r in self.templates['main']['resources']
+                      if 'existingPortalApp' in r.get('properties', {}).get('parameters', {}))
+        audit = compile_bicep('infra/modules/audit/workloads.bicep')
+        for template, target in ((portal, "[variables('applicationName')]"), (audit, "[parameters('plan').appName]")):
+            with self.subTest(target=target):
+                route, = (r for r in template['resources']
+                          if r['type'] == 'Microsoft.App/managedEnvironments/httpRouteConfigs')
+                self.assertEqual(route['apiVersion'], '2026-01-01')
+                self.assertNotIn('condition', route)
+                self.assertEqual(route['properties']['rules'], [{
+                    'routes': [{'match': {'prefix': '/'}}], 'targets': [{'containerApp': target}],
+                }])
+                self.assertTrue(any('Microsoft.App/containerApps' in item for item in route['dependsOn']))
+                self.assertIn('.fqdn', template['outputs']['backendHost']['value'])
+        network = next(r['properties']['template'] for r in self.templates['main']['resources']
+                       if 'portalBackendHost' in r.get('properties', {}).get('parameters', {}))
+        for key in ('portalBackendHost', 'auditBackendHost'):
+            self.assertEqual(network['parameters'][key]['maxLength'], 63)
 
     def test_real_app_updates_the_same_ca_and_adds_application_health_checks(self):
         app, = [r for r in self.templates["app"]["resources"] if r["type"] == "Microsoft.App/containerApps"]

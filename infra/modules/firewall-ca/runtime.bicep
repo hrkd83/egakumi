@@ -173,7 +173,7 @@ resource stateReadRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if
   properties: {
     type: 'CustomRole'
     roleName: 'Firewall CA state reader ${resourceGroup().name}'
-    description: 'Read the dedicated CA state or renewal request blobs.'
+    description: 'Read the dedicated CA state blobs.'
     assignableScopes: [resourceGroup().id]
     permissions: [{ dataActions: ['Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'] }]
   }
@@ -209,13 +209,14 @@ resource schedulerRequestAssignment 'Microsoft.Authorization/roleAssignments@202
   }
 }
 
+var blobDataReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')
 resource issuerRequestAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!isBootstrap) {
-  name: guid(requestContainer.id, workers[1].id, stateReadRole!.id)
+  name: guid(requestContainer.id, workers[1].id, blobDataReaderRoleId)
   scope: requestContainer
   properties: {
     principalId: workers[1].properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: stateReadRole!.id
+    roleDefinitionId: blobDataReaderRoleId
   }
 }
 
@@ -223,6 +224,7 @@ var targets = [
   { kind: 'firewallPolicy', id: firewallPolicyResourceId }
   { kind: 'firewall', id: firewallResourceId }
   { kind: 'applicationGateway', id: appGatewayResourceId }
+  { kind: 'firewallIdentity', id: caTrust.firewallIdentityResourceId }
 ]
 
 module corePermissions './core-control-plane.bicep' = [for target in targets: if (!isBootstrap) {

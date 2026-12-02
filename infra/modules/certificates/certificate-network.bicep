@@ -88,7 +88,6 @@ var certificateRules = [
   { name: 'allow-mcr-egress', priority: 324, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['MicrosoftContainerRegistry'], ports: ['443'] }
   { name: 'allow-afd-first-party-egress', priority: 325, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['AzureFrontDoor.FirstParty'], ports: ['443'] }
   { name: 'allow-firewall-routed-https-egress', priority: 326, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['Internet'], ports: ['443'] }
-  { name: 'allow-platform-dns-egress', priority: 327, direction: 'Outbound', protocol: '*', source: [subnetPrefixes.certificate], target: ['AzurePlatformDNS'], ports: ['53'] }
   { name: 'allow-regional-registry-storage-egress', priority: 328, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: [regionalRegistryStorage], ports: ['443'] }
 ]
 

@@ -165,6 +165,59 @@ class MemoryState:
         return self.read()
 
 
+class BackendHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.subscription = "00000000-0000-0000-0000-000000000000"
+        self.ctx = apply._ApplyContext.__new__(apply._ApplyContext)
+        self.ctx.trust = {"subscriptionId": self.subscription, "location": "fixture-region"}
+        self.ctx.appgw = "/synthetic/appgw"
+        self.ctx.http = Mock()
+        self.ctx.token = Mock(return_value="fixture-token")
+        self.location = (
+            f"{apply.ARM_ORIGIN}/subscriptions/{self.subscription}/providers/Microsoft.Network"
+            "/locations/fixture-region/operationResults/sample"
+        )
+
+    def test_polls_original_location_after_pending_bodies(self):
+        url = f"{self.location}?statusToken=first%2bsecond&api-version=2025-01-01&additional="
+        report = {"backendAddressPools": []}
+        self.ctx.http.request.side_effect = [
+            (202, {"location": url}, b'"Accepted"'),
+            (202, {}, b"false"),
+            (200, {}, json.dumps(report).encode()),
+        ]
+        with patch.object(apply.time, "sleep"):
+            self.assertEqual(self.ctx.backend_health(), report)
+        self.assertEqual([record.args for record in self.ctx.http.request.call_args_list], [
+            ("POST", f"{apply.ARM_ORIGIN}{self.ctx.appgw}/backendhealth?api-version={apply.NETWORK_API}"),
+            ("GET", url),
+            ("GET", url),
+        ])
+
+    def test_refuses_locations_outside_the_operation_scope(self):
+        url = f"{self.location}?api-version=2025-01-01"
+        invalid = (
+            url.replace(apply.ARM_ORIGIN, "https://example.com"),
+            url.replace("://", "://@", 1),
+            url.replace(self.subscription, "11111111-1111-1111-1111-111111111111"),
+            url.replace("fixture-region", "different-region"),
+            url.replace("operationResults", "operations"),
+            url + "#fragment",
+            url + "&API-version=2025-01-01",
+            self.location + "?statusToken=fixture",
+            self.location + "?api-version=fixture",
+        )
+        for location in invalid:
+            with self.subTest(location=location):
+                with self.assertRaisesRegex(apply.ApplyError, "unsupported polling location"):
+                    self.ctx._poll_url(location)
+
+    def test_final_response_requires_a_health_object(self):
+        self.ctx.http.request.return_value = (200, {}, b'"Accepted"')
+        with self.assertRaisesRegex(apply.ApplyError, "expected metadata"):
+            self.ctx.backend_health()
+
+
 class FirewallCaApplyTests(unittest.TestCase):
     def setUp(self):
         self.state = MemoryState(staged())

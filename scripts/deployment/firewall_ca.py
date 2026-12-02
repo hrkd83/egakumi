@@ -43,6 +43,17 @@ def rehearsal_policy(trust):
     return {"intervalDays": interval}
 
 
+def _deployment_outputs(properties):
+    outputs = properties.get("outputs")
+    if outputs is None:
+        return {}
+    if not isinstance(outputs, dict) or any(
+        not isinstance(output, dict) or "value" not in output for output in outputs.values()
+    ):
+        raise DeploymentError("Firewall CA deployment returned invalid outputs")
+    return {key: output["value"] for key, output in outputs.items()}
+
+
 class FirewallCa:
     def __init__(self, config, transport, run, infra, private_file, protected_json):
         self.config = config
@@ -94,7 +105,7 @@ class FirewallCa:
         properties = item.get("properties", {})
         if properties.get("provisioningState") != "Succeeded":
             return None
-        return {key: value["value"] for key, value in properties["outputs"].items()}
+        return _deployment_outputs(properties)
 
     def _deploy(self, name, file, *, group=None, subscription=False, **params):
         values = {"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
@@ -111,7 +122,7 @@ class FirewallCa:
         properties = deployment["properties"]
         if properties["provisioningState"] != "Succeeded":
             raise DeploymentError("Firewall CA deployment did not reach Succeeded")
-        return {key: value["value"] for key, value in properties["outputs"].items()}
+        return _deployment_outputs(properties)
 
     def _seed(self, bootstrap):
         config = self.config

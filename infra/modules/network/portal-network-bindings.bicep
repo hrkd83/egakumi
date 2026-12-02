@@ -10,9 +10,12 @@ param agwRouteTableName string
 param firewallIp string
 param firewallPolicyName string
 param apimGatewayFqdn string
+@minLength(4)
+@maxLength(63)
 param portalBackendHost string
 param agwNsgName string
 param agwPrefix string
+@maxLength(63)
 param auditBackendHost string = ''
 param auditDefaultDomain string = ''
 param auditStaticIp string = ''

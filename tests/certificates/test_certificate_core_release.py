@@ -8,6 +8,7 @@ from unittest import mock
 
 from tests.support.lifecycle_fixtures import fixture, normalize_configuration
 from deployment import lifecycle
+from deployment.helpers import payload_audit
 from deployment.helpers.portal_gateway import gateway_id
 
 
@@ -167,6 +168,41 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             'prepared-state', 'issue', 'audit-workloads', 'prepared-state',
             'appgw', 'audit-backend', 'live-tls', 'ingress-settings', 'public-dns', 'published-state',
         ])
+
+    def test_audit_workloads_verify_the_route_returned_by_azure(self):
+        config, outputs = self.config, self.outputs
+        stem = config['resourceStem']
+        group = config['resourceGroupNames']['svc']
+        app_scope = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{group}/providers/Microsoft.App"
+        environment_name = f'cae-{stem}-audit'
+        environment_id = f'{app_scope}/managedEnvironments/{environment_name}'
+        app_name, job_name = f'ca-{stem}-audit', f'caj-{stem}-audit-index'
+        host = 'aud.aca.example.com'
+        route_id = environment_id + '/httpRouteConfigs/aud'
+        outputs['payloadAuditBootstrap'] = {'resourceGroup': group, 'plan': {
+            'environmentName': environment_name, 'environmentId': environment_id,
+            'appName': app_name, 'jobName': job_name, 'registryServer': f"acr{stem.replace('-', '')}.azurecr.io",
+            'backendRouteName': 'aud', 'backendHost': host, 'defaultDomain': 'aca.example.com',
+        }}
+        outputs['gatewayPlan']['auditBackendHost'] = host
+        verified = {'relayId': f'{app_scope}/containerApps/{app_name}', 'indexJobId': f'{app_scope}/jobs/{job_name}',
+                    'backendRouteId': route_id, 'backendHost': host}
+        for wrong in ({}, {'backendRouteId': environment_id + '/httpRouteConfigs/different'},
+                      {'backendHost': 'other.aca.example.com'}):
+            with self.subTest(wrong=wrong):
+                returned = {key: {'value': value} for key, value in {**verified, **wrong}.items()}
+                transport = mock.Mock()
+                transport.request.side_effect = lambda method, path, body: {'statusCode': 200, 'body': {
+                    'id': path.split('?')[0], 'properties': {'provisioningState': 'Succeeded', 'outputs': returned},
+                }}
+                with mock.patch.object(payload_audit, '_build_image', return_value='sha256:' + 'b' * 64), \
+                     mock.patch.object(lifecycle, 'run', return_value={}):
+                    if wrong:
+                        with self.assertRaisesRegex(ValueError, 'differ from the selected environment'):
+                            payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
+                    else:
+                        deployed = payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
+                        self.assertEqual(deployed['backendRouteId'], route_id)
 
     def test_unhealthy_audit_backend_leaves_dns_pending(self):
         self.assertEqual(self.finish(audit_enabled=True, audit_health_error=True), [

@@ -99,11 +99,18 @@ module blobLink './certificate-blob-link.bicep' = {
   dependsOn: [registryLink]
 }
 
-output dependencies object = union(network.outputs, {
+output dependencies object = {
+  virtualNetworkResourceId: network.outputs.virtualNetworkResourceId
+  privateEndpointSubnetResourceId: network.outputs.privateEndpointSubnetResourceId
+  vaultPrivateDnsZoneResourceId: network.outputs.vaultPrivateDnsZoneResourceId
+  workerSubnetResourceId: network.outputs.workerSubnetResourceId
+  workerSubnetPrefix: network.outputs.workerSubnetPrefix
+  workerRouteTableResourceId: network.outputs.workerRouteTableResourceId
+  workerNetworkSecurityGroupResourceId: network.outputs.workerNetworkSecurityGroupResourceId
   certificateRegistryId: registry.outputs.id
   certificateStorageAccountId: certificateStorage.outputs.storageAccountId
   logAnalyticsResourceId: resourceId(subscription().subscriptionId, 'rg-${stem}-monitor', 'Microsoft.OperationalInsights/workspaces', 'law-${stem}')
   imagePullIdentityId: certificateIdentities.outputs.pull.id
   registryPrivateEndpointResourceId: registryLink.outputs.id
   blobPrivateEndpointResourceId: blobLink.outputs.id
-})
+}
