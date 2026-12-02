@@ -81,18 +81,22 @@ class IssuanceTests(unittest.TestCase):
         return Memory(worker._request_for(active))
 
     def mock_issuance(self, slot, *, lose_merge_reply=False, lose_create_reply=False,
-                      changed_csr=False, stale_latest=False, reject_once=None):
+                      changed_csr=False, stale_latest=False, reject_once=None,
+                      pending_alias=False, current_operation=None):
         path = f"certificates/{SLOT_NAMES[slot]}"
         cert = signed_cert(slot, "3", f"new-synthetic-der-{slot}".encode("ascii"))
+        started = False
         completed = False
 
         def request(method, endpoint, body=None, **kwargs):
-            nonlocal completed, reject_once
+            nonlocal started, completed, reject_once
             if method == "POST" and reject_once is not None and endpoint == f"{path}/{reject_once}":
                 reject_once = None
                 raise worker._VaultResponseError(429)
             if endpoint == f"{path}/pending":
                 if kwargs.get("pending_id") is None:
+                    if pending_alias and started and not completed:
+                        return current_operation if current_operation is not None else pending(slot)
                     return None
                 self.assertEqual(kwargs["pending_id"], "3" * 32)
                 return pending(slot, status="completed" if completed else "inProgress",
@@ -103,6 +107,7 @@ class IssuanceTests(unittest.TestCase):
                 self.assertEqual(self.state.document["issuance"]["phase"], "create-requested")
                 if lose_create_reply:
                     raise SharedStateError("simulated lost create response")
+                started = True
                 return pending(slot)
             if endpoint == f"{path}/policy":
                 return worker._intermediate_policy(slot)
@@ -118,6 +123,13 @@ class IssuanceTests(unittest.TestCase):
                 return cert
             self.fail(f"unexpected Vault request {method} {endpoint}")
 
+        if pending_alias:
+            def certificate(selected, **kwargs):
+                if selected == slot and started and not completed:
+                    raise worker._IncompleteCertificateAlias("The synthetic alias is awaiting publication")
+                return self.vaults.get(selected)
+
+            self.vault.certificate.side_effect = certificate
         self.vault.request.side_effect = request
         return cert
 
@@ -150,6 +162,58 @@ class IssuanceTests(unittest.TestCase):
             self.assertTrue(self.issue(Memory(worker._request_for(self.state.document["active"]))))
         self.assertEqual(self.state.document["candidate"], worker._entry("b", b))
         self.assertEqual(self.state.document["active"], worker._entry("a", a))
+
+    def test_pending_latest_alias_does_not_block_initial_certificate(self):
+        self.state.document["request"] = worker._request_for(None)
+        a = self.mock_issuance("a", pending_alias=True)
+        with (patch.object(worker, "_signing_key", return_value={}),
+              patch.object(worker, "_crypto", return_value={"certificate": a["cer"]})):
+            self.assertTrue(self.issue(None, first_run=True))
+        self.assertEqual(self.state.document["active"], worker._entry("a", a))
+        self.assertIsNone(self.state.document["issuance"])
+
+    def test_pending_latest_alias_resumes_against_the_pinned_prior_certificate(self):
+        requests = self.setup_request(slot="a", previous=True)
+        prior = self.state.document["slots"]["b"]
+        b = self.mock_issuance("b", pending_alias=True)
+        with (patch.object(worker, "_signing_key", return_value={}),
+              patch.object(worker, "_crypto", side_effect=SharedStateError("interrupted verification"))):
+            with self.assertRaisesRegex(SharedStateError, "interrupted verification"):
+                self.issue(requests)
+        self.assertEqual(self.state.document["issuance"]["phase"], "pending-confirmed")
+        with (patch.object(worker, "_signing_key", return_value={}),
+              patch.object(worker, "_crypto", return_value={"certificate": b["cer"]})):
+            self.assertTrue(self.issue(requests))
+        self.assertIn(prior, [call.args[0] for call in self.vault.pinned_certificate.call_args_list])
+        self.assertEqual(self.state.document["candidate"], worker._entry("b", b))
+        path = f"certificates/{SLOT_NAMES['b']}"
+        self.assertEqual([call.args[1] for call in self.vault.request.call_args_list if call.args[0] == "POST"],
+                         [f"{path}/create", f"{path}/pending/merge"])
+
+    def test_pending_latest_alias_refuses_an_unrelated_current_operation_or_csr(self):
+        cases = ((pending("b", request_id="4" * 32), "different or canceled pending"),
+                 (pending("b", csr="ZWZnaA"), "does not match its protected journal"))
+        for current, message in cases:
+            with self.subTest(message=message):
+                self.setUp()
+                requests = self.setup_request(slot="a")
+                b = self.mock_issuance("b", pending_alias=True, current_operation=current)
+                with (patch.object(worker, "_signing_key", return_value={}),
+                      patch.object(worker, "_crypto", return_value={"certificate": b["cer"]})):
+                    with self.assertRaisesRegex(SharedStateError, message):
+                        self.issue(requests)
+                self.assertEqual(self.state.document["issuance"]["phase"], "signed")
+                self.assertIsNone(self.state.document["candidate"])
+                posts = [call.args[1] for call in self.vault.request.call_args_list if call.args[0] == "POST"]
+                self.assertEqual(posts, [f"certificates/{SLOT_NAMES['b']}/create"])
+
+    def test_incomplete_alias_without_an_issuance_journal_cannot_start_a_create(self):
+        requests = self.setup_request(slot="a")
+        self.vault.certificate.side_effect = [self.vaults["a"], worker._IncompleteCertificateAlias("pending")]
+        with self.assertRaises(worker._IncompleteCertificateAlias):
+            self.issue(requests)
+        self.vault.request.assert_not_called()
+        self.assertIsNone(self.state.document["issuance"])
 
     def test_a_after_b_recovers_from_ambiguous_merge_without_reissuing(self):
         requests = self.setup_request(slot="b", previous=True)
@@ -302,6 +366,25 @@ class IssuanceTests(unittest.TestCase):
             with self.assertRaisesRegex(SharedStateError, "exact Key Vault"):
                 vault.request("POST", f"certificates/{SLOT_NAMES['a']}/pending", pending_id="3" * 32)
         read.assert_called_once()
+
+    def test_certificate_client_distinguishes_a_pending_alias_from_a_published_version(self):
+        vault = worker.Vault(VAULT, lambda _: "synthetic-token")
+        certificate = signed_cert("b", "3", b"synthetic-published-certificate")
+        incomplete = {"id": certificate["id"]}
+        with patch.object(vault, "request", return_value=incomplete):
+            with self.assertRaises(worker._IncompleteCertificateAlias):
+                vault.certificate("b", missing=True)
+            with self.assertRaisesRegex(SharedStateError, "unexpected versioned CA identifier") as caught:
+                vault.certificate("b", version="3" * 32)
+            self.assertNotIsInstance(caught.exception, worker._IncompleteCertificateAlias)
+        malformed = ({"cer": certificate["cer"]}, {**incomplete, "cer": certificate["cer"]},
+                     {**certificate, "cer": ""}, {**certificate, "attributes": {"enabled": False}},
+                     {**certificate, "sid": signed_cert("b", "4", b"other")["sid"]})
+        for response in malformed:
+            with (self.subTest(fields=sorted(response)), patch.object(vault, "request", return_value=response),
+                  self.assertRaises(SharedStateError) as caught):
+                vault.certificate("b")
+            self.assertNotIsInstance(caught.exception, worker._IncompleteCertificateAlias)
 
     def test_scheduler_and_signer_keep_exact_rehearsal_marker(self):
         rehearsal = self.dev_rehearsal()

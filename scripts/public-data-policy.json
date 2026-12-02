@@ -28,6 +28,7 @@
     "ca7f3f0b-7d91-482c-8e09-c5d840d0eac5": "Public Microsoft first-party Log Analytics API application ID documented at https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-troubleshoot-log",
     "e406a681-f3d4-42a8-90b6-c2b029497af1": "Public Microsoft first-party Azure Storage application ID documented at https://github.com/microsoft/mcp/blob/main/servers/Azure.Mcp.Server/azd-templates/api-permissions.md",
     "eadc314b-1a2d-4efa-be10-5d325db5065e": "Public Azure built-in RBAC role definition; not a deployment identity",
+    "f1a07417-d97a-45cb-824c-7a7467783830": "Managed Identity Operator built-in RBAC role definition documented at https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/identity#managed-identity-operator",
     "f2dc8367-1007-4938-bd23-fe263f013447": "Public Azure built-in RBAC role definition; not a deployment identity",
     "fb879df8-f326-4884-b1cf-06f3ad86be52": "Public Azure built-in RBAC role definition; not a deployment identity"
   },

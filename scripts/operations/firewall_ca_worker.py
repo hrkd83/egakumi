@@ -44,6 +44,10 @@ class _VaultWriteNotSent(SharedStateError):
     """Local authorization failed before sending a Vault mutation."""
 
 
+class _IncompleteCertificateAlias(SharedStateError):
+    """The latest alias has a versioned certificate ID but no published certificate or PFX."""
+
+
 def managed_identity_token(audience):
     if audience.rstrip("/") not in {VAULT_AUDIENCE, STORAGE_AUDIENCE.rstrip("/"),
                                     "https://management.azure.com"}:
@@ -140,11 +144,14 @@ class Vault:
         info = self.request("GET", path, missing=missing)
         if info is None:
             return None
-        selected = self.version(info["id"], "certificates", name)
-        secret_version = self.version(info["sid"], "secrets", name)
+        selected = self.version(info.get("id"), "certificates", name)
+        if version is None and "sid" not in info and info.get("cer") in (None, ""):
+            raise _IncompleteCertificateAlias("The latest Key Vault certificate does not have a published PFX yet")
+        secret_version = self.version(info.get("sid"), "secrets", name)
+        attributes = info.get("attributes")
         if (selected != secret_version or (version and selected != version)
                 or not isinstance(info.get("cer"), str) or not info["cer"]
-                or info["attributes"]["enabled"] is not True):
+                or not isinstance(attributes, dict) or attributes.get("enabled") is not True):
             raise SharedStateError("Key Vault certificate and PFX version do not match")
         return info
 
@@ -317,7 +324,7 @@ def _issuance_receipt(lease, snapshot, **details):
     return lease.replace(snapshot, {**snapshot.document, "issuance": issuance})
 
 
-def _check_issuance(document, issuance, slot, expected_prior, recent):
+def _check_issuance(document, issuance, slot, expected_prior):
     if (not isinstance(issuance, dict) or issuance.get("requestId") != document["request"]["id"]
             or issuance.get("slot") != slot or issuance.get("priorSecretId") != expected_prior
             or issuance.get("phase") not in _ISSUANCE_PHASES):
@@ -334,16 +341,38 @@ def _check_issuance(document, issuance, slot, expected_prior, recent):
                 (not digest or not isinstance(issuance.get("publicCertificate"), str)
                  or not issuance["publicCertificate"]))):
         raise SharedStateError("The issuance journal has no exact signed CSR identity")
+
+
+def _check_issuance_version(issuance, expected_prior, recent):
     recent_id = recent["sid"] if recent else None
     if recent_id != expected_prior and (
-        phase != "merge-requested" or not recent
+        issuance["phase"] != "merge-requested" or not recent
         or certificate_digest(recent["cer"]) != certificate_digest(issuance["publicCertificate"])
     ):
         raise SharedStateError("The inactive slot has an unrecognized certificate version")
 
 
-def _check_inactive_version(vault, slot, expected):
-    latest = vault.certificate(slot, missing=True)
+def _inactive_certificate(vault, slot, prior, issuance, *, clock_sleep):
+    try:
+        return vault.certificate(slot, missing=True)
+    except _IncompleteCertificateAlias:
+        if issuance is None or issuance["phase"] not in {"pending-confirmed", "signed"}:
+            raise
+        path = f"certificates/{SLOT_NAMES[slot]}"
+        _, digest = _read_pending_csr(vault, path, issuance, phase="inprogress", clock_sleep=clock_sleep)
+        # The current alias must still refer to the journaled operation. The
+        # request-ID lookup alone can also return an older operation.
+        current = vault.request("GET", f"{path}/pending", missing=True)
+        _pending_operation(vault, path, current, expected_id=issuance["pendingId"])
+        csr = current.get("csr")
+        if (str(current.get("status", "")).casefold() != "inprogress"
+                or not isinstance(csr, str) or not csr or certificate_digest(csr) != digest):
+            raise SharedStateError("The current pending CSR does not match its protected journal")
+        return vault.pinned_certificate(prior) if prior is not None else None
+
+
+def _check_inactive_version(vault, slot, expected, *, prior=None, issuance=None, clock_sleep=time.sleep):
+    latest = _inactive_certificate(vault, slot, prior, issuance, clock_sleep=clock_sleep)
     if (latest["sid"] if latest else None) != expected:
         raise SharedStateError("The inactive slot changed before the selected Key Vault operation")
 
@@ -353,10 +382,13 @@ def _publish_slot(lease, snapshot, trust, root, vault, slot, *, verify_policy, c
     active = document["active"]
     path = f"certificates/{SLOT_NAMES[slot]}"
     profile = _intermediate_policy(slot)
-    recent = vault.certificate(slot, missing=True)
     prior = document.get("slots", {}).get(slot)
     expected_prior = certificate_entry(prior, vault.origin)["secretId"] if prior else None
-    if document["issuance"] is None:
+    issuance = document["issuance"]
+    if issuance is not None:
+        _check_issuance(document, issuance, slot, expected_prior)
+    recent = _inactive_certificate(vault, slot, prior, issuance, clock_sleep=clock_sleep)
+    if issuance is None:
         if (recent["sid"] if recent else None) != expected_prior:
             raise SharedStateError("Latest inactive certificate is not the recorded prior version")
         previous_op = vault.request("GET", f"{path}/pending", missing=True)
@@ -387,8 +419,9 @@ def _publish_slot(lease, snapshot, trust, root, vault, slot, *, verify_policy, c
         snapshot = _issuance_receipt(
             lease, snapshot, phase="pending-confirmed", pendingId=pending_id, csrSha256=csr_sha,
         )
-    issuance = snapshot.document["issuance"]
-    _check_issuance(snapshot.document, issuance, slot, expected_prior, recent)
+        issuance = snapshot.document["issuance"]
+        _check_issuance(snapshot.document, issuance, slot, expected_prior)
+    _check_issuance_version(issuance, expected_prior, recent)
     if issuance["phase"] == "pending-confirmed":
         _, csr_sha = _read_pending_csr(vault, path, issuance, phase="inprogress", clock_sleep=clock_sleep)
         if issuance["csrSha256"] is None:
@@ -412,7 +445,8 @@ def _publish_slot(lease, snapshot, trust, root, vault, slot, *, verify_policy, c
         if active:
             verify_policy(trust, active)
         _read_pending_csr(vault, path, issuance, phase="inprogress", clock_sleep=clock_sleep)
-        _check_inactive_version(vault, slot, expected_prior)
+        _check_inactive_version(vault, slot, expected_prior, prior=prior, issuance=issuance,
+                                clock_sleep=clock_sleep)
         lease.verify_held()
         snapshot = _issuance_receipt(lease, snapshot, phase="merge-requested")
         issuance = snapshot.document["issuance"]

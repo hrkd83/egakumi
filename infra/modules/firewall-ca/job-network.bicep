@@ -43,7 +43,6 @@ var workerRules = concat([
   { name: 'aca-load-balancer', direction: 'Inbound', priority: 100, access: 'Allow', protocol: 'Tcp', source: 'AzureLoadBalancer', destination: firewallCaSubnetPrefix, port: '30000-32767' }
   { name: 'aca-internal-inbound', direction: 'Inbound', priority: 110, access: 'Allow', protocol: '*', source: firewallCaSubnetPrefix, destination: firewallCaSubnetPrefix, port: '*' }
   { name: 'aca-internal-outbound', direction: 'Outbound', priority: 100, access: 'Allow', protocol: '*', source: firewallCaSubnetPrefix, destination: firewallCaSubnetPrefix, port: '*' }
-  { name: 'azure-dns', direction: 'Outbound', priority: 120, access: 'Allow', protocol: '*', source: firewallCaSubnetPrefix, destination: 'AzurePlatformDNS', port: '53' }
   { name: 'deny-other-inbound', direction: 'Inbound', priority: 4096, access: 'Deny', protocol: '*', source: '*', destination: '*', port: '*' }
   { name: 'deny-other-outbound', direction: 'Outbound', priority: 4096, access: 'Deny', protocol: '*', source: '*', destination: '*', port: '*' }
 ], platformRules)

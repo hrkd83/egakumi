@@ -122,12 +122,22 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
     group_id = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/" + svc_group
     plan = bootstrap["plan"]
     app_name, job_name = "ca-" + stem + "-audit", "caj-" + stem + "-audit-index"
-    expected = {"relayId": group_id + "/providers/Microsoft.App/containerApps/" + app_name,
-                "indexJobId": group_id + "/providers/Microsoft.App/jobs/" + job_name}
+    environment_name = "cae-" + stem + "-audit"
+    environment_id = group_id + "/providers/Microsoft.App/managedEnvironments/" + environment_name
+    route_name = plan.get("backendRouteName")
+    backend_host = plan.get("backendHost")
     if (bootstrap["resourceGroup"] != svc_group or plan["appName"] != app_name or plan["jobName"] != job_name
-            or plan["environmentId"].casefold() != (group_id + "/providers/Microsoft.App/managedEnvironments/cae-" + stem + "-audit").casefold()
+            or plan["environmentName"] != environment_name or plan["environmentId"].casefold() != environment_id.casefold()
             or plan["registryServer"] != "acr" + stem.replace("-", "") + ".azurecr.io"):
         raise ValueError("Audit workloads do not identify the configured Azure resources")
+    if (not isinstance(route_name, str) or not re.fullmatch(r"[a-z][a-z0-9]{2,62}", route_name)
+            or not isinstance(backend_host, str) or not 4 <= len(backend_host) <= 63
+            or backend_host != f"{route_name}.{plan['defaultDomain']}"
+            or backend_host != outputs["gatewayPlan"]["auditBackendHost"]):
+        raise ValueError("Audit HTTP route does not match the configured App Gateway backend")
+    expected = {"relayId": group_id + "/providers/Microsoft.App/containerApps/" + app_name,
+                "indexJobId": group_id + "/providers/Microsoft.App/jobs/" + job_name,
+                "backendRouteId": f"{environment_id}/httpRouteConfigs/{route_name}"}
 
     relay = _build_image(config, outputs, transport, save_json, workspace, repository, "relay")
     index = _build_image(config, outputs, transport, save_json, workspace, repository, "processor")
@@ -155,8 +165,9 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
         properties = result.get("properties", {})
         state = properties.get("provisioningState")
         if state == "Succeeded":
-            if any(str(properties.get("outputs", {}).get(key, {}).get("value", "")).casefold() != expected_id.casefold()
-                   for key, expected_id in expected.items()):
+            deployed = properties.get("outputs", {})
+            if any(str(deployed.get(key, {}).get("value", "")).casefold() != value.casefold()
+                   for key, value in {**expected, "backendHost": backend_host}.items()):
                 raise ValueError("Deployed audit workloads differ from the selected environment")
             return {**bootstrap, "relayDigest": relay, "indexDigest": index, **expected}
         if state in ("Failed", "Canceled"):

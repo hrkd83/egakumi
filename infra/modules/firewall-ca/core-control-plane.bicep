@@ -1,6 +1,6 @@
 targetScope = 'resourceGroup'
 
-@allowed(['firewallPolicy', 'firewall', 'applicationGateway'])
+@allowed(['firewallPolicy', 'firewall', 'applicationGateway', 'firewallIdentity'])
 param resourceKind string
 param resourceName string
 param applierPrincipalId string
@@ -10,14 +10,16 @@ param issuerPrincipalId string
 resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: resourceName }
 resource firewall 'Microsoft.Network/azureFirewalls@2025-01-01' existing = { name: resourceName }
 resource applicationGateway 'Microsoft.Network/applicationGateways@2025-01-01' existing = { name: resourceName }
+resource firewallIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: resourceName }
 
 var applierActions = {
   firewallPolicy: ['Microsoft.Network/firewallPolicies/read', 'Microsoft.Network/firewallPolicies/write']
   firewall: ['Microsoft.Network/azureFirewalls/read']
   applicationGateway: ['Microsoft.Network/applicationGateways/read', 'Microsoft.Network/applicationGateways/backendhealth/action']
+  firewallIdentity: []
 }
 
-resource applierRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+resource applierRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (resourceKind != 'firewallIdentity') {
   name: guid(resourceGroup().id, resourceKind, resourceName, 'firewall-ca-applier')
   properties: {
     type: 'CustomRole'
@@ -29,32 +31,44 @@ resource applierRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
 }
 
 resource policyApplier 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (resourceKind == 'firewallPolicy') {
-  name: guid(firewallPolicy.id, applierPrincipalId, applierRole.id)
+  name: guid(firewallPolicy.id, applierPrincipalId, applierRole!.id)
   scope: firewallPolicy
   properties: {
     principalId: applierPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: applierRole.id
+    roleDefinitionId: applierRole!.id
   }
 }
 
 resource firewallApplier 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (resourceKind == 'firewall') {
-  name: guid(firewall.id, applierPrincipalId, applierRole.id)
+  name: guid(firewall.id, applierPrincipalId, applierRole!.id)
   scope: firewall
   properties: {
     principalId: applierPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: applierRole.id
+    roleDefinitionId: applierRole!.id
   }
 }
 
 resource gatewayApplier 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (resourceKind == 'applicationGateway') {
-  name: guid(applicationGateway.id, applierPrincipalId, applierRole.id)
+  name: guid(applicationGateway.id, applierPrincipalId, applierRole!.id)
   scope: applicationGateway
   properties: {
     principalId: applierPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: applierRole.id
+    roleDefinitionId: applierRole!.id
+  }
+}
+
+// A Policy PUT sends the attached inspection identity along with the certificate reference.
+var managedIdentityOperatorRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f1a07417-d97a-45cb-824c-7a7467783830')
+resource firewallIdentityOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (resourceKind == 'firewallIdentity') {
+  name: guid(firewallIdentity.id, applierPrincipalId, managedIdentityOperatorRoleId)
+  scope: firewallIdentity
+  properties: {
+    principalId: applierPrincipalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: managedIdentityOperatorRoleId
   }
 }
 
@@ -95,9 +109,11 @@ var groupActions = {
   firewallPolicy: ['Microsoft.Resources/subscriptions/resourceGroups/read']
   firewall: []
   applicationGateway: ['Microsoft.Network/locations/operations/read', 'Microsoft.Network/locations/operationResults/read']
+  firewallIdentity: []
 }
+var needsGroupReader = resourceKind == 'firewallPolicy' || resourceKind == 'applicationGateway'
 
-resource groupReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (resourceKind != 'firewall') {
+resource groupReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (needsGroupReader) {
   name: guid(resourceGroup().id, resourceName, resourceKind, 'firewall-ca-group-reader')
   properties: {
     type: 'CustomRole'
@@ -108,12 +124,12 @@ resource groupReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (
   }
 }
 
-resource applierGroupAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (resourceKind != 'firewall') {
+resource applierGroupAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (needsGroupReader) {
   name: guid(resourceGroup().id, applierPrincipalId, resourceName, resourceKind, 'firewall-ca-group-reader')
   properties: {
     principalId: applierPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: groupReader.id
+    roleDefinitionId: groupReader!.id
   }
 }
 
@@ -122,6 +138,6 @@ resource schedulerGroupAccess 'Microsoft.Authorization/roleAssignments@2022-04-0
   properties: {
     principalId: schedulerPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: groupReader.id
+    roleDefinitionId: groupReader!.id
   }
 }

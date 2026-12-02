@@ -7,6 +7,8 @@ param subnetId string
 param registryName string
 param diagnosticSettingProperties object
 
+var backendRouteName = 'aud'
+
 resource environment 'Microsoft.App/managedEnvironments@2025-07-01' = {
   name: 'cae-${stem}-audit'
   location: location
@@ -64,7 +66,8 @@ output plan object = {
   appName: 'ca-${stem}-audit'
   jobName: 'caj-${stem}-audit-index'
   defaultDomain: environment.properties.defaultDomain
-  appHost: 'ca-${stem}-audit.${environment.properties.defaultDomain}'
+  backendRouteName: backendRouteName
+  backendHost: '${backendRouteName}.${environment.properties.defaultDomain}'
   staticIp: environment.properties.staticIp
   relay: { id: relay.id, clientId: relay.properties.clientId, principalId: relay.properties.principalId }
   indexer: { id: indexer.id, clientId: indexer.properties.clientId, principalId: indexer.properties.principalId }

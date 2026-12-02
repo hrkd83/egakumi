@@ -55,6 +55,20 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (!existingPortalApp) 
     }
   }
 }
+
+// AppGWが使う短いホストを、Portalと同じ環境のTLSで提供します。
+resource backendRoute 'Microsoft.App/managedEnvironments/httpRouteConfigs@2026-01-01' = {
+  parent: environment
+  name: 'ptl'
+  properties: {
+    rules: [{
+      routes: [{ match: { prefix: '/' } }]
+      targets: [{ containerApp: applicationName }]
+    }]
+  }
+  dependsOn: [app]
+}
+
 resource logs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   scope: environment
   name: 'portal-logs'
@@ -63,7 +77,7 @@ resource logs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
 
 output staticIp string = environment.properties.staticIp
 output defaultDomain string = environment.properties.defaultDomain
-output appHost string = '${applicationName}.${environment.properties.defaultDomain}'
+output backendHost string = backendRoute.properties.fqdn
 output platform object = {
   applicationName: applicationName
   applicationId: resourceId('Microsoft.App/containerApps', applicationName)

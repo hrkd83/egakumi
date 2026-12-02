@@ -617,8 +617,8 @@ module portalNetworkBindings 'modules/network/portal-network-bindings.bicep' = i
     firewallIp: network!.outputs.firewallPrivateIp
     firewallPolicyName: network!.outputs.firewallPolicyName
     apimGatewayFqdn: services!.outputs.apimGatewayHost
-    portalBackendHost: portal!.outputs.appHost
-    auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.appHost : ''
+    portalBackendHost: portal!.outputs.backendHost
+    auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.backendHost : ''
     auditDefaultDomain: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.defaultDomain : ''
     auditStaticIp: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.staticIp : ''
   }
@@ -768,10 +768,10 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
   publicIpAddress: network!.outputs.appGatewayPublicIpAddress
   apimPrivateIp: services!.outputs.apimPrivateIpAddresses[0]
   portalBackendIp: portal!.outputs.staticIp
-  portalBackendHost: portal!.outputs.appHost
+  portalBackendHost: portal!.outputs.backendHost
   apimHostName: services!.outputs.apimGatewayHost
   auditBackendIp: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.staticIp : ''
-  auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.appHost : ''
+  auditBackendHost: payloadAuditEnabled ? payloadEnvironment!.outputs.plan.backendHost : ''
   keyVaultCertificateSecretId: certificateSecretUri
   certificateIdentityId: identity.outputs.id
 }) : {}

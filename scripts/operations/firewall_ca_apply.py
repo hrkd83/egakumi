@@ -14,7 +14,7 @@ import ssl
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID
 
 if __package__:
@@ -231,8 +231,9 @@ class _ApplyContext:
             method, uri, headers=request_headers, body=None if body is None else json.dumps(body).encode(),
             timeout=timeout, limit=8 * 1024 * 1024,
         )
-        return {"statusCode": status, "headers": headers,
-                "body": _json(payload, "Azure Resource Manager") if payload and status < 300 else None}
+        # ARM can return a JSON scalar while a backend health operation is pending.
+        result = _json(payload, "Azure Resource Manager") if payload and status < 300 and status != 202 else None
+        return {"statusCode": status, "headers": headers, "body": result}
 
     def request(self, method, resource_id, api_version, body=None):
         permitted = (*self.ids, self.appgw, self.group) if method == "GET" else (
@@ -260,16 +261,28 @@ class _ApplyContext:
         return body
 
     def _poll_url(self, url):
-        parsed = urlsplit(url or "")
+        message = "App Gateway backend health returned an unsupported polling location"
+        if not isinstance(url, str) or len(url) > 8192 or re.search(r"[^\x21-\x7e]|[\\#]", url):
+            raise ApplyError(message)
+        try:
+            parsed = urlsplit(url)
+            query = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True,
+                              errors="strict", max_num_fields=24)
+        except (UnicodeError, ValueError):
+            raise ApplyError(message) from None
         sub = re.escape(self.trust["subscriptionId"])
         region = re.escape(self.trust["location"])
         pattern = rf"/subscriptions/{sub}/providers/Microsoft\.Network/locations/{region}/operationResults/[A-Za-z0-9-]+"
-        query = parse_qs(parsed.query, strict_parsing=True)
-        if (parsed.scheme != "https" or parsed.netloc != "management.azure.com" or parsed.fragment
-                or not re.fullmatch(pattern, parsed.path, re.IGNORECASE) or set(query) != {"api-version"}
-                or len(query["api-version"]) != 1
-                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:-preview)?", query["api-version"][0])):
-            raise ApplyError("App Gateway backend health returned an unsupported polling location")
+        keys = [key for key, _ in query]
+        versions = [value for key, value in query if key == "api-version"]
+        if (parsed.scheme != "https" or parsed.netloc != "management.azure.com"
+                or not re.fullmatch(pattern, parsed.path, re.IGNORECASE)
+                or len({key.casefold() for key in keys}) != len(keys)
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key) for key in keys)
+                or len(versions) != 1
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-preview)?", versions[0])):
+            raise ApplyError(message)
+        # The other fields are opaque to the caller and needed by the Azure operation result.
         return url
 
     def backend_health(self):

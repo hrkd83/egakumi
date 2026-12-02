@@ -13,6 +13,10 @@ var registry = { server: plan.registryServer, identity: plan.pullIdentityId }
 var pullIdentitySettings = { identity: plan.pullIdentityId, lifecycle: 'None' }
 var healthPath = '/__egakumi_audit_health'
 
+resource environment 'Microsoft.App/managedEnvironments@2025-07-01' existing = {
+  name: plan.environmentName
+}
+
 resource relay 'Microsoft.App/containerApps@2025-07-01' = {
   name: plan.appName
   location: plan.location
@@ -61,6 +65,17 @@ resource relay 'Microsoft.App/containerApps@2025-07-01' = {
   }
 }
 
+resource backendRoute 'Microsoft.App/managedEnvironments/httpRouteConfigs@2026-01-01' = {
+  parent: environment
+  name: plan.backendRouteName
+  properties: {
+    rules: [{
+      routes: [{ match: { prefix: '/' } }]
+      targets: [{ containerApp: relay.name }]
+    }]
+  }
+}
+
 resource indexer 'Microsoft.App/jobs@2025-07-01' = {
   name: plan.jobName
   location: plan.location
@@ -102,3 +117,5 @@ resource indexer 'Microsoft.App/jobs@2025-07-01' = {
 
 output relayId string = relay.id
 output indexJobId string = indexer.id
+output backendRouteId string = backendRoute.id
+output backendHost string = backendRoute.properties.fqdn
