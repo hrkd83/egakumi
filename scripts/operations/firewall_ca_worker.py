@@ -18,9 +18,9 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 from firewall_ca_shared import (
-    AzureHttp, BlobState, SharedStateConflict, SharedStateError, SLOT_NAMES,
+    AzureHttp, AzureRequestError, BlobState, SharedStateConflict, SharedStateError, SLOT_NAMES,
     STORAGE_AUDIENCE, VAULT_ORIGIN_PATTERN, authorization, certificate_entry, new_state,
-    rehearsal_interval, rehearsal_is_current, renewal_reason, validate_state,
+    rehearsal_interval, rehearsal_is_current, renewal_reason, request_with_diagnostics, validate_state,
 )
 from firewall_ca_apply import apply_candidate, require_live_active_policy
 
@@ -34,10 +34,8 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _ISSUANCE_PHASES = {"create-requested", "pending-confirmed", "signed", "merge-requested"}
 
 
-class _VaultResponseError(SharedStateError):
-    def __init__(self, status):
-        self.status = status
-        super().__init__(f"Dedicated CA vault operation failed (HTTP {status})")
+class _VaultResponseError(AzureRequestError):
+    """Azure returned a definite Key Vault response, rather than an unknown write outcome."""
 
 
 class _VaultWriteNotSent(SharedStateError):
@@ -61,11 +59,12 @@ def managed_identity_token(audience):
     if not _GUID.fullmatch(client_id):
         raise SharedStateError("A dedicated managed identity is required")
     query = urlencode({"resource": audience, "api-version": "2019-08-01", "client_id": client_id})
-    code, _, data = AzureHttp().request(
-        "GET", endpoint + "?" + query, headers={"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]},
+    code, headers, data = request_with_diagnostics(
+        AzureHttp(), "identity-token", "GET", endpoint + "?" + query,
+        headers={"X-IDENTITY-HEADER": os.environ["IDENTITY_HEADER"]},
     )
     if code != 200:
-        raise SharedStateError(f"Managed identity token request failed (HTTP {code})")
+        raise AzureRequestError("identity-token", status=code, headers=headers)
     token = json.loads(data)["access_token"]
     authorization(token)
     return token
@@ -105,6 +104,11 @@ class Vault:
         self.http = AzureHttp()
 
     def request(self, method, path, body=None, *, missing=False, expected=(200, 201, 202), pending_id=None):
+        collection = "key" if path.startswith("keys/") else "certificate"
+        action = ("pending-read" if path.endswith("/pending") else "read") if method == "GET" else (
+            "merge" if path.endswith("/merge") else "create"
+        )
+        operation = f"vault-{collection}-{action}"
         query = {"api-version": VAULT_API}
         if pending_id is not None:
             if method != "GET" or not path.endswith("/pending") or not _REQUEST_ID.fullmatch(pending_id):
@@ -112,21 +116,21 @@ class Vault:
             query["request_id"] = pending_id
         try:
             headers = authorization(self.token(VAULT_AUDIENCE))
-        except (SharedStateError, KeyError, TypeError, ValueError):
+        except (SharedStateError, KeyError, TypeError, ValueError) as error:
             if method != "POST":
                 raise
-            raise _VaultWriteNotSent("The dedicated CA vault write could not acquire authorization") from None
+            raise _VaultWriteNotSent("The dedicated CA vault write could not acquire authorization") from error
         payload = None
         if body is not None:
             payload = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        status, _, response = self.http.request(
-            method, f"{self.origin}/{path}?{urlencode(query)}", headers=headers, body=payload,
+        status, response_headers, response = request_with_diagnostics(
+            self.http, operation, method, f"{self.origin}/{path}?{urlencode(query)}", headers=headers, body=payload,
         )
         if status == 404 and missing:
             return None
         if status not in expected:
-            raise _VaultResponseError(status)
+            raise _VaultResponseError(operation, status=status, headers=response_headers)
         content = json.loads(response)
         if not isinstance(content, dict):
             raise SharedStateError("Unexpected Key Vault response")
@@ -540,13 +544,8 @@ def _bootstrap_ready(state, root, vault, *, clock_sleep):
                 root.request("GET", f"keys/{ROOT_KEY}", missing=True, expected=(200,))
                 vault.certificate("a", missing=True)
             return snapshot
-        except SharedStateError as error:
-            # The shared and Vault clients expose only these fixed safe HTTP errors.
-            auth_delay = getattr(error, "status", None) in {401, 403} or re.fullmatch(
-                r"(?:Blob Storage did not confirm the operation|Managed identity token request failed)"
-                r" \(HTTP (?:401|403)\)", str(error),
-            )
-            if not auth_delay or attempt == 29:
+        except AzureRequestError as error:
+            if error.status not in {401, 403} or attempt == 29:
                 raise
             clock_sleep(10)
 
@@ -596,9 +595,11 @@ def publish_bootstrap_receipt(trust, nonce, result, *, http=None, token=managed_
     url = f"{origin}{resource_id}?api-version=2022-09-01"
     transport = http or AzureHttp()
     headers = authorization(token(origin))
-    status, _, stored = transport.request("GET", url, headers=headers)
+    status, response_headers, stored = request_with_diagnostics(
+        transport, "bootstrap-receipt-read", "GET", url, headers=headers,
+    )
     if status != 200:
-        raise SharedStateError(f"The initial Firewall CA ARM receipt could not be read (HTTP {status})")
+        raise AzureRequestError("bootstrap-receipt-read", status=status, headers=response_headers)
     deployed = json.loads(stored)["properties"]
     previous = deployed["outputs"]["reference"]["value"]
     output = {"bootstrapNonce": nonce, **result}
@@ -612,10 +613,12 @@ def publish_bootstrap_receipt(trust, nonce, result, *, http=None, token=managed_
         "resources": [],
         "outputs": {"reference": {"type": "object", "value": output}},
     }}}
-    status, _, _ = transport.request("PUT", url, headers={**headers, "Content-Type": "application/json"},
-                                    body=json.dumps(body).encode("utf-8"))
+    status, response_headers, _ = request_with_diagnostics(
+        transport, "bootstrap-receipt-write", "PUT", url,
+        headers={**headers, "Content-Type": "application/json"}, body=json.dumps(body).encode("utf-8"),
+    )
     if status not in (200, 201, 202):
-        raise SharedStateError(f"The initial Firewall CA ARM receipt could not be published (HTTP {status})")
+        raise AzureRequestError("bootstrap-receipt-write", status=status, headers=response_headers)
 
 
 def main():
@@ -660,11 +663,20 @@ def main():
         raise SharedStateError("Unknown Firewall CA Job mode")
 
 
-if __name__ == "__main__":
+def run_worker():
     try:
         main()
     except SharedStateConflict:
         print("Firewall CA state is busy. A later execution will recheck it.")
-    except (SharedStateError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError):
-        print("Firewall CA execution failed. Check protected resource configuration and the state journal.", file=sys.stderr)
-        sys.exit(1)
+    except (SharedStateError, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        modes = ("bootstrap", "scheduler", "issuer", "applier")
+        mode = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in modes else "invalid"
+        failure = error.__cause__ if isinstance(error, _VaultWriteNotSent) else error
+        details = failure.diagnostics() if isinstance(failure, AzureRequestError) else {"operation": "job"}
+        print("Firewall CA execution failed. " + json.dumps({"mode": mode, **details}), file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run_worker())

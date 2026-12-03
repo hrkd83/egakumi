@@ -8,6 +8,8 @@ from email.utils import formatdate
 from http.client import IncompleteRead
 import json
 import re
+import socket
+import ssl
 import threading
 import time
 from urllib.error import HTTPError, URLError
@@ -18,6 +20,7 @@ from uuid import uuid4
 STORAGE_API = "2023-11-03"
 STORAGE_AUDIENCE = "https://storage.azure.com/"
 MAX_SHARED_BYTES = 128 * 1024
+MAX_ERROR_BYTES = 4096
 LEASE_SECONDS = 60
 RENEW_SECONDS = 20
 SLOT_NAMES = {"a": "firewall-inspection-ca-a", "b": "firewall-inspection-ca-b"}
@@ -32,6 +35,43 @@ _BLOB_URL = re.compile(
 )
 _ETAG = re.compile(r'"[A-Za-z0-9._:-]{1,127}"')
 _TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+_AZURE_ERROR_CODES = frozenset({
+    "AuthenticationFailed", "AuthorizationFailure", "AuthorizationPermissionMismatch",
+    "AuthorizationServiceMismatch", "AuthorizationSourceIPMismatch", "AuthorizationResourceTypeMismatch",
+    "AuthorizationFailed", "DenyAssignmentAuthorizationFailed", "LinkedAuthorizationFailed",
+    "KeyBasedAuthenticationNotPermitted", "PublicNetworkAccessDisabled", "Forbidden", "ForbiddenByConnection",
+    "ForbiddenByFirewall", "IpAuthorizationError", "InvalidAuthenticationInfo", "InvalidAuthenticationToken",
+    "InvalidAudience", "InvalidHeaderValue", "InsufficientAccountPermissions",
+    "NoAuthenticationInformation", "BlobNotFound", "ContainerNotFound", "ResourceNotFound",
+    "LeaseAlreadyPresent", "LeaseIdMismatchWithBlobOperation", "ConditionNotMet", "ServerBusy",
+    "TooManyRequests", "RequestDisallowedByPolicy", "InsufficientDelegatedPermissions",
+})
+
+
+def _azure_error_code(headers):
+    candidate = (headers or {}).get("x-ms-error-code")
+    return candidate if isinstance(candidate, str) and candidate in _AZURE_ERROR_CODES else None
+
+
+def _error_headers(error):
+    headers = {key.lower(): value for key, value in (error.headers or {}).items()}
+    if _azure_error_code(headers):
+        return headers
+    if headers.get("content-type", "").partition(";")[0].strip().casefold() != "application/json":
+        return headers
+    try:
+        payload = error.read(MAX_ERROR_BYTES + 1)
+        if len(payload) > MAX_ERROR_BYTES:
+            return headers
+        detail = json.loads(payload).get("error", {})
+        for entry in (detail.get("innererror"), detail.get("innerError"), detail):
+            code = entry.get("code") if isinstance(entry, dict) else None
+            if isinstance(code, str) and code in _AZURE_ERROR_CODES:
+                return {**headers, "x-ms-error-code": code}
+    except (OSError, IncompleteRead, ValueError, AttributeError):
+        # The status is still useful when Azure did not return a usable error code.
+        pass
+    return headers
 
 
 class SharedStateError(RuntimeError):
@@ -40,6 +80,35 @@ class SharedStateError(RuntimeError):
 
 class SharedStateConflict(SharedStateError):
     """An existing record, Blob lease, or stale ETag blocked an operation."""
+
+
+class AzureRequestError(SharedStateError):
+    """Keep only fields safe to emit from a failed Azure operation."""
+
+    def __init__(self, operation, *, status=None, headers=None, transport=None):
+        self.operation = operation
+        self.status = status if type(status) is int and 100 <= status <= 599 else None
+        self.azure_error_code = _azure_error_code(headers)
+        self.transport = transport
+        super().__init__(f"Azure operation failed (HTTP {self.status})" if self.status else "Azure operation failed")
+
+    def diagnostics(self):
+        fields = {"operation": self.operation, "httpStatus": self.status,
+                  "azureErrorCode": self.azure_error_code, "transport": self.transport}
+        return {key: value for key, value in fields.items() if value is not None}
+
+
+class _AzureTransportError(SharedStateError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__("The Azure request outcome could not be confirmed")
+
+
+def request_with_diagnostics(http, operation, method, url, **options):
+    try:
+        return http.request(method, url, **options)
+    except _AzureTransportError as error:
+        raise AzureRequestError(operation, transport=error.reason) from None
 
 
 @dataclass(frozen=True)
@@ -69,11 +138,20 @@ class AzureHttp:
                 return response.status, {key.lower(): value for key, value in response.headers.items()}, payload
         except HTTPError as error:
             try:
-                return error.code, {key.lower(): value for key, value in (error.headers or {}).items()}, b""
+                return error.code, _error_headers(error), b""
             finally:
                 error.close()
-        except (OSError, URLError, IncompleteRead):
-            raise SharedStateError("The Azure request outcome could not be confirmed") from None
+        except (OSError, URLError, IncompleteRead) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            if isinstance(reason, socket.gaierror):
+                kind = "dns"
+            elif isinstance(reason, ssl.SSLError):
+                kind = "tls"
+            elif isinstance(reason, TimeoutError):
+                kind = "timeout"
+            else:
+                kind = "io"
+            raise _AzureTransportError(kind) from None
 
 
 def authorization(token):
@@ -241,26 +319,26 @@ class BlobState:
         self._token = token
         self._transport = transport or AzureHttp()
 
-    def _request(self, method, *, body=None, headers=None, lease_action=False):
+    def _request(self, operation, method, *, body=None, headers=None, lease_action=False):
         url = self._url + "?comp=lease" if lease_action else self._url
-        return self._transport.request(method, url, headers={
+        return request_with_diagnostics(self._transport, operation, method, url, headers={
             **authorization(self._token()), "x-ms-version": STORAGE_API,
             "x-ms-date": formatdate(usegmt=True), **(headers or {}),
         }, body=body)
 
     @staticmethod
-    def _checked(status, expected):
+    def _checked(operation, status, response, expected):
         if status in {409, 412}:
             raise SharedStateConflict("The shared control record or lease changed")
         if status != expected:
-            raise SharedStateError(f"Blob Storage did not confirm the operation (HTTP {status})")
+            raise AzureRequestError(operation, status=status, headers=response)
 
     def _read(self, lease_id=None, *, missing_ok=False):
         headers = {"x-ms-lease-id": lease_id} if lease_id else None
-        status, response, payload = self._request("GET", headers=headers)
+        status, response, payload = self._request("blob-read", "GET", headers=headers)
         if status == 404 and missing_ok:
             return None
-        self._checked(status, 200)
+        self._checked("blob-read", status, response, 200)
         return Snapshot(_document(payload), _etag(response.get("etag")))
 
     def read(self, *, missing_ok=False):
@@ -269,10 +347,10 @@ class BlobState:
 
     def _put(self, document, conditions):
         payload = _encode(document)
-        status, response, _ = self._request("PUT", body=payload, headers={
+        status, response, _ = self._request("blob-write", "PUT", body=payload, headers={
             "x-ms-blob-type": "BlockBlob", "Content-Type": "application/json", **conditions,
         })
-        self._checked(status, 201)
+        self._checked("blob-write", status, response, 201)
         return Snapshot(_document(payload), _etag(response.get("etag")))
 
     def initialize(self, document):
@@ -302,11 +380,11 @@ class BlobLease:
 
     def _acquire(self):
         started = time.monotonic()
-        status, response, _ = self._state._request("PUT", lease_action=True, body=b"", headers={
+        status, response, _ = self._state._request("blob-lease-acquire", "PUT", lease_action=True, body=b"", headers={
             "x-ms-lease-action": "acquire", "x-ms-lease-duration": str(LEASE_SECONDS),
             "x-ms-proposed-lease-id": self._id,
         })
-        self._state._checked(status, 201)
+        self._state._checked("blob-lease-acquire", status, response, 201)
         if response.get("x-ms-lease-id", "").casefold() != self._id:
             raise SharedStateError("Blob Storage did not confirm the requested lease")
         self._deadline = started + LEASE_SECONDS
@@ -321,10 +399,10 @@ class BlobLease:
             self._require_held()
             started = time.monotonic()
             try:
-                status, response, _ = self._state._request("PUT", lease_action=True, body=b"", headers={
+                status, response, _ = self._state._request("blob-lease-renew", "PUT", lease_action=True, body=b"", headers={
                     "x-ms-lease-action": "renew", "x-ms-lease-id": self._id,
                 })
-                self._state._checked(status, 200)
+                self._state._checked("blob-lease-renew", status, response, 200)
                 if (response.get("x-ms-lease-id", "").casefold() != self._id
                         or time.monotonic() >= self._deadline):
                     raise SharedStateError("The shared Blob lease renewal could not be proven continuous")
@@ -346,7 +424,7 @@ class BlobLease:
         if self._lost or time.monotonic() >= self._deadline:
             return
         try:
-            self._state._request("PUT", lease_action=True, body=b"", headers={
+            self._state._request("blob-lease-release", "PUT", lease_action=True, body=b"", headers={
                 "x-ms-lease-action": "release", "x-ms-lease-id": self._id,
             })
         except SharedStateError:
