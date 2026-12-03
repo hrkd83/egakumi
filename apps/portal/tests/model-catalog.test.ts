@@ -174,3 +174,41 @@ test("リアルタイムは公開APIと方式を束縛し、観測・終了を�
   }
   assert.ok(!JSON.stringify(models).includes("backendUrl"));
 });
+
+test("配備結果は同じイメージの操作とモデルを絞り、独立した音声機能を維持する", async () => {
+  const original = process.env.PORTAL_MODEL_AVAILABILITY;
+  process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+    "azure-speech-v1": { tts: [], stt: [] },
+    "azure-voice-live-ws-v1": { invoke: ["gpt-6.1-sol"] },
+    "openai-inference-v1": { "responses-create": ["gpt-6.1-sol"] },
+    "openai-realtime-ws-v1": { invoke: ["gpt-realtime-2.1-mini"] },
+  } });
+  try {
+    const catalog = await import(new URL("../lib/model-catalog.ts?deployed-subset", import.meta.url).href) as typeof import("../lib/model-catalog.ts");
+    assert.deepEqual(catalog.getModelCatalog().map((category) => category.id), ["text", "speech", "realtime"]);
+    assert.deepEqual(catalog.getTextGenerationModels().map(({ id, operationId }) => [id, operationId]),
+      [["gpt-6.1-sol", "responses-create"]]);
+    assert.deepEqual(catalog.getSpeechModels().map(({ id }) => id), ["azure-speech-stt", "azure-speech-tts"]);
+    assert.deepEqual(catalog.getRealtimeModels().map(({ apiId, modelId, inputTranscriptionModel }) =>
+      [apiId, modelId, inputTranscriptionModel]), [
+      ["openai-realtime-ws-v1", "gpt-realtime-2.1-mini", undefined],
+      ["azure-voice-live-ws-v1", "gpt-6.1-sol", undefined],
+    ]);
+    assert.deepEqual(catalog.getEmbeddingModels(), []);
+    assert.deepEqual(catalog.getImageGenerationModels(), []);
+    assert.deepEqual(catalog.getRerankModels(), []);
+    assert.deepEqual(catalog.getDecisionModels(), []);
+
+    process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+      "azure-speech-v1": { tts: [], stt: [] },
+      "azure-voice-live-ws-v1": { invoke: ["gpt-6.1-sol"] },
+    } });
+    const independent = await import(new URL("../lib/model-catalog.ts?independent-services", import.meta.url).href) as typeof import("../lib/model-catalog.ts");
+    assert.deepEqual(independent.getModelCatalog().map((category) => category.id), ["speech", "realtime"]);
+    assert.deepEqual(independent.getTextGenerationModels(), []);
+    assert.deepEqual(independent.getRealtimeModels().map(({ apiId }) => apiId), ["azure-voice-live-ws-v1"]);
+  } finally {
+    if (original === undefined) delete process.env.PORTAL_MODEL_AVAILABILITY;
+    else process.env.PORTAL_MODEL_AVAILABILITY = original;
+  }
+});

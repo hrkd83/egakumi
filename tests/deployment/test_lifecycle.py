@@ -18,7 +18,7 @@ from deployment import lifecycle
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import normalize_configuration
 from deployment.helpers.foundry_accounts import ai_account_ids
-from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
+from tests.support.configuration_fixtures import connection_fixture, fixture, profile_options, ssh_fixture_key
 
 
 from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport, response_policy
@@ -43,6 +43,61 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         register.assert_not_called()
 
     _real_dns_preflight = staticmethod(lifecycle._verify_acme_dns)
+
+    def test_foundry_plan_keeps_preserved_models_out_of_the_arm_write(self):
+        candidates = profile_options()["services"]["modelDeployments"]
+        retained = next(model for model in candidates if model["name"] == "gpt-6.1-sol")
+        skipped = next(model for model in candidates if model["name"] == "gpt-realtime-2.1-mini")
+        self.config["services"]["modelDeployments"] = [retained, skipped]
+        selected = {**retained, "modelVersion": "2025-01-01", "skuName": "DataZoneStandard", "capacity": 5, "quotaUsageName": "Fixture.Usage"}
+        plan = {"location": self.config["foundryLocation"], "models": [selected], "skipped": [
+            {"name": skipped["name"], "reason": "configured-sku-not-listed"},
+        ]}
+        config = lifecycle.parameters(self.config, "core", model_deployments_to_create=[], foundry_plan=plan)["parameters"]["configuration"]["value"]
+        self.assertEqual(config["foundryDeploymentPlan"], plan)
+        self.assertEqual(config["services"]["modelDeployments"], [])
+        api_names = {api["name"] for api in config["infrastructureApiDefinitions"]}
+        self.assertIn("openai-inference-v1", api_names)
+        self.assertNotIn("openai-realtime-ws-v1", api_names)
+
+        outputs = {**self.outputs(), "foundryDeploymentPlan": plan}
+        state = lifecycle.state_from_outputs(self.config, outputs)
+        self.assertEqual(state["foundryModels"], [selected])
+        self.assertEqual(state["skippedFoundryModels"], plan["skipped"])
+        for invalid in ({**plan, "skipped": []}, {**plan, "location": "westus"},
+                        {**plan, "models": [{**selected, "skuName": "ProvisionedManaged"}]},
+                        {**plan, "models": [{**selected, "modelVersion": "latest"}]}):
+            with self.assertRaises(lifecycle.DeploymentError):
+                lifecycle.state_from_outputs(self.config, {**outputs, "foundryDeploymentPlan": invalid})
+        lifecycle._save_deployment_state(self.config, outputs)
+        retained_state = lifecycle._save_deployment_state(self.config, self.outputs())
+        self.assertEqual(retained_state["foundryModels"], [selected])
+        self.assertEqual(retained_state["skippedFoundryModels"], plan["skipped"])
+
+    def test_foundry_readback_requires_the_selected_account_sku_and_capacity(self):
+        candidate = next(model for model in profile_options()["services"]["modelDeployments"]
+                         if model["foundry"] == "foundryLanguage")
+        self.config["services"]["modelDeployments"] = [candidate]
+        selected = {**candidate, "modelVersion": "2025-01-01", "skuName": "Standard", "capacity": 3, "quotaUsageName": "Fixture.Usage"}
+        outputs = self.outputs()
+        outputs["foundryDeploymentPlan"] = {"location": self.config["foundryLocation"], "models": [selected], "skipped": []}
+        parent = outputs["cleanup"]["serviceResourceIds"]["foundryLanguage"]
+        target = parent + "/deployments/" + selected["name"]
+        body = {"id": target, "sku": {"name": "Standard", "capacity": 3}, "properties": {
+            "provisioningState": "Succeeded", "versionUpgradeOption": "NoAutoUpgrade",
+            "model": {key: selected["model" + key.title()] for key in ("name", "format", "version")},
+        }}
+        transport = mock.Mock()
+        transport.request.return_value = {"statusCode": 200, "body": body}
+        lifecycle._verify_foundry_deployments(self.config, outputs, transport)
+        transport.request.assert_called_once_with("GET", target + "?api-version=2025-06-01")
+        for change in ({"sku": {"name": "GlobalStandard", "capacity": 3}},
+                       {"sku": {"name": "Standard", "capacity": 5}},
+                       {"properties": {**body["properties"], "model": {**body["properties"]["model"], "version": "2025-02-01"}}},
+                       {"properties": {**body["properties"], "provisioningState": "Failed"}}):
+            transport.request.return_value["body"] = {**body, **change}
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "needs reconciliation"):
+                lifecycle._verify_foundry_deployments(self.config, outputs, transport)
 
     def test_foundation_postprovision_preserves_api_configuration_and_cleans_inputs(self):
         """基盤の再配置は API の説明や公開設定を書き換えず、入口だけを仕上げる。"""
@@ -534,6 +589,17 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": self.outputs()["cleanup"]}})
         self.assertFalse(transport.mutations())
         verify.assert_called_once()
+
+    def test_capacity_rejects_allocations_recorded_in_a_different_foundry_region(self):
+        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
+        cleanup = {**self.outputs()["cleanup"], "foundryLocation": "westus"}
+        transport = ScriptedTransport([{"statusCode": 404, "body": {}},
+                                       {"statusCode": 200, "body": {"value": [{"name": "existing-fixture"}]}}])
+        with mock.patch.object(lifecycle, "verify_capacity") as verify:
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "recorded in a different region"):
+                lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": cleanup}})
+        verify.assert_not_called()
+        self.assertFalse(transport.mutations())
 
     def test_capacity_rejects_foreign_account_output_and_continuation(self):
         self.config["services"]["modelDeployments"] = [{"name": "fixture"}]

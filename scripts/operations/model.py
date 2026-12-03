@@ -21,7 +21,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deployment.helpers import capacity
-from deployment.helpers.foundry_accounts import model_account
+from deployment.helpers.foundry_accounts import concrete_model_version, model_account, published_foundry_models
 from deployment.helpers.paths import STANDARD_CONFIG_PROFILES
 from operations.common import OperationContext, OperationError, poll_delay
 
@@ -103,19 +103,25 @@ def _summary(value: dict | None) -> dict | None:
             "versionUpgradeOption": properties.get("versionUpgradeOption")}
 
 
-def _creation_capacity(context, deployment: dict) -> int:
+def _regional_model_catalog(context) -> list:
+    catalog = json.loads(context.run_cli([
+        "az", "cognitiveservices", "model", "list", "--location", context.config["foundryLocation"],
+        "--subscription", context.config["subscriptionId"], "-o", "json",
+    ], timeout_seconds=120))
+    if not isinstance(catalog, list):
+        raise capacity.Unverified()
+    return catalog
+
+
+def _creation_capacity(context, deployment: dict, *, require_ga: bool = False) -> int:
     """標準環境は対象リージョンで配備SKUが許容する最小容量を使う。"""
     if context.config.get("capacityProfile") not in STANDARD_CONFIG_PROFILES:
         return deployment["capacity"]
     try:
-        catalog = json.loads(context.run_cli([
-            "az", "cognitiveservices", "model", "list", "--location", context.config["foundryLocation"],
-            "--subscription", context.config["subscriptionId"], "-o", "json",
-        ], timeout_seconds=120))
-        if not isinstance(catalog, list):
-            raise capacity.Unverified()
+        catalog = _regional_model_catalog(context)
+        match = capacity.ga_foundry_sku_matches if require_ga else capacity.model_sku_matches
         usage_name = deployment.get("quotaUsageName")
-        choices = [sku for _, sku in capacity.model_sku_matches(catalog, deployment)
+        choices = [sku for _, sku in match(catalog, deployment)
                    if usage_name is None or usage_name == sku.get("usageName")]
         usage_names = {sku.get("usageName") for sku in choices}
         if len(usage_names) != 1 or any(not isinstance(name, str) or not name for name in usage_names):
@@ -142,7 +148,7 @@ def _pause(delay, deadline, sleep, monotonic) -> bool:
     return monotonic() < deadline
 
 
-def operate(context, name: str, intent: str, *, allow_version_change: bool = False,
+def operate(context, name: str, intent: str, *, model_version: str | None = None, allow_version_change: bool = False,
             execute: bool = False, sleep=time.sleep, monotonic=time.monotonic,
             timeout: float = 900) -> dict:
     """一配備を照合し、計画または一変更要求と有限の読戻しを実施する。
@@ -154,7 +160,25 @@ def operate(context, name: str, intent: str, *, allow_version_change: bool = Fal
     if (len(rows) != 1 or intent not in ("create", "update")
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name)):
         raise OperationError("Select one configured deployment and an explicit intent")
+    if model_version is not None and (intent != "update" or not allow_version_change or not concrete_model_version(model_version)):
+        raise OperationError("A target model version requires an explicit update and version-change option")
     row = rows[0]
+    automatic = "skuName" not in row
+    if automatic:
+        inventory = context.state.get("foundryModels")
+        if not isinstance(inventory, list):
+            raise OperationError("The verified Foundry deployment inventory is missing or malformed")
+        recorded = [item for item in inventory
+                    if isinstance(item, dict) and item.get("name") == name]
+        if len(recorded) != 1:
+            raise OperationError("This model has no verified Foundry SKU; use the foundation capacity check and deployment first")
+        try:
+            selected, = published_foundry_models({"services": {"modelDeployments": [row]}}, {"foundryModels": recorded})
+        except ValueError as error:
+            raise OperationError(str(error)) from None
+        row = selected
+    if model_version is not None:
+        row = {**row, "modelVersion": model_version}
     account = context.service_id(model_account(row))
     parent = context.verify_resource(account, API, expected_type="Microsoft.CognitiveServices/accounts")
     if (not isinstance(parent.get("properties"), dict)
@@ -166,7 +190,7 @@ def operate(context, name: str, intent: str, *, allow_version_change: bool = Fal
     if (intent == "create") != (current is None):
         raise OperationError("Create or update intent differs from the current deployment")
     desired = {"sku": {"name": row["skuName"],
-                       "capacity": _creation_capacity(context, row) if current is None else row["capacity"]},
+                       "capacity": _creation_capacity(context, row, require_ga=automatic) if current is None else row["capacity"]},
                "properties": {"model": {"format": row["modelFormat"], "name": row["modelName"],
                                          "version": row["modelVersion"]},
                               "versionUpgradeOption": row["versionUpgradeOption"]}}
@@ -180,12 +204,22 @@ def operate(context, name: str, intent: str, *, allow_version_change: bool = Fal
             or current.get("sku", {}).get("name") != row["skuName"]
             or properties.get("versionUpgradeOption") != row["versionUpgradeOption"]):
             raise OperationError("Existing model identity, SKU or upgrade policy differs")
-        version_changed = model.get("version") != row["modelVersion"]
+        live_version = model.get("version")
+        if not concrete_model_version(live_version):
+            raise OperationError("The current model version could not be verified")
+        target_version = live_version if automatic and model_version is None else row["modelVersion"]
+        version_changed = live_version != target_version
         if version_changed and not allow_version_change:
             raise OperationError("Version changes require an explicit version-change option")
         if version_changed and properties.get("dynamicThrottlingEnabled") not in (None, False):
             # 2025-06-01ではreadOnlyだが、非既定の既存動作をPUTで保持できると仮定しない。
             raise OperationError("The existing dynamic throttling setting cannot be safely preserved by a version PUT")
+        if version_changed and model_version is not None:
+            try:
+                if not capacity.ga_foundry_sku_matches(_regional_model_catalog(context), row):
+                    raise capacity.Unverified()
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise OperationError("The requested model version could not be verified as GA on the current SKU") from None
         desired = _writable(current)
         if context.config.get("capacityProfile") in STANDARD_CONFIG_PROFILES:
             # 標準環境は配備後の割当をポータルで管理する。版を変える場合も実配備の値を引き継ぐ。
@@ -194,7 +228,7 @@ def operate(context, name: str, intent: str, *, allow_version_change: bool = Fal
                 raise OperationError("The existing model capacity could not be verified")
         else:
             desired["sku"]["capacity"] = row["capacity"]
-        desired["properties"]["model"]["version"] = row["modelVersion"]
+        desired["properties"]["model"]["version"] = target_version
         method = "PUT" if version_changed else "PATCH"
         body = copy.deepcopy(desired) if version_changed else {"sku": desired["sku"]}
         if version_changed and "currentCapacity" in properties:
@@ -259,6 +293,7 @@ def main(argv=None) -> int:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--name", required=True)
     parser.add_argument("--intent", required=True, choices=("create", "update"))
+    parser.add_argument("--model-version")
     parser.add_argument("--allow-version-change", action="store_true")
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
@@ -266,7 +301,7 @@ def main(argv=None) -> int:
     try:
         context = OperationContext.load(args.config)
         with context.locked() if args.execute else nullcontext():
-            result = operate(context, args.name, args.intent, allow_version_change=args.allow_version_change,
+            result = operate(context, args.name, args.intent, model_version=args.model_version, allow_version_change=args.allow_version_change,
                              execute=args.execute)
         print(json.dumps({"status": result["status"], "changed": result["changed"]}))
         return 0

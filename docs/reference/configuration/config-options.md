@@ -22,7 +22,7 @@ Portal認証とGateway OBOは基盤で作成した用途別マネージドIDの�
 ## 標準設定を調整する場合
 
 1. FirewallのSKU・IDPS、AppGW／APIM／VM等のSKUとゾーンを確認する。Firewallの全環境はPremiumで、IDPSはDeny（Alert and Deny）から開始する。
-2. [Foundryのサービス別config](../../../infra/config/capacity/foundry.json)で配備するモデル・版・SKUを確認し、API正本の許可モデルと対応させる。
+2. [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) でモデル候補を確認し、API 正本の許可モデルと対応させる。版と SKU は [構築前の容量確認](../../setup/05-build-infra.md#資源を作らずに追加確認する場合) の結果で確認する。
 3. 音声等の利用機能、WAF上限、回数制限、監査保持、削除保護、証明書更新の動作を確認する。通常HTTP／HTTPSの入口保護と、初期NSGの固定集合を確認する。
 4. 同じparamsでローカル検査し、整合を確認する。
 
@@ -108,7 +108,7 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
 | `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
-| `services.modelDeployments` | [初期28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応)（固定版・SKUはconfig参照） | `foundry`で指定したFoundryへBicepで配備。アカウントごとの上限、実カタログ、利用枠を配備前に照合。 |
+| `services.modelDeployments` | [初期候補28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応) | `foundry` で指定したアカウントへ、対象リージョンで選んだ SKU とその最新 GA 版を配備。実カタログ、配備数、利用枠を配備前に照合。 |
 
 初回はlanguageに12件、audioに5件、creativeに5件、workflowに6件を配備します。各Foundryの上限は32件です。手動配備を含めて配備先の残枠を確認します。
 テキストPIIはlanguageのAzure Language API、TTSはaudioのAzure Speech API、文書OCRはdocumentのDocument Intelligence APIを使います。
@@ -229,7 +229,7 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 
 #### モデル配列の要素（services.modelDeployments[]）
 
-この表の短い名前はconfigの`services.modelDeployments[]`配下です。[初期28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応)の配備名・版・SKU・利用枠名は[Foundryのサービス別config](../../../infra/config/capacity/foundry.json)で管理します。[標準API定義](../../../apps/api-gateway/apis/)では、APIごとに呼び出しを許可するモデル名・操作・要求上限を定義します。
+この表の短い名前は基盤で解決される `services.modelDeployments[]` 配下です。[初期候補28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) で管理します。SKU・版・容量・利用枠名は基盤構築時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は配備結果で絞り込みます。
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
@@ -237,10 +237,10 @@ FoundryのApplication Insights接続は、`AppInsights` category専用の`Projec
 | `foundry` | `foundryLanguage` | `foundryLanguage`はlanguage、`foundryAudio`はaudio、`foundryCreative`はcreative、`foundryWorkflow`はworkflow。モデルを呼ぶAPI定義の接続先も同じ値に揃える。 |
 | `modelName` | モデルごとの正式名 | カタログ上の正式モデル名。 |
 | `modelFormat` | OpenAI／Cohere／Black Forest Labs／Microsoft | 提供元の正式な大文字小文字。Claudeはazdの構築対象外。 |
-| `modelVersion` | configに記載した固定版 | 評価対象の版。配備前にライフサイクルと退役日も確認する。 |
-| `skuName` | GlobalStandard、DecisionはDataZoneStandard | モデル・リージョンが対応するPAYG配備SKU。 |
+| `modelVersion` | 選定 SKU で提供される最新 GA 版 | 配備前に推論と SKU の提供終了日を照合し、選定した具体的な版を設定。 |
+| `skuName` | `DataZoneStandard` → `GlobalStandard` → `Standard` | 選択したリージョンで GA 版を提供している上位の PAYG 配備 SKU を構築時に設定。 |
 | `versionUpgradeOption` | NoAutoUpgrade | 自動版更新を行わない。 |
-| `quotaUsageName` | 各モデルの実metadataに対応する値を明記 | 同じ利用枠プールの配備は合算して検査。 |
+| `quotaUsageName` | 選んだ SKU の Azure カタログに記載された利用枠の識別子 | 同じ利用枠プールの配備は合算して検査。 |
 
 `azd up` は3環境共通で、新規配備の `capacity` をモデル・SKUごとの最小値から決定します。初期構築後は、承認済みクォータに合わせてMicrosoft Foundryポータルで配備容量を調整します。 [初期容量とクォータ](capacity/foundry.md) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 

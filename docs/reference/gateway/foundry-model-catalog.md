@@ -1,12 +1,12 @@
 # Foundryの初期配備モデル
 
-初回配備のモデル名・版・SKUはサービス別configの `modelDeployments` で管理します。配備先でモデルの版・リージョン・SKU・利用枠を確認してから最小容量で構築します。 [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) · [モデルの変更・追加](../../operations/foundry.md)
+初期配備の候補はサービス別 config の `modelDeployments` で管理します。構築時に対象リージョンで提供される SKU を優先順に確認し、選んだ SKU の最新 GA 版と最小容量で配備します。 [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) · [SKU と版の選定](../configuration/capacity/foundry.md)
 
 ## 初回配備する28モデル
 
-`prod`・`stg`・`dev` は次の28モデルを共通の初回配備対象とする。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
+`prod`・`stg`・`dev` は次の28モデルを共通の初回配備候補とする。対象リージョンで標準 SKU の GA 版があるモデルを配備する。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
 
-| 分類 | プロバイダー | 初回配備モデル | 件数 |
+| 分類 | プロバイダー | 初回配備候補 | 件数 |
 |---|---|---|---:|
 | チャット・推論 | OpenAI | `gpt-6.1-sol`、`gpt-6-luna`、`gpt-6-sol`、`gpt-6-astra`、`gpt-5.6-luna`、`gpt-5.6-sol`、`gpt-5.6-terra` | 7 |
 | チャット・推論 | DeepSeek | `DeepSeek-V4-Flash`、`DeepSeek-V4-Pro` | 2 |
@@ -23,16 +23,11 @@
 | モデルルーティング | Microsoft | `model-router` | 1 |
 | **合計** | | | **28** |
 
-Decisionは判断用のモデルである。
-配備版は`1`、SKUは`DataZoneStandard`、利用枠名は
-`AIServices.DataZoneStandard.Microsoft-Decision-1`を保持する。
-ほかの27モデルは`GlobalStandard`で配備する。
-3環境とも、各モデルの配備SKUが許容する最小容量を使う。構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 ### モデル配備後のAPI公開
 
-`azd up`で上記28モデルと共通基盤を準備する。Entra登録後のGateway個別配備でAPIを公開し、続いてPortalを個別配備する。個別のAPI更新には同じ`deploy_gateway.py`を使う。
-標準APIは文書解析を含め19件ある。28件の初期モデルは4つのFoundryに配備し、文書解析は `aif-<stem>-document` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
+`azd up` で提供が確認できた候補を4つの Foundry に配備し、共通基盤を準備する。Entra 登録後の Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `aif-<stem>-document` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
 次のモデルは、それぞれ異なる公開契約で扱う。実環境への公開時は、モデル別の要求・応答と上流到達を受入する。
 
 | 対象 | API登録時に確認する内容 |

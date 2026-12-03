@@ -6,7 +6,7 @@
 
 ## 現在の公開定義
 
-初期28モデルとPII・Graph・Document Analysisを19 APIで提供する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使い、独立したAPIとして登録する。
+標準構成は19 APIを定義し、初期候補28モデルのうち基盤で配備したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
 
 | 数える対象 | 定義数 |
 |---|---:|
@@ -29,7 +29,7 @@ APIは引き続き、**公開契約 × 公開major version × 通信方式 × �
 | API | 要求・応答・認証境界・通信方式としてまとまった公開契約 | OpenAI互換推論、Cohere、FLUX、Realtime WebSocket |
 | Operation | HTTPメソッドとルートで表す操作 | Chat Completions、Responses、画像生成、画像編集 |
 | 操作設定 | Operationの基本設定とモデル名別の差分。クライアントはモデルを指定する | 出力token項目、モデル別の固定上流URI |
-| モデル配備 | 実行する配備名・固定版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
+| モデル配備 | 実行する配備名・選んだ版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
 | Product | APIを提供・購読するまとまり | `released-apis`、`model-users`、`pii-users`、`connection-users` |
 
 OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。DeepSeek・Mistral・Grok・Routerの追加は、そのChat Operationの許可モデルとモデル別設定の追加として扱う。[AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
@@ -93,7 +93,7 @@ flowchart TD
 
 ## 初期28モデルとAPI・Operationの対応
 
-表のモデル名は、この環境で使う配備名を表す。固定版・SKUはモデル設定の `modelDeployments` で確認する。 [モデルの選定理由](foundry-model-catalog.md#初回配備する28モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+表のモデル名は候補の配備名を表す。実際に選んだ版・SKU は環境の `state/latest.json` の `foundryModels` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する28モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 | # | 配備名 | API識別子 | 操作・選択方法 |
 |---|---|---|---|

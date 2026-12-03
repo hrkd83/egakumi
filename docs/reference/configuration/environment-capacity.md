@@ -45,7 +45,7 @@
 ## 環境の選択と公開入口
 
 - `params/{prod,stg,dev}.example.json` と `infra/config/{prod,stg,dev}.json` を使う。準備コマンドで `--profile prod|stg|dev` を必須にし、サンプルと正本の組を選択する。`environmentName` は従来どおり最大4文字のリソース識別子とし、SKUは名前から推測しない。保護されたparamsの `configFile` は、選択した標準configを指す生成項目とする。初回、再開、個別配備、更新、撤去で同じプロファイルを使う。配備出力とチェックポイントにもプロファイルを記録し、操作前に照合する。
-- paramsは導入先の容量、リージョン、VNet・サブネット、公開名、ID等の環境入力を持つ。paramsの容量は各公開例から引き継ぎ、必須値が欠落していれば設定検証で停止する。configでSKU・ゾーン・冗長化・保持・共通機能と、Foundryのモデル・版・配備SKUを管理する。3環境の公開DNS、Entraアプリ、マネージドID、秘密、運用状態を分ける。ハブに接続するVNetのアドレスは重複させない。
+- paramsは導入先の容量、リージョン、VNet・サブネット、公開名、ID等の環境入力を持つ。paramsの容量は各公開例から引き継ぎ、必須値が欠落していれば設定検証で停止する。config で SKU・ゾーン・冗長化・保持・共通機能と Foundry のモデル候補を管理する。Foundry モデルの版・SKU は構築前に Azure のカタログから選ぶ。3環境の公開DNS、Entraアプリ、マネージドID、秘密、運用状態を分ける。ハブに接続するVNetのアドレスは重複させない。
 - App GatewayサブネットのHTTP/HTTPSの初期許可元は全プロファイルで `0.0.0.0/0`。環境の要件に応じて、構築後にAzureポータルで接続元を絞る。 [公開入口の制限](../../operations/network-security-groups.md#構築後に公開入口を絞る)
 - 各環境のPortalサインインとGatewayのBearer認証には、それぞれの環境用のEntraアプリを使う。トークンの認証テナントと宛先を検証し、Gatewayでは `Gateway.Invoke` も確認する。購読キーは対象環境で必要な場合に発行する。ネットワーク制限、本人認証、RBACは別々に受入確認する。
 

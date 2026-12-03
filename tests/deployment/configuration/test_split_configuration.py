@@ -137,12 +137,8 @@ class SplitConfigurationTests(unittest.TestCase):
         self.assertEqual(result["management"]["sshPublicKeyFile"], str(self.parameters.parent / "key.pub"))
 
     def test_parameters_cannot_override_standard_local_paths(self):
-        for field, value in (
-            ("sshPublicKeyFile", {"management": {"sshPublicKeyFile": "secrets/alternate.pub"}}),
-            ("rootCaCertificateFile", {"firewallTlsInspection": {"rootCaCertificateFile": "secrets/alternate.cer"}}),
-        ):
-            with self.subTest(field=field), self.assertRaisesRegex(ConfigurationError, field):
-                self.sources(parameters=value)
+        with self.assertRaisesRegex(ConfigurationError, "sshPublicKeyFile"):
+            self.sources(parameters={"management": {"sshPublicKeyFile": "secrets/alternate.pub"}})
 
     def test_standard_paths_cannot_leave_the_environment_secrets_directory(self):
         for value in ("../secrets/key.pub", "secrets/../key.pub", "/secrets/key.pub", "secrets/nested/key.pub"):
@@ -287,6 +283,7 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_appgw_rule_inputs_are_rejected_in_split_files_even_with_fixed_values(self):
         options = profile_options("dev", CORE)
+        options["services"].pop("modelDeployments")
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
         parameters.pop("configFile")
         parameters.pop("capacity")

@@ -173,6 +173,46 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(result["expected"]["sku"]["capacity"], 2)
         self.assertFalse(self.context.mutations())
 
+    def test_standard_model_uses_the_previously_selected_sku(self):
+        candidate = self.context.config["services"]["modelDeployments"][0]
+        candidate.pop("skuName")
+        selected_version = candidate.pop("modelVersion")
+        with self.assertRaisesRegex(OperationError, "inventory is missing"):
+            model.operate(self.context, "fixture-model", "update")
+        selected = {**candidate, "modelVersion": selected_version, "skuName": "DataZoneStandard", "quotaUsageName": "Fixture.Usage"}
+        self.context.state["foundryModels"] = [selected]
+        self.context.resources[self.context.deployment]["sku"]["name"] = selected["skuName"]
+        result = model.operate(self.context, "fixture-model", "update")
+        self.assertEqual(result["expected"]["sku"]["name"], selected["skuName"])
+        self.assertEqual(result["expected"]["model"]["version"], selected_version)
+        self.assertFalse(self.context.mutations())
+
+    def test_explicit_version_change_requires_a_ga_offer_on_the_recorded_sku(self):
+        context = self.context
+        context.config.update(capacityProfile="dev", foundryLocation="japaneast")
+        candidate = context.config["services"]["modelDeployments"][0]
+        recorded = {**candidate, "quotaUsageName": "Fixture.Usage"}
+        candidate.pop("skuName")
+        candidate.pop("modelVersion")
+        context.state["foundryModels"] = [recorded]
+        record = {"kind": "AIServices", "skuName": "S0", "model": {
+            "format": "OpenAI", "name": "fixture-base", "version": "2", "lifecycleStatus": "Preview",
+            "skus": [{"name": "GlobalStandard"}],
+        }}
+        with patch.object(context, "run_cli", return_value=json.dumps([record]), create=True) as catalog:
+            with self.assertRaisesRegex(OperationError, "verified as GA"):
+                model.operate(context, "fixture-model", "update", model_version="2", allow_version_change=True, execute=True)
+            self.assertFalse(context.mutations())
+            record["model"]["lifecycleStatus"] = "GenerallyAvailable"
+            catalog.return_value = json.dumps([record])
+            result = model.operate(context, "fixture-model", "update", model_version="2", allow_version_change=True, execute=True)
+        self.assertEqual(result["after"]["model"]["version"], "2")
+        self.assertEqual(result["after"]["sku"], {"name": "GlobalStandard", "capacity": 1})
+        unchanged = model.operate(context, "fixture-model", "update", execute=True)
+        self.assertEqual(unchanged["expected"]["model"]["version"], "2")
+        self.assertEqual(unchanged["status"], "unchanged")
+        self.assertEqual(len(context.mutations()), 1)
+
     def test_plan_reads_the_configured_audio_account_instead_of_the_primary(self):
         self.context.config["services"]["modelDeployments"][0]["foundry"] = "foundryAudio"
         account = self.context.foundry.removesuffix("-language") + "-audio"

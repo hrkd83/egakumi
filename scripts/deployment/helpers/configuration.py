@@ -43,7 +43,7 @@ from .apim_naming import apim_instance_id
 from .key_vault_naming import apim_vault_name
 from .apim_input_contract import validate_input_contract
 from .apim_document_contract import DOCUMENT_API_VERSION
-from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_DEPLOYMENT_LIMIT, LANGUAGE_ACCOUNT_KEY, model_account
+from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_DEPLOYMENT_LIMIT, LANGUAGE_ACCOUNT_KEY, concrete_model_version, model_account
 from .credential_login import SESSION_POLICY_DEFAULTS, SESSION_POLICY_BOUNDS, MAX_TRANSACTION_LIFETIME_SECONDS
 from .paths import (ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH, RESOURCE_NAME_COMPONENT,
                     STANDARD_CONFIG_PROFILES, _no_links)
@@ -1137,8 +1137,12 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         model_counts[account] += 1
         if model_counts[account] > FOUNDRY_DEPLOYMENT_LIMIT:
             _fail("services.modelDeployments", f"must contain at most {FOUNDRY_DEPLOYMENT_LIMIT} deployments for {account}")
-        for key in ("name", "modelName", "modelVersion", "modelFormat", "skuName", "versionUpgradeOption"):
+        for key in ("name", "modelName", "modelFormat", "versionUpgradeOption"):
             _string(model.get(key), p + "." + key)
+        if {"skuName", "modelVersion", "quotaUsageName"} & model.keys() or c.get("capacityProfile") not in STANDARD_CONFIG_PROFILES:
+            _string(model.get("skuName"), p + ".skuName")
+            if not concrete_model_version(model.get("modelVersion")):
+                _fail(p + ".modelVersion", "must specify a concrete model version")
         # Claudeは構築後にGUIで追加する。設定でazd配備を再有効化する経路は持たない。
         if (model["modelFormat"].casefold() == "anthropic"
                 or any(model[key].casefold().startswith("claude-") for key in ("name", "modelName"))):
@@ -1804,7 +1808,7 @@ def _idps_private_ranges(network: dict) -> list[str]:
     return [str(prefix) for prefix in ipaddress.collapse_addresses(remaining)]
 
 
-def build_bicep_configuration(configuration: dict) -> dict:
+def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict] | None = None) -> dict:
     """Bicepへ渡す公開設定を作り、秘密ファイルの参照先を取り除く。
 
     秘密の内容は別のsecure入力として渡す。この分離により、設定の表示や
@@ -1821,7 +1825,11 @@ def build_bicep_configuration(configuration: dict) -> dict:
     # 標準APIの接続先はGateway配備時に解決する。基盤は公開経路と本文形式だけを
     # 先に受け取り、空の公開API配列でも適切なWAF・監査設定を準備する。
     from catalog.standard_apis import infrastructure_api_definitions
-    result['infrastructureApiDefinitions'] = infrastructure_api_definitions(configuration['apiDefinitions'])
+    result['infrastructureApiDefinitions'] = infrastructure_api_definitions(
+        configuration['apiDefinitions'], foundry_models=foundry_models)
+    if foundry_models is not None and result['apiDefinitions']:
+        from catalog.foundry_projection import project_foundry_apis
+        result['apiDefinitions'] = project_foundry_apis(result['apiDefinitions'], foundry_models)
     # エディター用のschema/commentはローカルに保持し、取得やARMへの送信はしない。
     result.pop("$schema", None)
     result.pop("$comment", None)

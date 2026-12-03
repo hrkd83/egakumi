@@ -146,7 +146,6 @@ class BootstrapControllerTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(publish, name))
             for name in ("reconcile_unreleased_apis", "enable_websocket_diagnostics", "cleanup_default_samples"):
                 stack.enter_context(mock.patch.object(publish, name, return_value={}))
-            stack.enter_context(mock.patch.object(publish, "state_from_outputs", return_value={"serviceResourceIds": base.state["serviceResourceIds"]}))
             def checkpoint(value):
                 transport.calls.append(("CHECKPOINT", "source", None, None))
                 checkpoints.append(copy.deepcopy(value))

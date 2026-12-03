@@ -6,6 +6,7 @@ VMサイズとイメージの互換性、空きクォータ、既存モデルへ
 import copy
 import json
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 from scripts.deployment.helpers import capacity
 
@@ -19,7 +20,8 @@ def fixtures():
                        "enableAcceleratedNetworking": True,
                        "imageReference": {"publisher": "Canonical", "offer": "ubuntu-24_04-lts", "sku": "server", "version": "24.04.202610160"}},
         "services": {"modelDeployments": [{"name": "gpt-4.1-mini", "modelName": "gpt-4.1-mini", "modelVersion": "2025-04-14",
-                                           "modelFormat": "OpenAI", "skuName": "DataZoneStandard", "capacity": 1}]},
+                                           "modelFormat": "OpenAI", "skuName": "DataZoneStandard", "capacity": 1,
+                                           "versionUpgradeOption": "NoAutoUpgrade"}]},
         "apiDefinitions": [{"operations": [{"name": "chat", "urlTemplate": "/chat/completions"}, {"name": "responses", "urlTemplate": "/responses"}],
                             "authorization": {"operationConstraints": {"chat": {"kind": "bodyModel", "allowedModels": ["gpt-4.1-mini"]},
                                                                           "responses": {"kind": "statelessResponses", "allowedModels": ["gpt-4.1-mini"]}}}}],
@@ -36,6 +38,7 @@ def fixtures():
         "image": {"name": "24.04.202610160", "hyperVGeneration": "V2", "architecture": "x64", "osDiskImage": {"operatingSystem": "Linux"},
                   "features": [{"name": "DiskControllerTypes", "value": "SCSI,NVMe"}, {"name": "IsAcceleratedNetworkSupported", "value": "True"}]},
         "models": [{"kind": "AIServices", "skuName": "S0", "model": {"format": "OpenAI", "name": "gpt-4.1-mini", "version": "2025-04-14",
+                     "lifecycleStatus": "GenerallyAvailable",
                      "capabilities": {"chatCompletion": "true", "responses": "true"},
                      "skus": [{"name": "DataZoneStandard", "usageName": "OpenAI.DataZoneStandard.gpt4.1-mini", "capacity": {"minimum": 1, "maximum": 1000, "step": 1}}]}}],
         "model-usage": [{"name": {"value": "OpenAI.DataZoneStandard.gpt4.1-mini"}, "currentValue": 0, "limit": 16000}],
@@ -45,6 +48,45 @@ def fixtures():
         }} for name in ("gpt-4.1-mini", "gpt-other")]},
     }
     return config, responses
+
+
+def regional_skus(responses, names):
+    """優先順位とは異なる順でも、同じモデル用のSKUごとの制約を返す。"""
+    model = responses["models"][0]["model"]
+    minima = {"Standard": 1, "GlobalStandard": 2, "DataZoneStandard": 3}
+    model["skus"] = [{"name": name, "usageName": f"OpenAI.{name}.gpt4.1-mini",
+                      "capacity": {"minimum": minima[name], "maximum": 100, "step": 1}} for name in names]
+    responses["model-usage"] = [{"name": {"value": sku["usageName"]}, "currentValue": 0, "limit": 100}
+                                for sku in model["skus"]]
+    seed = responses["model-capacities"]["value"][0]
+    responses["model-capacities"]["value"] = [
+        {**seed, "properties": {**seed["properties"], "skuName": name}} for name in names
+    ]
+
+
+def regional_versions(responses, revisions):
+    """同じモデルの提供SKU・ライフサイクルが版によって異なる場合を再現する。"""
+    regional_skus(responses, capacity.FOUNDRY_STANDARD_SKUS)
+    account = responses["models"][0]
+    available = responses["model-capacities"]["value"]
+    responses["models"], responses["model-capacities"]["value"] = [], []
+    for version, lifecycle, skus in revisions:
+        row = copy.deepcopy(account)
+        row["model"].update(version=version, lifecycleStatus=lifecycle)
+        row["model"]["skus"] = [option for option in row["model"]["skus"] if option["name"] in skus]
+        responses["models"].append(row)
+        for value in available:
+            if value["properties"]["skuName"] in skus:
+                entry = copy.deepcopy(value)
+                entry["properties"]["model"]["version"] = version
+                responses["model-capacities"]["value"].append(entry)
+
+
+def automatic_model(config):
+    candidate = config["services"]["modelDeployments"][0]
+    del candidate["skuName"]
+    del candidate["modelVersion"]
+    return candidate
 
 
 class Runner:
@@ -74,7 +116,7 @@ class Runner:
             assert uri.scheme == "https" and uri.netloc == "management.azure.com"
             assert uri.path.endswith("/providers/Microsoft.CognitiveServices/modelCapacities")
             assert query["api-version"] == ["2025-06-01"]
-            assert query["modelFormat"] == ["OpenAI"] and query["modelVersion"] == ["2025-04-14"]
+            assert query["modelFormat"] == ["OpenAI"] and len(query["modelVersion"]) == 1
         else:
             raise AssertionError("A non-read-only command was requested")
         assert "--subscription" in arguments and arguments[-2:] == ["-o", "json"]
@@ -106,7 +148,8 @@ class CapacityTests(unittest.TestCase):
             "modelDeployments": [{"id": prefix + "-svc/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi-language/deployments/" + deployment["name"],
                                   "name": deployment["name"], "type": "Microsoft.CognitiveServices/accounts/deployments",
                                   "sku": {"name": deployment["skuName"], "capacity": deployment["capacity"]},
-                                  "properties": {"provisioningState": "Succeeded", "model": {"format": deployment["modelFormat"], "name": deployment["modelName"], "version": deployment["modelVersion"]}}}],
+                                  "properties": {"provisioningState": "Succeeded", "versionUpgradeOption": "NoAutoUpgrade",
+                                                 "model": {"format": deployment["modelFormat"], "name": deployment["modelName"], "version": deployment["modelVersion"]}}}],
         }
 
     def test_reapplying_same_allocations_does_not_need_duplicate_quota(self):
@@ -138,6 +181,294 @@ class CapacityTests(unittest.TestCase):
                 self.assertEqual(report["models"][0]["availability"]["requested"], expected)
                 self.assertEqual(report["modelDeploymentsToCreate"][0]["capacity"], expected)
                 self.assertEqual(config["services"]["modelDeployments"][0]["capacity"], 1)
+
+    def test_standard_initial_model_selects_preferred_eligible_sku_and_its_quota(self):
+        for offered, expected, minimum in (
+            (("Standard", "GlobalStandard", "DataZoneStandard"), "DataZoneStandard", 3),
+            (("Standard", "GlobalStandard"), "GlobalStandard", 2),
+            (("Standard",), "Standard", 1),
+        ):
+            with self.subTest(offered=offered):
+                config, responses = fixtures()
+                desired = automatic_model(config)
+                regional_skus(responses, offered)
+                report, runner = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["resolvedModelDeployments"], report["modelDeploymentsToCreate"])
+                row = report["resolvedModelDeployments"][0]
+                self.assertEqual((row["skuName"], row["capacity"], row["quotaUsageName"]),
+                                 (expected, minimum, f"OpenAI.{expected}.gpt4.1-mini"))
+                self.assertNotIn("skuName", desired)
+                self.assertNotIn("quotaUsageName", desired)
+                self.assertEqual(desired["capacity"], 1)
+                self.assertIn(["az", "cognitiveservices", "model", "list", "--location", config["foundryLocation"],
+                               "--subscription", config["subscriptionId"], "-o", "json"], runner.calls)
+
+    def test_standard_selection_does_not_use_another_account_kind_or_tier(self):
+        config, responses = fixtures()
+        automatic_model(config)
+        regional_skus(responses, ("DataZoneStandard", "GlobalStandard", "Standard"))
+        account = responses["models"][0]
+        other_tier, other_kind = copy.deepcopy(account), copy.deepcopy(account)
+        other_kind["kind"] = "OpenAI"
+        other_tier["skuName"] = "F0"
+        account["model"]["skus"] = account["model"]["skus"][1:]
+        responses["models"] = [other_kind, other_tier, account]
+        report, _ = self.check(config, responses, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["resolvedModelDeployments"][0]["skuName"], "GlobalStandard")
+
+    def test_standard_initial_models_skip_only_verified_catalogue_misses(self):
+        for change, reason in (("model", "model-not-listed"), ("version", "no-ga-version"),
+                               ("sku", "configured-sku-not-listed")):
+            with self.subTest(change=change):
+                config, responses = fixtures()
+                allocated = self.allocated(config)
+                installed = allocated["modelDeployments"][0]
+                installed["name"] = "manual-fixture"
+                installed["id"] = installed["id"].rsplit("/", 1)[0] + "/manual-fixture"
+                automatic_model(config)
+                model = responses["models"][0]["model"]
+                if change == "model":
+                    responses["models"] = []
+                elif change == "version":
+                    model["lifecycleStatus"] = "Preview"
+                else:
+                    model["skus"][0]["name"] = "GlobalProvisionedManaged"
+                with patch.object(capacity, "FOUNDRY_DEPLOYMENT_LIMIT", 1):
+                    report, runner = self.check(config, responses, allocated, initialize_models=True)
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["resolvedModelDeployments"], [])
+                self.assertEqual(report["modelDeploymentsToCreate"], [])
+                self.assertEqual((report["models"][0]["action"], report["models"][0]["status"]), ("skip", "skipped"))
+                self.assertEqual(report["models"][0]["catalog"]["reason"], reason)
+                self.assertFalse(any(call[:4] == ["az", "rest", "--method", "get"] for call in runner.calls))
+
+    def test_standard_catalogue_failures_do_not_mark_models_skipped(self):
+        for change in ("read", "partial", "invalid-continuation", "invalid-row", "missing-scope", "missing-skus",
+                       "invalid-sku", "invalid-version"):
+            with self.subTest(change=change):
+                config, responses = fixtures()
+                automatic_model(config)
+                catalog = responses["models"]
+                if change == "read":
+                    responses["models"] = RuntimeError("SENTINEL_TOKEN_ERROR_RAW")
+                elif change == "partial":
+                    responses["models"] = {"value": catalog, "nextLink": "next-page"}
+                elif change == "invalid-continuation":
+                    responses["models"] = {"value": catalog, "nextLink": False}
+                elif change == "invalid-row":
+                    catalog.append({"invalid": True})
+                elif change == "missing-scope":
+                    del catalog[0]["skuName"]
+                elif change == "missing-skus":
+                    del catalog[0]["model"]["skus"]
+                elif change == "invalid-version":
+                    catalog[0]["model"]["version"] = "latest"
+                else:
+                    catalog[0]["model"]["skus"].append({"broken": True})
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("MODEL_CATALOG_UNVERIFIED", self.codes(report))
+                self.assertEqual(report["models"][0]["status"], "blocked")
+                self.assertNotIn("resolvedModelDeployments", report)
+                self.assertNotIn("SENTINEL", json.dumps(report))
+
+    def test_standard_selection_does_not_downgrade_selected_sku_on_quota_or_pool_shortage(self):
+        for shortage, code in (("quota", "MODEL_QUOTA_INSUFFICIENT"),
+                               ("pool", "MODEL_DEPLOYMENT_CAPACITY_INSUFFICIENT")):
+            with self.subTest(shortage=shortage):
+                config, responses = fixtures()
+                automatic_model(config)
+                regional_skus(responses, ("DataZoneStandard", "GlobalStandard"))
+                if shortage == "quota":
+                    responses["model-usage"][0]["limit"] = 1
+                else:
+                    responses["model-capacities"]["value"][0]["properties"]["availableCapacity"] = 1
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertEqual(report["models"][0]["sku"], "DataZoneStandard")
+                self.assertIn(code, self.codes(report))
+                self.assertNotIn("modelDeploymentsToCreate", report)
+
+    def test_standard_selection_preserves_existing_lower_priority_sku_and_capacity(self):
+        config, responses = fixtures()
+        allocated = self.allocated(config)
+        allocated["modelDeployments"][0]["sku"] = {"name": "Standard", "capacity": 7}
+        automatic_model(config)
+        regional_skus(responses, ("Standard", "GlobalStandard", "DataZoneStandard"))
+        responses["model-usage"][0]["currentValue"] = responses["model-usage"][0]["limit"]
+        report, runner = self.check(config, responses, allocated, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["modelDeploymentsToCreate"], [])
+        self.assertEqual(report["models"][0]["action"], "preserve")
+        self.assertEqual(report["models"][0]["quota"]["requested"], 0)
+        resolved = report["resolvedModelDeployments"][0]
+        self.assertEqual((resolved["skuName"], resolved["capacity"]), ("Standard", 7))
+        self.assertFalse(any(call[:4] == ["az", "rest", "--method", "get"] for call in runner.calls))
+
+    def test_latest_ga_version_is_selected_inside_highest_priority_sku(self):
+        config, responses = fixtures()
+        candidate = automatic_model(config)
+        regional_versions(responses, (
+            ("2026-04-01", "GenerallyAvailable", ("GlobalStandard",)),
+            ("2026-03-01", "Preview", ("DataZoneStandard",)),
+            ("2026-01-01", "GenerallyAvailable", ("DataZoneStandard",)),
+            ("2026-02-01", "GenerallyAvailable", ("DataZoneStandard", "GlobalStandard")),
+        ))
+        responses["models"][2]["model"]["isDefaultVersion"] = True
+        report, runner = self.check(config, responses, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        row = report["resolvedModelDeployments"][0]
+        self.assertEqual((row["skuName"], row["modelVersion"], row["capacity"]), ("DataZoneStandard", "2026-02-01", 3))
+        self.assertEqual(row["quotaUsageName"], "OpenAI.DataZoneStandard.gpt4.1-mini")
+        self.assertNotIn("modelVersion", candidate)
+        evidence = report["models"][0]["catalog"]
+        self.assertEqual(evidence["versionOrder"], "calendar-date")
+        self.assertEqual(evidence["eligibleVersionsBySku"]["DataZoneStandard"], ["2026-01-01", "2026-02-01"])
+        calls = [arguments for arguments in runner.calls if arguments[:2] == ["az", "rest"]]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(parse_qs(urlparse(calls[0][5]).query)["modelVersion"], ["2026-02-01"])
+
+    def test_latest_ga_falls_back_a_sku_only_when_higher_sku_has_no_active_ga_offer(self):
+        config, responses = fixtures()
+        automatic_model(config)
+        regional_versions(responses, (
+            ("4", "GenerallyAvailable", ("DataZoneStandard",)),
+            ("3", "GenerallyAvailable", ("DataZoneStandard",)),
+            ("2", "Deprecating", ("DataZoneStandard",)),
+            ("1", "GenerallyAvailable", ("GlobalStandard",)),
+        ))
+        responses["models"][0]["model"]["deprecation"] = {"inference": "2000-01-01T00:00:00Z"}
+        responses["models"][1]["model"]["skus"][0]["deprecationDate"] = "2000-01-01T00:00:00+00:00"
+        report, _ = self.check(config, responses, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        row = report["modelDeploymentsToCreate"][0]
+        self.assertEqual((row["skuName"], row["modelVersion"]), ("GlobalStandard", "1"))
+        self.assertEqual(report["models"][0]["catalog"]["versionOrder"], "sole-eligible-version")
+
+    def test_latest_ga_compares_integer_versions_numerically(self):
+        config, responses = fixtures()
+        automatic_model(config)
+        regional_versions(responses, [(version, "GenerallyAvailable", ("Standard",)) for version in ("2", "10", "1")])
+        report, _ = self.check(config, responses, initialize_models=True)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["resolvedModelDeployments"][0]["modelVersion"], "10")
+        self.assertEqual(report["models"][0]["catalog"]["versionOrder"], "integer")
+
+    def test_model_selection_rejects_only_version_or_only_sku(self):
+        for field in ("skuName", "modelVersion"):
+            with self.subTest(field=field):
+                config, responses = fixtures()
+                del config["services"]["modelDeployments"][0][field]
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("MODEL_SELECTION_CONFIG_UNVERIFIED", self.codes(report))
+                self.assertNotIn("resolvedModelDeployments", report)
+
+    def test_latest_ga_blocks_unorderable_versions_in_the_preferred_sku(self):
+        for versions in (("one", "two"), ("10", "2026-01-01"), ("1", "01"), ("2026-01-01", "2026-99-01")):
+            with self.subTest(versions=versions):
+                config, responses = fixtures()
+                automatic_model(config)
+                regional_versions(responses,
+                                  [(version, "GenerallyAvailable", ("DataZoneStandard",)) for version in versions]
+                                  + [("2026-02-01", "GenerallyAvailable", ("GlobalStandard",))])
+                responses["models"][0]["model"]["isDefaultVersion"] = True
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("MODEL_VERSION_ORDER_UNVERIFIED", self.codes(report))
+                self.assertNotIn("resolvedModelDeployments", report)
+
+    def test_latest_ga_skips_confirmed_absence_but_blocks_uncertain_lifecycle(self):
+        cases = (
+            ([], "model-not-listed"),
+            ([("a", "Preview", ("DataZoneStandard",)), ("b", "Deprecated", ())], "no-ga-version"),
+            ([("1", "Stable", ("DataZoneStandard",)), ("2", "Legacy", ("GlobalStandard",))], "no-ga-version"),
+            ([("1", "GenerallyAvailable", ())], "configured-sku-not-listed"),
+        )
+        for revisions, reason in cases:
+            with self.subTest(reason=reason):
+                config, responses = fixtures()
+                automatic_model(config)
+                regional_versions(responses, revisions)
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["resolvedModelDeployments"], [])
+                self.assertEqual(report["models"][0]["catalog"]["reason"], reason)
+        for lifecycle in (None, "unrecognized"):
+            with self.subTest(lifecycle=lifecycle):
+                config, responses = fixtures()
+                automatic_model(config)
+                regional_versions(responses, [
+                    ("1", "GenerallyAvailable", ("GlobalStandard",)), ("2", lifecycle, ("DataZoneStandard",)),
+                ])
+                report, _ = self.check(config, responses, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("MODEL_LIFECYCLE_UNVERIFIED", self.codes(report))
+
+    def test_repeat_preserves_live_version_and_sku_while_still_serving(self):
+        for lifecycle, expires, blocked in (
+            ("GenerallyAvailable", None, False),
+            ("Deprecating", "2099-01-01T00:00:00Z", False),
+            ("Legacy", "2099-01-01T00:00:00Z", False),
+            ("Deprecating", "2000-01-01T00:00:00Z", True),
+            ("Deprecated", None, True),
+            ("Preview", None, True),
+        ):
+            with self.subTest(lifecycle=lifecycle, expires=expires):
+                config, responses = fixtures()
+                allocated = self.allocated(config)
+                allocated["modelDeployments"][0]["sku"] = {"name": "Standard", "capacity": 7}
+                automatic_model(config)
+                regional_versions(responses, [
+                    ("2025-04-14", lifecycle, ("Standard",)),
+                    ("2026-01-01", "GenerallyAvailable", ("DataZoneStandard", "Standard")),
+                ])
+                if expires:
+                    responses["models"][0]["model"]["deprecation"] = {"inference": expires}
+                report, runner = self.check(config, responses, allocated, initialize_models=True)
+                self.assertFalse(any(call[:2] == ["az", "rest"] for call in runner.calls))
+                if blocked:
+                    self.assertEqual(report["status"], "blocked")
+                    self.assertIn("MODEL_EXISTING_VERSION_OR_SKU_INACTIVE", self.codes(report))
+                    continue
+                self.assertEqual(report["status"], "verified")
+                self.assertEqual(report["modelDeploymentsToCreate"], [])
+                row = report["resolvedModelDeployments"][0]
+                self.assertEqual((row["modelVersion"], row["skuName"], row["capacity"]), ("2025-04-14", "Standard", 7))
+                self.assertEqual(report["models"][0]["catalog"]["versionSelection"], "existing-deployment")
+
+    def test_exact_ga_candidate_supports_explicit_model_operation(self):
+        config, responses = fixtures()
+        target = config["services"]["modelDeployments"][0]
+        catalog = responses["models"]
+        self.assertEqual(len(capacity.ga_foundry_sku_matches(catalog, target)), 1)
+        catalog[0]["model"]["skus"][0]["deprecationDate"] = "2000-01-01T00:00:00Z"
+        self.assertEqual(capacity.ga_foundry_sku_matches(catalog, target), [])
+        catalog[0]["model"]["lifecycleStatus"] = "Deprecating"
+        self.assertEqual(capacity.ga_foundry_sku_matches(catalog, target), [])
+        catalog[0]["model"]["lifecycleStatus"] = None
+        with self.assertRaises(capacity.Unverified):
+            capacity.ga_foundry_sku_matches(catalog, target)
+        with self.assertRaises(capacity.Unverified):
+            capacity.ga_foundry_sku_matches({"value": catalog, "nextLink": "remaining"}, target)
+
+    def test_standard_reapply_blocks_changed_or_missing_version_upgrade_policy(self):
+        for option in (None, "OnceNewDefaultVersionAvailable"):
+            with self.subTest(option=option):
+                config, responses = fixtures()
+                existing = self.allocated(config)
+                properties = existing["modelDeployments"][0]["properties"]
+                if option is None:
+                    del properties["versionUpgradeOption"]
+                else:
+                    properties["versionUpgradeOption"] = option
+                automatic_model(config)
+                report, _ = self.check(config, responses, existing, initialize_models=True)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("EXISTING_MODEL_UPGRADE_POLICY_MISMATCH", self.codes(report))
+                self.assertNotIn("resolvedModelDeployments", report)
 
     def test_unverified_minimum_or_insufficient_quota_does_not_produce_create_plan(self):
         for limits, quota, code in (
@@ -174,7 +505,9 @@ class CapacityTests(unittest.TestCase):
         deployment["foundry"] = "foundryWorkflow"
         report, _ = self.check(config, responses, existing, initialize_models=True)
         self.assertEqual(report["status"], "verified")
-        self.assertEqual(report["modelDeploymentsToCreate"], [deployment])
+        self.assertEqual(report["modelDeploymentsToCreate"], [
+            {**deployment, "quotaUsageName": responses["models"][0]["model"]["skus"][0]["usageName"]},
+        ])
         self.assertEqual(report["models"][0]["additionalCapacity"], 1)
 
         original = existing["modelDeployments"][0]

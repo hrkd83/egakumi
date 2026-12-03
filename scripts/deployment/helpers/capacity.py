@@ -12,14 +12,25 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from datetime import date, datetime, timezone
 from typing import Callable
 from urllib.parse import urlencode
 
-from .foundry_accounts import FOUNDRY_DEPLOYMENT_LIMIT, foundry_account_names, model_account
+from .foundry_accounts import (
+    FOUNDRY_DEPLOYMENT_LIMIT, FOUNDRY_STANDARD_SKUS, concrete_model_version, foundry_account_names, model_account,
+)
 
 
 class Unverified(ValueError):
     """不足・不整合のあるメタデータを、利用可能と誤認しないための内部例外。"""
+
+
+class _ModelLifecycleUnverified(Unverified):
+    """Azureの応答から新規配備または既存モデル維持の可否を判断できない。"""
+
+
+class _ModelVersionOrderUnverified(Unverified):
+    """候補の間で公開版の順序を確認できない。"""
 
 
 def _number(value) -> float:
@@ -37,7 +48,7 @@ def _number(value) -> float:
 
 def _identifier(value) -> str:
     """利用枠名など、照合に使う空でない公開識別子を検査する。"""
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", value):
         raise Unverified()
     return value
 
@@ -46,7 +57,8 @@ def _entries(value) -> list:
     """一覧応答から配列を取り出し、不完全な形式を利用可能と扱わない。"""
     if isinstance(value, list):
         return value
-    if isinstance(value, dict) and isinstance(value.get("value"), list) and not value.get("nextLink"):
+    if (isinstance(value, dict) and isinstance(value.get("value"), list)
+            and value.get("nextLink") in (None, "")):
         return value["value"]
     raise Unverified()
 
@@ -183,6 +195,177 @@ def model_sku_matches(available: list, deployment: dict) -> list[tuple[dict, dic
     return matches
 
 
+def _foundry_model_rows(available: list, deployment: dict):
+    """対象リージョンのFoundry S0で同名・同形式のモデル行だけを照合する。"""
+    if not isinstance(available, list):
+        raise Unverified()
+    for entry in available:
+        if not isinstance(entry, dict) or not isinstance(entry.get("model"), dict):
+            raise Unverified()
+        metadata = entry["model"]
+        name = metadata.get("name")
+        if not isinstance(name, str) or not name:
+            raise Unverified()
+        if name != deployment["modelName"]:
+            continue
+        model_format = metadata.get("format")
+        if not isinstance(model_format, str) or not model_format:
+            raise Unverified()
+        if model_format != deployment["modelFormat"]:
+            continue
+        kind, account_sku = entry.get("kind"), entry.get("skuName")
+        if not all(isinstance(value, str) and value for value in (kind, account_sku)):
+            raise Unverified()
+        if kind.casefold() != "aiservices" or account_sku.casefold() != "s0":
+            continue
+        version = metadata.get("version")
+        if not concrete_model_version(version):
+            raise Unverified()
+        yield entry, metadata
+
+
+def _foundry_standard_skus(entry: dict, metadata: dict) -> list[dict]:
+    outer_skus, inner_skus = entry.get("skus"), metadata.get("skus")
+    if outer_skus is not None and inner_skus is not None and outer_skus != inner_skus:
+        raise Unverified()
+    choices = inner_skus if outer_skus is None else outer_skus
+    if not isinstance(choices, list):
+        raise Unverified()
+    for option in choices:
+        if not isinstance(option, dict) or not isinstance(option.get("name"), str) or not option["name"]:
+            raise Unverified()
+    return [option for option in choices if option["name"] in FOUNDRY_STANDARD_SKUS]
+
+
+def foundry_model_sku_candidates(available: list, deployment: dict) -> tuple[set[str], dict[str, list[tuple[dict, dict]]]]:
+    """選択したリージョンから、Foundry S0に対応する指定版の標準SKUを集める。"""
+    versions = set()
+    candidates = {sku: [] for sku in FOUNDRY_STANDARD_SKUS}
+    for entry, metadata in _foundry_model_rows(available, deployment):
+        version = metadata["version"]
+        versions.add(version)
+        if version == deployment["modelVersion"]:
+            for option in _foundry_standard_skus(entry, metadata):
+                candidates[option["name"]].append((metadata, option))
+    return versions, candidates
+
+
+def _past_deprecation(value, now: datetime) -> bool:
+    if value is None:
+        return False
+    if not isinstance(value, str):
+        raise _ModelLifecycleUnverified()
+    try:
+        deadline = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        raise _ModelLifecycleUnverified() from None
+    if deadline.tzinfo is None:
+        raise _ModelLifecycleUnverified()
+    return deadline <= now
+
+
+def _model_lifecycle(metadata: dict, now: datetime) -> str:
+    """Microsoftのライフサイクル対応表と推論終了日時を組み合わせる。"""
+    status = metadata.get("lifecycleStatus")
+    if status in ("Preview", "Deprecated"):
+        return status
+    deprecation = metadata.get("deprecation")
+    if deprecation is not None and not isinstance(deprecation, dict):
+        raise _ModelLifecycleUnverified()
+    if _past_deprecation((deprecation or {}).get("inference"), now):
+        return "Retired"
+    if status not in ("GenerallyAvailable", "Deprecating", "Legacy", "Stable"):
+        raise _ModelLifecycleUnverified()
+    return status
+
+
+def _active_foundry_sku_matches(matches: list, now: datetime, *, preserve: bool = False) -> tuple[str | None, list]:
+    statuses = {_model_lifecycle(metadata, now) for metadata, _ in matches}
+    if len(statuses) > 1:
+        raise _ModelLifecycleUnverified()
+    lifecycle = next(iter(statuses), None)
+    if lifecycle != "GenerallyAvailable" and not (preserve and lifecycle in ("Deprecating", "Legacy")):
+        return lifecycle, []
+    active = [(metadata, option) for metadata, option in matches if not _past_deprecation(option.get("deprecationDate"), now)]
+    if active and len(active) != len(matches):
+        raise _ModelLifecycleUnverified()
+    return lifecycle, active
+
+
+def ga_foundry_sku_matches(available: list, deployment: dict) -> list[tuple[dict, dict]]:
+    """指定した版とSKUがFoundry S0で現在GAの配備対象か確認する。"""
+    _, candidates = foundry_model_sku_candidates(available, deployment)
+    _, matches = _active_foundry_sku_matches(candidates.get(deployment["skuName"], []), datetime.now(timezone.utc))
+    return matches
+
+
+def _newest_version(versions: dict) -> tuple[str, str]:
+    """同一モデルの公開日形式または整数版を比較し、曖昧な順序で配備しない。"""
+    if len(versions) == 1:
+        return next(iter(versions)), "sole-eligible-version"
+    try:
+        if all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", version) for version in versions):
+            ranks = {version: date.fromisoformat(version) for version in versions}
+            rule = "calendar-date"
+        elif all(re.fullmatch(r"[0-9]+", version) for version in versions):
+            ranks = {version: int(version) for version in versions}
+            rule = "integer"
+        else:
+            raise _ModelVersionOrderUnverified()
+    except ValueError:
+        raise _ModelVersionOrderUnverified() from None
+    if len(set(ranks.values())) != len(ranks):
+        raise _ModelVersionOrderUnverified()
+    return max(ranks, key=ranks.get), rule
+
+
+def _ga_foundry_model_offers(available: list, deployment: dict, now: datetime) -> tuple[dict, dict, str | None]:
+    """標準SKUのうち未廃止のGA版を収集し、提供されない理由を区別する。"""
+    offers = {sku: {} for sku in FOUNDRY_STANDARD_SKUS}
+    versions, ga_versions, unchecked_versions = set(), set(), set()
+    states = {}
+    for entry, metadata in _foundry_model_rows(available, deployment):
+        version = metadata["version"]
+        versions.add(version)
+        declared = metadata.get("lifecycleStatus")
+        choices = [] if declared in ("Preview", "Deprecating", "Deprecated", "Legacy", "Stable") else _foundry_standard_skus(entry, metadata)
+        try:
+            lifecycle = declared if declared == "Deprecating" else _model_lifecycle(metadata, now)
+        except _ModelLifecycleUnverified:
+            if choices:
+                raise
+            unchecked_versions.add(version)
+            continue
+        if states.setdefault(version, lifecycle) != lifecycle:
+            raise _ModelLifecycleUnverified()
+        if lifecycle != "GenerallyAvailable":
+            continue
+        ga_versions.add(version)
+        for option in choices:
+            offers[option["name"]].setdefault(version, []).append((metadata, option))
+    for sku, sku_versions in offers.items():
+        active = {}
+        for version, matches in sku_versions.items():
+            if version in unchecked_versions:
+                raise _ModelLifecycleUnverified()
+            _, choices = _active_foundry_sku_matches(matches, now)
+            if choices:
+                active[version] = choices
+        offers[sku] = active
+    reason = None
+    if not any(offers.values()):
+        if not versions:
+            reason = "model-not-listed"
+        elif not ga_versions and not unchecked_versions:
+            reason = "no-ga-version"
+        else:
+            reason = "configured-sku-not-listed"
+    evidence = {"availableVersions": sorted(versions), "eligibleVersionsBySku": {
+        sku: sorted(choices) for sku, choices in offers.items()
+    }}
+    return offers, evidence, reason
+
+
 def _deployment_capacity(records: list, deployment: dict, location: str, requested: float) -> dict:
     """通常のモデル配備用容量を調べ、別用途のfine-tuning容量を代用しない。"""
     matches = []
@@ -269,7 +452,7 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
 
     VMサイズだけでなくOS世代やNVMe、モデル版・SKU・利用枠プールも確認する。
     同じプールを複数モデルが使う場合は合計量で判定し、読めない値は成功にしない。
-    標準の初回配備では未配備のモデルだけをSKUの最小容量で作成する。
+    標準の初回配備では優先SKU内の最新GA版をSKUの最小容量で作成する。
     """
     subscription, location = config["subscriptionId"], config["location"]
     management = config["management"]
@@ -418,13 +601,6 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
     # Azureにモデルが表示されても、要求したSKUや容量が使えるとは限らない。
     deployments = config.get("services", {}).get("modelDeployments", [])
     if deployments:
-        if initialize_models:
-            # 手動配備も親アカウントの配備枠を消費します。
-            requested = {(model_account(row), row["name"].casefold()) for row in deployments}
-            slots = Counter(account for account, _ in existing_models.keys() | requested)
-            for account, count in slots.items():
-                if count > FOUNDRY_DEPLOYMENT_LIMIT:
-                    issue("foundry." + account, "MODEL_DEPLOYMENT_LIMIT_EXCEEDED")
         model_location = config["foundryLocation"]
         try:
             available = _entries(query(["az", "cognitiveservices", "model", "list", "--location", model_location]))
@@ -436,28 +612,102 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
             usage = None
         requested_by_usage = {}
         capacity_cache = {}
+        now = datetime.now(timezone.utc)
         for deployment in deployments:
             account = model_account(deployment)
+            automatic = "skuName" not in deployment
             model = {"status": "blocked", "location": model_location, "name": deployment["modelName"], "foundry": account,
-                     "deploymentName": deployment["name"], "version": deployment["modelVersion"],
-                     "sku": deployment["skuName"], "capacity": deployment["capacity"],
+                     "deploymentName": deployment["name"], "version": deployment.get("modelVersion"),
+                     "sku": deployment.get("skuName"), "capacity": deployment["capacity"],
                      "capability": {"status": "unverified"}, "quota": {"status": "unverified"},
                      "availability": {"status": "unverified"}, "capacityRules": {"status": "unverified"}}
             report["models"].append(model)
             target = "model." + deployment["name"]
             try:
+                if automatic != ("modelVersion" not in deployment):
+                    issue(target, "MODEL_SELECTION_CONFIG_UNVERIFIED")
+                    continue
                 existing = existing_models.get((account, deployment["name"].casefold()))
+                if automatic and existing is not None:
+                    existing_sku = existing.get("sku", {}).get("name")
+                    properties = existing.get("properties", {})
+                    if properties.get("versionUpgradeOption") != deployment["versionUpgradeOption"]:
+                        issue(target, "EXISTING_MODEL_UPGRADE_POLICY_MISMATCH")
+                        continue
+                    existing_version = properties.get("model", {}).get("version")
+                    if existing_sku not in FOUNDRY_STANDARD_SKUS or not concrete_model_version(existing_version):
+                        issue(target, "EXISTING_MODEL_DEPLOYMENT_UNVERIFIED")
+                        continue
+                    deployment = {**deployment, "skuName": existing_sku, "modelVersion": existing_version}
+                    model.update(sku=existing_sku, version=existing_version)
                 existing_capacity = _existing_model_capacity(existing, deployment)
                 if initialize_models:
                     model["action"] = "preserve" if existing is not None else "create"
                     if existing is not None:
-                        if existing_capacity is None or existing_capacity < 1 or not existing_capacity.is_integer():
+                        if existing_capacity is None or not 1 <= existing_capacity <= 100000 or not existing_capacity.is_integer():
                             issue(target, "EXISTING_MODEL_DEPLOYMENT_UNVERIFIED")
                             continue
                         model["capacity"] = int(existing_capacity)
                 if available is None:
+                    if automatic:
+                        issue(target, "MODEL_CATALOG_UNVERIFIED")
+                        continue
                     raise Unverified()
-                matches = model_sku_matches(available, deployment)
+                if automatic and existing is None:
+                    try:
+                        offers, evidence, reason = _ga_foundry_model_offers(available, deployment, now)
+                        model["catalog"] = {"status": "unverified", "versionSelection": "latest-ga-within-preferred-sku", **evidence}
+                        offered_skus = [sku for sku, sku_versions in offers.items() if sku_versions]
+                        if not offered_skus:
+                            model["catalog"].update(status="unmatched", reason=reason)
+                            model.update(status="skipped", action="skip", capacity=0)
+                            continue
+                        chosen = offered_skus[0]
+                        version, order = _newest_version(offers[chosen])
+                    except _ModelVersionOrderUnverified:
+                        issue(target, "MODEL_VERSION_ORDER_UNVERIFIED")
+                        continue
+                    except _ModelLifecycleUnverified:
+                        issue(target, "MODEL_LIFECYCLE_UNVERIFIED")
+                        continue
+                    except Unverified:
+                        issue(target, "MODEL_CATALOG_UNVERIFIED")
+                        continue
+                    model["catalog"].update(status="matched", availableSkus=offered_skus, versionOrder=order,
+                                            lifecycleStatus="GenerallyAvailable")
+                    model.update(sku=chosen, version=version)
+                    deployment = {**deployment, "skuName": chosen, "modelVersion": version}
+                    matches = offers[chosen][version]
+                elif automatic:
+                    try:
+                        versions, candidates = foundry_model_sku_candidates(available, deployment)
+                    except Unverified:
+                        issue(target, "MODEL_CATALOG_UNVERIFIED")
+                        continue
+                    offered_skus = [sku for sku, choices in candidates.items() if choices]
+                    chosen = model["sku"]
+                    model["catalog"] = {"status": "unverified", "versionSelection": "existing-deployment",
+                                        "availableVersions": sorted(versions), "availableSkus": offered_skus}
+                    if chosen not in offered_skus:
+                        reason = ("model-not-listed" if not versions else
+                                  "configured-version-not-listed" if deployment["modelVersion"] not in versions else
+                                  "existing-sku-not-listed")
+                        model["catalog"].update(status="unmatched", reason=reason)
+                        issue(target, "MODEL_AVAILABILITY_UNVERIFIED")
+                        continue
+                    try:
+                        lifecycle, matches = _active_foundry_sku_matches(candidates[chosen], now, preserve=True)
+                    except _ModelLifecycleUnverified:
+                        issue(target, "MODEL_LIFECYCLE_UNVERIFIED")
+                        continue
+                    model["catalog"]["lifecycleStatus"] = lifecycle
+                    if not matches:
+                        model["catalog"].update(status="unmatched", reason="existing-version-or-sku-inactive")
+                        issue(target, "MODEL_EXISTING_VERSION_OR_SKU_INACTIVE")
+                        continue
+                    model["catalog"]["status"] = "matched"
+                else:
+                    matches = model_sku_matches(available, deployment)
                 if not matches:
                     # 設定した版とSKUが一覧にない場合、提供容量の不足とは区別する。
                     # 別の版へ自動で切り替えず、公開カタログの候補だけを理由に残す。
@@ -515,6 +765,9 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
                             issue(target, "MODEL_CAPACITY_METADATA_CONFLICT")
                             continue
                         model["capacity"] = minimum.pop()
+                        if model["capacity"] > 100000:
+                            issue(target, "MODEL_MINIMUM_CAPACITY_UNVERIFIED")
+                            continue
                     capacity_rules = [_capacity_rules(choice.get("capacity"), _number(model["capacity"])) for _, choice in selected]
                     # OpenAI/AIServicesで同じモデルが重複表示される場合も、容量制約は一致が必要。
                     # 省略とnullは同じ未提示の意味として比較する。
@@ -583,12 +836,29 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
                 issue(target, "MODEL_QUOTA_UNVERIFIED")
     else:
         report["modelStatus"] = "not-configured"
+    if initialize_models:
+        # 手動配備も配備枠を消費します。非対応としてスキップした候補は数えません。
+        requested = {(row["foundry"], row["deploymentName"].casefold()) for row in report["models"]
+                     if row.get("action") == "create" and row["status"] == "verified"}
+        slots = Counter(account for account, _ in existing_models.keys() | requested)
+        for account, count in slots.items():
+            if count > FOUNDRY_DEPLOYMENT_LIMIT:
+                issue("foundry." + account, "MODEL_DEPLOYMENT_LIMIT_EXCEEDED")
     if not report["issues"]:
         report["status"] = "verified"
         if initialize_models:
-            sizes = {row["deploymentName"]: row["capacity"] for row in report["models"] if row["action"] == "create"}
-            report["modelDeploymentsToCreate"] = [
-                {**deployment, "capacity": sizes[deployment["name"]]}
-                for deployment in deployments if deployment["name"] in sizes
-            ]
+            rows = {(row["foundry"], row["deploymentName"]): row for row in report["models"]
+                    if row["status"] == "verified"}
+            resolved, to_create = [], []
+            for deployment in deployments:
+                row = rows.get((model_account(deployment), deployment["name"]))
+                if row is None:
+                    continue
+                resolved_model = {**deployment, "skuName": row["sku"], "modelVersion": row["version"],
+                                  "quotaUsageName": row["usageName"], "capacity": row["capacity"]}
+                resolved.append(resolved_model)
+                if row["action"] == "create":
+                    to_create.append(resolved_model)
+            report["resolvedModelDeployments"] = resolved
+            report["modelDeploymentsToCreate"] = to_create
     return report

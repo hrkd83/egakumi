@@ -12,13 +12,15 @@
 
 ## GatewayとPortalの実接続
 
+基盤の `state/latest.json` にある `foundryModels` と、Gateway の配備結果で実際に公開された操作を照合します。利用予定のモデルは配備名・版・SKU を受入記録に控え、公開操作の要求形式・応答・利用する上限を実際の呼び出しで確認します。`skippedFoundryModels` に対応し、公開対象に含まれない操作や通信方式は、対象外と理由を記録します。Graph、Speech、文書解析など独立した API は、各サービスの公開操作で確認します。
+
 | 確認範囲 | 合格を判断する操作 |
 | --- | --- |
 | フェデレーション資格情報 | 対象環境のPortalとBrokerのContainer Appに、それぞれの認証専用マネージドIDが割り当てられている。Entraアプリの発行者・サブジェクト・オーディエンスを、共通テナントと各IDのPrincipal IDに照合する |
 | Gateway認証 | 正規の購読キーと、`Gateway.Invoke`を持つ利用者のBearerで、対象APIの実応答を確認する。無効な認証が拒否されることも確認する |
 | Gateway経由のGraph | キー経路でCredential本人確認とGraphのCM接続を確認し、Bearer経路ではAPIアプリを使うOBOで実際に利用者のGraph情報を取得する |
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
-| PortalでのAPI試用 | サインインした本人のBearerで、JSON・SSE・音声・MCPの代表的なAPIを呼ぶ。Graphで本人プロフィールを確認する。追加認証を求められた場合は同じアカウントで再試行する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
+| PortalでのAPI試用 | サインインした本人のBearerで、公開されている JSON・SSE・音声・MCP の各方式から代表的な API を呼ぶ。Graphで本人プロフィールを確認する。追加認証を求められた場合は同じアカウントで再試行する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。企業ハブへ接続した環境では、利用者が使う予定の経路から実接続を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
@@ -32,8 +34,8 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 | NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。Portal・Broker・公開TLS証明書Job・監査中継・Firewall CAの各ACA用NSGで、受信・送信の末尾Denyを確認する。App Gatewayから基盤Firewallを経由する監査中継・Portal宛と、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
 | TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Document Intelligence・Event Hubsへの必要な通信を確認する。 |
 | Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。公開TLS Jobの初回発行とApp Gatewayへの証明書反映も確認する。 |
-| 通常HTTP・長時間SSE | 代表APIで合成入力と実際に返ったJSON・SSEの内容を記録する。SSEは標準HTTPS 443の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
-| Event HubsからWORMへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査IDを照合し、合成のJSON・SSEの入出力、連番、終端を読み戻せる。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルのLocked WORM保持設定が適用されている。 |
+| 通常HTTP・長時間SSE | 代表 API で合成入力と実際に返った JSON を記録する。SSE を公開している場合は、標準 HTTPS 443 の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
+| Event HubsからWORMへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査 ID を照合し、合成 JSON の入出力を読み戻す。SSE を公開している場合は、配信の内容・連番・終端も読み戻す。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルのLocked WORM保持設定が適用されている。 |
 | 同じ環境での再開 | [基盤構築の再開手順](05-build-infra.md#本文監査の初回構築)に沿って配備し、既存のPE、Vault、APIMの参照と公開HTTPSを維持できる。既存のSecretを使う再実行で不要なSecretの版を作成しない。 |
 
 本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件) · [性能目標](../testing/gateway-capacity.md#azureでの受入目標)

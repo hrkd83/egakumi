@@ -118,9 +118,9 @@ def _apply_foundry_initial_capacity(common: dict) -> None:
     if not isinstance(deployments, list) or not deployments:
         raise ValueError("foundry.json must supply services.modelDeployments")
     for index, model in enumerate(deployments):
-        if not isinstance(model, dict) or "capacity" in model:
-            raise ValueError(f"foundry.json services.modelDeployments[{index}] must define a model without capacity")
-        # 3環境の初期値。構築前に対象SKUの公開下限に合わせて検証します。
+        if not isinstance(model, dict) or {"capacity", "modelVersion", "skuName", "quotaUsageName"} & model.keys():
+            raise ValueError(f"foundry.json services.modelDeployments[{index}] must define an unresolved model candidate")
+        # 内部の設定検査用の仮値。配備前に選んだSKUの最小容量へ置換します。
         model["capacity"] = 1
 
 

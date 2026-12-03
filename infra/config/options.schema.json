@@ -808,12 +808,15 @@
     "modelDeployment": {
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "skuName": ["modelVersion"],
+        "modelVersion": ["skuName"],
+        "quotaUsageName": ["skuName", "modelVersion"]
+      },
       "required": [
         "name",
         "modelName",
-        "modelVersion",
         "modelFormat",
-        "skuName",
         "capacity",
         "versionUpgradeOption"
       ],
@@ -840,7 +843,7 @@
         "modelVersion": {
           "type": "string",
           "minLength": 1,
-          "description": "カタログで確認した版を固定します。"
+          "description": "配備前にカタログから選んだ具体的な版です。"
         },
         "modelFormat": {
           "type": "string",

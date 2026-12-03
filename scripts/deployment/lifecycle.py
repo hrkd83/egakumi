@@ -100,7 +100,7 @@ from .helpers.paths import (
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
 from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
-from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account
+from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account, published_foundry_models
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, prepare_settings
 from .helpers.public_dns import configure_public_dns, verify_acme_delegation
 from .helpers.log_privacy import (
@@ -420,16 +420,21 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                existing_apim_egress_fqdns: list[str] | None = None,
                existing_workspace_privacy_dcr_id: str = "",
                model_deployments_to_create: list[dict] | None = None,
+               foundry_plan: dict | None = None,
                diagnostic_setting_properties: dict | None = None) -> dict:
     """公開設定と必要時だけ秘密入力をまとめ、Bicep用パラメーター形式へ変換する。"""
-    configuration = build_bicep_configuration(config)
+    models = foundry_plan["models"] if foundry_plan is not None else None
+    configuration = build_bicep_configuration(config, foundry_models=models)
+    if foundry_plan is not None:
+        configuration["foundryDeploymentPlan"] = copy.deepcopy(foundry_plan)
+        configuration["services"]["modelDeployments"] = copy.deepcopy(models)
     certificate_notification_contact = {"operatorEmailAddresses": configuration["monitoring"].pop("operatorEmailAddresses")}
     # 検証済みの既存宛先は内部の生成集合だけへ引き継ぐ。元のparamsやAPI定義を
     # 書き換えず、基盤再up時も公開済みAPI・構築後の手動追加先を維持する。
     if phase == "core":
         if model_deployments_to_create is not None:
             # Incremental ARMでは、既存配備を入れないことで現在の容量とPortal変更を保つ。
-            # カタログは上で完全な設定から生成済みなので、API側のモデル参照は保持する。
+            # API定義と配備出力には新規・既存を含む配備計画を保持する。
             configuration["services"]["modelDeployments"] = copy.deepcopy(model_deployments_to_create)
         allowed = configuration["generatedApimServiceFqdns"]
         known = {host.casefold() for host in allowed}
@@ -841,6 +846,8 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
                 raise DeploymentError("The existing model allocation list was malformed")
             if foundry_id is None and entries:
                 raise DeploymentError("Recover the prior Foundry deployment outputs before reapplying existing models")
+            if entries and "foundryLocation" in cleanup and not same_azure_location(cleanup["foundryLocation"], config["foundryLocation"]):
+                raise DeploymentError("Existing Foundry deployments are recorded in a different region")
             if any(isinstance(entry, dict) and "id" in entry
                    and str(entry["id"]).casefold().rsplit("/", 1)[0] != expected_path for entry in entries):
                 raise DeploymentError("An existing model allocation did not belong to the listed Foundry")
@@ -849,6 +856,14 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
             if next_page is not None and not isinstance(next_page, str):
                 raise DeploymentError("The existing model allocation continuation was malformed")
     report = verify_capacity(config, run, existing_resources=existing, initialize_models=initialize_models)
+    if report["status"] == "verified" and _automatic_foundry(config):
+        previous = _read_core_checkpoint(config)
+        if previous and previous.get("foundryModels"):
+            planned = {model["name"]: model["skuName"] for model in report["resolvedModelDeployments"]}
+            for model in previous["foundryModels"]:
+                if planned.get(model["name"]) != model["skuName"]:
+                    report["issues"].append({"target": "model." + model["name"], "code": "MODEL_DEPLOYMENT_SKU_DRIFT"})
+                    report["status"] = "blocked"
     protected_json((local_paths(config, ROOT).state / "capacity.json"), report)
     if report["status"] != "verified":
         codes = sorted({issue["code"] for issue in report["issues"]})
@@ -1169,6 +1184,61 @@ def _assert_current_apim_instance(config: dict) -> None:
         raise DeploymentError(str(error)) from None
 
 
+def _automatic_foundry(config: dict) -> bool:
+    return any("skuName" not in model for model in config.get("services", {}).get("modelDeployments", []))
+
+
+def _foundry_inventory(config: dict, plan: dict) -> dict:
+    if (not isinstance(plan, dict) or set(plan) != {"location", "models", "skipped"}
+            or plan["location"] != config["foundryLocation"]):
+        raise DeploymentError("The Foundry deployment record does not match the configured region")
+    inventory = {"foundryModels": plan["models"], "skippedFoundryModels": plan["skipped"]}
+    try:
+        published_foundry_models(config, inventory)
+    except ValueError as error:
+        raise DeploymentError(str(error)) from None
+    return inventory
+
+
+def _capacity_foundry_plan(config: dict, report: dict) -> dict:
+    plan = {"location": config["foundryLocation"], "models": report.get("resolvedModelDeployments"),
+            "skipped": [{"name": row["deploymentName"], "reason": row["catalog"]["reason"]}
+                        for row in report.get("models", []) if row.get("action") == "skip"]}
+    _foundry_inventory(config, plan)
+    return plan
+
+
+def _verify_foundry_deployments(config: dict, outputs: dict, transport: ArmTransport) -> None:
+    """Read back each intended model on the exact account recorded by the successful core deployment."""
+    plan = outputs.get("foundryDeploymentPlan")
+    if not plan and not _automatic_foundry(config):
+        return
+    inventory = _foundry_inventory(config, plan)
+    accounts = foundry_account_ids(config)
+    actual_accounts = outputs.get("cleanup", {}).get("serviceResourceIds", {})
+    for model in inventory["foundryModels"]:
+        account = model_account(model)
+        account_id = accounts[account]
+        if str(actual_accounts.get(account, "")).casefold() != account_id.casefold():
+            raise DeploymentError("The Foundry account output does not belong to the selected environment")
+        target = account_id + "/deployments/" + model["name"]
+        reply = require_success(transport.request("GET", target + "?api-version=2025-06-01"),
+                                "Read back the selected Foundry deployment", allowed=(200,))
+        if not isinstance(reply, dict):
+            raise DeploymentError("The selected Foundry deployment response was malformed")
+        details = reply.get("properties")
+        observed = details.get("model") if isinstance(details, dict) else None
+        sku = reply.get("sku")
+        if (str(reply.get("id", "")).casefold() != target.casefold()
+                or not isinstance(observed, dict) or not isinstance(sku, dict)
+                or details.get("provisioningState") != "Succeeded"
+                or details.get("versionUpgradeOption") != model["versionUpgradeOption"]
+                or sku.get("name") != model["skuName"]
+                or type(sku.get("capacity")) is not int or sku["capacity"] != model["capacity"]
+                or any(observed.get(key) != model["model" + key.title()] for key in ("format", "name", "version"))):
+            raise DeploymentError(f"The selected Foundry deployment needs reconciliation: {model['name']}")
+
+
 def state_from_outputs(config: dict, outputs: dict) -> dict:
     """実際のBicep出力から、再実行と撤去に使う所有RG・サービスIDの記録を作る。"""
     profile = outputs.get("capacityProfile") or None
@@ -1187,6 +1257,8 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
         "serviceLocations": service_locations,
         "outputs": outputs,
     }
+    if outputs.get("foundryDeploymentPlan") or (outputs.get("certificateBootstrap") and _automatic_foundry(config)):
+        state.update(_foundry_inventory(config, outputs.get("foundryDeploymentPlan")))
     for key in ("apimVault", "certificateVault"):
         if key in service_ids:
             service_locations[key] = config["location"]
@@ -1237,6 +1309,11 @@ def _save_deployment_state(config: dict, outputs: dict) -> dict:
     state = state_from_outputs(config, outputs)
     if inventory is not None:
         state["applicationInfrastructure"] = inventory
+    if _automatic_foundry(config) and "foundryModels" not in state:
+        previous = _read_core_checkpoint(config)
+        if previous and "foundryModels" in previous:
+            state["foundryModels"] = previous["foundryModels"]
+            state["skippedFoundryModels"] = previous["skippedFoundryModels"]
     protected_json((local_paths(config, ROOT).state / "latest.json"), state)
     return state
 
@@ -1381,10 +1458,13 @@ def _preprovision(config: dict) -> None:
     previous_outputs = require_success(previous_response, "Read prior monitoring deployment", allowed=(200, 404)).get("properties", {}).get("outputs", {})
     capacity_report = capacity_preflight(config, transport, previous_outputs)
     initial_models = None
+    foundry_plan = None
     if config.get("capacityProfile") in STANDARD_CONFIG_PROFILES:
         initial_models = capacity_report.get("modelDeploymentsToCreate")
         if not isinstance(initial_models, list):
             raise DeploymentError("The verified initial Foundry model allocation plan is missing")
+        if _automatic_foundry(config):
+            foundry_plan = _capacity_foundry_plan(config, capacity_report)
     # 第3段階: 既存の監査保存先を照合する。保持設定や証跡を初期化しない。
     previous = {"storage": previous_outputs.get("auditStorage", {}).get("value", {})}
     retained_policy_ids = []
@@ -1471,6 +1551,7 @@ def _preprovision(config: dict) -> None:
         existing_apim_egress_fqdns=existing_apim_egress_fqdns,
         existing_workspace_privacy_dcr_id=workspace_privacy_dcr_id,
         model_deployments_to_create=initial_models,
+        foundry_plan=foundry_plan,
         diagnostic_setting_properties=core_diagnostics))
     print("Monitoring destinations are prepared. Native azd provision will create the infrastructure resources.")
 
@@ -1614,6 +1695,7 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
     context = OperationContext(workspace.params, config, state_from_outputs(config, outputs), workspace, transport)
     try:
         with context.locked():
+            _verify_foundry_deployments(config, outputs, transport)
             _save_deployment_state(config, outputs)
             dns_path = workspace.state / "public-dns.json"
             dns_path.unlink(missing_ok=True)
@@ -1732,11 +1814,14 @@ def main(argv=None) -> int:
         if args.command == "validate":
             print(json.dumps({"valid": True, "resourceGroups": config["resourceGroupNames"], "apiPublicationStatus": config["apiPublicationStatus"]}))
         elif args.command == "capacity":
-            azure_preflight(config)
-            transport = ArmTransport(config)
-            path = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-monitoring?api-version=2022-09-01"
-            previous = require_success(transport.request("GET", path), "Read prior monitoring deployment", allowed=(200, 404))
-            report = capacity_preflight(config, transport, previous.get("properties", {}).get("outputs", {}))
+            from operations.common import lock_environment
+
+            with lock_environment(workspace):
+                azure_preflight(config)
+                transport = ArmTransport(config)
+                path = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-monitoring?api-version=2022-09-01"
+                previous = require_success(transport.request("GET", path), "Read prior monitoring deployment", allowed=(200, 404))
+                report = capacity_preflight(config, transport, previous.get("properties", {}).get("outputs", {}))
             print(json.dumps(report))
         elif args.command == "register-providers":
             from operations.common import lock_environment

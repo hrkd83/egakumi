@@ -2,26 +2,26 @@
 
 [共通確認](common.md) · [モデル設定](../reference/configuration/config-options.md)
 
-`prod`・`stg`・`dev` の初回構築は、各モデルを最小容量で配備する。構築後の割当は、各サブスクリプションで承認されたクォータと用途を確認し、Microsoft Foundryの画面で配備ごとに調整する。 [初期容量とクォータ](../reference/configuration/capacity/foundry.md)
+`prod`・`stg`・`dev` の初回構築では、提供されている候補を選定した SKU の最小容量で配備する。実際の配備名・版・SKU は環境の `state/latest.json` の `foundryModels` で確認する。構築後は、承認されたクォータと用途を確認し、Microsoft Foundry の画面で配備ごとに容量を調整する。 [初期容量とクォータ](../reference/configuration/capacity/foundry.md)
 
 ## Foundryとプロジェクトの配置
 
-`<stem>` は `<環境名>-<製品名>`。新規基盤は、モデル用Foundryを4つ、Document Intelligence専用リソースを1つ作る。
+`<stem>` は `<環境名>-<製品名>`。新規基盤は、モデル用 Foundry を4つ、Document Intelligence 専用リソースを1つ作る。図のモデル数は配備候補の件数を示す。
 
 ```text
 rg-<stem>-svc
 ├─ aif-<stem>-language                    Foundryアカウント
 │  ├─ proj-<stem>                         Foundryプロジェクト
 │  │  └─ application-insights             プロジェクト接続
-│  ├─ モデル配備 12件                     Chat Completions・Responses
+│  ├─ モデル候補 12件                     Chat Completions・Responses
 │  └─ Azure Language                     テキストPII検出・マスキング
 ├─ aif-<stem>-audio                       Foundryアカウント
-│  ├─ モデル配備 5件                      Live・Realtime・文字起こし
+│  ├─ モデル候補 5件                      Live・Realtime・文字起こし
 │  └─ Azure Speech                       Speech REST・Voice Live
 ├─ aif-<stem>-creative                    Foundryアカウント
-│  └─ モデル配備 5件                      画像の生成・編集
+│  └─ モデル候補 5件                      画像の生成・編集
 ├─ aif-<stem>-workflow                    Foundryアカウント
-│  └─ モデル配備 6件                      Embedding・Rerank・Decision
+│  └─ モデル候補 6件                      Embedding・Rerank・Decision
 └─ aif-<stem>-document                    Document Intelligence専用（FormRecognizer S0）
    └─ 事前構築済みモデル                 OCR・レイアウト解析
 ```
@@ -44,18 +44,16 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 共通手順に従い、環境のparams、基盤記録、対象Foundryと配備名を照合する。現在のモデル・版・SKU・容量と変更内容を保護記録に控える。
 [モデル保守スクリプト](../../scripts/operations/model.py)は対象を一配備ずつ照合する。既定で計画を作成し、同じ引数に `--execute` を付けて反映する。
 
-| 作業 | 正本の変更 | CLIの指定 |
+| 作業 | 対象と入力 | CLIの指定 |
 | --- | --- | --- |
-| 既存モデルの版変更 | 対象の`modelVersion`。既存のモデル名・形式・SKU・更新方針は保持 | `--intent update --allow-version-change` |
-| 別名の新規モデル配備 | `modelDeployments` に配備先・配備名・モデル・版・SKUを記載した項目を追加 | `--intent create` |
+| 既存モデルの版変更 | 同じモデル名・形式・SKU で提供される GA 版を指定。運用中の容量と更新方針を保持 | `--intent update --model-version '<MODEL_VERSION>' --allow-version-change` |
+| 異なるモデルを追加 | Foundry の候補に正式モデル名と配備先・形式を追加。標準の配備名は正式モデル名を使い、Microsoft 形式には予約語を避けるための別名を指定できる | `lifecycle.py capacity` で計画を確認してから `azd up` で配備 |
 
-版変更・作成は一対象へのPUTであり、
-既存配備を一旦削除しない。`create`は既存名の上書きを拒否する。モデル名・形式・SKUを
-既存配備の別用途へ変更する場合は、別名配備で切替方法を確定する。
+版変更・作成は一対象への PUT で行う。`create` は既存名の上書きを拒否する。SKU を変更する場合は、Azure で別配備に切り替える方法と Gateway への反映手順を個別に確認する。
 非既定のdynamic throttling等、版PUTで安全な保持を表現できない設定がある場合は停止する。
-版変更の計画では運用中の容量が引き継がれることを確認する。単独の `create` でも、`azd up` と同じようにAzureが返すモデル・SKUの最小容量で新規配備する。最小容量が確認できない場合は、モデル・版・SKUの提供状況と対象環境のクォータを確認する。
+版変更の計画では、基盤で確認した SKU と運用中の容量が引き継がれることを確認する。標準プロファイルで追加した候補や以前スキップした候補は、基盤を再実行したときに提供状況を判定する。単独の `--intent create` は検証済みの配備記録にある版・SKU が構築先で引き続き GA と確認できる場合に使う。新規配備容量には、Azure が返す対象 SKU の最小値を使う。
 
-計画・要求受付・読戻し結果は、環境別`state/operations/`へ保護保存する。期限内の`Succeeded`と設定一致を確認する。同じ配備へのポータル操作とスクリプトの反映は時間を分ける。
+計画・要求受付・読戻し結果は、環境別`state/operations/`へ保護保存する。期限内の`Succeeded`と設定一致を確認する。同じ配備へのポータル操作とスクリプトの反映は時間を分ける。標準プロファイルで版を変更した場合は、基盤を再実行して `state/latest.json` に更新後の版を記録してから、Gateway と Portal を再配備する。
 
 モデルの実配備だけでAPIの許可やPortal掲載が増えるわけではない。追加・版変更の採用時は
 次の正本も確認し、必要な変更をローカル検査後のG→Pで反映する。
@@ -78,12 +76,10 @@ Gはモデル設定と実物を照合するが、その前にBroker・SQL等も�
 照合し、再作成しない。`create`を重ねて既存資源へ上書きする復旧は使わない。
 
 容量を戻す場合は、ポータルで対象配備の割当を記録した旧値に設定する。
-旧版へ戻す場合も提供・利用枠と互換性を確認し、旧版の正本と明示オプションで実施する。
+旧版へ戻す場合は、記録した版が現在の SKU で引き続き GA として提供されていること、利用枠と API の互換性を確認する。`--intent update --model-version '<記録した版>' --allow-version-change` で計画を確認してから反映する。
 成功状態・旧値・代表要求まで確認し、戻せない場合は現在値と残件を記録する。
 
-公開停止はAPIの許可とPortal掲載を先に止め、参照がなくなってから対象配備だけを
-Foundryの管理画面等で削除する。このscriptに削除の意図はない。親Foundryや他モデルを
-削除して戻さず、提供終了した版・解放済み利用枠を設定だけで復元できると扱わない。
+手動で管理しているモデルを削除するときは、API の許可と Portal 掲載を先に止め、参照がなくなってから対象配備を Foundry の管理画面で削除する。標準候補を終了するときは、基盤の配備記録と Gateway・Portal の参照を合わせて見直す。既存配備を Azure で削除すると、基盤の再実行時に新規配備候補になることがある。
 
 [Microsoftのモデル配備API](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/create-or-update?view=rest-microsoftfoundry-accountmanagement-2025-06-01)
 と[容量更新API](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/update?view=rest-microsoftfoundry-accountmanagement-2025-06-01)も参照する。

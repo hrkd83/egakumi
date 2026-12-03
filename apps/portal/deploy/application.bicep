@@ -14,6 +14,7 @@ param tenantId string
 param publicOrigin string
 @description('構築設定の公開ドメインから作る、Model Gatewayの固定HTTPSオリジンです。')
 param gatewayOrigin string
+param modelAvailability string
 param authIdentity object
 param apiAuthentication object = {}
 param signingSecretUri string
@@ -43,6 +44,7 @@ var variables = union(apiAuthenticationVariables, {
   PORTAL_CANONICAL_SQL_DATABASE: database
   AZURE_CLIENT_ID: runtimeIdentity.clientId
   PORTAL_GATEWAY_URL: gatewayOrigin
+  PORTAL_MODEL_AVAILABILITY: modelAvailability
   EXPECTED_EGRESS_IP: expectedEgressIp
 })
 resource app 'Microsoft.App/containerApps@2025-01-01' = {

@@ -49,8 +49,8 @@ DOCUMENT_CONTRACT_PATH = 'lib/generated/document-analysis-contract.json'
 REALTIME_WORKLET_PATH = 'public/realtime-audio-worklet.js'
 
 
-def model_catalog_snapshot(root):
-    """モデルAPIの正本を同梱し、ローカルの古い生成ファイルに依存しないビルドにする。"""
+def _model_catalog(root):
+    """Portalが読む公開Model API定義とモデル別上限を正本から得る。"""
     folder = Path(root) / 'apps/api-gateway/apis'
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('Gateway model API definitions are missing')
@@ -87,8 +87,34 @@ def model_catalog_snapshot(root):
     if capabilities_file.is_symlink():
         raise ValueError('Gateway model capabilities must be a regular file')
     capabilities = load_model_capabilities(capabilities_file)
-    definitions = apply_model_capabilities(definitions, capabilities)
+    return apply_model_capabilities(definitions, capabilities), capabilities
+
+
+def model_catalog_snapshot(root):
+    """環境に依存しない公開カタログを、再利用できる共通イメージへ同梱する。"""
+    definitions, capabilities = _model_catalog(root)
     return (json.dumps({'schemaVersion': 1, 'definitions': definitions, 'modelCapabilities': capabilities}, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+
+
+def model_catalog_availability(deployments: list[dict], *, root=REPOSITORY) -> str:
+    """Gatewayと同じ公開操作・モデルの識別子だけをPortalの実行環境へ渡す。"""
+    from catalog.foundry_projection import project_foundry_apis
+    definitions, _ = _model_catalog(root)
+    projected = project_foundry_apis(definitions, deployments)
+    available = {}
+    for definition in projected:
+        constraints = definition['authorization']['operationConstraints']
+        websocket = definition.get('websocket', {})
+        operations = {}
+        for operation in definition['operations']:
+            name = operation['name']
+            constraint = constraints.get(name, {})
+            models = [*constraint.get('allowedModels', []), *websocket.get('allowedModels', []),
+                      *websocket.get('session', {}).get('models', [])]
+            models.extend(value for value in (constraint.get('model'), websocket.get('queryParameters', {}).get('model')) if value)
+            operations[name] = list(dict.fromkeys(model for model in models if not model.startswith('__')))
+        available[definition['name']] = operations
+    return json.dumps({'schemaVersion': 1, 'apis': available}, ensure_ascii=True, separators=(',', ':'))
 
 
 def document_contract_snapshot(root):
