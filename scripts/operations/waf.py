@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog.standard_apis import infrastructure_api_definitions
+from deployment.helpers.foundry_accounts import published_foundry_models
 from operations import waf_policy
 from operations.common import OperationContext, OperationError
 
@@ -23,11 +25,15 @@ def run(context: OperationContext, *, scope: str = "all",
     scopes = ("gateway", "portal") if scope == "all" else (scope,)
     if scope not in {"all", "gateway", "portal"}:
         raise OperationError("Select a Gateway or Portal WAF scope")
+    config = context.config
+    if "gateway" in scopes and config.get("apiDefinitions") == []:
+        models = published_foundry_models(config, context.state)
+        config = {**config, "infrastructureApiDefinitions": infrastructure_api_definitions([], foundry_models=models)}
     data = waf_policy.load_manifest(manifest or waf_policy.MANIFEST)
     if execute:
-        resource_id = waf_policy.gateway_id(context.config)
+        resource_id = waf_policy.gateway_id(config)
         context.verify_resource(resource_id, "2024-05-01", "Microsoft.Network/applicationGateways")
-    result = waf_policy.reconcile(context.config, context.transport if execute else None,
+    result = waf_policy.reconcile(config, context.transport if execute else None,
                                   scopes=scopes, manifest=data, execute=execute,
                                   progress=lambda *args, **kwargs: None)
     context.record("waf", {"execute": execute, "result": result})
@@ -46,7 +52,10 @@ def main(argv=None) -> int:
         context = OperationContext.load(args.config)
         if args.execute:
             with context.locked():
-                result = run(context, scope=args.scope, execute=True, manifest=args.manifest)
+                current = OperationContext.load(args.config)
+                if current.workspace != context.workspace:
+                    raise OperationError("WAF configuration changed its selected environment before the operation lock")
+                result = run(current, scope=args.scope, execute=True, manifest=args.manifest)
         else:
             result = run(context, scope=args.scope, manifest=args.manifest)
         print(json.dumps({"status": result["status"], "azureWrites": result.get("azureWrites", 0)}))

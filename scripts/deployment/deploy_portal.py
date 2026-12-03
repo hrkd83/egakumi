@@ -26,7 +26,8 @@ from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.key_vault_naming import application_vault_name
 from deployment.helpers.portal_authentication import prepare_secret
 from deployment.helpers.portal_resources import resource_names
-from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt
+from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt, model_catalog_availability
+from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers.portal_gateway import configure_portal_callback_waf, require_appgw_backend_tls_ready
 from deployment.helpers.public_health_http import read_public_json
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
@@ -111,6 +112,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
         'clientId': authentication['clientId'], 'tenantId': tenant_id,
         'authIdentity': auth_identity,
         'apiAuthentication': api_authentication,
+        'modelAvailability': model_catalog_availability(published_foundry_models(config, state)),
         'publicOrigin': 'https://' + config['portal']['publicHostName'],
         # 基盤の配備出力との一致を確認した公開ドメインを使い、共通購読キーは配備しません。
         'gatewayOrigin': gateway_origin,
@@ -226,8 +228,9 @@ def wait_schema(config, execution, transport, *, timeout=900, sleep=time.sleep, 
     raise ValueError('Portal SQL initialization is still pending; inspect its job execution')
 
 
-def wait_application(config, transport, *, expected_image_digest=None, timeout=900, sleep=time.sleep, monotonic=time.monotonic, progress=print):
-    """今回の期待イメージが反映された正常revisionまで待ち、旧Healthyだけで進まない。"""
+def wait_application(config, transport, *, expected_image_digest=None, expected_model_availability=None,
+                     timeout=900, sleep=time.sleep, monotonic=time.monotonic, progress=print):
+    """期待イメージとモデル一覧が反映された正常なリビジョンまで待つ。"""
     if expected_image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', expected_image_digest):
         raise ValueError('Portal application readiness requires an immutable image digest')
     expected_image = (f"acr{config['resourceStem'].replace('-', '')}.azurecr.io/portal@{expected_image_digest}"
@@ -236,7 +239,18 @@ def wait_application(config, transport, *, expected_image_digest=None, timeout=9
     target = group_scope(config) + '/providers/Microsoft.App/containerApps/' + app_name
 
     def expected_container(containers):
-        return len(containers) == 1 and containers[0].get('name') == 'portal' and containers[0].get('image') == expected_image
+        if len(containers) != 1 or containers[0].get('name') != 'portal':
+            return False
+        container = containers[0]
+        if expected_image is not None and container.get('image') != expected_image:
+            return False
+        if expected_model_availability is None:
+            return True
+        availability = [entry.get('value') for entry in container.get('env', [])
+                        if entry.get('name') == 'PORTAL_MODEL_AVAILABILITY']
+        return availability == [expected_model_availability]
+
+    verify_template = expected_image is not None or expected_model_availability is not None
 
     deadline, notice = monotonic() + timeout, monotonic() + 45
     while monotonic() < deadline:
@@ -245,7 +259,7 @@ def wait_application(config, transport, *, expected_image_digest=None, timeout=9
         revision = properties.get('latestRevisionName')
         ingress = properties.get('configuration', {}).get('ingress', {})
         containers = properties.get('template', {}).get('containers', [])
-        expected_app = expected_image is None or expected_container(containers)
+        expected_app = not verify_template or expected_container(containers)
         if expected_image is not None:
             expected_app = (expected_app and ingress.get('external') is True
                             and ingress.get('allowInsecure', False) is False and ingress.get('targetPort') == 3000)
@@ -254,7 +268,7 @@ def wait_application(config, transport, *, expected_image_digest=None, timeout=9
                 and revision == properties.get('latestReadyRevisionName')):
             ready = checked(transport, 'GET', target + '/revisions/' + revision + '?api-version=' + APP_API, label='Read Portal revision').get('properties', {})
             containers = ready.get('template', {}).get('containers', [])
-            expected_revision = expected_image is None or expected_container(containers)
+            expected_revision = not verify_template or expected_container(containers)
             if (ready.get('healthState') == 'Healthy' and ready.get('provisioningState') == 'Provisioned'
                     and ready.get('runningState') == 'Running' and expected_revision):
                 return {'revision': revision, 'expectedImageVerified': expected_image is not None}
@@ -307,7 +321,8 @@ def deploy_release(config, values, template, transport, *, state=None,
     values['deployApplication'] = True
     deployed = deploy_template(config, values, template, transport)
     client_prepare(config, state, deployed, transport, component='portal')
-    wait_application(config, transport, expected_image_digest=values['imageDigest'])
+    wait_application(config, transport, expected_image_digest=values['imageDigest'],
+                     expected_model_availability=values['modelAvailability'])
     gateway_readiness = require_appgw_backend_tls_ready(config, transport)
     print('ポータル: 公開URLから起動状態を確認します。', flush=True)
     verify_public(values['publicOrigin'])
@@ -351,7 +366,7 @@ def main(argv=None):
         'imageBuild': values['imageDigest'] is None,
         'apiAuthenticationEnabled': bool(values['apiAuthentication'].get('scope')),
         'imageReuseVerificationPending': not args.execute and not args.image_digest,
-        'steps': ['verify-core-database', 'verify-gateway-backend-tls', 'verify-portal-subnet', 'build-and-push-image', 'prepare-runtime-permissions', 'initialize-sql', 'configure-portal-auth-callback-waf', 'update-application', 'verify-expected-image-and-https-ingress', 'verify-public-health']}
+        'steps': ['verify-core-database', 'verify-gateway-backend-tls', 'verify-portal-subnet', 'build-and-push-image', 'prepare-runtime-permissions', 'initialize-sql', 'configure-portal-auth-callback-waf', 'update-application', 'verify-expected-image-catalog-and-https-ingress', 'verify-public-health']}
     protected_json(workspace.state / 'portal-plan.json', {**plan, 'parameters': values, 'sourceSha256': source_hash})
     if not args.execute:
         print(json.dumps(plan, ensure_ascii=False))

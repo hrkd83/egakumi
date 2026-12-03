@@ -2,15 +2,17 @@
 
 [3環境の初期配備値](../environment-capacity.md)
 
-初期配備する28モデルの名前・版・配備種別を、サービス別configの `modelDeployments` で管理する。初回は `prod`・`stg`・`dev` 共通で、新規配備ごとにAzureのモデル・SKU情報で確認できる最小容量を選ぶ。1ユニットが許容される場合は1で配備し、SKUがより大きい最小値を求める場合はその値を使う。 [Foundryのサービス別config](../../../../infra/config/capacity/foundry.json) · [設定項目](../config-options.md#モデル配列の要素servicesmodeldeployments)
+初期配備の候補28件は、サービス別 config の `modelDeployments` で配備名・モデル名・形式・配備先を管理する。`prod`・`stg`・`dev` は、対象サブスクリプションと `foundryLocation` の `AIServices`／`S0` カタログを照会する。新規配備では、一般提供（GA）版のある SKU を `DataZoneStandard`、`GlobalStandard`、`Standard` の順で選ぶ。その SKU 内で最新の GA 版を選び、Azure が許可する最小の正の容量で配備する。処理場所の範囲は選ばれた配備種別に従う。 [Foundryのサービス別config](../../../../infra/config/capacity/foundry.json) · [Microsoftの配備種別](https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/deployment-types)
 
-構築の事前検査は、対象サブスクリプションでモデル・版・SKUの提供、容量の許容値、クォータの残り、配備可能な容量を照合する。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限に収める。同じ利用枠を使う新規配備の容量はアカウントをまたいで合算する。新規配備の最小容量や割当を確認できない場合は構築を停止する。 [構築前の容量確認](../../../setup/05-build-infra.md#資源を作らずに追加確認する場合) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [AzureのモデルSKU情報](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#capacityconfig) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
+新規配備の対象は、カタログで `GenerallyAvailable` と確認でき、モデルの推論・SKU の提供が終了していない版。選んだ SKU に該当する版が1つならその版を採用し、複数なら日付形式は日付順、整数形式は数値順で選ぶ。複数の版を比較できない場合は、候補を記録して構築を止める。 [Foundryのライフサイクル](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements#programmatic-methods-to-check-model-lifecycle-and-deprecation) · [Azureのモデル一覧](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#accountmodel)
+
+カタログを最後まで取得し、対象のモデルが一覧にないか、対象 SKU で使える GA 版がないと確認できた場合は、その候補だけをスキップする。カタログを取得できない場合、必要な情報が欠けている場合、選んだ版・SKU の最小容量やクォータ・配備可能量を確保できない場合は、構築を止める。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限と照合する。同じ利用枠の消費量はアカウントをまたいで合算する。 [構築前の容量確認](../../../setup/05-build-infra.md#資源を作らずに追加確認する場合) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
 
 構築後は、モデルを使う環境に割り当てられたクォータと必要な処理量を見て、Microsoft Foundryポータルで配備ごとの容量を設定する。この運用上の割当でGatewayの上流を検証する。 [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
 
-基盤の再実行では、対象Foundryで配備名・モデル・版・SKUが一致し、正常と確認できた既存モデルをARMの配備対象から外す。ポータルで調整した容量は保持される。
+基盤を再実行すると、正常な既存配備の版・SKU・容量を Azure から読み戻して維持する。配備時に具体的な版と `NoAutoUpgrade` を指定する。Gateway と Portal は基盤で確認した配備記録からモデルを参照する。表の件数は初期候補数で、実際の配備件数は提供状況によって決まる。 [Foundryのモデル版管理](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/model-versions)
 
-| 用途 | 論理キー | Azureリソース名 | 初期配備とAPI |
+| 用途 | 論理キー | Azureリソース名 | 初期候補とAPI |
 | --- | --- | --- | --- |
 | 言語 | `foundryLanguage` | `aif-<stem>-language` | 12件。Chat Completions、Responses、組み込みのテキストPII。Claude Messagesは手動追加 |
 | 音声 | `foundryAudio` | `aif-<stem>-audio` | 5件。Live、Realtime、文字起こし。SpeechとVoice LiveのサービスAPIも接続 |

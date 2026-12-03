@@ -84,7 +84,8 @@ def _models(config, api, *, concise=False):
     for name in dict.fromkeys(names):
         model = registry.get(name)
         if model and not concise:
-            descriptions.append(f"{name} [{model['modelFormat']}/{model['modelName']}, v={model['modelVersion']}]")
+            version = f", v={model['modelVersion']}" if "modelVersion" in model else ""
+            descriptions.append(f"{name} [{model['modelFormat']}/{model['modelName']}{version}]")
         else:
             descriptions.append(name)
     return "登録モデル: " + _short_list(descriptions, 2) + "。" if descriptions else ""

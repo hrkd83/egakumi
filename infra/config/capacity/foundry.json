@@ -1,6 +1,6 @@
 {
   "$schema": "./capacity.schema.json",
-  "$comment": "Foundryの初期モデル配備定義。3環境とも配備時に必要な最小容量で開始します。",
+  "$comment": "Foundryの初期配備候補。3環境とも配備時にGA版とSKUを選び、必要な最小容量で開始します。",
   "common": {
     "services": {
       "modelDeployments": [
@@ -9,9 +9,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-6.1-sol",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-29",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-6.1-sol",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -19,9 +16,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-6-luna",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-22",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-6-luna",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -29,9 +23,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-6-sol",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-22",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-6-sol",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -39,9 +30,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-6-astra",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-03",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-6-astra",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -49,9 +37,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-luna",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-09",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-5.6-luna",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -59,9 +44,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-sol",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-09",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-5.6-sol",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -69,9 +51,6 @@
           "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-terra",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-09",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-5.6-terra",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -79,9 +58,6 @@
           "foundry": "foundryLanguage",
           "modelName": "DeepSeek-V4-Flash",
           "modelFormat": "DeepSeek",
-          "modelVersion": "2026-04-23",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.DeepSeek-V4-Flash",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -89,9 +65,6 @@
           "foundry": "foundryLanguage",
           "modelName": "DeepSeek-V4-Pro",
           "modelFormat": "DeepSeek",
-          "modelVersion": "2026-04-23",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.DeepSeek-V4-Pro",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -99,9 +72,6 @@
           "foundry": "foundryLanguage",
           "modelName": "Mistral-Large-3",
           "modelFormat": "Mistral AI",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.Mistral-Large-3",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -109,9 +79,6 @@
           "foundry": "foundryLanguage",
           "modelName": "grok-4.7",
           "modelFormat": "xAI",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.grok-4.7",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -119,9 +86,6 @@
           "foundry": "foundryAudio",
           "modelName": "gpt-live-1",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-10",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-live-1",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -129,9 +93,6 @@
           "foundry": "foundryAudio",
           "modelName": "gpt-realtime-2.1",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-07",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-realtime-2.1",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -139,9 +100,6 @@
           "foundry": "foundryAudio",
           "modelName": "gpt-realtime-2.1-mini",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-07",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-realtime-2.1-mini",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -149,9 +107,6 @@
           "foundry": "foundryAudio",
           "modelName": "gpt-live-transcribe",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-28",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-live-transcribe",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -159,9 +114,6 @@
           "foundry": "foundryAudio",
           "modelName": "gpt-transcribe",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-07-28",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-transcribe",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -169,9 +121,6 @@
           "foundry": "foundryCreative",
           "modelName": "gpt-image-2.5-flare",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-08",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-image-2.5-flare",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -179,9 +128,6 @@
           "foundry": "foundryCreative",
           "modelName": "gpt-image-2.5-sunburst",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-09-08",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-image-2.5-sunburst",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -189,9 +135,6 @@
           "foundry": "foundryCreative",
           "modelName": "gpt-image-2",
           "modelFormat": "OpenAI",
-          "modelVersion": "2026-04-21",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.gpt-image-2",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -199,9 +142,6 @@
           "foundry": "foundryCreative",
           "modelName": "FLUX.2-flex",
           "modelFormat": "Black Forest Labs",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.FLUX.2-flex",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -209,9 +149,6 @@
           "foundry": "foundryCreative",
           "modelName": "FLUX.2-pro",
           "modelFormat": "Black Forest Labs",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.FLUX.2-pro",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -219,9 +156,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "text-embedding-3-large",
           "modelFormat": "OpenAI",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.text-embedding-3-large",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -229,9 +163,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "text-embedding-3-small",
           "modelFormat": "OpenAI",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.text-embedding-3-small",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -239,9 +170,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "embed-v-4-0",
           "modelFormat": "Cohere",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.Embed-V-4-0",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -249,9 +177,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "Cohere-rerank-v4.0-fast",
           "modelFormat": "Cohere",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.Cohere-Rerank-V4-Fast",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -259,9 +184,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "Cohere-rerank-v4.0-pro",
           "modelFormat": "Cohere",
-          "modelVersion": "1",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "AIServices.GlobalStandard.Cohere-Rerank-V4-Pro",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -269,9 +191,6 @@
           "foundry": "foundryLanguage",
           "modelName": "model-router",
           "modelFormat": "OpenAI",
-          "modelVersion": "2025-11-18",
-          "skuName": "GlobalStandard",
-          "quotaUsageName": "OpenAI.GlobalStandard.ModelRouter",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
@@ -279,9 +198,6 @@
           "foundry": "foundryWorkflow",
           "modelName": "Microsoft-Decision-1",
           "modelFormat": "Microsoft",
-          "modelVersion": "1",
-          "skuName": "DataZoneStandard",
-          "quotaUsageName": "AIServices.DataZoneStandard.Microsoft-Decision-1",
           "versionUpgradeOption": "NoAutoUpgrade"
         }
       ]

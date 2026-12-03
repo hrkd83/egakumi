@@ -70,7 +70,7 @@ python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PAR
 python3 scripts/deployment/lifecycle.py capacity
 ```
 
-結果は`.local/<environment>/state/capacity.json`です。Foundryはモデル・版・SKUごとに新規配備の最小容量を確認し、そのサブスクリプションの利用枠と配備可能量に照合します。モデルやVMの提供・クォータ不足、読取不能はその理由を確認します。新規Subscriptionで必要RPが未登録の場合も、読取検査が失敗することがあります。構築者の登録権限を確認してください。構築時は必要RPを登録してから内部の検査を進めます。 [Foundryの容量とクォータ](../reference/configuration/capacity/foundry.md)
+結果は `.local/<environment>/state/capacity.json` です。Foundry の新規配備では、指定リージョンで一般提供（GA）版がある SKU を `DataZoneStandard`、`GlobalStandard`、`Standard` の順で選び、その SKU で提供されている最新の GA 版を使います。選んだ版・SKU の最小容量、クォータの残り、配備可能量を確認します。カタログを全件確認して該当する GA 版がないモデルは、`models` に `action: skip` と理由を記録します。カタログを取得できない場合、GA や版の順序を判定できない場合、選んだ版・SKU のクォータや容量が不足する場合は、`issues` に理由を記録して検査を停止します。構築時は必要なリソースプロバイダーを登録してからこの検査を実行します。 [Foundryの容量とクォータ](../reference/configuration/capacity/foundry.md)
 
 管理VMでホスト暗号化を使う標準構成では、`preprovision` が機能 `Microsoft.Compute/EncryptionAtHost` の登録とComputeプロバイダーへの反映も確認します。合計30分の待機を超えた場合や権限不足で止まった場合は、対象サブスクリプションの登録状態を確認します。
 
@@ -103,6 +103,8 @@ echo "終了コード: $?"
 4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は両公開名のTLS証明書を確認してから、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
+
+`state/latest.json` の `foundryModels` で、配備後に読み戻して確認したモデルの配備名・版・SKU を確認します。`skippedFoundryModels` には未提供のモデルと理由が入ります。`capacity.json` は事前検査時点の計画です。
 
 ### 本文監査の初回構築
 

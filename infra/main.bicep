@@ -897,6 +897,7 @@ module subscriptionMonitoring 'modules/monitoring/monitoring-subscription.bicep'
 // 以降は後続スクリプト用の参照情報です。秘密値や PFX は出力せず、名前・ID・URI と公開メタデータだけを返します。
 output CORE_DEPLOYMENT_NAME string = deployment().name
 output capacityProfile string = configuration.?capacityProfile ?? ''
+output foundryDeploymentPlan object = deployCore ? (configuration.?foundryDeploymentPlan ?? {}) : {}
 output resourceGroups object = toObject(groupKinds, kind => kind, kind => 'rg-${stem}-${kind}')
 output certificateIdentity object = { id: identity.outputs.id, principalId: identity.outputs.principalId, clientId: identity.outputs.clientId }
 output names object = {

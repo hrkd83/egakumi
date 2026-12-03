@@ -450,6 +450,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result['tenantId'], self.state['tenantId'])
         self.assertTrue(result['cleanupIdsPreserved'])
 
+    def test_publication_preserves_cleanup_when_the_foundation_skipped_a_model(self):
+        skipped = [{"name": "fixture-model", "reason": "configured-sku-not-listed"}]
+        self.state["outputs"]["foundryDeploymentPlan"] = {
+            "location": self.config["foundryLocation"], "models": [], "skipped": skipped,
+        }
+        self.state.update(foundryModels=[], skippedFoundryModels=skipped)
+        result = publish.execute_plan(self.config, self.state, self.plan, self.template, Transport(self.inventory), sleep=lambda _: None)
+        self.assertTrue(result["cleanupIdsPreserved"])
+        self.assertEqual(self.state["skippedFoundryModels"], skipped)
+
     def test_common_authentication_plan_requires_explicit_foundation_and_matching_api_settings(self):
         """基盤と各APIの購読キーヘッダーを一致させ、公開前に検査する。"""
         for reason in ("missing", "invalid-header", "api-header"):

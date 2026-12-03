@@ -13,7 +13,10 @@ from pathlib import Path
 import re
 
 from deployment.helpers.configuration import normalize_configuration
-from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, model_account
+from deployment.helpers.foundry_accounts import (
+    DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, model_account, published_foundry_models,
+)
+from catalog.foundry_projection import project_foundry_apis
 from catalog.model_capabilities import apply_model_capabilities
 
 
@@ -164,10 +167,13 @@ def _definitions():
     return definitions
 
 
-def infrastructure_api_definitions(definitions: list[dict]) -> list[dict]:
+def infrastructure_api_definitions(definitions: list[dict], *, foundry_models: list[dict] | None = None) -> list[dict]:
     """公開先を解決せず、基盤のWAF・監査に必要な契約だけを返す。"""
+    apis = definitions or _definitions()
+    if foundry_models is not None:
+        apis = project_foundry_apis(apis, foundry_models)
     result = []
-    for api in definitions or _definitions():
+    for api in apis:
         constraints = {}
         for name, source in api['authorization']['operationConstraints'].items():
             constraint = {key: copy.deepcopy(source[key]) for key in ('kind', 'bodyFormat', 'parameter', 'contentTypes', 'allowedModels', 'maxRequestBytes') if key in source}
@@ -192,7 +198,7 @@ def infrastructure_api_definitions(definitions: list[dict]) -> list[dict]:
 
 
 def resolve_publication_configuration(raw_source: dict, state: dict) -> dict:
-    """API登録用の設定を返す。空配列なら標準18件、明記済みならその定義を使う。
+    """基盤の配備結果に合わせた標準API、または明示された内部APIの設定を返す。
 
     raw_sourceはload_configuration_sourceで読んだ派生項目を含まない設定。
     publishApisは入力値を維持し、実行可否の判定は公開コマンドが担当する。
@@ -207,8 +213,10 @@ def resolve_publication_configuration(raw_source: dict, state: dict) -> dict:
     if (not any(provider["name"] == "graph-delegated" for provider in providers)
             or "graph-delegated" not in login.get("providerNames", [])):
         raise ValueError("Standard APIs require the graph-delegated CM profile and shared credentialLogin setting")
+    models = published_foundry_models(foundation, state)
     result = copy.deepcopy(raw_source)
-    result["apiDefinitions"] = [_bind_api(api, bindings) for api in _definitions()]
+    result["services"]["modelDeployments"] = models
+    result["apiDefinitions"] = [_bind_api(api, bindings) for api in project_foundry_apis(_definitions(), models)]
     for api in result["apiDefinitions"]:
         if api.get("credentialConnection", {}).get("mode") == "personal":
             api["credentialConnection"]["providerName"] = "graph-delegated"

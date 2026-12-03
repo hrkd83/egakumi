@@ -147,6 +147,29 @@ class PortalDeploymentTests(unittest.TestCase):
         self.assertEqual(values['authIdentity'], original['outputs']['portal']['authIdentity'])
         self.assertEqual(state, original)
 
+    def test_portal_deployment_uses_the_resolved_foundry_inventory(self):
+        config, state = fixture()
+        candidates = json.loads((ROOT / 'infra/config/capacity/foundry.json').read_text(encoding='utf-8'))
+        models = candidates['common']['services']['modelDeployments']
+        text = next(model for model in models if model['name'] == 'gpt-6.1-sol')
+        realtime = next(model for model in models if model['name'] == 'gpt-realtime-2.1-mini')
+        config['services']['modelDeployments'] = [{**model, 'capacity': 1} for model in (text, realtime)]
+        state['foundryModels'] = [{**realtime, 'modelVersion': '1', 'skuName': 'Standard', 'capacity': 1,
+                                  'quotaUsageName': 'Standard.Test'}]
+        state['skippedFoundryModels'] = [{'name': text['name'], 'reason': 'configured-sku-not-listed'}]
+
+        manifest = json.loads(portal.deployment_inputs(config, state)['modelAvailability'])
+        self.assertEqual(manifest, {'schemaVersion': 1, 'apis': {
+            'azure-speech-v1': {'tts': [], 'stt': []},
+            'azure-voice-live-webrtc-v1': {'invoke': ['gpt-6.1-sol']},
+            'azure-voice-live-ws-v1': {'invoke': ['gpt-6.1-sol']},
+            'openai-realtime-ws-v1': {'invoke': ['gpt-realtime-2.1-mini']},
+        }})
+        state['foundryModels'] = []
+        state['skippedFoundryModels'].append({'name': realtime['name'], 'reason': 'no-ga-version'})
+        manifest['apis'].pop('openai-realtime-ws-v1')
+        self.assertEqual(json.loads(portal.deployment_inputs(config, state)['modelAvailability']), manifest)
+
     def test_portal_firewall_source_must_match_the_live_environment_and_subnet(self):
         for mismatch in (None, 'cae-subnet', 'cidr', 'subnet-id'):
             with self.subTest(mismatch=mismatch):
@@ -441,30 +464,35 @@ class PortalDeploymentTests(unittest.TestCase):
                          ['database', 'sql', 'callback-waf', 'data-waf', 'application',
                           'ready', 'tls-ready'])
 
-    def test_application_waits_for_expected_image_in_both_app_and_ready_revision(self):
+    def test_application_waits_for_expected_image_and_catalog_in_app_and_ready_revision(self):
         config, _ = fixture()
         digest = 'sha256:' + 'a' * 64
         expected = 'acrtestsample.azurecr.io/portal@' + digest
         revision = 'ca-test-sample-portal--expected'
+        availability = '{"schemaVersion":1,"apis":{"azure-speech-v1":{"stt":[],"tts":[]}}}'
+        def container(image, catalog):
+            return {'name': 'portal', 'image': image, 'env': [{'name': 'PORTAL_MODEL_AVAILABILITY', 'value': catalog}]}
         def app(image, **ingress):
             return {'properties': {'provisioningState': 'Succeeded',
                 'latestRevisionName': revision, 'latestReadyRevisionName': revision,
                 'configuration': {'ingress': {'targetPort': 3000, 'external': True, **ingress}},
-                'template': {'containers': [{'name': 'portal', 'image': image}]}}}
-        def ready(image):
+                'template': {'containers': [container(image, availability)]}}}
+        def ready(image, catalog=availability):
             return {'properties': {'healthState': 'Healthy', 'provisioningState': 'Provisioned',
-                'runningState': 'Running', 'template': {'containers': [{'name': 'portal', 'image': image}]}}}
+                'runningState': 'Running', 'template': {'containers': [container(image, catalog)]}}}
         transport = mock.Mock()
         transport.request.side_effect = [{'statusCode': 200, 'body': body} for body in (
-            app('old-healthy-image'), app(expected, allowInsecure=True), app(expected), ready('old-healthy-image'), app(expected), ready(expected))]
+            app('old-healthy-image'), app(expected, allowInsecure=True), app(expected), ready('old-healthy-image'),
+            app(expected), ready(expected, 'old-catalog'), app(expected), ready(expected))]
         ticks = [0]
         def sleep(seconds):
             ticks[0] += seconds
         result = portal.wait_application(config, transport, expected_image_digest=digest,
-                                        timeout=45, sleep=sleep, monotonic=lambda: ticks[0])
+                                        expected_model_availability=availability, timeout=45,
+                                        sleep=sleep, monotonic=lambda: ticks[0])
         self.assertEqual(result, {'revision': revision, 'expectedImageVerified': True})
-        self.assertEqual(ticks[0], 30)
-        self.assertEqual(transport.request.call_count, 6)
+        self.assertEqual(ticks[0], 40)
+        self.assertEqual(transport.request.call_count, 8)
         self.assertTrue(all(call.args[0] == 'GET' for call in transport.request.call_args_list))
 
     def test_public_health_uses_explicit_protocol_headers_and_requires_no_store(self):

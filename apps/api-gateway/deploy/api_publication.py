@@ -49,7 +49,7 @@ from deployment.helpers.credential_broker_lifecycle import broker_environment_id
 from deployment.helpers.apim_samples import cleanup_candidates, cleanup_default_samples
 from deployment.helpers.released_apis import RELEASED_PRODUCT_ID, selected_api_names, reconcile_unreleased_apis
 from deployment.helpers.subnet_names import subnet_resource_id
-from deployment.lifecycle import DeploymentError, PROJECT_NAME, ROOT, require_success, state_from_outputs
+from deployment.lifecycle import DeploymentError, PROJECT_NAME, ROOT, require_success
 import entra_publication
 from publication_templates import (
     canonical_publication_template, publication_parameters, split_publication_templates,
@@ -159,6 +159,8 @@ def prepare_plan(config: dict, state: dict) -> dict:
     if state.get("apimInstanceId") != apim_instance_id(config):
         raise ValueError("Deployment state belongs to a different APIM construction instance")
     outputs = state.get("outputs", {})
+    if (outputs.get("capacityProfile") or None) != config.get("capacityProfile"):
+        raise ValueError("Infrastructure output capacity profile differs from the selected configuration")
     if outputs.get("resourceGroups") != expected_groups:
         raise ValueError("Infrastructure deployment groups differ from the selected environment")
     output_names = outputs.get("names")
@@ -1759,8 +1761,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     released_product = stage_result["released_product"]
     websocket_diagnostics = stage_result["websocket_diagnostics"]
     sample_cleanup = stage_result["sample_cleanup"]
-    # 通常構築と同じ状態形式を使い、APIだけの更新でも撤去用IDが変わらないことを確認する。
-    preserved_state = state_from_outputs(config, state["outputs"])
+    cleanup_ids = state["outputs"]["cleanup"]["serviceResourceIds"]
     return {"schemaVersion": 1, "subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
         "resourceStem": config["resourceStem"], "deploymentId": plan["deploymentId"], "apimId": plan["apimId"],
         "firewallUpdated": changed, "commonAuthenticationPolicyUpdated": authentication_policy["changed"],
@@ -1772,4 +1773,4 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         "publishedApiIds": published, "status": "management-plane-published",
         "runtimeVerified": False,
         "defaultSampleCleanup": sample_cleanup,
-        "cleanupIdsPreserved": preserved_state["serviceResourceIds"] == state["serviceResourceIds"]}
+        "cleanupIdsPreserved": cleanup_ids == state["serviceResourceIds"]}

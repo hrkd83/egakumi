@@ -6,6 +6,16 @@ from operations import waf
 
 
 class OperationsWafTests(unittest.TestCase):
+    def test_gateway_plan_uses_only_the_recorded_model_routes(self):
+        config = {"apiDefinitions": [], "services": {"modelDeployments": []}}
+        context = mock.Mock(config=config, state={"foundryModels": [], "skippedFoundryModels": []})
+        with mock.patch.object(waf.waf_policy, "reconcile", return_value={"status": "planned"}) as reconcile:
+            waf.run(context, scope="gateway")
+        paths = waf.waf_policy.published_paths(reconcile.call_args.args[0])
+        self.assertIn("/tools/pii/v1/redact", paths)
+        self.assertNotIn("/models/openai/v1/responses", paths)
+        self.assertNotIn("infrastructureApiDefinitions", config)
+
     def test_plan_has_no_arm_identity_check_or_mutations(self):
         context = mock.Mock(config={})
         with mock.patch.object(waf.waf_policy, "load_manifest", return_value={}), \

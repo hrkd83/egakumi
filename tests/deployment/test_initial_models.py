@@ -1,9 +1,8 @@
-"""Validate the shipped deployment catalog without duplicating its model versions."""
-import copy
+"""Validate the shared model candidates before Azure resolves version and SKU."""
 import json
 import unittest
 
-from tests.support.configuration_fixtures import CORE, configuration, fixture, profile_options
+from tests.support.configuration_fixtures import CORE, configuration, profile_options, public_parameters
 
 
 PROFILES = ("prod", "stg", "dev")
@@ -25,15 +24,16 @@ class InitialModelTests(unittest.TestCase):
                 self.assertEqual(models, expected)
                 self.assertEqual(len({model["name"].casefold() for model in models}), len(models))
 
-    def test_models_have_explicit_versions_and_quotas_with_common_initial_capacity(self):
+    def test_model_version_sku_and_capacity_are_resolved_at_deployment(self):
         catalog = json.loads((CORE / "infra/config/capacity/foundry.json").read_text(encoding="utf-8"))
         deployments = catalog["common"]["services"]["modelDeployments"]
-        self.assertTrue(all("capacity" not in model for model in deployments))
+        self.assertTrue(all(not {"capacity", "modelVersion", "skuName", "quotaUsageName"} & model.keys() for model in deployments))
         for model in self.models["prod"]:
             with self.subTest(model=model["name"]):
                 self.assertEqual(model["versionUpgradeOption"], "NoAutoUpgrade")
-                self.assertTrue(model["modelVersion"].strip())
-                self.assertTrue(model["quotaUsageName"].strip())
+                self.assertNotIn("modelVersion", model)
+                self.assertNotIn("skuName", model)
+                self.assertNotIn("quotaUsageName", model)
                 self.assertIs(type(model["capacity"]), int)
                 self.assertEqual(model["capacity"], 1)
 
@@ -57,9 +57,9 @@ class InitialModelTests(unittest.TestCase):
     def test_each_environment_catalog_passes_public_configuration_validation(self):
         for name, models in self.models.items():
             with self.subTest(file=name):
-                raw = fixture()
-                raw["services"]["modelDeployments"] = copy.deepcopy(models)
-                actual = configuration.normalize_configuration(raw, base_directory=CORE / "infra/config")
+                source = CORE / "params" / f"{name}.example.json"
+                raw = configuration._compose_configuration_source(source, public_parameters(name), foundation_only=True)
+                actual = configuration.normalize_configuration(raw, base_directory=source.parent)
                 self.assertEqual(actual["services"]["modelDeployments"], models)
 
 

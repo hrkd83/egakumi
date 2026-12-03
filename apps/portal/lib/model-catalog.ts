@@ -63,8 +63,53 @@ const definitionSchema = z.object({
   }).optional(),
 });
 
-/** 正本から自動生成したビルド用データだけを読みます。許可モデルは最新世代を先頭にする公開順を維持します。 */
-const definitions = z.object({ schemaVersion: z.literal(1), definitions: z.array(definitionSchema).min(1) }).parse(snapshot).definitions;
+type ModelApi = z.infer<typeof definitionSchema>;
+const catalog = z.object({ schemaVersion: z.literal(1), definitions: z.array(definitionSchema).min(1) }).parse(snapshot);
+const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+const availabilitySchema = z.object({
+  schemaVersion: z.literal(1), apis: z.record(identifier, z.record(identifier, z.array(identifier))),
+}).strict();
+
+/** 実配備で公開された操作とモデルだけを、共通イメージに含まれる公開契約から選びます。 */
+function availableDefinitions(encoded: string | undefined): ModelApi[] {
+  if (encoded === undefined) return catalog.definitions;
+  const { apis } = availabilitySchema.parse(JSON.parse(encoded));
+  const selected: ModelApi[] = [];
+  for (const definition of catalog.definitions) {
+    const available = apis[definition.name];
+    if (!available) continue;
+    const operations = definition.operations.filter(({ name }) => Object.hasOwn(available, name));
+    if (!operations.length || operations.length !== Object.keys(available).length) throw new Error("Deployed model catalog operations differ from the image");
+    const constraints: ModelApi["authorization"]["operationConstraints"] = {};
+    for (const { name } of operations) {
+      const constraint = definition.authorization.operationConstraints[name];
+      if (!constraint) throw new Error("Deployed model catalog operation constraint is missing");
+      const allowedModels = constraint.allowedModels?.filter((model) => available[name].includes(model));
+      constraints[name] = { ...constraint, ...(allowedModels ? { allowedModels } : {}) };
+    }
+    const websocket = definition.websocket;
+    const models = new Set(Object.values(available).flat());
+    const projected: ModelApi = {
+      ...definition, operations, authorization: { operationConstraints: constraints },
+      ...(websocket ? { websocket: {
+        ...websocket,
+        ...(websocket.allowedModels ? { allowedModels: websocket.allowedModels.filter((model) => models.has(model)) } : {}),
+        ...(websocket.session ? { session: { models: websocket.session.models.filter((model) => models.has(model)) } } : {}),
+      } } : {}),
+    };
+    for (const { name } of operations) {
+      const matched = operationModels(projected, name);
+      if (matched.length !== available[name].length || !available[name].every((model) => matched.includes(model))) {
+        throw new Error("Deployed model catalog models differ from the image");
+      }
+    }
+    selected.push(projected);
+  }
+  if (!selected.length || selected.length !== Object.keys(apis).length) throw new Error("Deployed model catalog APIs differ from the image");
+  return selected;
+}
+
+const definitions = availableDefinitions(process.env.PORTAL_MODEL_AVAILABILITY);
 const capabilities = z.object({ schemaVersion: z.literal(1), entries: z.array(z.object({
   apiIds: z.array(z.string()), operationIds: z.array(z.string()), modelId: z.string(),
   maxOutputTokens: z.number().int().positive().nullable(), numericMaxOutputTokens: z.number().int().positive().optional(), supportsMaximumOutput: z.boolean().optional(),
@@ -120,7 +165,7 @@ function apiProviderFor(apiId: string): { providerId: ModelProviderId; provider:
 
 /**
  * 公開用の操作一覧を作ります。音声ファイルのSTT/TTSと、継続接続するリアルタイムAPIを分離します。
- * @returns バックエンド情報や秘密値を含まない、画面へ渡せる7種類のタブ情報。
+ * @returns バックエンド情報や秘密値を含まない、公開操作があるタブの情報。
  */
 export function getModelCatalog(): ModelCategory[] {
   const ids: ModelCategoryId[] = ["text", "embeddings", "image", "speech", "realtime", "rerank", "decision"];
@@ -138,7 +183,7 @@ export function getModelCatalog(): ModelCategory[] {
       if (!category.apiIds.includes(definition.name)) category.apiIds.push(definition.name);
     }
   }
-  return categories;
+  return categories.filter((category) => category.operations.length);
 }
 
 /** モデルIDの供給元を表示します。動作特性や配備状態を推測して付け加えません。 */
@@ -157,12 +202,14 @@ function providerFor(model: string): { providerId: TextModelProviderId; provider
  * モデル別設定がない項目は操作の基本設定を使い、設定IDや転送先は画面へ渡しません。
  */
 export function getTextGenerationModels(): TextGenerationModel[] {
-  const definition = definitions.find((item) => item.name === "openai-inference-v1")!;
+  const definition = definitions.find((item) => item.name === "openai-inference-v1");
+  if (!definition) return [];
   const models: TextGenerationModel[] = [];
   for (const operationId of ["chat-completions", "responses-create"] as const) {
     const operation = definition.operations.find((item) => item.name === operationId);
     const constraint = definition.authorization.operationConstraints[operationId];
-    if (!operation || !constraint) throw new Error("Text generation API definition is incomplete");
+    if (!operation) continue;
+    if (!constraint) throw new Error("Text generation API definition is incomplete");
     for (const id of constraint.allowedModels ?? []) {
       const settings = modelSettingsFor(constraint, id);
       const maxRequestBytes = settings.maxRequestBytes;
@@ -193,7 +240,8 @@ export function getEmbeddingModels(): EmbeddingModel[] {
     const operation = definition?.operations.find((item) => item.name === operationId);
     const constraint = definition?.authorization.operationConstraints[operationId];
     const maxInputs = constraint?.arrayLimits?.[providerId === "openai" ? "input" : "texts"] ?? MAX_RUNTIME_ARRAY_LENGTH;
-    if (!definition || !operation || !constraint?.maxRequestBytes || !maxInputs || constraint.kind !== "textEmbeddings" || !constraint.embeddingDimensionsByModel) throw new Error("Embedding API definition is incomplete");
+    if (!definition || !operation) continue;
+    if (!constraint?.maxRequestBytes || !maxInputs || constraint.kind !== "textEmbeddings" || !constraint.embeddingDimensionsByModel) throw new Error("Embedding API definition is incomplete");
     for (const id of constraint.allowedModels ?? []) {
       const embeddingDimensions = constraint.embeddingDimensionsByModel[id];
       if (!embeddingDimensions || (providerId === "cohere" && !embeddingDimensions.allowed)) throw new Error("Embedding dimension contract is missing");
@@ -213,7 +261,8 @@ export function getRerankModels(): RerankModel[] {
   const constraint = definition?.authorization.operationConstraints.rerank;
   const topN = constraint?.integerLimits?.top_n ?? { minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
   const maxDocuments = constraint?.arrayLimits?.documents ?? MAX_RUNTIME_ARRAY_LENGTH;
-  if (!definition || !operation || !constraint?.maxRequestBytes || !maxDocuments || !topN || topN.minimum < 1 || topN.maximum < topN.minimum) throw new Error("Rerank API definition is incomplete");
+  if (!definition || !operation) return [];
+  if (!constraint?.maxRequestBytes || !maxDocuments || !topN || topN.minimum < 1 || topN.maximum < topN.minimum) throw new Error("Rerank API definition is incomplete");
   return (constraint.allowedModels ?? []).map((id) => ({
     id, label: id, providerId: "cohere", provider: "Cohere", apiId: "cohere-inference-v1", operationId: "rerank",
     path: `/${definition.path}${operation.urlTemplate}`, maxRequestBytes: constraint.maxRequestBytes!,
@@ -226,7 +275,8 @@ export function getDecisionModels(): DecisionModel[] {
   const definition = definitions.find((item) => item.name === "microsoft-decision-v1");
   const operation = definition?.operations.find((item) => item.name === "systemone");
   const constraint = definition?.authorization.operationConstraints.systemone;
-  if (!definition || !operation || !constraint?.maxRequestBytes) throw new Error("Decision API definition is incomplete");
+  if (!definition || !operation) return [];
+  if (!constraint?.maxRequestBytes) throw new Error("Decision API definition is incomplete");
   return (constraint.allowedModels ?? []).map((id) => ({
     id, label: id, providerId: "microsoft", provider: "Microsoft", apiId: "microsoft-decision-v1", operationId: "systemone",
     path: `/${definition.path}${operation.urlTemplate}`, maxRequestBytes: constraint.maxRequestBytes!, responseModel: "Microsoft-Decision-1",
@@ -243,7 +293,8 @@ export function getImageGenerationModels(): ImageGenerationModel[] {
     const definition = definitions.find((item) => item.name === apiId);
     const operation = definition?.operations.find((item) => item.name === operationId);
     const constraint = definition?.authorization.operationConstraints[operationId];
-    if (!definition || !operation || !constraint?.maxRequestBytes) throw new Error("Image generation API definition is incomplete");
+    if (!definition || !operation) continue;
+    if (!constraint?.maxRequestBytes) throw new Error("Image generation API definition is incomplete");
     for (const id of constraint.allowedModels ?? []) {
       const settings = modelSettingsFor(constraint, id);
       const choices = settings.stringChoices;
@@ -290,7 +341,8 @@ export function getSpeechModels(): SpeechModel[] {
   const openai = definitions.find((item) => item.name === "openai-audio-v1");
   const operation = openai?.operations.find((item) => item.name === "audio-transcriptions");
   const constraint = openai?.authorization.operationConstraints["audio-transcriptions"];
-  if (!openai || !operation || operation.method !== "POST" || constraint?.kind !== "pathModel" || constraint.bodyFormat !== "multipart" ||
+  if (!openai || !operation) return models;
+  if (operation.method !== "POST" || constraint?.kind !== "pathModel" || constraint.bodyFormat !== "multipart" ||
     !constraint.contentTypes?.includes("multipart/form-data") || !constraint.maxRequestBytes || !constraint.allowedModels?.length ||
     !operation.urlTemplate.includes("{deployment}")) throw new Error("Audio transcription API definition is incomplete");
   for (const modelId of constraint.allowedModels) {
@@ -311,9 +363,10 @@ export function getSpeechModels(): SpeechModel[] {
 export function getRealtimeModels(): RealtimeModel[] {
   const models: RealtimeModel[] = [];
   // 既存の配備済み登録を使い、文字起こしモデル名を会話用コードへ埋め込みません。
-  const transcriptionModels = definitions.find((item) => item.name === "openai-transcription-ws-v1")?.websocket?.session?.models;
-  if (!transcriptionModels || transcriptionModels.length !== 1 || !/^[a-zA-Z0-9._-]{1,120}$/.test(transcriptionModels[0]) || transcriptionModels[0].startsWith("__")) throw new Error("Realtime transcription model binding is incomplete");
-  const inputTranscriptionModel = transcriptionModels[0];
+  const transcription = definitions.find((item) => item.name === "openai-transcription-ws-v1");
+  const transcriptionModels = transcription?.websocket?.session?.models;
+  if (transcription && (!transcriptionModels || transcriptionModels.length !== 1 || !/^[a-zA-Z0-9._-]{1,120}$/.test(transcriptionModels[0]) || transcriptionModels[0].startsWith("__"))) throw new Error("Realtime transcription model binding is incomplete");
+  const inputTranscriptionModel = transcriptionModels?.[0];
   const registrations = [
     ["openai-realtime-control-v1", "realtime-create", "realtime", "webrtc"],
     ["openai-realtime-ws-v1", "invoke", "realtime", "websocket"],
@@ -327,7 +380,8 @@ export function getRealtimeModels(): RealtimeModel[] {
     const definition = definitions.find((item) => item.name === apiId);
     const operation = definition?.operations.find((item) => item.name === operationId);
     const constraint = definition?.authorization.operationConstraints[operationId];
-    if (!definition || !operation || !constraint?.maxRequestBytes || operation.method !== (transport === "websocket" || family === "voice-live" ? "GET" : "POST")) {
+    if (!definition || !operation) continue;
+    if (!constraint?.maxRequestBytes || operation.method !== (transport === "websocket" || family === "voice-live" ? "GET" : "POST")) {
       throw new Error("Realtime API definition is incomplete");
     }
     const ids = definition.websocket?.allowedModels ?? definition.websocket?.session?.models ??
@@ -345,7 +399,7 @@ export function getRealtimeModels(): RealtimeModel[] {
       id: `${apiId}:${modelId}`, label: modelId, modelId, family, transport, apiId, operationId,
       providerId: family === "voice-live" ? "azure-ai-speech" : "openai", provider: family === "voice-live" ? "Azure AI Speech" : "OpenAI",
       path: `/${definition.path}${operation.urlTemplate}`, voice: family === "voice-live" ? "ja-JP-NanamiNeural" : "marin",
-      ...(family === "realtime" ? { inputTranscriptionModel } : {}),
+      ...(family === "realtime" && inputTranscriptionModel ? { inputTranscriptionModel } : {}),
       maxRequestBytes: constraint.maxRequestBytes, maxOutputTokens, outputTokenLimitKind: constraint.outputTokenLimitKinds?.[modelId] ?? "configured",
       ...(capability?.numericMaxOutputTokens ? { numericMaxOutputTokens: capability.numericMaxOutputTokens } : {}),
       ...(capability?.supportsMaximumOutput !== undefined ? { supportsMaximumOutput: capability.supportsMaximumOutput } : {}),

@@ -4,6 +4,16 @@
   "description": "params/configとAPI正本から解決した内部設定です。公開の構築入力はparams/params.schema.jsonとinfra/config/options.schema.jsonで検証します。",
   "type": "object",
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "not": { "required": ["capacityProfile"] } },
+      "then": {
+        "properties": {
+          "services": { "properties": { "modelDeployments": { "items": { "required": ["skuName", "modelVersion"] } } } }
+        }
+      }
+    }
+  ],
   "properties": {
     "$schema": {
       "type": "string",
@@ -1376,12 +1386,15 @@
     "modelDeployment": {
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "skuName": ["modelVersion"],
+        "modelVersion": ["skuName"],
+        "quotaUsageName": ["skuName", "modelVersion"]
+      },
       "required": [
         "name",
         "modelName",
-        "modelVersion",
         "modelFormat",
-        "skuName",
         "capacity",
         "versionUpgradeOption"
       ],
@@ -1391,7 +1404,7 @@
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
-          "description": "APIのmodel許可とAzure子資源名に使う実配備名です。原則modelNameと一致させ、Microsoft形式だけAzure予約語を避ける別名を許します。正式modelNameと固定版は保持します。",
+          "description": "APIのmodel許可とAzure子資源名に使う実配備名です。原則modelNameと一致させ、Microsoft形式だけAzure予約語を避ける別名を許します。",
           "not": {
             "pattern": "^[cC][lL][aA][uU][dD][eE]-"
           }
@@ -1409,7 +1422,7 @@
         "modelVersion": {
           "type": "string",
           "minLength": 1,
-          "description": "カタログで確認した版を固定します。"
+          "description": "配備前にカタログから選んだ具体的な版です。"
         },
         "modelFormat": {
           "type": "string",

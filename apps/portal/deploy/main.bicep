@@ -20,6 +20,7 @@ param tenantId string
 param publicOrigin string
 @description('Gateway.InvokeのBearer試用に使う公開Gatewayの固定HTTPSオリジンです。')
 param gatewayOrigin string
+param modelAvailability string
 param networkResourceGroup string
 param portalPrefix string
 param expectedEgressIp string
@@ -89,6 +90,7 @@ module application 'application.bicep' = if (deployApplication) {
     tenantId: tenantId
     publicOrigin: publicOrigin
     gatewayOrigin: gatewayOrigin
+    modelAvailability: modelAvailability
     authIdentity: authIdentity
     apiAuthentication: apiAuthentication
     signingSecretUri: sessionSecret.outputs.signingSecretUri

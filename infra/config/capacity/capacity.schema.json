@@ -127,16 +127,13 @@
     "catalogDeployment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "modelName", "modelVersion", "modelFormat", "skuName", "versionUpgradeOption"],
+      "required": ["name", "modelName", "modelFormat", "versionUpgradeOption"],
       "properties": {
         "foundry": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/foundry" },
         "name": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/name" },
         "modelName": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/modelName" },
-        "modelVersion": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/modelVersion" },
         "modelFormat": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/modelFormat" },
-        "skuName": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/skuName" },
-        "versionUpgradeOption": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/versionUpgradeOption" },
-        "quotaUsageName": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/quotaUsageName" }
+        "versionUpgradeOption": { "$ref": "../options.schema.json#/$defs/modelDeployment/properties/versionUpgradeOption" }
       }
     },
     "brokerSqlFragment": {

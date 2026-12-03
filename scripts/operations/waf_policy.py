@@ -179,6 +179,8 @@ def _validate_manifest(data):
 
 def _apis(config):
     if config.get('apiDefinitions') == []:
+        if 'infrastructureApiDefinitions' in config:
+            return config['infrastructureApiDefinitions']
         from catalog.standard_apis import infrastructure_api_definitions
         return infrastructure_api_definitions([])
     return config.get('apiDefinitions', [])

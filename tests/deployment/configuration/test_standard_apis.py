@@ -18,6 +18,10 @@ def standard_fixture(*, product_name=None):
     raw = fixture()
     if product_name is not None:
         raw["productName"] = product_name
+    network_example = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))["network"]
+    raw["capacityProfile"] = "dev"
+    raw["network"]["subnetPrefixes"]["audit"] = network_example["subnetPrefixes"]["audit"]
+    raw["monitoring"]["auditImmutabilityMode"] = "Locked"
     raw["services"]["modelDeployments"] = profile_options("dev", CORE)["services"]["modelDeployments"]
     raw["credentialProviders"] = [{
         "name": "graph-delegated", "displayName": "Fixture delegated Graph",
@@ -32,7 +36,10 @@ def standard_fixture(*, product_name=None):
     ai_names = ai_account_names(base["resourceStem"])
     ai_ids = ai_account_ids(base)
     state = {key: copy.deepcopy(base[key]) for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
-    state.update(serviceResourceIds=ai_ids.copy(), outputs={
+    state.update(foundryModels=[
+        {**model, "modelVersion": "1", "skuName": "GlobalStandard", "quotaUsageName": "Fixture." + model["name"], "capacity": 1}
+        for model in base["services"]["modelDeployments"]
+    ], skippedFoundryModels=[], serviceResourceIds=ai_ids.copy(), outputs={
         "resourceGroups": copy.deepcopy(base["resourceGroupNames"]),
         "names": ai_names, "services": ai_ids,
         "endpoints": {**{key: ai_account_endpoint(key, name) for key, name in ai_names.items()},
@@ -54,10 +61,54 @@ class StandardApiTests(unittest.TestCase):
         before = copy.deepcopy((self.raw, self.state))
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
         expected = configuration.normalize_configuration(self.raw)
+        expected["services"]["modelDeployments"] = self.state["foundryModels"]
         self.assertEqual((self.raw, self.state), before)
         for key in ("services", "credentialProviders", "gateway", "network", "certificate", "management", "monitoring"):
             self.assertEqual(result[key], expected[key], key)
         self.assertFalse(result["publishApis"])
+
+    def retain_deployments(self, *names):
+        self.state["skippedFoundryModels"] = [
+            {"name": model["name"], "reason": "configured-sku-not-listed"}
+            for model in self.state["foundryModels"] if model["name"] not in names
+        ]
+        self.state["foundryModels"] = [model for model in self.state["foundryModels"] if model["name"] in names]
+
+    def test_skipped_models_remove_aliases_and_realtime_call_routes(self):
+        self.retain_deployments("gpt-6.1-sol", "gpt-realtime-2.1-mini", "text-embedding-3-small", "Cohere-rerank-v4.0-fast")
+        self.state["foundryModels"][0].update(skuName="DataZoneStandard", modelVersion="2")
+        result = standard_apis.resolve_publication_configuration(self.raw, self.state)
+        self.assertEqual(result["services"]["modelDeployments"], self.state["foundryModels"])
+        apis = {api["name"]: api for api in result["apiDefinitions"]}
+        self.assertNotIn("openai-realtime-control-v1", apis)
+        self.assertNotIn("openai-realtime-observer-v1", apis)
+        self.assertEqual(apis["openai-realtime-ws-v1"]["websocket"]["allowedModels"], ["gpt-realtime-2.1-mini"])
+        self.assertEqual(apis["openai-realtime-ws-v1"]["websocket"]["defaultModel"], "gpt-realtime-2.1-mini")
+        responses = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["responses-create"]
+        self.assertEqual(responses["allowedModels"], ["gpt-6.1-sol"])
+        self.assertEqual(set(responses["maxOutputTokensByModel"]), {"gpt-6.1-sol"})
+        self.assertEqual(set(responses["outputTokenLimitKinds"]), {"gpt-6.1-sol"})
+        self.assertEqual(set(responses["modelSettings"]), {"gpt-6.1-sol"})
+        self.assertNotIn("modelAliases", responses)
+        embeddings = apis["openai-embeddings-v1"]["authorization"]["operationConstraints"]["embeddings"]
+        self.assertEqual(set(embeddings["embeddingDimensionsByModel"]), {"text-embedding-3-small"})
+        cohere = apis["cohere-inference-v1"]
+        self.assertEqual([operation["name"] for operation in cohere["operations"]], ["rerank"])
+        self.assertEqual(set(cohere["authorization"]["operationConstraints"]), {"rerank"})
+
+    def test_no_deployments_keeps_independent_apis_in_gateway_and_ingress(self):
+        self.retain_deployments()
+        independent = {
+            "azure-speech-v1", "azure-voice-live-ws-v1", "azure-voice-live-webrtc-v1",
+            "document-analysis-v1", "graph-profile-v1", "pii-v1",
+        }
+        result = standard_apis.resolve_publication_configuration(self.raw, self.state)
+        apis = {api["name"]: api for api in result["apiDefinitions"]}
+        self.assertEqual(set(apis), independent)
+        self.assertEqual(apis["pii-v1"]["mcp"]["operationNames"], ["pii_redact_text"])
+        self.assertEqual(apis["azure-voice-live-ws-v1"]["websocket"]["queryParameters"]["model"], "gpt-6.1-sol")
+        ingress = standard_apis.infrastructure_api_definitions([], foundry_models=[])
+        self.assertEqual({api["name"] for api in ingress}, independent)
 
     def test_publication_flag_is_preserved_for_both_values(self):
         for flag in (False, True):
