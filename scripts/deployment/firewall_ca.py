@@ -5,7 +5,6 @@ import base64
 from hashlib import sha256
 import ipaddress
 import json
-import os
 import re
 import time
 from uuid import uuid4
@@ -23,16 +22,12 @@ ACR_API = "2025-11-01"
 PURPOSE = "firewall-tls-inspection-ca"
 INITIAL_REFERENCE = "firewall-ca-initial-reference"
 ARTIFACT = "ghcr.io/hrkd83/egakumi-firewall-ca"
-IMAGE_VARIABLE = "EGAKUMI_FIREWALL_CA_IMAGE"
-_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# Publish Firewall CA worker: https://github.com/hrkd83/egakumi/actions/runs/47052296492
+WORKER_IMAGE_DIGEST = "sha256:29b7e7e11e4ee38b2bb7c436904fcdf20ef9f72525e69e03cc12bb89cac319d2"
 
 
 def selected_image():
-    image = os.environ.get(IMAGE_VARIABLE, "")
-    name, sep, digest = image.partition("@")
-    if sep != "@" or name != ARTIFACT or not _DIGEST.fullmatch(digest):
-        raise DeploymentError(f"Set {IMAGE_VARIABLE} to the reviewed published {ARTIFACT}@sha256:… release")
-    return image, digest
+    return f"{ARTIFACT}@{WORKER_IMAGE_DIGEST}", WORKER_IMAGE_DIGEST
 
 
 def rehearsal_policy(trust):

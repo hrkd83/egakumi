@@ -78,11 +78,7 @@ python3 scripts/deployment/lifecycle.py capacity
 
 ## 5-4. azd upを実行する
 
-公開済みの Firewall CA worker イメージの SHA-256 ダイジェストを確認し、配備シェルの `EGAKUMI_FIREWALL_CA_IMAGE` に設定します。`azd up` はイメージを使って、Azure Firewall と Application Gateway の配備前にルート CA と初回の中間 CA を発行し、定期更新用の Job も構成します。 [Firewall CA worker 公開ワークフロー](../../.github/workflows/firewall-ca-image.yml) · [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
-
-```sh
-export EGAKUMI_FIREWALL_CA_IMAGE='ghcr.io/hrkd83/egakumi-firewall-ca@sha256:<公開ワークフローのダイジェスト>'
-```
+`azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
 
 基盤構築担当者がDNS用サブスクリプションのゾーン一覧とチャレンジ用CNAMEを読み取れること、公開ゾーンのAエイリアスを設定・読み戻しできること、証明書用のACA Jobに既存のUAMIを割り当てられることを確認します。UAMIの割り当てに使える組み込みロールは `Managed Identity Operator` です。`azd up` はゾーンとCNAMEを読み戻し、不足や不一致があれば構築前に停止します。 [DNSの照合結果](02-public-dns.md) · [UAMIの確認結果](03-dns-identity.md)
 

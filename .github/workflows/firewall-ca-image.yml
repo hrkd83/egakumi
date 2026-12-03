@@ -34,4 +34,4 @@ jobs:
           docker run --rm --entrypoint python "$IMAGE:$GITHUB_SHA" -B -c "import firewall_ca_apply, firewall_ca_shared, firewall_ca_worker"
           docker push "$IMAGE:$GITHUB_SHA"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
-          printf 'EGAKUMI_FIREWALL_CA_IMAGE=%s\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Firewall CA worker image: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
