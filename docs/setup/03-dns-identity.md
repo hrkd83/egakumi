@@ -2,7 +2,7 @@
 
 前：[02. 公開DNSの準備](02-public-dns.md) · [README](../../README.md) · 次：[04. 基盤用paramsの設定](04-params.md)
 
-証明書の初回発行と定期更新に使うユーザー割り当てマネージドID（UAMI）を用意します。公開TLS Jobは、設定済みの検証専用ゾーンのリソースIDから対象のTXTレコードのパスを組み立て、このIDでAzure Resource Manager（ARM）を呼び出します。
+証明書のDNS-01検証に使うユーザー割り当てマネージドID（UAMI）を用意し、第02章で記録した検証専用ゾーンに限ってTXT操作権限を割り当てます。
 
 ## 1. 作成先とRBACのスコープを確認する
 
@@ -13,7 +13,7 @@
 | 検証専用ゾーン | 第02章で控えた完全なDNSゾーンリソースIDを確認 |
 | テナント | DNS用UAMI・DNS用Subscription・証明書用ACA Jobで同じEntraテナントを使う |
 
-DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft.Authorization/roleDefinitions/write` と `Microsoft.Authorization/roleAssignments/write` を持っていることを確認します。UAMIの作成に必要な権限はID側のRGで用意します。後の基盤構築実行者は、ACA Jobの作成・更新と既存UAMIの割り当てに必要な権限を持つことを確認します。UAMIの割り当てに使える組み込みロールは `Managed Identity Operator` です。
+DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft.Authorization/roleDefinitions/write` と `Microsoft.Authorization/roleAssignments/write` を持っていることを確認します。UAMIの作成に必要な権限はID側のRGで用意します。
 
 ## 2. ユーザー割り当てマネージドIDを作成する
 
@@ -43,14 +43,12 @@ DNS担当者は、ロール定義の作成と割り当てに必要な `Microsoft
 
 | 値 | 用途 |
 | --- | --- |
-| リソースID | `certificate.azureDnsManagedIdentityResourceId` へ設定。`/subscriptions/` から始まる完全な文字列 |
+| リソースID | `/subscriptions/` から始まる完全な文字列を控える |
 | オブジェクト（プリンシパル）ID | RBACのロールを割り当てる先。次節の `DNS_UAMI_PRINCIPAL_ID` |
-
-`certificate.azureDnsSubscriptionId` には、[第02章](02-public-dns.md)で確認したDNSゾーンが属するSubscription IDを使います。
 
 ## 4. 検証専用ゾーンのTXT操作権限を割り当てる
 
-公開TLS JobはPosh-ACMEの専用TXTアダプターを使います。`certificate.azureDnsValidationZoneResourceId` とGateway・Portalのチャレンジ用CNAME宛先から、検証専用ゾーン内の対象TXTを指定します。DNS用UAMIに付与する権限は下表の3つの操作です。複数環境でDNS用Subscriptionを共有する場合も、各環境のUAMIとその環境の検証専用ゾーンを指定します。 [Azure DNSレコードセットのREST API](https://learn.microsoft.com/en-us/rest/api/dns/record-sets) · [Azure DNSの権限範囲](https://learn.microsoft.com/en-us/azure/dns/dns-protect-zones-recordsets)
+DNS用UAMIに付与する権限は下表の3つの操作です。複数環境でDNS用Subscriptionを共有する場合も、各環境のUAMIとその環境の検証専用ゾーンを指定します。 [Azure DNSの権限範囲](https://learn.microsoft.com/en-us/azure/dns/dns-protect-zones-recordsets)
 
 | ロール | アクション | 割り当てスコープ |
 | --- | --- | --- |
@@ -129,8 +127,6 @@ az role assignment create \
 
 ## 5. 基盤構築へ引き継ぐ
 
-[第04章](04-params.md)で、UAMIのリソースIDを `certificate.azureDnsManagedIdentityResourceId` に記入します。第02章で確認したDNS用Subscription ID、検証専用ゾーンのリソースID、CNAMEの宛先2件も同じ環境の保護paramsへ記入します。
-
-構築実行者には、[第05章](05-build-infra.md)でDNS用Subscriptionのゾーン一覧とチャレンジ用CNAMEを読み戻す権限が必要です。初回取得・定期更新では、公開TLS JobがDNS用UAMIで対象TXTを読み取り、必要な検証値を追加し、検証後にその値を回収します。Key VaultにはJob専用の実行IDで接続します。実際のTXT操作と証明書の発行は、[公開TLS Jobの受入試験](../testing/construction-tests.md#公開tls-jobのdns権限)で確認します。
+UAMIの完全なリソースIDとプリンシパルID、検証専用ゾーンへのロール割り当ての確認結果を保護記録に保存します。
 
 [ユーザー割り当てIDの作成](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/manage-user-assigned-managed-identities-azure-portal)

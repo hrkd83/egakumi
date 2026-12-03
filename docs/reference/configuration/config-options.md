@@ -131,7 +131,7 @@ Claudeのモデル・APIはAzureポータルで追加します。配備条件、
 
 #### 公開入口（gateway）
 
-共通認可の購読キーヘッダーは資材固定の`api-key`です。Bearerは認証時に`Gateway.Invoke`を検証します。例外の購読キーはその購読と利用範囲を検証します。Graphの本人接続にはBearerでOBO、購読キーでCMを利用します。[共通認証の設定](../../setup/04-params.md#gateway全体の認証とapiごとの認可)を参照してください。
+共通認可の購読キーヘッダーは資材固定の`api-key`です。Bearerは認証時に`Gateway.Invoke`を検証します。例外の購読キーはその購読と利用範囲を検証します。Graphの本人接続にはBearerでOBO、購読キーでCMを利用します。 [Gatewayの共通認証](../identity/gateway-authentication.md#受信するキー)
 
 公開入口はAppGWのHTTP／HTTPSです。AppGWが`X-Core-L7-Ingress`を上書きし、APIMの共通ポリシーが入口証明を常設で検査します。APIMへ直接届く要求の拒否は実機試験でも確認します。
 

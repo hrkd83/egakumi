@@ -23,12 +23,14 @@
 | `network.subnetPrefixes.portal` | VNet内IPv4 CIDR | Portal用ACA |
 | `network.subnetPrefixes.broker` | VNet内IPv4 CIDR | Credential Broker専用ACA |
 | `network.subnetPrefixes.certificate` | VNet内IPv4 CIDR | 証明書Job専用ACA |
+| `network.subnetPrefixes.firewallCa` | 任意。VNet内IPv4 CIDR、/27以上 | Firewall CA専用ACA。省略時はVNetの空き範囲から/27を自動割り当て |
 | `network.subnetPrefixes.audit` | VNet内IPv4 CIDR、/26以上 | 本文監査中継・索引Job専用ACA |
 | `services.publisherName` | 独立した架空例`Example Corporation` | API提供組織・部門・運用チームの表示名 |
 | `services.publisherEmail` | `example.com`の架空メール | APIM発行者連絡先 |
 | `services.apimInstanceId` | 初回prepare生成、6文字 | APIM・用途別WAF・戻り先・所有確認で保持 |
-| `gateway.authentication.entra.audience` | egakumi-apiの非ゼロClient ID | v2アクセストークンの宛先。Object IDやscope URIではない |
-| `gateway.authentication.credentialLogin.identity.clientId` | 任意。指定時非ゼロGUID | 独立した接続窓口アプリ |
+| `gateway.authentication.entra.audience` | egakumi-apiの非ゼロClient ID。基盤構築後に設定 | v2アクセストークンの宛先。指定するのはApplication（Client）ID |
+| `gateway.authentication.credentialLogin.identity.clientId` | egakumi-credentialの非ゼロClient ID。基盤構築後に設定 | 独立した接続窓口アプリ |
+| `credentialProviders.graphDelegated.clientId` | egakumi-graphの非ゼロClient ID。基盤構築後に設定 | APIM Credential ManagerのGraph委任接続用アプリ |
 | `gateway.publicHostName` | `gateway.example.com`の架空例 | Gateway公開DNS名 |
 | `management.adminUsername` | 独立したLinuxアカウント名例 | 初期管理者 |
 | `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitor通知先 |
@@ -59,7 +61,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 ### 公開例のVNet割り当て
 
-3環境の公開例は、初回から5つの `/24` をVNetの `addressSpaces` に登録します。9つのサブネットは最初の4区画に配置します。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
+3環境の公開例は、5つの `/24` をVNetの `addressSpaces` に記入し、最初の4区画に置く9つのサブネットを `subnetPrefixes` に記入しています。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
 
 | 区画 | paramsのキー | CIDRの公開例 | サブネット名 |
 | --- | --- | --- | --- |
@@ -68,7 +70,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 3 | `firewall` | `10.40.2.0/26` | `AzureFirewallSubnet` |
 | 3 | `apim` | `10.40.2.64/26` | `ApiManagementSubnet` |
 | 3 | `management` | `10.40.2.128/26` | `ManagementSubnet` |
-| 3 | 予備 | `10.40.2.192/26` | 割り当てなし |
+| 3 | 空き区画 | `10.40.2.192/26` | ひな型では未割り当て |
 | 4 | `portal` | `10.40.3.0/26` | `PortalSubnet` |
 | 4 | `broker` | `10.40.3.64/26` | `CredentialBrokerSubnet` |
 | 4 | `certificate` | `10.40.3.128/27` | `CertificateJobSubnet` |
@@ -78,6 +80,8 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
+基盤構築時は、上の入力に加えてFirewall CA用の `/27` を割り当てます。公開例の自動割り当ては、区画3の空き範囲の先頭（`prod` では `10.40.2.192/27`）を使います。 [第05章の確認手順](../../setup/05-build-infra.md#5-1-実行フォルダと入力を確認する)
+
 標準構成の `azd up` は、次の内部ACA環境をそれぞれ専用の委任サブネットに作成します。`<stem>` は `<environmentName>-<productName>` です。
 
 | 用途 | ACA環境名 | サブネット名 |
@@ -85,15 +89,16 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Portal | `cae-<stem>` | `PortalSubnet` |
 | Credential Broker | `cae-<stem>-broker` | `CredentialBrokerSubnet` |
 | 証明書Job | `cae-<stem>-certificate` | `CertificateJobSubnet` |
+| Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継・索引Job | `cae-<stem>-audit` | `AuditSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
-3つ目にはFirewall・APIM・管理VMを配置し、4つ目はPortal、Broker、証明書Job、本文監査の順に割り当てます。この順序を別のアドレス空間に適用する場合も、4つのCIDRを `network.subnetPrefixes` に明示します。5つ目はVNetのアドレス空間に含まれるため、ピアリング先との重複確認にも含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview)
+3つ目にはFirewall・APIM・管理VM・Firewall CAを配置し、4つ目はPortal、Broker、証明書Job、本文監査の順に割り当てます。Firewall CAの位置を固定する場合は `network.subnetPrefixes.firewallCa` を指定します。5つ目はVNetのアドレス空間に含まれるため、ピアリング先との重複確認にも含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)
-- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを、証明書用の `/27` は証明書Job、監査用の `/26` は中継（本番50レプリカが初期上限）と索引Jobを収容します。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
+- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを収容します。公開TLS証明書JobとFirewall CA Jobにはそれぞれ専用の `/27` を使い、監査用の `/26` は中継（本番50レプリカが初期上限）と索引Jobを収容します。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
 
 全サブネットをVNet範囲内へ重複なく割り当てます。SNAT・IDPS private範囲・bypass、監査公開IP、証明書DNS名を独立したparamsに追加しません。実効経路や適用範囲は[通信要件](../architecture/network-communication-requirements.md)、[NSG判断記録](../architecture/network-security-design.md)、[Firewall判断記録](../architecture/firewall-policy-design.md)、[ネットワーク受入](../../testing/network-security-validation.md)を参照してください。
 

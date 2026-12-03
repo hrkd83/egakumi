@@ -6,4 +6,4 @@
 
 1. 同じ環境の保護paramsと `.local/<environment>/state/latest.json` を開き、対象のSQLサーバー、2つのDB、各マネージドIDを確認します。
 2. [初回構築でアプリごとのSQLユーザーを作る](../operations/management-sql-access.md#初回構築でアプリごとのsqlユーザーを作る)の手順を実行します。
-3. Portal・Brokerで対象DBとIDの組み合わせを確認し、設定結果を環境別の保護証跡へ保存します。後続のアプリ配備が、それぞれの初期化ジョブでテーブルとスキーマを作成します。
+3. Portal・Brokerで対象DBとIDの組み合わせを確認し、設定結果を環境別の保護証跡へ保存します。

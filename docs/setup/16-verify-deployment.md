@@ -18,10 +18,10 @@
 | Gateway認証 | 正規の購読キーと、`Gateway.Invoke`を持つ利用者のBearerで、対象APIの実応答を確認する。無効な認証が拒否されることも確認する |
 | Gateway経由のGraph | キー経路でCredential本人確認とGraphのCM接続を確認し、Bearer経路ではAPIアプリを使うOBOで実際に利用者のGraph情報を取得する |
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
-| PortalでのAPI試用 | 利用者のBearerでAPIを呼ぶ。ログインと試用のOAuth戻り先、同一人物の照合、ログアウト後の失効を確認する |
+| PortalでのAPI試用 | サインインした本人のBearerで、JSON・SSE・音声・MCPの代表的なAPIを呼ぶ。Graphで本人プロフィールを確認する。追加認証を求められた場合は同じアカウントで再試行する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
 
-対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
+対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。企業ハブへ接続した環境では、利用者が使う予定の経路から実接続を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
 
 HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します。構築後に公開入口を絞った環境では、許可した接続元から両方を再確認し、許可範囲外からは接続が拒否されることを確認します。許可した接続元で新しいセッションを使い、PortalサインインとAPI試用も確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
@@ -29,7 +29,7 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 
 | 確認範囲 | 合格条件 |
 | --- | --- |
-| NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。4つのACAの受送信の末尾Deny、App Gatewayから基盤Firewallを経由する監査中継・Portal宛、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
+| NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。Portal・Broker・公開TLS証明書Job・監査中継・Firewall CAの各ACA用NSGで、受信・送信の末尾Denyを確認する。App Gatewayから基盤Firewallを経由する監査中継・Portal宛と、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
 | TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Document Intelligence・Event Hubsへの必要な通信を確認する。 |
 | Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。公開TLS Jobの初回発行とApp Gatewayへの証明書反映も確認する。 |
 | 通常HTTP・長時間SSE | 代表APIで合成入力と実際に返ったJSON・SSEの内容を記録する。SSEは標準HTTPS 443の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
