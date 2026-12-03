@@ -20,5 +20,6 @@ Private DNSで、管理VMと証明書用ACAの双方からACRのログイン名�
 - 初回発行やイメージ登録が中断した場合は、同じ環境の保護stateを保持して再実行します。開始応答が不明な場合は既存の実行を照合します。同じ環境を別端末から同時に構築・更新しません。ACMEの新規注文が受理されたか不明で、注文の識別子がまだ永続化されていない場合は、注文を重ねず調査のために停止します。
 - 公開TLSの定期更新はACAのスケジュールで起動します。手動確認・更新・同期の入口は [公開TLS証明書の運用](secrets-and-certificates.md#tls証明書を更新し公開httpsまで確認する) です。既定では12時間ごとに確認し、有効期限30日前から更新を試みます。計画更新と定期実行はBlobリースで調整します。
 - 更新にも同じチャレンジ用CNAMEと検証専用ゾーンを使います。失敗した場合は、検証用TXTを操作できるUAMIか、公開CNAMEが保護paramsと同じ名前を指しているか確認します。
+- ACME認証が再利用された実行では、新しい検証TXTが作成されない場合があります。失敗後にTXTが残った場合は、DNS担当者が該当する証明書注文と検証値を照合します。
 - AppGWのKey Vault参照はバージョンなしです。Key Vaultの新しい版と実際に両ホストが配信する版を別々に確認します。Jobの失敗、長時間未実行、証明書の期限を監視します。 [AppGWの証明書更新](https://learn.microsoft.com/en-us/troubleshoot/azure/application-gateway/troubleshoot-application-gateway-key-vault-certificate)
 - Jobの開始・変更権限は証明書運用担当に限定します。 [ACA Jobの開始権限](https://learn.microsoft.com/en-us/azure/container-apps/jobs#permissions)

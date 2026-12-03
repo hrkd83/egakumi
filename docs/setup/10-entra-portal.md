@@ -8,9 +8,9 @@
 
 PortalログインとBearerによるAPI試用のために、専用のWebアプリを登録します。同じ依頼でログインとAPI試用の戻り先・権限を登録し、管理者同意を確認します。
 
-### 初期構築で用意するもの
+### この章で使う基盤構築の結果
 
-今回の基盤構築の`.local/<environment>/state/latest.json`で`outputs.portal.authIdentity`を確認し、Resource ID、Client ID、Principal IDをAzureポータルのUAMIの値と照合します。フェデレーション資格情報にはUAMIのPrincipal IDを登録し、Portal本体が稼働時にUAMIを選ぶ値にはClient IDを使います。Entra担当に渡す実際のIDは保護された方法で共有します。
+今回の基盤構築の`.local/<environment>/state/latest.json`で`outputs.portal.authIdentity`を確認し、Resource ID、Client ID、Principal IDをAzureポータルのUAMIの値と照合します。フェデレーション資格情報にはUAMIのPrincipal IDを登録します。Entra担当に渡す実際のIDは保護された方法で共有します。
 
 ### 一度の登録依頼に含める設定
 
@@ -40,25 +40,23 @@ PortalログインとBearerによるAPI試用のために、専用のWebアプ�
 | Implicit grant / Public client flows | 無効 |
 | 利用者割当・条件付きアクセス | 組織のルールを確認し、割当必須の場合は受入利用者の割当も同じ作業で実施 |
 
-Portalログインで要求する`openid profile email`はOIDCのscopeです。API用OAuthの`offline_access`は更新トークンを要求するscopeです。PortalがGatewayのBearer試用に使うトークンは`Gateway.Invoke`を要求したアクセストークンです。GraphのBearer試用はAPIアプリのOBO用フェデレーション資格情報と委任許可を使います。 [APIアプリのOBO設定](08-entra-api.md#apiのobo用フェデレーション資格情報を登録する)
-
-`/api/api-auth/complete`はPortal内部の完了処理です。戻り先は表の2件を専用Portalアプリへ登録します。公開済みの`Gateway.Invoke`を新しいPortalクライアントへ許可し、管理者同意を付与します。
+`openid`、`profile`、`email`はPortalのサインイン用、`offline_access`は更新トークン取得用、`Gateway.Invoke`はAPI試用用の許可です。
 
 ### Azureポータルで操作する
 
 1. 保護paramsの`tenantId`と同じテナントで、「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開きます。専用PortalアプリをSingle tenantで作成し、WebのPortalログイン戻り先を指定します。
 2. 「認証」（`Authentication (Preview)`と表示される場合があります）でWebのRedirect URIを確認し、API用戻り先も同時に追加します。タブに分かれている画面では「リダイレクト URI の構成」からWebを選んで追加し、「設定」でフローを確認します。2件とも実際のPortal公開HTTPSホストを使い、表の固定パスと一致させます。Implicit grantのアクセストークン・IDトークンのチェック、Public client flowsはOFFにします。
 3. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」を開き、シナリオに「マネージド ID」を選びます。対象のサブスクリプションとPortal認証専用UAMIを選び、資格情報に用途が分かる名前（例 `portal-auth`）を付けます。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
-4. 追加後に発行者、Portal認証専用UAMIのPrincipal ID、オーディエンスを表の値と照合します。`<TENANT_ID>`は保護paramsの`tenantId`です。Portal本体は稼働時に専用UAMIで `api://AzureADTokenExchange/.default` のトークンを取得して、Entraへ提示するアプリの資格情報として利用します。
+4. 追加後に発行者、Portal認証専用UAMIのPrincipal ID、オーディエンスを表の値と照合します。`<TENANT_ID>`は保護paramsの`tenantId`です。
 5. 「APIのアクセス許可」→「アクセス許可の追加」でMicrosoft Graphの委任アクセス許可を選び、OIDC用の `openid`、`profile`、`email`、`offline_access` を追加します。Portalで使用しない既定の `User.Read` は削除します。次に「所属する組織で使用しているAPI」で `gateway.authentication.entra.audience` に対応するAPIアプリを選び、委任アクセス許可の `Gateway.Invoke` を追加します。
 6. 必要な管理者同意を実施し、許可の種類・対象API・同意状態を確認します。Entra担当が必要とする申請・承認は組織の手続きに従います。
 7. 「概要」のDirectory tenant IDとApplication client IDを構築担当へ安全に渡します。Object IDをClient IDの代わりに入力しません。利用者割当必須や条件付きアクセスがある場合は、受入用の利用者も許可されていることを確認します。
 
-同じ作業の最後に、2件のWeb戻り先、フェデレーション資格情報、OIDCの委任アクセス許可、APIの`Gateway.Invoke`、管理者同意を保存後の画面で再確認します。構築担当へはDirectory tenant ID・新PortalのApplication client IDと、この確認が完了した結果を引き継ぎます。Portalログイン・API試用は本体配備後に確認します。
+同じ作業の最後に、2件のWeb戻り先、フェデレーション資格情報、OIDCの委任アクセス許可、APIの`Gateway.Invoke`、管理者同意を保存後の画面で再確認します。構築担当へはDirectory tenant ID・新PortalのApplication client IDと、この確認が完了した結果を引き継ぎます。
 
 ## 登録情報をparamsに追加する
 
-環境別paramsの`portal.authentication.clientId`へPortalアプリのApplication（Client）IDを設定します。実値は`.local/<environment>/params.local.json`だけで管理します。
+同じ環境の`.local/<environment>/params.local.json`を開きます。`portal.publicHostName`の設定済みの値を維持し、`portal`の中に`authentication.clientId`を追加します。PortalアプリのApplication（Client）IDを設定します。
 
 ```json
 {
@@ -71,6 +69,6 @@ Portalログインで要求する`openid profile email`はOIDCのscopeです。A
 }
 ```
 
-値の例はプレースホルダーです。基盤で使用した同じparamsに専用アプリの登録結果を追加します。Portal専用アプリのClient IDは、UAMI、APIアプリ、CredentialアプリのClient IDと区別します。Graph用アプリとの照合は第11章で行います。
+保存後にparamsを開き直し、追加したClient IDをPortalアプリの「概要」と照合します。登録内容と同意を確認した結果を同じ環境の保護証跡に保存します。
 
-続いて[第11章](11-entra-graph.md)でGraph用アプリを登録します。[第14章](14-deploy-gateway.md)でGatewayを配備してから[第15章](15-deploy-portal.md)でPortal本体を配備し、[第16章](16-verify-deployment.md)でサインイン・Graph・API試用を確認します。 [フェデレーション資格情報の運用](../operations/portal-authentication.md)
+次：[第11章のGraph用アプリ登録](11-entra-graph.md)

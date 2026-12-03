@@ -2,7 +2,7 @@
 
 前：[08. egakumi-apiを登録](08-entra-api.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. egakumi-portalを登録](10-entra-portal.md)
 
-`egakumi-credential` は、Gatewayの接続画面から操作する利用者が誰かをEntraで確認するためのWebアプリです。本人確認の後、Graph接続の作成には別の[egakumi-graph](11-entra-graph.md)を使います。
+Gatewayの接続画面で利用者の本人確認に使うEntraのWebアプリ`egakumi-credential`を登録します。
 
 ## 本人確認のWeb戻り先を確認する
 
@@ -26,13 +26,25 @@
 
 1. `.local/<environment>/state/latest.json` の `outputs.gatewayFoundation.credentialOidcIdentity` を開き、専用マネージドIDのResource ID、Client ID、Principal IDをAzureポータルの値と照合します。
 2. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選び、照合したIDを選択します。発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのPrincipal ID、オーディエンス `api://AzureADTokenExchange` を確認します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
-3. 同じ環境の保護paramsへ、アプリ登録のClient IDを追加します。
 
-| paramsの項目 | 設定する値 |
-| --- | --- |
-| `tenantId` | Azure基盤と4アプリで共通のテナントID |
-| `gateway.authentication.credentialLogin.identity.clientId` | `egakumi-credential` のアプリケーション（クライアント）ID |
+## 本人確認アプリのClient IDをparamsに追加する
 
-Web戻り先、事前管理者同意、フェデレーション資格情報を照合します。本人確認からGraph接続までの動作は[Gateway配備後](14-deploy-gateway.md#5-本人接続を試験する)に確認します。
+同じ環境の`.local/<environment>/params.local.json`を開き、第08章で追加した`gateway.authentication`に`credentialLogin.identity.clientId`を追加します。`clientId`には`egakumi-credential`の「概要」で控えたアプリケーション（クライアント）IDを記入します。`gateway.publicHostName`と`gateway.authentication.entra.audience`には設定済みの値を使います。
+
+```json
+{
+  "gateway": {
+    "publicHostName": "gateway.example.com",
+    "authentication": {
+      "entra": { "audience": "<API_APP_CLIENT_ID>" },
+      "credentialLogin": {
+        "identity": { "clientId": "<CREDENTIAL_APP_CLIENT_ID>" }
+      }
+    }
+  }
+}
+```
+
+保存後にparamsの`clientId`を「概要」と照合し、Web戻り先、事前管理者同意、フェデレーション資格情報の確認結果を記録します。
 
 次：[10. egakumi-portalを登録](10-entra-portal.md)

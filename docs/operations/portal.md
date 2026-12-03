@@ -59,6 +59,8 @@ python3 -B scripts/operations/release.py --config "$DEPLOY_PARAMS_FILE" --compon
 
 4. 今回の終了コードと、同じ環境の`state/portal-deployment.json`を確認する。過去の成功JSONだけで判断しない。SQL初期化失敗等で停止した場合、後続のアプリ更新も成功したと扱わない。
 
+メンテナンスでPortalのAPI試用を一時停止する場合は、環境別paramsの `portal.apiAuthentication.enabled` を `false` に設定し、上のPortal個別配備を実行する。再開時は `true` に戻してPortalを再配備する。
+
 ## 4. 更新後を受け入れる
 
 1. 稼働digest・revisionが今回の配備結果と一致し、公開ヘルスが正常であることを確認する。

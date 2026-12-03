@@ -25,17 +25,20 @@ python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FIL
 
 1. 「APIのアクセス許可」を開き、「Microsoft Graph → 委任されたアクセス許可 → `User.Read`」があることを確認します。なければ「アクセス許可の追加」で追加します。
 2. 標準のGraphデータアクセス許可は委任 `User.Read` です。アプリケーションのアクセス許可と`Gateway.Invoke` は追加しません。
-3. Microsoft Graphの「委任されたアクセス許可」で `openid`、`profile`、`email`、`offline_access` を確認します。管理者が委任アクセス許可を照合して「管理者の同意を与えます」を選び、付与済みを確認します。利用者ごとの接続はGateway配備後に本人がサインインして作成します。 [MicrosoftのOIDCスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
+3. Microsoft Graphの「委任されたアクセス許可」で `openid`、`profile`、`email`、`offline_access` を確認します。管理者が委任アクセス許可を照合して「管理者の同意を与えます」を選び、付与済みを確認します。 [MicrosoftのOIDCスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
 
-## Client IDを後続工程へ渡す
+## Graph用アプリのClient IDをparamsに追加する
 
-Graph用アプリの登録ができたら、同じ環境の保護paramsにClient IDを追記します。この操作で第08〜11章の4アプリのClient IDが揃います。
+同じ環境の`.local/<environment>/params.local.json`を開き、`credentialProviders.graphDelegated.clientId`に`egakumi-graph`の「概要」で控えたアプリケーション（クライアント）IDを記入します。初回は下の例のように、ファイルのルートに`credentialProviders`を追加します。すでにある場合は、同じ`credentialProviders`内に設定します。
 
-| paramsの項目 | 設定する値 |
-| --- | --- |
-| `tenantId` | Azure基盤と4アプリで共通のテナントID |
-| `credentialProviders.graphDelegated.clientId` | `egakumi-graph` のアプリケーション（クライアント）ID |
+```json
+{
+  "credentialProviders": {
+    "graphDelegated": { "clientId": "<GRAPH_APP_CLIENT_ID>" }
+  }
+}
+```
 
-API・Credential・Portal・Graph用アプリのClient IDが互いに異なることを確認します。この段階ではWeb戻り先、Graph委任への管理者同意、Client IDの記録まで完了します。フェデレーション資格情報は、APIMが発行する信頼情報を受け取ってから[第13章](13-entra-graph-federation.md)で登録します。
+保存後にparamsを開き直し、Graph用のClient IDを「概要」と照合します。API・Credential・Portal・Graph用アプリのClient IDが互いに異なることを確認し、Web戻り先とGraph委任の管理者同意の結果を記録します。
 
 次：[12. APIMのプロバイダー準備](12-apim-providers.md)

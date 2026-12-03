@@ -2,9 +2,7 @@
 
 前：[07. SQLユーザーの準備](07-sql-bootstrap.md) · [README](../../README.md#新規クローンから構築する) · 次：[09. egakumi-credentialを登録](09-entra-credential.md)
 
-APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を、[基盤構築](05-build-infra.md)後に新規登録します。Graph OBO用マネージドIDのフェデレーション資格情報も、この章で登録します。
-
-**APIM入口は購読キーの提示を優先し、キーなしのBearer要求をEntraで認可します。** HTTP・WebSocket・MCP・Realtime・CMを含む業務APIの対象は正本から自動生成します。APIMポリシー、本人別利用上限・監査、専用Productの生成と公開controllerは資材の実装範囲です。この全API対応の変更はAzureへ再配備しておらず、登録だけではBearer認可を利用できません。対象環境への反映、呼出元クライアントの設定と接続受入を別途確認します。BearerによるGraph呼び出しでは、Brokerが専用マネージドIDのフェデレーション資格情報と、このAPIアプリの委任許可を使ってOBO交換します。
+APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を登録します。`Gateway.Invoke`とGraphの委任アクセス許可を設定し、[基盤構築](05-build-infra.md)で作成したGraph OBO用マネージドIDをフェデレーション資格情報に登録します。
 
 ## 1. 認証テナントでAPIアプリを登録する
 
@@ -25,7 +23,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 | 画面の項目 | 用途 |
 | --- | --- |
-| アプリケーション（クライアント）ID | `<API_APP_CLIENT_ID>`。APIの識別子と、後続のAPIM audience検証に使う |
+| アプリケーション（クライアント）ID | `<API_APP_CLIENT_ID>`。Application ID URIと、この章でparamsに記入する`audience`に使う |
 | ディレクトリ（テナント）ID | `<AUTH_TENANT_ID>`。APIアプリを登録した認証テナント |
 | オブジェクトID | アプリ登録自体の管理用ID。Client IDとは別に扱う |
 
@@ -69,7 +67,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 一覧でURIが省略表示される場合は、スコープ名をコピーして全体を確認します。
 
-**「管理者のみ」は、同意できる人を定める設定です。** [第10章のPortalアプリ登録](10-entra-portal.md#azureポータルで操作する)で委任アクセス許可を追加し、管理者がPortalアプリへ同意を付与します。
+**「管理者のみ」は、このスコープに同意できる人を定める設定です。**
 
 ## 4. v2アクセストークンを要求する
 
@@ -79,7 +77,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 [![Microsoft Graph形式のマニフェストでrequestedAccessTokenVersionの値が2であることを確認する画面](../images/entra-api-setup/06-manifest-v2.png)](../images/entra-api-setup/06-manifest-v2.png)
 
-v2のAPI向けアクセストークンでは、APIMが検証する`aud`は`<API_APP_CLIENT_ID>`のGUIDです。要求するスコープの`api://.../Gateway.Invoke`文字列とは区別します。実際のトークン取得・検証は後続の接続試験で確認します。
+v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClient IDのGUIDが入ります。`api://.../Gateway.Invoke`は要求するスコープの形式です。
 
 ## 5. Graphの委任許可を設定する
 
@@ -101,25 +99,30 @@ v2のAPI向けアクセストークンでは、APIMが検証する`aud`は`<API_
 
 1. [第05章の構築結果](05-build-infra.md#5-5-基盤構築の完了を確認する)の `.local/<environment>/state/latest.json` で `outputs.gatewayFoundation.graphOboIdentity` を確認します。Azureポータルで同じテナントのUAMIを開き、Resource ID、Client ID、Principal IDを照合します。
 2. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選択し、照合したGateway OBO専用UAMIを選びます。
-3. 発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を確認します。アプリのClient IDは保護paramsの `gateway.authentication.entra.audience` に追加します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
+3. 発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を確認します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
-## 後続工程へ引き継ぐもの
+## APIアプリのClient IDをparamsに追加する
 
-| 引継ぎ項目 | 後続の用途 |
-| --- | --- |
-| 認証テナントとAPIのClient ID | APIMのtenant・issuer・audience検証 |
-| Application ID URIとGateway.Invoke | Portalの委任アクセス許可、管理者同意、要求scope |
-| 単一テナント・scope・token versionの保存後確認 | アプリ登録の受入。接続試験の結果とは別に記録 |
-| Microsoft Graph の委任 `User.Read` と管理者同意の確認 | GatewayのGraph OBO |
-| Gateway OBO用マネージドIDのフェデレーション資格情報 | BrokerからのGraph OBO交換 |
+同じ環境の`.local/<environment>/params.local.json`を開きます。`gateway.publicHostName`を維持し、`gateway`の中に`authentication.entra.audience`を追加します。`audience`には「概要」で控えたAPIアプリのアプリケーション（クライアント）IDをGUIDの形式で記入します。下の例は`gateway`部分の抜粋です。
 
-**APIのClient IDを`credentialProviders.graphDelegated.clientId`や追加providerの`clientId`へ設定しません。** そこはCMの下流OAuthクライアント用です。[paramsの認可設定](04-params.md)の`gateway.authentication.entra.audience`へ引き継ぐ値です。公開paramsには`audience`、共通configには`userLimits`を設定します。委任scopeは資材固定の`Gateway.Invoke`です。有効化・対象API・クライアント許可リストは入力しません。専用Productの所属を閉じた配備段階で資材を照合し、対象環境での実APIMの検証・公開・接続受入を別に確認します。
+```json
+{
+  "gateway": {
+    "publicHostName": "gateway.example.com",
+    "authentication": {
+      "entra": { "audience": "<API_APP_CLIENT_ID>" }
+    }
+  }
+}
+```
+
+保存後にparamsを開き直し、対象テナントと`audience`がAPIアプリの「概要」と一致することを確認します。Application ID URI、`Gateway.Invoke`、v2トークン設定、Graphの管理者同意、OBO用フェデレーション資格情報の確認結果を同じ環境の保護証跡に保存します。
 
 掲載画像はフルHD（1920×1080ピクセル）の画面を原寸で撮影し、拡大縮小せずPNGで保存しています。文書上で縮小表示される場合は、画像をクリックして原寸画像を開き、確認してください。
 
 画像は操作項目の説明のために設定画面を再表示・再撮影したものです。登録済みのアプリに`Gateway.Invoke`を重複して追加しないでください。
 
-橙色のラベルは、実環境のID・組織・ドメイン・アカウント等を覆っています。IDの先頭と末尾には架空の例を表示し、URIでは `api://` や `/Gateway.Invoke` を残しています。原本と作業結果は`.local/<environment>/`で保護します。登録確認、クライアントへの同意、APIM認可、実接続の結果をそれぞれ分けて記録してください。
+橙色のラベルは、実環境のID・組織・ドメイン・アカウント等を覆っています。IDの先頭と末尾には架空の例を表示し、URIでは `api://` や `/Gateway.Invoke` を残しています。原本と作業結果は`.local/<environment>/`で保護します。
 
 公式仕様：[Web APIとアクセス許可](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-configure-app-access-web-apis) · [Microsoft Graph形式のアプリマニフェスト](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest) · [アクセストークンのクレーム](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)
 
