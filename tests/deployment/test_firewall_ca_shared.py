@@ -4,10 +4,13 @@ from __future__ import annotations
 import copy
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 import json
+import socket
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from operations import firewall_ca_apply as apply
 from operations import firewall_ca_shared as shared
@@ -79,6 +82,36 @@ class BlobStateTests(unittest.TestCase):
     def setUp(self):
         self.http = Mock()
         self.state = shared.BlobState(BLOB_URL, token=lambda: "synthetic-bearer", transport=self.http)
+
+    def test_blob_read_exposes_only_recognized_azure_error_metadata(self):
+        for code, expected in (("AuthorizationPermissionMismatch", "AuthorizationPermissionMismatch"),
+                               ("arbitrary-private-data", None)):
+            with self.subTest(code=code):
+                self.http.request.return_value = 403, {"x-ms-error-code": code}, b"private response"
+                with self.assertRaises(shared.AzureRequestError) as result:
+                    self.state.read(missing_ok=True)
+                self.assertEqual(result.exception.diagnostics(), {
+                    "operation": "blob-read", "httpStatus": 403,
+                    **({"azureErrorCode": expected} if expected else {}),
+                })
+
+    def test_azure_transport_reports_dns_without_raw_exception_details(self):
+        http = shared.AzureHttp()
+        with patch.object(http._opener, "open", side_effect=URLError(socket.gaierror("private host"))):
+            state = shared.BlobState(BLOB_URL, token=lambda: "synthetic-bearer", transport=http)
+            with self.assertRaises(shared.AzureRequestError) as result:
+                state.read()
+        self.assertEqual(result.exception.diagnostics(), {"operation": "blob-read", "transport": "dns"})
+
+    def test_azure_transport_extracts_a_safe_json_error_code_without_returning_the_body(self):
+        http = shared.AzureHttp()
+        payload = b'{"error":{"code":"Forbidden","message":"private response","innererror":{"code":"ForbiddenByFirewall"}}}'
+        response = HTTPError(BLOB_URL, 403, "Forbidden", {"Content-Type": "application/json"}, BytesIO(payload))
+        with patch.object(http._opener, "open", side_effect=response):
+            code, headers, body = http.request("GET", BLOB_URL, headers={})
+        self.assertEqual(code, 403)
+        self.assertEqual(headers.get("x-ms-error-code"), "ForbiddenByFirewall")
+        self.assertEqual(body, b"")
 
     def test_bootstrap_uses_create_if_absent_and_conflicts_are_terminal(self):
         self.http.request.side_effect = [(201, {"etag": '"0x1"'}, b""), (412, {}, b"")]

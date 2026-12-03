@@ -1,7 +1,8 @@
 """Exercise the A/B certificate state machine with synthetic Key Vault responses."""
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
@@ -14,7 +15,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/operations"))
 
 import firewall_ca_worker as worker
-from firewall_ca_shared import SharedStateConflict, SharedStateError, SLOT_NAMES, Snapshot, new_state
+from firewall_ca_shared import AzureRequestError, SharedStateConflict, SharedStateError, SLOT_NAMES, Snapshot, new_state
 
 
 VAULT = "https://" + ".".join(("example-vault", "vault", "azure", "net"))
@@ -92,7 +93,7 @@ class IssuanceTests(unittest.TestCase):
             nonlocal started, completed, reject_once
             if method == "POST" and reject_once is not None and endpoint == f"{path}/{reject_once}":
                 reject_once = None
-                raise worker._VaultResponseError(429)
+                raise worker._VaultResponseError("vault-certificate-create", status=429)
             if endpoint == f"{path}/pending":
                 if kwargs.get("pending_id") is None:
                     if pending_alias and started and not completed:
@@ -346,10 +347,10 @@ class IssuanceTests(unittest.TestCase):
         self.assertEqual(self.state.document["candidate"], worker._entry("b", b))
 
     def test_bootstrap_retries_only_read_only_permission_propagation(self):
-        self.root.request.side_effect = [worker._VaultResponseError(403), None]
+        self.root.request.side_effect = [worker._VaultResponseError("vault-key-read", status=403), None]
         absent = Mock()
         absent.read.side_effect = [
-            SharedStateError("Blob Storage did not confirm the operation (HTTP 403)"), None, None,
+            AzureRequestError("blob-read", status=403), None, None,
         ]
         sleep = Mock()
         self.assertIsNone(worker._bootstrap_ready(absent, self.root, self.vault, clock_sleep=sleep))
@@ -455,6 +456,32 @@ class IssuanceTests(unittest.TestCase):
             "GET", f"certificates/{SLOT_NAMES['b']}/pending", missing=True, pending_id="3" * 32,
         )
         self.assertEqual(self.state.document["candidateRehearsal"], rehearsal)
+
+
+class ErrorDiagnosticsTests(unittest.TestCase):
+    def test_worker_logs_known_operation_status_and_error_code_and_keeps_alert_prefix(self):
+        detail = AzureRequestError("blob-read", status=403, headers={
+            "x-ms-error-code": "AuthorizationFailure", "x-ms-request-id": "private request identifier",
+        })
+        output = StringIO()
+        with (patch.object(worker.sys, "argv", ["worker", "bootstrap"]),
+              patch.object(worker, "main", side_effect=detail), redirect_stderr(output)):
+            self.assertEqual(worker.run_worker(), 1)
+        line = output.getvalue().strip()
+        prefix = "Firewall CA execution failed. "
+        self.assertTrue(line.startswith(prefix))
+        self.assertEqual(json.loads(line.removeprefix(prefix)), {
+            "mode": "bootstrap", "operation": "blob-read", "httpStatus": 403,
+            "azureErrorCode": "AuthorizationFailure",
+        })
+
+    def test_worker_never_logs_arbitrary_exception_messages_or_job_arguments(self):
+        output = StringIO()
+        with (patch.object(worker.sys, "argv", ["worker", "private argument"]),
+              patch.object(worker, "main", side_effect=ValueError("private exception value")), redirect_stderr(output)):
+            self.assertEqual(worker.run_worker(), 1)
+        self.assertEqual(output.getvalue().strip(),
+                         'Firewall CA execution failed. {"mode": "invalid", "operation": "job"}')
 
 
 class InitialReceiptTests(unittest.TestCase):
