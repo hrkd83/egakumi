@@ -1,6 +1,6 @@
 # 05. azd upで共用基盤を構築する
 
-前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. ハブ＆スポーク（任意）](06-hub-spoke.md) · [07. SQLユーザーの準備](07-sql-bootstrap.md)
+前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. SQLユーザーの準備](06-sql-bootstrap.md)
 
 第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。作成対象にはネットワーク、APIM、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDが含まれます。`azd provision` でも同じ工程を実行できます。
 
@@ -12,7 +12,7 @@
 
 Firewall CA 用の `/27` はVNetの空き範囲から自動で割り当てます。IP計画で配置先を固定する場合は、下の検査を実行する前に、その範囲を指定してください。 [Firewall CA用サブネットの任意指定](../reference/architecture/firewall-ca-lifecycle.md#初回発行)
 
-企業ポリシーにより初回構築から中央DNS・集約出口・ハブ接続が必要な場合は、`azd up` の前にネットワーク担当者と構築方法を確認します。構築中にAzure DNS、ACME、非公開ACR、Key Vaultへ到達できる経路を確保します。 [基盤の通信要件](../reference/architecture/network-communication-requirements.md)
+構築中にAzure DNS、ACME、非公開ACR、Key Vaultへ到達できる経路を確保します。 [基盤の通信要件](../reference/architecture/network-communication-requirements.md)
 
 ```sh
 cd '<任意のクローン先ディレクトリ>'
@@ -90,7 +90,7 @@ echo "終了コード: $?"
 1. 基盤構築コマンドの終了コードが `0` であることと、今回の `postprovision` の成功を確認します。
 2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
-4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](16-verify-deployment.md#gatewayとportalの実接続)で確認します。
+4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](15-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 
@@ -127,4 +127,4 @@ Firewall CA の初回 Job で停止した場合は、対象の Job の実行履�
 python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_PARAMS_FILE"
 ```
 
-完了確認後、企業ハブを接続する場合は[第06章](06-hub-spoke.md)、独立VNetの場合は[第07章](07-sql-bootstrap.md)へ進みます。
+完了確認後、独立VNetのまま[第06章のSQLユーザー準備](06-sql-bootstrap.md)へ進みます。

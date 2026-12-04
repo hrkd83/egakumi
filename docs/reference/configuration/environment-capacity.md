@@ -40,7 +40,7 @@
 | [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/16-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/15-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 

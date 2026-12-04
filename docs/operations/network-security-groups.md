@@ -25,7 +25,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サービス・タグはAzureが管理する範囲であり、
 そのサービスへの認証・認可を意味しない。同じタグを使う複数の用途は説明で区別する。
 
-企業のIP制限、独自DNS、ハブ＆スポーク、管理VMのSSH接続元は、基盤構築後に環境ごとの要件に合わせてAzureポータルで設定する。 [企業ネットワークとの接続](../setup/06-hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
+企業のIP制限と管理VMのSSH接続元は、環境の要件に合わせてAzureポータルで設定する。企業ハブへの接続や独自DNSへの切替は、独立VNetの初回受入後に行う。 [企業ネットワークとの接続](../tips/hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
 
 | Bicep | 定義区間 |
 | --- | --- |
@@ -304,7 +304,7 @@ DHCP、host time等を通常NSGのAllowへ置き換えない。[非NSG通信と�
 
 初回構築とGateway・Portalの個別配備が完了したら、公開入口を制限する環境ではAzureポータルでApp GatewayサブネットのNSGを開く。受信規則 `allow-client-http-ingress` と `allow-client-https-ingress` の送信元を、環境で許可するIPv4 CIDRに変更する。許可範囲には利用者、配備runner、公開ヘルスを確認する端末の送信元を含める。プロキシやNATを経由する場合は、App Gatewayから見える外向きIPv4アドレスを使う。
 
-基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/16-verify-deployment.md#gatewayとportalの実接続)
+基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/15-verify-deployment.md#gatewayとportalの実接続)
 
 制限後に `azd up` または `azd provision` で共用基盤を再配備すると、現行の固定規則との差を検出して基盤配備前に停止する。再配備が必要な場合は、手動変更の扱いを運用担当者が確認する。
 

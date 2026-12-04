@@ -1,8 +1,8 @@
-# 16. 初回構築の受入を確認する
+# 15. 初回構築の受入を確認する
 
-前：[15. Portalを配備](15-deploy-portal.md) · [README](../../README.md)
+前：[14. Portalを配備](14-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[DBユーザー準備](07-sql-bootstrap.md)、[4アプリのフェデレーション資格情報の照合](13-entra-graph-federation.md)、[Gateway配備](14-deploy-gateway.md)、[Portal配備](15-deploy-portal.md)が完了した環境を対象にします。企業ハブを使う場合は[ハブ接続と経路](06-hub-spoke.md#業務経路と出口を確認する)も照合します。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[DBユーザー準備](06-sql-bootstrap.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph-federation.md)、[Gateway配備](13-deploy-gateway.md)、[Portal配備](14-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 ## 配備結果・公開DNS・TLS
 
@@ -24,7 +24,7 @@
 | PortalでのAPI試用 | サインインした本人のBearerで、公開されている JSON・SSE・音声・MCP の各方式から代表的な API を呼ぶ。Graphで本人プロフィールを確認する。追加認証を求められた場合は同じアカウントで再試行する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
 
-対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。企業ハブへ接続した環境では、利用者が使う予定の経路から実接続を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
+対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
 
 HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します。構築後に公開入口を絞った環境では、許可した接続元から両方を再確認し、許可範囲外からは接続が拒否されることを確認します。許可した接続元で新しいセッションを使い、PortalサインインとAPI試用も確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
@@ -60,3 +60,5 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 - 通知先を使う場合は初回確認とテスト通知の受信を確認します。証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
 
 確認結果は同じ環境の保護領域に保存します。運用は[更新と運用](../operations/README.md)、構築試験が終わって資源を削除する場合は[撤去手順](../operations/teardown.md#撤去する)へ進みます。
+
+企業ネットワークへ接続する場合は、この章の受入を終えてから、必要な切替を行います。 [構築後に企業ハブへ接続する（任意）](../tips/hub-spoke.md)
