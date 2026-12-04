@@ -2,7 +2,7 @@
 
 業務APIの公開に使うAPI定義、APIMポリシー、Application GatewayのWAFポリシー設定を管理します。
 
-共通基盤と同じparamsを、ルートの`python3 scripts/deployment/deploy_gateway.py --config <params> --execute`へ渡します。初回構築では、共通基盤、SQLユーザー、APIMのプロバイダーと[Entraのフェデレーション資格情報の照合](../../docs/setup/13-entra-graph-federation.md)まで完了してから[Gatewayを個別配備](../../docs/setup/14-deploy-gateway.md)します。Gateway配備は認証窓口とCM接続の権限を用意し、準備完了後にこのフォルダーのAPIを登録します。
+共通基盤と同じparamsを、ルートの`python3 scripts/deployment/deploy_gateway.py --config <params> --execute`へ渡します。初回構築では、共通基盤、SQLユーザー、APIMのプロバイダーと[Entraのフェデレーション資格情報の照合](../../docs/setup/12-entra-graph-federation.md)まで完了してから[Gatewayを個別配備](../../docs/setup/13-deploy-gateway.md)します。Gateway配備は認証窓口とCM接続の権限を用意し、準備完了後にこのフォルダーのAPIを登録します。
 
 Credential BrokerのBackendと名前付きの値は、専用内部CAEの既定ドメインからHTTPS URLを生成します。本人接続・Graph OBOの公開前にはBrokerの所属CAEとHTTPS ingressを照合します。 [Credential Brokerの配備境界](../credential-broker/README.md)
 

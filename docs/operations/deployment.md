@@ -20,7 +20,7 @@ Gatewayは、採用時のBrokerイメージ作成・DB／CM配備・SQL初期化
 
 更新前に、対象revision、params・非秘密の設定hash、現在のアプリrevision・digest、必要なDBバックアップ、API／ポリシーの変更点を記録します。SQL初期化・migration失敗時はアプリや後続APIの公開へ進みません。復旧は原因を直して同じ入口を再実行し、自動ロールバックが完了したものとして扱いません。
 
-構築入力へ戻す基盤変更は、NSG・UDR・APIMホストと証明書・外向き許可の現在値を確認し、次回配備の入力に反映してください。企業ネットワーク変更時は[ハブ接続手順](../setup/06-hub-spoke.md)も確認します。変更後の公開API実行・Portalログイン・本人接続・ログ到達は [動作テスト](../testing/integration-tests.md)で別途確認します。Gatewayの`status: deployed`は業務APIの`runtimeVerified`を合格へ変更するものではありません。
+構築入力へ戻す基盤変更は、NSG・UDR・APIMホストと証明書・外向き許可の現在値を確認し、次回配備の入力に反映してください。企業ネットワーク変更時は[ハブ接続手順](../tips/hub-spoke.md)も確認します。変更後の公開API実行・Portalログイン・本人接続・ログ到達は [動作テスト](../testing/integration-tests.md)で別途確認します。Gatewayの`status: deployed`は業務APIの`runtimeVerified`を合格へ変更するものではありません。
 
 API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認してください。
 

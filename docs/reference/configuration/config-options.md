@@ -1,6 +1,6 @@
 # 標準configのリファレンス
 
-Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/10-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
+Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/09-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
 
 [初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/04-params.md)
 
@@ -77,7 +77,7 @@ NSGは全サブネットの通信要件に対応する固定の初期集合をBi
 
 標準構成では、AppGWと公開IPの `zones` を配備時に省略します。両方とも、可用性ゾーンに対応するリージョンではAzureが自動でゾーン冗長に配置します。可用性ゾーンのないリージョンではリージョン内配置になります。ゾーン番号を明示する場合は、AppGWと公開IPの指定を揃えます。 [AppGW v2の可用性ゾーン](https://learn.microsoft.com/en-us/azure/reliability/reliability-application-gateway-v2#configure-availability-zone-support) · [Standard公開IPの可用性ゾーン](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses#availability-zone)
 
-企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../setup/06-hub-spoke.md)で確認します。
+企業ハブへの接続・DNS・中央ゾーン・出口・ルート伝搬の変更は[ハブ＆スポークの参考資料](../../tips/hub-spoke.md)で確認します。
 
 #### Firewallの機能設定（network.firewall）
 

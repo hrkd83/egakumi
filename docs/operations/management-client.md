@@ -95,4 +95,4 @@ execの`command.txt`には、目的が明確で短時間で終了するコマン
 
 ### Portalの公開経路とバックエンドを確認する
 
-公開Portalの `/api/health` とブラウザーのサインインは、当該環境で許可された接続元から公開FQDNへアクセスして確認します。バックエンドの状態は Azure Portal の対象App Gatewayの「バックエンド正常性」で確認します。専用ロールで確認する場合は、対象App Gatewayの読取と `Microsoft.Network/applicationGateways/backendhealth/action` が必要です。公開エンドポイント、WAF、Firewall経由のHTTPSプローブを照合します。 [初回構築の受入](../setup/16-verify-deployment.md)・[App Gatewayのバックエンド正常性](https://learn.microsoft.com/azure/application-gateway/application-gateway-backend-health)
+公開Portalの `/api/health` とブラウザーのサインインは、当該環境で許可された接続元から公開FQDNへアクセスして確認します。バックエンドの状態は Azure Portal の対象App Gatewayの「バックエンド正常性」で確認します。専用ロールで確認する場合は、対象App Gatewayの読取と `Microsoft.Network/applicationGateways/backendhealth/action` が必要です。公開エンドポイント、WAF、Firewall経由のHTTPSプローブを照合します。 [初回構築の受入](../setup/15-verify-deployment.md)・[App Gatewayのバックエンド正常性](https://learn.microsoft.com/azure/application-gateway/application-gateway-backend-health)

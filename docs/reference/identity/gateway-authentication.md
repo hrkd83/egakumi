@@ -89,6 +89,6 @@ Realtimeの作成・終了・observerは、キー経路は検証済み購読ID�
 
 共通ルール・ローカル実行は [DEVELOPMENT.md](../../../DEVELOPMENT.md)、動作の受入条件・結果は [動作テスト仕様書](../../testing/integration-tests.md)、資材と構築・更新・撤去の受入条件・結果は [構築テスト仕様書](../../testing/construction-tests.md)で管理します。構築・登録成功だけで業務APIの実通信を合格にしません。
 
-社員経路の公開は、APIの購読必須・全revision・global/Product/API/全operationの継承・参照先を読戻してから、専用open Product所属を最後に追加します。更新・rollback時は所属を先に解除して社員経路を閉じ、内部の配備状態でBearer分岐を切り替えます。公開設定に有効化スイッチは設けません。途中失敗はBearer受付を停止し、正常キーと拒否境界の読戻しを確認してから復旧します。未知のpolicy・resource所有やETag競合を上書きせず、Product非公開化やBicep省略だけで閉鎖完了としません。詳細は [Gatewayの配備](../../setup/14-deploy-gateway.md)を参照してください。
+社員経路の公開は、APIの購読必須・全revision・global/Product/API/全operationの継承・参照先を読戻してから、専用open Product所属を最後に追加します。更新・rollback時は所属を先に解除して社員経路を閉じ、内部の配備状態でBearer分岐を切り替えます。公開設定に有効化スイッチは設けません。途中失敗はBearer受付を停止し、正常キーと拒否境界の読戻しを確認してから復旧します。未知のpolicy・resource所有やETag競合を上書きせず、Product非公開化やBicep省略だけで閉鎖完了としません。詳細は [Gatewayの配備](../../setup/13-deploy-gateway.md)を参照してください。
 
 公開controllerはcurrent・onlineのrevision 1が1つだけある対象APIに限定し、API型を区別するV2 source manifestで業務API・生成MCP・CM保護入口を照合します。複数revisionや既存の保護sourceの欠落は停止します。同じ資材で配備した環境の更新には保護された生成元を使います。新規構築時は、Bearer経路を閉じた状態で生成元を準備してから公開します。
