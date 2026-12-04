@@ -161,10 +161,13 @@ resource stateRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
     roleName: 'Firewall CA state ${resourceGroup().name}'
     description: 'Read, write and lease the dedicated CA state blobs.'
     assignableScopes: [resourceGroup().id]
-    permissions: [{ dataActions: [
-      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
-      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
-    ] }]
+    permissions: [{
+      actions: ['Microsoft.Storage/storageAccounts/blobServices/containers/read']
+      dataActions: [
+        'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
+        'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+      ]
+    }]
   }
 }
 
@@ -175,7 +178,10 @@ resource stateReadRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if
     roleName: 'Firewall CA state reader ${resourceGroup().name}'
     description: 'Read the dedicated CA state blobs.'
     assignableScopes: [resourceGroup().id]
-    permissions: [{ dataActions: ['Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'] }]
+    permissions: [{
+      actions: ['Microsoft.Storage/storageAccounts/blobServices/containers/read']
+      dataActions: ['Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read']
+    }]
   }
 }
 
@@ -324,6 +330,10 @@ resource scheduledJobs 'Microsoft.App/jobs@2025-01-01' = [for (kind, index) in w
 }]
 
 var workspaceIdParts = split(logAnalyticsResourceId, '/')
+resource caAlertIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  name: 'id-${resourceStem}-ca-alert'
+  scope: resourceGroup(idResourceGroup)
+}
 module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActionGroupResourceId)) {
   name: '${resourceStem}-firewall-ca-monitor'
   scope: resourceGroup(workspaceIdParts[2], workspaceIdParts[4])
@@ -333,6 +343,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     ownershipTags: ownershipTags
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
+    notificationIdentityId: caAlertIdentity.id
     environmentResourceId: environment.id
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }

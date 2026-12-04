@@ -104,6 +104,7 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
         response = self.core_completion_response(outputs)
         with mock.patch.object(lifecycle, 'run', side_effect=[{'CORE_DEPLOYMENT_NAME': 'rebuilt-core'}, response]), \
              mock.patch.object(lifecycle, 'ArmTransport'), \
+             mock.patch.object(lifecycle, 'ensure_management_patch_logs'), \
              mock.patch.object(lifecycle, 'verify_apim_endpoint', return_value={'enabled': False}), \
              contextlib.redirect_stdout(io.StringIO()):
             lifecycle.postprovision(self.config)

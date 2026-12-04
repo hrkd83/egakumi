@@ -25,12 +25,12 @@
 | [Credential Broker](capacity/container-apps.md) | 1 vCPU・2 GiB／レプリカ、5〜10レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ |
 | [Portal](capacity/container-apps.md) | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ | 0.5 vCPU・1 GiB／レプリカ、1〜2レプリカ |
 | [本文監査中継](capacity/container-apps.md) | 2 vCPU・4 GiB／レプリカ、25〜50レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ | 1 vCPU・2 GiB／レプリカ、1〜2レプリカ |
-| [Broker SQL](capacity/azure-sql.md) | `GP_Gen5_4`、4 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長、Geo、PITR 35日 |
+| [Broker SQL](capacity/azure-sql.md) | `GP_Gen5_4`、4 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 |
 | [Portal認証SQL](capacity/azure-sql.md) | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 14日 | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 7日 | Basic 5 DTU、2 GiB、非ゾーン冗長、Geo、PITR 7日 |
 | [Graph委任接続](capacity/credential-manager.md) | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 |
 | [Key Vault](capacity/key-vault.md) | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 |
 | [ACR](capacity/acr.md) | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 |
-| [標準監査ストレージ](capacity/storage.md) | StorageV2 `Standard_GRS` 2個、Locked WORM 2,557日 | StorageV2 `Standard_GRS` 2個、Locked WORM 21日 | StorageV2 `Standard_GRS` 2個、Locked WORM 21日 |
+| [標準監査ストレージ](capacity/storage.md) | StorageV2 `Standard_GRS` 2個、保持ポリシー `Locked` 2,557日 | StorageV2 `Standard_GRS` 2個、保持ポリシー `Unlocked` 21日 | StorageV2 `Standard_GRS` 2個、保持ポリシー `Unlocked` 21日 |
 | [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | `Standard_LRS` | `Standard_LRS` |
 | [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、保持90日 | Premium 1 PU、16パーティション、保持7日 | Standard 1 TU、8パーティション、保持7日 |
 | [Event Hubsの実行時監査ログ](capacity/event-hubs.md) | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` は収集対象外 |
@@ -40,7 +40,7 @@
 | [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。既存環境ではLocked WORMの実値を読み戻す。7日でロック済みの環境を21日の設定で更新するには、承認を得たうえで先に保持期間を延長する。21日を超えて保護されている既存Blobには、有効な保護期限を適用する。 `stg` と `dev` の層移行・復元・削除の試験は初回受入で開始できる。 [短期ライフサイクルの受入](../../setup/16-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/16-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 

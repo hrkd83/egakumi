@@ -24,6 +24,8 @@ param config object = {}
 param firewallTlsInspection object
 @description('検証済みの業務APIと本人情報取得設定だけから生成したAPIM宛先。公開FW追加入力ではありません。')
 param generatedApimServiceFqdns array = []
+@description('親モジュールで確定したAPIM名。管理用の公開IPとDNSラベルに使います。')
+param apimServiceName string
 @minLength(1)
 @description('Gateway構築と共用する公開ホスト名。証明書取得前から初期経路を用意します。')
 param gatewayPublicHostName string
@@ -455,13 +457,27 @@ resource appGatewayPublicIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
   }
 }
 
+// 内部 APIM の Azure 管理通信に使う固定公開 IP。
+// ゾーン対応リージョンではゾーン指定を省略した Standard IP もゾーン冗長です。
+// https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#availability-zone
+resource apimManagementIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
+  name: 'pip-${apimServiceName}-management'
+  location: location
+  tags: tags
+  sku: { name: 'Standard', tier: 'Regional' }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+    publicIPAddressVersion: 'IPv4'
+    dnsSettings: { domainNameLabel: apimServiceName }
+  }
+}
+
 // Only initial provisioning owns the parent Policy PUT. Once it exists,
 // core deployments keep the live policy and the dedicated CA applier owns its CA.
-resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = {
-  name: 'afwp-${resourcePrefix}'
-}
+var firewallPolicyName = 'afwp-${resourcePrefix}'
+var firewallPolicyId = resourceId('Microsoft.Network/firewallPolicies', firewallPolicyName)
 resource initialFirewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' = if (firewallTlsInspection.createPolicy) {
-  name: 'afwp-${resourcePrefix}'
+  name: firewallPolicyName
   location: location
   tags: tags
   identity: {
@@ -514,9 +530,8 @@ var managementPlatformDependencies = [
 
 // APIM / VM が Azure 基盤を利用するための許可。SQL 1433 は APIM 内部基盤向けで、業務 DB の作成ではありません。
 resource platformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
-  parent: firewallPolicy
   dependsOn: [initialFirewallPolicy]
-  name: 'rcg-platform'
+  name: '${firewallPolicyName}/rcg-platform'
   properties: {
     priority: 300
     ruleCollections: [
@@ -622,8 +637,7 @@ var apimInfrastructureFqdns = [
 // existing Firewall is attached. There is no Internet/* Network rule fallback.
 // 外部依存先の FQDN 許可。Linux パッケージ、ACME、DNS API 等に限定し、任意 Internet 全許可にはしません。
 resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
-  parent: firewallPolicy
-  name: 'rcg-egress'
+  name: '${firewallPolicyName}/rcg-egress'
   dependsOn: [platformRules]
   properties: {
     priority: 400
@@ -750,8 +764,7 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
 // ポリシーが完成してから Firewall を作成。割り当てられたプライベート IP を UDR に渡します。
 // ACA の環境作成時から管理通信を許可します。アプリ用 PE 規則は IP 確定後に加えます。
 resource auditPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = if (auditEnabled) {
-  parent: firewallPolicy
-  name: 'rcg-audit-aca'
+  name: '${firewallPolicyName}/rcg-audit-aca'
   properties: {
     priority: 340
     ruleCollections: [
@@ -782,7 +795,7 @@ resource firewall 'Microsoft.Network/azureFirewalls@2025-01-01' = {
   dependsOn: [egressRules]
   properties: {
     sku: { name: 'AZFW_VNet', tier: 'Premium' }
-    firewallPolicy: { id: firewallPolicy.id }
+    firewallPolicy: { id: firewallPolicyId }
     ipConfigurations: [{
       name: 'fwipcfg'
       properties: {
@@ -837,9 +850,10 @@ output privateDnsZoneIds object = {
   keyVault: privateDnsZones[3].id
 }
 output firewallId string = firewall.id
-output firewallPolicyName string = firewallPolicy.name
-output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicy.id, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [])
+output firewallPolicyName string = firewallPolicyName
+output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicyId, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [])
 output firewallPrivateIp string = firewall.properties.ipConfigurations[0].properties.privateIPAddress
 output firewallPublicIpAddress string = firewallPublicIp.properties.ipAddress
 output appGatewayPublicIpId string = appGatewayPublicIp.id
 output appGatewayPublicIpAddress string = appGatewayPublicIp.properties.ipAddress
+output apimManagementPublicIpId string = apimManagementIp.id

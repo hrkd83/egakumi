@@ -1262,7 +1262,11 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     _integer(mon.setdefault("retentionInDays", 90), "monitoring.retentionInDays", 90, 730)
     _integer(mon.setdefault("workspaceDailyQuotaGb", -1), "monitoring.workspaceDailyQuotaGb", -1, 100000)
     _choice(mon.setdefault("auditStorageSku", "Standard_GRS"), "monitoring.auditStorageSku", ("Standard_LRS", "Standard_GRS", "Standard_RAGRS", "Standard_ZRS", "Standard_GZRS", "Standard_RAGZRS"))
-    _choice(mon.setdefault("auditImmutabilityMode", "Locked"), "monitoring.auditImmutabilityMode", ("Disabled", "Unlocked", "Locked"))
+    retention_mode = _choice(mon.setdefault("auditImmutabilityMode", "Locked"),
+                             "monitoring.auditImmutabilityMode", ("Disabled", "Unlocked", "Locked"))
+    nonproduction_profile = profile in ("stg", "dev")
+    if nonproduction_profile and retention_mode == "Locked":
+        _fail("monitoring.auditImmutabilityMode", "stg and dev cannot use Locked retention")
     _integer(mon.setdefault("auditRetentionDays", 2557), "monitoring.auditRetentionDays", 1, 146000)
     if "auditPayloadTiers" in mon:
         tiers_path = "monitoring.auditPayloadTiers"
@@ -1271,8 +1275,9 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         for field in fields:
             _integer(tiers.get(field), f"{tiers_path}.{field}", 1, 146000)
     if "audit" in c["network"]["subnetPrefixes"]:
-        if mon["auditImmutabilityMode"] != "Locked":
-            _fail("monitoring.auditImmutabilityMode", "gateway body audit requires Locked retention")
+        required_mode = "Unlocked" if nonproduction_profile else "Locked"
+        if retention_mode != required_mode:
+            _fail("monitoring.auditImmutabilityMode", f"gateway body audit requires {required_mode} retention")
         archives_payload = "auditPayloadTiers" in mon or mon["auditRetentionDays"] > 1095
         if archives_payload and mon["auditStorageSku"] not in ("Standard_LRS", "Standard_GRS", "Standard_RAGRS"):
             _fail("monitoring.auditStorageSku", "the gateway body audit Archive tier requires LRS, GRS, or RA-GRS")
@@ -1409,7 +1414,9 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     _integer(broker.setdefault("sqlCapacity", 2), "credentialBroker.sqlCapacity", 2, 128)
     _integer(broker.setdefault("sqlMaxSizeGB", 32), "credentialBroker.sqlMaxSizeGB", 1, 4096)
     _integer(broker.setdefault("backupRetentionDays", 14), "credentialBroker.backupRetentionDays", 7, 35)
-    _bool(broker.setdefault("zoneRedundant", False), "credentialBroker.zoneRedundant")
+    zone_redundancy = broker.setdefault("zoneRedundant", False)
+    if zone_redundancy != "auto":
+        _bool(zone_redundancy, "credentialBroker.zoneRedundant")
     _choice(broker.setdefault("backupRedundancy", "Geo"), "credentialBroker.backupRedundancy", ("Local", "Zone", "Geo", "GeoZone"))
     minimum = _integer(broker.setdefault("minReplicas", 2), "credentialBroker.minReplicas", 1, 30)
     _integer(broker.setdefault("maxReplicas", 4), "credentialBroker.maxReplicas", minimum, 30)

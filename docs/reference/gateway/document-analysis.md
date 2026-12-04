@@ -1,6 +1,6 @@
 # Document Intelligenceの文書解析
 
-Tool GatewayのAPIMは、Document Intelligence専用リソース `aif-<stem>-document`（`FormRecognizer`、`S0`）のカスタムサブドメインにPrivate Endpoint経由で接続します。APIMのマネージドIDに対象リソースの `Cognitive Services User` を付与し、Document Intelligenceの公開ネットワークとキー認証は無効にします。 [Document IntelligenceのREST手順](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/how-to-guides/use-sdk-rest-api?view=doc-intel-4.0.0) · [接続先の配置](../configuration/capacity/foundry.md)
+Tool GatewayのAPIMは、Document Intelligence専用リソース `di-<stem>`（`FormRecognizer`、`S0`）のカスタムサブドメインにPrivate Endpoint経由で接続します。APIMのマネージドIDに対象リソースの `Cognitive Services User` を付与し、Document Intelligenceの公開ネットワークとキー認証は無効にします。 [Document IntelligenceのREST手順](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/how-to-guides/use-sdk-rest-api?view=doc-intel-4.0.0) · [接続先の配置](../configuration/capacity/foundry.md)
 
 ## 公開API
 

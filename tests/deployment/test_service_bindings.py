@@ -46,31 +46,68 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(grant["properties"]["principalId"], "[parameters('principalIds').apim]")
         self.assertEqual(grant["properties"]["principalType"], "ServicePrincipal")
 
-    def test_shared_project_is_a_child_of_the_language_account_only(self):
-        names = self.templates["main"]["variables"]["serviceNames"]
-        for key, suffix in (("foundryLanguage", "language"), ("foundryAudio", "audio"),
-                            ("foundryCreative", "creative"), ("foundryWorkflow", "workflow")):
+    def test_each_foundry_has_its_own_project_and_the_language_alias(self):
+        main = self.templates["main"]
+        names = main["variables"]["serviceNames"]
+        families = {"language": "foundryLanguage", "audio": "foundryAudio",
+                    "creative": "foundryCreative", "workflow": "foundryWorkflow"}
+        for suffix, key in families.items():
             self.assertEqual(names[key], f"[format('aif-{{0}}-{suffix}', variables('stem'))]")
-        self.assertEqual(names["project"], "[format('proj-{0}', variables('stem'))]")
+            self.assertEqual(names["projects"][suffix], f"[format('proj-{{0}}-{suffix}', variables('stem'))]")
+        self.assertEqual(set(names["projects"]), set(families))
+        self.assertEqual(main["outputs"]["names"]["value"]["project"], "[variables('serviceNames').projects.language]")
+        self.assertIn(".outputs.foundryProjects.value", main["outputs"]["foundryProjects"]["value"])
         template = self.templates["services"]
         project_type = "Microsoft.CognitiveServices/accounts/projects"
         project, = [item for item in template["resources"] if item["type"] == project_type]
-        self.assertEqual(project["name"], "[format('{0}/{1}', parameters('names').foundryLanguage, parameters('names').project)]")
+        self.assertEqual(project["name"], "[format('{0}/{1}', parameters('names').foundryLanguage, parameters('names').projects.language)]")
         self.assertEqual(project["identity"], {"type": "SystemAssigned"})
+        connection, = [item for item in template["resources"] if item["type"] == project_type + "/connections"]
+        self.assertIn("format('appi-{0}', uniqueString(resourceId(", connection["name"])
+        self.assertIn("'Microsoft.CognitiveServices/accounts/projects', parameters('names').foundryLanguage, parameters('names').projects.language)", connection["name"])
+        self.assertEqual(connection["properties"]["category"], "AppInsights")
+        self.assertEqual(connection["properties"]["authType"], "ProjectManagedIdentity")
+        self.assertIs(connection["properties"]["isSharedToAll"], False)
         model_foundry, = [item for item in template["resources"]
                            if item.get("copy", {}).get("name") == "modelFoundries"]
-        self.assertNotIn(project_type, {item["type"] for item in model_foundry["properties"]["template"]["resources"]})
+        self.assertEqual(template["variables"]["additionalFoundries"], [
+            {"key": key, "suffix": suffix} for suffix, key in families.items() if suffix != "language"
+        ])
+        params = model_foundry["properties"]["parameters"]
+        self.assertEqual(params["accountName"]["value"], "[parameters('names')[variables('additionalFoundries')[copyIndex()].key]]")
+        self.assertEqual(params["projectName"]["value"], "[parameters('names').projects[variables('additionalFoundries')[copyIndex()].suffix]]")
+        sibling_template = model_foundry["properties"]["template"]
+        sibling, = [item for item in sibling_template["resources"] if item["type"] == project_type]
+        self.assertEqual(sibling["name"], "[format('{0}/{1}', parameters('accountName'), parameters('projectName'))]")
+        self.assertEqual(sibling["identity"], {"type": "SystemAssigned"})
+        self.assertEqual(sibling["dependsOn"], ["[resourceId('Microsoft.CognitiveServices/accounts', parameters('accountName'))]"])
+        models, = [item for item in sibling_template["resources"] if item["type"] == "Microsoft.CognitiveServices/accounts/deployments"]
+        self.assertIn("[resourceId('Microsoft.CognitiveServices/accounts/projects', parameters('accountName'), parameters('projectName'))]",
+                      models["dependsOn"])
+        self.assertEqual(models["copy"]["mode"], "serial")
+        self.assertEqual(models["copy"]["batchSize"], 1)
+        count = NetworkArmExpression(models["copy"]["count"], sibling_template)
+        self.assertEqual(count.evaluate({"modelDeployments": []}), 0)
+        audit, = [item for item in sibling_template["resources"] if item["properties"] == "[parameters('projectAuditProperties')]"]
+        self.assertEqual(audit["scope"], "[resourceId('Microsoft.CognitiveServices/accounts/projects', parameters('accountName'), parameters('projectName'))]")
+        projects = template["outputs"]["foundryProjects"]["value"]
+        self.assertEqual(set(projects), set(families))
+        self.assertEqual(projects["language"]["id"], template["outputs"]["serviceResourceIds"]["value"]["project"])
+        self.assertEqual(projects["language"]["endpoint"], template["outputs"]["projectEndpoint"]["value"])
+        for index, suffix in enumerate(family for family in families if family != "language"):
+            self.assertIn(f"variables('additionalFoundries')[{index}].suffix", projects[suffix])
+            self.assertIn(".outputs.project.value", projects[suffix])
 
     def test_document_intelligence_has_a_private_account_and_dedicated_apim_role(self):
         main = self.templates["main"]
         names = main["variables"]["serviceNames"]
-        self.assertEqual(names["documentIntelligence"], "[format('aif-{0}-document', variables('stem'))]")
+        self.assertEqual(names["documentIntelligence"], "[format('di-{0}', variables('stem'))]")
         services = self.templates["services"]
         document, = [item for item in services["resources"]
                      if item["type"] == "Microsoft.CognitiveServices/accounts" and item["kind"] == "FormRecognizer"]
         self.assertEqual(document["name"], "[parameters('names').documentIntelligence]")
         self.assertEqual(document["sku"], {"name": "S0"})
-        document_name = "aif-test-fixture-document"
+        document_name = "di-test-fixture"
         properties = NetworkArmExpression(document["properties"], services).evaluate(
             {"names": {"documentIntelligence": document_name}})
         self.assertEqual(properties["customSubDomainName"], document_name)

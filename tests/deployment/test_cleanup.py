@@ -10,6 +10,7 @@ from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_ids, foundry_account_ids
 from deployment.helpers.key_vault_naming import public_tls_vault_name
+from tests.support.configuration_fixtures import public_parameters
 
 
 from tests.support.cleanup_fixtures import (
@@ -93,12 +94,46 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         self.assert_code("locked-retention", lambda: self.pre(transport))
         self.assertFalse(transport.mutations())
 
-    def test_configured_retention_never_removes_unlocked_policy(self):
+    def test_unlocked_policy_requires_a_nonproduction_profile_for_retention_removal(self):
         self.raw["monitoring"]["auditImmutabilityMode"] = "Unlocked"
         self.write_configuration()
         transport = FakeTransport({self.policy_ids[0]: self.policy(self.policy_ids[0])})
         self.assert_code("configured-retention", lambda: self.pre(transport))
         self.assertFalse(transport.mutations())
+
+    def test_nonproduction_teardown_removes_only_matching_unlocked_policies(self):
+        audit_subnet = public_parameters("prod")["network"]["subnetPrefixes"]["audit"]
+        self.raw["network"]["subnetPrefixes"]["audit"] = audit_subnet
+        body_id = (self.state["storage"]["collectPlatform"]["id"]
+                   + "/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default")
+        policy_ids = [*self.policy_ids, body_id]
+        for profile in ("stg", "dev"):
+            with self.subTest(profile=profile):
+                self.raw["capacityProfile"] = self.state["capacityProfile"] = profile
+                self.raw["monitoring"].update(auditImmutabilityMode="Unlocked", auditRetentionDays=21)
+                self.write_configuration()
+                policies = {policy_id: self.policy(policy_id) for policy_id in policy_ids}
+                for policy in policies.values():
+                    policy["properties"].update(immutabilityPeriodSinceCreationInDays=21, allowProtectedAppendWrites=True)
+
+                transport = FakeTransport(policies)
+                result = self.pre(transport)
+                self.assertEqual(result["status"], "ready-for-azd-down")
+                self.assertEqual([call["id"] for call in transport.mutations()], policy_ids)
+                self.assertTrue(all(call["headers"] == {"If-Match": '"version-1"'} for call in transport.mutations()))
+                resumed = self.pre(transport)
+                self.assertEqual(resumed["policies"], result["policies"])
+                self.assertEqual([call["id"] for call in transport.mutations()], policy_ids)
+
+                for changed, expected in (({"state": "Locked"}, "locked-retention"),
+                                          ({"immutabilityPeriodSinceCreationInDays": 22}, "retention-mismatch"),
+                                          ({"allowProtectedAppendWrites": False}, "retention-mismatch")):
+                    with self.subTest(changed=changed):
+                        body_policy = policies[body_id]
+                        other = {**body_policy, "properties": {**body_policy["properties"], **changed}}
+                        transport = FakeTransport({**policies, body_id: other})
+                        self.assert_code(expected, lambda: self.pre(transport))
+                        self.assertFalse(transport.mutations())
 
     def test_missing_etag_refuses_without_wildcard(self):
         transport = FakeTransport({self.policy_ids[0]: self.policy(self.policy_ids[0], etag=None)})

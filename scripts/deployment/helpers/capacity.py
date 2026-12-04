@@ -1,4 +1,4 @@
-"""構築前にVM・OSイメージ・モデルの利用可否と残り利用枠を読む。
+"""構築前にVM・OSイメージ・モデルの利用可否とSQLのゾーン冗長アクセスを読む。
 
 利用者の設定とAzureのSKU・モデル一覧・クォータ・提供容量を突き合わせ、
 不明・不足・非対応の理由をコードで返す。呼出元がAzure CLI実行関数を渡す。
@@ -446,9 +446,31 @@ def _existing_model_capacity(existing: dict | None, deployment: dict) -> float |
     return None
 
 
+def _broker_sql_objective(capabilities, broker):
+    """Match the deployed SQL server version, tier, Gen5 objective, and vCore count."""
+    if not isinstance(capabilities, dict):
+        return None
+    try:
+        server, = [entry for entry in capabilities["supportedServerVersions"] if entry.get("name") == "12.0"]
+        edition, = [entry for entry in server["supportedEditions"] if entry.get("name") == broker["sqlTier"]]
+        sku_name = broker["sqlSkuName"]
+        capacity = broker["sqlCapacity"]
+        objective, = [entry for entry in edition["supportedServiceLevelObjectives"] if entry.get("name") == sku_name]
+        sku = objective["sku"]
+        if (objective.get("status") not in ("Available", "Default")
+                or sku.get("name") not in (sku_name, sku_name.removesuffix(f"_{capacity}"))
+                or sku.get("family") != "Gen5" or type(sku.get("capacity")) is not int or sku["capacity"] != capacity
+                or sku.get("tier", broker["sqlTier"]) != broker["sqlTier"]):
+            return None
+        return objective
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
-                    existing_resources: dict | None = None, initialize_models: bool = False) -> dict:
-    """VM互換性・利用枠・モデル機能・提供容量を読取で照合し、公開結果だけを返す。
+                    existing_resources: dict | None = None, initialize_models: bool = False,
+                    existing_broker_sql_zone_redundant: bool | None = None) -> dict:
+    """VM互換性・利用枠・モデル機能・SQLゾーン冗長アクセスを読取で照合する。
 
     VMサイズだけでなくOS世代やNVMe、モデル版・SKU・利用枠プールも確認する。
     同じプールを複数モデルが使う場合は合計量で判定し、読めない値は成功にしない。
@@ -475,6 +497,45 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
         except Exception:
             # CLIエラー本文には資格情報や応答内容が入り得るため、固定の確認不能へ変換する。
             raise Unverified() from None
+
+    broker = config.get("credentialBroker", {})
+    automatic_broker = broker.get("zoneRedundant") == "auto"
+    zone_redundant_databases = [key for key in ("credentialBroker", "portalAuthentication")
+                                if config.get(key, {}).get("zoneRedundant") is True]
+    sql_zones = {"status": "not-requested", "location": location,
+                 "databases": (["credentialBroker"] if automatic_broker else []) + zone_redundant_databases}
+    report["sqlZoneRedundancy"] = sql_zones
+    existing_broker = automatic_broker and type(existing_broker_sql_zone_redundant) is bool
+    if existing_broker:
+        sql_zones.update({"status": "existing", "brokerZoneRedundant": existing_broker_sql_zone_redundant,
+                          "brokerDecisionSource": "existing-database"})
+    if zone_redundant_databases or (automatic_broker and not existing_broker):
+        url = (f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.Sql/"
+               f"locations/{location}/capabilities?api-version=2025-01-01")
+        try:
+            capabilities = query(["az", "rest", "--method", "get", "--url", url])
+        except Unverified:
+            capabilities = None
+        allowed = capabilities.get("isZoneResilientProvisioningAllowed") if isinstance(capabilities, dict) else None
+        # 許可フラグがない応答は、可否を未確認として記録する。
+        sql_zones["status"] = "allowed" if allowed is True else "unavailable" if allowed is False else "unknown"
+        if allowed is False and zone_redundant_databases:
+            issue("sqlZoneRedundancy", "SQL_ZONE_REDUNDANCY_UNAVAILABLE")
+        if automatic_broker and not existing_broker:
+            objective = _broker_sql_objective(capabilities, broker)
+            sku_mode = objective.get("zoneRedundant") if objective is not None else None
+            both_allow = allowed is True and sku_mode is True
+            explicit_denial = objective is not None and (allowed is False or sku_mode is False)
+            if not (both_allow or explicit_denial):
+                issue("sqlZoneRedundancy", "SQL_BROKER_ZONE_REDUNDANCY_UNVERIFIED")
+            else:
+                sql_zones.update({"brokerZoneRedundant": both_allow,
+                                  "brokerSkuZoneRedundant": sku_mode if type(sku_mode) is bool else None,
+                                  "brokerDecisionSource": "subscription-location-capabilities"})
+    if any(row["target"] == "sqlZoneRedundancy" for row in report["issues"]):
+        report["vm"]["status"] = "not-checked"
+        report["modelStatus"] = "not-checked"
+        return report
 
     # 1. VMの提供制限・CPU利用枠・ディスク方式を確認する。リージョン制限と
     # ゾーン限定の制限を分け、使わないゾーンの制限だけで誤って停止しない。

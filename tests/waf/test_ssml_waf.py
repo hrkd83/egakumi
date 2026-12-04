@@ -217,7 +217,7 @@ class SsmlWafTests(unittest.TestCase):
                     "state": "Enabled", "action": "Block", "matchConditions": [{
                         "matchVariables": [{"variableName": "RequestHeaders", "selector": "Content-Type"}],
                         "operator": "Regex", "negationConditon": False,
-                        "matchValues": [r"[\s\S]"], "transforms": ["Lowercase"]}, {
+                        "matchValues": [r"(?:[\s\S])"], "transforms": ["Lowercase"]}, {
                         "matchVariables": [{"variableName": "RequestHeaders", "selector": "Content-Type"}],
                         "operator": "Regex", "negationConditon": True,
                         "matchValues": [json_pattern], "transforms": ["Lowercase"]}]}])

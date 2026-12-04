@@ -109,8 +109,13 @@ var serviceNames = {
   foundryAudio: 'aif-${stem}-audio'
   foundryCreative: 'aif-${stem}-creative'
   foundryWorkflow: 'aif-${stem}-workflow'
-  documentIntelligence: 'aif-${stem}-document'
-  project: 'proj-${stem}'
+  documentIntelligence: 'di-${stem}'
+  projects: {
+    language: 'proj-${stem}-language'
+    audio: 'proj-${stem}-audio'
+    creative: 'proj-${stem}-creative'
+    workflow: 'proj-${stem}-workflow'
+  }
   apim: 'apim-${stem}-${configuration.services.apimInstanceId}'
 }
 
@@ -155,6 +160,13 @@ module identity 'modules/certificates/public-tls-identity.bicep' = {
   params: { resourceStem: stem, location: location, tags: tags }
 }
 
+// 監視準備の段階で通知専用 ID を作成し、コア構築の前にログ読み取り権限を付けます。
+module certificateNotificationIdentities 'modules/monitoring/certificate-notification-identities.bicep' = {
+  name: '${stem}-cert-notification-identities'
+  scope: idGroup
+  params: { resourceStem: stem, location: location, tags: tags }
+}
+
 // 構築中の記録も保存できるよう、監視保存先と収集定義を最初に用意します。
 module monitoring 'modules/monitoring/monitoring.bicep' = {
   name: '${stem}-monitoring'
@@ -169,6 +181,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     tags: tags
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact
+    certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
     auditImmutabilityMode: monitoringConfig.auditImmutabilityMode
@@ -202,6 +215,7 @@ module network 'modules/network/network.bicep' = if (deployCore) {
       createPolicy: firewallTlsInspection.?createPolicy ?? false
     }
     generatedApimServiceFqdns: configuration.generatedApimServiceFqdns
+    apimServiceName: serviceNames.apim
     gatewayPublicHostName: gatewayConfig.publicHostName
     portalPublicHostName: portalConfig.publicHostName
     existingNetworkSecurityGroupNames: existingNetworkSecurityGroupNames
@@ -237,6 +251,7 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     tags: tags
     tenantId: configuration.tenantId
     apimSubnetId: network!.outputs.subnetIds.apim
+    apimManagementPublicIpId: network!.outputs.apimManagementPublicIpId
     publisherName: servicesConfig.publisherName
     publisherEmail: servicesConfig.publisherEmail
     apimSkuName: servicesConfig.apimSkuName
@@ -280,7 +295,6 @@ module management 'modules/management/management.bicep' = if (deployCore) {
     tags: tags
     subnetId: network!.outputs.subnetIds.management
     linuxDataCollectionRuleId: monitoring.outputs.monitoring.linuxDataCollectionRuleId
-    diagnosticSettingProperties: diagnosticSettingProperties
     vmSize: managementConfig.vmSize
     imageReference: managementConfig.imageReference
     diskControllerType: managementConfig.diskControllerType
@@ -309,6 +323,16 @@ module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints
   }
 }
 
+module payloadIdentities 'modules/audit/identities.bicep' = if (deployCore && payloadAuditEnabled) {
+  name: '${stem}-payload-identities'
+  scope: idGroup
+  params: {
+    stem: stem
+    location: location
+    tags: tags
+  }
+}
+
 module payloadEnvironment 'modules/audit/environment.bicep' = if (deployCore && payloadAuditEnabled) {
   name: '${stem}-payload-environment'
   scope: svcGroup
@@ -318,6 +342,7 @@ module payloadEnvironment 'modules/audit/environment.bicep' = if (deployCore && 
     tags: tags
     subnetId: network!.outputs.subnetIds.audit
     registryName: portalRegistry!.outputs.name
+    identities: payloadIdentities!.outputs.identities
     diagnosticSettingProperties: diagnosticSettingProperties['audit-aca']
   }
 }
@@ -784,6 +809,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
     tags: tags
     workspaceName: monitoring.outputs.monitoring.workspaceName
     actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
+    notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
     certificateType: 'public-tls'
     environmentResourceId: certificateEnvironment!.outputs.id
     workerContainerName: 'certificate-worker'
@@ -816,6 +842,15 @@ output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
   registryId: portalRegistry!.outputs.id
   registryName: portalRegistry!.outputs.name
   registryServer: portalRegistry!.outputs.server
+  eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
+  eventHubId: payloadEventHubs!.outputs.eventHubId
+  relaySenderRoleAssignmentId: payloadEventHubs!.outputs.relaySenderRoleAssignmentId
+  captureIdentityId: payloadEventHubs!.outputs.captureIdentityId
+  capturePrincipalId: payloadEventHubs!.outputs.capturePrincipalId
+  captureWriteRoleAssignmentId: payloadEventHubs!.outputs.captureWriteRoleAssignmentId
+  archiveContainerId: payloadEventHubs!.outputs.archiveContainerId
+  captureStorageAccountName: monitoring.outputs.storage.collectPlatform.name
+  eventHubCapacity: eventHubCapacity
   plan: union(payloadEnvironment!.outputs.plan, {
     location: location
     tags: tags
@@ -908,7 +943,7 @@ output names object = {
   foundryCreative: serviceNames.foundryCreative
   foundryWorkflow: serviceNames.foundryWorkflow
   documentIntelligence: serviceNames.documentIntelligence
-  project: serviceNames.project
+  project: serviceNames.projects.language
   apim: serviceNames.apim
 }
 output monitoring object = monitoring.outputs.monitoring
@@ -924,6 +959,7 @@ output managementMaintenance object = deployCore ? {
 } : {}
 output managementClientInventory object = managementClientInventory
 output services object = deployCore ? services!.outputs.serviceResourceIds : {}
+output foundryProjects object = deployCore ? services!.outputs.foundryProjects : {}
 output endpoints object = deployCore ? {
   foundryLanguage: services!.outputs.foundryLanguageEndpoint
   foundryAudio: services!.outputs.foundryAudioEndpoint

@@ -232,6 +232,9 @@ class FreshCloneReadinessTests(unittest.TestCase):
                 services, gateway = public["services"], public["gateway"]
                 broker, monitor = public["credentialBroker"], public["monitoring"]
                 portal_database = public["portalAuthentication"]
+                self.assertEqual(broker["zoneRedundant"], "auto")
+                self.assertEqual(broker["backupRedundancy"], "Geo")
+                self.assertIs(portal_database["zoneRedundant"], False)
                 self.assertEqual(gateway["zones"], [])
                 self.assertEqual(public["network"]["appGatewayZones"], [])
                 self.assertEqual((services["apimSkuName"], services["apimCapacity"],

@@ -59,7 +59,9 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         app_gateway = "192.0.2.0/24"
         spaces = ["10.0.0.0/8", app_gateway, "198.51.100.0/24"]
         generated = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "198.51.100.0/24"]
-        parameters = {"firewallTlsInspection": {"managedIdentityResourceId": "/synthetic/uami", "intermediateCaSecretId": "https://fixture.example.com/secrets/ca"},
+        parameters = {"firewallTlsInspection": {"managedIdentityResourceId": "/synthetic/uami",
+                                               "intermediateCaName": "firewall-inspection-ca-a",
+                                               "intermediateCaSecretId": "https://fixture.example.com/secrets/ca"},
                       "config": {"addressSpaces": spaces, "subnetPrefixes": {"agw": app_gateway},
                                  "firewall": {"sku": "Premium", "idpsPrivateRanges": ["0.0.0.0/0"]}}}
         with self.assertRaisesRegex(KeyError, "generatedIdpsPrivateRanges"):
@@ -78,7 +80,8 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         policy, = [item for item in resources(template)
                    if item["type"] == "Microsoft.Network/firewallPolicies"]
         overrides = [{"id": "2030000", "mode": "Alert"}]
-        ca = {"managedIdentityResourceId": "/synthetic/uami", "intermediateCaSecretId": "https://fixture.example.com/secrets/ca"}
+        ca = {"managedIdentityResourceId": "/synthetic/uami", "intermediateCaName": "firewall-inspection-ca-a",
+              "intermediateCaSecretId": "https://fixture.example.com/secrets/ca"}
         parameters = {"firewallTlsInspection": ca, "config": {
             "generatedIdpsPrivateRanges": ["192.0.2.0/24"],
             "firewall": {"signatureOverrides": overrides},
@@ -87,7 +90,32 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertEqual(actual["sku"]["tier"], "Premium")
         self.assertEqual(actual["intrusionDetection"]["mode"], "Deny")
         self.assertEqual(actual["intrusionDetection"]["configuration"]["signatureOverrides"], overrides)
-        self.assertEqual(actual["transportSecurity"]["certificateAuthority"]["keyVaultSecretId"], ca["intermediateCaSecretId"])
+        self.assertEqual(actual["transportSecurity"]["certificateAuthority"], {
+            "name": ca["intermediateCaName"], "keyVaultSecretId": ca["intermediateCaSecretId"],
+        })
+
+    def test_firewall_policy_has_one_conditional_parent_and_stable_rule_children(self):
+        network = self.templates["network"]
+        deployed = network["resources"]
+        (parent_symbol, parent), = [(symbol, resource) for symbol, resource in deployed.items()
+                                    if resource["type"] == "Microsoft.Network/firewallPolicies"]
+        self.assertFalse(parent.get("existing", False))
+        reader = expression(network)
+        for create in (True, False):
+            with self.subTest(create_policy=create):
+                parameters = {"resourcePrefix": "dev-example", "firewallTlsInspection": {"createPolicy": create}}
+                name = reader.resolve(parent["name"], parameters)
+                self.assertIs(reader.resolve(parent["condition"], parameters), create)
+                self.assertEqual(reader.resolve(network["outputs"]["firewallPolicyName"]["value"], parameters), name)
+                attached = deployed["firewall"]["properties"]["firewallPolicy"]["id"]
+                self.assertEqual(reader.resolve(attached, parameters), f"/synthetic/Microsoft.Network/firewallPolicies/{name}")
+                for symbol, suffix in (("platformRules", "platform"), ("egressRules", "egress"),
+                                       ("auditPlatformRules", "audit-aca")):
+                    self.assertEqual(reader.resolve(deployed[symbol]["name"], parameters), f"{name}/rcg-{suffix}")
+        self.assertIn(parent_symbol, deployed["platformRules"]["dependsOn"])
+        self.assertIn("platformRules", deployed["egressRules"]["dependsOn"])
+        self.assertIn("egressRules", deployed["auditPlatformRules"]["dependsOn"])
+        self.assertIn("egressRules", deployed["firewall"]["dependsOn"])
 
     def test_both_audit_storage_accounts_fix_empty_public_ip_rules_and_keep_diagnostic_ingestion(self):
         template = self.templates["monitoring"]

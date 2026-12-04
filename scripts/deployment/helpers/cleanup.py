@@ -34,6 +34,7 @@ from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
 from .key_vault_naming import (
     apim_vault_name, application_vault_name, intermediate_ca_vault_name, public_tls_vault_name, root_ca_vault_name,
 )
+from .payload_audit import retention_is_released
 from .portal_resources import resource_names as portal_resource_names
 from .subnet_names import subnet_resource_id
 
@@ -1674,7 +1675,7 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
              checkpoint: Callable[[list[dict]], None] | None = None) -> dict:
     """保持義務を確認し、モデル→APIM→Portal→管理VMの順で先に削除する。
 
-    Locked保持があれば変更前に止める。Unlocked保持の削除も設定で明示した場合だけ。
+    Locked保持があれば変更前に止める。stg・devのUnlocked保持は実状態を照合して解除する。
     環境名がtestという理由だけで本番と違う削除権限を与えることはしない。
     APIMの非同期削除は他の短い確認と分け、既定で約30分の有限待機にする。
     期限を超えても成功とはせず、同じ対象の残存確認を担当者へ引き渡す。
@@ -1693,6 +1694,9 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     credential_apps = _credential_apps_preflight(configuration, state, transport, portal_targets['credentialEnvironmentId'])
     policies: list[tuple[str, dict]] = []
     policy_results: list[dict] = []
+    monitoring = configuration["monitoring"]
+    requested_mode = monitoring["auditImmutabilityMode"]
+    removable_profile_policy = configuration.get("capacityProfile") in ("stg", "dev") and requested_mode == "Unlocked"
     # 変更を1件も行う前に全保持ポリシーを調べる。後の方にLockedが見つかっても、
     # 先のポリシーだけ既に削除した状態にしない。
     for policy_id in current["policyIds"]:
@@ -1706,18 +1710,21 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
         properties = policy.get("properties", {})
         mode = properties.get("state")
         period = properties.get("immutabilityPeriodSinceCreationInDays")
-        if mode == "Deleted" and type(period) is int and period == 0:
+        if retention_is_released(properties):
             # 未作成・削除済みポリシーが空ETagのメタデータとして返る場合がある。
             # 保持の削除対象はないが、HTTP 404を確認したとは記録しない。
-            policy_results.append({"resourceId": policy_id, "status": "retention-removed", "httpStatus": 200, "azureState": "Deleted"})
+            policy_results.append({"resourceId": policy_id, "status": "retention-removed", "httpStatus": 200, "azureState": mode})
             continue
         if mode == "Locked":
             _error("locked-retention", "監査StorageにLocked WORMがあります。保持を回避せずazd downを停止します。保持期限と本番の保全手順を確認してください。", policy_id)
         if mode != "Unlocked":
             _error("unknown-retention", "監査保持ポリシーの状態を判定できません。", policy_id)
-        requested_mode = configuration["monitoring"]["auditImmutabilityMode"]
-        if requested_mode != "Disabled":
-            _error("configured-retention", "監査保持を有効にした構成のため、Unlockedポリシーもこの撤去処理では解除しません。保持方針を確認してください。", policy_id)
+        if removable_profile_policy:
+            if (type(period) is not int or period != monitoring["auditRetentionDays"]
+                    or properties.get("allowProtectedAppendWrites") is not True):
+                _error("retention-mismatch", "Unlockedポリシーの保持期間または追記設定が対象構成と一致しないため解除しません。", policy_id)
+        elif requested_mode != "Disabled":
+            _error("configured-retention", "この構成ではUnlockedポリシーの解除が許可されていません。保持方針を確認してください。", policy_id)
         etag = policy.get("etag") or next((value for key, value in response["headers"].items() if key.lower() == "etag"), None)
         if not isinstance(etag, str) or len(etag) < 3 or not etag.startswith('"') or not etag.endswith('"') or etag == '"*"':
             _error("missing-etag", "監査保持ポリシーの正確なETagを取得できないため解除しません。", policy_id)
@@ -1754,9 +1761,7 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
         readback = _expect_read(observed, policy_id)
         if readback is None:
             policy_results.append({"resourceId": policy_id, "status": "absent", "httpStatus": 404})
-        elif (_same(readback.get("id"), policy_id) and readback.get("properties", {}).get("state") in ("Unlocked", "Deleted")
-              and type(readback.get("properties", {}).get("immutabilityPeriodSinceCreationInDays")) is int
-              and readback["properties"]["immutabilityPeriodSinceCreationInDays"] == 0):
+        elif _same(readback.get("id"), policy_id) and retention_is_released(readback.get("properties", {})):
             # DELETE後も、保持期間0のUnlocked/Deletedメタデータが残ることがある。
             # 200で確認した状態として記録し、404や完全消滅とは区別する。
             policy_results.append({"resourceId": policy_id, "status": "retention-removed", "httpStatus": 200,

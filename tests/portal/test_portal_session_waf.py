@@ -223,7 +223,7 @@ console.log(JSON.stringify(cookies));
         self.assertEqual((block["name"], block["action"]), ("coreAiContentType", "Block"))
         present, mime = block["matchConditions"]
         self.assertFalse(present["negationConditon"])
-        self.assertEqual(present["matchValues"], [r"[\s\S]"])
+        self.assertEqual(present["matchValues"], [r"(?:[\s\S])"])
         self.assertTrue(mime["negationConditon"])
         for condition in (present, mime):
             self.assertEqual(condition["matchVariables"], [{"variableName": "RequestHeaders", "selector": "Content-Type"}])

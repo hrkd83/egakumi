@@ -19,10 +19,11 @@ def standard_fixture(*, product_name=None):
     if product_name is not None:
         raw["productName"] = product_name
     network_example = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))["network"]
+    options = profile_options("dev", CORE)
     raw["capacityProfile"] = "dev"
     raw["network"]["subnetPrefixes"]["audit"] = network_example["subnetPrefixes"]["audit"]
-    raw["monitoring"]["auditImmutabilityMode"] = "Locked"
-    raw["services"]["modelDeployments"] = profile_options("dev", CORE)["services"]["modelDeployments"]
+    raw["monitoring"].update({key: options["monitoring"][key] for key in ("auditImmutabilityMode", "auditRetentionDays")})
+    raw["services"]["modelDeployments"] = options["services"]["modelDeployments"]
     raw["credentialProviders"] = [{
         "name": "graph-delegated", "displayName": "Fixture delegated Graph",
         "identityProvider": "aad", "clientId": "44444444-4444-4444-8444-444444444444",

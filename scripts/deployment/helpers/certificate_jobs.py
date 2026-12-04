@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -193,7 +192,7 @@ def _arguments(mode, action, values):
 def _template(job, target, action, args, attempt, image):
     expected = target['tlsJobId']
     props = job.get('properties', {})
-    template = copy.deepcopy(props.get('template', {}))
+    template = props.get('template', {})
     containers = template.get('containers') or []
     # Start permits overriding the entire execution. Bind the known execution
     # identity to the exact fixed Job image and only these nonsecret arguments.
@@ -247,9 +246,18 @@ def _template(job, target, action, args, attempt, image):
     if 'rotateFromThumbprint' in args:
         changes['CERTIFICATE_ROTATE_FROM_THUMBPRINT'] = args['rotateFromThumbprint']
     replaced = set(changes) | {'CERTIFICATE_ROTATE_FROM_THUMBPRINT'}
-    container['env'] = [item for item in env if item.get('name') not in replaced] + [
-        {'name': key, 'value': value} for key, value in changes.items()]
-    return template
+    execution_env = [
+        {'name': item['name'], 'secretRef': item['secretRef']} if item.get('secretRef')
+        else {'name': item['name'], 'value': item['value']}
+        for item in env if item['name'] not in replaced
+    ]
+    execution_env.extend({'name': key, 'value': value} for key, value in changes.items())
+    # The GET JobTemplate includes volumes even for this volume-free worker.
+    # The Start API accepts a narrower JobExecutionTemplate.
+    resources = container.get('resources') or {}
+    return {'containers': [{'name': container['name'], 'image': image, 'env': execution_env,
+                            'resources': {key: resources[key] for key in ('cpu', 'memory', 'ephemeralStorage')
+                                          if resources.get(key) not in (None, '')}}]}
 
 
 def _execution_id(value, root):

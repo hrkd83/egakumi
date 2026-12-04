@@ -7,8 +7,9 @@
 ## 配備結果・公開DNS・TLS
 
 1. `azd up`による共用基盤の構築、Gateway個別配備、Portal個別配備の終了コードがそれぞれ`0`であることを確認します。今回更新された`.local/<environment>/state/`の`latest.json`、`gateway-deployment.json`、`portal-deployment.json`を、対象Subscriptionとリソースグループに照合します。アプリの記録では`status: deployed`、Portalでは`publicHealthVerified: true`も確認します。
-2. `state/public-dns.json`でGateway・Portal用Aエイリアスの接続先が、`latest.json`の`outputs.gateway.publicIpId`と一致することを確認します。Gateway・Portalの公開ホストを解決し、TLS証明書のSAN・信頼チェーン・有効期限を確認します。公開TLS Jobの発行結果と、チャレンジ用CNAME 2件が検証専用ゾーン内の予定した宛先を指すことも照合します。 [公開DNSとACME検証](02-public-dns.md)
+2. `state/public-dns.json`でGateway・Portal用Aエイリアスの接続先が、`latest.json`の`outputs.gateway.publicIpId`と一致することを確認します。公開TLS Jobの発行結果と、チャレンジ用CNAME 2件が検証専用ゾーン内の予定した宛先を指すことも照合します。公開HTTPSは「GatewayとPortalの実接続」の操作で確認します。 [公開DNSとACME検証](02-public-dns.md)
 3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・Document Intelligence・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に、許可された接続元から公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。管理VMからPortal内部VIPのTCP 443・31443への接続は拒否されます。 [FoundryとDocument Intelligenceの配置](../reference/configuration/capacity/foundry.md)・[Portalの保守確認](../operations/management-client.md#portalの公開経路とバックエンドを確認する)
+4. `latest.json` の `outputs.foundryProjects` から、対象環境の language・audio・creative・workflow のプロジェクトを特定します。各プロジェクトの権限を持つ利用者が、親 Foundry の Private Endpoint に到達できる経路から新しい Foundry ポータルを開き、該当プロジェクトの概要を表示できることを確認します。**Build** → **Models** の一覧を `foundryModels` に記録された対象アカウントの配備と照合します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [Foundryでモデルを確認する手順](https://learn.microsoft.com/en-us/azure/foundry/tutorials/quickstart-create-foundry-resources#verify-team-member-access)
 
 ## GatewayとPortalの実接続
 
@@ -33,24 +34,24 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 | --- | --- |
 | NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。Portal・Broker・公開TLS証明書Job・監査中継・Firewall CAの各ACA用NSGで、受信・送信の末尾Denyを確認する。App Gatewayから基盤Firewallを経由する監査中継・Portal宛と、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
 | TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Document Intelligence・Event Hubsへの必要な通信を確認する。 |
-| Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。公開TLS Jobの初回発行とApp Gatewayへの証明書反映も確認する。 |
+| Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。App Gatewayの証明書参照が公開TLS用Vaultを指していることも確認する。 |
 | 通常HTTP・長時間SSE | 代表 API で合成入力と実際に返った JSON を記録する。SSE を公開している場合は、標準 HTTPS 443 の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
-| Event HubsからWORMへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査 ID を照合し、合成 JSON の入出力を読み戻す。SSE を公開している場合は、配信の内容・連番・終端も読み戻す。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルのLocked WORM保持設定が適用されている。 |
+| Event Hubsから監査Blobへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査 ID を照合し、合成 JSON の入出力を読み戻す。SSE を公開している場合は、配信の内容・連番・終端も読み戻す。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルの保持設定が適用されている。 |
 | 同じ環境での再開 | [基盤構築の再開手順](05-build-infra.md#本文監査の初回構築)に沿って配備し、既存のPE、Vault、APIMの参照と公開HTTPSを維持できる。既存のSecretを使う再実行で不要なSecretの版を作成しない。 |
 
 本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件) · [性能目標](../testing/gateway-capacity.md#azureでの受入目標)
 
-Locked WORMは試験環境でも有効です。撤去の計画は対象プロファイルの保持期間に合わせます。 [監査Blobの保持設定](../../infra/config/capacity/storage.json)
+監査Blobの保持ポリシーは `prod` が `Locked` 2,557日、`stg` と `dev` が `Unlocked` 21日です。本番の保護試験では、合成Blobの上書きと削除を試し、Azureが `Locked` により拒否することを確認します。 [監査Blobの保持設定](../../infra/config/capacity/storage.json)
 
 ## 本文監査の短期ライフサイクル
 
 `stg` または `dev` で、合成データを使って実際のCaptureから復元・削除まで確認します。各日数はBlobの作成・最終更新・最終層変更時刻から判定します。ライフサイクルの初回開始には最大24時間かかり、各操作は条件を満たした後の実行で適用されます。 [プロファイル別の設定](../reference/configuration/capacity/storage.md) · [Azureのポリシー実行](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview#policy-execution)
 
-1. Azureで対象環境の監査Storageのライフサイクル設定と `gateway-audit-payload` の実際のLocked WORM期間を読み戻します。Gatewayへ識別可能な合成リクエストを送り、CaptureされたAvroと `gateway-audit-index` の索引を照合します。試験で上書き・削除を検証するBlobに合成イベントだけが含まれることを確認し、監査ID、Avroのパス、連番、作成時刻、最終更新時刻、保護期限を保護証跡へ記録します。
-2. 対象Blobに通常なら書き込みと削除が可能な権限を持つ試験担当者で、保護期限内の上書きと削除を試します。Azureの応答でLocked WORMによる拒否を確認し、Blobが読み戻せることを照合します。
+1. Azureで対象環境の監査Storageのライフサイクル設定を読み戻します。`gateway-audit-payload` と標準診断の監査コンテナーで、保持ポリシーが `Unlocked`、保持期間が21日になっていることを確認します。
+2. Gatewayへ識別可能な合成リクエストを送り、CaptureされたAvroと `gateway-audit-index` の索引を照合します。対象Blobに合成イベントだけが含まれることを確認し、監査ID、Avroのパス、連番、作成時刻、最終更新時刻を保護証跡へ記録します。
 3. 作成後1日を超えた後のライフサイクル実行でColdへ移ったことを確認します。Archiveの受入前に、索引Jobの通常走査の遅れと14日の再走査の進捗を確認し、対象Blobの索引が揃っていることを読み戻します。最終更新後16日超かつ最終層変更後2日超の条件を満たした後、Blobの層がArchiveになり、索引がオンラインで参照できることを確認します。ライフサイクルの処理時刻・結果はBlobのプロパティと利用可能なAzureログで照合します。 [ライフサイクル実行の監視](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-policy-monitor)
-4. 索引が参照できる間に、対象のArchive原本を層移行ルールの範囲外にある許可済みのオンライン調査先へコピーして復元します。コピー完了後、監査ID・連番・本文を照合し、原本のArchive層と実際の保護期限を再確認します。標準優先度の復元は最大15時間かかる場合があります。 [Archiveからのコピー復元](https://learn.microsoft.com/en-us/azure/storage/blobs/archive-rehydrate-overview)
-5. 索引Blobは作成後21日を超えた後のライフサイクル実行で削除されたことを確認します。監査本文は、対象Blobの実際の保護期限が過ぎ、復元の検証が完了したことを確認してから、承認済みの合成Blobだけを手動で削除します。試験結果と処理時刻を `.local/<environment>/evidence/` へ保存します。
+4. 索引が参照できる間に、対象のArchive原本を層移行ルールの範囲外にある許可済みのオンライン調査先へコピーして復元します。コピー完了後、監査ID・連番・本文と、原本のArchive層を照合します。標準優先度の復元は最大15時間かかる場合があります。 [Archiveからのコピー復元](https://learn.microsoft.com/en-us/azure/storage/blobs/archive-rehydrate-overview)
+5. 索引Blobは作成後21日を超えた後のライフサイクル実行で削除されたことを確認します。監査本文の通常運用での削除を試験するときは、21日の保持期間と復元の検証が完了してから、承認済みの合成Blobだけを手動で削除します。Azure環境の撤去は[撤去手順](../operations/teardown.md#撤去する)に従います。試験結果と処理時刻を `.local/<environment>/evidence/` へ保存します。
 
 Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日未満のうちに削除する場合は早期削除料金が発生し得ます。復元にも取り出し・操作の料金がかかるため、少量の合成データで確認します。 [アクセス層と料金](https://learn.microsoft.com/en-us/azure/storage/blobs/access-tiers-overview)
 

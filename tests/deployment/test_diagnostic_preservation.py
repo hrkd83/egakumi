@@ -20,7 +20,6 @@ class Directory:
     def __init__(self, config, existing=True):
         self.calls, self.values = [], {}
         desired = diagnostics.canonical_settings(config, "core", True)
-        self.log_collections = {item["id"].rsplit("/", 1)[0].casefold() for item in desired.values()}
         for key, item in desired.items():
             if existing and key != "activity":
                 self.values[item["ownerId"].casefold()] = {"id": item["ownerId"], "type": item["ownerType"], "location": item["location"], "tags": {
@@ -35,9 +34,7 @@ class Directory:
         self.calls.append((method, path, copy.deepcopy(body)))
         assert method == "GET", "No cloud mutation is permitted in diagnostic controls"
         identifier = path.split("?", 1)[0].casefold()
-        if identifier in self.log_collections:
-            items = [value for target, value in self.values.items() if target.startswith(identifier + "/")]
-            return {"statusCode": self.status.get(identifier, 200), "body": {"value": copy.deepcopy(items)}}
+        assert not identifier.endswith("/diagnosticsettings"), "Only the named diagnostics are in scope"
         status = self.status.get(identifier, 200 if identifier in self.values else 404)
         return {"statusCode": status, "body": ({"error": {"code": "ResourceNotFound"}} if status == 404 else copy.deepcopy(self.values.get(identifier)))}
 
@@ -65,22 +62,38 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertFalse((diagnostics.SINKS - {"workspaceId"}) & transformed.keys())
         self.assertTrue(all(call[0] == "GET" for call in transport.calls))
 
-    def test_additional_firewall_route_cannot_bypass_the_protected_workspace(self):
+    def test_independent_policy_diagnostics_are_untouched_during_prepare(self):
         settings = diagnostics.canonical_settings(self.config, "core")
-        for logs in (
-            [{"categoryGroup": "allLogs", "enabled": True}],
-            [{"category": "AZFWThreatIntel", "enabled": True}],
-            [{"category": "AZFWApplicationRuleAggregation", "enabled": True}],
-            [{"category": "AzureFirewallApplicationRule", "enabled": True}],
-        ):
-            transport = Directory(self.config)
-            configured = copy.deepcopy(transport.values[settings["fw-logs"]["id"].casefold()])
-            configured.update(id=configured["id"] + "-additional", name=configured["name"] + "-additional")
-            configured["properties"]["logs"] = logs
-            transport.values[configured["id"].casefold()] = configured
-            with self.assertRaisesRegex(diagnostics.DiagnosticPreservationError, "external-firewall-url-route"):
-                diagnostics.prepare_settings(self.config, transport, "monitoring")
-            self.assertTrue(all(call[0] == "GET" for call in transport.calls))
+        transport = Directory(self.config)
+        policies = {}
+        for key in ("law", "fw-logs", "agw-logs", "apim-logs"):
+            policy = copy.deepcopy(transport.values[settings[key]["id"].casefold()])
+            policy.update(id=policy["id"].rsplit("/", 1)[0] + "/central-policy", name="central-policy")
+            policy["properties"]["logs"] = [
+                {"categoryGroup": "audit", "enabled": False},
+                {"categoryGroup": "allLogs", "enabled": True},
+            ]
+            policy["properties"]["workspaceId"] = self.workspace + "-central"
+            identifier = policy["id"].casefold()
+            policies[identifier] = policy
+            transport.values[identifier] = copy.deepcopy(policy)
+        for phase in ("monitoring", "core"):
+            with self.subTest(phase=phase):
+                desired = diagnostics.canonical_settings(self.config, phase)
+                self.assertEqual(diagnostics.prepare_settings(self.config, transport, phase),
+                                 {key: setting["properties"] for key, setting in desired.items()})
+        read_ids = {call[1].split("?", 1)[0].casefold() for call in transport.calls}
+        self.assertIn(settings["law"]["id"].casefold(), read_ids)
+        self.assertTrue(policies.keys().isdisjoint(read_ids))
+        self.assertEqual({identifier: transport.values[identifier] for identifier in policies}, policies)
+
+    def test_owned_workspace_audit_route_cannot_send_raw_logs_to_another_sink(self):
+        settings = diagnostics.canonical_settings(self.config, "monitoring")
+        transport = Directory(self.config)
+        owned = transport.values[settings["law"]["id"].casefold()]["properties"]
+        owned["storageAccountId"] = settings["blob-collectPlatform"]["ownerId"] + "other"
+        with self.assertRaisesRegex(diagnostics.DiagnosticPreservationError, "raw-log-route"):
+            diagnostics.prepare_settings(self.config, transport, "monitoring")
 
     def test_managed_firewall_routes_require_every_url_category_to_be_transformed(self):
         settings = diagnostics.canonical_settings(self.config, "core")
@@ -125,15 +138,20 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertTrue(settings["sql-logs"]["parentId"].endswith("/databases/master"))
         primary = settings["foundry-language-logs"]
         self.assertTrue(primary["parentId"].endswith(f"/aif-{self.config['resourceStem']}-language"))
-        for suffix in ("-audio", "-creative", "-workflow"):
+        for suffix in ("-language", "-audio", "-creative", "-workflow"):
             account = primary["parentId"].removesuffix("-language") + suffix
             for kind in ("logs", "usage"):
                 target = settings[f"foundry{suffix}-{kind}"]
                 self.assertEqual(target["parentId"], account)
                 self.assertEqual(target["location"], self.config["foundryLocation"])
                 self.assertEqual(target["properties"], settings[f"foundry-language-{kind}"]["properties"])
+            project = settings[f"foundry{suffix}-project-logs"]
+            self.assertEqual(project["parentId"], f"{account}/projects/proj-{self.config['resourceStem']}{suffix}")
+            self.assertEqual(project["ownerId"], account)
+            self.assertEqual(project["properties"]["logs"], [{"category": "Audit", "enabled": True}])
         document = settings["document-audit"]
-        self.assertEqual(document["parentId"], primary["parentId"].removesuffix("-language") + "-document")
+        accounts = primary["parentId"].rsplit("/", 1)[0]
+        self.assertEqual(document["parentId"], f"{accounts}/di-{self.config['resourceStem']}")
         self.assertEqual(document["properties"]["logs"], [{"category": "Audit", "enabled": True}])
         document_metrics = settings["document-metrics"]
         self.assertEqual(document_metrics["parentId"], document["parentId"])
@@ -147,13 +165,35 @@ class DiagnosticPreservationTests(unittest.TestCase):
                 enabled = {entry["category"].lower() for entry in setting["properties"]["logs"] if entry["enabled"]}
                 self.assertLessEqual({f"insights-logs-{name}" for name in enabled}, ARCHIVE_CONTAINERS[collectors[destination]])
 
-    def test_vm_platform_patch_logs_follow_the_configured_patch_mode(self):
+    def test_vm_patch_logs_use_categories_advertised_by_the_deployed_vm(self):
+        stem = self.config["resourceStem"]
+        vm = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{self.config['resourceGroupNames']['maint']}"
+              f"/providers/Microsoft.Compute/virtualMachines/vm-{stem}-mgmt")
+        outputs = {"managementVm": {"id": vm}}
+        categories = vm + "/providers/Microsoft.Insights/diagnosticSettingsCategories?api-version=" + diagnostics.API
+        setting = vm + "/providers/Microsoft.Insights/diagnosticSettings/core-patch-logs"
+        path = setting + "?api-version=" + diagnostics.API
+        transport = mock.Mock()
         self.config["management"].update(patchAssessmentMode="ImageDefault", patchMode="ImageDefault")
-        self.assertNotIn("management-patch-logs", diagnostics.canonical_settings(self.config, "core"))
+        diagnostics.ensure_management_patch_logs(self.config, outputs, transport)
+        transport.request.assert_not_called()
+
         self.config["management"]["patchAssessmentMode"] = "AutomaticByPlatform"
-        patch_logs = diagnostics.canonical_settings(self.config, "core")["management-patch-logs"]["properties"]
-        self.assertEqual({entry["category"] for entry in patch_logs["logs"]}, {"SoftwareUpdateProfile", "SoftwareUpdates"})
-        self.assertNotIn("storageAccountId", patch_logs)
+        self.assertNotIn("management-patch-logs", diagnostics.canonical_settings(self.config, "core"))
+        available = [{"name": "AllMetrics", "properties": {"categoryType": "Metrics"}}]
+        category_response = {"statusCode": 200, "body": {"value": available}}
+        transport.request.return_value = category_response
+        diagnostics.ensure_management_patch_logs(self.config, outputs, transport)
+        transport.request.assert_called_once_with("GET", categories)
+
+        transport.reset_mock()
+        available.append({"name": "SoftwareUpdates", "properties": {"categoryType": "Logs"}})
+        properties = {"workspaceId": self.workspace, "logs": [{"category": "SoftwareUpdates", "enabled": True}]}
+        transport.request.side_effect = [category_response, {"statusCode": 404, "body": {"error": {"code": "ResourceNotFound"}}},
+                                         {"statusCode": 201}, {"statusCode": 200, "body": {"id": setting, "properties": properties}}]
+        diagnostics.ensure_management_patch_logs(self.config, outputs, transport)
+        self.assertEqual(transport.request.call_args_list, [mock.call("GET", categories), mock.call("GET", path),
+                         mock.call("PUT", path, body={"properties": properties}), mock.call("GET", path)])
 
     def test_metrics_only_additional_storage_survives_same_name_properties(self):
         setting = diagnostics.canonical_settings(self.config, "core")["agw-metrics"]

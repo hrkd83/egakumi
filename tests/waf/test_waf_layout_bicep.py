@@ -210,7 +210,7 @@ class WafLayoutBicepTests(unittest.TestCase):
             self.assertEqual(rule["priority"], 2)
             self.assertEqual(rule["action"], "Block")
             present, condition = rule["matchConditions"]
-            self.assertEqual(present["matchValues"], [r"[\s\S]"])
+            self.assertEqual(present["matchValues"], [r"(?:[\s\S])"])
             self.assertFalse(present["negationConditon"])
             for item in (present, condition):
                 self.assertEqual(item["transforms"], ["Lowercase"])

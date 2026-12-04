@@ -293,6 +293,25 @@ class CertificateJobTests(TestCase):
         self.assertEqual(cloud, {})
         self.assertGreaterEqual(sum(call.args[0] == 'PUT' for call in transport.request.call_args_list), 3)
 
+    def test_start_projects_the_execution_template_from_the_azure_job_definition(self):
+        job = self.job_definition()
+        source = job['properties']['template']
+        source.update(volumes=[], initContainers=None)
+        worker = source['containers'][0]
+        worker.update(probes=[], volumeMounts=None, resources={'cpu': 1, 'memory': '2Gi', 'ephemeralStorage': ''})
+        original = json.loads(json.dumps(job))
+
+        payload = jobs._template(job, self.target, 'initial', {}, 'a' * 32, self.image)
+
+        self.assertEqual(job, original)
+        self.assertEqual(set(payload), {'containers'})
+        execution = payload['containers'][0]
+        self.assertEqual(set(execution), {'name', 'image', 'env', 'resources'})
+        self.assertEqual(execution['resources'], {'cpu': 1, 'memory': '2Gi'})
+        self.assertIn({'name': 'CERTIFICATE_ACCOUNT_EMAIL', 'secretRef': 'acme-account-contact'}, execution['env'])
+        self.assertIn({'name': 'CERTIFICATE_ACTION', 'value': 'initial'}, execution['env'])
+        self.assertIn({'name': 'CERTIFICATE_ATTEMPT_ID', 'value': 'a' * 32}, execution['env'])
+
     def test_tls_execution_rejects_an_unrelated_receipt_container(self):
         job = self.job_definition()
         jobs._template(job, self.target, 'initial', {}, 'a' * 32, self.image)

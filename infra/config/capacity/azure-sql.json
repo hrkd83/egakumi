@@ -5,7 +5,7 @@
     "credentialBroker": {
       "sqlTier": "GeneralPurpose",
       "backupRetentionDays": 35,
-      "zoneRedundant": true,
+      "zoneRedundant": "auto",
       "backupRedundancy": "Geo",
       "sqlSkuFamily": "GP_Gen5"
     }

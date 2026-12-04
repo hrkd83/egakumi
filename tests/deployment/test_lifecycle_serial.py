@@ -116,8 +116,8 @@ class SerialLifecycleTests(unittest.TestCase):
             return {**value["target"], "schemaVersion": 1, "status": "complete", "passwordWriteRequested": True,
                     "verificationAttempted": True, "pamAuthenticated": True, "sshVerified": True}
 
-        def finish(config, outputs, transport, password, ingress_secret, firewall_ca):
-            lifecycle._bind_management_serial_password(config, outputs, transport, password)
+        def finish(config, outputs, transport, password, ingress_secret, firewall_ca, *, successful_core):
+            lifecycle._bind_management_serial_password(config, outputs, transport, password, successful_core=successful_core)
             return outputs, {"status": "configured"}
 
         with mock.patch.object(lifecycle, "run", side_effect=[

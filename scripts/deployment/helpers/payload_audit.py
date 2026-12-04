@@ -1,6 +1,7 @@
 """初回公開前に、管理VM経由で監査中継と索引Jobを準備する。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fnmatch import fnmatchcase
 import hashlib
 import json
@@ -18,7 +19,13 @@ MARKER = "CORE_PAYLOAD_AUDIT_IMAGE_RESULT="
 IMAGE_NAMES = {"relay": "gateway-audit-relay", "processor": "gateway-audit-index"}
 
 
-def require_capture_deployment_access(config, storage, transport):
+def retention_is_released(properties: Mapping) -> bool:
+    """Recognize the Storage readback for a released immutability policy."""
+    period = properties.get("immutabilityPeriodSinceCreationInDays")
+    return properties.get("state") in ("Unlocked", "Deleted") and type(period) is int and period == 0
+
+
+def has_capture_deployment_access(config, storage, transport):
     """CaptureのARM要求が照合する、配備者のStorageアカウント権限を先に読む。"""
     from .log_privacy import resource_ids
 
@@ -50,9 +57,8 @@ def require_capture_deployment_access(config, storage, transport):
                    for item in permissions)
 
     container = "microsoft.storage/storageaccounts/blobservices/containers"
-    if not (allows(container + "/write", "actions", "notActions")
-            and allows(container + "/blobs/write", "dataActions", "notDataActions")):
-        raise ValueError("Event Hubs Capture needs temporary Storage Blob Data Owner for the Azure deployment identity on the platform audit Storage account. Assign it there, allow RBAC propagation, and rerun azd up.")
+    return (allows(container + "/write", "actions", "notActions")
+            and allows(container + "/blobs/write", "dataActions", "notDataActions"))
 
 def _sources(root, app):
     directory = Path(root).resolve() / "apps/gateway-audit" / app

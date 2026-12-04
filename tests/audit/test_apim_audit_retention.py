@@ -57,9 +57,11 @@ class ApimAuditRetentionTests(unittest.TestCase):
         cls.module = next(resource for resource in main['resources']
                           if resource.get('name') == "[format('{0}-monitoring', variables('stem'))]")
         cls.template = cls.module['properties']['template']
-        cls.policy = next(resource for resource in cls.template['resources']
+        resources = cls.template['resources']
+        cls.resources = resources.values() if isinstance(resources, dict) else resources
+        cls.policy = next(resource for resource in cls.resources
                           if resource['type'].endswith('/immutabilityPolicies'))
-        cls.export = next(resource for resource in cls.template['resources'] if resource['type'].endswith('/dataExports'))
+        cls.export = next(resource for resource in cls.resources if resource['type'].endswith('/dataExports'))
 
     def parameters(self, profile='prod', **overrides):
         result = {key: copy.deepcopy(value['defaultValue'])
@@ -92,10 +94,12 @@ class ApimAuditRetentionTests(unittest.TestCase):
 
     def test_production_protects_all_three_apim_categories_in_the_platform_collector(self):
         params = self.parameters()
+        self.assertEqual(params['auditImmutabilityMode'], 'Locked')
         definitions = self.definitions(params)
         platform = {item['name'] for item in definitions if item['accountIndex'] == 0}
         self.assertEqual(platform, ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'})
-        self.assertIn('gateway-audit-payload', self.selected(params))
+        self.assertNotIn('gateway-audit-payload', self.selected(params))
+        self.assertTrue(any('/gateway-audit-payload/immutabilityPolicies/default' in path for path in self.policy_ids(params)))
         self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == 1}, ARCHIVE_CONTAINERS['collectFoundry'])
         self.assertTrue(APIM_CONTAINERS <= platform)
         self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
@@ -109,16 +113,18 @@ class ApimAuditRetentionTests(unittest.TestCase):
         self.assertEqual(set(self.evaluate(expression, self.parameters(preserveAgentContentExport=True))),
                          {*EXPORT_TABLES, 'AppGenAIContent'})
 
-    def test_smaller_profiles_keep_locked_mode_with_their_hold_periods(self):
+    def test_nonproduction_profiles_create_unlocked_policies_with_their_hold_periods(self):
         for profile in ('stg', 'dev'):
             with self.subTest(profile=profile):
                 params = self.parameters(profile)
                 self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
-                self.assertEqual(params['auditImmutabilityMode'], 'Locked')
+                self.assertNotIn('gateway-audit-payload', self.selected(params))
+                self.assertTrue(any('/gateway-audit-payload/immutabilityPolicies/default' in path for path in self.policy_ids(params)))
+                self.assertEqual(params['auditImmutabilityMode'], 'Unlocked')
                 self.assertEqual(self.evaluate(self.policy['properties']['immutabilityPeriodSinceCreationInDays'], params), 21)
 
     def test_payload_tiers_and_index_retention_apply_to_platform_block_blobs_in_every_profile(self):
-        policy = next(resource for resource in self.template['resources']
+        policy = next(resource for resource in self.resources
                       if resource['type'].endswith('/managementPolicies'))
         expression = AuditExpression(policy['name'], self.template['variables'])
         for profile, retention_days, archive_days, tier_change_days in (
@@ -142,7 +148,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
                 })
 
     def test_existing_inputs_without_tier_days_keep_the_previous_lifecycle(self):
-        policy = next(resource for resource in self.template['resources']
+        policy = next(resource for resource in self.resources
                       if resource['type'].endswith('/managementPolicies'))
         rules = policy['properties']['policy']['rules']
         expression = AuditExpression(policy['name'], self.template['variables'])

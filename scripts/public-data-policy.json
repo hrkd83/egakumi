@@ -14,6 +14,7 @@
     "2b629674-e913-4c01-ae53-ef4638d8f975": "Azure Event Hubs Data Sender built-in RBAC role definition",
     "a638d3c7-ab3a-418d-83e6-5f17a39d4fde": "Azure Event Hubs Data Receiver built-in RBAC role definition",
     "ba92f5b4-2d11-453d-a403-e96b0029c9fe": "Storage Blob Data Contributor built-in RBAC role definition",
+    "b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Public Storage Blob Data Owner built-in RBAC role definition documented at https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-owner",
     "71522526-b88f-4d52-b57f-d31fc3546d0d": "Public Azure built-in RBAC role definition; not a deployment identity",
     "73c42c96-874c-492b-b04d-ab87d138a893": "Public Azure built-in RBAC role definition; not a deployment identity",
     "7628b7b8-a8b2-4cdc-b46f-e9b35248918e": "Public Azure built-in RBAC role definition; not a deployment identity",
@@ -5445,7 +5446,9 @@
       "reason": "Public Azure built-in Log Analytics Data Reader role definition, not an environment identity: https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/monitor#log-analytics-data-reader.",
       "paths": [
         "infra/modules/management-monitoring-bindings.bicep",
+        "infra/modules/monitoring/monitoring.bicep",
         "scripts/operations/maintenance.py",
+        "tests/certificates/test_certificate_notifications.py",
         "tests/test_maintenance_upgrade.py",
         "tests/test_management_maintenance_rbac.py",
         "tests/management/test_management_maintenance_rbac.py"
@@ -6309,8 +6312,9 @@
     {
       "rule": "nonpublic-ip",
       "value": "1.0.0.0",
-      "reason": "Public ARM deployment parameters contentVersion constant, not an IP address. Exact value and enumerated source files only.",
+      "reason": "Public ARM template and deployment parameters contentVersion constant. Exact value and enumerated source files only.",
       "paths": [
+        "scripts/deployment/helpers/payload_capture.py",
         "scripts/operations/maintenance.py"
       ]
     },

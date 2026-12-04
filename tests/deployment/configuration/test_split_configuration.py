@@ -283,6 +283,8 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_appgw_rule_inputs_are_rejected_in_split_files_even_with_fixed_values(self):
         options = profile_options("dev", CORE)
+        # この合成configには標準プロファイル指定がなく、本文監査にはLockedが必要です。
+        options["monitoring"]["auditImmutabilityMode"] = "Locked"
         options["services"].pop("modelDeployments")
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
         parameters.pop("configFile")
@@ -447,6 +449,16 @@ class SplitConfigurationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ConfigurationError, r"monitoring\.auditStorageSku.*Archive tier"):
             normalize_configuration(raw)
+
+    def test_standard_nonproduction_audit_never_requests_a_locked_policy(self):
+        for profile in ("stg", "dev"):
+            with self.subTest(profile=profile):
+                self.write(self.parameters, self.standard_parameters(profile))
+                raw = load_configuration_source(self.parameters)
+                self.assertEqual(normalize_configuration(raw)["monitoring"]["auditImmutabilityMode"], "Unlocked")
+                raw["monitoring"]["auditImmutabilityMode"] = "Locked"
+                with self.assertRaisesRegex(ConfigurationError, r"monitoring\.auditImmutabilityMode.*cannot use Locked"):
+                    normalize_configuration(raw)
 
     def test_standard_capacity_rejects_unsupported_sizing_and_unowned_settings(self):
         invalid = (

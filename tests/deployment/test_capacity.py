@@ -110,13 +110,18 @@ class Runner:
         elif prefix == ["az", "cognitiveservices", "usage", "list"]:
             key = "model-usage"
         elif prefix == ["az", "rest", "--method", "get"]:
-            key = "model-capacities"
             uri = urlparse(arguments[arguments.index("--url") + 1])
             query = parse_qs(uri.query)
             assert uri.scheme == "https" and uri.netloc == "management.azure.com"
-            assert uri.path.endswith("/providers/Microsoft.CognitiveServices/modelCapacities")
-            assert query["api-version"] == ["2025-06-01"]
-            assert query["modelFormat"] == ["OpenAI"] and len(query["modelVersion"]) == 1
+            if uri.path.endswith("/providers/Microsoft.Sql/locations/japaneast/capabilities"):
+                key = "sql-capabilities"
+                assert query == {"api-version": ["2025-01-01"]}
+                assert uri.path.startswith("/subscriptions/" + arguments[arguments.index("--subscription") + 1] + "/")
+            else:
+                key = "model-capacities"
+                assert uri.path.endswith("/providers/Microsoft.CognitiveServices/modelCapacities")
+                assert query["api-version"] == ["2025-06-01"]
+                assert query["modelFormat"] == ["OpenAI"] and len(query["modelVersion"]) == 1
         else:
             raise AssertionError("A non-read-only command was requested")
         assert "--subscription" in arguments and arguments[-2:] == ["-o", "json"]
@@ -137,6 +142,93 @@ class CapacityTests(unittest.TestCase):
 
     def codes(self, report):
         return {issue["code"] for issue in report["issues"]}
+
+    def test_explicit_sql_zone_denial_blocks_before_other_capacity_calls(self):
+        for keys in (("credentialBroker",), ("portalAuthentication",), ("credentialBroker", "portalAuthentication")):
+            with self.subTest(databases=keys):
+                config, responses = fixtures()
+                config.update({key: {"zoneRedundant": True} for key in keys})
+                responses["sql-capabilities"] = {"isZoneResilientProvisioningAllowed": False}
+                result, runner = self.check(config, responses)
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(self.codes(result), {"SQL_ZONE_REDUNDANCY_UNAVAILABLE"})
+                self.assertEqual(result["vm"]["status"], "not-checked")
+                self.assertEqual(result["modelStatus"], "not-checked")
+                self.assertEqual(result["sqlZoneRedundancy"], {
+                    "status": "unavailable", "location": "japaneast", "databases": list(keys),
+                })
+                self.assertEqual(len(runner.calls), 1)
+                self.assertTrue(all(config[key]["zoneRedundant"] for key in keys))
+
+    def test_sql_zone_capability_distinguishes_allowed_unknown_and_not_requested(self):
+        for capabilities, expected in (({"isZoneResilientProvisioningAllowed": True}, "allowed"),
+                                       ({}, "unknown"), (RuntimeError("private details"), "unknown")):
+            with self.subTest(expected=expected):
+                config, responses = fixtures()
+                config["credentialBroker"] = {"zoneRedundant": True}
+                config["portalAuthentication"] = {"zoneRedundant": False}
+                responses["sql-capabilities"] = capabilities
+                result, _ = self.check(config, responses)
+                self.assertEqual(result["status"], "verified")
+                self.assertEqual(result["sqlZoneRedundancy"]["status"], expected)
+                self.assertEqual(result["sqlZoneRedundancy"]["databases"], ["credentialBroker"])
+                self.assertNotIn("private details", json.dumps(result))
+        config, responses = fixtures()
+        config["credentialBroker"] = {"zoneRedundant": False}
+        config["portalAuthentication"] = {"zoneRedundant": False}
+        result, runner = self.check(config, responses)
+        self.assertEqual(result["sqlZoneRedundancy"]["status"], "not-requested")
+        self.assertFalse(any("/providers/Microsoft.Sql/" in argument for call in runner.calls for argument in call))
+
+    def test_automatic_broker_sql_decides_only_for_the_exact_supported_sku(self):
+        cases = (
+            (True, True, {}, True),
+            (False, True, {}, False),
+            (True, False, {}, False),
+            (True, None, {}, None),
+            (None, True, {}, None),
+            (False, True, {"capacity": 4}, None),
+            (True, True, {"name": "GP_Standard"}, None),
+            (True, True, {"family": "different"}, None),
+        )
+        for subscription_allowed, sku_allowed, sku_overrides, expected in cases:
+            with self.subTest(subscription=subscription_allowed, sku=sku_allowed, overrides=sku_overrides):
+                config, responses = fixtures()
+                config["credentialBroker"] = {"zoneRedundant": "auto", "sqlTier": "GeneralPurpose",
+                                              "sqlSkuName": "GP_Gen5_2", "sqlCapacity": 2}
+                sku = {"name": "GP_Gen5", "family": "Gen5", "capacity": 2, **sku_overrides}
+                objective = {"name": "GP_Gen5_2", "status": "Default", "sku": sku}
+                if sku_allowed is not None:
+                    objective["zoneRedundant"] = sku_allowed
+                capabilities = {"supportedServerVersions": [{"name": "12.0", "supportedEditions": [
+                    {"name": "GeneralPurpose", "supportedServiceLevelObjectives": [objective]},
+                ]}]}
+                if subscription_allowed is not None:
+                    capabilities["isZoneResilientProvisioningAllowed"] = subscription_allowed
+                responses["sql-capabilities"] = capabilities
+                report, runner = self.check(config, responses)
+                result = report["sqlZoneRedundancy"]
+                self.assertIs(result.get("brokerZoneRedundant"), expected)
+                if expected is None:
+                    self.assertEqual(report["status"], "blocked")
+                    self.assertEqual(self.codes(report), {"SQL_BROKER_ZONE_REDUNDANCY_UNVERIFIED"})
+                    self.assertEqual(len(runner.calls), 1)
+                else:
+                    self.assertEqual(report["status"], "verified")
+                    self.assertEqual(result["brokerDecisionSource"], "subscription-location-capabilities")
+
+    def test_automatic_broker_sql_preserves_known_live_mode(self):
+        for live_mode in (True, False):
+            with self.subTest(live_mode=live_mode):
+                config, responses = fixtures()
+                config["credentialBroker"] = {"zoneRedundant": "auto"}
+                runner = Runner(responses)
+                report = capacity.verify_capacity(config, runner, existing_broker_sql_zone_redundant=live_mode)
+                self.assertEqual(report["status"], "verified")
+                result = report["sqlZoneRedundancy"]
+                self.assertIs(result["brokerZoneRedundant"], live_mode)
+                self.assertEqual(result["brokerDecisionSource"], "existing-database")
+                self.assertFalse(any("/providers/Microsoft.Sql/" in argument for call in runner.calls for argument in call))
 
     def allocated(self, config):
         prefix = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/rg-test-egakumi"

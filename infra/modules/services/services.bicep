@@ -1,4 +1,4 @@
-// Key Vault、Foundry と共有プロジェクト、Document Intelligence、内部 APIM を作成します。
+// Key Vault、用途別の Foundry とプロジェクト、Document Intelligence、内部 APIM を作成します。
 // サービス本体の作成と、通信・権限・API 公開は分離しています。公開準備中の API は拒否します。
 // Key Vault と各 AI アカウントの通常データ通信は後続の Private Endpoint と Azure RBAC を使います。
 // APIM の管理処理に必要な Key Vault の trusted services 例外だけを条件付きで許可します。
@@ -20,6 +20,8 @@ param tags object
 param tenantId string = subscription().tenantId
 @description('内部 APIM 専用サブネットの ID。APIM はこの中にプライベート入口を持ちます。')
 param apimSubnetId string
+@description('ネットワーク用リソースグループで作成したAPIM管理用の固定公開IPのID。')
+param apimManagementPublicIpId string
 @description('APIM の API 提供者として表示する組織名。')
 param publisherName string
 @description('APIM の提供者連絡先メールアドレス。')
@@ -43,16 +45,16 @@ param vaultSkuName string = 'standard'
 param vaultRetentionDays int = 90
 @description('Key Vault の完全削除保護を有効にするか。一度有効にすると保持期間中は無効化できません。')
 param vaultPurgeProtection bool = true
-@description('Foundry プロジェクトのテレメトリー送信先。接続設定だけで Agent は作成しません。')
+@description('language 用 Foundry プロジェクトのテレメトリー送信先。')
 param applicationInsightsResourceId string = ''
 @secure()
 @description('先に作成した Application Insights の実際の接続文字列。認証用 credential ではなく、Foundry 接続の必須 metadata に渡します。公開パラメーターへ転記しません。')
 param applicationInsightsConnectionString string = ''
 @description('新規配備するモデル名・版・SKU・容量。正式な初回構築では配備前に確認した最小値を使います。')
 param modelDeployments array = []
-@description('Foundry 共有プロジェクトの画面上の表示名。物理リソース名とは分けて管理します。')
+@description('用途別 Foundry プロジェクトの表示名の共通部分。')
 param projectDisplayName string = 'egakumi'
-@description('Foundry 共有プロジェクトの用途説明。モデルや Agent をどの目的で配置するかを示します。')
+@description('用途別 Foundry プロジェクトの共通の説明。')
 param projectDescription string = 'Shared project for model, agent, and tool capabilities.'
 
 var vaultProperties = union({
@@ -97,7 +99,7 @@ var foundryAccountProperties = union(privateAiAccountProperties, {
   restrictOutboundNetworkAccess: false
 })
 
-// 対話モデル・テキスト PII API・共有プロジェクトを配置する Foundry アカウント。
+// 対話モデルとテキスト PII API を配置する Foundry アカウント。
 resource foundryLanguage 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: names.foundryLanguage
   location: foundryLocation
@@ -118,14 +120,14 @@ resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2025-06-01' 
   properties: union(privateAiAccountProperties, { customSubDomainName: names.documentIntelligence })
 }
 
-// 共有用途の初期プロジェクト。Agent 本体や個別業務のコードはここでは作成しません。
+// 対話用の初期プロジェクト。Agent 本体や個別業務のコードはここでは作成しません。
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundryLanguage
-  name: names.project
+  name: names.projects.language
   location: foundryLocation
   tags: tags
   identity: { type: 'SystemAssigned' }
-  properties: { displayName: projectDisplayName, description: projectDescription }
+  properties: { displayName: '${projectDisplayName} (language)', description: projectDescription }
 }
 
 // 新規モデルを順番に配備。正式手順の再実行では、事前検査で照合した既存配備を入力から除きます。
@@ -152,12 +154,16 @@ module modelFoundries './model-foundry.bicep' = [for account in additionalFoundr
   name: 'foundry-${account.suffix}'
   params: {
     accountName: names[account.key]
+    projectName: names.projects[account.suffix]
+    projectDisplayName: '${projectDisplayName} (${account.suffix})'
+    projectDescription: projectDescription
     location: foundryLocation
     tags: tags
     accountProperties: foundryAccountProperties
     modelDeployments: filter(modelDeployments, model => (model.?foundry ?? 'foundryLanguage') == account.key)
     auditProperties: diagnosticSettingProperties['foundry-${account.suffix}-logs']
     usageProperties: diagnosticSettingProperties['foundry-${account.suffix}-usage']
+    projectAuditProperties: diagnosticSettingProperties['foundry-${account.suffix}-project-logs']
   }
 }]
 
@@ -165,10 +171,11 @@ module modelFoundries './model-foundry.bicep' = [for account in additionalFoundr
 // AppInsights category が要求する ProjectManagedIdentity を明示します。
 // 送信先の ARM ID と接続文字列を metadata に登録します。接続文字列は認証用の
 // credential ではなく送信先情報としても必須です。認証には Project MI を使います。
+// 接続名はプロジェクトの ARM ID に基づき、別プロジェクトの接続名との重複を防ぎます。
 // https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/foundry-autopilot-agent/infra/modules/project.bicep
 resource appInsightsConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = if (!empty(applicationInsightsResourceId)) {
   parent: project
-  name: 'application-insights'
+  name: 'appi-${uniqueString(project.id)}'
   properties: {
     category: 'AppInsights'
     // Azure の実 API と現行管理 SDK が受け付ける値。2025-06-01 の Bicep 型定義は未追随です。
@@ -186,21 +193,6 @@ resource appInsightsConnection 'Microsoft.CognitiveServices/accounts/projects/co
   dependsOn: [models]
 }
 
-// 内部 APIM の Azure 管理通信に使う IP。業務 API は AppGW を経由します。
-// ゾーン対応リージョンではゾーン指定を省略した Standard IP もゾーン冗長です。
-// https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#availability-zone
-resource apimManagementIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
-  name: 'pip-${names.apim}-management'
-  location: location
-  tags: tags
-  sku: { name: 'Standard', tier: 'Regional' }
-  properties: {
-    publicIPAllocationMethod: 'Static'
-    publicIPAddressVersion: 'IPv4'
-    dnsSettings: { domainNameLabel: names.apim }
-  }
-}
-
 // 内部 VNet モードの APIM。公開 API は AppGW 側から受け、バックエンドには APIM 自身の MI で認証します。
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
   name: names.apim
@@ -216,7 +208,7 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
     publisherEmail: publisherEmail
     virtualNetworkType: 'Internal'
     virtualNetworkConfiguration: { subnetResourceId: apimSubnetId }
-    publicIpAddressId: apimManagementIp.id
+    publicIpAddressId: apimManagementPublicIpId
     publicNetworkAccess: 'Enabled'
     developerPortalStatus: 'Disabled'
     // 他用途の既存domainはowned GETから保持し、旧gRPC専用domainは後処理で照合して撤去します。
@@ -321,5 +313,15 @@ output foundryWorkflowEndpoint string = modelFoundries[2].outputs.endpoint
 output documentIntelligenceEndpoint string = 'https://${documentIntelligence.name}.cognitiveservices.azure.com'
 output foundryLanguageOpenAiEndpoint string = 'https://${foundryLanguage.name}.openai.azure.com'
 output projectEndpoint string = 'https://${foundryLanguage.name}.services.ai.azure.com/api/projects/${project.name}'
+output foundryProjects object = {
+  language: {
+    id: project.id
+    name: project.name
+    endpoint: 'https://${foundryLanguage.name}.services.ai.azure.com/api/projects/${project.name}'
+  }
+  audio: modelFoundries[0].outputs.project
+  creative: modelFoundries[1].outputs.project
+  workflow: modelFoundries[2].outputs.project
+}
 output apimGatewayHost string = '${apim.name}.azure-api.net'
 output apimPrivateIpAddresses array = apim.properties.privateIPAddresses

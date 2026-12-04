@@ -5,6 +5,7 @@ param resourceStem string
 param tags object
 param workspaceName string
 param actionGroupId string
+param notificationIdentityId string
 param certificateType string
 param environmentResourceId string
 param workerContainerName string
@@ -31,7 +32,10 @@ resource notification 'Microsoft.Insights/scheduledQueryRules@2026-03-01' = {
   location: location
   kind: 'SimpleLogAlert'
   tags: tags
-  identity: { type: 'SystemAssigned' }
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${notificationIdentityId}': {} }
+  }
   properties: {
     displayName: '${certificateType} maintenance result'
     description: 'Informational result of scheduled certificate maintenance'
@@ -44,15 +48,5 @@ resource notification 'Microsoft.Insights/scheduledQueryRules@2026-03-01' = {
       actionGroups: [actionGroupId]
       actionProperties: { 'Email.Subject': '[証明書の正常通知] ${resourceStem} / ${certificateType}' }
     }
-  }
-}
-
-resource logsReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(workspace.id, notification.id, 'Log Analytics Reader')
-  scope: workspace
-  properties: {
-    principalId: notification.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '73c42c96-874c-492b-b04d-ab87d138a893')
   }
 }

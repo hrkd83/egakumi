@@ -4,10 +4,13 @@
 生成するARMのoperationName条件と、共通の終端状態・通知先の配線を検査する。
 Azureへのデプロイや、実際の通知到着はこのローカル試験では確認しない。
 """
-from tests.support.bicep_helpers import compile_bicep
-
+from collections import Counter
+import json
+import re
 import unittest
+
 from tests import REPOSITORY
+from tests.support.bicep_helpers import compile_bicep
 
 
 CORE = REPOSITORY
@@ -84,6 +87,16 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         self.assertIn("ResponseCode between (500 .. 599)", query)
         rule = next(item for item in self.variables["baseQueryDefinitions"] if item["key"] == "api-failure-rate")
         self.assertEqual(rule["query"], "[variables('failureRateQuery')]")
+
+    def test_log_query_union_uses_parenthesized_empty_inputs(self):
+        rendered = json.dumps(self.variables)
+        tables = re.findall(r"union isfuzzy=true (\w+), \(datatable\([^)]*\)\[\]\)", rendered)
+        self.assertEqual(Counter(tables), {
+            "ApiManagementGatewayLogs": 2,
+            "ContainerAppConsoleLogs": 2,
+            "AZMSArchiveLogs": 1,
+            "AGWAccessLogs": 1,
+        })
 
 
 if __name__ == "__main__":

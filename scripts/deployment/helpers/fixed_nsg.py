@@ -18,6 +18,7 @@ from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
 API = '2025-01-01'
+ACA_ENVIRONMENT_API = '2025-07-01'
 ROOT = Path(__file__).resolve().parents[3]
 CATALOG_DIRECTORY = ROOT / 'infra/modules/network/nsg'
 NSG_TYPE = 'Microsoft.Network/networkSecurityGroups'
@@ -439,8 +440,9 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                     for key in ('portal', 'broker', 'audit') if key in subnet_groups]
     for key, suffix in environments:
         if not required('ips', key): continue
+        # Use the API that returns publicNetworkAccess for internal ACA environments.
         environment = _read(config, transport, service_prefix + 'Microsoft.App/managedEnvironments/cae-' + stem + suffix,
-                            'Microsoft.App/managedEnvironments')
+                            'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API)
         configuration = environment['properties'].get('vnetConfiguration')
         if (not isinstance(configuration, dict) or configuration.get('internal') is not True
                 or str(configuration.get('infrastructureSubnetId', '')).casefold() != subnet_ids[key].casefold()):

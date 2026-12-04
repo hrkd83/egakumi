@@ -50,6 +50,7 @@ class SplitCliTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(CORE / relative, target)
         self.options = profile_options("dev", CORE)
+        self.options["monitoring"]["auditImmutabilityMode"] = "Locked"
         self.parameters = json.loads((CORE / "params/dev.example.json").read_text())
         self.parameters.pop("capacity")
         bind_credential_fixture_id(self.parameters)

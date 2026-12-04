@@ -39,7 +39,7 @@ azd auth login --tenant-id "$DEPLOY_TENANT_ID"
 azd auth login --check-status
 ```
 
-`az` と `azd` の両方に同じ配備者アカウントでログインし、Tenant／Subscriptionがparamsと一致することを確認します。Event Hubs Captureを作成する際に必要な監査Storageの権限は `az` にログインした配備者を対象に確認し、実際の構築では `azd` の認証情報を使います。`DEPLOY_LOCATION`はネットワーク等の配置先で、Foundryの配置先はparamsの別項目です。
+`az` と `azd` の両方に同じ配備者アカウントでログインし、Tenant／Subscriptionがparamsと一致することを確認します。`DEPLOY_LOCATION`はネットワーク等の配置先で、Foundryの配置先はparamsの別項目です。
 
 ## 5-3. azd環境を作る
 
@@ -54,28 +54,6 @@ azd env set AZURE_LOCATION "$DEPLOY_LOCATION"
 
 同じcloneの作業を再開する場合は、既存環境を確認して`azd env select "$DEPLOY_ENVIRONMENT"`を使います。別環境の値を上書きしません。選択と入力は`.azure/`へ保存されますが、ローカルparams・secretの代わりにはなりません。
 
-### 資源を作らずに追加確認する場合
-
-構築の `preprovision` は、Azure CLI のテナントとサブスクリプションを照合し、配備に必要なリソースプロバイダーを確認・登録します。本文監査で使う `Microsoft.EventHub` も対象です。登録中のものは完了を待ちます。
-
-プロバイダー登録だけを先に実行する場合は、次のコマンドでフックと同じ登録処理を呼びます。ローカルの params から環境名・サブスクリプション ID・テナント ID を読み、通常構築と同じ環境ロックを使います。登録要求を送ったプロバイダーと、登録済みであることを確認した一覧が JSON で出力されます。
-
-```sh
-python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
-```
-
-次の読取検査は任意です。同じ設定で、現在の利用枠とVMイメージ・モデルの提供を確認します。
-
-```sh
-python3 scripts/deployment/lifecycle.py capacity
-```
-
-結果は `.local/<environment>/state/capacity.json` です。Foundry の新規配備では、指定リージョンで一般提供（GA）版がある SKU を `DataZoneStandard`、`GlobalStandard`、`Standard` の順で選び、その SKU で提供されている最新の GA 版を使います。選んだ版・SKU の最小容量、クォータの残り、配備可能量を確認します。カタログを全件確認して該当する GA 版がないモデルは、`models` に `action: skip` と理由を記録します。カタログを取得できない場合、GA や版の順序を判定できない場合、選んだ版・SKU のクォータや容量が不足する場合は、`issues` に理由を記録して検査を停止します。構築時は必要なリソースプロバイダーを登録してからこの検査を実行します。 [Foundryの容量とクォータ](../reference/configuration/capacity/foundry.md)
-
-管理VMでホスト暗号化を使う標準構成では、`preprovision` が機能 `Microsoft.Compute/EncryptionAtHost` の登録とComputeプロバイダーへの反映も確認します。合計30分の待機を超えた場合や権限不足で止まった場合は、対象サブスクリプションの登録状態を確認します。
-
-`verified` は、調べたモデル・VMイメージ・利用枠の範囲で確認が完了したことを示します。実際の配備結果は5-5で確認します。
-
 ## 5-4. azd upを実行する
 
 `azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
@@ -83,6 +61,22 @@ python3 scripts/deployment/lifecycle.py capacity
 基盤構築担当者がDNS用サブスクリプションのゾーン一覧とチャレンジ用CNAMEを読み取れること、公開ゾーンのAエイリアスを設定・読み戻しできること、証明書用のACA Jobに既存のUAMIを割り当てられることを確認します。UAMIの割り当てに使える組み込みロールは `Managed Identity Operator` です。`azd up` はゾーンとCNAMEを読み戻し、不足や不一致があれば構築前に停止します。 [DNSの照合結果](02-public-dns.md) · [UAMIの確認結果](03-dns-identity.md)
 
 監視通知先にAzureから確認メールが届いたら、構築中でも送信から30分以内にリンクとOTPで確認します。異常通知の `ag-<stem>-ops` と証明書の正常通知の `ag-<stem>-cert` が対象です。期限切れの場合はAzureポータルの対象Action Groupの「概要」→「通知」→「再送信」を使います。 [証明書Jobの正常通知](../operations/secrets-and-certificates.md#証明書-job-の正常通知を確認する)
+
+`azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、VMイメージやモデルの提供状況と利用枠を確認します。
+
+標準プロファイルは、Broker DB を初回に作成する際、対象サブスクリプション・リージョンと選択した SKU の両方で利用可能な場合にゾーン冗長を有効にします。Azure が利用不可と明示した場合は無効で作成し、可否を判定できない場合は配備を停止します。再配備では既存 DB のゾーン冗長設定を確認して維持します。判定は `capacity.json` の `sqlZoneRedundancy` に記録します。ゾーン冗長が要件の環境では、必要に応じて SQL Database の「ゾーン冗長アクセス（Availability Zones）」を申請してください。 [Azure SQL Database のクォータ申請](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/quota-increase-request?view=azuresql#ゾーン冗長アクセス)
+
+監視基盤の配備では、資材が定義した診断設定の分類と転送先を検査します。Azure Policy などが作成する共通基盤への診断設定は、共通基盤側で管理します。 [監査ログの変換範囲](../testing/log-privacy.md#企業共通監査の別workspace)
+
+公開 TLS と Firewall CA の正常通知には、それぞれ専用のマネージド ID を使います。先行する監視基盤の配備で、構築対象の Log Analytics ワークスペースの `ContainerAppConsoleLogs` テーブルに読み取りを限定して付与し、その後に通知ルールを作成します。 [ログ検索アラートの読み取り権限](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-troubleshoot-log#the-query-couldnt-be-validated-since-you-need-permission-for-the-logs)
+
+### 本文監査の初回構築
+
+`azd up` は、監査 Storage と Event Hubs 名前空間を作成してから、Azure CLI の配備者で Capture を設定します。配備者の書き込み権限が不足している場合は、プラットフォーム監査 Storage アカウント1件に `Storage Blob Data Owner` を一時付与し、権限の反映を確認してから Capture を配備します。既存の権限で足りる場合はその権限を使います。 [Captureの配備に必要な権限](https://learn.microsoft.com/azure/event-hubs/event-hubs-capture-overview#azure-storage-account-as-a-destination)
+
+資材は、Capture の配備が成功・失敗したどちらの場合も、今回付与した割り当てを回収し、削除を読み戻します。中断で回収を確認できなかった場合は、次回の `azd up` が保護された記録と Azure の割り当てを照合して回収します。
+
+本文アーカイブは、Capture の有効化と一時権限の回収を確認してから、保持ポリシーを適用します。Azure は Capture の有効化時に保存先を検査します。保持ポリシーの適用と読み戻しが終わった後に、監査中継に送信権限を付与して配備します。 [Capture の保存先の要件](https://learn.microsoft.com/azure/event-hubs/event-hubs-capture-overview#azure-storage-account-as-a-destination)
 
 ```sh
 azd up --environment "$DEPLOY_ENVIRONMENT"
@@ -94,26 +88,36 @@ echo "終了コード: $?"
 ## 5-5. 基盤構築の完了を確認する
 
 1. 基盤構築コマンドの終了コードが `0` であることと、今回の `postprovision` の成功を確認します。
-2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つとDocument Intelligence専用リソースを対象環境と照合します。`foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow`、`documentIntelligence` の対応を確認し、`proj-<stem>` はlanguage用Foundryの配下で確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
+2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
-4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は両公開名のTLS証明書を確認してから、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。
+4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](16-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 
+管理VMのパッチ診断は、VMが公開する対応カテゴリだけを基盤のLog Analyticsに送ります。パッチの評価・適用履歴はAzure Update Managerで確認できます。 [パッチ履歴の確認](https://learn.microsoft.com/azure/update-manager/query-logs)
+
 `state/latest.json` の `foundryModels` で、配備後に読み戻して確認したモデルの配備名・版・SKU を確認します。`skippedFoundryModels` には未提供のモデルと理由が入ります。`capacity.json` は事前検査時点の計画です。
 
-### 本文監査の初回構築
+### 本文監査と配備用ロールの回収を確認する
 
-1. 空の環境で `azd up` を実行すると、最初に監視リソースとプラットフォーム監査Storageが作成されます。Captureの作成時には、Azure配備に使う本人またはサービスプリンシパルへ、そのStorageアカウントに限って **Storage Blob Data Owner** を一時付与します。権限不足の案内が出たときは、Azureポータルで対象を確認して付与し、反映後に同じ環境で `azd up` を再開します。 [Captureの配備者に必要な権限](https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-capture-overview#azure-storage-account-as-a-destination)
-2. コマンドの完了後、`state/latest.json` の `payloadAuditBootstrap` に中継と索引Jobの配備結果があること、App Gatewayが監査中継の実プローブを `Healthy` と確認してから公開DNSを登録したことを確認し、一時付与したロールを回収します。
+1. `state/latest.json` の `outputs.payloadAuditBootstrap` に中継と索引Jobの配備結果があることと、App Gatewayが監査中継の実プローブを `Healthy` と確認してから公開DNSを登録したことを確認します。
+2. Event HubsでCaptureが有効になり、プラットフォーム監査Storageの `gateway-audit-payload` コンテナーが保存先、`id-<stem>-audit-capture` が実行用マネージドIDに設定されていることを確認します。このIDにコンテナー限定で割り当てた `Storage Blob Data Contributor` を稼働中の書き込みに使います。
+3. `state/payload-audit-capture.json` と今回の構築ログで、Capture の配備結果を確認します。一時付与した場合は `state/capture-deployment-role.json` で、該当する割り当てが Azure 上から削除されたことを確認します。
 
 ## 失敗した場合
 
 エラーが出た段階・配備名・エラーコード・correlation IDを控え、秘密値を含めず原因を確認します。失敗した配備やAzure側の利用制限は、同じコマンドを繰り返す前に対象工程の配備状態を確認します。既存モデルの更新失敗では、旧モデルが稼働している可能性もあるため、状態だけで自動削除しません。
 
-失敗した工程の終了コードを確認し、原因を修正してから次の工程へ進みます。作成済みの基盤と記録を保持し、基盤で失敗した場合は同じ環境の入力で`azd up`を再試行します。
+失敗した工程の終了コードと配備記録を保護領域に保存します。対象の Azure 操作が完了したことを確認し、資材または入力を修正してから再開します。
+
+- 修正した資材の再適用で必要な構成に揃う場合は、同じ環境の入力と配備記録で `azd up` を再試行します。
+- 新規構築の検証で、途中まで作った設定が再適用後も残り、移行処理や旧設定の判別が必要になる場合は、今回作成した資源の所有と依存関係を確認してから、撤去と新規構築を行います。入力と証跡を保護保存し、監査保持や削除保護が有効な資源はその保護条件に従います。 [撤去と再構築の手順](../operations/teardown.md#撤去する)
+
+Capture の一時ロールの回収が済んでいない場合は、構築ログと保護記録から割り当てを確認し、同じ環境で再実行して回収を確認します。構築を中止する場合は、対象 Storage の IAM で記録された割り当てを照合して回収し、削除を証跡に残します。
 
 APIMのドメイン配備でAzureの操作が進行中なら、その操作の完了を待ちます。公開TLSの発行や非公開ACRへの到達性で停止した場合は、証明書用Jobの記録を確認します。 [APIMの更新仕様](https://learn.microsoft.com/azure/api-management/configure-custom-domain) · [証明書用Jobの再開条件](../operations/certificate-jobs.md)
+
+Firewall CA の初回 Job で停止した場合は、対象の Job の実行履歴を開き、失敗した実行のコンソールログを確認します。`Firewall CA execution failed.` に続く処理名、HTTP ステータス、Azure エラーコードを証跡に控えます。Azure が詳細コードを返した場合は、Blob のアクセス権や Private Endpoint のどちらを調べるかの判断に使えます。
 
 ### Firewall CA の定期更新の配備を再開する
 
