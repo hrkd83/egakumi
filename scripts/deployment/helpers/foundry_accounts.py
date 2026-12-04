@@ -14,6 +14,7 @@ FOUNDRY_DEPLOYMENT_LIMIT = 32
 FOUNDRY_STANDARD_SKUS = ("DataZoneStandard", "GlobalStandard", "Standard")
 FOUNDRY_SKIP_REASONS = ("model-not-listed", "no-ga-version", "configured-sku-not-listed")
 DOCUMENT_ACCOUNT_KEY = "documentIntelligence"
+# The Private Endpoint suffixes are independent of the account name prefixes.
 AI_ACCOUNT_SUFFIXES = {**FOUNDRY_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY: "-document"}
 AI_ACCOUNT_KEYS = tuple(AI_ACCOUNT_SUFFIXES)
 
@@ -65,7 +66,9 @@ def published_foundry_models(config: dict, state: dict) -> list[dict]:
 
 
 def ai_account_name(stem: str, key: str) -> str:
-    return f"aif-{stem}{AI_ACCOUNT_SUFFIXES[key]}"
+    if key == DOCUMENT_ACCOUNT_KEY:
+        return f"di-{stem}"
+    return f"aif-{stem}{FOUNDRY_ACCOUNT_SUFFIXES[key]}"
 
 
 def ai_account_names(stem: str) -> dict[str, str]:

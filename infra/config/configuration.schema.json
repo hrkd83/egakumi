@@ -355,7 +355,7 @@
           "type": "string",
           "minLength": 1,
           "default": "egakumi",
-          "description": "Foundryプロジェクトの表示名。リソース識別名は基盤命名規則から別に作成します。"
+          "description": "用途別Foundryプロジェクトの表示名の共通部分。表示名にはlanguage、audio、creative、workflowの用途を添えます。"
         },
         "projectDescription": {
           "type": "string",
@@ -1226,7 +1226,8 @@
           "default": 14
         },
         "zoneRedundant": {
-          "type": "boolean",
+          "type": ["boolean", "string"],
+          "enum": [true, false, "auto"],
           "default": false
         },
         "backupRedundancy": {

@@ -22,7 +22,7 @@ Portal認証とGateway OBOは基盤で作成した用途別マネージドIDの�
 ## 標準設定を調整する場合
 
 1. FirewallのSKU・IDPS、AppGW／APIM／VM等のSKUとゾーンを確認する。Firewallの全環境はPremiumで、IDPSはDeny（Alert and Deny）から開始する。
-2. [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) でモデル候補を確認し、API 正本の許可モデルと対応させる。版と SKU は [構築前の容量確認](../../setup/05-build-infra.md#資源を作らずに追加確認する場合) の結果で確認する。
+2. [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) でモデル候補を確認し、API 正本の許可モデルと対応させる。版と SKU は [容量の事前確認](../../operations/deployment.md#容量の事前確認) の結果で確認する。
 3. 音声等の利用機能、WAF上限、回数制限、監査保持、削除保護、証明書更新の動作を確認する。通常HTTP／HTTPSの入口保護と、初期NSGの固定集合を確認する。
 4. 同じparamsでローカル検査し、整合を確認する。
 
@@ -49,7 +49,7 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 
 `[]`は空配列、`{}`は空オブジェクトです。両ファイルの`$schema`はエディター補助、`$comment`は説明で、Azureへ送信しません。
 
-初期Projectの表示名は`egakumi`、実リソース名は`proj-<環境>-<製品>`です。表示名とリソース名は[MicrosoftのProject定義](https://learn.microsoft.com/en-us/azure/templates/microsoft.cognitiveservices/2025-06-01/accounts/projects)でも別の属性です。
+4つの初期プロジェクトの実リソース名は `proj-<環境>-<製品>-<用途>` です。既定の表示名は `egakumi (language)` のように用途を添えます。 [Microsoftのプロジェクト定義](https://learn.microsoft.com/en-us/azure/templates/microsoft.cognitiveservices/2025-06-01/accounts/projects)
 
 #### 環境の標準ファイル
 
@@ -103,8 +103,8 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.vaultSkuName` | `"standard"` | Key Vaultのstandard/premium。 |
 | `services.vaultRetentionDays` | 全環境：`90` | Key Vault論理削除の保持日数、7〜90。 |
 | `services.vaultPurgeProtection` | 全環境：`true` | Key Vaultの完全削除保護。trueは保護。撤去でも保護を回避しない。 |
-| `services.projectDisplayName` | `"egakumi"` | language用Foundry `aif-<環境>-<製品>-language` に作る共有プロジェクトの表示名。実リソース名は `proj-<環境>-<製品>`。 |
-| `services.projectDescription` | `"Shared project for model, agent, and tool capabilities."` | 初期Projectの説明。 |
+| `services.projectDisplayName` | `"egakumi"` | 4つの Foundry プロジェクトの表示名の共通部分。各プロジェクトで `(language)`、`(audio)`、`(creative)`、`(workflow)` を添える。 |
+| `services.projectDescription` | `"Shared project for model, agent, and tool capabilities."` | Foundry プロジェクトの共通の説明。 |
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
 | `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
@@ -197,17 +197,17 @@ APIの初回公開は標準定義を使います。Azureポータルから業務
 
 #### 監視・監査（monitoring）
 
-FoundryのApplication Insights接続は、`AppInsights` category専用の`ProjectManagedIdentity`認証を使います。`AAD`という汎用名は、この接続種別ではサービスに拒否されます。接続先のARM IDに加え、metadataには`ApiType`・`ResourceId`・`ApplicationInsightsConnectionString`の3項目を登録します。接続文字列は先に作成したApplication Insightsから取得し、secureなモジュール引数で渡します。これは送信先を特定する情報であり、connectionの認証用credentialは作りません。[Microsoft公式Bicepの接続例](https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/foundry-autopilot-agent/infra/modules/project.bicep)
+Application Insights は language 用の Foundry プロジェクト `proj-<環境>-<製品>-language` に接続します。接続名は `appi-` にプロジェクトの ARM ID から生成した識別子を付けます。認証には `AppInsights` category 専用の `ProjectManagedIdentity` を使います。`AAD`という汎用名は、この接続種別ではサービスに拒否されます。接続先のARM IDに加え、metadataには`ApiType`・`ResourceId`・`ApplicationInsightsConnectionString`の3項目を登録します。接続文字列は先に作成したApplication Insightsから取得し、secureなモジュール引数で渡します。これは送信先を特定する情報であり、connectionの認証用credentialは作りません。 [プロジェクト接続の名前の仕様](https://learn.microsoft.com/en-us/rest/api/aifoundry/accountmanagement/project-connections/create?view=rest-aifoundry-accountmanagement-2025-06-01#uri-parameters) · [Microsoft公式Bicepの接続例](https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/foundry-autopilot-agent/infra/modules/project.bicep)
 
-`useWorkspaceManagedIdentity:true`はARMのフィールド名で、ここではFoundry projectのMIを使う接続です。資材の`monitoring-bindings.bicep`は、そのproject MIへ対象Application Insightsの組み込み`Monitoring Metrics Publisher`を明示的に付与します。接続の作成と実際のtrace送信は別判定です。[公式のEntra trace送信要件](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-ingestion-entra-authentication)
+`useWorkspaceManagedIdentity:true` は ARM のフィールド名で、ここでは language プロジェクトのマネージド ID を使います。資材の `monitoring-bindings.bicep` は、この ID に対象 Application Insights の組み込みロール `Monitoring Metrics Publisher` を付与します。接続の作成と実際のtrace送信は別判定です。[公式のEntra trace送信要件](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-ingestion-entra-authentication)
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
 | `monitoring.retentionInDays` | `90` | Log Analytics保持日数、90〜730。 |
 | `monitoring.workspaceDailyQuotaGb` | `-1` | 日次取り込み上限、GB。-1は上限なし。 |
 | `monitoring.auditStorageSku` | 全環境：`"Standard_GRS"` | 監査Storageの冗長化SKU。 |
-| `monitoring.auditImmutabilityMode` | 全環境：`"Locked"` | Disabled/Unlocked/Locked。Lockedは保持期間中解除できず、撤去が停止する。 |
-| `monitoring.auditRetentionDays` | `prod` は `2557`、`stg` と `dev` は `21` | 監査Blobの不変保護期間と本文監査索引を作成後の日数で削除する条件に使う。監査本文はWORMの保護期限後に運用で削除する。Disabled時は不変保護ポリシーを適用しない。 |
+| `monitoring.auditImmutabilityMode` | `prod` は `"Locked"`、`stg` と `dev` は `"Unlocked"` | 本番は不可逆の保持ロックを設定する。検証環境は撤去時に設定と一致する `Unlocked` ポリシーを解除する。[撤去手順](../../operations/teardown.md#撤去する) |
+| `monitoring.auditRetentionDays` | `prod` は `2557`、`stg` と `dev` は `21` | 監査Blobの保持ポリシーと、本文監査索引を作成後の日数で削除する条件に使う。監査本文は通常運用で設定期間を過ぎてから削除する。 |
 | `monitoring.auditPayloadTiers` | `prod` は `1`・`1095`・`30`、`stg` と `dev` は `1`・`16`・`2` | `coldAfterCreationDays` はColdへ移すまでの作成後日数。`archiveAfterModificationDays` と `archiveAfterTierChangeDays` はArchiveへ移すために両方満たす最終更新後・最終層変更後の日数。 |
 | `monitoring.appInsightsDailyCapGb` | `100` | Application Insightsの日次上限。Log Analyticsの上限と独立する。 |
 | `monitoring.appInsightsIngestionWarningGb` | `80` | 日次取り込み量の警告値。課金停止上限ではない。 |

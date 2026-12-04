@@ -23,6 +23,7 @@ param foundryLocation string
 param tags object = {}
 @secure()
 param certificateNotificationContact object
+param certificateNotificationPrincipalIds string[]
 @minValue(90)
 @maxValue(730)
 @description('Log Analytics 内の検索用ログ保持日数。監査 Storage の保管期間とは別です。')
@@ -99,6 +100,20 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     ...(!empty(existingWorkspaceDataCollectionRuleResourceId) ? { defaultDataCollectionRuleResourceId: existingWorkspaceDataCollectionRuleResourceId } : {})
   }
 }
+
+// Simple Log Alert の作成時に検証されるため、監視準備中に専用 ID へ直接割り当てます。
+var certificateNotificationReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3b03c2da-16b3-4a49-8834-0f8130efdd3b')
+resource certificateNotificationReaders 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for principalId in certificateNotificationPrincipalIds: {
+  name: guid(workspace.id, principalId, certificateNotificationReaderRoleId)
+  scope: workspace
+  properties: {
+    principalId: principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: certificateNotificationReaderRoleId
+    conditionVersion: '2.0'
+    condition: '(!(ActionMatches{\'Microsoft.OperationalInsights/workspaces/tables/data/read\'})) OR (@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'ContainerAppConsoleLogs\')'
+  }
+}]
 
 resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: 'ag-${resourceStem}-cert'
@@ -319,8 +334,8 @@ resource payloadLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@
 
 // Lock is an explicit storage action, not a writable ARM property. It is performed
 // after compatibility checks by the common deployment workflow for production.
-// WORM 保存保護。Locked は保持期間中に撤去できないため、利用者の設定どおりにのみ構成します。
-resource immutabilityPolicies 'Microsoft.Storage/storageAccounts/blobServices/containers/immutabilityPolicies@2023-05-01' = [for (definition, i) in containerDefinitions: if (auditImmutabilityMode != 'Disabled' && manageAuditImmutabilityPolicies && !contains(map(retainedAuditImmutabilityPolicyIds, policyId => toLower(policyId)), toLower('${containers[i].id}/immutabilityPolicies/default'))) {
+// 本文の保存先は Capture の初期化後、送信権限を付与する前に保護します。
+resource immutabilityPolicies 'Microsoft.Storage/storageAccounts/blobServices/containers/immutabilityPolicies@2023-05-01' = [for (definition, i) in containerDefinitions: if (definition.name != 'gateway-audit-payload' && auditImmutabilityMode != 'Disabled' && manageAuditImmutabilityPolicies && !contains(map(retainedAuditImmutabilityPolicyIds, policyId => toLower(policyId)), toLower('${containers[i].id}/immutabilityPolicies/default'))) {
   parent: containers[i]
   name: 'default'
   properties: {
@@ -393,4 +408,5 @@ output storage object = {
   retentionInDays: auditRetentionDays
   containerIds: payloadAuditEnabled ? concat(containerIds, [payloadSupportContainers[0].id]) : containerIds
   immutabilityPolicyIds: policyIds
+  captureImmutabilityPolicyId: payloadAuditEnabled ? '${accounts[0].id}/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default' : ''
 }

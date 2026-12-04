@@ -6,7 +6,7 @@
 
 新規配備の対象は、カタログで `GenerallyAvailable` と確認でき、モデルの推論・SKU の提供が終了していない版。選んだ SKU に該当する版が1つならその版を採用し、複数なら日付形式は日付順、整数形式は数値順で選ぶ。複数の版を比較できない場合は、候補を記録して構築を止める。 [Foundryのライフサイクル](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements#programmatic-methods-to-check-model-lifecycle-and-deprecation) · [Azureのモデル一覧](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#accountmodel)
 
-カタログを最後まで取得し、対象のモデルが一覧にないか、対象 SKU で使える GA 版がないと確認できた場合は、その候補だけをスキップする。カタログを取得できない場合、必要な情報が欠けている場合、選んだ版・SKU の最小容量やクォータ・配備可能量を確保できない場合は、構築を止める。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限と照合する。同じ利用枠の消費量はアカウントをまたいで合算する。 [構築前の容量確認](../../../setup/05-build-infra.md#資源を作らずに追加確認する場合) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
+カタログを最後まで取得し、対象のモデルが一覧にないか、対象 SKU で使える GA 版がないと確認できた場合は、その候補だけをスキップする。カタログを取得できない場合、必要な情報が欠けている場合、選んだ版・SKU の最小容量やクォータ・配備可能量を確保できない場合は、構築を止める。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限と照合する。同じ利用枠の消費量はアカウントをまたいで合算する。 [容量の事前確認](../../../operations/deployment.md#容量の事前確認) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
 
 構築後は、モデルを使う環境に割り当てられたクォータと必要な処理量を見て、Microsoft Foundryポータルで配備ごとの容量を設定する。この運用上の割当でGatewayの上流を検証する。 [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
 
@@ -18,9 +18,9 @@
 | 音声 | `foundryAudio` | `aif-<stem>-audio` | 5件。Live、Realtime、文字起こし。SpeechとVoice LiveのサービスAPIも接続 |
 | クリエイティブ | `foundryCreative` | `aif-<stem>-creative` | 5件。GPT Image・FLUXによる画像の生成・編集 |
 | 検索・判定 | `foundryWorkflow` | `aif-<stem>-workflow` | 6件。Embedding 3件、Rerank 2件、Decision 1件 |
-| 文書解析 | `documentIntelligence` | `aif-<stem>-document` | モデル配備0件。専用のDocument Intelligence（`FormRecognizer` `S0`）で事前構築済みのOCR・レイアウト解析を提供 |
+| 文書解析 | `documentIntelligence` | `di-<stem>` | モデル配備0件。専用のDocument Intelligence（`FormRecognizer` `S0`）で事前構築済みのOCR・レイアウト解析を提供 |
 
-`<stem>` は `<環境名>-<製品名>`。Private Endpointは `pe-<stem>-foundry-<用途>` とし、用途には `language`、`audio`、`creative`、`workflow`、`document` が入る。各NICはPrivate Endpoint名に `-nic` を付ける。 [Foundryとプロジェクトの配置](../../../operations/foundry.md#foundryとプロジェクトの配置)
+`<stem>` は `<環境名>-<製品名>`。Document Intelligence には Azure の推奨略称 `di` を付ける。各 Foundry アカウントには `proj-<stem>-<用途>` を作り、新しい Foundry ポータルでは対応するプロジェクトから開く。Private Endpointは `pe-<stem>-foundry-<用途>` とし、用途には `language`、`audio`、`creative`、`workflow`、`document` が入る。各NICはPrivate Endpoint名に `-nic` を付ける。 [Azure の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations) · [Foundryとプロジェクトの配置](../../../operations/foundry.md#foundryとプロジェクトの配置)
 
 APIMのバックエンド接続枠は実際の接続先ホストごとに計測する。同じホストのパス、プロジェクト、配備名を変えても接続枠は共有される。各FoundryのPrivate EndpointにはOpenAI・Cognitive Services・Foundry ServicesのPrivate DNSゾーンを関連付ける。documentのPrivate EndpointにはCognitive ServicesのPrivate DNSゾーンを関連付ける。 [FoundryのFQDNとPrivate Endpoint](https://learn.microsoft.com/en-us/azure/foundry/how-to/upgrade-azure-openai#private-network-configuration) · [Private EndpointのDNSゾーン](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-dns)
 

@@ -63,7 +63,10 @@ def public_fixture(profile="dev"):
     parameters = public_parameters(profile)
     parameters["configFile"] = "options.json"
     parameters.pop("capacity")
-    return parameters, profile_options(profile)
+    options = profile_options(profile)
+    # この独立したconfigは標準プロファイルを指定しない。
+    options["monitoring"]["auditImmutabilityMode"] = "Locked"
+    return parameters, options
 
 
 def fixture():
@@ -72,6 +75,7 @@ def fixture():
     # 汎用テストではプロファイルとは別の、固定された合成アドレスと名前を使います。
     reference = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))
     value.pop("capacityProfile")
+    value["credentialBroker"]["zoneRedundant"] = False
     value["environmentName"] = "test"
     value["network"].update(reference["network"])
     value["network"]["subnetPrefixes"].pop("audit", None)

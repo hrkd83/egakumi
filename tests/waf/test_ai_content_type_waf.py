@@ -75,7 +75,7 @@ class AiContentTypeWafTests(unittest.TestCase):
                     self.assertFalse(self.header_is_blocked(value, name))
         condition, _ = self.json_block(self.content_policy(policy(), "g-pii-mcp"))["matchConditions"]
         self.assertFalse(condition["negationConditon"])
-        self.assertEqual(condition["matchValues"], [r"[\s\S]"])
+        self.assertEqual(condition["matchValues"], [r"(?:[\s\S])"])
 
     def test_split_pii_profiles_keep_json_and_do_not_require_headers_for_bodyless_mcp(self):
         paths = {"g-pii-rest": "/tools/pii/v1/redact", "g-pii-mcp": "/tools/pii-v1-mcp/mcp"}
@@ -144,7 +144,7 @@ class AiContentTypeWafTests(unittest.TestCase):
         self.assertEqual((block["ruleType"], block["state"], block["action"]), ("MatchRule", "Enabled", "Block"))
         present, condition = block["matchConditions"]
         self.assertFalse(present["negationConditon"])
-        self.assertEqual(present["matchValues"], [r"[\s\S]"])
+        self.assertEqual(present["matchValues"], [r"(?:[\s\S])"])
         for entry in (present, condition):
             self.assertEqual(entry["matchVariables"], [{"variableName": "RequestHeaders", "selector": "Content-Type"}])
             self.assertEqual(entry["operator"], "Regex")

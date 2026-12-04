@@ -5,7 +5,7 @@ import copy
 import re
 
 from .apim_naming import apim_name
-from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, LANGUAGE_ACCOUNT_KEY, ai_account_name
+from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, ai_account_name
 from .log_privacy import PRIVACY, audit_storage_account_name
 from .key_vault_naming import apim_vault_name, application_vault_name, public_tls_vault_name
 
@@ -21,6 +21,7 @@ SINKS = {"workspaceId", "storageAccountId", "eventHubAuthorizationRuleId", "serv
 APIM_HTTP_LOGS = ("GatewayLogs", "GatewayLlmLogs")
 NSG_LOGS = ("NetworkSecurityGroupEvent", "NetworkSecurityGroupRuleCounter")
 BLOB_LOGS = ("StorageRead", "StorageWrite", "StorageDelete")
+MANAGEMENT_PATCH_LOGS = ("SoftwareUpdateProfile", "SoftwareUpdates")
 
 
 class DiagnosticPreservationError(ValueError):
@@ -117,28 +118,6 @@ def _pairs(properties):
 def _firewall_url_categories(properties):
     return {name for (_, name), entry in _entries(properties.get("logs"), "logs").items()
             if entry["enabled"] and name in FIREWALL_URL_CATEGORIES}
-
-
-def _verify_other_log_routes(transport, item, managed_ids, sensitive_categories, code):
-    """管理外の転送が正規の取り込み変換を迂回する場合、変更せず配備を停止する。"""
-    prefix = item["parentId"] + "/providers/Microsoft.Insights/diagnosticSettings/"
-    response = transport.request("GET", prefix.rstrip("/") + "?api-version=" + API)
-    _need(isinstance(response, dict) and response.get("statusCode") == 200, "diagnostic-log-inventory")
-    body = response.get("body")
-    _need(isinstance(body, dict)
-          and isinstance(body.get("value"), list) and not body.get("nextLink"), "diagnostic-log-inventory")
-    seen = set()
-    for setting in body["value"]:
-        _need(isinstance(setting, dict) and isinstance(setting.get("id"), str)
-              and isinstance(setting.get("name"), str) and setting["name"]
-              and "/" not in setting["name"] and _same(setting.get("type"), "Microsoft.Insights/diagnosticSettings")
-              and _same(setting["id"], prefix + setting["name"]), "diagnostic-log-identity")
-        identifier = setting["id"].casefold()
-        _need(identifier not in seen, "diagnostic-log-duplicate")
-        seen.add(identifier)
-        if identifier not in managed_ids:
-            props = normalized_properties(setting.get("properties"))
-            _need(not (_enabled_logs(props) & sensitive_categories), code)
 
 
 def _enabled_logs(properties):
@@ -252,15 +231,14 @@ def canonical_settings(config, phase, preserve_collection=False):
             logs=["Audit", "RequestResponse"], storage=foundry_storage, region=foundry_region)
         add(f"{diagnostic_key}-usage", account, foundry_type, "2025-06-01", "core-usage",
             logs=["AzureOpenAIRequestUsage"], storage=foundry_storage, region=foundry_region)
+        add(f"{diagnostic_key}-project-logs", f"{account}/projects/proj-{stem}{suffix}", f"{foundry_type}/projects",
+            "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=account,
+            owner_type=foundry_type, region=foundry_region)
     document = resource("svc", foundry_type, ai_account_name(stem, DOCUMENT_ACCOUNT_KEY))
     add("document-audit", document, foundry_type, "2025-06-01", "core-audit",
         logs=["Audit"], storage=foundry_storage, region=foundry_region)
     add("document-metrics", document, foundry_type, "2025-06-01", "core-metrics",
         metrics=["AllMetrics"], region=foundry_region)
-    language = resource("svc", foundry_type, ai_account_name(stem, LANGUAGE_ACCOUNT_KEY))
-    add("foundry-language-project-logs", language + "/projects/proj-" + stem, "Microsoft.CognitiveServices/accounts/projects",
-        "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=language,
-        owner_type="Microsoft.CognitiveServices/accounts", region=foundry_region)
     apim = resource("svc", "Microsoft.ApiManagement/service", apim_name(config))
     add("apim-logs", apim, "Microsoft.ApiManagement/service", "2024-05-01", "core-gateway-logs",
         logs=APIM_HTTP_LOGS, dedicated=True)
@@ -291,17 +269,60 @@ def canonical_settings(config, phase, preserve_collection=False):
         add("audit-event-hubs", resource("monitor", "Microsoft.EventHub/namespaces", "ehns-" + stem + "-audit"),
             "Microsoft.EventHub/namespaces", "2024-01-01", "gateway-audit",
             logs=event_categories, metrics=["AllMetrics"], dedicated=True)
-    management = config.get("management", {})
-    if "AutomaticByPlatform" in (management.get("patchAssessmentMode"), management.get("patchMode")):
-        vm = resource("maint", "Microsoft.Compute/virtualMachines", f"vm-{stem}-mgmt")
-        add("management-patch-logs", vm, "Microsoft.Compute/virtualMachines", "2024-11-01", "core-patch-logs",
-            logs=["SoftwareUpdateProfile", "SoftwareUpdates"])
     add("activity", base, "Microsoft.Resources/subscriptions", "2022-12-01", f"diag-{stem}-activity", logs=["Administrative", "ServiceHealth", "ResourceHealth", "Alert", "Autoscale", "Security", "Recommendation", "Policy"], storage=platform_storage)
     return settings
 
 
+def ensure_management_patch_logs(config, outputs, transport):
+    """作成済み管理VMが公開するパッチ分類だけを専用の診断設定で収集する。"""
+    management = config.get("management", {})
+    if "AutomaticByPlatform" not in (management.get("patchAssessmentMode"), management.get("patchMode")):
+        return
+    vm = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['maint']}"
+          f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-mgmt")
+    _need(_same(outputs.get("managementVm", {}).get("id"), vm), "management-vm-identity")
+    scope = vm + "/providers/Microsoft.Insights/"
+    categories = transport.request("GET", scope + "diagnosticSettingsCategories?api-version=" + API)
+    body = categories.get("body")
+    _need(categories.get("statusCode") == 200 and isinstance(body, dict)
+          and isinstance(body.get("value"), list) and not body.get("nextLink"), "management-patch-categories")
+    available = set()
+    for item in body["value"]:
+        _need(isinstance(item, dict) and isinstance(item.get("name"), str)
+              and isinstance(item.get("properties"), dict), "management-patch-category")
+        if item["properties"].get("categoryType") == "Logs":
+            available.add(item["name"].casefold())
+    logs = [{"category": name, "enabled": True} for name in MANAGEMENT_PATCH_LOGS if name.casefold() in available]
+    if not logs:
+        print("管理 VM: パッチの診断カテゴリはこの VM で提供されていません。", flush=True)
+        return
+
+    identifier = scope + "diagnosticSettings/core-patch-logs"
+    path = identifier + "?api-version=" + API
+    current = transport.request("GET", path)
+    if current.get("statusCode") == 404:
+        _missing(current)
+        previous = {}
+    else:
+        _need(current.get("statusCode") == 200, "management-patch-setting-unreadable")
+        body = current.get("body")
+        _need(isinstance(body, dict) and _same(body.get("id"), identifier), "management-patch-setting-identity")
+        previous = normalized_properties(body.get("properties"))
+    workspace = canonical_settings(config, "monitoring")["law"]["parentId"]
+    _need(not previous.get("workspaceId") or _same(previous["workspaceId"], workspace), "management-patch-workspace")
+    desired = merge_properties(previous, {"workspaceId": workspace, "logs": logs})
+    if desired != previous:
+        response = transport.request("PUT", path, body={"properties": desired})
+        _need(response.get("statusCode") in (200, 201), "management-patch-setting-write")
+        actual = transport.request("GET", path)
+        body = actual.get("body")
+        _need(actual.get("statusCode") == 200 and isinstance(body, dict) and _same(body.get("id"), identifier)
+              and _pairs(normalized_properties(body.get("properties"))) == _pairs(desired), "management-patch-setting-readback")
+    print("管理 VM: 対応するパッチの診断カテゴリを確認しました。", flush=True)
+
+
 def prepare_settings(config, transport, phase, preserve_collection=False):
-    """最初の監視PUTより先に基盤の全診断設定を照合し、その段階で必要なpropertiesだけ返す。"""
+    """最初の監視PUTより前に資材が管理する診断設定を照合し、その段階に必要なpropertiesを返す。"""
     all_settings = canonical_settings(config, "core", True)
     requested = canonical_settings(config, phase, preserve_collection)
     expected_tags = {"product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}
@@ -313,10 +334,6 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
         "agw-access": {"applicationgatewayaccesslog", "applicationgatewayfirewalllog"},
         "apim-logs": {category.casefold() for category in APIM_HTTP_LOGS},
         "law": {"audit"},
-    }
-    sensitive_sources = {
-        "fw-logs": (FIREWALL_URL_CATEGORIES, "external-firewall-url-route"),
-        **{key: (private_logs[key] | {"alllogs"}, "external-untransformed-log-route") for key in ("agw-logs", "apim-logs", "law")},
     }
 
     def owner(identifier, provider, version, region):
@@ -351,10 +368,6 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
         if not exists:
             observed[key] = None
             continue
-        if key in sensitive_sources:
-            categories, code = sensitive_sources[key]
-            managed_ids = {setting["id"].casefold() for setting in all_settings.values() if _same(setting["parentId"], item["parentId"])}
-            _verify_other_log_routes(transport, item, managed_ids, categories, code)
         response = transport.request("GET", item["id"] + "?api-version=" + API)
         _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "setting-unreadable")
         if response["statusCode"] == 404:

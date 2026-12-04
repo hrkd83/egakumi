@@ -7,13 +7,13 @@ let receipts = materialize(AuditConsole
 | extend TraceId = tostring(toguid(extract(@'audit_response_accepted ([0-9a-fA-F-]{36}) ', 1, Log)))
 | where isnotempty(TraceId)
 | distinct TraceId);
-let edge = union isfuzzy=true AGWAccessLogs, datatable(TimeGenerated:datetime, _ResourceId:string, TransactionId:string, BackendPoolName:string, ServerStatus:int)[]
+let edge = union isfuzzy=true AGWAccessLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, TransactionId:string, BackendPoolName:string, ServerStatus:int)[])
 | where _ResourceId =~ EdgeResource and TimeGenerated between (start .. settled)
 | where BackendPoolName =~ 'bepool-apim' or BackendPoolName endswith '/bepool-apim'
 | where toint(ServerStatus) >= 100
 | extend TraceId = tostring(toguid(tostring(TransactionId)))
 | project TraceId;
-let api = union isfuzzy=true ApiManagementGatewayLogs, datatable(TimeGenerated:datetime, _ResourceId:string, RequestHeaders:dynamic, TraceRecords:dynamic, Timestamp:datetime, TotalTime:long, ResponseCode:int)[]
+let api = union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, RequestHeaders:dynamic, TraceRecords:dynamic, Timestamp:datetime, TotalTime:long, ResponseCode:int)[])
 | where _ResourceId =~ ApiResource and TimeGenerated >= ago(6h)
 | where ResponseCode >= 200
 | extend CompletedAt = max_of(TimeGenerated, coalesce(Timestamp, TimeGenerated) + coalesce(TotalTime, long(0)) * 1ms)

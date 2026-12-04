@@ -221,11 +221,11 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
 // 以下は KQL の監視クエリです。件数・利用量・状態を検索し、API の入力本文や生成本文を検索材料にはしません。
 var auditWriteQuery = '${loadTextContent('./audit-write-failures.kql')}\nAuditWriteFailures(StorageBlobLogs, now(), dynamic(["${storage.collectPlatform.name}", "${storage.collectFoundry.name}"]))'
 var ingestionQuery = 'union isfuzzy=true AppRequests, AppDependencies, AppExceptions, AppTraces, AppEvents, AppMetrics, AppPageViews, AppBrowserTimings, AppAvailabilityResults, AppGenAIContent\n| where TimeGenerated > ago(24h)\n| where _ResourceId =~ "${monitoring.appInsightsId}"\n| where _IsBillable == "true"\n| summarize IngestedGB = sum(_BilledSize) / 1000000000.0'
-var failureRateQuery = 'union isfuzzy=true ApiManagementGatewayLogs, datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:int)[]\n| where TimeGenerated > ago(15m)\n| where _ResourceId =~ "${apimId}"\n| summarize Requests=count(), Failures=countif(ResponseCode between (500 .. 599))\n| where Requests >= 100\n| extend FailureRate=100.0 * Failures / Requests'
+var failureRateQuery = 'union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:int)[])\n| where TimeGenerated > ago(15m)\n| where _ResourceId =~ "${apimId}"\n| summarize Requests=count(), Failures=countif(ResponseCode between (500 .. 599))\n| where Requests >= 100\n| extend FailureRate=100.0 * Failures / Requests'
 var certificateMonitoringEnabled = !empty(certificateMonitoring)
 // During a first deployment, the log table may not have materialized. An empty
 // typed input keeps the startup and missing-worker queries evaluable.
-var certificateLogs = certificateMonitoringEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, datatable(TimeGenerated:datetime, JobName:string, Log:string, EnvironmentName:string)[]\n| where EnvironmentName =~ "${certificateMonitoring.environmentName}" and (JobName =~ "${certificateMonitoring.jobName}" or JobName startswith "${certificateMonitoring.jobName}-")' : ''
+var certificateLogs = certificateMonitoringEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, JobName:string, Log:string, EnvironmentName:string)[])\n| where EnvironmentName =~ "${certificateMonitoring.environmentName}" and (JobName =~ "${certificateMonitoring.jobName}" or JobName startswith "${certificateMonitoring.jobName}-")' : ''
 var certificateStaleHours = certificateMonitoringEnabled ? min(48, 2 * certificateMonitoring.checkEveryHours + 2) : 48
 var baseQueryDefinitions = [
   // The service accepts discrete query ranges; PT30M is the first covering 15m + 5s.
@@ -233,7 +233,7 @@ var baseQueryDefinitions = [
   { key: 'appi-ingestion-high', query: ingestionQuery, range: 'P1D', aggregation: 'Maximum', measure: 'IngestedGB', threshold: appInsightsIngestionWarningGb, severity: 3 }
   { key: 'api-failure-rate', query: failureRateQuery, range: 'PT15M', aggregation: 'Maximum', measure: 'FailureRate', threshold: 5, severity: 2 }
 ]
-var payloadAuditLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string)[]\n| where EnvironmentName =~ "${payloadAuditMonitoring.environmentName}"' : ''
+var payloadAuditLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string)[])\n| where EnvironmentName =~ "${payloadAuditMonitoring.environmentName}"' : ''
 var payloadAuditQueries = payloadAuditEnabled ? [
   {
     key: 'payload-audit-loss'
@@ -246,7 +246,7 @@ var payloadAuditQueries = payloadAuditEnabled ? [
   }
   {
     key: 'payload-capture-failed'
-    query: 'union isfuzzy=true AZMSArchiveLogs, datatable(TimeGenerated:datetime, _ResourceId:string)[]\n| where _ResourceId =~ "${payloadAuditMonitoring.eventHubNamespaceId}"'
+    query: 'union isfuzzy=true AZMSArchiveLogs, (datatable(TimeGenerated:datetime, _ResourceId:string)[])\n| where _ResourceId =~ "${payloadAuditMonitoring.eventHubNamespaceId}"'
     range: 'PT30M'
     aggregation: 'Count'
     measure: ''

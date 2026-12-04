@@ -36,11 +36,14 @@ class ResourceNamingTests(unittest.TestCase):
                          "[format('{0}-{1}', variables('environmentName'), variables('product'))]")
         expected_names = {
             "keyVault": "[format('kv-{0}-app', variables('stem'))]",
-            "project": "[format('proj-{0}', variables('stem'))]",
+            "documentIntelligence": "[format('di-{0}', variables('stem'))]",
         }
-        for key, suffix in (("foundryLanguage", "language"), ("foundryAudio", "audio"), ("foundryCreative", "creative"),
-                            ("foundryWorkflow", "workflow"), ("documentIntelligence", "document")):
+        foundry_families = (("foundryLanguage", "language"), ("foundryAudio", "audio"),
+                            ("foundryCreative", "creative"), ("foundryWorkflow", "workflow"))
+        for key, suffix in foundry_families:
             expected_names[key] = f"[format('aif-{{0}}-{suffix}', variables('stem'))]"
+        expected_names["projects"] = {suffix: f"[format('proj-{{0}}-{suffix}', variables('stem'))]"
+                                      for _, suffix in foundry_families}
         expected_names["apimVault"] = "[format('kv-{0}-api', variables('stem'))]"
         expected_names["apim"] = "[format('apim-{0}-{1}', variables('stem'), parameters('configuration').services.apimInstanceId)]"
         self.assertEqual(self.variables["serviceNames"], expected_names)
@@ -52,6 +55,9 @@ class ResourceNamingTests(unittest.TestCase):
         self.assertEqual(storage["outputs"]["vaultName"]["value"], "[format('kv-{0}-tls', parameters('stem'))]")
         cleanup = self.template["outputs"]["cleanup"]["value"]
         self.assertEqual(cleanup["certificateVaultName"], "[format('kv-{0}-tls', variables('stem'))]")
+        self.assertEqual(cleanup["serviceResourceIds"]["documentIntelligence"],
+                         "[resourceId(subscription().subscriptionId, format('rg-{0}-svc', variables('stem')), "
+                         "'Microsoft.CognitiveServices/accounts', variables('serviceNames').documentIntelligence)]")
         for service, vault_name in (
             ("keyVault", "variables('serviceNames').keyVault"),
             ("apimVault", "variables('serviceNames').apimVault"),

@@ -267,7 +267,8 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
         template = copy.deepcopy(self.template)
         module = next(item['properties']['template'] for item in template['resources']
                       if item.get('name') == "[format('{0}-monitoring', variables('stem'))]")
-        export = next(item for item in module['resources']
+        resources = module['resources']
+        export = next(item for item in (resources.values() if isinstance(resources, dict) else resources)
                       if item.get('type', '').casefold() == 'microsoft.operationalinsights/workspaces/dataexports')
         export['properties']['tableNames'] = ['OtherTable']
         _, error, transport, _ = self.exercise(self.responses(), template=template)

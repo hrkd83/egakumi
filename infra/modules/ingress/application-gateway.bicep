@@ -318,6 +318,7 @@ resource documentUploadWafPolicy 'Microsoft.Network/ApplicationGatewayWebApplica
 
 // JSONを受けるAI用途のMIMEだけを大小文字非依存のBlock判定に置き換えます。
 // Allowによる検査の短絡やraw本文用930110の調整は行いません。
+// 正本は存在判定をグループで囲み、ARMの変数配列で式として評価されないようにします。
 var jsonContentControls = loadJsonContent('../../../apps/api-gateway/waf-json-content-controls.json')
 var jsonContentProperties = [for format in jsonContentControls.formats: {
   name: format.name

@@ -67,17 +67,13 @@ if __name__ == "__main__":
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 import argparse
-import base64
 import copy
-import hashlib
 from datetime import datetime, timezone
 from http.client import IncompleteRead
-import ipaddress
 import json
 from pathlib import Path
 import re
 import shutil
-import socket
 import ssl
 import subprocess
 import tempfile
@@ -101,7 +97,7 @@ from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference
 from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
 from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account, published_foundry_models
-from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, prepare_settings
+from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, ensure_management_patch_logs, prepare_settings
 from .helpers.public_dns import configure_public_dns, verify_acme_delegation
 from .helpers.log_privacy import (
     ARCHIVE, EXPORT_TABLES, LogPrivacyError, ensure_workspace_link,
@@ -509,9 +505,16 @@ def _serial_core_response(config: dict, transport: ArmTransport, provenance: dic
     properties = body.get("properties", {}) if isinstance(body, dict) else {}
     tags = body.get("tags", {}) if isinstance(body, dict) else {}
     if (response.get("statusCode") == 200 and properties.get("provisioningState") in {"Failed", "Canceled"}
+            and str(body.get("id", "")).casefold() == deployment.casefold()
             and properties.get("parameters", {}).get("managementInitialSerialGeneration", {}).get("value") == provenance["credentialGeneration"]
             and isinstance(tags, dict) and all(tags.get(k) == v for k, v in {"azd-env-name": config["environmentName"], "azd-project-name": PROJECT_NAME, "azd-layer-name": ""}.items())):
         child_id = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['maint']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-management"
+        operations = require_success(transport.request("GET", deployment + "/operations?api-version=2022-09-01"),
+                                     "Read the original management deployment operation")
+        if not any(op.get("properties", {}).get("provisioningState") == "Succeeded"
+                   and str((op.get("properties", {}).get("targetResource") or {}).get("id", "")).casefold() == child_id.casefold()
+                   for op in operations.get("value", [])):
+            raise DeploymentError("The original infrastructure deployment did not confirm the management deployment operation")
         child = transport.request("GET", child_id + "?api-version=2022-09-01")
         child_body = child.get("body")
         child_props = child_body.get("properties", {}) if isinstance(child_body, dict) else {}
@@ -573,7 +576,7 @@ def _confirm_management_serial_target(config: dict, transport: ArmTransport, pas
         raise DeploymentError("The infrastructure deployment was stopped before it started because the management VM changed during preparation")
 
 
-def _bind_management_serial_password(config: dict, outputs: dict, transport: ArmTransport, password: str) -> None:
+def _bind_management_serial_password(config: dict, outputs: dict, transport: ArmTransport, password: str, *, successful_core=None) -> None:
     """元VM UUIDの永続化→公開初期化資材→exact完了証跡→資格情報bindingの順で処理する。"""
     try:
         workspace = local_paths(config, ROOT)
@@ -584,7 +587,7 @@ def _bind_management_serial_password(config: dict, outputs: dict, transport: Arm
         if response["statusCode"] != 200:
             raise SerialCredentialError("The original management VM could not be read; retain its pending credential")
         value = serial_initialization.confirm_creation(config, workspace, response["body"],
-            outputs.get("managementInitialSerialCreation"), protected_json)
+            outputs.get("managementInitialSerialCreation"), protected_json, successful_core=successful_core)
         if not password:
             password = serial_initialization.saved_password(config, workspace, value)
         template = run(["az", "bicep", "build", "--file", str(ROOT / "infra/modules/management/management-serial-initialization.bicep"), "--stdout"])
@@ -804,6 +807,33 @@ def provider_registration_scope(source: Path) -> dict:
     return scope
 
 
+def _existing_broker_sql_zone_mode(config: dict, transport: ArmTransport) -> bool | None:
+    """Retain the confirmed live zone mode of an owned Broker DB on an automatic reapply."""
+    stem = config["resourceStem"]
+    name = f"sqldb-{stem}-credentials"
+    resource_id = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}/"
+                   f"providers/Microsoft.Sql/servers/sql-{stem}/databases/{name}")
+    response = transport.request("GET", resource_id + "?api-version=2023-08-01")
+    database = require_success(response, "Read current Broker SQL zone redundancy", allowed=(200, 404))
+    if response["statusCode"] == 404:
+        return None
+    if not isinstance(database, dict):
+        raise DeploymentError("The existing Broker SQL database or its zone redundancy could not be verified")
+    tags = database.get("tags")
+    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
+                     "azd-env-name": config["environmentName"]}
+    properties = database.get("properties")
+    if (str(database.get("id", "")).casefold() != resource_id.casefold()
+            or database.get("name") != name
+            or str(database.get("type", "")).casefold() != "microsoft.sql/servers/databases"
+            or not same_azure_location(database.get("location"), config["location"])
+            or not isinstance(tags, dict) or any(tags.get(key) != value for key, value in expected_tags.items())
+            or not isinstance(properties, dict) or properties.get("status") != "Online"
+            or type(properties.get("zoneRedundant")) is not bool):
+        raise DeploymentError("The existing Broker SQL database or its zone redundancy could not be verified")
+    return properties["zoneRedundant"]
+
+
 def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: dict) -> dict:
     """有料資源を作る前に、同一環境の現在割当と追加必要量を調べて保存する。
 
@@ -855,7 +885,10 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
             next_page = page.get("nextLink")
             if next_page is not None and not isinstance(next_page, str):
                 raise DeploymentError("The existing model allocation continuation was malformed")
-    report = verify_capacity(config, run, existing_resources=existing, initialize_models=initialize_models)
+    broker_zone_mode = (_existing_broker_sql_zone_mode(config, transport)
+                        if config.get("credentialBroker", {}).get("zoneRedundant") == "auto" else None)
+    report = verify_capacity(config, run, existing_resources=existing, initialize_models=initialize_models,
+                             existing_broker_sql_zone_redundant=broker_zone_mode)
     if report["status"] == "verified" and _automatic_foundry(config):
         previous = _read_core_checkpoint(config)
         if previous and previous.get("foundryModels"):
@@ -867,6 +900,13 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
     protected_json((local_paths(config, ROOT).state / "capacity.json"), report)
     if report["status"] != "verified":
         codes = sorted({issue["code"] for issue in report["issues"]})
+        if "SQL_ZONE_REDUNDANCY_UNAVAILABLE" in codes:
+            raise DeploymentError("Azure SQL zone-redundant provisioning is disabled for the selected subscription and region. "
+                                  "Request Zone Redundant Access (Availability Zones) for SQL Database; "
+                                  "see .local/<environment>/state/capacity.json")
+        if "SQL_BROKER_ZONE_REDUNDANCY_UNVERIFIED" in codes:
+            raise DeploymentError("Azure did not confirm the Broker SQL objective and zone-redundancy capability for the selected "
+                                  "subscription and region; see .local/<environment>/state/capacity.json")
         raise DeploymentError("VM/model capacity is not ready: " + ", ".join(codes) + "; see .local/<environment>/state/capacity.json")
     return report
 
@@ -987,7 +1027,7 @@ def register_providers(config: dict) -> dict:
 
 
 def prepare_diagnostic_settings(config: dict, transport: ArmTransport, phase: str, preserve_collection=False) -> dict:
-    """最初の監視PUTの前にも、基盤全体の既存診断と転送の追加範囲を確認する。"""
+    """最初の監視PUTの前に、資材が管理する診断設定と転送の追加範囲を確認する。"""
     try:
         return prepare_settings(build_bicep_configuration(config), transport, phase, preserve_collection)
     except DiagnosticPreservationError as error:
@@ -1017,7 +1057,10 @@ def _monitoring_export_reapply_ready(config: dict, template: dict, deployment: d
                   and 'exportTables' in item.get('properties', {}).get('template', {}).get('variables', {})]
         if len(nested) != 1:
             return None
-        exports = [item for item in nested[0].get('resources', [])
+        resources = nested[0].get('resources', [])
+        if isinstance(resources, dict):
+            resources = resources.values()
+        exports = [item for item in resources
                    if item.get('type', '').casefold() == 'microsoft.operationalinsights/workspaces/dataexports']
         export_expression = ("[if(parameters('preserveAgentContentExport'), concat(variables('exportTables'), "
                              "createArray(variables('archive').agentContentTable)), variables('exportTables'))]")
@@ -1344,8 +1387,8 @@ def prepare_immutability(storage: dict, transport: ArmTransport) -> list[str]:
         policy = (response.get("body") or {})
         properties = policy.get("properties", {})
         period = properties.get("immutabilityPeriodSinceCreationInDays")
-        # 未設定・削除済みポリシーでもHTTP 200のメタデータが返る。
-        # 撤去時と同様、Deletedかつ整数の保持期間0だけを保護対象なしと扱う。
+        # 削除済みポリシーでもHTTP 200のメタデータが返る。
+        # 実在するUnlockedはここで保持せず、必要な期間を次の配備で適用する。
         if properties.get("state") == "Deleted" and type(period) is int and period == 0:
             continue
         if properties.get("state") not in ("Locked", "Unlocked"):
@@ -1376,6 +1419,9 @@ def lock_and_verify_policies(storage: dict, transport: ArmTransport) -> None:
         props = policy.get("properties", {})
         if props.get("state") not in ("Locked", "Unlocked") or not _audit_policy_matches(storage, props):
             raise DeploymentError("Audit policy retention/append configuration does not match the requested settings")
+        if storage["immutabilityMode"] == "Unlocked" and (
+                props["state"] != "Unlocked" or props["immutabilityPeriodSinceCreationInDays"] != storage["retentionInDays"]):
+            raise DeploymentError("Audit policy must match the requested Unlocked retention")
         if storage["immutabilityMode"] == "Locked" and props.get("state") != "Locked":
             etag = next((value for key, value in response["headers"].items() if key.lower() == "etag"), None) or policy.get("etag")
             if not isinstance(etag, str) or not etag.strip() or etag.strip('" ') == '*':
@@ -1432,11 +1478,14 @@ def _preprovision(config: dict) -> None:
     # 第2段階: ログイン先・固定名・残り利用枠を読取で確認する。
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
+    from .helpers.capture_access import recover_capture_access
+
+    transport = ArmTransport(config)
+    recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
-    transport = ArmTransport(config)
     require_core_appgw_ready(config, transport)
     require_certificate_registry_ready(config, transport)
     serial_password = _prepare_management_serial_password(config, transport)
@@ -1457,6 +1506,14 @@ def _preprovision(config: dict) -> None:
     previous_response = transport.request("GET", f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-monitoring?api-version=2022-09-01")
     previous_outputs = require_success(previous_response, "Read prior monitoring deployment", allowed=(200, 404)).get("properties", {}).get("outputs", {})
     capacity_report = capacity_preflight(config, transport, previous_outputs)
+    core_config = config
+    if config.get("credentialBroker", {}).get("zoneRedundant") == "auto":
+        broker_zone_mode = capacity_report.get("sqlZoneRedundancy", {}).get("brokerZoneRedundant")
+        if type(broker_zone_mode) is not bool:
+            raise DeploymentError("The verified automatic zone redundancy decision for Broker SQL is missing")
+        core_config = {**config, "credentialBroker": {
+            **config["credentialBroker"], "zoneRedundant": broker_zone_mode,
+        }}
     initial_models = None
     foundry_plan = None
     if config.get("capacityProfile") in STANDARD_CONFIG_PROFILES:
@@ -1518,13 +1575,13 @@ def _preprovision(config: dict) -> None:
           "verification within 30 minutes from when that email is sent; do not wait for azd up to finish. "
           "Never enter the OTP here. If expired, use Azure Portal > Action group > Overview > "
           "Notifications > Resend. Verify the recipient status and actual test-email delivery separately.")
-    lock_and_verify_policies(outputs["auditStorage"], transport)
-    if "audit" in config["network"]["subnetPrefixes"]:
-        from .helpers.payload_audit import require_capture_deployment_access
-        try:
-            require_capture_deployment_access(config, outputs["auditStorage"], transport)
-        except ValueError as error:
-            raise DeploymentError(str(error)) from None
+    audit_storage = outputs["auditStorage"]
+    capture_policy = audit_storage.get("captureImmutabilityPolicyId")
+    if capture_policy:
+        audit_storage = {**audit_storage, "immutabilityPolicyIds": [
+            path for path in audit_storage["immutabilityPolicyIds"] if path.casefold() != capture_policy.casefold()
+        ]}
+    lock_and_verify_policies(audit_storage, transport)
     configure_app_insights_cap(config, outputs)
     # 第5段階: 最後にコア構築用のsecure入力を生成する。通常のazd provisionへ
     # 引き渡し、成功後またはhook失敗時にこの生成ファイルを回収する。
@@ -1540,7 +1597,7 @@ def _preprovision(config: dict) -> None:
 
     _confirm_management_serial_target(config, transport, serial_password)
     _record_management_serial_creation(config, serial_password)
-    write_arm_parameters(config, parameters(config, "core", secrets=secrets,
+    write_arm_parameters(config, parameters(core_config, "core", secrets=secrets,
         manage_policies=config["monitoring"]["auditImmutabilityMode"] != "Locked",
         preserve_agent_content_export=preserve_agent_content_export,
         existing_nsg_names=existing_nsg_names,
@@ -1647,35 +1704,6 @@ def deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_c
     raise DeploymentError("Public ingress deployment is still pending; inspect the existing request")
 
 
-def observe_initial_certificate(config, gateway, certificate, *, sleep=time.sleep, clock=time.monotonic):
-    """公開DNSを更新する前に対象PIPへ接続し、両SNIの実leafを照合する。"""
-    address = str(ipaddress.IPv4Address(gateway["publicIp"]))
-    hosts = (config["gateway"]["publicHostName"], config["portal"]["publicHostName"])
-    expected = base64.b64decode(certificate["publicCertificate"], validate=True)
-    expected_hash = hashlib.sha256(expected).digest()
-    if config["certificate"].get("directory") == "staging":
-        # Stagingの信頼は、この実行が検証した公開leafだけに限定する。
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(expected))
-        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    else:
-        context = ssl.create_default_context()
-    deadline = clock() + 900
-    while clock() < deadline:
-        for hostname in hosts:
-            try:
-                with socket.create_connection((address, 443), timeout=max(0.1, min(10, deadline - clock()))) as raw:
-                    with context.wrap_socket(raw, server_hostname=hostname) as tls:
-                        if hashlib.sha256(tls.getpeercert(binary_form=True)).digest() != expected_hash:
-                            break
-            except (OSError, ssl.SSLError):
-                break
-        else:
-            return
-        sleep(min(10, max(0, deadline - clock())))
-    raise DeploymentError("The expected certificate was not observed on both gateway hostnames; public DNS was not advanced")
-
-
 def finish_public_dns(config, outputs, transport):
     certificate = config["certificate"]
     dns_transport = None
@@ -1685,10 +1713,11 @@ def finish_public_dns(config, outputs, transport):
     return configure_public_dns(config, outputs, transport, dns_transport)
 
 
-def finish_certificate_core(config, outputs, transport, serial_password, l7_secret, firewall_root_ca):
+def finish_certificate_core(config, outputs, transport, serial_password, l7_secret, firewall_root_ca, *, successful_core=None):
     """基盤の依存先を記録し、初回発行・公開・DNSを同じ順序で完了する。"""
     from .helpers.certificate_jobs import complete_initial_certificates
     from .helpers.payload_audit import deploy_workloads as deploy_payload_audit
+    from .helpers.payload_capture import ensure_capture
     from operations.common import OperationContext, OperationError
 
     workspace = local_paths(config, ROOT)
@@ -1699,8 +1728,11 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             _save_deployment_state(config, outputs)
             dns_path = workspace.state / "public-dns.json"
             dns_path.unlink(missing_ok=True)
-            _bind_management_serial_password(config, outputs, transport, serial_password)
+            _bind_management_serial_password(config, outputs, transport, serial_password, successful_core=successful_core)
+            ensure_management_patch_logs(config, outputs, transport)
             verify_core_network_after_deployment(config, transport)
+            if outputs.get("payloadAuditBootstrap"):
+                ensure_capture(config, outputs, transport, protected_json, workspace, repository=ROOT)
             issued = complete_initial_certificates(config, outputs, transport, protected_json,
                                                    workspace=workspace, repository=ROOT)
             if outputs.get("payloadAuditBootstrap"):
@@ -1716,7 +1748,6 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             gateway = deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca)
             require_appgw_backend_tls_ready(config, transport)
             require_audit_backend_healthy(config, transport)
-            observe_initial_certificate(config, gateway, issued["tls"])
             final = {**outputs, "gateway": gateway,
                      "endpoints": {**outputs["endpoints"], "public": gateway["publicUrl"]},
                      "certificateBootstrap": {**outputs["certificateBootstrap"], "imageDigest": issued["imageDigest"]},
@@ -1757,7 +1788,8 @@ def postprovision(config: dict) -> None:
         entries = generated["parameters"]
         credential = entries["l7IngressSecret"]["value"]
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
-        outputs, dns_receipt = finish_certificate_core(config, outputs, transport, initial_password, credential, firewall_root_ca)
+        outputs, dns_receipt = finish_certificate_core(config, outputs, transport, initial_password, credential,
+                                                       firewall_root_ca, successful_core=response)
         with lock_environment(workspace):
             _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), outputs)
     finally:

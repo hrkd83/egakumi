@@ -11,22 +11,27 @@
 ```text
 rg-<stem>-svc
 ├─ aif-<stem>-language                    Foundryアカウント
-│  ├─ proj-<stem>                         Foundryプロジェクト
-│  │  └─ application-insights             プロジェクト接続
+│  ├─ proj-<stem>-language                Foundryプロジェクト
+│  │  └─ appi-<プロジェクトの識別子>       Application Insights 接続
 │  ├─ モデル候補 12件                     Chat Completions・Responses
 │  └─ Azure Language                     テキストPII検出・マスキング
 ├─ aif-<stem>-audio                       Foundryアカウント
+│  ├─ proj-<stem>-audio                   Foundryプロジェクト
 │  ├─ モデル候補 5件                      Live・Realtime・文字起こし
 │  └─ Azure Speech                       Speech REST・Voice Live
 ├─ aif-<stem>-creative                    Foundryアカウント
+│  ├─ proj-<stem>-creative                Foundryプロジェクト
 │  └─ モデル候補 5件                      画像の生成・編集
 ├─ aif-<stem>-workflow                    Foundryアカウント
+│  ├─ proj-<stem>-workflow                Foundryプロジェクト
 │  └─ モデル候補 6件                      Embedding・Rerank・Decision
-└─ aif-<stem>-document                    Document Intelligence専用（FormRecognizer S0）
+└─ di-<stem>                              Document Intelligence専用（FormRecognizer S0）
    └─ 事前構築済みモデル                 OCR・レイアウト解析
 ```
 
-`proj-<stem>` はlanguageアカウントに1件作る。表示名と説明は `services.projectDisplayName` と `services.projectDescription` で指定する。プロジェクト固有のシステム割り当てマネージドIDに、親Foundryの利用権限と監視先Application Insightsへのテレメトリ送信権限を付与する。プロジェクトの接続先は `https://<LANGUAGE_FOUNDRY_RESOURCE>.services.ai.azure.com/api/projects/proj-<stem>`。Hosted Agentsや業務用のプロジェクト接続は、用途が決まった段階で追加する。 [プロジェクトのBicep定義](../../infra/modules/services/services.bicep) · [監視接続の設定](../reference/configuration/config-options.md)
+4つの Foundry アカウントに用途別のプロジェクトを1件ずつ作る。新しい Foundry ポータルでは、画面左上のプロジェクト一覧から対象の用途を選ぶ。プロジェクトの表示名は `services.projectDisplayName` に用途を添え、説明には `services.projectDescription` を使う。エンドポイントは `https://<FOUNDRY_RESOURCE>.services.ai.azure.com/api/projects/proj-<stem>-<用途>`。名前・ID・エンドポイントは `state/latest.json` の `outputs.foundryProjects` で確認する。 [Foundry ポータルの構成](https://learn.microsoft.com/azure/foundry/how-to/navigate-from-classic) · [プロジェクトのBicep定義](../../infra/modules/services/services.bicep)
+
+モデル配備は親の Foundry アカウントに属する。プロジェクトの機能をポータルから操作する場合は、利用者に対象プロジェクトの権限を付与し、プライベート接続からアクセスする。language プロジェクトのマネージド ID には、親 Foundry の利用権限と Application Insights へのテレメトリ送信権限を付与する。Hosted Agents や業務用の接続は、用途が決まった段階で追加する。 [Foundry の構成](https://learn.microsoft.com/azure/foundry/concepts/architecture) · [プライベート接続](https://learn.microsoft.com/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-chat#ingress-to-foundry)
 
 APIMは標準API定義のID・公開パスと `<API ID>-backend` というバックエンドIDを使う。Foundry向けAPIは `foundry` 項目の値 `foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow` で接続先を選ぶ。テキストPIIはlanguageのCognitive Servicesエンドポイントを使い、APIMのマネージドIDにはlanguageのリソーススコープで `Cognitive Services Language Reader` を付与する。Claude Messagesの手動公開はlanguageのMessagesエンドポイントを使う。文書解析は基盤出力の `documentIntelligence` を使い、解析開始と結果取得を同じ専用リソースへ送る。 [Claudeの手動公開](claude-messages.md) · [モデル配備とAPIの対応](../reference/configuration/capacity/foundry.md) · [文書解析の契約](../reference/gateway/document-analysis.md)
 
@@ -34,7 +39,7 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 
 ## 容量だけを変更する
 
-1. `modelDeployments[].foundry`で配備先を特定し、Azure Portalで対象アカウントのサブスクリプションとリソースグループを照合する。対象アカウントの配備とクォータを参照する。 [Microsoft Foundryポータル](https://ai.azure.com/)
+1. `modelDeployments[].foundry` で配備先を特定し、Azure Portal で対象アカウントのサブスクリプションとリソースグループを照合する。Microsoft Foundry ポータルでは、対応する `proj-<stem>-<用途>` を選ぶ。 [Microsoft Foundryポータル](https://ai.azure.com/)
 2. **Manage** → **Quota** を開く。標準配備のTPM割当は **Token per minute** で、対象モデル・版・SKUの割当、残り枠と **Scope** を確認する。共有枠の場合は、他の配備や環境の利用分も含めて変更値を決める。現在値と変更値は環境別の保護記録に控える。 [クォータの共有範囲](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#check-quota-management-scope)
 3. 対象の詳細を開き、**Affiliated deployments using shared quota** で変更する配備名を照合する。**Actions** の鉛筆アイコンから容量を入力して保存する。モデル・SKUごとに、画面が示す単位と許容範囲に従う。 [Microsoftの割当変更手順](https://learn.microsoft.com/en-us/azure/foundry/how-to/quota#view-and-request-quotas-in-foundry-portal)
 4. クォータ画面を更新し、配備の割当が指定した値になったことを確認する。Azure OpenAIの割当変更は反映に最大15分かかることがある。公開済みのAPIは同じ配備名で小さい合成要求を送り、応答を確認する。設定値、API疎通、負荷試験の結果は別々に記録する。 [反映時間とレート制限](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota#view-and-request-quotas-in-foundry-portal)

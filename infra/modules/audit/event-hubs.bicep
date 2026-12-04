@@ -92,40 +92,16 @@ resource namespace 'Microsoft.EventHub/namespaces@2024-01-01' = {
   }
 }
 
-resource eventHub 'Microsoft.EventHub/namespaces/eventhubs@2024-01-01' = {
+// The postprovision hook creates this child while temporarily authorized on the
+// capture destination. Reapplying the core must not write the Event Hub.
+resource eventHub 'Microsoft.EventHub/namespaces/eventhubs@2024-01-01' existing = {
   parent: namespace
   name: eventHubName
-  properties: {
-    partitionCount: capacity.partitions
-    retentionDescription: { cleanupPolicy: 'Delete', retentionTimeInHours: capacity.retentionDays * 24 }
-    captureDescription: {
-      enabled: true
-      encoding: 'Avro'
-      intervalInSeconds: 300
-      sizeLimitInBytes: 104857600
-      skipEmptyArchives: true
-      destination: {
-        name: 'EventHubArchive.AzureBlockBlob'
-        identity: { type: 'UserAssigned', userAssignedIdentity: capture.id }
-        properties: {
-          storageAccountResourceId: storage.id
-          blobContainer: archive.name
-          archiveNameFormat: '{Namespace}/{EventHub}/{Year}/{Month}/{Day}/{Hour}/{Minute}/{Second}/{PartitionId}'
-        }
-      }
-    }
-  }
-  dependsOn: [captureWrite]
 }
 
-resource sender 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource sender 'Microsoft.Authorization/roleAssignments@2022-04-01' existing = {
   name: guid(eventHub.id, relayPrincipalId, 'audit-relay-send')
   scope: eventHub
-  properties: {
-    principalType: 'ServicePrincipal'
-    principalId: relayPrincipalId
-    roleDefinitionId: subscriptionResourceId(roleDefinitionType, '2b629674-e913-4c01-ae53-ef4638d8f975')
-  }
 }
 
 resource logs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
@@ -138,3 +114,9 @@ output namespaceId string = namespace.id
 output namespaceName string = namespace.name
 output namespaceHost string = '${namespace.name}.servicebus.windows.net'
 output name string = eventHub.name
+output eventHubId string = eventHub.id
+output relaySenderRoleAssignmentId string = sender.id
+output captureIdentityId string = capture.id
+output capturePrincipalId string = capture.properties.principalId
+output captureWriteRoleAssignmentId string = captureWrite.id
+output archiveContainerId string = archive.id

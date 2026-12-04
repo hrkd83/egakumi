@@ -7,10 +7,12 @@ import ipaddress
 import json
 import re
 import time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from operations.firewall_ca_shared import REHEARSAL_INTERVAL_DAYS, SLOT_NAMES, certificate_entry
 from .arm_response import DeploymentError, require_success
+from .helpers.certificate_jobs import _next_url, _response_execution_id
 from .helpers.configuration import build_bicep_configuration
 from .helpers.key_vault_naming import intermediate_ca_vault_name, root_ca_vault_name
 from .helpers.portal_gateway import gateway_id
@@ -19,6 +21,7 @@ GROUP_API = "2022-09-01"
 DEPLOYMENT_API = "2022-09-01"
 NETWORK_API = "2025-01-01"
 ACR_API = "2025-11-01"
+APP_API = "2025-01-01"
 PURPOSE = "firewall-tls-inspection-ca"
 INITIAL_REFERENCE = "firewall-ca-initial-reference"
 ARTIFACT = "ghcr.io/hrkd83/egakumi-firewall-ca"
@@ -64,7 +67,8 @@ class FirewallCa:
         self.group_id = f"{self.subscription_id}/resourceGroups/{self.group}"
         self.id_group = config["resourceGroupNames"]["id"]
         self.id_group_id = f"{self.subscription_id}/resourceGroups/{self.id_group}"
-        self.tags = {"product": config["productName"], "environment": config["environmentName"], "purpose": PURPOSE}
+        self.tags = {"product": config["productName"], "environment": config["environmentName"],
+                     "azd-env-name": config["environmentName"], "purpose": PURPOSE}
         self.nw_group = config["resourceGroupNames"]["nw"]
         self.nw = f"{self.subscription_id}/resourceGroups/{self.nw_group}"
         self.monitor = f"{self.subscription_id}/resourceGroups/{config['resourceGroupNames']['monitor']}"
@@ -220,16 +224,91 @@ class FirewallCa:
         if workspace["id"].casefold() != workspace_id.casefold():
             raise DeploymentError("The selected monitoring workspace could not be verified")
 
-    def _read_bootstrap_output(self, nonce):
+    @staticmethod
+    def _bootstrap_execution_id(execution, job_id, image, nonce):
+        execution_id = _response_execution_id(execution, job_id)
+        if not execution_id:
+            return None
+        containers = execution.get("properties", {}).get("template", {}).get("containers") or []
+        if (len(containers) == 1 and containers[0].get("image") == image
+                and [item.get("value") for item in (containers[0].get("env") or [])
+                     if item.get("name") == "EGAKUMI_CA_BOOTSTRAP_NONCE"] == [nonce]):
+            return execution_id
+        return None
+
+    def _find_bootstrap_execution(self, job_id, image, nonce):
+        root = job_id + "/executions"
+        path = root + "?api-version=" + APP_API
+        seen = set()
+        matches = {}
+        for _ in range(20):
+            if path in seen:
+                break
+            seen.add(path)
+            response = require_success(self.arm.request("GET", path), "List Firewall CA Job executions", allowed=(200,))
+            rows = response.get("value", [])
+            if not isinstance(rows, list):
+                raise DeploymentError("Invalid Firewall CA Job execution list")
+            for row in rows:
+                execution_id = self._bootstrap_execution_id(row, job_id, image, nonce)
+                if execution_id:
+                    matches[execution_id.casefold()] = execution_id
+            if not response.get("nextLink"):
+                if len(matches) > 1:
+                    raise DeploymentError("Multiple Firewall CA Job executions used the same bootstrap nonce")
+                return next(iter(matches.values()), None)
+            try:
+                path = _next_url(response["nextLink"], root)
+            except ValueError:
+                raise DeploymentError("Invalid Firewall CA Job execution list location") from None
+        raise DeploymentError("The Firewall CA Job execution list could not be checked in full")
+
+    def _run_bootstrap(self, job_id, image, nonce):
+        start = self.arm.request("POST", job_id + "/start?api-version=" + APP_API)
+        start_body = require_success(start, "Start the initial Firewall CA Job", allowed=(200, 202))
+        execution_id = _response_execution_id(start_body, job_id)
+        if not execution_id and isinstance(start_body, dict) and not {"id", "name"} & start_body.keys():
+            # A 202 Location can point to an opaque ARM operation. Only use an exact execution URL.
+            for name, location in (start.get("headers") or {}).items():
+                if name.casefold() != "location" or not isinstance(location, str):
+                    continue
+                try:
+                    parsed = urlsplit(location)
+                    if parsed.scheme == "https" and parsed.netloc.casefold() == "management.azure.com" and not parsed.fragment:
+                        execution_id = _response_execution_id({"id": parsed.path}, job_id)
+                except ValueError:
+                    pass
+                break
+
         deadline = time.monotonic() + 1200
+        execution_succeeded = False
         while time.monotonic() < deadline:
-            receipt = self._deployment(INITIAL_REFERENCE)
-            if receipt:
-                value = receipt["reference"]
-                if value.get("bootstrapNonce") == nonce and "trust" in value:
-                    return value
-            time.sleep(15)
-        raise DeploymentError("The initial Firewall CA Job did not publish its authorized ARM deployment receipt within 20 minutes")
+            if not execution_id:
+                execution_id = self._find_bootstrap_execution(job_id, image, nonce)
+            if execution_id and not execution_succeeded:
+                result = self._arm("GET", execution_id, APP_API, ok=(200, 404))
+                if result["statusCode"] == 200:
+                    observed = self._bootstrap_execution_id(result, job_id, image, nonce)
+                    if not observed or observed.casefold() != execution_id.casefold():
+                        raise DeploymentError("The initial Firewall CA Job execution did not match the started attempt")
+                    state = result["properties"].get("status")
+                    if state in ("Failed", "Stopped", "Degraded", "Canceled", "Cancelled"):
+                        reason = result["properties"].get("reason")
+                        detail = f", {reason}" if reason in ("BackoffLimitExceeded", "DeadlineExceeded") else ""
+                        raise DeploymentError(f"The initial Firewall CA Job execution ended ({state}{detail}). Check the job logs.")
+                    execution_succeeded = state == "Succeeded"
+            if execution_succeeded:
+                receipt = self._deployment(INITIAL_REFERENCE)
+                if receipt:
+                    value = receipt["reference"]
+                    if value.get("bootstrapNonce") == nonce and "trust" in value:
+                        return value
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(15, remaining))
+        if execution_succeeded:
+            raise DeploymentError("The initial Firewall CA Job succeeded but its authorized receipt was not confirmed within 20 minutes")
+        raise DeploymentError("The exact initial Firewall CA Job execution did not reach Succeeded within 20 minutes")
 
     def _verify_initial(self, reference, seed):
         try:
@@ -317,8 +396,7 @@ class FirewallCa:
                 name = f"caj-{self.stem}-bootstrap"
             if job_id.casefold() != (self.group_id + "/providers/Microsoft.App/jobs/" + name).casefold():
                 raise DeploymentError("Invalid initial Firewall CA Job reference")
-            self._arm("POST", job_id + "/start", "2025-01-01", ok=(200, 202))
-            reference = self._read_bootstrap_output(nonce)
+            reference = self._run_bootstrap(job_id, image_ref, nonce)
         else:
             reference = previous["reference"]
         trust, active = self._verify_initial(reference, seed)

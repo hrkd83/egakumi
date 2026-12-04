@@ -24,6 +24,30 @@ Gatewayは、採用時のBrokerイメージ作成・DB／CM配備・SQL初期化
 
 API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認してください。
 
+## 基盤の事前確認を個別に実行する
+
+個別の確認や切り分けが必要な場合は、構築対象の params を指定し、配備先のテナントとサブスクリプションに Azure CLI でログインして実行します。 [実行フォルダ・入力とログインの手順](../setup/05-build-infra.md#5-1-実行フォルダと入力を確認する)
+
+### リソースプロバイダーの登録
+
+サブスクリプションで未登録のリソースプロバイダーを登録し、登録中のものは完了を待ちます。登録要求を送ったプロバイダーと登録済みの一覧を JSON で出力します。
+
+```sh
+python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
+```
+
+管理VMのホスト暗号化に使う `Microsoft.Compute/EncryptionAtHost` は、`azd up` の `preprovision` が構成に応じて登録し、Computeプロバイダーに反映します。待機が合計30分を超えた場合や権限不足で止まった場合は、対象サブスクリプションの機能とプロバイダーの登録状態を確認します。
+
+### 容量の事前確認
+
+必要なプロバイダーの登録後に、VMイメージ・モデルの提供状況と利用枠を読み取ります。
+
+```sh
+python3 scripts/deployment/lifecycle.py capacity --config "$DEPLOY_PARAMS_FILE"
+```
+
+結果は `.local/<environment>/state/capacity.json` に保存されます。`status: verified` は確認時点の条件を満たしたことを示します。モデルをスキップした理由は `models` の `action: skip`、検査を止めた理由は `issues` で確認できます。 [Foundryの容量とクォータ](../reference/configuration/capacity/foundry.md)
+
 ## アプリ配備の途中で失敗した場合
 
 1. 終了した工程・終了コード・配備記録と、現在のAzure上の状態を確認する。

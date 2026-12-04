@@ -5,6 +5,7 @@ param location string
 param tags object
 param subnetId string
 param registryName string
+param identities object
 param diagnosticSettingProperties object
 
 var backendRouteName = 'aud'
@@ -28,34 +29,16 @@ resource logs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   properties: diagnosticSettingProperties
 }
 
-resource relay 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-audit-relay'
-  location: location
-  tags: tags
-}
-
-resource indexer 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-audit-index'
-  location: location
-  tags: tags
-}
-
-resource pull 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-audit-pull'
-  location: location
-  tags: tags
-}
-
 resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' existing = {
   name: registryName
 }
 
 resource pullGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, pull.id, 'AcrPull')
+  name: guid(registry.id, identities.pull.id, 'AcrPull')
   scope: registry
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
-    principalId: pull.properties.principalId
+    principalId: identities.pull.principalId
     principalType: 'ServicePrincipal'
   }
 }
@@ -69,7 +52,7 @@ output plan object = {
   backendRouteName: backendRouteName
   backendHost: '${backendRouteName}.${environment.properties.defaultDomain}'
   staticIp: environment.properties.staticIp
-  relay: { id: relay.id, clientId: relay.properties.clientId, principalId: relay.properties.principalId }
-  indexer: { id: indexer.id, clientId: indexer.properties.clientId, principalId: indexer.properties.principalId }
-  pullIdentityId: pull.id
+  relay: identities.relay
+  indexer: identities.indexer
+  pullIdentityId: identities.pull.id
 }

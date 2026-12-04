@@ -205,6 +205,24 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(values["managementInitialSerialGeneration"]["value"], "INITIAL_SERIAL_GENERATION_FIXTURE")
         self.assertNotIn("PRIVATE_SERIAL_FIXTURE", json.dumps(values))
 
+    def test_preprovision_passes_the_verified_broker_mode_as_a_boolean(self):
+        self.config["credentialBroker"]["zoneRedundant"] = "auto"
+        self.config["credentialBroker"]["backupRedundancy"] = "Geo"
+        transport = self.preprovision_transport()
+        report = {"sqlZoneRedundancy": {"brokerZoneRedundant": False}}
+        with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
+             mock.patch.object(lifecycle, "capacity_preflight", return_value=report), \
+             mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
+             mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
+             mock.patch.object(lifecycle, "lock_and_verify_policies"), mock.patch.object(lifecycle, "configure_app_insights_cap"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            lifecycle.preprovision(self.config)
+        configuration = json.loads(self.paths.parameters.read_text())["parameters"]["configuration"]["value"]
+        self.assertIs(configuration["credentialBroker"]["zoneRedundant"], False)
+        self.assertEqual(configuration["credentialBroker"]["backupRedundancy"], "Geo")
+        self.assertEqual(self.config["credentialBroker"]["zoneRedundant"], "auto")
+
     def test_monitoring_state_and_cap_are_ready_before_core_inputs(self):
         """監視段階の出力を記録し、Application Insightsの上限設定後に本体入力を用意する。"""
         events = []
@@ -527,6 +545,40 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         with mock.patch.object(lifecycle, "verify_capacity", return_value=report) as verify:
             self.assertEqual(lifecycle.capacity_preflight(self.config, transport, {}), report)
         self.assertEqual(verify.call_args.kwargs["existing_resources"], {"vm": None, "modelDeployments": []})
+        self.assertFalse(transport.mutations())
+
+    def test_sql_zone_denial_is_saved_with_quota_request_guidance(self):
+        transport = ScriptedTransport([{"statusCode": 404, "body": {}}])
+        report = {"status": "blocked", "issues": [{"target": "sqlZoneRedundancy", "code": "SQL_ZONE_REDUNDANCY_UNAVAILABLE"}]}
+        with mock.patch.object(lifecycle, "verify_capacity", return_value=report):
+            with self.assertRaisesRegex(lifecycle.DeploymentError, r"Request Zone Redundant Access \(Availability Zones\)"):
+                lifecycle.capacity_preflight(self.config, transport, {})
+        self.assertEqual(json.loads((self.paths.state / "capacity.json").read_text()), report)
+        self.assertFalse(transport.mutations())
+
+    def test_existing_broker_sql_mode_is_read_only_and_requires_verified_ownership(self):
+        stem = self.config["resourceStem"]
+        database_name = f"sqldb-{stem}-credentials"
+        resource_id = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/"
+                       f"{self.config['resourceGroupNames']['svc']}/providers/Microsoft.Sql/servers/sql-{stem}/"
+                       f"databases/{database_name}")
+        database = {"id": resource_id, "name": database_name, "type": "Microsoft.Sql/servers/databases",
+                    "location": self.config["location"], "tags": {
+                        "product": self.config["productName"], "environment": self.config["environmentName"],
+                        "azd-env-name": self.config["environmentName"],
+                    }, "properties": {"status": "Online", "zoneRedundant": False}}
+        for mode in (False, True):
+            database["properties"]["zoneRedundant"] = mode
+            transport = ScriptedTransport([{"statusCode": 200, "body": database}])
+            self.assertIs(lifecycle._existing_broker_sql_zone_mode(self.config, transport), mode)
+            self.assertFalse(transport.mutations())
+        for override in ({"tags": {}}, {"properties": {"status": "Online"}}):
+            transport = ScriptedTransport([{"statusCode": 200, "body": {**database, **override}}])
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "could not be verified"):
+                lifecycle._existing_broker_sql_zone_mode(self.config, transport)
+            self.assertFalse(transport.mutations())
+        transport = ScriptedTransport([{"statusCode": 404, "body": {}}])
+        self.assertIsNone(lifecycle._existing_broker_sql_zone_mode(self.config, transport))
         self.assertFalse(transport.mutations())
 
     def test_capacity_reads_all_model_pages_only_from_exact_recorded_account(self):

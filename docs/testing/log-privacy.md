@@ -30,7 +30,7 @@ WAFはURLのクエリとルールに一致したデータを除いた後、Log A
 
 この2分類は専用の診断設定から変換付きLAWに送り、変換後にData Exportで監査Storageへ送ります。Network RuleとIDPSの並行保管、DNSとメトリクスの検索先も照合します。
 
-Policy Analyticsの集約ログと従来形式のApplication Ruleログも、変換前のURLを転送できる経路として事前確認します。現行の資材で変換対象に含まれるのは上記の2分類です。変換対象外の分類が有効な診断設定を検出した場合、TLS検査の入口を配備する前に停止します。 [Policy Analyticsのテーブル仕様](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwapplicationruleaggregation) · [従来形式のFirewallログ](https://learn.microsoft.com/en-us/azure/firewall/monitor-firewall)
+Policy Analyticsの集約ログと従来形式のApplication Ruleログにも、変換前のURLが含まれる場合があります。資材が定義した診断設定で、上記2分類以外のURLログが有効になっている場合や、変換経路から外れる転送先が指定されている場合は、TLS検査の入口を配備する前に停止します。 [Policy Analyticsのテーブル仕様](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/azfwapplicationruleaggregation) · [従来形式のFirewallログ](https://learn.microsoft.com/en-us/azure/firewall/monitor-firewall)
 
 Azure反映時は変換の適用を待ち、架空の識別文字列を含む新しいTLS検査要求で、`AZFWApplicationRule`の`IsTlsInspected`と空の`TargetUrl`を照合します。`AZFWThreatIntel`も対象行を取得できる場合は同じ列を確認します。両分類がStorageに直送されず、他分類が保存されることを確認してから実利用へ進みます。[Workspace変換の有効化と待ち時間](https://learn.microsoft.com/en-us/azure/azure-monitor/data-collection/data-collection-transformations-create)
 
@@ -40,7 +40,7 @@ APIMは標準診断の要求・応答本文を無効にします。`ApiManagemen
 
 ## 企業共通監査の別Workspace
 
-Azure Policyの`setByPolicy-LogAnalytics`等が同じAppGWから企業共通監査へ送る場合、基盤のWorkspace変換はその送信先には適用されません。配備前の検査で変換対象を送る管理外の診断設定が見つかると停止します。その診断設定は共通監査の所有者が扱います。新しい送信経路を設ける場合は、保存先ごとに資格情報の非保持を確認します。
+Azure Policyの`setByPolicy-LogAnalytics`等を使った共通監査の取り込み変換は、共通監査側の送信先で設定します。`azd up` が検査・更新する診断設定は、資材が定義した名前とリソースIDに限ります。共通監査の所有者が、共通監査の転送先で資格情報の非保持を確認します。
 
 共通監査の所有者が別途query非保持を採用する場合の参考KQLを記載します。基盤の配備・更新スクリプトの実行範囲には含めません。Dedicatedの`AGWAccessLogs`なら上記3列の変換、`AzureDiagnostics`なら所有者が実schemaの列名を照合し、AppGWアクセスカテゴリだけへ例えば次を適用できます（実在する列だけを指定）。既存の別テーブルの変換は保持します。
 

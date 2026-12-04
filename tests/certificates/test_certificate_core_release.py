@@ -32,7 +32,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         self.path = Path(folder.name).resolve()
         self.workspace = mock.Mock(params=self.path / 'params.local.json', state=self.path)
 
-    def finish(self, *, issuance_error=False, live_tls_error=False, audit_enabled=False, audit_health_error=False):
+    def finish(self, *, issuance_error=False, backend_config_error=False, audit_enabled=False, audit_health_error=False):
         events = []
         if audit_enabled:
             self.outputs["payloadAuditBootstrap"] = {"plan": {}}
@@ -56,24 +56,26 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                 if audit_health_error:
                     raise ValueError('Audit backend probe pending')
 
-        def public_tls(*args, **kwargs):
-            events.append('live-tls')
-            if live_tls_error:
-                raise lifecycle.DeploymentError('Expected certificate still unavailable')
+        def backend_configuration(*args, **kwargs):
+            events.append('appgw-backend-config')
+            if backend_config_error:
+                raise ValueError('App Gateway HTTPS backend configuration is invalid')
 
         with mock.patch.object(lifecycle, 'local_paths', return_value=self.workspace), \
              mock.patch.object(lifecycle, 'state_from_outputs', return_value={}), \
              mock.patch('operations.common.OperationContext') as context, \
              mock.patch.object(lifecycle, '_save_deployment_state', side_effect=checkpoint), \
              mock.patch.object(lifecycle, '_bind_management_serial_password'), \
+             mock.patch.object(lifecycle, 'ensure_management_patch_logs'), \
              mock.patch.object(lifecycle, 'verify_core_network_after_deployment'), \
+             mock.patch('deployment.helpers.payload_capture.ensure_capture',
+                        side_effect=lambda *args, **kwargs: events.append('capture')), \
              mock.patch('deployment.helpers.certificate_jobs.complete_initial_certificates', side_effect=issue), \
              mock.patch.object(lifecycle, 'deploy_public_ingress',
                                side_effect=lambda *args: events.append('appgw') or self.gateway), \
-             mock.patch.object(lifecycle, 'require_appgw_backend_tls_ready'), \
+             mock.patch.object(lifecycle, 'require_appgw_backend_tls_ready', side_effect=backend_configuration), \
              mock.patch("deployment.helpers.payload_audit.deploy_workloads", side_effect=payload_workloads), \
              mock.patch.object(lifecycle, "require_audit_backend_healthy", side_effect=audit_health), \
-             mock.patch.object(lifecycle, 'observe_initial_certificate', side_effect=public_tls), \
              mock.patch.object(lifecycle, 'verify_apim_endpoint',
                                side_effect=lambda *args, **kwargs: events.append('ingress-settings') or {}), \
              mock.patch.object(lifecycle, 'finish_public_dns',
@@ -86,8 +88,8 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             elif audit_health_error:
                 with self.assertRaisesRegex(ValueError, 'Audit backend probe pending'):
                     lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
-            elif live_tls_error:
-                with self.assertRaisesRegex(lifecycle.DeploymentError, 'still unavailable'):
+            elif backend_config_error:
+                with self.assertRaisesRegex(ValueError, 'App Gateway HTTPS backend configuration'):
                     lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
             else:
                 final, dns = lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
@@ -159,14 +161,14 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'TLS gate'):
                 lifecycle.require_core_appgw_ready(config, transport)
 
-    def test_public_entry_waits_for_owned_issuance_and_live_tls(self):
+    def test_public_dns_follows_owned_issuance_and_gateway_configuration(self):
         self.assertEqual(self.finish(), ['prepared-state', 'issue', 'appgw',
-                                         'live-tls', 'ingress-settings', 'public-dns', 'published-state'])
+                                         'appgw-backend-config', 'ingress-settings', 'public-dns', 'published-state'])
 
     def test_public_dns_waits_for_deployed_audit_backend(self):
         self.assertEqual(self.finish(audit_enabled=True), [
-            'prepared-state', 'issue', 'audit-workloads', 'prepared-state',
-            'appgw', 'audit-backend', 'live-tls', 'ingress-settings', 'public-dns', 'published-state',
+            'prepared-state', 'capture', 'issue', 'audit-workloads', 'prepared-state',
+            'appgw', 'appgw-backend-config', 'audit-backend', 'ingress-settings', 'public-dns', 'published-state',
         ])
 
     def test_audit_workloads_verify_the_route_returned_by_azure(self):
@@ -206,16 +208,16 @@ class CertificateCoreReleaseTests(unittest.TestCase):
 
     def test_unhealthy_audit_backend_leaves_dns_pending(self):
         self.assertEqual(self.finish(audit_enabled=True, audit_health_error=True), [
-            'prepared-state', 'issue', 'audit-workloads', 'prepared-state',
-            'appgw', 'audit-backend',
+            'prepared-state', 'capture', 'issue', 'audit-workloads', 'prepared-state',
+            'appgw', 'appgw-backend-config', 'audit-backend',
         ])
 
     def test_pending_issuance_never_deploys_appgw_or_dns(self):
         self.assertEqual(self.finish(issuance_error=True), ['prepared-state', 'issue'])
 
-    def test_appgw_with_unconfirmed_leaf_never_advertises_public_dns_or_complete_state(self):
-        self.assertEqual(self.finish(live_tls_error=True),
-                         ['prepared-state', 'issue', 'appgw', 'live-tls'])
+    def test_invalid_gateway_backend_configuration_leaves_dns_pending(self):
+        self.assertEqual(self.finish(backend_config_error=True),
+                         ['prepared-state', 'issue', 'appgw', 'appgw-backend-config'])
 
 
 if __name__ == '__main__':

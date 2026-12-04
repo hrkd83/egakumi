@@ -5,6 +5,7 @@ param resourceStem string
 param ownershipTags object
 param workspaceName string
 param operationsActionGroupResourceId string
+param notificationIdentityId string
 param environmentResourceId string
 param scheduledJobNames object
 
@@ -76,6 +77,7 @@ module certificateNotifications '../monitoring/certificate-notifications.bicep' 
     tags: ownershipTags
     workspaceName: workspaceName
     actionGroupId: certificateActionGroup.id
+    notificationIdentityId: notificationIdentityId
     certificateType: 'firewall-ca'
     environmentResourceId: environmentResourceId
     workerContainerName: 'worker'

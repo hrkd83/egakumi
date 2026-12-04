@@ -56,7 +56,7 @@ def record_core_request(config, workspace, password, writer):
                     "status": "core-requested", "target": None, "dispatchAttempted": False, "initialVmAbsenceVerified": True}, writer)
 
 
-def verify_target(config, value, vm, creation):
+def verify_target(config, value, vm, creation, *, successful_core=None):
     credential._owned_vm(config, vm)
     properties = vm.get("properties") or {}
     identity = vm.get("identity") or {}
@@ -65,7 +65,6 @@ def verify_target(config, value, vm, creation):
             or creation.get("generation") != value["credentialGeneration"] or not isinstance(creation.get("managementVm"), dict)
             or not isinstance(creation.get("coreDeploymentId"), str)
             or not creation["coreDeploymentId"].casefold().startswith(f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/".casefold())
-            or value["coreDeploymentId"] is not None and value["coreDeploymentId"].casefold() != creation["coreDeploymentId"].casefold()
             or properties.get("provisioningState") != "Succeeded" or profile.get("adminUsername") != value["adminUsername"]
             or profile.get("linuxConfiguration", {}).get("disablePasswordAuthentication") is not True):
         raise credential.SerialCredentialError("Retain pending credentials until the original infrastructure deployment and VM can be verified")
@@ -78,14 +77,26 @@ def verify_target(config, value, vm, creation):
             or any(str(output.get(k, "")).lower() != expected[k] for k in ("vmId", "principalId", "tenantId"))
             or value["target"] is not None and value["target"] != expected):
         raise credential.SerialCredentialError("The original management VM generation could not be verified")
+    if value["coreDeploymentId"] is not None and value["coreDeploymentId"].casefold() != creation["coreDeploymentId"].casefold():
+        # ARM assigns a new deployment ID when azd retries a failed deployment.
+        # Only an independently verified successful retry of the pinned VM may continue.
+        props = successful_core.get("properties", {}) if isinstance(successful_core, dict) else {}
+        tags = successful_core.get("tags", {}) if isinstance(successful_core, dict) else {}
+        owner_tags = {"azd-env-name": config["environmentName"], "azd-project-name": AZD_PROJECT_NAME, "azd-layer-name": ""}
+        if (value["target"] != expected or props.get("provisioningState") != "Succeeded"
+                or not isinstance(tags, dict) or any(tags.get(k) != v for k, v in owner_tags.items())
+                or str(successful_core.get("id", "")).casefold() != creation["coreDeploymentId"].casefold()
+                or props.get("parameters", {}).get("managementInitialSerialGeneration", {}).get("value") != value["credentialGeneration"]
+                or props.get("outputs", {}).get("managementInitialSerialCreation", {}).get("value") != creation):
+            raise credential.SerialCredentialError("The successful retry of the original management VM could not be verified")
     return expected
 
 
-def confirm_creation(config, workspace, vm, creation, writer):
+def confirm_creation(config, workspace, vm, creation, writer, *, successful_core=None):
     value = journal(config, workspace)
     if value is None:
         raise credential.SerialCredentialError("Original initial-creation provenance is missing; no password action is permitted")
-    expected = verify_target(config, value, vm, creation)
+    expected = verify_target(config, value, vm, creation, successful_core=successful_core)
     if value["target"] is None:
         value = {**value, "target": expected, "coreDeploymentId": creation["coreDeploymentId"], "status": "target-confirmed"}
         save(workspace, value, writer)  # Pin UUID/SAMI/tenant BEFORE credential open or guest dispatch.

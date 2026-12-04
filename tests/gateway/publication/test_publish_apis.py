@@ -28,7 +28,7 @@ FIXTURE_AI_ACCOUNT_NAMES = {
     "foundryAudio": "aif-test-fixture-audio",
     "foundryCreative": "aif-test-fixture-creative",
     "foundryWorkflow": "aif-test-fixture-workflow",
-    "documentIntelligence": "aif-test-fixture-document",
+    "documentIntelligence": "di-test-fixture",
 }
 FIXTURE_LLM_ACCOUNT = FIXTURE_AI_ACCOUNT_NAMES["foundryLanguage"]
 FIXTURE_OPENAI_DOMAIN = ".".join(("openai", "azure", "com"))

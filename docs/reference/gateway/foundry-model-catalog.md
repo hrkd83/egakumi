@@ -27,7 +27,7 @@
 
 ### モデル配備後のAPI公開
 
-`azd up` で提供が確認できた候補を4つの Foundry に配備し、共通基盤を準備する。Entra 登録後の Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `aif-<stem>-document` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
+`azd up` で提供が確認できた候補を4つの Foundry に配備し、共通基盤を準備する。Entra 登録後の Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `di-<stem>` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
 次のモデルは、それぞれ異なる公開契約で扱う。実環境への公開時は、モデル別の要求・応答と上流到達を受入する。
 
 | 対象 | API登録時に確認する内容 |

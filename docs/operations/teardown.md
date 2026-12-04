@@ -24,13 +24,13 @@ azd本体の撤去も`infra/main.bicepparam`を評価するため、`predown`は
 | 段階 | 処理・完了確認 |
 | --- | --- |
 | 変更前 | stateと現物のID・種類・命名・region・所有タグ・接続先、全監査保持を照合し、ACA管理RGの実IDを保存する |
-| `predown` | FoundryとDocument Intelligenceの所有を照合する。Foundryのモデル→CMの接続権限・接続・provider→APIM→Broker・全ジョブ→Portal CA→Portal用CAE→Portalサブネット解放→管理VM・残存する所有NICの順で回収する |
+| `predown` | FoundryとDocument Intelligenceの所有を照合する。Foundryのモデル→CMの接続権限・接続・provider→APIM→Broker・全ジョブ→Portal CA→Portal用CAE→Portalサブネット解放→管理VM・残存する所有NICの順で回収する。`stg` と `dev` の対象となる `Unlocked` ポリシーの解除を確認する |
 | azd本体 | 所有5RGを削除する。専用DB・ACR／イメージ・Vault秘密・専用IDも所有RGと共に回収する |
 | `postdown` | 5RGと記録済みACA管理RGの404、Key Vault・Foundry・Document Intelligence・APIMの削除記録と保護による保持を記録する |
 
 Gateway／Portalの配備成功記録がなくても、固定IDと実資源の所有・接続先を照合します。全アプリ・ジョブの不存在を確認してからCAEを削除し、サブネットの解放を待ちます。ACAの`infrastructureResourceGroup`はAzure側の削除を待ち、名前で`ME-*`を探索・直接削除しません。構築時・撤去時に記録した管理RGを確認します。
 
-Locked WORMがある場合は変更前に停止します。Unlockedでも構成の監査保持が有効なら解除しません。Key Vaultのpurge protectionは期限まで保持します。環境名だけで削除保護を切り替えません。外部DNSゾーン・DNS用ID・Entra登録・同意・企業ハブは撤去対象に広げません。
+実際の監査保持ポリシーに `Locked` が1件でもあれば、資源の変更前に停止します。`stg` と `dev` の標準構成では、所有する `Unlocked` ポリシーの保持日数と追記設定を照合し、Azureで取得したETagを使って解除します。Key Vaultのpurge protectionは期限まで保持します。外部DNSゾーン・DNS用ID・Entra登録・同意・企業ハブは維持します。 [Azureの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-container-scope)
 
 結果は`.local/<environment>/state/cleanup-predown.json`と`.local/<environment>/state/cleanup-postdown.json`に保存されます。成功・未完了・保護による保持・確認不能を区別し、保持・残存があるものを完全消去済みとは扱いません。
 

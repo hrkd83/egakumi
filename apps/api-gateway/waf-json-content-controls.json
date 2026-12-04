@@ -166,7 +166,7 @@
     "transforms": [
       "Lowercase"
     ],
-    "presentPattern": "[\\s\\S]"
+    "presentPattern": "(?:[\\s\\S])"
   },
   "formats": [
     {

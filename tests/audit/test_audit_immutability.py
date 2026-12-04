@@ -125,6 +125,19 @@ class ImmutabilityTests(unittest.TestCase):
         self.assertTrue(transport.mutations()[0]["path"].endswith("/lock?api-version=2023-05-01"))
         self.assertEqual(transport.responses, [])
 
+    def test_unlocked_retention_verifies_configuration_without_calling_lock(self):
+        storage = {**self.storage, "immutabilityMode": "Unlocked", "retentionInDays": 21}
+        transport = ScriptedTransport([response_policy("Unlocked", days=21)])
+        lifecycle.lock_and_verify_policies(storage, transport)
+        self.assertEqual([call["method"] for call in transport.calls], ["GET"])
+
+        for response in (response_policy("Locked", days=21), response_policy("Unlocked", days=22)):
+            with self.subTest(response=response):
+                transport = ScriptedTransport([response])
+                with self.assertRaisesRegex(lifecycle.DeploymentError, "requested Unlocked retention"):
+                    lifecycle.lock_and_verify_policies(storage, transport)
+                self.assertFalse(transport.mutations())
+
     def test_missing_or_wildcard_etag_never_locks(self):
         for etag in (None, "*", '"*"'):
             with self.subTest(etag=etag):

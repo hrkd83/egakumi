@@ -1,6 +1,6 @@
 # 監査ログの確認
 
-App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで照合する。検索期間は全プロファイルで90日。監査対象は取り込み時からBlobにも送り、Locked WORMで `prod` は作成から2,557日、`stg` と `dev` は21日保護する。資格情報を除去してから保管する経路と各リソースの診断分類は[監査設計](audit-log-design.md)に記載する。
+App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで照合する。検索期間は全プロファイルで90日。監査対象は取り込み時からBlobにも送る。保持ポリシーは `prod` が `Locked` 2,557日、`stg` と `dev` が `Unlocked` 21日。資格情報を除去してから保管する経路と各リソースの診断分類は[監査設計](audit-log-design.md)に記載する。
 
 ## 初回構築
 
@@ -24,5 +24,5 @@ Foundryのエージェントを追加するときは、[本文監査の有効化
 - WAFの遮断、Firewallの許可・拒否とTLS検査、APIMの認証・レート制限、Foundryの直接REST呼び出しで、それぞれの診断ログがLog Analyticsと該当する保管先に届くことを確認する。SSEでは最初のイベントと終了までの配信を確認する。
 - App GatewayのTransaction ID、APIMの要求ID、Foundryの要求IDとTrace IDで、照合できる事実を調べる。Firewallは一致候補の通信を表示し、候補が一つに決まらない記録を明示する。 [監査の識別情報](audit-identification.md)
 - 合成の秘密マーカーを使い、クエリ、WAFの一致値、資格情報ヘッダー、監査ログ検索のKQL本文が対象ログやBlobへ流れないことを確認する。
-- Log Analyticsで90日の設定を確認し、専用の検証先で保管先への書き込み、Locked WORMによる上書き・削除の拒否を確認する。監査Blobは調査担当者の期限付き権限で閲覧する。
+- Log Analyticsで90日の設定を確認し、専用の検証先で保管先への書き込みと、対象プロファイルの保持ポリシーを確認する。本番の保護試験では `Locked` による上書き・削除の拒否を合成Blobで確認する。監査Blobは調査担当者の期限付き権限で閲覧する。
 - Data Exportの失敗、Event Hubsへの送信失敗、Captureの未着、索引の遅延を区別し、通知経路を確認する。本文監査については、[専用の受入条件](gateway-payload-audit-design.md#受入条件)のHTTP、SSE、同一テナントの認証を確認する。

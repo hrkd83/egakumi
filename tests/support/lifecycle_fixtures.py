@@ -176,11 +176,11 @@ class LifecycleFixture:
         self.public_dns = dns.start()
         self.addCleanup(dns.stop)
         for module, name, settings in (
+            ("deployment.lifecycle", "ensure_management_patch_logs", {}),
             ("deployment.helpers.certificate_jobs", "complete_initial_certificates", {
                 "return_value": {"imageDigest": "synthetic-digest", "tls": {}}}),
             ("deployment.lifecycle", "deploy_public_ingress", {
                 "side_effect": lambda config, outputs, *args: {"publicUrl": outputs["endpoints"]["public"]}}),
-            ("deployment.lifecycle", "observe_initial_certificate", {}),
         ):
             dependency = mock.patch(f"{module}.{name}", **settings)
             dependency.start()

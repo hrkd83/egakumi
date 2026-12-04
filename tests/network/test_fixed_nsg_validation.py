@@ -261,8 +261,10 @@ class MemoryTransport:
             if self.fail_after_put and method=='PUT': self.fail_after_put=False; raise OSError('Synthetic dropped response')
             return {'statusCode': 200 if method=='PUT' else 204, 'body': copy.deepcopy(child)}
         if method != 'GET': raise AssertionError('No parent or topology mutation is permitted')
-        value = self.resources.get(identity)
-        return {'statusCode': 200 if value else 404, 'body': copy.deepcopy(value)}
+        value = copy.deepcopy(self.resources.get(identity))
+        if value and value.get('type') == 'Microsoft.App/managedEnvironments' and path.endswith('?api-version=2025-01-01'):
+            value['properties'].pop('publicNetworkAccess', None)
+        return {'statusCode': 200 if value else 404, 'body': value}
 
     def deploy_fixed(self):
         manifest = {'groups': nsg._fixed_catalog(firewall_ca='firewallCa' in self.prefixes)}
@@ -360,7 +362,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_broker_bindings_reject_shared_route_table_or_public_access(self):
-        for issue in ('route-table', 'public-access'):
+        for issue in ('route-table', 'public-access', 'public-access-unknown'):
             transport = MemoryTransport(self.config)
             if issue == 'route-table':
                 subnet = next(item for item in transport.resources[transport.vnet_id]['properties']['subnets']
@@ -369,7 +371,11 @@ class FixedNsgValidationTests(unittest.TestCase):
                 expected = 'Broker subnet route table'
             else:
                 environment = transport.groups['svc'] + '/providers/Microsoft.App/managedEnvironments/cae-' + transport.stem + '-broker'
-                transport.resources[environment]['properties']['publicNetworkAccess'] = 'Enabled'
+                properties = transport.resources[environment]['properties']
+                if issue == 'public-access':
+                    properties['publicNetworkAccess'] = 'Enabled'
+                else:
+                    properties.pop('publicNetworkAccess')
                 expected = 'Broker ACA environment'
             with self.subTest(issue=issue), self.assertRaisesRegex(nsg.FixedNsgError, expected):
                 nsg.read_fixed_nsg_bindings(self.config, transport)

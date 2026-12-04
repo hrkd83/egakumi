@@ -138,6 +138,37 @@ class InitialCreationTests(unittest.TestCase):
         with mock.patch.object(serial, "_read", side_effect=AssertionError("No child proof must precede secret access")):
             with self.assertRaises(serial.SerialCredentialError): self.recover(response)
 
+    def test_native_retry_accepts_only_a_verified_success_for_the_pinned_vm(self):
+        self.record()
+        failed = self.core()
+        failed["body"]["properties"]["provisioningState"] = "Failed"
+        failed["managementCreation"] = failed["body"]["properties"].pop("outputs")["managementInitialSerialCreation"]["value"]
+        self.assertEqual(self.recover(failed), "")
+        original = initial.journal(self.config, self.paths)
+
+        successful = self.core()["body"]
+        successful["id"] += "-retry"
+        creation = successful["properties"]["outputs"]["managementInitialSerialCreation"]["value"]
+        creation["coreDeploymentId"] = successful["id"]
+        with self.assertRaises(serial.SerialCredentialError):
+            initial.confirm_creation(self.config, self.paths, self.vm(), creation, self.writer)
+        for mutate in (
+            lambda core: core["tags"].update({"azd-env-name": "another"}),
+            lambda core: core["properties"].update({"provisioningState": "Failed"}),
+            lambda core: core["properties"].update({"parameters": {}}),
+            lambda core: core["properties"]["outputs"].clear(),
+        ):
+            rejected = copy.deepcopy(successful)
+            mutate(rejected)
+            with self.assertRaises(serial.SerialCredentialError):
+                initial.confirm_creation(self.config, self.paths, self.vm(), creation, self.writer,
+                                         successful_core=rejected)
+
+        verified = initial.confirm_creation(self.config, self.paths, self.vm(), creation, self.writer,
+                                            successful_core=successful)
+        self.assertEqual(verified, original)
+        self.assertEqual(initial.saved_password(self.config, self.paths, verified), self.password)
+
     def test_target_is_persisted_before_original_secret_is_opened(self):
         self.record()
         original = serial._read
