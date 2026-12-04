@@ -1,0 +1,116 @@
+{
+  "groups": {
+    "bastion": {
+      "allow-client-https-ingress": {
+        "designRecordId": "N-BASTION-IN-CLIENT",
+        "direction": "Inbound",
+        "priority": 100,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["cidrs:bastionClients"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["443"]
+      },
+      "allow-gateway-manager-ingress": {
+        "designRecordId": "N-BASTION-IN-MANAGER",
+        "direction": "Inbound",
+        "priority": 110,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["tag:GatewayManager"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["443"]
+      },
+      "allow-azure-load-balancer-ingress": {
+        "designRecordId": "N-BASTION-IN-LOAD-BALANCER",
+        "direction": "Inbound",
+        "priority": 120,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["tag:AzureLoadBalancer"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["443"]
+      },
+      "allow-bastion-communication-ingress": {
+        "designRecordId": "N-BASTION-IN-COMMUNICATION",
+        "direction": "Inbound",
+        "priority": 130,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["tag:VirtualNetwork"],
+        "destination": ["tag:VirtualNetwork"],
+        "destinationPorts": ["8080", "5701"]
+      },
+      "allow-target-vm-egress": {
+        "designRecordId": "N-BASTION-OUT-TARGET",
+        "direction": "Outbound",
+        "priority": 100,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["tag:VirtualNetwork"],
+        "destinationPorts": ["22", "3389"]
+      },
+      "allow-azure-cloud-egress": {
+        "designRecordId": "N-BASTION-OUT-CLOUD",
+        "direction": "Outbound",
+        "priority": 110,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["tag:AzureCloud"],
+        "destinationPorts": ["443"]
+      },
+      "allow-bastion-communication-egress": {
+        "designRecordId": "N-BASTION-OUT-COMMUNICATION",
+        "direction": "Outbound",
+        "priority": 120,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["tag:VirtualNetwork"],
+        "destination": ["tag:VirtualNetwork"],
+        "destinationPorts": ["8080", "5701"]
+      },
+      "allow-certificate-validation-egress": {
+        "designRecordId": "N-BASTION-OUT-CERTIFICATE",
+        "direction": "Outbound",
+        "priority": 130,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["tag:Internet"],
+        "destinationPorts": ["80"]
+      },
+      "deny-any-ingress": {
+        "designRecordId": "N-BASTION-IN-TERMINAL",
+        "direction": "Inbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      },
+      "deny-any-egress": {
+        "designRecordId": "N-BASTION-OUT-TERMINAL",
+        "direction": "Outbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      }
+    }
+  }
+}

@@ -39,6 +39,41 @@ class Directory:
         return {"statusCode": status, "body": ({"error": {"code": "ResourceNotFound"}} if status == 404 else copy.deepcopy(self.values.get(identifier)))}
 
 
+class FirewallCaDirectory(Directory):
+    """作成済みの親と、別名の共通基盤診断設定を持つ合成ディレクトリ。"""
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.settings = {item["id"].casefold(): item for item in diagnostics.canonical_settings(config, "firewall-ca").values()}
+        self.policy_settings = {}
+        tags = {"product": config["productName"], "environment": config["environmentName"],
+                "azd-env-name": config["environmentName"]}
+        for item in self.settings.values():
+            self.values[item["ownerId"].casefold()] = {"id": item["ownerId"], "type": item["ownerType"],
+                                                      "location": item["location"], "tags": copy.deepcopy(tags)}
+            policy_id = item["id"].rsplit("/", 1)[0] + "/setByPolicy-LogAnalytics"
+            policy = self.setting(policy_id, {
+                "workspaceId": item["properties"]["workspaceId"] + "-central",
+                "logs": [{"categoryGroup": "allLogs", "enabled": True}],
+            })
+            self.values[policy_id.casefold()] = copy.deepcopy(policy)
+            self.policy_settings[policy_id.casefold()] = policy
+
+    @staticmethod
+    def setting(identifier, properties):
+        return {"id": identifier, "name": identifier.rsplit("/", 1)[-1],
+                "type": "Microsoft.Insights/diagnosticSettings", "properties": copy.deepcopy(properties)}
+
+    def request(self, method, path, body=None, headers=None):
+        if method != "PUT":
+            return super().request(method, path, body, headers)
+        self.calls.append((method, path, copy.deepcopy(body)))
+        identifier = path.split("?", 1)[0].casefold()
+        item = self.settings[identifier]
+        self.values[identifier] = self.setting(item["id"], body["properties"])
+        return {"statusCode": 201, "body": copy.deepcopy(self.values[identifier])}
+
+
 class DiagnosticPreservationTests(unittest.TestCase):
     def setUp(self):
         self.config = configuration()
@@ -66,7 +101,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
         settings = diagnostics.canonical_settings(self.config, "core")
         transport = Directory(self.config)
         policies = {}
-        for key in ("law", "fw-logs", "agw-logs", "apim-logs"):
+        for key in ("law", "fw-logs", "agw-logs", "apim-logs", "pip-agw"):
             policy = copy.deepcopy(transport.values[settings[key]["id"].casefold()])
             policy.update(id=policy["id"].rsplit("/", 1)[0] + "/central-policy", name="central-policy")
             policy["properties"]["logs"] = [
@@ -86,6 +121,75 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertIn(settings["law"]["id"].casefold(), read_ids)
         self.assertTrue(policies.keys().isdisjoint(read_ids))
         self.assertEqual({identifier: transport.values[identifier] for identifier in policies}, policies)
+
+    def test_all_owned_public_ip_metrics_target_the_environment_workspace(self):
+        for access_mode in ("bastion", "private"):
+            with self.subTest(access_mode=access_mode):
+                self.config["management"]["accessMode"] = access_mode
+                expected = {"pip-afw", "pip-agw", "pip-apim", "pip-firewall-ca"}
+                if access_mode == "bastion":
+                    expected.add("pip-bastion")
+                core = diagnostics.canonical_settings(self.config, "core")
+                self.assertEqual({key for key in core if key.startswith("pip-")}, expected)
+                for key in expected:
+                    setting = core[key]
+                    self.assertEqual(setting["parentType"], "Microsoft.Network/publicIPAddresses")
+                    self.assertEqual(setting["properties"], {"workspaceId": self.workspace,
+                                     "metrics": [{"category": "AllMetrics", "enabled": True}]})
+                self.assertTrue(expected.isdisjoint(diagnostics.canonical_settings(self.config, "monitoring")))
+
+    def test_firewall_ca_diagnostics_route_only_to_the_environment_workspace(self):
+        stem = self.config["resourceStem"]
+        groups = self.config["resourceGroupNames"]
+        expected = {
+            "nsg-firewall-ca": (groups["nw"], "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-firewall-ca",
+                                 ("NetworkSecurityGroupEvent", "NetworkSecurityGroupRuleCounter")),
+            "root-ca-vault-logs": (groups["svc"], "Microsoft.KeyVault/vaults", f"kv-{stem}-rca", ("AuditEvent",)),
+            "intermediate-ca-vault-logs": (groups["svc"], "Microsoft.KeyVault/vaults", f"kv-{stem}-ica", ("AuditEvent",)),
+        }
+        settings = diagnostics.canonical_settings(self.config, "firewall-ca")
+        self.assertEqual(settings.keys(), expected.keys())
+        for key, (group, provider, name, categories) in expected.items():
+            with self.subTest(key=key):
+                parent = f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{group}/providers/{provider}/{name}"
+                item = settings[key]
+                self.assertEqual(item["parentId"], parent)
+                self.assertEqual(item["id"], f"{parent}/providers/Microsoft.Insights/diagnosticSettings/core-audit")
+                self.assertEqual(item["properties"], {"workspaceId": self.workspace,
+                                 "logs": [{"category": category, "enabled": True} for category in categories]})
+
+    def test_firewall_ca_diagnostics_create_and_verify_only_their_own_settings(self):
+        transport = FirewallCaDirectory(self.config)
+        diagnostics.ensure_firewall_ca_logs(self.config, transport)
+        writes = {path.split("?", 1)[0].casefold(): body for method, path, body in transport.calls if method == "PUT"}
+        self.assertEqual(writes, {identifier: {"properties": item["properties"]} for identifier, item in transport.settings.items()})
+        for identifier in writes:
+            operations = [method for method, path, _ in transport.calls if path.split("?", 1)[0].casefold() == identifier]
+            self.assertEqual(operations, ["GET", "PUT", "GET"])
+        expected_reads = {item["ownerId"].casefold() for item in transport.settings.values()}
+        expected_reads.update(transport.settings)
+        expected_reads.add(self.workspace.casefold())
+        self.assertEqual({path.split("?", 1)[0].casefold() for method, path, _ in transport.calls if method == "GET"}, expected_reads)
+        transport.calls.clear()
+        diagnostics.ensure_firewall_ca_logs(self.config, transport)
+        self.assertTrue(all(method == "GET" for method, _, _ in transport.calls))
+        read_ids = {path.split("?", 1)[0].casefold() for _, path, _ in transport.calls}
+        self.assertEqual(read_ids, expected_reads)
+        self.assertEqual({identifier: transport.values[identifier] for identifier in transport.policy_settings}, transport.policy_settings)
+
+    def test_firewall_ca_diagnostics_refuse_conflict_or_wrong_owner_before_writes(self):
+        for conflict in ("setting", "owner"):
+            with self.subTest(conflict=conflict):
+                transport = FirewallCaDirectory(self.config)
+                item = list(transport.settings.values())[-1]
+                if conflict == "setting":
+                    properties = {**item["properties"], "workspaceId": self.workspace + "-central"}
+                    transport.values[item["id"].casefold()] = transport.setting(item["id"], properties)
+                else:
+                    transport.values[item["ownerId"].casefold()]["tags"]["product"] = "another-product"
+                with self.assertRaises(diagnostics.DiagnosticPreservationError):
+                    diagnostics.ensure_firewall_ca_logs(self.config, transport)
+                self.assertTrue(all(method == "GET" for method, _, _ in transport.calls))
 
     def test_owned_workspace_audit_route_cannot_send_raw_logs_to_another_sink(self):
         settings = diagnostics.canonical_settings(self.config, "monitoring")

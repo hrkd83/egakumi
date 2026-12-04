@@ -137,6 +137,8 @@ class FreshCloneReadinessTests(unittest.TestCase):
     def enterprise_parameters(self, profile):
         """公開例へ架空の企業情報だけを設定し、標準configは編集しない。"""
         raw = json.loads((self.root / "params" / (profile + ".example.json")).read_text())
+        raw["management"]["accessMode"] = "private"
+        raw["network"]["subnetPrefixes"].pop("bastion", None)
         self.assertNotIn("codex", raw)
         bind_credential_fixture_id(raw)
         raw.update(subscriptionId=SUBSCRIPTION, tenantId=TENANT)

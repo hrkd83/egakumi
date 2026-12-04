@@ -146,6 +146,10 @@
                 "10.40.2.128/26"
               ]
             },
+            "bastion": {
+              "type": "string",
+              "description": "AzureBastionSubnet用。Bastion構成では/26以上を使います。"
+            },
             "portal": {
               "type": "string",
               "description": "PortalのACA専用サブネット。基本/26、最小/27。Microsoft.App/environmentsへ委任します。",
@@ -656,6 +660,18 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "maxLength": 32,
           "description": "Linux管理VMのローカル管理者名。root/admin等の予約名は不可。"
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["bastion", "private"],
+          "default": "bastion",
+          "description": "管理VMへの接続経路。bastionはネイティブ接続を有効にしたAzure Bastion Standardを配備し、privateは既存のプライベート接続経路を利用します。"
+        },
+        "bastionAllowedSourceCidrs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "Bastionの利用者向けHTTPSに許可された公開IPv4 CIDR。"
         }
       },
       "required": [

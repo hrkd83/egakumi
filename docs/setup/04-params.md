@@ -44,16 +44,20 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `location`、`foundryLocation` | 基盤とFoundryのリージョン。第01章で控えたリージョン識別子を使う |
 | `network.addressSpaces` | IP計画のVNetアドレス範囲をCIDRの配列で指定 |
 | `network.subnetPrefixes` | ひな型にある各サブネットのCIDRをIP計画に合わせる。VNetの範囲内で重複のない値を使用 |
+| `network.subnetPrefixes.bastion` | Bastion 用の重複のない `/26`。この区画に `AzureBastionSubnet` を作成 |
 | `gateway.publicHostName`、`portal.publicHostName` | GatewayとPortalの公開FQDN。ホスト名のみを記入 |
 | `services.publisherName`、`services.publisherEmail` | APIM発行者の表示名とメールアドレス |
 | `monitoring.operatorEmailAddresses` | 監視通知先のメールアドレス。1件の場合も配列で指定 |
 | `certificate.contactEmail` | ACMEの連絡先メールアドレス |
 | `management.adminUsername` | 管理VMのローカル管理者ユーザー名 |
+| `management.bastionAllowedSourceCidrs` | 作業端末から Bastion の HTTPS 443 に接続することを承認された公開 IPv4 の CIDR を1件以上指定。固定 IP 1 件の場合は `/32` |
 | `sqlAdministration.entraDbaGroupId`、`sqlAdministration.entraDbaGroupName` | 第01章で確認したSQL管理者グループのObject IDと表示名 |
 | `capacity` | 標準値を確認し、処理量に合わせて調整が必要な項目を変更 |
 | `tags.purpose` | リソースの用途タグ。導入先で指定がある場合に変更 |
 
 [ひな型のVNet割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) · [環境別の容量入力](../reference/configuration/parameters.md#環境ごとに確定する容量)
+
+クラウドプロキシを使う場合は、作業端末の Azure CLI から Bastion 宛てに使う承認済み出口をネットワーク担当者と確認します。ブラウザーの IP 確認サイトが示す値は、そのブラウザーがサイトへ接続したときの出口です。クライアントや宛先ごとに出口が変わる場合は、Bastion のホスト名に対するプロキシの通信ログで照合します。SSH 接続後は Bastion の監査ログに `ClientIpAddress` が記録されていれば、その値を照合できます。 [Bastion の接続要件](https://learn.microsoft.com/en-us/troubleshoot/azure/bastion/troubleshoot-connection-blocked-ports) · [Bastion 監査ログの列](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/microsoftazurebastionauditlogs)
 
 ### 証明書検証の公開DNS設定
 

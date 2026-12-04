@@ -105,7 +105,7 @@ PARAMETER_SECTION_KEYS = {
     "network": PARAMETER_NETWORK_IP_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
     "gateway": {"publicHostName", "authentication"},
-    "management": {"adminUsername"},
+    "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
     "monitoring": {"operatorEmailAddresses"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
@@ -303,6 +303,26 @@ def _cidrs(value: Any, path: str, *, minimum: int = 0) -> list[str]:
     return result
 
 
+def normalize_bastion_source_cidrs(value: Any) -> list[str]:
+    """Normalize the bounded public IPv4 ranges explicitly approved for Bastion HTTPS."""
+    path = "management.bastionAllowedSourceCidrs"
+    networks = [ipaddress.IPv4Network(item) for item in _cidrs(value, path)]
+    for network in networks:
+        endpoints = (network.network_address, network.broadcast_address)
+        if network.prefixlen == 0 or any(not address.is_global or address.is_multicast for address in endpoints):
+            _fail(path, "must contain bounded public unicast IPv4 ranges")
+    if any(left.overlaps(right) for i, left in enumerate(networks) for right in networks[i + 1:]):
+        _fail(path, "contains duplicate or overlapping approved ranges")
+    return [str(network) for network in sorted(networks)]
+
+
+def require_bastion_client_sources(configuration: dict) -> None:
+    """Require a populated client allowlist before validating or deploying Bastion."""
+    management = configuration["management"]
+    if management["accessMode"] == "bastion" and not management["bastionAllowedSourceCidrs"]:
+        _fail("management.bastionAllowedSourceCidrs", "must contain at least one approved public IPv4 CIDR for Bastion")
+
+
 def _host(value: Any, path: str) -> str:
     """スキーム・ポート・パスを含まないDNS名を検査し、小文字へ統一する。"""
     value = _string(value, path, maximum=253).lower()
@@ -372,7 +392,7 @@ def _principals(value: Any, path: str) -> list[dict]:
     return result
 
 
-def _network(raw: Any) -> dict:
+def _network(raw: Any, *, bastion: bool) -> dict:
     """VNet・サブネット・NSG・ルート・FW設定を検査し、省略可能な標準値を補う。
 
     アドレス範囲の包含と重なり、ゾーン、DNS、Premiumの検査設定など、
@@ -383,8 +403,10 @@ def _network(raw: Any) -> dict:
         "appGatewayZones", "dnsTtl",
     })
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
-    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit", "firewallCa")
+    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit", "firewallCa", "bastion")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
+    if not bastion and "bastion" in prefixes:
+        _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
         _fail("network.subnetPrefixes", "must define agw, firewall, apim, pep, management and portal")
     # まずVNet内の住所の区切りを検査する。各サブネットが個別に正しいCIDRでも、
@@ -402,22 +424,25 @@ def _network(raw: Any) -> dict:
         subnet_networks.append(subnet)
     if any(left.overlaps(right) for i, left in enumerate(subnet_networks) for right in subnet_networks[i + 1:]):
         _fail("network.subnetPrefixes", "subnets overlap")
-    for key in ("certificate", "broker", "firewallCa"):
+    automatic = ("certificate", "broker", "firewallCa", "bastion") if bastion else ("certificate", "broker", "firewallCa")
+    for key in automatic:
         if key in prefixes:
             continue
+        maximum_prefix = 26 if key == "bastion" else 27
         free = networks
         for used in subnet_networks:
             free = [part for candidate in free for part in
                     (candidate.address_exclude(used) if used.subnet_of(candidate) else [candidate])]
-        available = sorted(part for part in free if part.prefixlen <= 27)
+        available = sorted(part for part in free if part.prefixlen <= maximum_prefix)
         if not available:
-            _fail("network.subnetPrefixes." + key, "requires a dedicated /27 or larger inside the VNet address space")
+            _fail("network.subnetPrefixes." + key,
+                  f"requires a dedicated /{maximum_prefix} or larger inside the VNet address space")
         if key == "broker":
             block = next((item for item in available if item.prefixlen <= 26), available[0])
             prefix_len = max(26, block.prefixlen)
         else:
             block = available[0]
-            prefix_len = 27
+            prefix_len = maximum_prefix
         selected = next(block.subnets(new_prefix=prefix_len))
         subnet_networks.append(selected)
         prefixes[key] = str(selected)
@@ -1100,7 +1125,19 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     if any(not isinstance(key, str) or not isinstance(value, str) for key, value in tags.items()):
         _fail("tags", "keys and values must be strings")
     c["tags"] = {**tags, "product": c["productName"], "environment": c["environmentName"]}
-    c["network"] = _network(c.get("network"))
+    management = _object(c.get("management"), "management", {
+        "vmSize", "imageReference", "diskControllerType", "osDiskSizeGB", "osDiskSku",
+        "enableAcceleratedNetworking", "encryptionAtHost", "adminUsername", "sshPublicKeyFile",
+        "patchAssessmentMode", "patchMode", "accessMode", "bastionAllowedSourceCidrs",
+    })
+    access_mode = _choice(management.setdefault("accessMode", "bastion"), "management.accessMode",
+                          ("bastion", "private"))
+    source_path = "management.bastionAllowedSourceCidrs"
+    management["bastionAllowedSourceCidrs"] = normalize_bastion_source_cidrs(
+        management.get("bastionAllowedSourceCidrs", []))
+    if access_mode == "private" and management["bastionAllowedSourceCidrs"]:
+        _fail(source_path, "must be empty when management.accessMode is private")
+    c["network"] = _network(c.get("network"), bastion=access_mode == "bastion")
     profile = c.get("capacityProfile")
     if "capacityProfile" in c:
         _choice(profile, "capacityProfile", STANDARD_CONFIG_PROFILES)
@@ -1226,7 +1263,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     c["gateway"] = g
     # VMはサイズとOSイメージだけでなく、ディスク方式・SSH鍵・管理者名も検査する。
     # latestの自動選択は使わず、検証した固定版で再現可能にする。
-    m = _object(c.get("management"), "management", {"vmSize", "imageReference", "diskControllerType", "osDiskSizeGB", "osDiskSku", "enableAcceleratedNetworking", "encryptionAtHost", "adminUsername", "sshPublicKeyFile", "patchAssessmentMode", "patchMode"})
+    m = management
     _string(m.get("vmSize"), "management.vmSize")
     controller = _choice(m.get("diskControllerType"), "management.diskControllerType", ("SCSI", "NVMe"))
     if m["vmSize"] == "Standard_D2as_v6" and controller != "NVMe":
@@ -2098,6 +2135,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_configuration(args.config)
+        if args.command == "validate":
+            require_bastion_client_sources(config)
         if args.command == "render":
             if args.output is None:
                 parser.error("render requires --output")

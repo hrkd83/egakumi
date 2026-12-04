@@ -627,6 +627,51 @@ class FixedNsgValidationTests(unittest.TestCase):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
         self.assertFalse(transport.mutations())
 
+    def test_bastion_can_be_added_and_must_match_the_owned_network_boundary(self):
+        self.config['network']['subnetPrefixes']['bastion'] = '192.0.2.0/26'
+        self.config['management'] = {'accessMode': 'bastion', 'bastionAllowedSourceCidrs': []}
+        transport = MemoryTransport(self.config)
+
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'dedicated AzureBastionSubnet'):
+            nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+
+        subnet_id = transport.vnet_id + '/subnets/AzureBastionSubnet'
+        nsg_id = transport.nw + 'networkSecurityGroups/nsg-' + transport.stem + '-bastion'
+        pip_id = transport.nw + 'publicIPAddresses/pip-' + transport.stem + '-bastion'
+        bastion_id = transport.nw + 'bastionHosts/bas-' + transport.stem
+        subnet = {'id': subnet_id, 'name': 'AzureBastionSubnet', 'properties': {
+            'addressPrefix': transport.prefixes['bastion'], 'defaultOutboundAccess': False,
+            'networkSecurityGroup': {'id': nsg_id},
+        }}
+        transport.resources[transport.vnet_id]['properties']['subnets'].append(subnet)
+        defaults = transport.defaults('agw')
+        for rule in defaults:
+            rule['id'] = nsg_id + '/defaultSecurityRules/' + rule['name']
+        manifest = nsg._catalog('bastion-rules.json')['groups']['bastion']
+        rules = [transport.child(nsg_id, name, nsg._definition(rule, {}))
+                 for name, rule in manifest.items() if name != 'allow-client-https-ingress']
+        transport.add(nsg_id, nsg.NSG_TYPE, {'subnets': [{'id': subnet_id}], 'networkInterfaces': [],
+                      'securityRules': rules, 'defaultSecurityRules': defaults})
+        transport.add(pip_id, 'Microsoft.Network/publicIPAddresses', {'ipAddress': transport.bindings['ips']['firewallPublic'],
+                      'publicIPAllocationMethod': 'Static', 'publicIPAddressVersion': 'IPv4'})
+        transport.resources[pip_id]['sku'] = {'name': 'Standard', 'tier': 'Regional'}
+        transport.add(bastion_id, 'Microsoft.Network/bastionHosts', {'enableTunneling': True, 'ipConfigurations': [
+            {'properties': {'subnet': {'id': subnet_id}, 'publicIPAddress': {'id': pip_id}}},
+        ]})
+        bastion = transport.resources[bastion_id]
+        bastion['sku'] = {'name': 'Standard'}
+
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        bastion['properties']['enableTunneling'] = False
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'native client connectivity enabled'):
+            nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        bastion['properties']['enableTunneling'] = True
+        subnet['properties']['routeTable'] = {'id': transport.portal_route_table_id}
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'network boundary differs'):
+            nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        self.assertFalse(transport.mutations())
+
     def test_public_tls_worker_private_ingress_is_scoped_to_its_dependencies(self):
         bindings = fixture_bindings(self.config)
         bindings["subnets"]["certificate"] = "192.0.2.0/27"

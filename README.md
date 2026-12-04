@@ -110,6 +110,7 @@ App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.exampl
 - [通信要件とネットワーク設計](docs/reference/architecture/network-communication-requirements.md)：業務・保守・Azure基盤通信、[NSGの全規則と判断](docs/reference/architecture/network-security-design.md)、[Firewallの全規則と判断](docs/reference/architecture/firewall-policy-design.md)、[検証と実証結果の管理](docs/testing/network-security-validation.md)を対応付けます。
 - [Foundryモデルカタログ](docs/reference/gateway/foundry-model-catalog.md)：初回に配備するモデルと選定時の確認先を参照します。
 - 独立VNetで初回構築と受入を終えた後、必要な場合はハブ側の出口FW、DNS、Private DNSゾーン、経路伝搬を変更します。 [構築後に企業ハブへ接続する（任意）](docs/tips/hub-spoke.md)
+- 会社の踏み台を使う場合は、管理VMのプライベートIPへの到達性に応じて接続方法を選びます。 [企業の踏み台への切替](docs/tips/management-jump-host.md)
 - [テスト・検証](docs/testing/README.md)：構築テスト・動作テストの対象、手順、受入条件と、検証用の補助資料をまとめています。
 - [TIPS: CodexをAIゲートウェイにOAuthで接続する](docs/tips/codex-gateway-oauth.md) — Azureポータルで専用アプリを登録し、端末でCodexを手動設定する任意の手順。
 - [音声の回帰試験画面](tests/browser/realtime.html)：`scripts/clients/realtime_browser.py`のローカル専用relayで利用します。PortalやGatewayのAzure配備には含めません。

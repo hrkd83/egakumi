@@ -20,6 +20,7 @@
 | `network.subnetPrefixes.firewall` | VNet内IPv4 CIDR | AzureFirewallSubnet |
 | `network.subnetPrefixes.apim` | VNet内IPv4 CIDR | Internal APIM |
 | `network.subnetPrefixes.management` | VNet内IPv4 CIDR | 管理VM |
+| `network.subnetPrefixes.bastion` | Bastion を使う場合の VNet 内 IPv4 CIDR、`/26` | AzureBastionSubnet |
 | `network.subnetPrefixes.portal` | VNet内IPv4 CIDR | Portal用ACA |
 | `network.subnetPrefixes.broker` | VNet内IPv4 CIDR | Credential Broker専用ACA |
 | `network.subnetPrefixes.certificate` | VNet内IPv4 CIDR | 証明書Job専用ACA |
@@ -33,6 +34,8 @@
 | `credentialProviders.graphDelegated.clientId` | egakumi-graphの非ゼロClient ID。基盤構築後に設定 | APIM Credential ManagerのGraph委任接続用アプリ |
 | `gateway.publicHostName` | `gateway.example.com`の架空例 | Gateway公開DNS名 |
 | `management.adminUsername` | 独立したLinuxアカウント名例 | 初期管理者 |
+| `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 管理 VM への接続経路 |
+| `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Bastion 利用者向け HTTPS 443 の許可元 |
 | `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitor通知先 |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
@@ -61,7 +64,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 ### 公開例のVNet割り当て
 
-3環境の公開例は、5つの `/24` をVNetの `addressSpaces` に記入し、最初の4区画に置く9つのサブネットを `subnetPrefixes` に記入しています。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
+3環境の公開例は、5つの `/24` をVNetの `addressSpaces` に記入し、Bastion を含む各サブネットを `subnetPrefixes` に記入しています。表は `prod` の合成CIDR例です。`stg` は10.41系、`dev` は10.42系を使用します。導入先では予備を含む全区画を、接続済み・接続予定のアドレス範囲と照合します。
 
 | 区画 | paramsのキー | CIDRの公開例 | サブネット名 |
 | --- | --- | --- | --- |
@@ -76,7 +79,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 4 | `certificate` | `10.40.3.128/27` | `CertificateJobSubnet` |
 | 4 | 予備 | `10.40.3.160/27` | 割り当てなし |
 | 4 | `audit` | `10.40.3.192/26` | `AuditSubnet` |
-| 5 | 予備 | `10.40.4.0/24` | 割り当てなし |
+| 5 | `bastion` | `10.40.4.0/26` | `AzureBastionSubnet` |
 
 各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
@@ -94,7 +97,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
-3つ目にはFirewall・APIM・管理VM・Firewall CAを配置し、4つ目はPortal、Broker、証明書Job、本文監査の順に割り当てます。Firewall CAの位置を固定する場合は `network.subnetPrefixes.firewallCa` を指定します。5つ目はVNetのアドレス空間に含まれるため、ピアリング先との重複確認にも含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview)
+3つ目にはFirewall・APIM・管理VM・Firewall CAを配置し、4つ目はPortal、Broker、証明書Job、本文監査の順に割り当てます。Firewall CAの位置を固定する場合は `network.subnetPrefixes.firewallCa` を指定します。5つ目の先頭は Bastion 専用です。残りの範囲も VNet のアドレス空間に含まれるため、ピアリング先との重複確認に含めます。 [VNetピアリング](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview) · [AzureBastionSubnet の条件](https://learn.microsoft.com/azure/bastion/configuration-settings)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)

@@ -59,8 +59,9 @@ Application Insights接続とFoundryプロジェクトのマネージドIDへの
 | 基盤 | App Gateway、Firewall、APIMサービス、Foundryアカウントとプロジェクト、Document Intelligence | 上表。診断設定は各親リソースに付ける。APIM各APIの診断は記録項目を決める既存設定を使う | 上表 |
 | 基盤 | サブスクリプション | Activity Logの管理、セキュリティ、ポリシー、構成変更、正常性。独自のログを出さないリソースのARM操作もここで確認 | 診断設定から並行保存 |
 | 基盤 | 業務用・APIM専用・公開TLS用Key Vault | `AuditEvent`。認証主体、鍵・秘密への操作、結果 | 診断設定から並行保存 |
+| 基盤 | Firewall CA のルート・中間用 Key Vault | `AuditEvent`。認証主体、鍵・証明書への操作、結果 | この環境の Log Analytics だけに転送 |
 | 基盤 | ACR | `ContainerRegistryLoginEvents` と `ContainerRegistryRepositoryEvents`。ログイン、イメージのpush・pull・削除 | 診断設定から並行保存 |
-| 基盤 | 所有する各NSG | `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`。ルール評価とカウンターの記録 | 診断設定から並行保存 |
+| 基盤 | 所有する各NSG | `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`。ルール評価とカウンターの記録 | 診断設定から並行保存。Firewall CA ワーカー用 NSG はこの環境の Log Analytics だけに転送 |
 | 基盤 | VNet、Public IP | 対象機能が発行する `VMProtectionAlerts` やDDoS通知等を、カテゴリと機能の有効状態を確認して登録。通常の通信判定はFirewall／NSGで確認 | 有効にしたセキュリティ通知を並行保存 |
 | 基盤 | 管理VM | 現行のAzure Monitor Agent＋DCRでLinux認証・警告の `Syslog` と性能。対応する更新ログはVMの診断で検索。VM・NIC・ディスクの構成変更はActivity Log | 認証・警告のSyslogをData Export |
 | 基盤 | 監査用Storageと証明書の状態保存StorageのBlobサービス | `StorageRead`、`StorageWrite`、`StorageDelete`。アクセス主体、操作、成否。アクセスURLに資格情報がないことを確認 | 監査Storage自身のアクセスログはLog Analyticsで90日。監査Blobへの書き込みを同じ保管先へ記録すると循環するため、`StorageBlobLogs` 全体のData Exportは設定しない。証明書の状態保存Blobは監査Storageへ並行保存 |

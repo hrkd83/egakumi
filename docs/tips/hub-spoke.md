@@ -15,6 +15,8 @@
 
 各ケースは組み合わせられます。ACA のインフラ用サブネットの移設・拡張や、リソースを別の VNet に移す必要がある場合は、企業接続の設計を見直します。 [ACA の VNet とサブネットの制約](https://learn.microsoft.com/azure/container-apps/custom-virtual-networks#subnet)
 
+管理 VM の接続に会社の踏み台を使う場合は、[企業の踏み台への切替](management-jump-host.md)を参照します。
+
 ## 切替前の記録とハブ側の準備
 
 1. 独立 VNet での受入結果を控えます。Azure ポータルでスポークの VNet、サブネット別のルートテーブル・NSG、Firewall Policy の名前解決と許可規則、Private DNS の VNet リンクとレコード、各 Private Endpoint の DNS ゾーングループを確認します。変更前の値と確認結果は `.local/<environment>/evidence/` に保管します。

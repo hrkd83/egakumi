@@ -355,7 +355,8 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(configuration.ConfigurationError):
             self.normalize(raw)
         self.assertEqual(set(self.normalize()["network"]["subnetPrefixes"]),
-                         {"agw", "firewall", "apim", "pep", "management", "portal", "broker", "certificate", "firewallCa"})
+                         {"agw", "firewall", "apim", "pep", "management", "portal", "broker",
+                          "certificate", "firewallCa", "bastion"})
 
     def test_names_are_derived_for_exact_five_groups(self):
         actual = self.normalize()
@@ -415,8 +416,10 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_omitted_broker_subnet_is_derived_from_unused_vnet_space(self):
         raw = fixture()
+        raw["management"]["accessMode"] = "private"
         network = raw["network"]
         network["subnetPrefixes"].pop("broker", None)
+        network["subnetPrefixes"].pop("bastion")
         reserved = dict(network["subnetPrefixes"])
         spare = ipaddress.ip_network(network["addressSpaces"][2])
         allocated = tuple(map(ipaddress.ip_network, reserved.values()))
@@ -438,6 +441,30 @@ class ConfigurationTests(unittest.TestCase):
             self.normalize(raw)
         network["subnetPrefixes"]["broker"] = reserved["portal"]
         with self.assertRaisesRegex(configuration.ConfigurationError, "overlap"):
+            self.normalize(raw)
+
+    def test_bastion_default_and_private_mode_require_distinct_networks(self):
+        raw = fixture()
+        raw["management"].pop("accessMode")
+        raw["network"]["subnetPrefixes"].pop("bastion")
+        result = self.normalize(raw)
+        self.assertEqual(result["management"]["accessMode"], "bastion")
+        self.assertEqual(result["management"]["bastionAllowedSourceCidrs"], [])
+        prefixes = result["network"]["subnetPrefixes"]
+        bastion = ipaddress.ip_network(prefixes["bastion"])
+        self.assertEqual(bastion.prefixlen, 26)
+        self.assertTrue(all(not bastion.overlaps(ipaddress.ip_network(prefix))
+                            for name, prefix in prefixes.items() if name != "bastion"))
+
+        for source in ("*", raw["network"]["addressSpaces"][0]):
+            raw["management"]["bastionAllowedSourceCidrs"] = [source]
+            with self.assertRaisesRegex(configuration.ConfigurationError, r"management\.bastionAllowedSourceCidrs"):
+                self.normalize(raw)
+        raw["management"]["bastionAllowedSourceCidrs"] = []
+        raw["management"]["accessMode"] = "private"
+        self.assertNotIn("bastion", self.normalize(raw)["network"]["subnetPrefixes"])
+        raw["network"]["subnetPrefixes"]["bastion"] = str(bastion)
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.bastion"):
             self.normalize(raw)
 
     def test_bgp_route_propagation_defaults_to_enabled_per_route_table(self):

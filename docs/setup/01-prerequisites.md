@@ -88,6 +88,7 @@ Azure基盤、アプリ登録、利用者の認証に使う共通のMicrosoft En
 | Azure構築担当 | 対象SubscriptionのOwner相当のAzure RBAC。RGとリソースの作成、カスタムRBACロールの定義と割当、リソースプロバイダー（RP）と必要な機能の登録ができること |
 | Entra担当 | アプリ登録・フェデレーション資格情報の設定と、委任権限へのテナント全体の管理者同意を行える担当を確認する |
 | SQL担当 | 共通テナントのSQL管理者グループのObject ID・表示名と、このグループに所属する担当者を確認する |
+| 管理接続担当 | 管理 VM へ接続する本人、Bastion の HTTPS で許可する公開 IPv4 CIDR、作業時のネットワーク許可と VM ログイン権限の付与担当を決める |
 | DNS担当 | Azure Public DNSの公開ゾーンとACME検証専用ゾーン、両ゾーンのNS委任、チャレンジ用CNAME 2件、DNS用UAMIのロールを準備できること。構築実行者は、DNSゾーンとチャレンジ用CNAMEの読み取り、公開Aエイリアスの設定、証明書JobへのUAMI割り当てができること |
 
 Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「アクセスの確認」→「マイ アクセスの表示」で構築実行者の割り当てを確認します。PIMを使う場合は、配備時に必要なロールを有効化できることも確認します。Entraのアプリ登録・管理者同意の権限は、認証用テナントで別に確認します。[Azure RBACのアクセス確認](https://learn.microsoft.com/ja-jp/azure/role-based-access-control/check-access)・[Entraの管理者同意](https://learn.microsoft.com/ja-jp/entra/identity/enterprise-apps/grant-admin-consent)
@@ -115,7 +116,7 @@ export DEPLOY_PORTAL_FQDN='<Portalの公開FQDN。httpsやパスを含めない>
 | 標準プロファイル | APIMのSKU、各サービスの初期容量、監査の保持期間などの標準設定を選ぶ。用途に合わせて `dev`（開発・試用）、`stg`（ステージング検証）、`prod`（本番）から選択する。環境名とプロファイルは別に決める。 [環境別の標準構成](../reference/configuration/environment-capacity.md) |
 | リージョン | 基盤の `location` と Foundry の `foundryLocation` に使うリージョンを決める |
 | 公開FQDN・公開ゾーン | GatewayとPortalに異なる公開名を使い、Portalは `portal.` で始める。それぞれの公開名を管理するゾーンを確認する |
-| IP計画 | 導入先で利用できる重複のないCIDRを、予備区画も含めて決める。公開のparamsひな型には、VNetに使う5つの `/24` と9つのサブネットのCIDRを記入済み。 [公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) |
+| IP計画 | 導入先で利用できる重複のないCIDRを、予備区画も含めて決める。Bastion を使う場合は VNet 内に専用の `/26` を確保する。 [公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) |
 | 通知・証明書の連絡先 | APIM発行者、Azure Monitor通知、ACME連絡先を決める |
 
 ここで決めた非秘密の値は、次節で用意する環境別の`evidence/`内の設定表へ控え、[04. 構築パラメーター](04-params.md)にも記入します。シェル変数はターミナルを閉じると消えるため、別の日や別ターミナルで続ける場合は自社の設定表から再設定します。secretの値をこの変数群へ追加しません。

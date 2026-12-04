@@ -8,5 +8,6 @@
   "certificate": "CertificateJobSubnet",
   "firewallCa": "FirewallCaJobSubnet",
   "management": "ManagementSubnet",
+  "bastion": "AzureBastionSubnet",
   "audit": "AuditSubnet"
 }
