@@ -6,6 +6,8 @@
 
 この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
+独立 VNet の管理経路として、専用の `AzureBastionSubnet`、NSG、Standard の静的 Public IP と、ネイティブ接続を有効にした Azure Bastion Standard を配備します。管理 VM はプライベート IP で稼働し、作業端末の Azure CLI から担当者本人の Microsoft Entra ID で SSH します。Bastion は配備している間、時間単位で課金されます。 [Bastion のネイティブ接続](https://learn.microsoft.com/azure/bastion/native-client) · [Bastion の料金](https://azure.microsoft.com/pricing/details/azure-bastion/)
+
 ## 5-1. 実行フォルダと入力を確認する
 
 第01章でcloneしたリポジトリのルート（`azure.yaml`のあるフォルダ）で操作します。新しいターミナルを使う場合は、自社の設定表から第1章の`DEPLOY_*`変数を設定し直してください。
@@ -68,6 +70,8 @@ azd env set AZURE_LOCATION "$DEPLOY_LOCATION"
 
 監視基盤の配備では、資材が定義した診断設定の分類と転送先を検査します。Azure Policy などが作成する共通基盤への診断設定は、共通基盤側で管理します。 [監査ログの変換範囲](../testing/log-privacy.md#企業共通監査の別workspace)
 
+Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault の診断設定を作成します。3件の送信先は、構築対象の Log Analytics ワークスペースです。 [Firewall CA の初回発行](../reference/architecture/firewall-ca-lifecycle.md#初回発行)
+
 公開 TLS と Firewall CA の正常通知には、それぞれ専用のマネージド ID を使います。先行する監視基盤の配備で、構築対象の Log Analytics ワークスペースの `ContainerAppConsoleLogs` テーブルに読み取りを限定して付与し、その後に通知ルールを作成します。 [ログ検索アラートの読み取り権限](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-troubleshoot-log#the-query-couldnt-be-validated-since-you-need-permission-for-the-logs)
 
 ### 本文監査の初回構築
@@ -93,6 +97,26 @@ echo "終了コード: $?"
 4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](15-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
+
+### Public IP の診断設定を確認する
+
+基盤の配備後、Azure Firewall、Application Gateway、APIM の管理用、Bastion、Firewall CA Job の NAT 送信用の各 Public IP を Azure ポータルで開きます。資材が作成した診断設定で、送受信量やパケット数などのメトリックを含む `AllMetrics` が有効になり、構築対象の Log Analytics ワークスペース `law-<stem>` に送信する設定になっていることを確認します。 [Azure Public IP のメトリック](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-network-publicipaddresses-metrics)
+
+### Firewall CA の診断設定を確認する
+
+Azure ポータルで下表のリソースを開き、**監視** → **診断設定**の `core-audit` で各カテゴリと送信先を照合します。送信先は、`rg-<stem>-monitor` の Log Analytics ワークスペース `law-<stem>` です。確認結果を `.local/<environment>/evidence/05/` に記録します。
+
+| リソースグループ | リソース | 有効なログカテゴリ |
+| --- | --- | --- |
+| `rg-<stem>-nw` | `nsg-<stem>-firewall-ca` | `NetworkSecurityGroupEvent`、`NetworkSecurityGroupRuleCounter` |
+| `rg-<stem>-svc` | `kv-<stem>-rca` | `AuditEvent` |
+| `rg-<stem>-svc` | `kv-<stem>-ica` | `AuditEvent` |
+
+### 管理経路を確認する
+
+`state/latest.json` の `outputs.managementBastion` を使い、Azure ポータルで Bastion の配備成功と Standard SKU、ネイティブクライアント接続の有効化、専用サブネットとその NSG、Standard の静的 Public IP の関連付けを照合します。Bastion の利用者向け HTTPS 443 の許可元が、第04章で設定した CIDR と一致することを確認します。Azure が必要とするサービス通信は Bastion の NSG で許可します。診断設定で `BastionAuditLogs` の送信先が監査用 Log Analytics ワークスペースであることも確認します。 [Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [Bastion の監査ログ](https://learn.microsoft.com/azure/bastion/diagnostic-logs)
+
+SSH の開通と担当者本人の認証は [第06章](06-sql-bootstrap.md) の作業時間に行います。
 
 管理VMのパッチ診断は、VMが公開する対応カテゴリだけを基盤のLog Analyticsに送ります。パッチの評価・適用履歴はAzure Update Managerで確認できます。 [パッチ履歴の確認](https://learn.microsoft.com/azure/update-manager/query-logs)
 

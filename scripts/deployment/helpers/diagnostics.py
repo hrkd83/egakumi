@@ -7,7 +7,8 @@ import re
 from .apim_naming import apim_name
 from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, ai_account_name
 from .log_privacy import PRIVACY, audit_storage_account_name
-from .key_vault_naming import apim_vault_name, application_vault_name, public_tls_vault_name
+from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
+                               public_tls_vault_name, root_ca_vault_name)
 
 
 API = "2021-05-01-preview"
@@ -44,6 +45,32 @@ def _missing(response):
 
 def _same(actual, expected):
     return isinstance(actual, str) and isinstance(expected, str) and actual.casefold() == expected.casefold()
+
+
+def _resource_exists(transport, identifier, provider, version, region, expected_tags):
+    response = transport.request("GET", identifier + "?api-version=" + version)
+    _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "owner-unreadable")
+    if response["statusCode"] == 404:
+        _missing(response)
+        return False
+    body = response.get("body")
+    _need(isinstance(body, dict) and _same(body.get("id"), identifier) and _same(body.get("type"), provider)
+          and isinstance(body.get("tags"), dict) and all(body["tags"].get(key) == value for key, value in expected_tags.items())
+          and _same(str(body.get("location", "")).replace(" ", ""), str(region).replace(" ", "")), "owner-mismatch")
+    return True
+
+
+def _read_setting(transport, identifier):
+    response = transport.request("GET", identifier + "?api-version=" + API)
+    _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "setting-unreadable")
+    if response["statusCode"] == 404:
+        _missing(response)
+        return None
+    body = response.get("body")
+    _need(isinstance(body, dict) and _same(body.get("id"), identifier)
+          and _same(body.get("type"), "Microsoft.Insights/diagnosticSettings")
+          and _same(body.get("name"), identifier.rsplit("/", 1)[-1]), "setting-identity")
+    return normalized_properties(body.get("properties"))
 
 
 def _entries(value, kind):
@@ -149,8 +176,8 @@ def merge_properties(existing, desired):
 
 
 def canonical_settings(config, phase, preserve_collection=False):
-    """基盤の診断分類と送信先を一か所で定義し、Bicepへ同じ名前・scopeで渡す。"""
-    _need(phase in ("monitoring", "core"), "phase")
+    """基盤の診断分類・送信先・スコープを配備段階ごとに定義する。"""
+    _need(phase in ("monitoring", "core", "firewall-ca"), "phase")
     subscription, stem = config["subscriptionId"], config["resourceStem"]
     groups, location = config["resourceGroupNames"], config["location"]
     base = f"/subscriptions/{subscription}"
@@ -176,6 +203,16 @@ def canonical_settings(config, phase, preserve_collection=False):
                          "ownerApi": owner_version or version, "location": region,
                          "properties": props}
 
+    if phase == "firewall-ca":
+        nsg_type = "Microsoft.Network/networkSecurityGroups"
+        vault_type = "Microsoft.KeyVault/vaults"
+        add("nsg-firewall-ca", resource("nw", nsg_type, f"nsg-{stem}-firewall-ca"),
+            nsg_type, "2025-01-01", "core-audit", logs=NSG_LOGS)
+        for key, name in (("root-ca-vault-logs", root_ca_vault_name(stem)),
+                          ("intermediate-ca-vault-logs", intermediate_ca_vault_name(stem))):
+            add(key, resource("svc", vault_type, name), vault_type, "2023-07-01", "core-audit", logs=["AuditEvent"])
+        return settings
+
     for collector, account, region in (("collectPlatform", platform_storage, location), ("collectFoundry", foundry_storage, config["foundryLocation"])):
         add("blob-" + collector, account + "/blobServices/default", "Microsoft.Storage/storageAccounts/blobServices", "2023-05-01",
             f"diag-{stem}-{collector}-blob", logs=BLOB_LOGS, dedicated=True,
@@ -200,6 +237,19 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("fw-metrics", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-metrics", metrics=["AllMetrics"])
     payload_audit = "audit" in config["network"].get("subnetPrefixes", {})
     nsg_suffixes = ("agw", "apim", "pep", "vm", "portal", "broker", "certificate")
+    public_ips = {"afw": f"pip-afw-{stem}", "agw": f"pip-agw-{stem}",
+                  "apim": f"pip-{apim_name(config)}-management", "firewall-ca": f"pip-{stem}-firewall-ca-egress"}
+    if config.get("management", {}).get("accessMode") == "bastion":
+        public_ips["bastion"] = f"pip-{stem}-bastion"
+        add("bastion-logs", resource("nw", "Microsoft.Network/bastionHosts", "bas-" + stem),
+            "Microsoft.Network/bastionHosts", "2025-01-01", f"diag-{stem}-bastion",
+            logs=["BastionAuditLogs"], dedicated=True)
+        add("nsg-bastion", resource("nw", "Microsoft.Network/networkSecurityGroups", "nsg-" + stem + "-bastion"),
+            "Microsoft.Network/networkSecurityGroups", "2025-01-01", f"diag-{stem}-bastion-nsg",
+            logs=NSG_LOGS, storage=platform_storage)
+    for purpose, name in public_ips.items():
+        add(f"pip-{purpose}", resource("nw", "Microsoft.Network/publicIPAddresses", name),
+            "Microsoft.Network/publicIPAddresses", "2025-01-01", f"diag-{stem}-pip-{purpose}", metrics=["AllMetrics"])
     for suffix in (*nsg_suffixes, *(("audit",) if payload_audit else ())):
         nsg = resource("nw", "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-{suffix}")
         add(f"nsg-{suffix}", nsg, "Microsoft.Network/networkSecurityGroups", "2025-01-01", "core-audit",
@@ -273,6 +323,34 @@ def canonical_settings(config, phase, preserve_collection=False):
     return settings
 
 
+def ensure_firewall_ca_logs(config, transport):
+    """初回 CA 発行前に、専用 NSG と Vault の環境内監査を有効化する。"""
+    expected_tags = {"product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}
+    settings = canonical_settings(config, "firewall-ca")
+    workspace = canonical_settings(config, "monitoring")["law"]
+    _need(_resource_exists(transport, workspace["ownerId"], workspace["ownerType"], workspace["ownerApi"],
+                           workspace["location"], expected_tags), "firewall-ca-workspace-missing")
+
+    missing = []
+    for item in settings.values():
+        _need(_resource_exists(transport, item["ownerId"], item["ownerType"], item["ownerApi"],
+                               item["location"], expected_tags), "firewall-ca-parent-missing")
+        current = _read_setting(transport, item["id"])
+        if current is None:
+            missing.append(item)
+            continue
+        _need(not (current.keys() & (SINKS - {"workspaceId"}))
+              and _pairs(current) == _pairs(item["properties"]), "firewall-ca-setting-conflict")
+
+    for item in missing:
+        path = item["id"] + "?api-version=" + API
+        response = transport.request("PUT", path, body={"properties": item["properties"]})
+        _need(response.get("statusCode") in (200, 201), "firewall-ca-setting-write")
+        actual = _read_setting(transport, item["id"])
+        _need(actual is not None and not (actual.keys() & (SINKS - {"workspaceId"}))
+              and _pairs(actual) == _pairs(item["properties"]), "firewall-ca-setting-readback")
+
+
 def ensure_management_patch_logs(config, outputs, transport):
     """作成済み管理VMが公開するパッチ分類だけを専用の診断設定で収集する。"""
     management = config.get("management", {})
@@ -337,19 +415,10 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
     }
 
     def owner(identifier, provider, version, region):
-        if identifier.casefold() in owners:
-            return owners[identifier.casefold()]
-        response = transport.request("GET", identifier + "?api-version=" + version)
-        _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "owner-unreadable")
-        if response["statusCode"] == 404:
-            _missing(response)
-        body = response.get("body")
-        if response["statusCode"] == 200:
-            _need(isinstance(body, dict) and _same(body.get("id"), identifier) and _same(body.get("type"), provider)
-                  and isinstance(body.get("tags"), dict) and all(body["tags"].get(key) == value for key, value in expected_tags.items())
-                  and _same(str(body.get("location", "")).replace(" ", ""), str(region).replace(" ", "")), "owner-mismatch")
-        owners[identifier.casefold()] = response["statusCode"] == 200
-        return response["statusCode"] == 200
+        key = identifier.casefold()
+        if key not in owners:
+            owners[key] = _resource_exists(transport, identifier, provider, version, region, expected_tags)
+        return owners[key]
 
     for key, item in all_settings.items():
         if key != "activity":
@@ -368,17 +437,10 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
         if not exists:
             observed[key] = None
             continue
-        response = transport.request("GET", item["id"] + "?api-version=" + API)
-        _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "setting-unreadable")
-        if response["statusCode"] == 404:
-            _missing(response)
+        props = _read_setting(transport, item["id"])
+        if props is None:
             observed[key] = None
             continue
-        body = response.get("body")
-        _need(exists and isinstance(body, dict) and _same(body.get("id"), item["id"])
-              and _same(body.get("type"), "Microsoft.Insights/diagnosticSettings")
-              and _same(body.get("name"), item["id"].rsplit("/", 1)[-1]), "setting-identity")
-        props = normalized_properties(body.get("properties"))
         # 管理対象の単一sinkを置換する場合は、以前のsinkも基盤の管理対象と確認する。
         # 外部追加sinkは同じfieldの別primaryと決めつけず、衝突として止める。
         for field, provider, version, region in (("workspaceId", "Microsoft.OperationalInsights/workspaces", "2023-09-01", config["location"]),

@@ -10,6 +10,7 @@ from uuid import UUID
 
 from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
+from .configuration import ConfigurationError, normalize_bastion_source_cidrs
 from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
@@ -98,6 +99,12 @@ def _scope(config):
             if prefix.prefixlen != 27:
                 raise ValueError()
             prefixes['firewallCa'] = str(prefix)
+        bastion = config['network']['subnetPrefixes'].get('bastion')
+        if bastion is not None:
+            prefix = ipaddress.ip_network(bastion, strict=True)
+            if prefix.prefixlen > 26:
+                raise ValueError()
+            prefixes['bastion'] = str(prefix)
         if any(ipaddress.ip_network(v).version != 4 for v in prefixes.values()): raise ValueError()
         expected = {key: '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames'][key]
                     for key in ('nw', 'svc', 'maint', 'monitor')}
@@ -245,6 +252,87 @@ def _verify_group(config, transport, identity):
         raise FixedNsgError('Network resource group ownership is unverified')
 
 
+def _verify_bastion(config, transport, subnets, nw, stem, prefixes, *, required):
+    candidates = [item for item in subnets if isinstance(item, dict)
+                  and str(item.get('name', '')).casefold() == 'azurebastionsubnet']
+    if 'bastion' not in prefixes:
+        if candidates:
+            raise FixedNsgError('Remove the owned Bastion path before switching to private management')
+        return False
+    if len(candidates) > 1 or required and not candidates:
+        raise FixedNsgError('The dedicated AzureBastionSubnet is not present once as configured')
+
+    subnet_id = nw + 'virtualNetworks/vnet-' + stem + '/subnets/AzureBastionSubnet'
+    nsg_id = nw + NSG_TYPE.removeprefix('Microsoft.Network/') + '/nsg-' + stem + '-bastion'
+    public_ip_id = nw + 'publicIPAddresses/pip-' + stem + '-bastion'
+    bastion_id = nw + 'bastionHosts/bas-' + stem
+    nsg = _read(config, transport, nsg_id, NSG_TYPE, required=required)
+    if candidates:
+        subnet = candidates[0]
+        properties = subnet.get('properties') or {}
+        if (nsg is None or _ref(subnet) != subnet_id.casefold()
+                or (properties.get('addressPrefixes') or [properties.get('addressPrefix')]) != [prefixes['bastion']]
+                or _ref(properties.get('networkSecurityGroup')) != nsg_id.casefold()
+                or properties.get('defaultOutboundAccess') is not False
+                or any(properties.get(key) for key in ('routeTable', 'natGateway', 'delegations',
+                    'privateEndpoints', 'serviceEndpoints', 'serviceEndpointPolicies'))):
+            raise FixedNsgError('The owned AzureBastionSubnet network boundary differs')
+    if nsg is not None:
+        properties = nsg['properties']
+        if (properties.get('networkInterfaces') or
+                [_ref(item) for item in properties.get('subnets') or []] != ([subnet_id.casefold()] if candidates else [])):
+            raise FixedNsgError('The Bastion NSG is associated outside its expected subnet')
+        _verify_bastion_nsg(config, nsg, require_complete=required)
+
+    pip = _read(config, transport, public_ip_id, 'Microsoft.Network/publicIPAddresses', required=required)
+    if pip is not None:
+        properties = pip['properties']
+        sku = pip.get('sku') or {}
+        _address(properties.get('ipAddress'))
+        if (sku.get('name') != 'Standard' or sku.get('tier') != 'Regional'
+                or properties.get('publicIPAllocationMethod') != 'Static'
+                or properties.get('publicIPAddressVersion') != 'IPv4'):
+            raise FixedNsgError('The owned Bastion public IP is not Standard Regional static IPv4')
+
+    bastion = _read(config, transport, bastion_id, 'Microsoft.Network/bastionHosts', required=required)
+    if bastion is not None:
+        host_properties = bastion['properties']
+        configuration = host_properties.get('ipConfigurations') or []
+        properties = configuration[0].get('properties', {}) if len(configuration) == 1 else {}
+        if ((bastion.get('sku') or {}).get('name') != 'Standard'
+                or host_properties.get('enableTunneling') is not True):
+            raise FixedNsgError('The owned Bastion must use Standard with native client connectivity enabled')
+        if (not candidates or pip is None
+                or _ref(properties.get('subnet')) != subnet_id.casefold()
+                or _ref(properties.get('publicIPAddress')) != public_ip_id.casefold()):
+            raise FixedNsgError('The owned Bastion public IP or subnet binding differs')
+    return bool(candidates)
+
+
+def _verify_bastion_nsg(config, nsg, *, require_complete):
+    current = _inventory(nsg)
+    _defaults(nsg)
+    expected = _catalog('bastion-rules.json')['groups']['bastion']
+    name = 'allow-client-https-ingress'
+    desired = config['management']['bastionAllowedSourceCidrs']
+    approved = desired
+    if not require_complete and name in current:
+        # An approved source-list edit can be applied by the full NSG deployment.
+        # Only the sources of this exact HTTPS rule can differ before reapply.
+        try:
+            approved = normalize_bastion_source_cidrs(_properties(current[name])['sourceAddressPrefix'])
+        except ConfigurationError:
+            raise FixedNsgError('The prior Bastion HTTPS source list is unsafe') from None
+    if not approved:
+        expected.pop(name)
+    bindings = {'cidrs': {'bastionClients': approved}}
+    for key, rule in current.items():
+        if key not in expected or _properties(rule) != _definition(expected[key], bindings):
+            raise FixedNsgError('The owned Bastion NSG rule set differs')
+    if require_complete and current.keys() != expected.keys():
+        raise FixedNsgError('The fixed Bastion NSG rule set is incomplete')
+
+
 def _verify_aca_egress_path(config, transport, subnet, *, role):
     groups, stem, prefixes = _scope(config)
     network = groups['nw'] + '/providers/Microsoft.Network/'
@@ -355,6 +443,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         return {'subnets': prefixes, 'ips': {}, 'ipSets': sets}
     if not firewall_ca_present:
         prefixes.pop('firewallCa', None)
+    bastion_present = _verify_bastion(config, transport, raw_subnets, nw, stem, prefixes,
+                                      required='bastion' in prefixes and not permit_pending_bindings)
     policy = _read(config, transport, nw + 'firewallPolicies/afwp-' + stem, 'Microsoft.Network/firewallPolicies')
     dns = policy['properties'].get('dnsSettings', {})
     if (not isinstance(dns, dict) or dns.get('servers') not in (None, []) or dns.get('enableProxy') is not True):
@@ -368,7 +458,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if not (permit_pending_bindings and key in ('broker', 'audit')
                 and SUBNET_NAMES[key].casefold() not in found
                 and not _inventory(parents[key])))
-    if len(certificate_subnets) > 1 or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets) + firewall_ca_present:
+    if (len(certificate_subnets) > 1
+            or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets) + firewall_ca_present + bastion_present):
         raise FixedNsgError('The owned VNet subnet inventory differs')
     if certificate_subnets:
         certificate = certificate_subnets[0]
@@ -565,6 +656,7 @@ def _bind(tokens, bindings):
         if kind == 'subnet': result.append(bindings['subnets'][value])
         elif kind in ('ip', 'address'): result.append(bindings['ips'][value] + ('/32' if kind == 'ip' else ''))
         elif kind in ('ips', 'addresses'): result.extend(ip + ('/32' if kind == 'ips' else '') for ip in bindings['ipSets'][value])
+        elif kind == 'cidrs': result.extend(bindings['cidrs'][value])
         elif kind in ('literal', 'tag'): result.append(value)
         else: raise FixedNsgError('The fixed manifest has an unsupported address token')
     return sorted(set(result))
@@ -605,7 +697,7 @@ def _etag(value):
 def verify_fixed_nsg_before_deployment(config, transport):
     """Use only resources already required by present rules when resuming infrastructure deployment."""
     parents = _parents(config, transport)
-    _, _, prefixes = _scope(config)
+    groups, stem, prefixes = _scope(config)
     fixed = _fixed_catalog(certificate='certificate' in prefixes, audit='audit' in prefixes,
                            firewall_ca='firewallCa' in prefixes)
     required_bindings = set()
@@ -622,6 +714,12 @@ def verify_fixed_nsg_before_deployment(config, transport):
                     required_bindings.add(('ipSets', value))
 
     if not required_bindings:
+        if 'bastion' in prefixes:
+            nw = groups['nw'] + '/providers/Microsoft.Network/'
+            vnet = _read(config, transport, nw + 'virtualNetworks/vnet-' + stem,
+                         'Microsoft.Network/virtualNetworks', required=False)
+            subnets = vnet['properties'].get('subnets', []) if vnet else []
+            _verify_bastion(config, transport, subnets, nw, stem, prefixes, required=False)
         verify_fixed_nsg_inventory(parents, {
             'subnets': prefixes, 'ips': {}, 'ipSets': {},
         })

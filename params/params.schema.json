@@ -201,6 +201,18 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "maxLength": 32,
           "description": "Linux管理VMのローカル管理者名。root/admin等の予約名は不可。"
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["bastion", "private"],
+          "default": "bastion",
+          "description": "管理VMへの接続経路。bastionはネイティブ接続を有効にしたAzure Bastion Standardを構築します。privateは既存のプライベート接続経路を使います。"
+        },
+        "bastionAllowedSourceCidrs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "Bastionの利用者向けHTTPS 443を許可する承認済みの公開IPv4 CIDR。Bastionを構築する場合は1件以上を指定します。"
         }
       },
       "required": [
@@ -344,6 +356,13 @@
               "description": "管理VM用。基本/26。",
               "examples": [
                 "10.40.2.128/26"
+              ]
+            },
+            "bastion": {
+              "type": "string",
+              "description": "専用AzureBastionSubnet用。Bastion構成では/26以上が必要です。省略時は未使用範囲から/26を割り当てます。privateでは指定しません。",
+              "examples": [
+                "10.40.4.0/26"
               ]
             },
             "portal": {

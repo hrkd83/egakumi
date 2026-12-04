@@ -38,6 +38,7 @@
       "firewall": "10.42.2.0/26",
       "apim": "10.42.2.64/26",
       "management": "10.42.2.128/26",
+      "bastion": "10.42.4.0/26",
       "portal": "10.42.3.0/26",
       "broker": "10.42.3.64/26",
       "certificate": "10.42.3.128/27",
@@ -53,7 +54,9 @@
     "publicHostName": "gateway.dev.example.com"
   },
   "management": {
-    "adminUsername": "egakumiadmin"
+    "adminUsername": "egakumiadmin",
+    "accessMode": "bastion",
+    "bastionAllowedSourceCidrs": []
   },
   "sqlAdministration": {
     "entraDbaGroupId": "00000000-0000-0000-0000-000000000000",

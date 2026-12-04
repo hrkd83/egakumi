@@ -2,7 +2,7 @@
 
 [共通確認](common.md) · [基盤設定](platform-settings.md) · [NSG設計・通信対応](../reference/architecture/network-security-design.md) · [非NSG通信](../reference/architecture/platform-communications.md)
 
-AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACAでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
+AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
 
 - 120から: クライアント要求から発生する通信。
 - 220から: この基盤の設計で追加した内部接続・保守通信。
@@ -22,7 +22,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 サブネットCIDRは構築入力から、単IPは構築した資源の割当IPから、PEは構築したPE NICの全IPから
 動的に設定する。単IP・PE IPは/32とし、同じサブネットの他資源へ無条件に広げない。
-公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サービス・タグはAzureが管理する範囲であり、
+AppGWの公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サービス・タグはAzureが管理する範囲であり、
 そのサービスへの認証・認可を意味しない。同じタグを使う複数の用途は説明で区別する。
 
 企業のIP制限と管理VMのSSH接続元は、環境の要件に合わせてAzureポータルで設定する。企業ハブへの接続や独自DNSへの切替は、独立VNetの初回受入後に行う。 [企業ネットワークとの接続](../tips/hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
@@ -168,6 +168,21 @@ App・Jobの期限付きライブ保守では、管理VMのNSGでInternet宛TCP4
 metadata返却先・replicaの`logStreamEndpoint`を照合し、TLS、ライブログ本文、execを個別に検証します。
 規則の作成・読戻しだけで、各保守操作の成功とは判定しません。
 
+## Azure Bastion（bastion）
+
+`AzureBastionSubnet` の専用 NSG は [Bastion 用の規則定義](../../infra/modules/network/nsg/bastion-rules.json)で、方向ごとに優先度 `100`～`130` の許可と `4096` の拒否を設定します。サブネットにはルートテーブルを関連付けません。
+
+| 方向 | 送信元 | 宛先 | プロトコル／宛先ポート |
+| --- | --- | --- | --- |
+| 受信 | 承認済み公開 IPv4 CIDR | Any | TCP／443。許可元が空なら規則を省略 |
+| 受信 | `GatewayManager`、`AzureLoadBalancer` | Any | TCP／443 |
+| 双方向 | `VirtualNetwork` | `VirtualNetwork` | Any／8080、5701 |
+| 送信 | Any | `VirtualNetwork` | TCP／22、3389 |
+| 送信 | Any | `AzureCloud` | TCP／443 |
+| 送信 | Any | `Internet` | TCP／80 |
+
+管理 VM 側では受信を閉じて配備します。Bastion から管理 VM への TCP 22 は、保守中だけ送信元を `AzureBastionSubnet`、宛先を対象 VM のプライベート IP に限定して許可します。 [Azure Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [管理 VM への接続手順](management-vm-access.md)
+
 ## Portal用ACA（portal）
 
 Portalの業務HTTPSはAppGWとFirewallを通します。管理VMからも、許可された接続元としてPortalの公開FQDNでヘルスを確認します。管理VMから内部VIPへのTCP443・31443は両側のNSGで拒否します。 [Portalの保守確認](management-client.md#portalの公開経路とバックエンドを確認する)
@@ -267,7 +282,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ## NSGの診断
 
-各NSGの `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter` をLog Analyticsと監査Storageへ送る。APIMは各APIのバックエンドに対応するFoundry・Document IntelligenceのPrivate Endpointへ接続する。管理VMから監査Storageを調査するときは対象のPrivate EndpointとBlobの閲覧権限を使う。 [監査ログの設計](../reference/audit/audit-log-design.md)
+各NSGの `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter` を、この環境の Log Analytics へ送る。Firewall CA ワーカー用 NSG は Log Analytics だけに送り、その他の NSG は監査 Storage にも送る。APIMは各APIのバックエンドに対応するFoundry・Document IntelligenceのPrivate Endpointへ接続する。管理VMから監査Storageを調査するときは対象のPrivate EndpointとBlobの閲覧権限を使う。 [監査ログの設計](../reference/audit/audit-log-design.md)
 
 ## 既定規則と末尾拒否の扱い
 

@@ -198,7 +198,20 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
                     preparation.assert_not_called()
             self.assertEqual(list((self.root / ".local/test/secrets").glob("*")), [])
 
-    def clone_public_inputs(self, *, app_registrations=False):
+    def test_empty_bastion_allowlist_stops_validation_and_preprovision(self):
+        source = self.clone_public_inputs(bastion=True)
+        for module, command, failure in ((configuration, "validate", 2),
+                                         (lifecycle, "validate", 1),
+                                         (lifecycle, "preprovision", 1)):
+            errors = io.StringIO()
+            with self.subTest(module=module.__name__, command=command), \
+                 mock.patch.object(lifecycle, "preprovision") as provision, \
+                 contextlib.redirect_stderr(errors):
+                self.assertEqual(module.main([command, "--config", str(source)]), failure)
+                provision.assert_not_called()
+            self.assertIn("management.bastionAllowedSourceCidrs", errors.getvalue())
+
+    def clone_public_inputs(self, *, app_registrations=False, bastion=False):
         """公開例のコピーへ架空のAzure DNS参照を設定し、利用者の入力から隔離する。"""
         core = Path(__file__).resolve().parents[2]
         source = (self.root / ".local/test/params.local.json").resolve()
@@ -206,6 +219,9 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         (self.root / "infra/config").mkdir(parents=True)
         raw = (public_parameters() if app_registrations else
                json.loads((core / "params/dev.example.json").read_text(encoding="utf-8")))
+        if not bastion:
+            raw["management"]["accessMode"] = "private"
+            raw["network"]["subnetPrefixes"].pop("bastion", None)
         raw["environmentName"] = "test"
         for field in ("subscriptionId", "tenantId"):
             raw[field] = self.config[field]

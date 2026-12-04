@@ -54,6 +54,8 @@ class LifecycleFixture:
         core = Path(__file__).resolve().parents[2]
         raw = fixture()
         raw["publishApis"] = True  # These fixtures exercise the complete azd up lifecycle.
+        raw["management"]["accessMode"] = "private"
+        raw["network"]["subnetPrefixes"].pop("bastion", None)
         self.config = normalize_configuration(raw, base_directory=core / "infra/config")
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

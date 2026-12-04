@@ -94,7 +94,9 @@ from .helpers.paths import (
     local_paths, private_output, private_parent,
 )
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
-from .helpers.configuration import ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs
+from .helpers.configuration import (
+    ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs, require_bastion_client_sources,
+)
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
 from .helpers.foundry_accounts import AI_ACCOUNT_KEYS, foundry_account_ids, model_account, published_foundry_models
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, ensure_management_patch_logs, prepare_settings
@@ -1834,6 +1836,8 @@ def main(argv=None) -> int:
         config = (provider_registration_scope(source) if args.command == "register-providers"
                   else load_configuration(source, validate_parameters=validate_parameters,
                                           foundation_only=args.command in foundation_commands))
+        if args.command in ("validate", "preprovision"):
+            require_bastion_client_sources(config)
         workspace = local_paths(config, ROOT)
         workspace.checked(source)
         workspace.check_selection(config)

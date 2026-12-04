@@ -14,6 +14,8 @@
 
 [第05章の azd up](../../setup/05-build-infra.md) は、既存5種のリソースグループに共通ネットワークと依存リソースを先に用意し、初回 Job がルート鍵と中間 A を発行してから Firewall と Application Gateway を構成します。初回 Job・その署名用アクセス・一時マネージド ID は完了後に回収します。
 
+初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault に診断設定 `core-audit` を作成します。NSG の `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`、両 Key Vault の `AuditEvent` を、この環境の `law-<stem>` だけに送ります。 [第05章の診断設定の確認](../../setup/05-build-infra.md#firewall-ca-の診断設定を確認する)
+
 Firewall CA worker を更新する際は、メンテナーが `main` で **Publish Firewall CA worker** を実行します。成功した実行の Summary に表示される SHA-256 ダイジェストを確認し、GitHub Container Registry から公開イメージを取得できることを確認してから、構築資材のイメージ参照を更新します。 [公開ワークフロー](../../../.github/workflows/firewall-ca-image.yml) · [イメージ参照の定義](../../../scripts/deployment/firewall_ca.py)
 
 | リソースグループ | 配置と名前 |

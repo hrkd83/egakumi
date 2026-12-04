@@ -208,6 +208,8 @@ module network 'modules/network/network.bicep' = if (deployCore) {
     location: location
     tags: tags
     config: configuration.network
+    bastionEnabled: managementConfig.accessMode == 'bastion'
+    bastionAllowedSourceCidrs: managementConfig.bastionAllowedSourceCidrs
     firewallTlsInspection: {
       managedIdentityResourceId: firewallTlsInspection.?managedIdentityResourceId ?? ''
       intermediateCaSecretId: firewallTlsInspection.?intermediateCaSecretId ?? ''
@@ -970,6 +972,7 @@ output endpoints object = deployCore ? {
   public: ''
 } : {}
 output managementVm object = deployCore ? management!.outputs.managementVm : {}
+output managementBastion object = deployCore ? network!.outputs.managementBastion : {}
 // 初回404と元の基盤配備の入出力を再開時に照合する非秘密の世代証跡。秘密はOSProfileへ渡しません。
 output managementInitialSerialCreation object = deployCore && !empty(managementInitialSerialGeneration) ? {
   generation: managementInitialSerialGeneration

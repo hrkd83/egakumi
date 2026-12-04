@@ -6,7 +6,7 @@
 targetScope = 'resourceGroup'
 
 import { acaPlatformNetworkRules, acaPlatformApplicationRules } from './aca-platform-firewall-rules.bicep'
-import { allowRule } from './nsg/rule-properties.bicep'
+import { allowRule, denyProperties } from './nsg/rule-properties.bicep'
 
 @minLength(3)
 @maxLength(40)
@@ -19,6 +19,11 @@ param tags object = {}
 
 @description('親から受け取る検証済みの設定値。このモジュールが担当する項目だけを参照します。')
 param config object = {}
+
+@description('独立 VNet の標準管理経路として、ネイティブ接続を有効にした Azure Bastion Standard を配置します。')
+param bastionEnabled bool = false
+@description('Azure Bastion の HTTPS 接続を許可する公開 IPv4 CIDR。空の場合は利用者向け規則を作成しません。')
+param bastionAllowedSourceCidrs array = []
 
 @secure()
 param firewallTlsInspection object
@@ -44,6 +49,8 @@ param diagnosticSettingProperties object
 // Portal, Credential Broker and certificate jobs use separate delegated ACA subnets.
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
+var bastionRules = loadJsonContent('nsg/bastion-rules.json').groups.bastion
+var activeBastionRules = filter(items(bastionRules), entry => entry.key != 'allow-client-https-ingress' || !empty(bastionAllowedSourceCidrs))
 var subnetNames = loadJsonContent('subnet-names.json')
 
 var addressSpaces = config.?addressSpaces ?? ['10.40.0.0/24', '10.40.1.0/24', '10.40.2.0/24', '10.40.3.0/24', '10.40.4.0/24']
@@ -236,6 +243,31 @@ resource staticSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRu
   dependsOn: [createdNsgs, nsgTagUpdates]
 }]
 
+// Bastion 専用 NSG は規則全体を管理し、接続元を変更した際も古い許可を残しません。
+func bastionAddresses(selectors array, clientCidrs array) array =>
+  contains(selectors, 'cidrs:bastionClients') ? clientCidrs : map(selectors, selector => split(selector, ':')[1])
+
+resource bastionNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' = if (bastionEnabled) {
+  name: 'nsg-${resourcePrefix}-bastion'
+  location: location
+  tags: tags
+  properties: {
+    securityRules: map(activeBastionRules, entry => entry.value.access == 'Deny' ? {
+      name: entry.key
+      properties: denyProperties(entry.value.direction, entry.value.priority)
+    } : allowRule(entry.key, entry.value.priority, entry.value.direction, entry.value.protocol,
+      bastionAddresses(entry.value.source, bastionAllowedSourceCidrs),
+      bastionAddresses(entry.value.destination, bastionAllowedSourceCidrs),
+      entry.value.destinationPorts))
+  }
+}
+
+resource bastionNsgDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (bastionEnabled) {
+  scope: bastionNsg
+  name: 'diag-${resourcePrefix}-bastion-nsg'
+  properties: diagnosticSettingProperties['nsg-bastion']
+}
+
 var routeTableDefinitions = concat([
   { key: 'agw', suffix: 'agw' }
   { key: 'apim', suffix: 'apim' }
@@ -399,6 +431,13 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
+    }] : [], bastionEnabled ? [{
+      name: subnetNames.bastion
+      properties: {
+        addressPrefix: subnetPrefixes.bastion
+        networkSecurityGroup: { id: bastionNsg!.id }
+        defaultOutboundAccess: false
+      }
     }] : [])
   }
 }
@@ -469,6 +508,58 @@ resource apimManagementIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
     publicIPAllocationMethod: 'Static'
     publicIPAddressVersion: 'IPv4'
     dnsSettings: { domainNameLabel: apimServiceName }
+  }
+}
+
+resource bastionPublicIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = if (bastionEnabled) {
+  name: 'pip-${resourcePrefix}-bastion'
+  location: location
+  tags: tags
+  sku: { name: 'Standard', tier: 'Regional' }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+    publicIPAddressVersion: 'IPv4'
+  }
+}
+
+resource bastionHost 'Microsoft.Network/bastionHosts@2025-01-01' = if (bastionEnabled) {
+  name: 'bas-${resourcePrefix}'
+  location: location
+  tags: tags
+  sku: { name: 'Standard' }
+  properties: {
+    enableTunneling: true
+    ipConfigurations: [{
+      name: 'bastion'
+      properties: {
+        privateIPAllocationMethod: 'Dynamic'
+        subnet: { id: '${vnet.id}/subnets/${subnetNames.bastion}' }
+        publicIPAddress: { id: bastionPublicIp!.id }
+      }
+    }]
+  }
+}
+
+resource bastionDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (bastionEnabled) {
+  scope: bastionHost
+  name: 'diag-${resourcePrefix}-bastion'
+  properties: diagnosticSettingProperties['bastion-logs']
+}
+
+// Firewall CA Job の公開 IP は基盤本体より先に作成されます。
+var publicIpNames = union({
+  afw: firewallPublicIp.name
+  agw: appGatewayPublicIp.name
+  apim: apimManagementIp.name
+  'firewall-ca': 'pip-${resourcePrefix}-firewall-ca-egress'
+}, bastionEnabled ? { bastion: bastionPublicIp!.name } : {})
+
+module publicIpDiagnostics '../monitoring/public-ip-diagnostics.bicep' = {
+  name: '${resourcePrefix}-public-ip-diagnostics'
+  params: {
+    resourceStem: resourcePrefix
+    publicIpNames: publicIpNames
+    settings: toObject(items(publicIpNames), entry => entry.key, entry => diagnosticSettingProperties['pip-${entry.key}'])
   }
 }
 
@@ -839,7 +930,7 @@ output subnetIds object = union({
   management: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.management)
   portal: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.portal)
   broker: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.broker)
-}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {}, firewallCaEnabled ? { firewallCa: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.firewallCa) } : {})
+}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {}, firewallCaEnabled ? { firewallCa: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.firewallCa) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
 output subnetPrefixes object = subnetPrefixes
 output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { audit: 'nsg-${resourcePrefix}-audit' } : {}, certificateEnabled ? { certificate: 'nsg-${resourcePrefix}-certificate' } : {})
 output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { audit: routeTables[4].name } : {}, certificateEnabled ? { certificate: certificateRouteTable!.name } : {})
@@ -851,9 +942,17 @@ output privateDnsZoneIds object = {
 }
 output firewallId string = firewall.id
 output firewallPolicyName string = firewallPolicyName
-output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicyId, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [])
+output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicyId, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [], bastionEnabled ? [bastionNsg!.id] : [])
 output firewallPrivateIp string = firewall.properties.ipConfigurations[0].properties.privateIPAddress
 output firewallPublicIpAddress string = firewallPublicIp.properties.ipAddress
 output appGatewayPublicIpId string = appGatewayPublicIp.id
 output appGatewayPublicIpAddress string = appGatewayPublicIp.properties.ipAddress
 output apimManagementPublicIpId string = apimManagementIp.id
+output managementBastion object = bastionEnabled ? {
+  id: bastionHost!.id
+  subnetId: '${vnet.id}/subnets/${subnetNames.bastion}'
+  networkSecurityGroupId: bastionNsg!.id
+  publicIpId: bastionPublicIp!.id
+  publicIpAddress: bastionPublicIp!.properties.ipAddress
+  dnsName: bastionHost!.properties.dnsName
+} : {}

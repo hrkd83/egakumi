@@ -14,6 +14,7 @@ from operations.firewall_ca_shared import REHEARSAL_INTERVAL_DAYS, SLOT_NAMES, c
 from .arm_response import DeploymentError, require_success
 from .helpers.certificate_jobs import _next_url, _response_execution_id
 from .helpers.configuration import build_bicep_configuration
+from .helpers.diagnostics import DiagnosticPreservationError, ensure_firewall_ca_logs
 from .helpers.key_vault_naming import intermediate_ca_vault_name, root_ca_vault_name
 from .helpers.portal_gateway import gateway_id
 
@@ -376,6 +377,10 @@ class FirewallCa:
             **self._shared_arguments(dependencies),
         )
         seed = self._seed(bootstrap)
+        try:
+            ensure_firewall_ca_logs(self.config, self.arm)
+        except DiagnosticPreservationError as error:
+            raise DeploymentError(str(error)) from None
         previous = self._deployment(INITIAL_REFERENCE)
         if previous is None or "trust" not in previous["reference"]:
             self._deploy("firewall-ca-private-links", "private-endpoints.bicep", group=self.nw_group,

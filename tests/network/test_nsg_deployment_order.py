@@ -108,6 +108,26 @@ class NsgDeploymentOrderTests(unittest.TestCase):
         self.assertIn('auditRegistryOut', ancestors(resources, 'auditInboundDeny'))
         self.assertIn('auditInboundDeny', ancestors(resources, 'auditOutboundDeny'))
 
+    def test_bastion_diagnostic_settings_are_scoped_to_their_resources(self):
+        resources = compile_bicep('infra/modules/network/network.bicep')['resources']
+        for diagnostic, parent, resource_type in (
+            ('bastionNsgDiagnostics', 'bastionNsg', 'Microsoft.Network/networkSecurityGroups'),
+            ('bastionDiagnostics', 'bastionHost', 'Microsoft.Network/bastionHosts'),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertIn(resource_type, resources[diagnostic].get('scope', ''))
+                self.assertIn(parent, resources[diagnostic].get('dependsOn', []))
+
+    def test_public_ip_metrics_wait_for_their_addresses_and_use_resource_scope(self):
+        network = compile_bicep('infra/modules/network/network.bicep')['resources']
+        module = network['publicIpDiagnostics']
+        self.assertTrue({'firewallPublicIp', 'appGatewayPublicIp', 'apimManagementIp',
+                         'bastionPublicIp'} <= set(module['dependsOn']))
+        resources = module['properties']['template']['resources']
+        nodes = resources.values() if isinstance(resources, dict) else resources
+        diagnostic = next(node for node in nodes if node['type'] == 'Microsoft.Insights/diagnosticSettings')
+        self.assertIn('Microsoft.Network/publicIPAddresses', diagnostic.get('scope', ''))
+
     def test_modules_writing_to_the_same_nsg_are_ordered(self):
         graph, nodes = dependency_graph(self.main)
         symbols = {}

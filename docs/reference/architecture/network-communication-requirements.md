@@ -10,7 +10,8 @@
 
 | 判断 | 採用する設計 | 理由と境界 |
 | --- | --- | --- |
-| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACAへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
+| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACA、BastionへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
+| 標準管理経路 | 作業端末の Azure CLI から Bastion Standard へ HTTPS 443、Bastion から管理 VM のプライベート IP へ SSH 22 | Bastion 専用サブネットの NSG で承認済み公開 IPv4 を許可する。管理 VM の SSH は保守時だけ許可する。 [Bastion の NSG](../../operations/network-security-groups.md#azure-bastionbastion) |
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
 | 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。全プロファイルの初期許可元は `0.0.0.0/0`。環境ごとの制限は構築後に設定する |
 | AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
