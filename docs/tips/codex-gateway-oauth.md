@@ -1,6 +1,6 @@
 # TIPS: CodexをAIゲートウェイにOAuthで接続する
 
-基盤の初回構築と受入が済んだ環境で、Codexを採用するときの手動手順です。AzureポータルとMicrosoft Entraの画面で登録・確認し、利用端末でCodexの `config.toml` を編集します。リポジトリのクローン、構築資材、設定生成スクリプトは不要です。 [初回構築の受入](../setup/14-verify-deployment.md)
+基盤の初回構築と受入が済んだ環境で、Codexを採用するときの手動手順です。AzureポータルとMicrosoft Entraの画面で登録・確認し、利用端末でCodexの `config.toml` を編集します。リポジトリのクローン、構築資材、設定生成スクリプトは不要です。 [初回構築の受入](../setup/12-verify-deployment.md)
 
 ## 1. EntraでCodex専用アプリを登録する
 

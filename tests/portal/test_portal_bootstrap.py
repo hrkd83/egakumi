@@ -106,11 +106,13 @@ class PortalBootstrapLifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_preprovision_passes_actual_existence_into_native_azd_inputs(self):
         absent = {"statusCode": 404, "body": None}
+        prefixes = ("/Microsoft.ContainerRegistry/registries/", "/Microsoft.Resources/deployments/",
+                    "/Microsoft.Insights/components/", "/Microsoft.App/containerApps/")
+        paths = tuple(path for path in self.preprovision_transport().expected_get_paths
+                      if any(prefix in path for prefix in prefixes))
         for exists in (False, True):
             response = self.app_response() if exists else absent
-            # Native preprovision checks ACR and the monitoring deployment before Portal.
-            responses = [absent, absent, response]
-            transport = ScriptedTransport(responses)
+            transport = ScriptedTransport([absent, absent, absent, response], expected_get_paths=paths)
             with self.subTest(exists=exists), \
                     mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
                     mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
@@ -182,10 +184,14 @@ class PortalBootstrapBicepTests(unittest.TestCase):
                              and "-" + layer + "'" in r['name']) for layer in ('svc', 'nw', 'id')}
         for name, layer in (('portal', 'svc'), ('portal-registry', 'svc'), ('portal-identity', 'id'),
                             ('portal-network', 'nw'), ('portal-network-bindings', 'nw')):
-            self.assertEqual(module(name)['resourceGroup'], groups[layer])
+            deployment = module(name)
+            self.assertEqual(deployment['resourceGroup'], groups[layer])
+            self.assertEqual(deployment['properties']['parameters']['tags']['value'], f"[variables('moduleTags').{layer}]")
         registry = module('portal-registry')
         self.assertIn('portal-identity', registry['properties']['parameters']['pullIdentityPrincipalId']['value'])
         nested = registry['properties']['template']['resources']
+        if isinstance(nested, dict):
+            nested = nested.values()
         self.assertEqual({r['type'] for r in nested},
                          {'Microsoft.ContainerRegistry/registries', 'Microsoft.Authorization/roleAssignments',
                           'Microsoft.Insights/diagnosticSettings'})

@@ -31,6 +31,15 @@ EXPECTED_RUNTIME_PERMISSIONS = {
 
 
 class SchemaSnapshotTests(unittest.TestCase):
+    def test_schema_worker_checks_current_attempt_before_database_changes(self):
+        attempt = 'a' * 32
+        store, cursor = fixture([('SELECT CONVERT(nvarchar(32)', {'attempt': attempt})])
+        cli.verify_migration_attempt(store, attempt)
+        self.assertIn('sys.extended_properties', cursor.calls[0][0])
+        store, _ = fixture([('SELECT CONVERT(nvarchar(32)', {'attempt': 'b' * 32})])
+        with self.assertRaisesRegex(StoreUnavailable, 'active SQL migration attempt'):
+            cli.verify_migration_attempt(store, attempt)
+
     def snapshot_store(self, *, version=3, columns=(0, 0)):
         return fixture([
             ('SELECT CASE WHEN HAS_PERMS_BY_NAME', {'tables': 9, 'present': 1}),
@@ -76,6 +85,7 @@ class SchemaSnapshotTests(unittest.TestCase):
     def test_observe_schema_command_cannot_run_migration_or_grant_runtime_access(self):
         store, cursor = self.snapshot_store()
         with mock.patch.object(cli.SqlStore, 'from_environment', return_value=store), \
+             mock.patch.object(cli, 'verify_migration_attempt'), \
              mock.patch.object(cli, 'migrate') as migration, \
              mock.patch.object(cli, 'grant_runtime_access') as grants, \
              contextlib.redirect_stdout(io.StringIO()) as stdout:
@@ -88,6 +98,7 @@ class SchemaSnapshotTests(unittest.TestCase):
     def test_observe_schema_failure_prints_no_success_and_runs_no_migration(self):
         store, _ = fixture([('SELECT CASE WHEN HAS_PERMS_BY_NAME', {'tables': None, 'present': 0})])
         with mock.patch.object(cli.SqlStore, 'from_environment', return_value=store), \
+             mock.patch.object(cli, 'verify_migration_attempt'), \
              mock.patch.object(cli, 'migrate') as migration, contextlib.redirect_stdout(io.StringIO()) as stdout:
             with self.assertRaises(StoreUnavailable):
                 cli.main(['observe-schema'])
@@ -137,6 +148,7 @@ class SchemaObservationTests(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue()), observation)
             return {"status": "ready"}
         with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(cli.SqlStore, "from_environment"), \
+             mock.patch.object(cli, 'verify_migration_attempt'), \
              mock.patch.object(cli, "observe_schema_before_migration", return_value=observation), \
              mock.patch.object(cli, "migrate", side_effect=migrate_after_observation) as migrate_call, \
              mock.patch.object(cli, "grant_reconcile_access") as reconcile_grant, \
@@ -145,6 +157,7 @@ class SchemaObservationTests(unittest.TestCase):
         migrate_call.assert_called_once()
         self.assertEqual(reconcile_grant.call_args.args[1:], ("id-reconcile", reconcile_id.bytes_le))
         with mock.patch.dict(os.environ, environment), mock.patch.object(cli.SqlStore, "from_environment"), \
+             mock.patch.object(cli, 'verify_migration_attempt'), \
              mock.patch.object(cli, "observe_schema_before_migration", side_effect=StoreUnavailable("metadata unavailable")), \
              mock.patch.object(cli, "migrate") as migrate_call, contextlib.redirect_stdout(io.StringIO()) as output:
             with self.assertRaises(StoreUnavailable):
@@ -167,7 +180,7 @@ class SchemaObservationTests(unittest.TestCase):
                        "Transactions": "SELECT, UPDATE, DELETE", "Sessions": "SELECT, UPDATE, DELETE",
                        "SessionRotationCandidates": "SELECT, DELETE"}
         sid = uuid.UUID(int=40, version=4).bytes_le
-        expected_grants = [f"GRANT {values} ON OBJECT::broker.[{table}] TO [id-reconcile]"
+        expected_grants = [f"GRANT {values} ON OBJECT::broker.[{table}] TO [id-reconcile] AS dbo"
                            for table, values in permissions.items()]
         cursor = Cursor([("BEGIN TRANSACTION", None), ("SELECT name,sid,type", []),
                          ("CREATE USER [id-reconcile] WITH SID=0x" + sid.hex(), None),
@@ -352,7 +365,7 @@ class GrantStateCursor:
             role, principal = params
             self.rows = [(None if role == self.unknown_role else int(principal in self.roles[role]),)]
         elif query.startswith("GRANT "):
-            match = re.fullmatch(r"GRANT ([A-Z, ]+) ON OBJECT::broker\.\[?([A-Za-z]+)\]? TO \[([A-Za-z-]+)\]", query)
+            match = re.fullmatch(r"GRANT ([A-Z, ]+) ON OBJECT::broker\.\[?([A-Za-z]+)\]? TO \[([A-Za-z-]+)\] AS dbo", query)
             if not match:
                 raise AssertionError("Unexpected permission statement")
             permissions, table, principal = match.groups()

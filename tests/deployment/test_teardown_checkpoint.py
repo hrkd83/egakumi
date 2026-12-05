@@ -30,16 +30,19 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
             return lifecycle.main([command, "--config", str(self.paths.params)])
 
     def test_interrupted_predown_preserves_inventory_for_postdown(self):
-        def interrupted(source, state, transport, *, checkpoint):
+        def interrupted(source, state, transport, *, checkpoint, recover_build_workers):
             checkpoint(self.inventory)
             saved = json.loads((self.paths.state / "latest.json").read_text())
             self.assertEqual(saved["applicationInfrastructure"], self.inventory)
             self.assertEqual(saved["outputs"], self.state["outputs"])
             self.assertEqual(state["applicationInfrastructure"], self.inventory)
+            recover_build_workers()
             raise cleanup.CleanupError("cleanup-pending", "Fixture deletion is pending")
 
-        with mock.patch.object(cleanup, "pre_down", side_effect=interrupted):
+        with mock.patch.object(cleanup, "pre_down", side_effect=interrupted), \
+             mock.patch("deployment.helpers.build_worker.recover_workers") as recover:
             self.assertEqual(self.run_hook("predown"), 1)
+        recover.assert_called_once_with(self.config, mock.ANY, stop_active=True)
         self.assertFalse((self.root / ".local/test/state/cleanup-predown.json").exists())
 
         def finish(source, state, transport):
@@ -59,8 +62,9 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
                 raise OSError("fixture storage unavailable")
             return write(path, value)
 
-        def execute(source, state, transport, *, checkpoint):
+        def execute(source, state, transport, *, checkpoint, recover_build_workers):
             checkpoint(self.inventory)
+            recover_build_workers()
             mutations.append("delete")
 
         with mock.patch.object(lifecycle, "protected_json", side_effect=fail_checkpoint), \
@@ -115,11 +119,11 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
         new_group = self.inventory[0]['resourceGroupId'] + '-rebuilt'
         environment = self.inventory[0]['environmentId']
         subnet = (cleanup._rg_id(self.config, 'nw') + '/providers/Microsoft.Network/virtualNetworks/vnet-'
-                  + self.config['resourceStem'] + '/subnets/PortalSubnet')
+                  + self.config['resourceStem'] + '/subnets/portal')
         remaining = FakeTransport({environment: {
             'id': environment, 'name': environment.rsplit('/', 1)[-1], 'type': 'Microsoft.App/managedEnvironments',
             'location': self.config['location'],
-            'tags': {'product': self.config['productName'], 'environment': self.config['environmentName']},
+            'tags': {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']},
             'properties': {'provisioningState': 'Succeeded', 'infrastructureResourceGroup': new_group.rsplit('/', 1)[-1],
                            'vnetConfiguration': {'infrastructureSubnetId': subnet}},
         }})
@@ -209,6 +213,7 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
         outputs = self.outputs()
         response = self.core_completion_response(outputs)
         with mock.patch.object(lifecycle, 'run', side_effect=[{'CORE_DEPLOYMENT_NAME': 'rebuilt-core'}, response]), \
+             mock.patch.object(lifecycle, 'ArmTransport'), \
              mock.patch.object(lifecycle, 'verify_apim_endpoint') as grpc:
             with self.assertRaises(lifecycle.DeploymentError):
                 lifecycle.postprovision(self.config)

@@ -2,7 +2,7 @@
 
 [通信要件](network-communication-requirements.md) · [NSG設計](network-security-design.md) · [Firewall設計](firewall-policy-design.md) · [検証・実証結果の管理](../../testing/network-security-validation.md) · [保守の共通確認](../../operations/common.md)
 
-初期構築は独立VNet、Azure提供DNS、APIMの外部NTPと管理VMのAzureホストPHC同期を使用する。NSGでは、構築したサブネットCIDRと割当IPを使って業務・保守・Azure基盤への通信を明示する。一方、同じホスト内の処理、Azureの基盤例外、サービス内部の処理は、通常のNSG Allowの名前・優先度・IP／ポートへ置き換えない。本書はその通信要件と成立条件を記録する。
+初期構築は独立VNet、Azure提供DNS、APIMの外部NTPとWindows管理VMのAzureホスト時刻同期を使用する。NSGでは、構築したサブネットCIDRと割当IPを使って業務・保守・Azure基盤への通信を明示する。一方、同じホスト内の処理、Azureの基盤例外、サービス内部の処理は、通常のNSG Allowの名前・優先度・IP／ポートへ置き換えない。本書はその通信要件と成立条件を記録する。
 
 NSGは状態を保持するため、許可された接続への応答だけを理由に逆方向Allowを追加しない。Azure提供DNSやIMDSには専用のサービス・タグによる制御もある。通常の`deny-any-ingress`／`deny-any-egress`で、以下のすべてを遮断できるという設計にはしない。[NSGの評価と基盤サービス](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview)
 
@@ -42,16 +42,16 @@ Portal用とCredential Broker用の各ACA環境では、必要な通信を明示
 
 新規構築後はイメージ取得、App／Jobの起動、スケール、監視、基盤更新と障害復旧を確認し、成功した範囲を記録する。[検証と受入条件](../../testing/network-security-validation.md#実環境の受入確認) · [ACRのPrivate Link](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 
-## 管理VMサブネット
+## 管理VMと一時Linuxワーカーの基盤通信
 
 | 設計ID | 通信要件との対応 | 送信元 → 宛先 | プロトコル／ポート | NSGでの扱い |
 | --- | --- | --- | --- | --- |
 | `B-MGMT-12` | VM上で動作するAzure Monitor Agentなどの管理ID取得 | 管理VM内のMI利用者 → VM IMDS | HTTP／TCP 80、VM IMDSの `/metadata/identity/oauth2/token` | 通常Allowを作らない。専用`AzurePlatformIMDS`制御とguest条件を区別 |
-| `B-MGMT-13` | `R02`。直接配布／状態のfallbackは別要件`R03` | Linux Agent → Azure WireServer／HostGAPlugin host endpoint | TCP 80、32526、Azure共通ホストアドレス | 通常NSG／UDRで制限する区間に置き換えない |
+| `B-MGMT-13` | `R02` | Windows VM Agent、一時LinuxワーカーのVM Agent → Azure WireServer | TCP 80、32526、Azure共通ホストアドレス | Azureのホスト通信。ゲスト側の到達性を確認 |
 | `B-MGMT-14` | `R01` | DHCP client → Azure DHCP service、および逆方向 | client UDP 68 → server UDP 67、server UDP 67 → client UDP 68 | 両方向を通信記録に残し、通常Allowを作らない |
 | `B-MGMT-15` | `R40`、`PE-P02`の管理VM発問い合わせ | guest resolver → Azure提供DNS | UDP／TCP 53、Azure共通ホストアドレス | 通常Allowを作らず、`AzurePlatformDNS`専用Denyも初期不作成 |
-| `B-MGMT-16` | `R21` | 同VM内rsyslog → AMA listener | TCP loopback。標準例は`127.0.0.1:28330`。版・構成によってUnix Domain Socket | 同VM内の通信として記録し、remote Syslog用受信Allowを作らない |
-| `B-MGMT-17-TIME` | `R20`のhost時刻部分 | Azure仮想ホスト → guest時刻提供機構／PHC／時刻同期daemon | Hyper-V integration channel、VMBus、PHC device access。IP／ポートなし | 外部NTP UDP123やネットワークPTP UDP319／320のAllowに置き換えない |
+| `B-MGMT-16` | Windowsログオンの監査 | WindowsのSecurityログ → 同じVMのAMA | Windows Event Logチャネル | DCRを対象VMに関連付け、保存ログへの到着を確認 |
+| `B-MGMT-17-TIME` | `R20`のホスト時刻 | Azure仮想ホスト → Windows Time Service | Hyper-Vの時刻同期連携 | VM内の時刻同期元を確認 |
 | `B-MGMT-17-DISK` | `R37`のattached OS Disk部分 | guest OS／アプリ → 接続済みManaged OS Disk | 仮想disk controllerを通るblock I/O。IP／ポートなし | guest Storage HTTPS443やprovider内部IPのAllowに置き換えない |
 | `B-MGMT-17-BOOT` | `R37`のmanaged boot diagnostics収集・保存部分 | Azure Compute基盤 → managed diagnostics保存先 | 基盤のconsole output／screenshot収集・保存。顧客NICのIP／ポートとして定義しない | guest Storage443やAgent hostchannelへ推測対応付けしない |
 
@@ -59,15 +59,15 @@ Portal用とCredential Broker用の各ACA環境では、必要な通信を明示
 
 Azure Monitor Agentなど、VM上で管理IDを使う処理はVM IMDSへ接続する。IMDSにはprimary NICとprimary IP、guest DHCP、経路、プロキシ回避の条件がある。必要な場合は`AzurePlatformIMDS`専用タグとゲスト内のFirewall・経路を確認する。 [VM IMDSの仕様](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) · [AMAの管理IDとネットワーク要件](https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-requirements)
 
-証明書の初回発行・定期更新は専用のACA Jobが実行する。JobはACAの管理IDエンドポイントを使用し、用途別のIDでAzure DNS、Key Vault、結果Blobに接続する。管理VMは初回イメージをビルドし、非公開ACRに登録する。 [証明書Jobの構築と運用](../../operations/certificate-jobs.md)
+証明書の初回発行・定期更新は専用のACA Jobが実行する。JobはACAの管理IDエンドポイントを使用し、用途別のIDでAzure DNS、Key Vault、結果Blobに接続する。初回イメージのビルドと非公開ACRへの登録は専用サブネットの一時Linuxワーカーが実行する。 [証明書Jobの構築と運用](../../operations/certificate-jobs.md)
 
 ### Agentとホストの管理通信
 
-Linux Agentの状態・構成取得とHostGAPluginのhostchannelは、[Azure共通IP](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)のTCP80／32526を使用する。これらは通常NSGによる制限とUDRの対象外であり、guest local Firewallでは妨げない。IPが同じでも、DNS53、DHCP、LB probeは別機能である。
+Windows VM AgentとLinux VM Agentのホスト通信は、[Azure共通IP](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)のTCP80／32526を使用する。これらは通常NSGによる制限とUDRの対象外であり、guest local Firewallでは妨げない。IPが同じでも、DNS53、DHCP、LB probeは別機能である。
 
-[VM資材](../../../infra/modules/management/management.bicep)はVM Agent、Entra login拡張、AMA、DCR関連付けを構成し、[監査設定](../../../infra/modules/management/management-audit.bicep)はManaged Run Commandを利用する。証明書の初回発行と更新は[証明書用Container Apps Job](../../../infra/modules/certificates/certificate-jobs.bicep)が実行する。Run Commandを、AzureからVMへの通常のInbound TCP22接続としてNSGへ追加しない。
+[VM資材](../../../infra/modules/management/management.bicep)はVM Agent、Entra login拡張、AMA、DCR関連付けを構成し、[監査設定](../../../infra/modules/management/management-audit.bicep)はManaged Run Commandを利用する。証明書の初回発行と更新は[証明書用Container Apps Job](../../../infra/modules/certificates/certificate-jobs.bicep)が実行する。Run CommandはComputeの管理APIとVM Agentを利用する。
 
-Agentの配布・状態送信は版や構成によりhostchannelと直接Storage／Webへのfallbackがある。[Linux Agent仕様](https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/agent-linux)、[Managed Run Command](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command-managed)、公式実装の[WireServer](https://github.com/Azure/WALinuxAgent/blob/master/azurelinuxagent/common/protocol/wire.py)／[HostGAPlugin](https://github.com/Azure/WALinuxAgent/blob/master/azurelinuxagent/common/protocol/hostplugin.py)を参照する。実VM搭載版と実channelの確認を残し、公開masterの実装を実wireの証拠にしない。直接Storage／Web、スクリプトが行う外部接続、IMDSは対応する別要件を維持する。
+エージェントと拡張はAzureホスト通信を使用する。搭載エージェントの版、拡張配備とRun Command実行を受入で確認する。 [Windows VMの拡張とAgent](https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/features-windows) · [Linux VM Agent](https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/agent-linux)
 
 ### DHCPと標準DNS
 
@@ -77,23 +77,21 @@ Azure DHCPはNSGの基本サービス例外として扱う。最初のIP取得�
 
 管理VMのDNSも、ACAと同じAzure提供DNSの例外を使用する。guest resolver、stub／cache、local Firewall、Private DNSの回答構成と実名前解決は個別に確認する。Firewall自身の上流DNSと、管理VMのDNS問い合わせは同じ通信として扱わない。[Private DNSのVNet link](https://learn.microsoft.com/en-us/azure/dns/private-dns-virtual-network-links)
 
-### rsyslogからAMAへのローカル転送
+### Windowsのログオン監査
 
-[公式Syslog収集](https://learn.microsoft.com/en-us/azure/azure-monitor/vm/data-collection-syslog)の標準例はloopback TCP28330を使う。実portはAMAの`config-cache/syslog.port`と生成forwarderで確認する。Unix Domain Socket方式を使う版・構成にはIP／portを割り当てない。両方式が常に同時稼働する説明にも、28330が全版の固定契約である説明にもしない。[Linux rsyslogの確認方法](https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-troubleshoot-linux-vm-rsyslog)と[AMA版履歴](https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-extension-versions)
-
-[guest監査設定](../../../infra/guest/configure-audit.sh)は、コマンド本文を含むsudo／cronイベントをAMA転送前に除外し、rsyslog構文検査と稼働確認を行う。AMAのforwarder自体を手製の固定port設定へ置き換えない。DCRの関連付けと収集条件、実Agent版、listener／socket、queue、local Firewallやsocket権限、実ログ到着を確認する。AMAから外部Monitorへの通信は別のNSG送信要件である。
+[Windowsゲスト設定](../../../infra/guest/configure-management-windows.ps1)はログオンとログオフの監査を設定する。AMAはDCRで指定したSecurityイベントを収集する。VM内のイベント生成、DCR関連付け、Azure Monitorへの送信、保存ログでの照会を確認する。
 
 ### 管理VMのAzureホスト時刻とAPIMの外部NTP
 
-Ubuntu 24.04の管理VMは、ChronyでAzureホストのPHCを唯一の時刻同期元にする。guest設定は`/dev/ptp_hyperv`と`clock_name=hyperv`を確認して`AZUR`を設定し、`chronyc waitsync`、選択した同期元、`Normal`を照合する。サービス起動や同期確認が失敗した場合は元の設定へ戻す。 [guest監査設定](../../../infra/guest/configure-audit.sh) · [Azure Linuxの時刻同期](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/time-sync)
+Windows管理VMは `VMICTimeProvider` を有効にし、`NtpClient` を無効にする。ゲスト設定が `w32tm /query /source` でホストを同期元として確認する。 [ゲスト設定](../../../infra/guest/configure-management-windows.ps1) · [Azure Windows VMの時刻同期](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/time-sync)
 
-VMBus／PHCによる同期は仮想ホストからの非IP連携である。APIMは外部NTPを使用し、NSG328とFirewallの`allow-apim-ntp`がUDP123を許可する。受入では管理VMの同期元、同期状態と時刻精度、APIMの時刻と診断をそれぞれ確認する。 [ネットワークの受入確認](../../testing/network-security-validation.md#実環境の受入確認)
+Windows管理VMの時刻同期は仮想ホスト連携を使用する。APIMは外部NTPを使用し、NSG328とFirewallの`allow-apim-ntp`がUDP123を許可する。受入では管理VMの同期元、同期状態と時刻精度、APIMの時刻と診断をそれぞれ確認する。 [ネットワークの受入確認](../../testing/network-security-validation.md#実環境の受入確認)
 
 ### Managed OS Disk
 
 [VM資材](../../../infra/modules/management/management.bicep)の接続済みOS Diskの通常I/Oは、仮想block deviceを通る処理である。[Managed Diskの仕様](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview)に従い、`diskControllerType`、OS Disk SKU／容量、`encryptionAtHost`、VMサイズ・image互換性の入力を維持する。これらをNSG作成有無の入力へ転用しない。
 
-guest Storage HTTPS443、ARMによる資源操作、Diskのimport／export、SASによるデータ転送、backup／restoreは通常のattached block I/Oとは別である。[Disk import／exportのPrivate Link仕様](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-enable-private-links-for-import-export-portal)をPE全体の適用有無へ一般化しない。[Linux仮想SCSI実装](https://github.com/torvalds/linux/blob/master/drivers/scsi/storvsc_drv.c)も現VMのSCSI／NVMe選択を実測した結果ではない。
+接続済みディスクのI/Oは仮想disk controllerを通る。import／export、backup／restoreを追加するときは、方式ごとの通信先と認可を確認する。 [Managed Diskのimport／exportにPrivate Linkを使用する](https://learn.microsoft.com/en-us/azure/virtual-machines/disks-enable-private-links-for-import-export-portal)
 
 運用では実driver／deviceとI/Oを確認する。将来データ転送やbackupを導入する場合は、方式・実行主体・接続先・認可を別途評価する。provider内部の未公開IP／portを通常NSGへ推測追加しない。
 
@@ -101,9 +99,9 @@ guest Storage HTTPS443、ARMによる資源操作、Diskのimport／export、SAS
 
 [VM資材](../../../infra/modules/management/management.bicep)は`bootDiagnostics.enabled: true`とし、`storageUri`を指定しないmanaged方式を使用する。記録対象はCompute基盤によるconsole output／screenshotの収集・保存である。[Boot Diagnostics仕様](https://learn.microsoft.com/en-us/azure/virtual-machines/boot-diagnostics)
 
-診断データの取得・閲覧や対話Serial Consoleは別通信・認可・guest条件である。managed方式ではinstanceViewのBlob URIだけに依存せず、取得用APIの返却URIを扱う。[Compute API定義](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/compute/resource-manager/Microsoft.Compute/Compute/stable/2024-11-01/ComputeRP.json)、[公式CLI実装](https://github.com/Azure/azure-cli/blob/dev/src/azure-cli/azure/cli/command_modules/vm/custom.py)、[Linux Serial Console要件](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/linux/serial-console-linux)
+診断データを閲覧する操作端末は取得用APIに接続し、APIが返すURIからデータを取得する。 [Boot Diagnosticsの取得](https://learn.microsoft.com/en-us/azure/virtual-machines/boot-diagnostics)
 
-正常な管理VM内から取得を行う場合のARM／Storage等の接続と、外部のWindows操作端末から行う接続は実行主体で分ける。外部端末の要求を管理VM NSGの通信へ対応付けず、guest serial channelをSSH22へ読み替えない。返却URIのscheme／host／port、認可、収集・保存・表示の成功を運用で確認する。managed保存の内部wireをguest Storage443やAgent TCP80／32526へ推測対応付けしない。
+受入では操作端末の取得認可、返却URIへの到達と診断データの表示を確認する。管理VMへのRDPとBoot Diagnosticsの取得は別の接続である。
 
 ## Private Endpointサブネットの境界
 
@@ -121,6 +119,6 @@ guest Storage HTTPS443、ARMによる資源操作、Diskのimport／export、SAS
 
 ## 再構築と運用確認の境界
 
-基盤は固定NSG、標準DNS、APIMの外部NTP、管理VMのホストPHC同期、用途別管理ID、Agent／AMA／DCR、managed OS Diskとmanaged Boot Diagnosticsを構成する。企業ネットワークに引き渡すときは、運用側で変更するDNS、経路、時刻同期の責任範囲を確認する。
+基盤は固定NSG、標準DNS、APIMの外部NTP、Windows管理VMのホスト時刻同期、用途別管理ID、Agent／AMA／DCR、managed OS Diskとmanaged Boot Diagnosticsを構成する。企業ネットワークに引き渡すときは、運用側で変更するDNS、経路、時刻同期の責任範囲を確認する。
 
 合成試験では資材の生成条件と変更範囲を検証する。実環境では、名前解決、管理IDの用途・認可、Agentの版とhostchannel、DHCP、AMAの実local転送と収集、時刻同期と保守復帰、Disk I/O、診断保存・閲覧を確認する。現在構成の受入確認と、未公開のACA内部保守wire・将来のレジストリ／Storage依存の留保を区別する。結果と制約は[検証文書](../../testing/network-security-validation.md)の保護実施票で管理し、文書化だけで実通信検証完了としない。

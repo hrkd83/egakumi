@@ -196,7 +196,7 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                     'brokerEnvironmentName': broker_environment,
                     'brokerEnvironmentId': broker_base + broker_environment,
                     'brokerEnvironmentDomain': 'synthetic-broker.fixture.' + 'azurecontainerapps.io',
-                    'brokerSubnetId': subnet_base + 'vnet-' + stem + '/subnets/CredentialBrokerSubnet',
+                    'brokerSubnetId': subnet_base + 'vnet-' + stem + '/subnets/broker',
                     'registryName': 'acr' + stem.replace('-', ''),
                 }
                 state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}

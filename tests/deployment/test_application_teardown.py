@@ -41,8 +41,8 @@ class ApplicationTeardownTests(CleanupFixture, unittest.TestCase):
         self.child_ids = [self.portal_id, self.broker_id, *self.job_ids]
         subnet_prefix = (cleanup._rg_id(self.configuration, "nw")
                          + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/")
-        self.subnet_id = subnet_prefix + "PortalSubnet"
-        self.broker_subnet_id = subnet_prefix + "CredentialBrokerSubnet"
+        self.subnet_id = subnet_prefix + "portal"
+        self.broker_subnet_id = subnet_prefix + "broker"
         self.environment_children = {
             self.environment_id: [self.portal_id, self.job_ids[0]],
             self.broker_environment_id: [self.broker_id, *self.job_ids[1:]],
@@ -63,7 +63,7 @@ class ApplicationTeardownTests(CleanupFixture, unittest.TestCase):
                     properties["environmentId" if kind == "jobs" else "managedEnvironmentId"] = parent[target]
             resources[target] = {"id": target, "name": target.rsplit("/", 1)[-1],
                 "type": "Microsoft.App/" + kind, "location": self.configuration["location"],
-                "tags": {"product": self.configuration["productName"], "environment": self.configuration["environmentName"]},
+                "tags": {"azd-product": self.configuration["productName"], "azd-env-name": self.configuration["environmentName"]},
                 "properties": properties}
         for subnet in environments.values():
             resources[subnet] = {"id": subnet, "properties": {"ipConfigurations": [], "serviceAssociationLinks": []}}
@@ -122,7 +122,7 @@ class ApplicationTeardownTests(CleanupFixture, unittest.TestCase):
         for target in self.child_ids:
             with self.subTest(target=target):
                 transport = self.transport()
-                transport.resources[target]["tags"]["environment"] = "another-environment"
+                transport.resources[target]["tags"]["azd-env-name"] = "another-environment"
                 with self.assertRaises(cleanup.CleanupError):
                     self.pre(transport)
                 self.assertEqual(transport.mutations(), [])
@@ -148,7 +148,7 @@ class ApplicationTeardownTests(CleanupFixture, unittest.TestCase):
     def test_child_replacement_before_environment_delete_requires_new_ownership_verification(self):
         transport = self.transport()
         replacement = copy.deepcopy(transport.resources[self.job_ids[0]])
-        replacement["tags"]["environment"] = "another-environment"
+        replacement["tags"]["azd-env-name"] = "another-environment"
         request = transport.request
 
         def replace_after_portal_delete(method, path, *, body=None, headers=None):

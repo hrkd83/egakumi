@@ -2,6 +2,8 @@
 
 [対象環境と記録](common.md) · [構築手順](../setup/05-build-infra.md) · [撤去処理](../../scripts/deployment/helpers/cleanup.py)
 
+中断で一時LinuxビルドVMが残った場合は、選択環境の構成で `python3 scripts/deployment/lifecycle.py recover-build-workers --config .local/<environment>/params.local.json` を実行します。期限を過ぎた対象を照合し、条件付きロールを先に回収してからVM・NIC・ディスクを除去します。`azd down` の撤去前処理も、所有と保持条件を照合した上で一時ビルド資源を回収します。ACRのロール割り当ては明示的な回収が完了するまで残り得ます。
+
 ## 撤去する
 
 対象環境の利用を終了するときに実行します。実行中の音声セッション等を停止し、構築時のparams・config・`.azure/`・`.local/<environment>/state/latest.json`、監査保持とDB／必要データの保管を確認します。
@@ -48,7 +50,7 @@ Gateway／Portalの配備成功記録がなくても、固定IDと実資源の�
    ```
 
 3. 同じparams・azd環境で[基盤構築](../setup/05-build-infra.md)を実行し、新しいマネージドIDとAPIMの配備結果を照合する。
-4. 第05章で両DBのユーザー初期化が完了したら、第06〜11章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#cmのweb戻り先を確認する)へ置き換える。
+4. 第05章で両DBのユーザー初期化が完了したら、第06〜09章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#9-1-構築担当が登録に使う値を確認する)へ置き換える。
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 
@@ -101,4 +103,4 @@ providerのDELETE成功・一覧不在・親APIMの404・削除履歴の404だ�
 3. 成功済みoutputsがない場合はstateを捏造せず、管理担当者が確認できた資源だけをAzure Portalで限定回収する。存在するモデル・APIM・アプリ・ネットワークの依存順と監査保持を守る。
 4. 実IDごとの残存・保持・費用を記録する。削除保護・WORM・purge protectionを回避しない。
 
-生成された秘密入力だけを回収する場合は`python3 scripts/deployment/lifecycle.py clear-inputs --config "$DEPLOY_PARAMS_FILE"`を使います。対象は`.local/<environment>/generated/main.parameters.json`であり、元の保護入力・SSH鍵・配備記録を削除せず、Azure資源も撤去しません。azdが入力を使っている構築・撤去の実行中には、この回収を行いません。
+生成された秘密入力だけを回収する場合は`python3 scripts/deployment/lifecycle.py clear-inputs --config "$DEPLOY_PARAMS_FILE"`を使います。対象は`.local/<environment>/generated/main.parameters.json`であり、元の保護入力・配備記録を削除せず、Azure資源も撤去しません。azdが入力を使っている構築・撤去の実行中には、この回収を行いません。

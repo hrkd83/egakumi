@@ -1,4 +1,4 @@
-"""Portalの公開ソースを既存管理VMでビルドし、非公開ACRへ登録する。"""
+"""Portalの公開ソースを専用Linux VMでビルドし、非公開ACRへ登録する。"""
 from __future__ import annotations
 
 import base64
@@ -10,17 +10,11 @@ from pathlib import Path
 import re
 import tarfile
 import time
-import uuid
 
 from .paths import REPOSITORY
-from . import image_build
-from .image_build import owned_build_command, read_build_receipt
-from .credential_image import checked, checked_response
+from . import credential_image, image_build
+from .image_build import read_build_receipt
 
-COMPUTE_API = '2024-07-01'
-REGISTRY_API = '2023-07-01'
-ROLE_API = '2022-04-01'
-ACR_PUSH = '8311e382-0749-4cb8-b61a-304f252e45ec'
 MARKER = 'CORE_PORTAL_IMAGE_RESULT='
 MAX_SOURCE_BYTES = 20_000_000
 # Base64化後の実際のRun Command本文も別途検査し、1 MiB未満に収めます。
@@ -198,7 +192,7 @@ def source_bundle(root=REPOSITORY):
 
 
 def build_targets(config, state):
-    return image_build.build_targets(config, state, output='portal', command='build-portal')
+    return image_build.build_targets(config, state, output='portal', repository='portal')
 
 
 def render_build_script(config, targets, data, source_hash, build_tag, root=REPOSITORY):
@@ -209,7 +203,7 @@ def render_build_script(config, targets, data, source_hash, build_tag, root=REPO
             or len(data) > MAX_INLINE_BYTES or hashlib.sha256(data).hexdigest() != source_hash):
         raise ValueError('Invalid portal image build inputs')
     script = (Path(root) / 'apps/portal/deploy/build-image.sh').read_text(encoding='utf-8').replace('\r\n', '\n')
-    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['tenantId'],
+    for key, value in {'__REGISTRY__': targets['registryServer'],
                        '__SOURCE_BASE64__': base64.b64encode(data).decode(), '__SOURCE_SHA256__': source_hash,
                        '__BUILD_TAG__': build_tag}.items():
         script = script.replace(key, value)
@@ -224,15 +218,17 @@ def reusable_image(config, state, source_hash, path, *, transport=None):
         return None
     targets = build_targets(config, state)
     generation = image_build.current_registry_generation(transport, targets)
-    return image_build.reusable_digest(receipt, source_hash, targets['commandId'], registry_generation=generation)
+    return image_build.reusable_digest(receipt, source_hash, targets['repository'], registry_generation=generation)
 
 
-def build_command_body(location, script):
+def build_command_body(location, script, *, tags=None):
     """ソースを含む要求全体を測り、Base64・JSONエスケープ後の本文上限を守る。"""
     body = {'location': location, 'properties': {
         'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 2400,
         'treatFailureAsDeploymentFailure': True,
     }}
+    if tags is not None:
+        body['tags'] = tags
     if len(json.dumps(body).encode('utf-8')) >= MAX_COMMAND_BYTES:
         raise ValueError('Portal image Run Command exceeds the request size limit')
     return body
@@ -246,132 +242,8 @@ def build_image(config, state, transport, *, data, source_hash, record, sleep=ti
                 monotonic=time.monotonic, progress=print, timeout=2700, prior_receipt=None):
     if len(data) > MAX_INLINE_BYTES or hashlib.sha256(data).hexdigest() != source_hash:
         raise ValueError('Portal source archive checksum or size is invalid')
-    targets = build_targets(config, state)
-    prior_id = (prior_receipt or {}).get('commandId')
-    if not owned_build_command(prior_id, targets['commandId']):
-        prior_id = targets['commandId']
-    prior_path = prior_id + '?api-version=' + COMPUTE_API
-    prior = checked(transport, 'GET', prior_path + '&$expand=instanceView', allowed=(200, 404), label='Read image build operation')
-    if prior:
-        properties = prior.get('properties', {})
-        view = properties.get('instanceView', {})
-        if view.get('executionState') not in ('Succeeded', 'Failed', 'TimedOut', 'Canceled'):
-            raise ValueError('Portal image build is still pending; inspect the management VM Run Command before retrying')
-        # Recreate a completed operation so its old instanceView cannot be taken as the new result.
-        checked(transport, 'DELETE', prior_path, allowed=(200, 202, 204, 404), label='Remove completed image build command')
-        for _ in range(60):
-            if transport.request('GET', prior_path).get('statusCode') == 404:
-                break
-            sleep(2)
-        else:
-            raise ValueError('Completed portal image build command deletion is still pending')
-    vm = checked(transport, 'GET', targets['vmId'] + '?api-version=' + COMPUTE_API, label='Read build VM')
-    principal = vm.get('identity', {}).get('principalId', '')
-    if str(vm.get('id', '')).lower() != targets['vmId'].lower() or not re.fullmatch(r'[0-9a-fA-F-]{36}', principal):
-        raise ValueError('Build VM is missing its system managed identity')
-    registry = checked(transport, 'GET', targets['registryId'] + '?api-version=' + REGISTRY_API, label='Read private registry')
-    if (str(registry.get('id', '')).lower() != targets['registryId'].lower()
-            or registry.get('properties', {}).get('loginServer') != targets['registryServer']):
-        raise ValueError('Build registry differs from the configured registry')
-    registry_generation = image_build.registry_generation(registry, targets)
-    # 前回の回収だけが失敗した場合も、同じ記録にある一時ロールだけを回収してから再開する。
-    previous_role = (prior_receipt or {}).get('temporaryRoleId')
-    role_prefix = targets['registryId'] + '/providers/Microsoft.Authorization/roleAssignments/'
-    if ((prior_receipt or {}).get('temporaryResourcesRemoved') is False
-            and owned_build_command((prior_receipt or {}).get('commandId'), targets['commandId'])
-            and isinstance(previous_role, str)
-            and re.fullmatch(re.escape(role_prefix) + r'[0-9a-fA-F-]{36}', previous_role)):
-        previous_path = previous_role + '?api-version=' + ROLE_API
-        previous = checked(transport, 'GET', previous_path, allowed=(200, 404), label='Read previous temporary AcrPush')
-        if previous:
-            properties = previous.get('properties', {})
-            if (str(properties.get('principalId', '')).lower() != principal.lower()
-                    or not str(properties.get('roleDefinitionId', '')).lower().endswith('/' + ACR_PUSH)):
-                raise ValueError('Previous temporary role no longer matches the Portal build')
-            checked(transport, 'DELETE', previous_path, allowed=(200, 202, 204, 404), label='Remove previous temporary AcrPush')
-            for _ in range(60):
-                if transport.request('GET', previous_path).get('statusCode') == 404:
-                    break
-                sleep(2)
-            else:
-                raise ValueError('Previous temporary AcrPush cleanup is still pending')
-    run_id = uuid.uuid4().hex
-    # A unique resource name prevents a recreated Run Command from reusing the VM agent's
-    # previous execution state. The receipt still protects a running prior build on retry.
-    command_id = targets['commandId'] + '-' + run_id[:12]
-    command_path = command_id + '?api-version=' + COMPUTE_API
-    view_path = command_path + '&$expand=instanceView'
-    role_id = targets['registryId'] + '/providers/Microsoft.Authorization/roleAssignments/' + str(uuid.uuid4())
-    role_path = role_id + '?api-version=' + ROLE_API
-    script = render_build_script(config, targets, data, source_hash, 'build-' + run_id)
-    command_body = build_command_body(vm['location'], script)
-    receipt = {'status': 'building', 'commandId': command_id, 'temporaryRoleId': role_id,
-               'sourceSha256': source_hash, 'imageDigest': None, 'registryGeneration': registry_generation}
-    record(receipt)
-    submitted, cleanup_errors, failure = False, [], None
-    try:
-        progress('ポータル: 管理VMへ一時的にAcrPushを付与します。', flush=True)
-        checked(transport, 'PUT', role_path, {'properties': {
-            'principalId': principal, 'principalType': 'ServicePrincipal',
-            'roleDefinitionId': '/subscriptions/' + config['subscriptionId'] + '/providers/Microsoft.Authorization/roleDefinitions/' + ACR_PUSH,
-        }}, label='Grant temporary AcrPush')
-        progress('ポータル: 管理VMでイメージを作成し、非公開ACRへ登録します。', flush=True)
-        # submitted is set before sending: a lost PUT response must not leave an untracked root command.
-        submitted = True
-        started = transport.request('PUT', command_path, command_body)
-        deadline, notice = monotonic() + timeout, monotonic() + 60
-        observed = image_build.reconcile_start_503(transport, command_path, command_body, started, receipt, record)
-        if observed is None:
-            checked_response(started, label='Start portal image build')
-        while monotonic() < deadline:
-            body = observed if observed is not None else checked(transport, 'GET', view_path, label='Read image build status')
-            observed = None
-            properties = body.get('properties', {})
-            view = properties.get('instanceView', {})
-            if view.get('executionState') in ('Succeeded', 'Failed', 'TimedOut', 'Canceled'):
-                digest = parse_build_result(view, source_hash)
-                receipt.update(status='built', imageDigest=digest)
-                break
-            if properties.get('provisioningState') == 'Failed':
-                raise ValueError('Portal image Run Command provisioning failed')
-            if monotonic() >= notice:
-                progress('ポータル: イメージの作成・登録を継続中です。', flush=True)
-                notice = monotonic() + 60
-            sleep(10)
-        else:
-            raise ValueError('Portal image build exceeded the wait limit')
-    except BaseException as error:
-        failure = error
-        receipt['status'] = 'failed'
-        raise
-    finally:
-        # Remove this ARM command and only our unique role assignment.
-        # A deleted ARM resource does not prove the guest process exited; a later build's
-        # exclusive lock also guards against an interrupted guest process still running.
-        for target, label, enabled in ((command_path, 'Remove image build command', submitted),
-                                       (role_path, 'Remove temporary AcrPush', True)):
-            if enabled:
-                try:
-                    # A rejected grant created nothing: avoid an unnecessary DELETE requiring
-                    # permissions the caller may not have. An unknown PUT outcome is read back.
-                    if target == role_path and transport.request('GET', target).get('statusCode') == 404:
-                        continue
-                    checked(transport, 'DELETE', target, allowed=(200, 202, 204, 404), label=label)
-                    for _ in range(60):
-                        observed = transport.request('GET', target)
-                        if observed.get('statusCode') == 404:
-                            break
-                        if observed.get('statusCode') not in (200, 202):
-                            raise ValueError(label + ' could not be verified')
-                        sleep(2)
-                    else:
-                        raise ValueError(label + ' is still pending')
-                except Exception:
-                    cleanup_errors.append(label)
-        receipt['temporaryResourcesRemoved'] = not cleanup_errors
-        receipt['cleanupErrors'] = cleanup_errors
-        record(receipt)
-        if cleanup_errors:
-            detail = (str(failure) + '; ') if failure is not None else ''
-            raise ValueError(detail + 'Image build cleanup did not finish; inspect .local/<environment>/state/portal-build.json') from None
-    return receipt['imageDigest']
+    return credential_image.build_image(
+        config, state, transport, data=data, source_hash=source_hash, record=record, sleep=sleep,
+        monotonic=monotonic, progress=progress, timeout=timeout, prior_receipt=prior_receipt,
+        pipeline=(build_targets, render_build_script, parse_build_result, image_build.ensure_private_registry, 'ポータル', MARKER),
+        command_body=build_command_body)

@@ -12,6 +12,7 @@ from deployment.helpers.credential_broker_lifecycle import broker_environment_id
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.credential_pools import broker_session_settings, logical_profiles, resource_names
 from deployment.helpers.paths import REPOSITORY
+from deployment.helpers.sql_migration import run_migration
 
 APP_API = "2025-01-01"
 BROKER_MODULE = REPOSITORY / 'apps/credential-broker/deploy/broker.bicep'
@@ -225,7 +226,7 @@ def _broker_plan_matches(current, prepared):
 
 
 def execute_broker_only_update(config, state, plan, template, transport, image_digest, *, backup, record,
-                              read_schema_observation, sleep=time.sleep, timeout=1800):
+                              read_schema_observation, sleep=time.sleep, timeout=1800, sql_migrate=run_migration):
     """SQL観測→移行→対応版Brokerを配備し、APIMやCM・Portalには書き込みません。"""
     _validate_broker_only_template(template)
     if not all(callable(value) for value in (backup, record, read_schema_observation)):
@@ -254,13 +255,17 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
             sleep(10)
         raise ValueError('Broker-only release stage is still pending')
     def start():
-        result = checked(transport, 'POST', scope + '/providers/Microsoft.App/jobs/' + names['schemaJob']
-            + '/start?api-version=' + APP_API, label='Start Broker schema job')
-        execution = result.get('name')
-        wait_for_schema(config, execution, transport, timeout=max(1, deadline - time.monotonic()), sleep=sleep)
+        execution = None
+
+        def wait(selected, name, arm):
+            nonlocal execution
+            wait_for_schema(selected, name, arm, timeout=max(1, deadline - time.monotonic()), sleep=sleep)
+            execution = name
+
+        sql_migrate(config, 'gateway', transport, values['schemaIdentity'], deploy, wait,
+                    image_digest=image_digest, action=values['schemaAction'])
         return execution
     record('prepared', {'schemaMigrationStarted': False, 'applicationUpdated': False})
-    deploy()
     execution = start()
     observed = read_schema_observation(config, execution)
     if (not isinstance(observed, dict) or observed.get('stage') != 'schema-snapshot'
@@ -275,7 +280,6 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
         raise ValueError('The successful observation job must supply verified pre-migration schema metadata')
     record('schema-before-migration', observed)
     values['schemaAction'] = 'migrate'
-    deploy()
     record('schema-migration-starting', {'previousSchemaVersion': observed['schemaVersion'], 'forwardRecoveryRequired': True})
     execution = start()
     record('schema-migration-succeeded', {'execution': execution, 'forwardRecoveryRequired': True})

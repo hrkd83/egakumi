@@ -37,8 +37,9 @@ from deployment.helpers.credential_pools import credential_login_enabled, resour
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
 from deployment.helpers.credential_manager_roles import role_ids, verify_role_definitions
 from deployment.helpers.sql_foundation import database_binding, identity_binding, verify_database, verify_identity
+from deployment.helpers.sql_migration import run_migration
 from deployment.helpers.ingress import configure_named_values, require_shared_ingress
-from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, state_from_outputs
+from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, run, state_from_outputs
 from catalog.standard_apis import resolve_publication_configuration
 from operations.common import OperationError, lock_environment
 from operations.waf_policy import reconcile as configure_data_waf, selected_profiles as data_waf_profiles
@@ -171,6 +172,8 @@ def broker_secret(config, foundation, transport):
 
 def run_json(arguments):
     """CLIのJSONを読み取る。失敗時に秘密を含み得る標準出力・エラーは表示しない。"""
+    if os.name == 'nt' and arguments[0] == 'az':
+        return run(arguments)
     result = subprocess.run(arguments, cwd=REPOSITORY, capture_output=True, text=True, encoding='utf-8', timeout=180)
     if result.returncode:
         raise ValueError('Azure CLI or Bicep operation failed; inspect the selected deployment')
@@ -204,16 +207,17 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
                    callback_waf=configure_gateway_identity_callback_waf,
                    speech_waf=configure_gateway_speech_waf,
                    document_waf=configure_gateway_document_waf, data_waf=configure_data_waf, progress=print,
-                   publication_checkpoint=None, record_stage=None, client_prepare=update_management_client_assets):
+                   publication_checkpoint=None, record_stage=None, client_prepare=update_management_client_assets,
+                   sql_migrate=run_migration):
     """SQL成功後だけアプリとAPIを更新する。共有鍵・CM接続・既存SQLデータは維持する。"""
     progress('Gateway: CM と Core DB 用の SQL 初期化ジョブを配備します。', flush=True)
-    initialized = deploy(config, values, templates['gateway'], transport)
-    client_prepare(config, state, initialized, transport, component='gateway')
+    def prepare_schema():
+        initialized = deploy(config, values, templates['gateway'], transport)
+        client_prepare(config, state, initialized, transport, component='gateway')
+
+    sql_migrate(config, 'gateway', transport, values.get('foundation', {}).get('schemaIdentity'),
+                prepare_schema, schema_wait, image_digest=values['imageDigest'])
     values['brokerKey'] = ''  # 2段階目に同じ鍵の新バージョンを作らない。
-    job = group_scope(config) + '/providers/Microsoft.App/jobs/' + resource_names(config)['schemaJob']
-    execution = checked(transport, 'POST', job + '/start?api-version=' + APP_API,
-                        label='Start Gateway SQL initialization')
-    schema_wait(config, execution.get('name'), transport)
     progress('Gateway: ブローカーとAPIM接続設定を反映します。', flush=True)
     values['deployApplication'] = True
     deployed = deploy(config, values, templates['gateway'], transport)

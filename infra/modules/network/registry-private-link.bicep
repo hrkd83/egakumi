@@ -16,6 +16,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
   parent: zone
   name: 'link-${stem}'
   location: 'global'
+  tags: tags
   properties: { registrationEnabled: false, virtualNetwork: { id: vnetId } }
 }
 module endpoint 'service-private-endpoint.bicep' = {

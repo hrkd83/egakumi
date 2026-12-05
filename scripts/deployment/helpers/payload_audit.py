@@ -1,4 +1,4 @@
-"""初回公開前に、管理VM経由で監査中継と索引Jobを準備する。"""
+"""初回公開前に、専用ワーカーで監査中継と索引Jobのイメージを準備する。"""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,6 +11,7 @@ import time
 from urllib.parse import urlsplit
 
 from . import certificate_image, credential_image, image_build
+from .capture_access import BLOB_WRITE, CONTAINER_WRITE
 from .paths import REPOSITORY
 from .private_permissions import check_private_permissions
 
@@ -56,9 +57,8 @@ def has_capture_deployment_access(config, storage, transport):
                    and not any(fnmatchcase(operation, selector.casefold()) for selector in (item.get(excluded) or []))
                    for item in permissions)
 
-    container = "microsoft.storage/storageaccounts/blobservices/containers"
-    return (allows(container + "/write", "actions", "notActions")
-            and allows(container + "/blobs/write", "dataActions", "notDataActions"))
+    return (allows(CONTAINER_WRITE.casefold(), "actions", "notActions")
+            and allows(BLOB_WRITE.casefold(), "dataActions", "notDataActions"))
 
 def _sources(root, app):
     directory = Path(root).resolve() / "apps/gateway-audit" / app
@@ -76,7 +76,7 @@ def _build_image(config, outputs, transport, save_json, workspace, repository, a
 
     def targets(selected, recorded):
         return image_build.build_targets(selected, recorded, output="payloadAuditBootstrap",
-                                         command="build-" + image_name)
+                                         repository=image_name)
 
     def render(selected, target, data, source_hash, tag):
         if app == "relay":
@@ -91,12 +91,6 @@ def _build_image(config, outputs, transport, save_json, workspace, repository, a
     def parse(view, source_hash):
         return image_build.parse_build_result(view, source_hash, marker=MARKER, label=image_name)
 
-    target = targets(config, state)
-    registry = credential_image.checked(
-        transport, "GET", target["registryId"] + "?api-version=" + certificate_image.REGISTRY_API,
-        label="Read private audit build registry")
-    certificate_image.ensure_private_registry(registry)
-    generation = image_build.registry_generation(registry, target)
     sources = _sources(repository, app)
     data, source_hash = image_build.source_bundle(sources)
     path = workspace.checked(workspace.state / (image_name + "-build.json"))
@@ -107,15 +101,10 @@ def _build_image(config, outputs, transport, save_json, workspace, repository, a
     def record(value):
         save_json(path, value)
 
-    if prior and prior.get("temporaryResourcesRemoved") is not True:
-        prior = certificate_image._reconcile_build(config, target, prior, transport, record, parser=parse)
-    digest = image_build.reusable_digest(prior, source_hash, target["commandId"], registry_generation=generation)
-    if digest:
-        return digest
     return credential_image.build_image(
         config, state, transport, data=data, source_hash=source_hash, prior_receipt=prior, record=record,
         registry_api=certificate_image.REGISTRY_API,
-        pipeline=(targets, render, parse, certificate_image.ensure_private_registry, image_name))
+        pipeline=(targets, render, parse, certificate_image.ensure_private_registry, image_name, MARKER), repository=repository)
 
 
 def deploy_workloads(config, outputs, transport, save_json, workspace, *, repository=REPOSITORY,
@@ -129,11 +118,16 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
     plan = bootstrap["plan"]
     app_name, job_name = "ca-" + stem + "-audit", "caj-" + stem + "-audit-index"
     environment_name = "cae-" + stem + "-audit"
-    environment_id = group_id + "/providers/Microsoft.App/managedEnvironments/" + environment_name
+    environments = group_id + "/providers/Microsoft.App/managedEnvironments/"
+    environment_id = environments + environment_name
+    index_environment_name = environment_name + "-index"
+    index_environment_id = environments + index_environment_name
     route_name = plan.get("backendRouteName")
     backend_host = plan.get("backendHost")
     if (bootstrap["resourceGroup"] != svc_group or plan["appName"] != app_name or plan["jobName"] != job_name
             or plan["environmentName"] != environment_name or plan["environmentId"].casefold() != environment_id.casefold()
+            or plan.get("indexEnvironmentName") != index_environment_name
+            or str(plan.get("indexEnvironmentId", "")).casefold() != index_environment_id.casefold()
             or plan["registryServer"] != "acr" + stem.replace("-", "") + ".azurecr.io"):
         raise ValueError("Audit workloads do not identify the configured Azure resources")
     if (not isinstance(route_name, str) or not re.fullmatch(r"[a-z][a-z0-9]{2,62}", route_name)

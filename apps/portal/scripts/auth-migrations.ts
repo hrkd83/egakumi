@@ -2,6 +2,14 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { sql, type Kysely } from "kysely";
 
+/** 再開前の遅延実行が今回のSQL権限を利用しないよう、対象DBが記録した実行を確認します。 */
+export async function verifyMigrationAttempt(database: Kysely<Record<string, unknown>>, attempt: string | undefined) {
+  if (!attempt || !/^[0-9a-f]{32}$/.test(attempt)) throw new Error("An active SQL migration attempt is required");
+  const row = (await sql<{ attempt: string }>`SELECT CONVERT(nvarchar(32), value) AS attempt
+    FROM sys.extended_properties WHERE class=0 AND name=N'egakumi-sql-migration-attempt'`.execute(database)).rows[0];
+  if (row?.attempt !== attempt) throw new Error("An active SQL migration attempt is required");
+}
+
 /** 正式ジョブのDDL前に、秘密やDB名を含まない初期状態を取得します。 */
 export async function observeAuthSchemaBeforeMigration(database: Kysely<Record<string, unknown>>) {
   const row = (await sql<{ userTableCount: number | null; migrationTablePresent: number }>`
@@ -15,7 +23,7 @@ export async function observeAuthSchemaBeforeMigration(database: Kysely<Record<s
 }
 
 /** 順序付きのSQLファイルを一つずつ適用し、途中失敗をロールバックします。 */
-export async function migrateAuth(database: Kysely<Record<string, unknown>>) {
+export async function migrateAuth(database: Kysely<Record<string, unknown>>, attempt?: string) {
   const folder = fileURLToPath(new URL("../sql/", import.meta.url));
   const files = (await readdir(folder)).filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/.test(name)).sort();
   if (!files.length) throw new Error("Portal SQL migrations are missing");
@@ -23,6 +31,7 @@ export async function migrateAuth(database: Kysely<Record<string, unknown>>) {
     const source = await readFile(`${folder}/${file}`, "utf8");
     const batches = source.split(/^\s*GO\s*$/im).filter((batch) => batch.trim());
     await database.transaction().execute(async (transaction) => {
+      if (attempt) await verifyMigrationAttempt(transaction, attempt);
       await sql`SET XACT_ABORT ON`.execute(transaction);
       // 同時配備でDDLが競合しないよう、現在のDB内で初期化を直列化します。
       await sql`DECLARE @result int;

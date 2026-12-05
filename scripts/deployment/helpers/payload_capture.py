@@ -179,7 +179,7 @@ def ensure_capture(config, outputs, transport, save_json, workspace, *, reposito
     read_namespace = _read(transport, namespace, EVENT_HUB_API)
     tags = read_namespace.get("tags", {})
     assigned = read_namespace.get("identity", {}).get("userAssignedIdentities", {})
-    if (tags.get("product") != config["productName"] or tags.get("environment") != config["environmentName"]
+    if (tags.get("azd-product") != config["productName"] or tags.get("azd-env-name") != config["environmentName"]
             or not any(_is_id(identifier, identity) for identifier in assigned)):
         raise ValueError("The audit Event Hubs namespace or Capture identity has different ownership")
 

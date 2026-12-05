@@ -25,14 +25,17 @@ from operations.common import OperationContext, OperationError
 from deployment.arm_response import DeploymentError
 
 
-def _apply_locked_gateway(context, arguments):
-    """同じプロセスで保持中の運用ロックをGateway個別配備へ引き継ぐ。"""
-    from deployment import deploy_gateway
+def _apply_locked_release(context, component, arguments):
+    """同じプロセスで保持中の運用ロックを個別配備へ引き継ぐ。"""
+    if component == 'gateway':
+        from deployment.deploy_gateway import main as deploy
+    else:
+        from deployment.deploy_portal import main as deploy
 
     with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-        status = deploy_gateway.main(arguments, _locked_workspace=context.workspace)
+        status = deploy(arguments, _locked_workspace=context.workspace)
     if status:
-        raise OperationError("Gateway deployment stopped", exit_code=status)
+        raise OperationError("Application deployment stopped", exit_code=status)
 
 
 def main(argv=None) -> int:
@@ -65,8 +68,8 @@ def main(argv=None) -> int:
                 print(f"{'Applying' if args.execute else 'Planning'} {current} release...",
                       file=sys.stderr, flush=True)
                 # 配備処理自身が保存する結果を正本とし、個別配備のstdoutは表示しない。
-                if args.execute and current == "gateway":
-                    _apply_locked_gateway(context, arguments)
+                if args.execute:
+                    _apply_locked_release(context, current, arguments)
                 else:
                     script = context.workspace.repository / "scripts/deployment" / f"deploy_{current}.py"
                     context.run_cli([sys.executable, "-B", str(script), *arguments])

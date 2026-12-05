@@ -10,15 +10,15 @@
 
 | 判断 | 採用する設計 | 理由と境界 |
 | --- | --- | --- |
-| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACA、BastionへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
-| 標準管理経路 | Azure ポータルを開くブラウザーから Bastion Basic へ HTTPS 443、Bastion から管理 VM のプライベート IP へ SSH 22 | Bastion の NSG で承認済み公開 IPv4 を許可する。管理 VM の NSG は `AzureBastionSubnet` の CIDR から管理 VM の `/32` への SSH を常時許可する。本人の Entra ログイン権限は作業時間に限定する。 [Bastion の NSG](../../operations/network-security-groups.md#azure-bastionbastion) |
+| 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、Windows管理VM、Linuxビルドワーカー、各ACA環境、構築時に配備するBastionへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
+| 標準管理経路 | Bastionまたは承認済みの既存踏み台から、Windows管理VMのプライベートIPへRDP 3389 | 管理VMの受信元は、配備するBastionのサブネットまたは `management.rdpSourceCidrs`。ゲストの本人ログインにはEntra認証と作業時間中のVMログイン権限を用いる。 [Bastion の NSG](../../operations/network-security-groups.md#azure-bastionbastion) |
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
 | 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。全プロファイルの初期許可元は `0.0.0.0/0`。環境ごとの制限は構築後に設定する |
 | AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
 | APIMからの接続 | Foundry・Key Vault PE、BrokerのACA入口等へHTTPS443 | AppGWのバックエンド設定とは別接続。サービスのHTTPS契約と認証を維持する |
 | L7入口保護 | AppGWが`X-Core-L7-Ingress`を上書きし、APIMが検査 | 入口の証明は公開文書・paramsへ記載しない。業務APIの認可には別途Bearerまたは例外発行の購読キーを使う |
 | 標準DNS | VNetとFirewallの上流DNSをAzure提供DNSへ固定。Firewall DNS proxyを保持 | DNS変更入力と初期カスタムDNS用NSG規則を設けない。Azure提供DNSのNSG例外を、他のDNSや全宛先53番へ一般化しない |
-| 標準時刻 | APIMの外部NTP、管理VMのAzureホストPHC同期 | APIMはNSG328でInternet宛UDP123、FirewallでAPIMサブネットからUDP123を許可。管理VMはChronyでPHC／`AZUR`だけを参照し、非IPのVMBus／PHCにNSG／FWのUDP123／319／320許可を作らない |
+| 標準時刻 | APIMの外部NTP、Windows管理VMのAzureホスト時刻連携 | APIMはNSG328でInternet宛UDP123、FirewallでAPIMサブネットからUDP123を許可。Windowsゲストの時刻同期状態と精度は受入で確認する。 [基盤の時刻連携](platform-communications.md#管理vmのazureホスト時刻とapimの外部ntp) |
 | 明示Allowと既定許可 | Portal用・Broker用のACA両方向は必要通信を許可して末尾で拒否 | ACAの許可は同一サブネットの基盤通信、Azure製品基盤と用途別の経路に明示する。AppGWとPEのOutboundはAzure既定規則を使う |
 | 共有SQLの接続方式 | Proxy固定、SQL PEへTCP1433で直接接続 | ACAと管理VMからSQL PEへのネットワーク許可をTCP1433に絞る。 [Proxy採用理由](sql-connectivity.md) |
 | Firewallの記録範囲 | 実際にFirewallを通る通信だけをルールにする | PEへ直接接続するSQL/Key Vault等に、将来の迂回を想定したFW規則を置かない。通信要件は本書で記録する |
@@ -32,24 +32,24 @@
 
 ```mermaid
 flowchart LR
-    Client[利用端末] -->|HTTPS443| GW[AppGW]
-    GW -->|HTTPS443| FW[Azure Firewall Premium / TLS inspection]
-    FW -->|HTTPS443| Audit[本文監査中継 / 専用ACA]
-    Audit -->|HTTPS443・直接| APIM[Internal APIM]
-    FW -->|HTTPS443| Portal[公開Portal / Portal用ACA]
-    APIM -->|HTTPS443・直接| Foundry[Foundry PE]
-    APIM -->|HTTPS443・Broker内部VIP| Broker[Broker / 専用ACA]
-    Admin -->|TCP1433・直接| SQL[SQL PE]
+    Client[利用端末] -->|HTTPS443| GW["App Gateway<br/>agw"]
+    GW -->|HTTPS443| FW["Azure Firewall Premium / TLS検査<br/>AzureFirewallSubnet"]
+    FW -->|HTTPS443| Audit["本文監査中継 / 専用ACA<br/>relay"]
+    Audit -->|HTTPS443・直接| APIM["内部APIM<br/>apim"]
+    FW -->|HTTPS443| Portal["公開Portal / Portal用ACA<br/>portal"]
+    APIM -->|HTTPS443・直接| Foundry["Foundry PE<br/>pep"]
+    APIM -->|HTTPS443・Broker内部VIP| Broker["Broker / 専用ACA<br/>broker"]
+    Admin["Windows管理VM<br/>management"] -->|TCP1433・直接| SQL["SQL PE<br/>pep"]
     Profile -->|TCP1433・直接| SQL
     Broker -->|TCP1433・直接| SQL
-    Broker -->|HTTPS443・直接| KV[Key Vault PE]
+    Broker -->|HTTPS443・直接| KV["Key Vault PE<br/>pep"]
     Portal -->|HTTPS443・公開Gatewayへ| FW
     FW -->|HTTPS443・送信元変換後| GW
 ```
 
 AppGWは監査中継とPortal用ACAの内部VIPの `/32` 宛UDRでFirewallを経由する。FirewallのApplication RuleがSNATするため、監査中継のTLS応答はFirewallのIPへVNet経路で戻る。監査中継はVNet内でAPIMの内部VIPへ、APIMはBrokerの内部VIPへ直接接続する。
 
-APIM、管理VM、ACAの外部向け通信は各デフォルトUDRでFirewallを経由する。ただしVNet内・PE宛などの、より具体的なシステム経路が優先される区間と、APIM管理用`ApiManagement → Internet`のUDRは別扱いである。PEサブネットにルートテーブルは関連付けず、`privateEndpointNetworkPolicies: NetworkSecurityGroupEnabled`で対向NSGを評価する。経路とNSGのどちらか一方だけで成立を判定しない。
+APIM、管理VM、ビルドワーカー、ACAの外部向け通信は各デフォルトUDRでFirewallを経由する。ただしVNet内・PE宛などの、より具体的なシステム経路が優先される区間と、APIM管理用`ApiManagement → Internet`のUDRは別扱いである。PEサブネットにルートテーブルは関連付けず、`privateEndpointNetworkPolicies: NetworkSecurityGroupEnabled`で対向NSGを評価する。経路とNSGのどちらか一方だけで成立を判定しない。
 
 NSGはstatefulである。許可された接続への応答に逆向きの新規Allowを追加する必要はない。APIM内同期やPortalから公開Gatewayへ送る要求は、新たな接続なので別の通信要件として扱う。
 
@@ -63,8 +63,9 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-client-https"></a>`FLOW-CLIENT-HTTPS` | 公開クライアント → AppGW | TCP443 / HTTPS、WSS | API、SSE、WebSocket、MCP、Portal | AppGW Inbound NSGとWAF。初期許可元は `0.0.0.0/0` |
 | <a id="flow-firewall-public-appgw"></a>`FLOW-FIREWALL-PUBLIC-APPGW` | 構築Firewallのpublic IP → AppGW | TCP443 / HTTPS | Portalや管理VMから公開Gatewayを呼ぶ際のFirewall送信元変換 | AppGW Inbound NSGでこの基盤自身のFirewall IPを許可する。PortalのサインインとAPI呼出しではそれぞれの認可を適用する |
 | <a id="flow-appgw-apim"></a>`FLOW-APPGW-APIM` | AppGW → Firewall → 本文監査中継 | TCP443 / HTTPS、WSS | API転送と監査中継のhealth probe | 監査ACA VIP宛UDRでFWへ送り、ACA FQDNでTLS検査。監査ACA Inboundの送信元はFirewallサブネット |
-| `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接、APIM業務443の受信元は監査サブネット |
-| `FLOW-AUDIT-STORAGE` | 監査ACA → Event Hubs・監査Blob PE | TCP443 / AMQP over WebSockets、HTTPS | 本文イベントの送信、索引と状態の入出力 | PE直接、用途別のマネージドIDと権限 |
+| `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接。APIM業務443の受信元は中継専用の `relay` サブネット |
+| `FLOW-AUDIT-EVENT-HUBS` | 本文監査中継 → 専用Event HubsのPE | TCP443 / AMQP over WebSockets | 本文イベントの送信 | PE直接、中継IDの送信権限 |
+| `FLOW-AUDIT-STORAGE` | 索引Job → プラットフォーム監査BlobのPE | TCP443 / HTTPS | Capture成果物の参照、索引と状態の入出力 | PE直接、索引Job用IDのコンテナーごとの権限 |
 | <a id="flow-appgw-aca"></a>`FLOW-APPGW-ACA` | AppGW → Portal用ACAの内部VIP | TCP443 / HTTPS。ACA NSGは443と31443 | Portal転送と`/api/health`のprobe | VIP宛UDRでFWへ送り、Portal FQDNでTLS検査。PortalのACA Inboundの送信元はFirewallサブネット |
 | <a id="flow-appgw-kv"></a>`FLOW-APPGW-KV` | AppGW → 公開TLS用Key Vault PE | TCP443 / HTTPS | 公開リスナー証明書のPFX secretを参照 | PE直接。AppGW Outbound、PE Inbound、対象secretの読取 |
 | <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | モデル、音声、PII、文書解析等の上流API | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
@@ -76,6 +77,8 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-aca-appgw"></a>`FLOW-ACA-APPGW` | Portal用ACA → 構築AppGW public IP | TCP443 / HTTPS、WSS | Portalサーバーから公開Gateway APIを呼ぶ | FW経由。Portal用ACA Outbound、AppGW Inbound |
 
 AppGWは公開TLSを終端してWAFで検査し、Firewall経由で監査中継とPortalへHTTPS 443で転送する。Firewallはその2経路で復号・検査し、それぞれのバックエンドとTLSを確立する。中継からAPIMへはVNet内で直接TLSを確立する。APIMから上流への通信およびACAの外部接続は、それぞれのルートと認証に従う。 [FirewallのTLS検査設計](firewall-policy-design.md)
+
+AppGWのヘッダー書き換え構成には入口証明が含まれる。AppGW構成の読取権限は、配備や証明書更新時のバックエンド検証を担当する主体に絞る。受入では `Microsoft.Network/applicationGateways/read` の直接・継承割当を確認し、日常のログ調査に必要な権限は対象のLog Analyticsに付与する。 [AppGW APIの構成読取](https://learn.microsoft.com/en-us/rest/api/application-gateway/application-gateways/get?view=rest-application-gateway-2025-05-01#applicationgatewayheaderconfiguration) · [証明書更新の専用ロール](../../../infra/modules/firewall-ca/core-control-plane.bicep)
 
 証明書用ACAの専用経路は[証明書Job](../../operations/certificate-jobs.md)、監査の送信先は[監査設計](../audit/audit-log-design.md)を参照する。
 
@@ -89,11 +92,10 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 
 | 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途 | 経路・制御 |
 | --- | --- | --- | --- | --- |
-| <a id="flow-bastion-mgmt-ssh"></a>`FLOW-BASTION-MGMT-SSH` | `AzureBastionSubnet` の CIDR → 管理 VM のプライベート IP `/32` | TCP22 / SSH | 担当者本人の管理 VM ログイン | 管理 VM Inbound 210 の常時許可。Entra ログイン権限は作業時間に付与 |
+| <a id="flow-mgmt-rdp"></a>`FLOW-MGMT-RDP` | 配備するBastionのサブネットまたは既存踏み台の承認済みCIDR → 管理VMのプライベートIP `/32` | TCP3389 / RDP | 担当者本人のWindows管理VMログイン | 管理VM Inbound 210で `/32` に限定。Entraログイン権限は作業時間に付与 |
 | <a id="flow-mgmt-kv"></a>`FLOW-MGMT-KV` | 管理VM → 業務用・APIM専用Key Vault PE | TCP443 / HTTPS | Vaultの保守と許可されたメタデータの確認 | PE直接。管理VM Outbound、PE Inbound、担当者本人への期限付き権限 |
 | <a id="flow-mgmt-foundry"></a>`FLOW-MGMT-FOUNDRY` | 管理VM → Foundry PE群 | TCP443 / HTTPS | Foundryデータ面の保守 | PE直接。管理VM Outbound、PE Inbound。ARM管理は別接続 |
-| <a id="flow-mgmt-acr"></a>`FLOW-MGMT-ACR` | 管理VM → ACR PEの全IP | TCP443 / HTTPS | イメージ配備・取得の保守 | PE直接。管理VM Outbound、PE Inbound |
-| <a id="flow-mgmt-sql"></a>`FLOW-MGMT-SQL` | 管理VM → SQL PE群 | TCP1433、SQL接続時のTLS | 構築Gateway/PortalのDB直接保守 | PE直接。管理VM Outbound、PE Inbound。担当者本人のEntra認証、作業期間中の対象DB内の権限、ODBC clientが必要 |
+| <a id="flow-mgmt-sql"></a>`FLOW-MGMT-SQL` | 管理VM → SQL PE群 | TCP1433、SQL接続時のTLS | 構築Gateway/PortalのDB直接保守 | PE直接。管理VM Outbound、PE Inbound。担当者本人のEntra認証、作業期間中の対象DB内の権限、対応するWindows SQLクライアントが必要 |
 | <a id="flow-mgmt-apim"></a>`FLOW-MGMT-APIM` | 管理VM → 公開Gateway、APIM管理用ARM | TCP443 / HTTPS | 業務APIの保守確認とAPIMの管理 | Gatewayの業務疎通はAppGW・Firewall・中継を経由する。APIM管理操作はAzureの管理面を使う |
 | <a id="flow-mgmt-portal"></a>`FLOW-MGMT-PORTAL` | 許可された保守端末 → Portal公開FQDN | TCP443 / HTTPS | 公開ヘルスとサインインの確認 | 管理VMからはFirewallのFQDN許可を経由し、公開AppGWのWAFを通る。バックエンド正常性はAzure管理面で確認 |
 | <a id="flow-mgmt-audit-platform"></a>`FLOW-MGMT-AUDIT-PLATFORM` | 管理VM → 基盤監査Storage（`collectPlatform`）のBlob PE群 | TCP443 / HTTPS | APIM、Firewall、WAFなどの基盤監査Blobの閲覧 | PE直接。管理VM Outbound227、PE Inbound229。構築コンテナー単位の読取権限 |
@@ -101,6 +103,15 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 | <a id="flow-mgmt-aca-dev"></a>`FLOW-MGMT-ACA-DEV` | 管理VM → 構築リージョンのACA Dev gateway | TCP443 / HTTPS、WSS | 対象App・Jobの期限付きライブ取得、App exec | FW経由。NSGのInternet443とFWの単一リージョン宛FQDN規則。本人のARMトークン、対象App・Jobへの時限RBAC、対象実行の存続が必要 |
 
 保守操作の権限とclientは[管理VMの保守操作](../../operations/management-client.md#管理vmから保守データを取得する)を参照する。NSGのTCP1433/443許可だけで、SQL保守、Blob閲覧、ACA execが認可されるわけではない。手動Jobのログ確認のためだけにDDLや初期データ更新を再実行しない。
+
+## 一時Linuxワーカーのプライベート接続
+
+| 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途・制御 |
+| --- | --- | --- | --- |
+| <a id="flow-build-acr"></a>`FLOW-BUILD-ACR` | `build` → ACR registry・dataの各PE IP | TCP443 / HTTPS | イメージ配備。PE直接、ワーカー側OutboundとPE側Inboundで許可 |
+| <a id="flow-build-certificate-receipt"></a>`FLOW-BUILD-CERTIFICATE-RECEIPT` | `build` → 証明書結果StorageのBlob PE | TCP443 / HTTPS | 一時ワーカーによる発行結果の取得。PE直接、専用の読取IDを使用 |
+
+`build` は全受信を終端Denyで拒否する。ワーカーはComputeのManaged Run CommandとローカルIMDSを使用し、作業を終えると削除する。
 
 ## Azure製品の仕様上の通信
 
@@ -114,11 +125,10 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 | <a id="flow-apim-load-balancer"></a>`FLOW-APIM-LOAD-BALANCER` | AzureLoadBalancer → APIM | TCP6390、6391 | Classic APIMの基盤の正常性プローブと、任意の個別マシンの正常性監視。 [Classic APIMの必要なポート](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports) |
 | <a id="flow-apim-counter-sync"></a>`FLOW-APIM-COUNTER-SYNC` | APIMインスタンス間 | UDP4290 | rate-limit counter同期。APIM両方向NSG。FW非通過 |
 | <a id="flow-apim-internal-cache"></a>`FLOW-APIM-INTERNAL-CACHE` | APIMインスタンス間 | TCP6381–6383 | 内部cache依存。APIM両方向NSG。FW非通過 |
-| <a id="flow-apim-storage"></a>`FLOW-APIM-STORAGE` | APIM → Storageタグ | TCP443 / HTTPS | APIM自身の基盤Storage。FW経由。ACAアプリのStorage依存とは別 |
-| <a id="flow-apim-sql-platform"></a>`FLOW-APIM-SQL-PLATFORM` | APIM → Sqlタグ | TCP1433 | APIM自身の基盤SQL。FW経由。構築業務SQL PEとは別 |
+| <a id="flow-apim-storage"></a>`FLOW-APIM-STORAGE` | APIM → `Storage.<APIMリージョン>` | TCP443 / HTTPS | APIMの基盤Storage。FW経由 |
+| <a id="flow-apim-sql-platform"></a>`FLOW-APIM-SQL-PLATFORM` | APIM → `Sql.<APIMリージョン>` | TCP1433 | APIMの基盤SQL。FW経由 |
 | <a id="flow-apim-kv-platform"></a>`FLOW-APIM-KV-PLATFORM` | APIM → AzureKeyVaultタグ | TCP443 / HTTPS | APIMの製品基盤依存。バックエンド資格情報のNamed ValueはAPIM専用VaultのSecretを使う |
 | <a id="flow-apim-monitor"></a>`FLOW-APIM-MONITOR` | APIM → AzureMonitorタグ | TCP1886、443 | 監視・診断。FW経由 |
-| <a id="flow-apim-event-hubs"></a>`FLOW-APIM-EVENT-HUBS` | APIM → EventHubタグ | TCP443、5671、5672 | Event Hubs依存。FW経由。実イベント送信は採用logger設定にも依存 |
 | <a id="flow-apim-entra"></a>`FLOW-APIM-ENTRA` | APIM → AzureActiveDirectoryタグ | TCP443 / HTTPS | Entra認証・ID基盤。FW経由 |
 | <a id="flow-apim-credential-manager"></a>`FLOW-APIM-CREDENTIAL-MANAGER` | APIM → AzureConnectorsタグ | TCP443 / HTTPS | CMの接続基盤。FW経由。利用する本人OAuth providerは別に整理 |
 | <a id="flow-apim-internet"></a>`FLOW-APIM-INTERNET` | APIM → Internetタグ | TCP80、443 | APIM NSG側の外向き許可枠。FWは下表の具体的なFQDN用途で制限。全Internet宛がFWでAllowになるわけではない |
@@ -132,10 +142,10 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 | <a id="flow-aca-platform-packages"></a>`FLOW-ACA-PLATFORM-PACKAGES` | ACA → AzureFrontDoor.FirstPartyと基盤パッケージ配布先 | TCP443 / HTTPS | CDN経由のパッケージも含め、NSGから構築Firewallへ到達させる。Firewallの許可済みFQDNに限定する |
 | <a id="flow-aca-managed-identity-upstream"></a>`FLOW-ACA-MANAGED-IDENTITY-UPSTREAM` | ACA基盤 → 管理IDの上流サービス | TCP443 / HTTPS | managed基盤側の依存先。FWの承認FQDNで扱う。AppからIDENTITY_ENDPOINTへのローカルtoken取得とは別 |
 | <a id="flow-mgmt-arm"></a>`FLOW-MGMT-ARM` | 管理VM → AzureResourceManagerタグ | TCP443 / HTTPS | VM/ACA等の管理、token発行API、Azure DNSによる証明書更新。FW経由 |
-| <a id="flow-mgmt-entra"></a>`FLOW-MGMT-ENTRA` | 管理VM → AzureActiveDirectoryタグ | TCP443 / HTTPS | Entra SSHと担当者本人のAzure CLI認証。FW経由 |
+| <a id="flow-mgmt-entra"></a>`FLOW-MGMT-ENTRA` | 管理VM → AzureActiveDirectoryタグ | TCP443 / HTTPS | Entraの本人認証とAzure CLI認証。FW経由 |
 | <a id="flow-mgmt-monitor"></a>`FLOW-MGMT-MONITOR` | 管理VM → AzureMonitorタグ | TCP443 / HTTPS | AMA送信・保存ログ照会。FW経由。監査Blob PE閲覧とは別 |
-| <a id="flow-mgmt-agent-storage"></a>`FLOW-MGMT-AGENT-STORAGE` | 管理VM → Storageタグ | TCP443 / HTTPS | Agent/拡張の直接Storage接続等。FW経由。接続済みManaged Disk I/Oやmanaged Boot Diagnostics内部保存をこの接続へ置き換えない |
-| <a id="flow-mgmt-internet"></a>`FLOW-MGMT-INTERNET` | 管理VM → Internetタグ | TCP80、443 | NSG側の外向き許可枠。FWはOS更新、CA、build、ACA Dev等へ用途を分ける |
+| <a id="flow-mgmt-windows-activation"></a>`FLOW-MGMT-WINDOWS-ACTIVATION` | 管理VM → Azure Windows KMS | TCP1688 | Windowsライセンス認証。NSGはAzureCloudタグ、FWは公式KMSの名前を指定 |
+| <a id="flow-mgmt-internet"></a>`FLOW-MGMT-INTERNET` | 管理VM → Internetタグ | TCP80、443 | NSG側の外向き許可枠。FWはWindows Update、EntraのWindows参加、CLI配布、CA検証、ACA Dev等に限定 |
 
 APIM のレート制限カウンター同期（UDP 4290）と内部キャッシュ（TCP 6381–6383）は APIM サブネット内に限定する。Microsoft の通信要件には暗号化の有無が記載されていない。業務クライアントから APIM への HTTPS や APIM のバックエンド TLS は、それぞれ別の接続で確認する。 [Classic APIM のポート要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports)
 
@@ -155,22 +165,24 @@ APIM のレート制限カウンター同期（UDP 4290）と内部キャッシ�
 | <a id="flow-apim-portal-diagnostics"></a>`FLOW-APIM-PORTAL-DIAGNOSTICS` | APIM | Microsoft管理Portalの診断先 | APIM Internet TCP443 |
 | <a id="flow-apim-approved-services"></a>`FLOW-APIM-APPROVED-SERVICES` | APIM | 検証済みAPI backend、本人OAuth identity endpoint等から生成した承認FQDN | APIM Internet TCP443。資源/業務設定から宛先を生成し、任意FW追加入力は使わない |
 | <a id="flow-mgmt-certificate-validation"></a>`FLOW-MGMT-CERTIFICATE-VALIDATION` | 管理VM | 公開CAの7宛先へのOCSP/CRL等の証明書検証。ACME発行先は別行で管理 | 管理VM Internet TCP80/443 |
-| <a id="flow-mgmt-linux-packages"></a>`FLOW-MGMT-LINUX-PACKAGES` | 管理VM | Ubuntu等のOS package取得 | 管理VM Internet TCP80/443 |
-| <a id="flow-mgmt-app-build"></a>`FLOW-MGMT-APP-BUILD` | 管理VM | GitHub、Node/npm、DockerのApp build依存 | 管理VM Internet TCP443 |
-| <a id="flow-mgmt-python-build"></a>`FLOW-MGMT-PYTHON-BUILD` | 管理VM | Python package、ODBC、Brokerイメージbuildの配布先 | 管理VM Internet TCP443 |
+| <a id="flow-mgmt-windows-update"></a>`FLOW-MGMT-WINDOWS-UPDATE` | 管理VM | `WindowsUpdate` FQDNタグ | 管理VM Internet TCP443 |
+| <a id="flow-mgmt-windows-entra"></a>`FLOW-MGMT-WINDOWS-ENTRA` | 管理VM | WindowsのEntra参加、本人ログイン、認証画面の配布先 | 管理VM Internet TCP443 |
+| <a id="flow-mgmt-azure-cli-installer"></a>`FLOW-MGMT-AZURE-CLI-INSTALLER` | 管理VM | Azure CLIの公式MSI配布先 | 管理VM Internet TCP443 |
+| <a id="flow-build-linux-packages"></a>`FLOW-BUILD-LINUX-PACKAGES` | 一時Linuxワーカー | Ubuntuと基盤パッケージ取得 | build Internet TCP80/443 |
+| <a id="flow-build-image-dependencies"></a>`FLOW-BUILD-IMAGE-DEPENDENCIES` | 一時Linuxワーカー | GitHub、Node/npm、MCR、Docker、Debian、PyPIなどの配布先 | build Internet TCP443 |
 | <a id="flow-mgmt-approved-services"></a>`FLOW-MGMT-APPROVED-SERVICES` | 管理VM | 構築公開Hostと資材に定義した保守・配布先のFQDN | 管理VM Internet TCP443 |
 
-FWの許可先が一定でも、各通信が常に発生するという意味ではない。CA検証、OS更新、build、Event Hubs logger、外部backend等は該当処理を使用した際に発生する。固定集合に将来の業務通信を推測して追加せず、用途が増えるときは接続先・実経路・認可を別途確認する。
+CA検証、OS更新、build、外部backendの通信は該当処理を使用する際に発生する。APIMの標準ロガーはAzure Monitorを使用する。本文イベントのEvent Hubs配送は中継が担う。 [Classic APIMのリージョン別サービスタグと任意機能](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#regional-service-tags)
 
 ## 通常NSGルールへ置き換えない通信
 
-以下は操作端末・サービス側の制御通信の要件である。構築のAzure CLI認証は操作端末で行い、管理VMで保守クライアントを使う担当者はゲスト内のAzure CLIにも本人でサインインする。標準の SSH 経路と作業時間中の VM ログイン権限は[管理 VM への接続手順](../../operations/management-vm-access.md)に従う。
+以下は操作端末・サービス側の制御通信の要件である。構築時のAzure CLI認証は操作端末で行う。Windows管理VM内でのAzure CLI本人サインインは、承認済みの認証方式で適用される条件付きアクセスを満たすことを確認する。RDP経路と作業時間中のVMログイン権限は管理VMへの接続手順に従う。 [管理VMへの接続手順](../../operations/management-vm-access.md)
 
 | 主体 → 宛先 | プロトコル・用途 | 構築VNet側の制御との関係 |
 | --- | --- | --- |
 | Windows操作端末/ブラウザ → Entra | HTTPS443、CLI/Portalの認証・同意 | 端末/企業NW側の制御。App/VM自身のMI取得とは別 |
 | Windows操作端末 → ARM/Graph | HTTPS443、構築・読戻し・RBAC・Entra登録/所属の所定操作 | 管理VMのARM/Entra Allowを端末通信の許可と解釈しない |
-| 操作端末 → Serial Console/診断取得先 | HTTPS/WSS443、serial対話・診断表示/返却URIからの取得 | 端末の認可と接続先を確認。VMへのInbound SSH22を追加しない |
+| 復旧を担当する操作端末 → Boot DiagnosticsまたはAzure Computeの管理API | HTTPS443で診断表示、診断ファイルの取得、承認済み復旧処理 | 操作を担当する本人の認可と接続先を確認 |
 | Azure診断基盤 → 構築監査Storage/Workspace | 診断設定によるログ・監査の保存 | provider送信と、VMからのBlob/保存ログ読取を区別 |
 | CM/外部OAuth基盤/利用ブラウザ → 所定の認可・callback先 | HTTPS443、本人同意と接続の更新 | 正式API/CM契約に従う。自VNetを通る区間だけを対応NSG/FWへ紐付ける |
 
@@ -179,16 +191,15 @@ FWの許可先が一定でも、各通信が常に発生するという意味で
 | 記録 | 主体・処理 | 通信方式 | NSG/FWとの関係 |
 | --- | --- | --- | --- |
 | Azure提供DNS | AppGW/APIM/ACA/管理VM等のresolver | UDP/TCP53、Azure提供DNS | 通常NSG/UDRの基盤例外。Private DNS zone/link/PE zone groupと回答を確認。カスタムDNSに同じ例外はない |
-| VM IMDS | 管理VMのAzure Monitor Agentなど → IMDS | Metadata付きHTTP、proxy/redirect回避 | 通常Denyと専用AzurePlatformIMDS制御を区別。token取得後のVault/ARM等は別のFLOW |
+| VM IMDS | 管理VMのAzure Monitor Agentや一時Linuxワーカー → IMDS | Metadata付きHTTP、proxy/redirect回避 | 通常Denyと専用AzurePlatformIMDS制御を区別。トークン取得後に接続するサービスは個別に制御 |
 | ACA管理ID取得 | App/JobのSDK → 提供IDENTITY_ENDPOINT | 提供URLへの内部HTTP GET | IP/portをparamsやNSGへ固定しない。用途別MIと後続サービス認可を確認 |
-| DHCP | 管理VM guest ↔ Azure DHCP | client UDP68 / server UDP67 | 基盤例外。初回IP取得と更新を、割当済VM /32への普通のAllowで表さない |
-| VM Agent/HostGAPlugin | 管理VM → Azure host/WireServer | TCP80/32526のhostchannel | 通常NSG/UDRの基盤例外。直接Storage等のfallbackは別のFLOW |
-| Managed Run Command/拡張 | Azure Compute制御 → VM Agent/guest | ARM制御とAgentの処理 | VMへの通常SSH22 Inbound接続へ置き換えない。スクリプトの外部接続は別途制御 |
-| rsyslog → AMA | 同VM内の監査転送 | loopback TCPまたはUnix Domain Socket | remote Syslog Inboundを追加しない。実Agent版、生成forwarder、DCRとログ到着を確認 |
-| <a id="flow-mgmt-host-time"></a>`FLOW-MGMT-HOST-TIME` | Azure Hyper-V/VMBus/PHC → 管理VMのChrony | 非IPのホスト連携 | Ubuntu24.04で`/dev/ptp_hyperv`と`clock_name=hyperv`を検証し、PHC／`AZUR`を唯一sourceとして選択・`Normal`同期を確認 |
+| DHCP | Windows管理VM・一時Linuxワーカー ↔ Azure DHCP | client UDP68 / server UDP67 | 初回IP取得と更新にAzureの基盤例外を使用 |
+| VM Agent/WireServer | Windows管理VM・一時Linuxワーカー → Azureホスト | TCP80/32526のhost channel | Azureプラットフォーム通信の扱いに従う。搭載Agentの版と拡張配備・実行を受入で確認 |
+| Managed Run Command/拡張 | Azure Compute制御 → VM Agent/guest | ARM制御とAgentの処理 | ゲストの受信許可は不要。スクリプトが始める外部接続は別途制御 |
+| Windows Securityログ → AMA | Windows管理VM内の監査収集 | Windows Event LogのチャネルとDCR | ログオン・ログオフの収集と保存ログの到着を確認 |
+| <a id="flow-mgmt-host-time"></a>`FLOW-MGMT-HOST-TIME` | Azure Hyper-V時刻同期連携 → Windows管理VM | 非IPの仮想ホスト連携 | Windows Time Serviceの時刻同期状態と同期元をゲストで確認 |
 | Managed Disk I/O | guest → 接続済みOS Disk | 仮想block device | guest Storage HTTPS通信ではない。backup/import/exportは別要件 |
 | Boot Diagnostics | Azure Compute基盤 → managed診断保存先 | provider内部収集・保存 | 顧客VM NICを通るStorage接続に推測対応付けしない。閲覧取得のARM/Storageは実行主体で区別 |
-| Serial Console | Windows操作端末 → Azure Serial Console → guest serial channel | 操作端末側のHTTPS/WSSと非IPのserial channel | 管理VM Inbound NSGでSSH22を開けない。利用者認可、Boot Diagnostics、guestのローカル認証が必要 |
 | Private Link/provider処理 | PE応答とサービス内部のHA/backup/保守 | 許可接続へのstateful応答・provider内部処理 | 応答専用Outbound Allowやprovider内部の推測IP/portを追加しない |
 | 診断・監査のprovider送信 | APIM/Firewall等 → 診断設定の保存先 | Azure診断基盤の処理 | Storage PEの読取接続とは別。顧客NSGを通るguest接続と一律に扱わない |
 | Azure Firewall自身の基盤通信 | Firewallサービス・上流DNS・管理基盤 | managedサービスの依存通信 | AzureFirewallSubnetへ顧客NSGを追加しない。顧客通信の転送規則とAzureの内部管理通信を区別する |

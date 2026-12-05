@@ -13,7 +13,7 @@ from tests.support.app_gateway_fixtures import AppGatewayTransport, PORTAL_GATEW
 class PortalGatewayTests(unittest.TestCase):
     def audit_backend_fixture(self, *, address="192.0.2.4"):
         config = copy.deepcopy(PORTAL_GATEWAY_CONFIG)
-        config["network"] = {"subnetPrefixes": {"audit": "192.0.2.0/26"}}
+        config["network"] = {"subnetPrefixes": {"relay": "192.0.2.0/26"}}
         body = app_gateway_fixture()
         pool_id = gateway_id(config) + "/backendAddressPools/bepool-apim"
         body["properties"]["backendAddressPools"] = [{

@@ -32,9 +32,12 @@ from deployment.helpers.portal_gateway import configure_portal_callback_waf, req
 from deployment.helpers.public_health_http import read_public_json
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
 from deployment.helpers.sql_foundation import database_binding, identity_binding, verify_database, verify_identity
+from deployment.helpers.sql_migration import run_migration
 from deployment.helpers.credential_image import checked
 from deployment.helpers.subnet_names import subnet_resource_id
-from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, state_from_outputs
+from deployment.helpers.tags import resource_tags
+from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, run, state_from_outputs
+from operations.common import OperationError, lock_environment
 from operations.waf_policy import reconcile as configure_data_waf
 
 APP_API = '2025-01-01'
@@ -44,6 +47,8 @@ NETWORK_API = '2024-05-01'
 
 def run_json(arguments):
     """標準出力のJSONだけを読み、資格情報を含み得る失敗出力は表示しない。"""
+    if os.name == 'nt' and arguments[0] == 'az':
+        return run(arguments)
     result = subprocess.run(arguments, capture_output=True, text=True, encoding='utf-8', timeout=180)
     if result.returncode:
         raise ValueError('Azure CLI or Bicep operation failed; inspect the selected command')
@@ -104,7 +109,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
     api_authentication = api_authentication_settings(config, portal, identities)
     return {
         'stem': stem, 'location': config['location'],
-        'tags': {**config.get('tags', {}), 'product': config['productName'], 'environment': config['environmentName'], 'azd-env-name': config['environmentName']},
+        'tags': resource_tags(config, 'svc'),
         'environmentName': expected['environmentName'], 'registryName': expected['registryName'],
         'runtimeIdentity': runtime, 'schemaIdentity': schema, 'sqlServer': portal['sharedSqlServer'],
         'sqlServerId': sql_server_id, 'databaseName': database_name, 'databaseResourceId': database_id,
@@ -303,16 +308,17 @@ def verify_public(origin, *, api_authentication=False, timeout=180, sleep=time.s
 
 
 def deploy_release(config, values, template, transport, *, state=None,
-                   client_prepare=update_management_client_assets):
+                   client_prepare=update_management_client_assets, sql_migrate=run_migration):
     """SQLの準備が成功した場合だけ、新しいアプリを公開して疎通確認する。"""
     print('ポータル: 実行権限と Core DB 用の SQL 初期化ジョブを配備します。', flush=True)
-    initialized = deploy_template(config, values, template, transport)
-    client_prepare(config, state, initialized, transport, component='portal')
+    def prepare_schema():
+        initialized = deploy_template(config, values, template, transport)
+        client_prepare(config, state, initialized, transport, component='portal')
+
+    sql_migrate(config, 'portal', transport, values['schemaIdentity'], prepare_schema, wait_schema,
+                image_digest=values['imageDigest'])
     # 初回の署名鍵は作成済み。2段階目は同じ値の新規バージョンも作成しません。
     values['signingSecret'] = ''
-    job = group_scope(config) + '/providers/Microsoft.App/jobs/' + resource_names(config)['schemaJob']
-    started = checked(transport, 'POST', job + '/start?api-version=' + APP_API, label='Start Portal SQL initialization')
-    wait_schema(config, started.get('name'), transport)
     print('ポータル: Microsoft認証の戻り先用WAF設定を確認します。', flush=True)
     callback_waf = configure_portal_callback_waf(config, transport)
     print('ポータル: APIのデータ欄だけへ実測済みWAF除外を設定します。', flush=True)
@@ -331,7 +337,7 @@ def deploy_release(config, values, template, transport, *, state=None,
     return {'backendTls': gateway_readiness, 'callbackWaf': callback_waf, 'dataWaf': data_waf}
 
 
-def main(argv=None):
+def main(argv=None, *, _locked_workspace=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--state-file', type=Path)
@@ -343,6 +349,21 @@ def main(argv=None):
     workspace = local_paths(config, REPOSITORY)
     workspace.checked(Path(args.config))
     workspace.check_selection(config)
+    if _locked_workspace is not None:
+        if not args.execute or _locked_workspace != workspace:
+            raise ValueError('The held release lock does not match the selected Portal environment')
+        return run_portal(args, config, workspace)
+    if args.execute:
+        with lock_environment(workspace):
+            config = load_configuration(args.config)
+            workspace.check_selection(config)
+            if local_paths(config, REPOSITORY).root != workspace.root:
+                raise ValueError('Portal configuration changed its selected environment before the operation lock')
+            return run_portal(args, config, workspace)
+    return run_portal(args, config, workspace)
+
+
+def run_portal(args, config, workspace):
     args.state_file = workspace.checked(args.state_file or workspace.state / 'latest.json')
     if args.deployment_name:
         result = run_json(['az', 'deployment', 'sub', 'show', '--name', args.deployment_name,
@@ -375,11 +396,8 @@ def main(argv=None):
     verify_foundation(config, values, transport)
     if values.get('apiAuthentication'):
         from deployment.helpers.portal_api_auth import ensure_initial_key
-        from operations.common import OperationContext, OperationError
-        context = OperationContext(workspace.params, config, state, workspace, transport)
         try:
-            with context.locked():
-                values['apiAuthentication']['keyUrl'] = ensure_initial_key(config, workspace, transport, protected_json)
+            values['apiAuthentication']['keyUrl'] = ensure_initial_key(config, workspace, transport, protected_json)
         except OperationError as error:
             raise ValueError(str(error)) from None
     if values['imageDigest'] is None:
@@ -403,6 +421,6 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         raise SystemExit(main())
-    except (ValueError, OSError, KeyError, DeploymentError, subprocess.SubprocessError) as error:
-        detail = str(error) if isinstance(error, (ValueError, DeploymentError)) else 'check the selected configuration and completed infrastructure deployment state'
+    except (ValueError, OSError, KeyError, DeploymentError, OperationError, subprocess.SubprocessError) as error:
+        detail = str(error) if isinstance(error, (ValueError, DeploymentError, OperationError)) else 'check the selected configuration and completed infrastructure deployment state'
         raise SystemExit('Portal deployment stopped: ' + detail) from None

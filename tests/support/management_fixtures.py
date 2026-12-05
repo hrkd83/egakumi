@@ -18,7 +18,7 @@ def client_inventory(config):
     return {
         'schemaVersion': 1, 'subscriptionId': config['subscriptionId'], 'tenantId': config['tenantId'],
         'managementPrincipalId': maintenance_metadata(config['subscriptionId'])['principalId'],
-        'managementVmId': base + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt',
+        'managementVmId': base + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-management',
         'applications': [service + 'Microsoft.App/containerApps/ca-' + config['resourceStem'] + '-portal'],
         'jobs': [], 'sqlDatabases': [],
         'environments': [service + 'Microsoft.App/managedEnvironments/cae-' + config['resourceStem'] + suffix

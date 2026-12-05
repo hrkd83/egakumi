@@ -185,7 +185,7 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
         if [part.lower() for part in parts[8:]] != ["blobservices", "default", "containers", parts[11].lower(), "immutabilitypolicies", "default"] or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", parts[11]):
             _error("invalid-state", "監査保持ポリシーのResource IDが不正です。")
 
-    if 'audit' in configuration['network']['subnetPrefixes']:
+    if 'relay' in configuration['network']['subnetPrefixes']:
         audit_container = expected_prefix + audit_storage_account_name(configuration['resourceStem'], 'collectPlatform')
         body_policy = audit_container + '/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default'
         if not any(_same(policy, body_policy) for policy in policy_ids):
@@ -424,7 +424,7 @@ def _delete_models_first(configuration: dict, current: dict, transport: Transpor
                 or str(account.get("type", "")).lower() != "microsoft.cognitiveservices/accounts"
                 or not _same(account.get("location"), configuration["foundryLocation"])
                 or account.get("kind") != kind or not isinstance(tags, Mapping)
-                or tags.get("product") != configuration["productName"] or tags.get("environment") != configuration["environmentName"]):
+                or tags.get("azd-product") != configuration["productName"] or tags.get("azd-env-name") != configuration["environmentName"]):
                 _error("model-owner-mismatch", "対象AIアカウントのID・種類・region・環境タグを確認できないため撤去しません。", account_id)
         if key == DOCUMENT_ACCOUNT_KEY:
             continue
@@ -861,8 +861,8 @@ def _management_resource_owner(resource_id: str, resource: Mapping, expected_typ
         or str(resource.get("name", "")).casefold() != resource_id.rsplit("/", 1)[-1].casefold()
         or str(resource.get("type", "")).casefold() != expected_type.casefold()
         or str(resource.get("location", "")).replace(" ", "").casefold() != configuration["location"].casefold()
-        or not isinstance(tags, Mapping) or tags.get("product") != configuration["productName"]
-        or tags.get("environment") != configuration["environmentName"]):
+        or not isinstance(tags, Mapping) or tags.get("azd-product") != configuration["productName"]
+        or tags.get("azd-env-name") != configuration["environmentName"]):
         _error("management-owner-mismatch", "管理VMまたはNICの所有ID・種類・region・タグが一致しません。", resource_id)
 
 
@@ -951,9 +951,9 @@ def _management_preflight(configuration: dict, state: Mapping, transport: Transp
     group = _rg_id(configuration, "maint")
     stem = configuration["resourceStem"]
     targets = {
-        "vmId": group + "/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-mgmt",
-        "nicId": group + "/providers/Microsoft.Network/networkInterfaces/nic-" + stem + "-mgmt",
-        "diskId": group + "/providers/Microsoft.Compute/disks/osdisk-" + stem + "-mgmt",
+        "vmId": group + "/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-management",
+        "nicId": group + "/providers/Microsoft.Network/networkInterfaces/nic-" + stem + "-management",
+        "diskId": group + "/providers/Microsoft.Compute/disks/osdisk-" + stem + "-management",
         "subnetId": subnet_resource_id(configuration, "management"),
     }
     outputs = state.get("outputs", {})
@@ -1041,8 +1041,8 @@ def _portal_resource_owner(configuration: dict, targets: dict, kind: str, resour
         or not _same(resource.get("name"), resource_id.rsplit("/", 1)[-1])
         or str(resource.get("type", "")).casefold() != expected_type.casefold()
         or str(resource.get("location", "")).replace(" ", "").casefold() != configuration["location"].casefold()
-        or not isinstance(tags, Mapping) or tags.get("product") != configuration["productName"]
-        or tags.get("environment") != configuration["environmentName"]
+        or not isinstance(tags, Mapping) or tags.get("azd-product") != configuration["productName"]
+        or tags.get("azd-env-name") != configuration["environmentName"]
         or (targets.get('purpose') is not None and tags.get('purpose') != targets['purpose'])):
         _error("portal-owner-mismatch", "PortalのID・名前・種類・region・所有タグが一致しません。", resource_id)
     properties = resource.get("properties")
@@ -1091,7 +1091,7 @@ def _application_infrastructure(configuration: dict, inventory: Any) -> list[dic
     environment_prefix = (_rg_id(configuration, 'svc')
                           + '/providers/Microsoft.App/managedEnvironments/cae-' + configuration['resourceStem'])
     environments = {(environment_prefix + suffix).casefold(): environment_prefix + suffix
-                    for suffix in ('', '-certificate', '-broker', '-audit', '-firewall-ca')}
+                    for suffix in ('', '-certificate', '-broker', '-audit', '-audit-index', '-firewall-ca')}
     own_groups = {_rg_id(configuration, kind).casefold() for kind in ('id', 'nw', 'monitor', 'svc', 'maint')}
     result, seen = [], {}
     for item in inventory:
@@ -1336,8 +1336,8 @@ def _apim_deleting(configuration: dict, resource_id: str, service: Mapping) -> b
         or str(service.get("type", "")).lower() != "microsoft.apimanagement/service"
         or location != configuration["location"].lower()
         or not isinstance(tags, Mapping)
-        or tags.get("product") != configuration["productName"]
-        or tags.get("environment") != configuration["environmentName"]):
+        or tags.get("azd-product") != configuration["productName"]
+        or tags.get("azd-env-name") != configuration["environmentName"]):
         _error("apim-owner-mismatch", "APIMのID・種類・region・所有タグを確認できないため削除しません。", resource_id)
     properties = service.get("properties")
     return (isinstance(properties, Mapping)
@@ -1447,8 +1447,8 @@ def _app_resource_owner(configuration, resource_id, environment_id, resource, *,
             or not _same(resource.get('name'), resource_id.rsplit('/', 1)[-1])
             or str(resource.get('type', '')).casefold() != ('Microsoft.App/' + kind).casefold()
             or str(resource.get('location', '')).replace(' ', '').casefold() != configuration['location'].casefold()
-            or not isinstance(tags, Mapping) or tags.get('product') != configuration['productName']
-            or tags.get('environment') != configuration['environmentName']
+            or not isinstance(tags, Mapping) or tags.get('azd-product') != configuration['productName']
+            or tags.get('azd-env-name') != configuration['environmentName']
             or (purpose is not None and tags.get('purpose') != purpose)
             or not isinstance(properties, Mapping)):
         _error(code, 'アプリまたはジョブのID・種類・region・所有タグを確認できません。', resource_id)
@@ -1551,7 +1551,7 @@ def _certificate_job_resources(configuration, targets, transport):
 def _certificate_environment_preflight(configuration, state, transport, *, firewall_ca=False):
     """部分構築時も固定IDと実ネットワークを確認してから専用CAEを扱う。"""
     stem, service_group = configuration['resourceStem'], _rg_id(configuration, 'svc')
-    subnet_role = 'firewallCa' if firewall_ca else 'certificate'
+    subnet_role = 'inspection' if firewall_ca else 'acme'
     recorded = None if firewall_ca else state.get('outputs', {}).get('certificateBootstrap')
     if subnet_role not in configuration['network']['subnetPrefixes'] and not recorded:
         return None
@@ -1622,15 +1622,16 @@ def _delete_certificate_environment(configuration, targets, transport, *, max_ch
     return {'environmentId': identifier, 'status': 'absent', 'jobs': jobs, 'subnet': subnet}
 
 
-def _audit_environment_preflight(configuration, state, transport):
-    if 'audit' not in configuration['network']['subnetPrefixes']:
+def _audit_environment_preflight(configuration, state, transport, *, index=False):
+    if 'relay' not in configuration['network']['subnetPrefixes']:
         return None
     stem, svc = configuration['resourceStem'], _rg_id(configuration, 'svc')
+    suffix = '-audit-index' if index else '-audit'
+    workload = 'jobs/caj-' if index else 'containerApps/ca-'
     targets = {
-        'environmentId': svc + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + '-audit',
-        'applicationId': svc + '/providers/Microsoft.App/containerApps/ca-' + stem + '-audit',
-        'jobId': svc + '/providers/Microsoft.App/jobs/caj-' + stem + '-audit-index',
-        'subnetId': subnet_resource_id(configuration, 'audit'),
+        'environmentId': svc + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
+        'childId': svc + '/providers/Microsoft.App/' + workload + stem + suffix,
+        'subnetId': subnet_resource_id(configuration, 'index' if index else 'relay'),
         'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
     }
     identifier = targets['environmentId']
@@ -1638,10 +1639,10 @@ def _audit_environment_preflight(configuration, state, transport):
     if environment is not None:
         _portal_resource_owner(configuration, targets, 'environment', environment)
     _capture_application_infrastructure(configuration, targets, environment)
-    for child in (targets['applicationId'], targets['jobId']):
-        resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
-        if resource is not None:
-            _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
+    child = targets['childId']
+    resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
+    if resource is not None:
+        _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
     return targets
 
 
@@ -1649,13 +1650,13 @@ def _delete_audit_environment(configuration, targets, transport, *, max_checks, 
     if targets is None:
         return None
     identifier = targets['environmentId']
-    for child in (targets['applicationId'], targets['jobId']):
-        resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
-        if resource is not None:
-            _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
-            if str(resource['properties'].get('provisioningState', '')).casefold() != 'deleting':
-                _request(transport, 'DELETE', child, API['containerApps'])
-            _wait_absent(transport, child, API['containerApps'], max_checks=max_checks, wait_seconds=wait_seconds, sleep=sleep)
+    child = targets['childId']
+    resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
+    if resource is not None:
+        _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
+        if str(resource['properties'].get('provisioningState', '')).casefold() != 'deleting':
+            _request(transport, 'DELETE', child, API['containerApps'])
+        _wait_absent(transport, child, API['containerApps'], max_checks=max_checks, wait_seconds=wait_seconds, sleep=sleep)
     environment = _expect_read(_request(transport, 'GET', identifier, API['containerApps']), identifier)
     if environment is not None:
         _portal_resource_owner(configuration, targets, 'environment', environment)
@@ -1672,7 +1673,8 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
              max_checks: int = 30, wait_seconds: float = 2,
              apim_max_checks: int = 180, apim_wait_seconds: float = 10,
              sleep: Callable[[float], None] = time.sleep,
-             checkpoint: Callable[[list[dict]], None] | None = None) -> dict:
+             checkpoint: Callable[[list[dict]], None] | None = None,
+             recover_build_workers: Callable[[], None] | None = None) -> dict:
     """保持義務を確認し、モデル→APIM→Portal→管理VMの順で先に削除する。
 
     Locked保持があれば変更前に止める。stg・devのUnlocked保持は実状態を照合して解除する。
@@ -1689,6 +1691,7 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     certificate_targets = _certificate_environment_preflight(configuration, state, transport)
     firewall_ca_targets = _certificate_environment_preflight(configuration, state, transport, firewall_ca=True)
     audit_targets = _audit_environment_preflight(configuration, state, transport)
+    audit_index_targets = _audit_environment_preflight(configuration, state, transport, index=True)
     portal_targets['broker'] = _broker_preflight(configuration, state, portal_targets, transport)
     portal_children = _portal_children_preflight(configuration, portal_targets, transport)
     credential_apps = _credential_apps_preflight(configuration, state, transport, portal_targets['credentialEnvironmentId'])
@@ -1732,12 +1735,14 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
 
     if checkpoint is not None:
         inventory = portal_targets['applicationInfrastructure']
-        for environment in (certificate_targets, firewall_ca_targets, audit_targets):
+        for environment in (certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
             if environment is not None:
                 inventory = _application_infrastructure(
                     configuration, [*inventory, *environment['applicationInfrastructure']])
         checkpoint([dict(item) for item in inventory])
-    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets):
+    if recover_build_workers is not None:
+        recover_build_workers()
+    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
         if environment is not None:
             environment['infrastructureFrozen'] = True
     firewall_ca = _delete_certificate_environment(configuration, firewall_ca_targets, transport,
@@ -1752,6 +1757,8 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     certificate = _delete_certificate_environment(configuration, certificate_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
     audit = _delete_audit_environment(configuration, audit_targets, transport,
+        max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
+    audit_index = _delete_audit_environment(configuration, audit_index_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
     management = _delete_management_before_network(configuration, management_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
@@ -1795,6 +1802,7 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
         result["firewallCaEnvironment"] = firewall_ca
     if audit is not None:
         result["auditEnvironment"] = audit
+        result["auditIndexEnvironment"] = audit_index
     credential_manager = _credential_manager_release(configuration)
     if credential_manager is not None:
         credential_manager["apimServiceDeletionVerified"] = apim.get("apimDeletionVerified") is True
@@ -1878,7 +1886,7 @@ def post_down(config_path: str | Path, state: Mapping[str, Any], transport: Tran
     # 論理削除データを消す前に、通常のRG撤去が完了していることを確認する。
     # 一覧から名前が似た資源を探して一括削除する方法は使わない。
     recorded_services = current['serviceIds']
-    if 'firewallCa' in configuration['network']['subnetPrefixes']:
+    if 'inspection' in configuration['network']['subnetPrefixes']:
         # CAの先行構築で中断しても、専用Vaultのみを固定IDで確認する。
         vault_prefix = _rg_id(configuration, 'svc') + '/providers/Microsoft.KeyVault/vaults/'
         ca_vaults = {key: vault_prefix + name(configuration['resourceStem']) for key, name in FIREWALL_CA_VAULTS.items()}
@@ -1901,8 +1909,8 @@ def post_down(config_path: str | Path, state: Mapping[str, Any], transport: Tran
             _error("tombstone-mismatch", "同名の削除済み資源の元Resource IDが異なるため完全削除しません。", tombstone_id)
         if key in FIREWALL_CA_VAULTS:
             tags = properties.get('tags')
-            if (not isinstance(tags, Mapping) or tags.get('product') != configuration['productName']
-                    or tags.get('environment') != configuration['environmentName'] or tags.get('purpose') != FIREWALL_CA_PURPOSE):
+            if (not isinstance(tags, Mapping) or tags.get('azd-product') != configuration['productName']
+                    or tags.get('azd-env-name') != configuration['environmentName'] or tags.get('purpose') != FIREWALL_CA_PURPOSE):
                 _error('tombstone-mismatch', 'Firewall CA用Vaultの削除済み記録の所有タグが一致しません。', tombstone_id)
             if properties.get('purgeProtectionEnabled') is not True:
                 _error('ca-vault-protection-unverified', 'Firewall CA用Vaultの完全削除保護を確認できません。', tombstone_id)

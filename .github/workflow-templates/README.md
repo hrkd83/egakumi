@@ -1,7 +1,7 @@
-# Deployment workflow examples
+# Deployment plan workflow examples
 
 These `.yml.example` files are disabled setup templates. They do not run in GitHub Actions as distributed.
 
-Configure an environment you own, a private-network runner with your chosen label, the listed GitHub environment variables, Azure OIDC trust and scoped deployment permissions. Then copy the required template into `.github/workflows/` with a `.yml` extension. Review the Portal push trigger before enabling it. `example-vnet` is a placeholder runner label.
+Configure an environment you own, an approved self-hosted runner, the listed GitHub environment secrets and Azure OIDC trust with permission to read the selected completed foundation deployment. Then copy the required template into `.github/workflows/` with a `.yml` extension and run it manually. `example-vnet` is a placeholder runner label. The runner uses the protected local inputs and keeps its plan in the protected workspace. The workflow summary reports only whether the plan was saved.
 
-The templates contain no account IDs, authentication secrets or organization runner identifiers. Local deployment commands remain available through `scripts/deployment/deploy_gateway.py` and `scripts/deployment/deploy_portal.py`.
+The Entra DBA group member reviews the plan and runs the application deployment from the approved SQL Private Endpoint path. [Gateway deployment](../../docs/setup/10-deploy-gateway.md) · [Portal deployment](../../docs/setup/11-deploy-portal.md)

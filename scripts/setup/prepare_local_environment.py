@@ -18,7 +18,6 @@ import stat
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deployment.helpers.configuration import _file_reference_fields
 from deployment.helpers.apim_naming import apim_instance_id, generate_apim_instance_id
 from deployment.helpers.apim_generations import assert_preparation_available, prepare_next_instance
 from deployment.helpers.paths import (
@@ -27,7 +26,7 @@ from deployment.helpers.paths import (
 
 
 def prepare(environment: str, profile: str, repository: Path = REPOSITORY, *, new_apim_instance: bool = False) -> dict:
-    """既存入力を上書きせず、公開configへの参照と環境別の秘密参照を揃える。"""
+    """既存入力を上書きせず、公開configへの参照と環境別の保護ディレクトリを揃える。"""
     paths = LocalPaths(repository, environment)
     if profile not in STANDARD_CONFIG_PROFILES:
         raise ValueError("Select the prod, stg, or dev public profile")
@@ -57,8 +56,6 @@ def prepare(environment: str, profile: str, repository: Path = REPOSITORY, *, ne
     document["configFile"] = config_reference
     document["$schema"] = "../../params/params.schema.json"
     document["$comment"] = "Local deployment inputs. Keep this file and its related runtime data out of Git and published artifacts."
-    for parent, key, _label in _file_reference_fields(document):
-        parent[key] = "./secrets/" + Path(parent[key]).name
     paths.ensure()
     target = private_parent(paths.params, paths.repository)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

@@ -36,7 +36,7 @@ def configuration():
 def owned_service():
     """ID・配置先・所有タグ・完了状態が一致する既存APIMを表す。"""
     return {"id": RESOURCE_ID, "name": NAME, "type": "Microsoft.ApiManagement/service",
-            "location": "Japan East", "tags": {"product": "egakumi", "environment": "test"},
+            "location": "Japan East", "tags": {"azd-product": "egakumi", "azd-env-name": "test"},
             "properties": {"provisioningState": "Succeeded"}}
 
 
@@ -128,8 +128,8 @@ class ApimPreflightTests(unittest.TestCase):
             "location-missing": lambda v: v.pop("location"),
             "tags-missing": lambda v: v.pop("tags"),
             "tags-malformed": lambda v: v.update(tags=[]),
-            "product": lambda v: v["tags"].update(product="other"),
-            "environment": lambda v: v["tags"].update(environment="prod"),
+            "azd-product": lambda v: v["tags"].update({'azd-product': "other"}),
+            "azd-env-name": lambda v: v["tags"].update({'azd-env-name': "prod"}),
         }
         for label, mutate in mutations.items():
             with self.subTest(case=label):

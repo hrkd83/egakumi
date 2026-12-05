@@ -112,7 +112,7 @@ class CaptureWorkflowTests(unittest.TestCase):
             },
         }
         resources = {
-            namespace: {"tags": {"product": config["productName"], "environment": config["environmentName"]},
+            namespace: {"tags": {"azd-product": config["productName"], "azd-env-name": config["environmentName"]},
                         "identity": {"userAssignedIdentities": {identity: {}}}},
             identity: {"properties": {"principalId": principal}},
             capture: {"properties": {"scope": archive, "principalId": principal,

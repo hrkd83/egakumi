@@ -1,6 +1,6 @@
 # Credential Brokerの運用
 
-初期配備は[第12章](../setup/12-deploy-gateway.md)で行う。
+初期配備は[第10章](../setup/10-deploy-gateway.md)で行う。
 
 ## 台帳と保守権限
 
@@ -14,7 +14,7 @@ SQLの主要テーブルは`broker.Pools`、`broker.Connections`、`broker.Trans
 
 SQLの実行用ユーザーはマネージドIDのクライアントIDをSIDとして登録する。Azure RBACの割当で使うオブジェクトIDとは用途が異なる。[Microsoft公式のCREATE USERの例](https://learn.microsoft.com/en-us/sql/t-sql/statements/create-user-transact-sql?view=azuresqldb-current#k-create-a-contained-database-user-from-a-microsoft-entra-principal-without-validation)に従う。
 
-第05章の共用基盤配備で、接続台帳DB内のスキーマ用ユーザーを作成する。Gateway 配備時のスキーマジョブは、通常実行と回収用の別々のユーザーを作り、必要なテーブル単位の権限を付与する。管理VMからの直接保守は、担当者本人のEntra IDに、DBAが承認済みの構築DBとオブジェクトのSQL権限を手動付与し、終了時に回収する。 [基盤配備時のSQLユーザー初期化](../setup/05-build-infra.md#sqlユーザーを初期化する) · [SQL保守手順](management-sql-access.md)
+共用基盤では接続台帳DBと用途別のマネージドIDを用意する。Gateway配備時、DBAが本人のEntra認証で対象DBに接続してスキーマ用ユーザーに作業中の権限を付ける。スキーマJobは通常実行と回収用のユーザーに必要なテーブル単位の権限を付ける。スキーマ用の権限は処理後に回収する。管理VMからの直接保守も、DBAが担当者本人に承認されたDBとオブジェクトの権限を付け、終了時に回収する。 [Gateway配備手順](../setup/10-deploy-gateway.md) · [SQL保守手順](management-sql-access.md)
 
 Broker の Azure RBAC は、本人用として登録した物理 provider ごとの接続読取・作成・削除、ログイン URL 発行、接続 ACL 設定に限る。定期照合の ID は同じ provider 内で接続の読取と削除だけを行う。APIM は接続単位の ACL に登録されたシステム割り当て ID で接続トークンを利用する。 [APIM の Azure RBAC 操作](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration)
 

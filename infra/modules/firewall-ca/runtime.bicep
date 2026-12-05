@@ -340,7 +340,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
   params: {
     location: location
     resourceStem: resourceStem
-    ownershipTags: ownershipTags
+    ownershipTags: union(ownershipTags, { module: 'monitor' })
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
     notificationIdentityId: caAlertIdentity.id

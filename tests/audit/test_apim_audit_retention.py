@@ -92,7 +92,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
         return [item['name'] for index, item in enumerate(self.definitions(parameters))
                 if self.evaluate(self.policy['condition'], parameters, index)]
 
-    def test_production_protects_all_three_apim_categories_in_the_platform_collector(self):
+    def test_production_protects_gateway_and_windows_management_audit_in_the_platform_collector(self):
         params = self.parameters()
         self.assertEqual(params['auditImmutabilityMode'], 'Locked')
         definitions = self.definitions(params)
@@ -103,6 +103,9 @@ class ApimAuditRetentionTests(unittest.TestCase):
         self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == 1}, ARCHIVE_CONTAINERS['collectFoundry'])
         self.assertTrue(APIM_CONTAINERS <= platform)
         self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
+        self.assertIn('am-event', platform)
+        self.assertIn('am-event', self.selected(params))
+        self.assertIn('Event', self.evaluate(self.export['properties']['tableNames'], params))
         self.assertEqual(self.evaluate(self.policy['properties']['immutabilityPeriodSinceCreationInDays'], params), 2557)
         self.assertTrue(self.policy['properties']['allowProtectedAppendWrites'])
 

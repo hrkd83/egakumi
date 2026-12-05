@@ -54,16 +54,14 @@ class LifecycleFixture:
         core = Path(__file__).resolve().parents[2]
         raw = fixture()
         raw["publishApis"] = True  # These fixtures exercise the complete azd up lifecycle.
-        raw["management"]["accessMode"] = "private"
+        raw["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.8/32"])
+        raw["management"].setdefault("imageReference", {})["version"] = "20348.1000.1024"
         raw["network"]["subnetPrefixes"].pop("bastion", None)
         self.config = normalize_configuration(raw, base_directory=core / "infra/config")
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         self.paths = local_paths(self.config, self.root)
-        # 正規化済み設定にも元repoの絶対パスが残るため、ROOTだけの差替では足りない。
-        # 新しい鍵準備hookを誤って実行しても、実ユーザー鍵へ到達させない。
-        self.config["management"]["sshPublicKeyFile"] = str(self.paths.secrets / "management-ssh.pub")
         # 対話準備hookに将来分岐が増えても、実ユーザーの秘密ファイルを
         # 読み書きさせない。すべての秘密参照を同じ一時フォルダーへ閉じ込める。
         secret_fields = {"pluginArgumentsFile"}
@@ -101,23 +99,19 @@ class LifecycleFixture:
         process_guard = mock.patch.object(lifecycle.subprocess, "run", side_effect=AssertionError("No CLI process is permitted in lifecycle tests"))
         process_guard.start()
         self.addCleanup(process_guard.stop)
-        # SQL の権限切替・回収は専用の合成 ARM テストで検証する。
-        for name in ('recover', 'complete'):
-            patch = mock.patch('deployment.helpers.sql_bootstrap.' + name)
-            setattr(self, 'sql_bootstrap_' + name, patch.start())
-            self.addCleanup(patch.stop)
         if os.name == "nt":
             acl = mock.patch.object(private_permissions, "_windows_owner_acl")
             acl.start()
             self.addCleanup(acl.stop)
-        # Serialの所有・世代・DACLは専用結合試験で検査する。他のhook試験には
-        # VM/RGのHTTP要求やnative ACL processを追加せず、入口の呼出しだけを残す。
+        worker_recovery = mock.patch("deployment.helpers.build_worker.recover_workers")
+        worker_recovery.start()
+        self.addCleanup(worker_recovery.stop)
+        # Guest readiness and bootstrap ownership have their own boundary tests.
         for name, value in (("_verify_acme_dns", None),
-                            ("_prepare_management_serial_password", ""),
-                            ("_confirm_management_serial_target", None),
-                            ("_bind_management_serial_password", None),
-                            ("require_serial_storage_permissions", None),
-                            ("protect_serial_storage", None)):
+                            ("_prepare_windows_bootstrap", ""),
+                            ("_require_windows_management_ready", None),
+                            ("check_private_permissions", None),
+                            ("protect_new_path", None)):
             patch = mock.patch.object(lifecycle, name, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -152,9 +146,6 @@ class LifecycleFixture:
         self.addCleanup(privacy_link.stop)
         # NSGの規則と所有境界は専用試験で検査します。
         # hook試験では実wrapperを通し、基盤配備の前後に照合する順序を検査します。
-        host_time = mock.patch.object(lifecycle, "require_management_host_time_core_ready", return_value={})
-        self.host_time_gate = host_time.start()
-        self.addCleanup(host_time.stop)
         ca_image = mock.patch.object(lifecycle, "selected_firewall_ca_image", return_value=("test-image", "sha256:test"))
         ca_image.start()
         self.addCleanup(ca_image.stop)
@@ -213,9 +204,16 @@ class LifecycleFixture:
             requests.append(
                 (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-realtime-ticket-key?api-version=2024-11-01", missing))
         requests.append((f"{subscription}/providers/Microsoft.Resources/deployments/{stem}-monitoring?api-version=2022-09-01", missing))
+        requests.append((f"{subscription}/resourceGroups/{groups['monitor']}/providers/Microsoft.Insights/components/appi-{stem}?api-version=2020-02-02", missing))
 
-        nsg_suffixes = ["agw", "apim", "pep", "vm", "portal", "certificate", "broker"]
-        route_suffixes = ["agw", "apim", "vm", "portal", "certificate", "broker"]
+        nsg_suffixes = ["agw", "apim", "pep", "management", "portal", "acme", "broker"]
+        route_suffixes = ["agw", "apim", "management", "portal", "acme", "broker"]
+        if "relay" in config["network"]["subnetPrefixes"]:
+            nsg_suffixes.extend(("relay", "index"))
+            route_suffixes.extend(("relay", "index"))
+        if "build" in config["network"]["subnetPrefixes"]:
+            nsg_suffixes.append("build")
+            route_suffixes.append("build")
         requests.extend((f"{network}/networkSecurityGroups/nsg-{stem}-{suffix}?api-version=2025-01-01", missing)
                         for suffix in nsg_suffixes)
         requests.extend((f"{network}/routeTables/rt-{stem}-{suffix}?api-version=2025-01-01", missing)

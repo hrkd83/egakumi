@@ -27,14 +27,16 @@ class RoutePreservationTests(unittest.TestCase):
         cls.route_table = cls.network["resources"]["routeTables"]
 
     def route_input(self, propagation=True):
-        return {'subnetPrefixes': {'agw': '192.0.2.0/24', 'audit': '203.0.113.0/25'},
+        return {'subnetPrefixes': {'agw': '192.0.2.0/24', 'relay': '203.0.113.0/25',
+                                   'index': '203.0.113.128/27', 'build': '203.0.113.160/27'},
                 'bgpRoutePropagation': {key: propagation for key in ('agw', 'apim', 'management')}}
 
     def test_every_initial_route_references_a_current_core_route_table(self):
         """構築する監査・Brokerの経路表はFirewallへの既定経路を持ちます。"""
         parameters = {'config': self.route_input()}
         tables = self.evaluate_property("[variables('routeTableDefinitions')]", parameters, 0)
-        self.assertEqual([table['key'] for table in tables], ['agw', 'apim', 'management', 'broker', 'audit'])
+        self.assertEqual([table['key'] for table in tables],
+                         ['agw', 'apim', 'management', 'broker', 'relay', 'index', 'build'])
         routes = self.evaluate_property("[variables('initialRoutes')]", parameters, 0)
         self.assertTrue(routes)
         for route in routes:
@@ -43,8 +45,8 @@ class RoutePreservationTests(unittest.TestCase):
                 self.assertGreaterEqual(route['tableIndex'], 0)
                 self.assertLess(route['tableIndex'], len(tables))
         self.assertEqual({tables[route['tableIndex']]['key'] for route in routes},
-                         {'apim', 'management', 'broker', 'audit'})
-        for role in ('broker', 'audit'):
+                         {'apim', 'management', 'broker', 'relay', 'index', 'build'})
+        for role in ('broker', 'relay', 'index', 'build'):
             route, = [route for route in routes if tables[route['tableIndex']]['key'] == role]
             self.assertEqual(route['name'], 'default-egress')
             self.assertEqual(route['prefix'], '0.0.0.0/0')
@@ -68,7 +70,7 @@ class RoutePreservationTests(unittest.TestCase):
         self.assertEqual(self.route_table["tags"], "[parameters('tags')]")
 
     def test_initial_partial_and_all_route_snapshots_survive_either_bgp_setting(self):
-        dynamic = {"name": "audit-via-firewall", "properties": {
+        dynamic = {"name": "relay-via-firewall", "properties": {
             "addressPrefix": "203.0.113.4/32", "nextHopType": "VirtualAppliance",
             "nextHopIpAddress": "10.40.2.4", "hasBgpOverride": False}}
         defaults = {"name": "default-through-firewall", "properties": {
@@ -79,8 +81,9 @@ class RoutePreservationTests(unittest.TestCase):
             {},
             {"rt-test-egakumi-agw": [dynamic]},
             {"rt-test-egakumi-agw": [dynamic], "rt-test-egakumi-apim": [defaults, internet],
-             "rt-test-egakumi-vm": [defaults], "rt-test-egakumi-portal": [defaults],
-             "rt-test-egakumi-broker": [defaults], "rt-test-egakumi-audit": [defaults]},
+             "rt-test-egakumi-management": [defaults], "rt-test-egakumi-portal": [defaults],
+             "rt-test-egakumi-broker": [defaults], "rt-test-egakumi-relay": [defaults],
+             "rt-test-egakumi-index": [defaults], "rt-test-egakumi-build": [defaults]},
         ]
         for snapshot in snapshots:
             before = copy.deepcopy(snapshot)
@@ -97,7 +100,7 @@ class RoutePreservationTests(unittest.TestCase):
                                       for key, value in declared['properties'].items()}
                         self.assertEqual(properties["routes"], snapshot.get(name, []))
                         self.assertIs(properties['disableBgpRoutePropagation'],
-                                      table['key'] in ('portal', 'broker', 'audit') or not propagation)
+                                      table['key'] in ('portal', 'broker', 'relay', 'index', 'build') or not propagation)
             self.assertEqual(snapshot, before)
 
 

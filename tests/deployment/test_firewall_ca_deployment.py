@@ -32,9 +32,9 @@ class DeploymentOutputsTests(unittest.TestCase):
         self.transport.request.return_value = {"statusCode": 200, "body": deployment}
         self.run.return_value = deployment
 
-    def test_ca_ownership_tags_include_the_required_network_environment_tag(self):
+    def test_ca_tags_record_bicep_service_ownership_and_specific_purpose(self):
         self.assertEqual(self.ca.tags, {
-            "product": "example", "environment": "dev", "azd-env-name": "dev",
+            "azd-product": "example", "azd-env-name": "dev", "deployment": "bicep", "module": "svc",
             "purpose": "firewall-tls-inspection-ca",
         })
 

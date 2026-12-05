@@ -45,11 +45,6 @@ param vaultSkuName string = 'standard'
 param vaultRetentionDays int = 90
 @description('Key Vault の完全削除保護を有効にするか。一度有効にすると保持期間中は無効化できません。')
 param vaultPurgeProtection bool = true
-@description('language 用 Foundry プロジェクトのテレメトリー送信先。')
-param applicationInsightsResourceId string = ''
-@secure()
-@description('先に作成した Application Insights の実際の接続文字列。認証用 credential ではなく、Foundry 接続の必須 metadata に渡します。公開パラメーターへ転記しません。')
-param applicationInsightsConnectionString string = ''
 @description('新規配備するモデル名・版・SKU・容量。正式な初回構築では配備前に確認した最小値を使います。')
 param modelDeployments array = []
 @description('用途別 Foundry プロジェクトの表示名の共通部分。')
@@ -120,7 +115,8 @@ resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2025-06-01' 
   properties: union(privateAiAccountProperties, { customSubDomainName: names.documentIntelligence })
 }
 
-// 対話用の初期プロジェクト。Agent 本体や個別業務のコードはここでは作成しません。
+// トレース送信先への接続は、本文の閲覧制限を確認した後の運用手順で行います。
+// https://learn.microsoft.com/azure/foundry/observability/how-to/trace-agent-setup
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundryLanguage
   name: names.projects.language
@@ -166,32 +162,6 @@ module modelFoundries './model-foundry.bicep' = [for account in additionalFoundr
     projectAuditProperties: diagnosticSettingProperties['foundry-${account.suffix}-project-logs']
   }
 }]
-
-// Foundry プロジェクトに監視送信先を接続。AAD という汎用名ではなく、
-// AppInsights category が要求する ProjectManagedIdentity を明示します。
-// 送信先の ARM ID と接続文字列を metadata に登録します。接続文字列は認証用の
-// credential ではなく送信先情報としても必須です。認証には Project MI を使います。
-// 接続名はプロジェクトの ARM ID に基づき、別プロジェクトの接続名との重複を防ぎます。
-// https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/foundry-autopilot-agent/infra/modules/project.bicep
-resource appInsightsConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = if (!empty(applicationInsightsResourceId)) {
-  parent: project
-  name: 'appi-${uniqueString(project.id)}'
-  properties: {
-    category: 'AppInsights'
-    // Azure の実 API と現行管理 SDK が受け付ける値。2025-06-01 の Bicep 型定義は未追随です。
-    #disable-next-line BCP036
-    authType: 'ProjectManagedIdentity'
-    target: applicationInsightsResourceId
-    useWorkspaceManagedIdentity: true
-    metadata: {
-      ApiType: 'Azure'
-      ResourceId: applicationInsightsResourceId
-      ApplicationInsightsConnectionString: applicationInsightsConnectionString
-    }
-    isSharedToAll: false
-  }
-  dependsOn: [models]
-}
 
 // 内部 VNet モードの APIM。公開 API は AppGW 側から受け、バックエンドには APIM 自身の MI で認証します。
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {

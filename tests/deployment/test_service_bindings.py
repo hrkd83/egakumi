@@ -62,12 +62,6 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         project, = [item for item in template["resources"] if item["type"] == project_type]
         self.assertEqual(project["name"], "[format('{0}/{1}', parameters('names').foundryLanguage, parameters('names').projects.language)]")
         self.assertEqual(project["identity"], {"type": "SystemAssigned"})
-        connection, = [item for item in template["resources"] if item["type"] == project_type + "/connections"]
-        self.assertIn("format('appi-{0}', uniqueString(resourceId(", connection["name"])
-        self.assertIn("'Microsoft.CognitiveServices/accounts/projects', parameters('names').foundryLanguage, parameters('names').projects.language)", connection["name"])
-        self.assertEqual(connection["properties"]["category"], "AppInsights")
-        self.assertEqual(connection["properties"]["authType"], "ProjectManagedIdentity")
-        self.assertIs(connection["properties"]["isSharedToAll"], False)
         model_foundry, = [item for item in template["resources"]
                            if item.get("copy", {}).get("name") == "modelFoundries"]
         self.assertEqual(template["variables"]["additionalFoundries"], [
@@ -97,6 +91,15 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         for index, suffix in enumerate(family for family in families if family != "language"):
             self.assertIn(f"variables('additionalFoundries')[{index}].suffix", projects[suffix])
             self.assertIn(".outputs.project.value", projects[suffix])
+
+    def test_core_does_not_connect_foundry_tracing_before_body_access_is_verified(self):
+        connection_type = "microsoft.cognitiveservices/accounts/projects/connections"
+        services = self.templates["services"]
+        sibling, = [item["properties"]["template"] for item in services["resources"]
+                    if item.get("copy", {}).get("name") == "modelFoundries"]
+        for template in (services, sibling):
+            self.assertFalse(any(resource["type"].casefold() == connection_type
+                                 for resource in template["resources"]))
 
     def test_document_intelligence_has_a_private_account_and_dedicated_apim_role(self):
         main = self.templates["main"]
@@ -138,7 +141,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         template = self.templates["certificate_storage"]
         self.assertNotIn("managementPrincipalId", template["parameters"])
         self.assertNotIn("managementPrincipalId", self.templates["bindings"]["parameters"])
-        grants = [resource for resource in template["resources"]
+        grants = [resource for resource in template["resources"].values()
                   if resource["type"] == "Microsoft.Authorization/roleAssignments"
                   and resource.get("properties", {}).get("principalId") == "[parameters('tlsPrincipalId')]"
                   and "Microsoft.KeyVault/vaults" in resource.get("scope", "")]
@@ -147,7 +150,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(grants[0]["properties"]["principalType"], "ServicePrincipal")
 
     def test_public_tls_worker_can_write_only_to_its_receipt_container(self):
-        grant, = [row for row in self.templates["certificate_storage"]["resources"]
+        grant, = [row for row in self.templates["certificate_storage"]["resources"].values()
                   if row["type"] == "Microsoft.Authorization/roleAssignments"
                   and "certificate-state-blob-operator" in row["properties"]["roleDefinitionId"]]
         self.assertEqual(grant["properties"]["principalId"], "[parameters('tlsPrincipalId')]")
@@ -155,7 +158,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertIn("'certificate-jobs'", grant["scope"])
 
     def test_private_registry_preserves_restrictions_with_managed_identity_pull(self):
-        registry, = [row for row in self.templates["registry"]["resources"]
+        registry, = [row for row in self.templates["registry"]["resources"].values()
                      if row["type"] == "Microsoft.ContainerRegistry/registries"]
         self.assertEqual(registry["apiVersion"], "2025-11-01")
         self.assertEqual(registry["sku"]["name"], "Premium")
@@ -166,7 +169,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             "networkRuleBypassAllowedForTasks": False,
             "dataEndpointEnabled": True,
             "anonymousPullEnabled": False,
-            "roleAssignmentMode": "LegacyRegistryPermissions",
+            "roleAssignmentMode": "AbacRepositoryPermissions",
             "policies": {"azureADAuthenticationAsArmPolicy": {"status": "enabled"}},
         })
 
@@ -207,7 +210,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         def hosts(value):
             result = []
             if isinstance(value, dict):
-                if value.get("type", "").startswith(("Microsoft.App/", "Microsoft.ContainerRegistry/")):
+                if not value.get("existing") and value.get("type", "").startswith(("Microsoft.App/", "Microsoft.ContainerRegistry/")):
                     result.append((value["type"], value.get("name")))
                 for item in value.values():
                     result.extend(hosts(item))
@@ -227,24 +230,29 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual({resource_type for resource_type, _ in portal_hosts}, {
             "Microsoft.App/containerApps",
             "Microsoft.App/managedEnvironments",
+            "Microsoft.App/managedEnvironments/httpRouteConfigs",
             "Microsoft.ContainerRegistry/registries",
         })
+        self.assertEqual([name for resource_type, name in portal_hosts
+                          if resource_type == "Microsoft.App/managedEnvironments/httpRouteConfigs"],
+                         ["[format('{0}/{1}', format('cae-{0}', parameters('stem')), 'ptl')]"])
         dedicated_modules = {
-            "certificate-environment": "certificate",
-            "broker-platform": "broker",
-            "payload-environment": "audit",
+            "certificate-environment": ("certificate",),
+            "broker-platform": ("broker",),
+            "payload-environment": ("audit", "audit-index"),
         }
         dedicated_hosts = []
-        for module_name, environment_name in dedicated_modules.items():
-            with self.subTest(platform=environment_name):
+        for module_name, environment_names in dedicated_modules.items():
+            with self.subTest(module=module_name):
                 dedicated, = [
                     resource for resource in self.templates["main"]["resources"]
                     if resource.get("name") == f"[format('{{0}}-{module_name}', variables('stem'))]"
                 ]
-                expected = ("Microsoft.App/managedEnvironments",
-                            f"[format('cae-{{0}}-{environment_name}', parameters('stem'))]")
-                self.assertEqual(hosts(dedicated), [expected])
-                dedicated_hosts.append(expected)
+                expected = [("Microsoft.App/managedEnvironments",
+                             f"[format('cae-{{0}}-{environment_name}', parameters('stem'))]")
+                            for environment_name in environment_names]
+                self.assertEqual(hosts(dedicated), sorted(expected))
+                dedicated_hosts.extend(expected)
         self.assertEqual(hosts(self.templates["main"]), sorted(portal_hosts + dedicated_hosts))
         self.assertIn(("Microsoft.App/containerApps", "[format('ca-{0}-credentials', parameters('stem'))]"),
                       hosts(self.templates["gateway"]))
@@ -260,7 +268,8 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             (services_template, "[parameters('names').apimVault]", "AzureServices"),
             (tls_template, "[format('kv-{0}-tls', parameters('stem'))]", "AzureServices"),
         ):
-            vault, = [item for item in template["resources"]
+            resources = template["resources"]
+            vault, = [item for item in (resources.values() if isinstance(resources, dict) else resources)
                       if item["type"] == "Microsoft.KeyVault/vaults" and item["name"] == name]
             properties = NetworkArmExpression(vault["properties"], template).evaluate(options)
             self.assertEqual(properties['publicNetworkAccess'], 'Disabled')
@@ -289,7 +298,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         template = self.templates['certificate_storage']
         config = normalize_configuration(fixture())
         destinations = diagnostics.canonical_settings(config, 'core')['certificate-vault-logs']['properties']
-        setting, = [item for item in template['resources'] if item['type'] == 'Microsoft.Insights/diagnosticSettings'
+        setting, = [item for item in template['resources'].values() if item['type'] == 'Microsoft.Insights/diagnosticSettings'
                     and item['properties'] == "[parameters('diagnosticSettingProperties')['certificate-vault-logs']]"]
         self.assertEqual(setting['scope'], "[resourceId('Microsoft.KeyVault/vaults', format('kv-{0}-tls', parameters('stem')))]")
         self.assertEqual(setting['name'], 'core-audit')

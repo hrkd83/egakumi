@@ -1,0 +1,58 @@
+# 11. Portalを個別配備する
+
+前：[10. Gatewayの個別配備](10-deploy-gateway.md) · [README](../../README.md) · 次：[12. 初回構築の受入確認](12-verify-deployment.md)
+
+基盤に作成済みのContainer AppをPortal本体へ更新し、公開URLでヘルスを確認します。
+
+## 基盤とPortal配備の分担
+
+基盤が作成したPortal用DB、Private Endpointと用途別マネージドIDを使います。SQLユーザーとスキーマはこの工程で作成します。Portal本体に切り替わり、公開 `/api/health` がHTTP 200を返すと、Application GatewayがPortalバックエンドのヘルスを確認できます。 [Portalの構成](../../apps/portal/README.md)
+
+## 配備する
+
+共用基盤、PortalのEntraアプリ登録、Gateway配備が完了した環境で、同じ環境の保護paramsと `.local/<environment>/state/latest.json` を使います。 [基盤構築](05-build-infra.md) · [PortalのEntraアプリ登録](08-entra-portal.md)
+
+対象Azure環境へログインし、Python 3.11以上とBicep CLIを使える端末で、リポジトリのルートから計画を確認します。反映時は、構築で指定したEntra DBAグループの担当者本人をAzure CLIで認証し、対象リソースの配備権限とSQL Private Endpointへの承認済み経路を確認します。実行端末には `pyodbc` と Microsoft ODBC Driver 18 for SQL Server を用意します。 [DBAの配備経路](10-deploy-gateway.md#3-基盤とdbaの配備経路を確認する)
+
+配備コマンドは公開HTTPSでPortalのヘルスを検査します。構築後に公開入口を絞った環境では、App Gatewayから見える実行端末や配備runnerの送信元IPv4アドレスが許可されていることを確認してから個別配備します。NATやプロキシを経由する場合は、その外向きIPv4アドレスを確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
+
+```sh
+python3 -B scripts/deployment/deploy_portal.py --config "$DEPLOY_PARAMS_FILE"
+python3 -B scripts/deployment/deploy_portal.py --config "$DEPLOY_PARAMS_FILE" --execute
+```
+
+Windows管理VMのPowerShellから実行する場合は、承認済みのチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
+
+```powershell
+python -B scripts/deployment/deploy_portal.py --config "$env:DEPLOY_PARAMS_FILE"
+python -B scripts/deployment/deploy_portal.py --config "$env:DEPLOY_PARAMS_FILE" --execute
+```
+
+
+1. 専用サブネットの一時LinuxビルドVMで公開ソースをビルドし、Portalリポジトリに限った書き込み権限で非公開ACRに登録します。終了後にVMと一時権限を回収します。
+2. DBA本人の接続でPortal専用DBに限って移行用IDへ一時 `db_owner` を付与します。SQL初期化Jobでマイグレーションを適用し、Portal実行用IDへ必要なオブジェクト権限を設定します。再配備では適用済みのマイグレーションと既存の認証データを保持します。成功・失敗とも移行用ユーザーを回収し、初期化と回収を確認した後にアプリ更新へ進みます。
+3. 認証コールバックのWAF設定、Portalサブネットから公開GatewayへのHTTPS許可、Key VaultとマネージドIDの設定を配備し、Portal本体をdigest指定のイメージへ更新します。
+4. Portalの正常なリビジョン、App GatewayのHTTPSバックエンドとプローブ、公開 `/api/health` を確認します。Container Appsの `/api/health/ready` はSQLを検査し、配備コマンドは公開 `/api/health/api-auth` でSQLと試用の暗号鍵を確認します。
+
+Portal のモデル一覧と試用画面には、Gateway と同じ基盤の `foundryModels` から選んだ API・操作・モデルが表示されます。表示と試用の候補を、第10章の Gateway の結果と照合してください。
+
+途中で失敗した場合は、原因を修正し、同じ環境の入力でPortal配備を再試行します。強制終了や接続断で回収を確認できない場合は、承認済み経路を使うDBAが次のコマンドで一時ユーザーと残存Job実行を回収してください。 [途中失敗時の再開](../operations/deployment.md#アプリ配備の途中で失敗した場合)
+
+```sh
+python3 -B scripts/deployment/lifecycle.py recover-sql-migration \
+  --config "$DEPLOY_PARAMS_FILE" --component portal
+```
+
+## 認証と保存データ
+
+公開URLは、`portal.publicHostName` を使ったHTTPS URLです。独立した例示は `https://portal.example.com` です。App GatewayでTLSを終端し、WAFで検査してからFirewallを経由してACAへHTTPSで転送します。ブラウザー向けの戻り先、Secure Cookie、Origin検査は公開URLを基準にします。
+
+PortalのサインインはOIDCを使います。Gateway向けのアクセストークンは本人の同意済み `Gateway.Invoke` を使って別に取得します。Portalは専用マネージドIDで取得したトークンを、Entraへ提示するクライアントアサーションとして使います。専用DBに利用者とログインセッションを保存し、試用資格情報は専用のKey Vault鍵で暗号化してサーバー内に保持します。文書・音声などの業務本文はPortal DBへ保存しません。[基盤の本文監査](../reference/audit/request-body-audit.md)を参照してください。
+
+## GitHub Actions
+
+GitHub Actionsの例では、同じ `deploy_portal.py` で読み取り計画を確認します。反映は承認済みの経路でDBA本人が実行します。 [GitHub Actionsの設定例](../../.github/workflow-templates/README.md)
+
+## 受入確認
+
+終了コード `0` を確認します。今回の `.local/<environment>/state/portal-deployment.json` で `status: deployed` と `publicHealthVerified: true` を確認し、[第12章](12-verify-deployment.md)へ進みます。

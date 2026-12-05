@@ -1,7 +1,7 @@
 // 独立した VNet と、作成前から宛先が分かる通信規則を用意します。
 // NSG は通信の許可・拒否、UDR は次に送る機器、Firewall は中継時の検査を担当します。
 // APIM や Private Endpoint の IP は作成後に決まるため、該当規則は network-bindings.bicep で仕上げます。
-// 通常の API は AppGW → Firewall → APIM、APIM → Foundry は Private Endpoint へ送ります。
+// 通常の API は AppGW → Firewall → 監査中継 → APIM、APIM → Foundry は Private Endpoint へ送ります。
 
 targetScope = 'resourceGroup'
 
@@ -49,6 +49,7 @@ param diagnosticSettingProperties object
 // Portal, Credential Broker and certificate jobs use separate delegated ACA subnets.
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
+var buildRules = loadJsonContent('nsg/build-rules.json').groups.build
 var bastionRules = loadJsonContent('nsg/bastion-rules.json').groups.bastion
 var activeBastionRules = filter(items(bastionRules), entry => entry.key != 'allow-client-https-ingress' || !empty(bastionAllowedSourceCidrs))
 var subnetNames = loadJsonContent('subnet-names.json')
@@ -64,9 +65,16 @@ var subnetPrefixes = config.?subnetPrefixes ?? {
   broker: '10.40.3.64/26'
 }
 // The validated infrastructure input defines the dedicated certificate subnet.
-var certificateEnabled = contains(subnetPrefixes, 'certificate')
-var firewallCaEnabled = contains(subnetPrefixes, 'firewallCa')
-var auditEnabled = contains(subnetPrefixes, 'audit')
+var certificateEnabled = contains(subnetPrefixes, 'acme')
+var firewallCaEnabled = contains(subnetPrefixes, 'inspection')
+var auditEnabled = contains(subnetPrefixes, 'relay')
+var buildEnabled = contains(subnetPrefixes, 'build')
+var auditSubnetGroups = auditEnabled ? [
+  { key: 'relay', suffix: 'relay' }
+  { key: 'index', suffix: 'index' }
+] : []
+var apimStorageTag = 'Storage.${location}'
+var apimSqlTag = 'Sql.${location}'
 // Initial VNet and Firewall upstream DNS use Azure-provided resolution.
 var dnsServers = []
 var firewallSettings = config.?firewall ?? {}
@@ -96,17 +104,16 @@ var nsgDefinitions = [
     suffix: 'apim'
     rules: [
       auditEnabled
-        ? allowRule('allow-audit-https-ingress', auditPriorities.apim['allow-audit-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.audit], [subnetPrefixes.apim], ['443'])
+        ? allowRule('allow-relay-https-ingress', auditPriorities.apim['allow-relay-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.relay], [subnetPrefixes.apim], ['443'])
         : allowRule('allow-firewall-https-ingress', nsgPriorities.groups.apim.rules['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.apim], ['443'])
       allowRule('allow-api-management-ingress', nsgPriorities.groups.apim.rules['allow-api-management-ingress'].priority, 'Inbound', 'Tcp', ['ApiManagement'], [subnetPrefixes.apim], ['3443'])
       allowRule('allow-apim-ratelimits-counter-sync-ingress', nsgPriorities.groups.apim.rules['allow-apim-ratelimits-counter-sync-ingress'].priority, 'Inbound', 'Udp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['4290'])
       allowRule('allow-apim-internal-cache-ingress', nsgPriorities.groups.apim.rules['allow-apim-internal-cache-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], [subnetPrefixes.apim], ['6381-6383'])
       allowRule('allow-azure-load-balancer-ingress', nsgPriorities.groups.apim.rules['allow-azure-load-balancer-ingress'].priority, 'Inbound', 'Tcp', ['AzureLoadBalancer'], ['*'], ['6390', '6391'])
-      allowRule('allow-storage-egress', nsgPriorities.groups.apim.rules['allow-storage-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['Storage'], ['443'])
-      allowRule('allow-sql-egress', nsgPriorities.groups.apim.rules['allow-sql-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['Sql'], ['1433'])
+      allowRule('allow-storage-egress', nsgPriorities.groups.apim.rules['allow-storage-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], [apimStorageTag], ['443'])
+      allowRule('allow-sql-egress', nsgPriorities.groups.apim.rules['allow-sql-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], [apimSqlTag], ['1433'])
       allowRule('allow-key-vault-egress', nsgPriorities.groups.apim.rules['allow-key-vault-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['AzureKeyVault'], ['443'])
       allowRule('allow-monitor-egress', nsgPriorities.groups.apim.rules['allow-monitor-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['AzureMonitor'], ['1886', '443'])
-      allowRule('allow-event-hubs-egress', nsgPriorities.groups.apim.rules['allow-event-hubs-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['EventHub'], ['443', '5671', '5672'])
       allowRule('allow-entra-egress', nsgPriorities.groups.apim.rules['allow-entra-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['AzureActiveDirectory'], ['443'])
       allowRule('allow-credential-manager-egress', nsgPriorities.groups.apim.rules['allow-credential-manager-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['AzureConnectors'], ['443'])
       allowRule('allow-internet-egress', nsgPriorities.groups.apim.rules['allow-internet-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], ['Internet'], ['80', '443'])
@@ -123,14 +130,13 @@ var nsgDefinitions = [
   }
   {
     key: 'management'
-    suffix: 'vm'
+    suffix: 'management'
     rules: [
       allowRule('allow-azure-resource-manager-egress', nsgPriorities.groups.management.rules['allow-azure-resource-manager-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['AzureResourceManager'], ['443'])
       allowRule('allow-entra-egress', nsgPriorities.groups.management.rules['allow-entra-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['AzureActiveDirectory'], ['443'])
       allowRule('allow-monitor-egress', nsgPriorities.groups.management.rules['allow-monitor-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['AzureMonitor'], ['443'])
-      allowRule('allow-storage-egress', nsgPriorities.groups.management.rules['allow-storage-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['Storage'], ['443'])
+      allowRule('allow-kms-egress', nsgPriorities.groups.management.rules['allow-kms-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['AzureCloud'], ['1688'])
       allowRule('allow-internet-egress', nsgPriorities.groups.management.rules['allow-internet-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.management], ['Internet'], ['80', '443'])
-      // Host PHC time reaches the guest over VMBus; no UDP123 or network PTP allow is required.
     ]
   }
   {
@@ -166,21 +172,30 @@ var nsgDefinitions = [
     ]
   }
 ]
-var activeNsgDefinitions = concat(nsgDefinitions, auditEnabled ? [{
-  key: 'audit'
-  suffix: 'audit'
+var activeNsgDefinitions = concat(nsgDefinitions, map(auditSubnetGroups, group => {
+  key: group.key
+  suffix: group.suffix
+  rules: concat(group.key == 'relay' ? [
+    allowRule('allow-firewall-https-ingress', auditPriorities.relay['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.relay], ['443', '31443'])
+  ] : [], [
+    allowRule('allow-azure-load-balancer-ingress', auditPriorities[group.key]['allow-azure-load-balancer-ingress'].priority, 'Inbound', 'Tcp', ['AzureLoadBalancer'], [subnetPrefixes[group.key]], ['30000-32767'])
+    allowRule('allow-aca-internal-ingress', auditPriorities[group.key]['allow-aca-internal-ingress'].priority, 'Inbound', '*', [subnetPrefixes[group.key]], [subnetPrefixes[group.key]], ['*'])
+    allowRule('allow-aca-internal-egress', auditPriorities[group.key]['allow-aca-internal-egress'].priority, 'Outbound', '*', [subnetPrefixes[group.key]], [subnetPrefixes[group.key]], ['*'])
+    allowRule('allow-entra-egress', auditPriorities[group.key]['allow-entra-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes[group.key]], ['AzureActiveDirectory'], ['443'])
+    allowRule('allow-monitor-egress', auditPriorities[group.key]['allow-monitor-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes[group.key]], ['AzureMonitor'], ['443'])
+    allowRule('allow-mcr-egress', auditPriorities[group.key]['allow-mcr-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes[group.key]], ['MicrosoftContainerRegistry'], ['443'])
+    allowRule('allow-afd-first-party-egress', auditPriorities[group.key]['allow-afd-first-party-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes[group.key]], ['AzureFrontDoor.FirstParty'], ['443'])
+    allowRule('allow-firewall-routed-public-https-egress', auditPriorities[group.key]['allow-firewall-routed-public-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes[group.key]], ['Internet'], ['443'])
+  ])
+}), buildEnabled ? [{
+  key: 'build'
+  suffix: 'build'
   rules: [
-    allowRule('allow-firewall-https-ingress', auditPriorities.audit['allow-firewall-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.firewall], [subnetPrefixes.audit], ['443', '31443'])
-    allowRule('allow-azure-load-balancer-ingress', auditPriorities.audit['allow-azure-load-balancer-ingress'].priority, 'Inbound', 'Tcp', ['AzureLoadBalancer'], [subnetPrefixes.audit], ['30000-32767'])
-    allowRule('allow-aca-internal-ingress', auditPriorities.audit['allow-aca-internal-ingress'].priority, 'Inbound', '*', [subnetPrefixes.audit], [subnetPrefixes.audit], ['*'])
-    allowRule('allow-aca-internal-egress', auditPriorities.audit['allow-aca-internal-egress'].priority, 'Outbound', '*', [subnetPrefixes.audit], [subnetPrefixes.audit], ['*'])
-    allowRule('allow-entra-egress', auditPriorities.audit['allow-entra-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureActiveDirectory'], ['443'])
-    allowRule('allow-monitor-egress', auditPriorities.audit['allow-monitor-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureMonitor'], ['443'])
-    allowRule('allow-mcr-egress', auditPriorities.audit['allow-mcr-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['MicrosoftContainerRegistry'], ['443'])
-    allowRule('allow-afd-first-party-egress', auditPriorities.audit['allow-afd-first-party-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['AzureFrontDoor.FirstParty'], ['443'])
-    allowRule('allow-firewall-routed-public-https-egress', auditPriorities.audit['allow-firewall-routed-public-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['Internet'], ['443'])
+    allowRule('allow-internet-egress', buildRules['allow-internet-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.build], ['Internet'], buildRules['allow-internet-egress'].destinationPorts)
+    { name: 'deny-any-ingress', properties: denyProperties('Inbound', buildRules['deny-any-ingress'].priority) }
+    { name: 'deny-any-egress', properties: denyProperties('Outbound', buildRules['deny-any-egress'].priority) }
   ]
-}] : [], certificateEnabled ? [{ key: 'certificate', suffix: 'certificate', rules: [] }] : [])
+}] : [], certificateEnabled ? [{ key: 'acme', suffix: 'acme', rules: [] }] : [])
 
 // 同じNSGを「作成」と「既存参照」の両方へ宣言しないよう、先に名前を分けます。
 // 各ループの宣言名を重複させず、初回・再up・途中再開を同じ仕組みで扱います。
@@ -244,8 +259,9 @@ resource staticSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRu
 }]
 
 // Bastion 専用 NSG は規則全体を管理し、接続元を変更した際も古い許可を残しません。
-func bastionAddresses(selectors array, clientCidrs array) array =>
-  contains(selectors, 'cidrs:bastionClients') ? clientCidrs : map(selectors, selector => split(selector, ':')[1])
+func bastionAddresses(selectors array, clientCidrs array, managementPrefix string) array =>
+  contains(selectors, 'cidrs:bastionClients') ? clientCidrs : map(selectors, selector =>
+    selector == 'subnet:management' ? managementPrefix : split(selector, ':')[1])
 
 resource bastionNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' = if (bastionEnabled) {
   name: 'nsg-${resourcePrefix}-bastion'
@@ -256,8 +272,8 @@ resource bastionNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' = if (b
       name: entry.key
       properties: denyProperties(entry.value.direction, entry.value.priority)
     } : allowRule(entry.key, entry.value.priority, entry.value.direction, entry.value.protocol,
-      bastionAddresses(entry.value.source, bastionAllowedSourceCidrs),
-      bastionAddresses(entry.value.destination, bastionAllowedSourceCidrs),
+      bastionAddresses(entry.value.source, bastionAllowedSourceCidrs, subnetPrefixes.management),
+      bastionAddresses(entry.value.destination, bastionAllowedSourceCidrs, subnetPrefixes.management),
       entry.value.destinationPorts))
   }
 }
@@ -271,9 +287,9 @@ resource bastionNsgDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01
 var routeTableDefinitions = concat([
   { key: 'agw', suffix: 'agw' }
   { key: 'apim', suffix: 'apim' }
-  { key: 'management', suffix: 'vm' }
+  { key: 'management', suffix: 'management' }
   { key: 'broker', suffix: 'broker' }
-], auditEnabled ? [{ key: 'audit', suffix: 'audit' }] : [])
+], auditSubnetGroups, buildEnabled ? [{ key: 'build', suffix: 'build' }] : [])
 
 // 親ルート表の PUT は routes を省略しても既存経路を消すため、azd が読み取った
 // 書込可能な既存経路を明示して保持します。初回だけ空の配列になります。
@@ -288,7 +304,7 @@ resource routeTables 'Microsoft.Network/routeTables@2025-01-01' = [for table in 
     // User settings are affirmative: true propagates, false suppresses.
     // Azure's native property is negative, so invert only at this boundary.
     // An independent VNet has no gateway routes; propagation defaults to true.
-    disableBgpRoutePropagation: contains(['audit', 'broker'], table.key) ? true : !(config.?bgpRoutePropagation[table.key] ?? true)
+    disableBgpRoutePropagation: contains(['relay', 'index', 'broker', 'build'], table.key) ? true : !(config.?bgpRoutePropagation[table.key] ?? true)
     routes: existingRouteTableRoutes[?'rt-${resourcePrefix}-${table.suffix}'] ?? []
   }
 }]
@@ -312,12 +328,12 @@ resource portalRoutes 'Microsoft.Network/routeTables/routes@2025-01-01' = [for r
 }]
 
 resource certificateRouteTable 'Microsoft.Network/routeTables@2025-01-01' = if (certificateEnabled) {
-  name: 'rt-${resourcePrefix}-certificate'
+  name: 'rt-${resourcePrefix}-acme'
   location: location
   tags: tags
   properties: {
     disableBgpRoutePropagation: true
-    routes: existingRouteTableRoutes[?'rt-${resourcePrefix}-certificate'] ?? []
+    routes: existingRouteTableRoutes[?'rt-${resourcePrefix}-acme'] ?? []
   }
 }
 resource certificateRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = if (certificateEnabled) {
@@ -404,31 +420,49 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         }
       }
     ], auditEnabled ? [{
-      name: subnetNames.audit
+      name: subnetNames.relay
       properties: {
-        addressPrefix: subnetPrefixes.audit
-        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-audit') }
+        addressPrefix: subnetPrefixes.relay
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-relay') }
         routeTable: { id: routeTables[4].id }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
-    }] : [], certificateEnabled ? [{
-      name: subnetNames.certificate
+    }
+    {
+      name: subnetNames.index
       properties: {
-        addressPrefix: subnetPrefixes.certificate
-        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-certificate') }
+        addressPrefix: subnetPrefixes.index
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-index') }
+        routeTable: { id: routeTables[5].id }
+        delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
+        defaultOutboundAccess: false
+      }
+    }] : [], certificateEnabled ? [{
+      name: subnetNames.acme
+      properties: {
+        addressPrefix: subnetPrefixes.acme
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-acme') }
         routeTable: { id: certificateRouteTable!.id }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
     }] : [], firewallCaEnabled ? [{
-      name: subnetNames.firewallCa
+      name: subnetNames.inspection
       properties: {
-        addressPrefix: subnetPrefixes.firewallCa
-        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-firewall-ca') }
-        routeTable: { id: resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-firewall-ca') }
+        addressPrefix: subnetPrefixes.inspection
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-inspection') }
+        routeTable: { id: resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-inspection') }
         natGateway: { id: resourceId('Microsoft.Network/natGateways', 'nat-${resourcePrefix}-firewall-ca') }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
+        defaultOutboundAccess: false
+      }
+    }] : [], buildEnabled ? [{
+      name: subnetNames.build
+      properties: {
+        addressPrefix: subnetPrefixes.build
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-build') }
+        routeTable: { id: routeTables[length(routeTableDefinitions) - 1].id }
         defaultOutboundAccess: false
       }
     }] : [], bastionEnabled ? [{
@@ -590,12 +624,10 @@ resource initialFirewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' =
 }
 
 var apimPlatformDependencies = [
-  { name: 'storage', destinations: ['Storage'], ports: ['443'] }
-  { name: 'sql', destinations: ['Sql'], ports: ['1433'] }
+  { name: 'storage', destinations: [apimStorageTag], ports: ['443'] }
+  { name: 'sql', destinations: [apimSqlTag], ports: ['1433'] }
   { name: 'key-vault', destinations: ['AzureKeyVault'], ports: ['443'] }
   { name: 'monitor', destinations: ['AzureMonitor'], ports: ['1886', '443'] }
-  // Log to Event Hubs / Azure Monitor の任意機能向け到達性を初期常設で備えます。
-  { name: 'monitor-event-hubs', destinations: ['EventHub'], ports: ['443', '5671', '5672'] }
   { name: 'entra', destinations: ['AzureActiveDirectory'], ports: ['443'] }
   { name: 'credential-manager', destinations: ['AzureConnectors'], ports: ['443'] }
 ]
@@ -603,7 +635,6 @@ var managementPlatformDependencies = [
   { name: 'entra', destinations: ['AzureActiveDirectory'] }
   { name: 'arm', destinations: ['AzureResourceManager'] }
   { name: 'monitor', destinations: ['AzureMonitor'] }
-  { name: 'agent-storage', destinations: ['Storage'] }
 ]
 
 // APIM / VM が Azure 基盤を利用するための許可。SQL 1433 は APIM 内部基盤向けで、業務 DB の作成ではありません。
@@ -619,7 +650,7 @@ resource platformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: concat(map(apimPlatformDependencies, dependency => {
-          name: dependency.name == 'storage' ? 'allow-apim-storage' : dependency.name == 'sql' ? 'allow-apim-sql' : dependency.name == 'key-vault' ? 'allow-apim-key-vault' : dependency.name == 'monitor' ? 'allow-apim-monitor' : dependency.name == 'monitor-event-hubs' ? 'allow-apim-event-hubs' : dependency.name == 'entra' ? 'allow-apim-entra' : dependency.name == 'credential-manager' ? 'allow-apim-credential-manager' : 'apim-${dependency.name}'
+          name: 'allow-apim-${dependency.name}'
           ruleType: 'NetworkRule'
           sourceAddresses: [subnetPrefixes.apim]
           destinationAddresses: dependency.destinations
@@ -641,18 +672,25 @@ resource platformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
         ])
       }
       {
-        name: 'allow-vm-platform'
+        name: 'allow-management-platform'
         priority: 210
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: map(managementPlatformDependencies, dependency => {
-          name: 'allow-mgmt-vm-${dependency.name}'
+        rules: concat(map(managementPlatformDependencies, dependency => {
+          name: 'allow-management-${dependency.name}'
           ruleType: 'NetworkRule'
           sourceAddresses: [subnetPrefixes.management]
           destinationAddresses: dependency.destinations
           destinationPorts: ['443']
           ipProtocols: ['TCP']
-        })
+        }), [{
+          name: 'allow-management-windows-activation'
+          ruleType: 'NetworkRule'
+          sourceAddresses: [subnetPrefixes.management]
+          destinationFqdns: ['azkms.core.windows.net']
+          destinationPorts: ['1688']
+          ipProtocols: ['TCP']
+        }])
       }
 
 
@@ -683,7 +721,7 @@ var managementServiceFqdns = union([
 // ACA と同じ構築リージョンの共有 Dev gateway。各資源の操作認可は MI/RBAC で制限します。
 // https://github.com/Azure/azure-cli/blob/51552fd56854d33f646a031bbbf024cf1fbc4d42/src/azure-cli/azure/cli/command_modules/containerapp/custom.py
 var acaDevFqdn = '${toLower(replace(location, ' ', ''))}.azurecontainerapps.dev'
-// これは APIM の Azure 管理基盤の依存先です。管理 VM が Windows という意味ではありません。
+// APIM の Azure 管理基盤に必要な Windows Update 配布先。
 var windowsUpdateFqdns = [
   '*.update.microsoft.com'
   '*.ctldl.windowsupdate.com'
@@ -693,7 +731,7 @@ var windowsUpdateFqdns = [
   '*.delivery.mp.microsoft.com'
   'go.microsoft.com'
 ]
-// 管理 VM の Ubuntu パッケージと固定版 PowerShell / Azure CLI の取得先。初期準備にも使用します。
+// Linux ビルドVMとコンテナの Ubuntu パッケージ取得先。
 var linuxPackageFqdns = [
   'azure.archive.ubuntu.com'
   'archive.ubuntu.com'
@@ -719,7 +757,7 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
   dependsOn: [platformRules]
   properties: {
     priority: 400
-    ruleCollections: [
+    ruleCollections: concat([
       {
         name: 'allow-apim-egress'
         priority: 200
@@ -796,13 +834,13 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
       }
 
       {
-        name: 'allow-vm-egress'
+        name: 'allow-management-egress'
         priority: 210
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: [
           {
-            name: 'allow-mgmt-vm-certificate-validation'
+            name: 'allow-management-certificate-validation'
             ruleType: 'ApplicationRule'
             sourceAddresses: [subnetPrefixes.management]
             protocols: [{ protocolType: 'Http', port: 80 }, { protocolType: 'Https', port: 443 }]
@@ -810,15 +848,40 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
             terminateTLS: false
           }
           {
-            name: 'allow-mgmt-vm-linux-packages'
+            name: 'allow-management-windows-update'
             ruleType: 'ApplicationRule'
             sourceAddresses: [subnetPrefixes.management]
-            protocols: [{ protocolType: 'Http', port: 80 }, { protocolType: 'Https', port: 443 }]
-            targetFqdns: linuxPackageFqdns
+            protocols: [{ protocolType: 'Https', port: 443 }]
+            fqdnTags: ['WindowsUpdate']
             terminateTLS: false
           }
           {
-            name: 'allow-mgmt-vm-aca-dev-https'
+            name: 'allow-management-windows-entra'
+            ruleType: 'ApplicationRule'
+            sourceAddresses: [subnetPrefixes.management]
+            protocols: [{ protocolType: 'Https', port: 443 }]
+            targetFqdns: [
+              'enterpriseregistration.windows.net'
+              'login.microsoftonline.com'
+              'device.login.microsoftonline.com'
+              'pas.windows.net'
+              'aadcdn.msauth.net'
+              'aadcdn.msftauth.net'
+              'logincdn.msauth.net'
+              'logincdn.msftauth.net'
+            ]
+            terminateTLS: false
+          }
+          {
+            name: 'allow-management-azure-cli-installer'
+            ruleType: 'ApplicationRule'
+            sourceAddresses: [subnetPrefixes.management]
+            protocols: [{ protocolType: 'Https', port: 443 }]
+            targetFqdns: ['aka.ms', 'azcliprod.blob.${environment().suffixes.storage}']
+            terminateTLS: false
+          }
+          {
+            name: 'allow-management-aca-dev-https'
             ruleType: 'ApplicationRule'
             sourceAddresses: [subnetPrefixes.management]
             protocols: [{ protocolType: 'Https', port: 443 }]
@@ -826,7 +889,7 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
             terminateTLS: false
           }
           {
-            name: 'allow-mgmt-vm-approved-services'
+            name: 'allow-management-approved-services'
             ruleType: 'ApplicationRule'
             sourceAddresses: [subnetPrefixes.management]
             protocols: [{ protocolType: 'Https', port: 443 }]
@@ -835,30 +898,72 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
           }
         ]
       }
-    ]
+    ], buildEnabled ? [{
+      name: 'allow-build-egress'
+      priority: 220
+      ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
+      action: { type: 'Allow' }
+      rules: [
+        {
+          name: 'allow-build-ubuntu-packages'
+          ruleType: 'ApplicationRule'
+          sourceAddresses: [subnetPrefixes.build]
+          protocols: [{ protocolType: 'Http', port: 80 }, { protocolType: 'Https', port: 443 }]
+          targetFqdns: linuxPackageFqdns
+          terminateTLS: false
+        }
+        {
+          name: 'allow-build-image-dependencies'
+          ruleType: 'ApplicationRule'
+          sourceAddresses: [subnetPrefixes.build]
+          protocols: [{ protocolType: 'Https', port: 443 }]
+          targetFqdns: [
+            'github.com'
+            '*.github.com'
+            '*.githubusercontent.com'
+            'registry.npmjs.org'
+            'nodejs.org'
+            'api.nuget.org'
+            'mcr.microsoft.com'
+            '*.data.mcr.microsoft.com'
+            'auth.docker.io'
+            'registry-1.docker.io'
+            'production.cloudflare.docker.com'
+            'production.cloudfront.docker.com'
+            '*.r2.cloudflarestorage.com'
+            'deb.debian.org'
+            'security.debian.org'
+            'pypi.org'
+            'files.pythonhosted.org'
+            'cdn.powershellgallery.com'
+          ]
+          terminateTLS: false
+        }
+      ]
+    }] : [])
   }
 }
 
 // ポリシーが完成してから Firewall を作成。割り当てられたプライベート IP を UDR に渡します。
 // ACA の環境作成時から管理通信を許可します。アプリ用 PE 規則は IP 確定後に加えます。
 resource auditPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = if (auditEnabled) {
-  name: '${firewallPolicyName}/rcg-audit-aca'
+  name: '${firewallPolicyName}/rcg-relay-index'
   properties: {
     priority: 340
     ruleCollections: [
       {
-        name: 'audit-aca-platform-network'
+        name: 'relay-index-aca-platform-network'
         priority: 150
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: acaPlatformNetworkRules([subnetPrefixes.audit])
+        rules: acaPlatformNetworkRules([subnetPrefixes.relay, subnetPrefixes.index])
       }
       {
-        name: 'audit-aca-platform-https'
+        name: 'relay-index-aca-platform-https'
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: acaPlatformApplicationRules([subnetPrefixes.audit], split(az.environment().authentication.loginEndpoint, '/')[2])
+        rules: acaPlatformApplicationRules([subnetPrefixes.relay, subnetPrefixes.index], split(az.environment().authentication.loginEndpoint, '/')[2])
       }
     ]
   }
@@ -892,8 +997,12 @@ var initialRoutes = concat([
   { tableIndex: 2, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
   { tableIndex: 3, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
 ], auditEnabled
-  ? [{ tableIndex: 4, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }]
-  : [{ tableIndex: 1, name: 'agw-return-via-firewall', prefix: subnetPrefixes.agw, nextHopType: 'VirtualAppliance' }])
+  ? [
+    { tableIndex: 4, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
+    { tableIndex: 5, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
+  ]
+  : [{ tableIndex: 1, name: 'agw-return-via-firewall', prefix: subnetPrefixes.agw, nextHopType: 'VirtualAppliance' }],
+  buildEnabled ? [{ tableIndex: length(routeTableDefinitions) - 1, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }] : [])
 
 // APIM と VM の外向き通信を Firewall へ送り、APIM の管理通信には必要な直接経路を残します。
 @batchSize(1)
@@ -917,10 +1026,13 @@ output subnetIds object = union({
   management: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.management)
   portal: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.portal)
   broker: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.broker)
-}, auditEnabled ? { audit: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.audit) } : {}, certificateEnabled ? { certificate: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.certificate) } : {}, firewallCaEnabled ? { firewallCa: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.firewallCa) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
+}, auditEnabled ? {
+  relay: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.relay)
+  index: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.index)
+} : {}, buildEnabled ? { build: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.build) } : {}, certificateEnabled ? { acme: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.acme) } : {}, firewallCaEnabled ? { inspection: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.inspection) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
 output subnetPrefixes object = subnetPrefixes
-output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { audit: 'nsg-${resourcePrefix}-audit' } : {}, certificateEnabled ? { certificate: 'nsg-${resourcePrefix}-certificate' } : {})
-output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { audit: routeTables[4].name } : {}, certificateEnabled ? { certificate: certificateRouteTable!.name } : {})
+output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { relay: nsgResourceNames[6], index: nsgResourceNames[7] } : {}, buildEnabled ? { build: 'nsg-${resourcePrefix}-build' } : {}, certificateEnabled ? { acme: 'nsg-${resourcePrefix}-acme' } : {}, firewallCaEnabled ? { inspection: 'nsg-${resourcePrefix}-inspection' } : {})
+output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { relay: routeTables[4].name, index: routeTables[5].name } : {}, buildEnabled ? { build: routeTables[length(routeTableDefinitions) - 1].name } : {}, certificateEnabled ? { acme: certificateRouteTable!.name } : {}, firewallCaEnabled ? { inspection: 'rt-${resourcePrefix}-inspection' } : {})
 output privateDnsZoneIds object = {
   foundryCognitive: privateDnsZones[0].id
   foundryOpenAi: privateDnsZones[1].id

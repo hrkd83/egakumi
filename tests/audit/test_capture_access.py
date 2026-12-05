@@ -1,5 +1,6 @@
 """Verify temporary Capture role ownership using only synthetic ARM responses."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import io
 from contextlib import redirect_stdout
 import json
@@ -25,12 +26,20 @@ class RoleTransport:
         self.scope = scope
         self.receipt_path = receipt_path
         self.request = Mock(side_effect=self._request)
+        self.role = None
         self.assignment = None
         self.put_response = None
         self.delete_response = None
         self.put_receipt = None
 
     def _request(self, method, path, body=None):
+        if "/roleDefinitions/" in path:
+            identifier = path.split("?")[0]
+            if method == "GET":
+                return {"statusCode": 200, "body": self.role} if self.role else {"statusCode": 404}
+            if method == "PUT":
+                self.role = {"id": identifier, **body}
+                return {"statusCode": 201, "body": self.role}
         if method == "GET":
             return {"statusCode": 200, "body": deepcopy(self.assignment)} if self.assignment else {"statusCode": 404}
         if method == "PUT":
@@ -51,7 +60,11 @@ class RoleTransport:
 
     @property
     def methods(self):
-        return [call.args[0] for call in self.request.call_args_list]
+        return [call.args[0] for call in self.assignment_calls]
+
+    @property
+    def assignment_calls(self):
+        return [call for call in self.request.call_args_list if "/roleAssignments/" in call.args[1]]
 
 
 class CaptureAccessTests(unittest.TestCase):
@@ -101,11 +114,16 @@ class CaptureAccessTests(unittest.TestCase):
             self.assertTrue(self.receipt.exists())
         self.assertEqual(result["cleanup"], "removed")
         self.assertEqual(self.arm.methods, ["GET", "PUT", "GET", "GET", "DELETE", "GET"])
-        calls = self.arm.request.call_args_list
+        calls = self.arm.assignment_calls
         self.assertEqual(calls[1].args[1], calls[4].args[1])
         self.assertTrue(calls[1].args[1].startswith(self.scope + "/providers/Microsoft.Authorization/roleAssignments/"))
         self.assertEqual(calls[1].kwargs["body"]["properties"]["principalId"], PRINCIPAL)
-        self.assertEqual(calls[1].kwargs["body"]["properties"]["roleDefinitionId"].split("/")[-1], capture_access.ROLE_ID)
+        self.assertEqual(calls[1].kwargs["body"]["properties"]["roleDefinitionId"], capture_access._role_definition(self.config))
+        self.assertEqual(self.arm.role["properties"]["permissions"], [{
+            "actions": ["Microsoft.Storage/storageAccounts/blobServices/containers/write"],
+            "dataActions": ["Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write"],
+            "notActions": [], "notDataActions": [],
+        }])
         self.sleep.assert_called_once_with(10)
         journal = self.journal()
         self.assertEqual(journal["phase"], "complete")
@@ -250,3 +268,38 @@ class CaptureAccessTests(unittest.TestCase):
             with self.grant():
                 self.fail("Capture request must not execute for a different account")
         self.assertEqual(self.arm.methods, [])
+
+
+    def test_cloud_recovery_does_not_require_a_local_receipt_or_delete_a_recent_grant(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        name = str(UUID(int=9, version=4))
+        collection = self.scope + "/providers/Microsoft.Authorization/roleAssignments"
+        assignment_id = collection + "/" + name
+        assignment = {"id": assignment_id, "name": name, "properties": {
+            "scope": self.scope, "principalId": PRINCIPAL, "principalType": "User",
+            "roleDefinitionId": capture_access._role_definition(self.config),
+            "description": capture_access.DESCRIPTION + name,
+            "createdOn": (now - timedelta(minutes=10)).isoformat(),
+        }}
+        storage = {"id": self.scope, "tags": {"azd-product": self.config["productName"],
+                   "azd-env-name": self.config["environmentName"], "deployment": "bicep", "module": "monitor"}}
+        self.arm.assignment = assignment
+
+        def request(method, path):
+            endpoint = path.split("?")[0]
+            if endpoint == self.scope:
+                return {"statusCode": 200, "body": storage}
+            if endpoint == collection:
+                return {"statusCode": 200, "body": {"value": [assignment]}}
+            return self.arm.request(method, path)
+
+        transport = Mock(request=request)
+        with self.assertRaisesRegex(capture_access.CaptureAccessError, "recent"):
+            capture_access.recover_stale_assignments(self.config, transport, now=now, sleep=self.sleep)
+        self.assertEqual(self.arm.methods, [])
+        self.assertFalse(self.receipt.exists())
+
+        self.assertEqual(capture_access.recover_stale_assignments(
+            self.config, transport, now=now + timedelta(hours=1), sleep=self.sleep), 1)
+        self.assertEqual(self.arm.methods, ["GET", "DELETE", "GET"])
+        self.assertFalse(self.receipt.exists())

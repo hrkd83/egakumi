@@ -246,7 +246,7 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, r"credentialProviders\[0\]\.clientId"):
             self.normalized()
 
-    def test_relative_references_use_the_declaring_params_folder(self):
+    def test_additional_provider_uses_its_declared_connections(self):
         put(self.parameters, ("gateway", "authentication", "credentialLogin", "identity"), {
             "clientId": "77777777-7777-4777-8777-777777777777",
         })
@@ -261,14 +261,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         additional = actual["credentialProviders"][1]
         self.assertEqual(additional["oauthTenantId"], self.parameters["tenantId"])
         self.assertEqual(additional["connectionNames"], ["synthetic-service"])
-        references = (
-            (actual["management"]["sshPublicKeyFile"], "secrets/management-ssh.pub"),
-        )
-        for reference, filename in references:
-            with self.subTest(reference_kind=filename):
-                self.assertTrue(Path(reference) == (self.manifest.parent / filename).resolve(),
-                                "reference must retain its declaring folder")
-                self.assertFalse(Path(reference).exists(), "references are not secret files created by this test")
 
     def test_source_documents_and_input_dictionaries_are_not_modified_or_given_generated_fields(self):
         self.write_inputs()
@@ -396,17 +388,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.assertEqual(output.read_text(encoding="utf-8"), "synthetic-output-before")
         self.assertIn("gateway.existingWafPolicyId", errors.getvalue())
         self.assertNotIn(internal["gateway"]["existingWafPolicyId"], errors.getvalue())
-
-    def test_relocated_internal_file_preserves_secret_reference_targets(self):
-        original = self.source()
-        output = self.directory / "generated"
-        output.mkdir()
-        converted = configuration.configuration_for_file(original, base_directory=self.manifest.parent, output_directory=output)
-        filename = output / "configuration.json"
-        filename.write_text(json.dumps(converted), encoding="utf-8")
-        loaded = configuration.load_configuration_source(filename)
-        self.assertTrue(Path(loaded["management"]["sshPublicKeyFile"]) == Path(original["management"]["sshPublicKeyFile"]),
-                        "SSH reference target must survive relocation")
 
     def test_unknown_fields_do_not_echo_values(self):
         sentinel = "synthetic-private-value-that-must-not-appear"

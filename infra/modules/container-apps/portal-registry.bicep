@@ -1,8 +1,9 @@
 // イメージを保管するACRと、そのACRを読むための権限をサービスRGへ配置します。
 targetScope = 'resourceGroup'
+import { repositoryReaderRole, repositoryReadCondition } from './registry-abac.bicep'
 param stem string
 param location string
-param tags object = resourceGroup().tags
+param tags object = resourceGroup().tags ?? {}
 param pullIdentityId string
 param pullIdentityPrincipalId string
 param diagnosticSettingProperties object
@@ -20,7 +21,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
     networkRuleBypassAllowedForTasks: false
     dataEndpointEnabled: true
     anonymousPullEnabled: false
-    roleAssignmentMode: 'LegacyRegistryPermissions'
+    roleAssignmentMode: 'AbacRepositoryPermissions'
     // Container Apps uses an ARM-audience managed identity token to pull.
     policies: { azureADAuthenticationAsArmPolicy: { status: 'enabled' } }
   }
@@ -30,14 +31,16 @@ resource registryAudit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview
   scope: registry
   properties: diagnosticSettingProperties['acr-logs']
 }
-// ID用RGで作成したIDに、このACRのイメージを取得するAcrPull権限を付与します。
+// Portalの実行IDに、Portalリポジトリからイメージを取得する権限を付与します。
 resource pullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, pullIdentityId, 'AcrPull')
+  name: guid(registry.id, pullIdentityId, repositoryReaderRole)
   scope: registry
   properties: {
     principalId: pullIdentityPrincipalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', repositoryReaderRole)
+    conditionVersion: '2.0'
+    condition: repositoryReadCondition(['portal'])
   }
 }
 

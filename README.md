@@ -16,7 +16,7 @@ egakumiは、AIを企業・組織の「働き手」として迎え、既存の�
 
 Application Gateway・Azure Firewall・API Management・Private Endpointを使い、AIモデル・テキストPII・文書解析とCMによる本人OAuth接続の正式APIを公開するAzure基盤です。BicepとAzure Developer CLIで構築・撤去し、外部サービス向けの汎用protocol中継も備えます。
 
-初回構築は、共用基盤、証明書のEntra登録、Gateway、Portalの順に進みます。GatewayとPortalは、それぞれ初回配備・更新・再試行ができます。
+初回構築は、共用基盤、Entraアプリ登録とAPIMの本人接続の準備、Gateway、Portalの順に進みます。GatewayとPortalは、それぞれ初回配備・更新・再試行ができます。
 
 APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。公開例の`<AUTO_GENERATED_APIM_INSTANCE_ID>`は初回自動生成のマーカーです。第01章の準備コマンドが6文字の英小文字・数字へ置換してローカルparamsへ保存します。基盤構築後、[第09章](docs/setup/09-entra-graph.md)でこの値から得たEntraのCM戻り先を実際のAPIM名と照合します。構築・更新・途中再開では識別子を保持し、撤去後の新規構築は[新しいAPIM識別子の準備](docs/operations/teardown.md#撤去後に新しく構築する)から進めます。
 
@@ -38,20 +38,18 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
-| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、両アプリのDBとスキーマ初期化用ユーザー、認証用マネージドIDを準備 |
+| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、両アプリのDB、Private Endpoint、用途別マネージドIDを準備 |
 | 06 | [egakumi-apiを登録](docs/setup/06-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
 | 07 | [egakumi-credentialを登録](docs/setup/07-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 08 | [egakumi-portalを新規登録](docs/setup/08-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
-| 09 | [egakumi-graphを登録](docs/setup/09-entra-graph.md) | Web戻り先、Graph委任権限と管理者同意を設定し、Client IDを記録 |
-| 10 | [APIMのプロバイダーを準備](docs/setup/10-apim-providers.md) | Azure側でCMプロバイダーを作成し、フェデレーションの信頼情報を取得 |
-| 11 | [Graph用のフェデレーション資格情報を登録](docs/setup/11-entra-graph-federation.md) | Entra側でAPIMの信頼情報を登録し、4アプリの設定を照合 |
-| 12 | [Gatewayを個別配備する](docs/setup/12-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 13 | [Portalを個別配備する](docs/setup/13-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 09 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/09-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
+| 10 | [Gatewayを個別配備する](docs/setup/10-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
+| 11 | [Portalを個別配備する](docs/setup/11-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
+| 12 | [初回構築を受け入れる](docs/setup/12-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第13章の配備後に確認します。
+基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第11章の配備後に確認します。
 
 Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` を使います。基盤の監査ログはAzure Monitorへ集約します。 [テナントの設定](docs/setup/04-params.md#azureとentraのテナント指定)
 
@@ -68,7 +66,7 @@ Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` �
 | 汎用外部中継（個別連携時） | APIM → 許可した外向き経路 → 外部REST／MCP／A2A。サンプル入口はGatewayの標準APIに含めない |
 | WebSocket音声 | 制御・音声をAppGW → Firewall → APIMで中継 |
 | WebRTC音声 | 接続準備・制御はGateway。音声本体は端末とAzureの間 |
-| 運用 | Linux管理VM、Key Vault、Log Analytics／Application Insights、監査Storage |
+| 運用 | Windows管理VM、作業時のみ作成するLinuxビルドVM、Key Vault、Log Analytics／Application Insights、監査Storage |
 
 gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規gRPC APIは作成せず、以前の設備・生成元は所有照合と撤去に限って扱います。
 
@@ -80,7 +78,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/13-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/11-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 
@@ -93,7 +91,7 @@ RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します
 | ネットワーク・入口 | Application Gateway、Firewall、Public IP、Private Endpoint、Private DNS、通信処理・転送量 |
 | API・AI | APIM、Foundryのモデル・PII・音声、Document Intelligenceの文書解析などの利用量 |
 | Portal・Broker | Portal用とBroker用のContainer Apps環境、各アプリのレプリカとCPU・メモリー、SQL初期化・定期ジョブ、非公開ACRとイメージ保存 |
-| 監査 | 各サービスの診断設定、Log Analyticsの90日保持、本番監査Storageの約7年WORM、FoundryのApplication Insights接続 |
+| 監査 | 各サービスの診断設定、Log Analyticsの90日保持、本番監査Storageの約7年WORM、Foundry本文トレースの受入手順 |
 | 永続化・運用 | 共用SQLサーバー内のPortal／credentials DB、管理VMとディスク、Key Vault、LAW／App Insights、ログexport、監査Storageと保持・複製、アラート・通知 |
 | 基盤外の共有資源 | 公開DNS・ドメイン、企業ハブ・ExpressRoute／VPN・中央DNS等、採用する共有資源 |
 
@@ -110,7 +108,7 @@ App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.exampl
 - [Foundryモデルカタログ](docs/reference/gateway/foundry-model-catalog.md)：初回に配備するモデルと選定時の確認先を参照します。
 - 独立VNetで初回構築と受入を終えた後、必要な場合はハブ側の出口FW、DNS、Private DNSゾーン、経路伝搬を変更します。 [構築後に企業ハブへ接続する（任意）](docs/tips/hub-spoke.md)
 - 会社の踏み台を使う場合は、管理VMのプライベートIPへの到達性に応じて接続方法を選びます。 [企業の踏み台への切替](docs/tips/management-jump-host.md)
-- 管理 VM を保守する際は、Bastion から作業担当者の Entra ID で SSH します。 [Bastion から管理 VM に接続する手順](docs/tips/bastion-entra-ssh.md)
+- Windows管理VMの保守は、承認済み踏み台から作業担当者のEntra IDでRDP接続します。 [BastionからWindows管理VMに接続する手順](docs/tips/bastion-entra-rdp.md)
 - [テスト・検証](docs/testing/README.md)：構築テスト・動作テストの対象、手順、受入条件と、検証用の補助資料をまとめています。
 - [TIPS: CodexをAIゲートウェイにOAuthで接続する](docs/tips/codex-gateway-oauth.md) — Azureポータルで専用アプリを登録し、端末でCodexを手動設定する任意の手順。
 - [音声の回帰試験画面](tests/browser/realtime.html)：`scripts/clients/realtime_browser.py`のローカル専用relayで利用します。PortalやGatewayのAzure配備には含めません。

@@ -17,6 +17,8 @@ from .helpers.configuration import build_bicep_configuration
 from .helpers.diagnostics import DiagnosticPreservationError, ensure_firewall_ca_logs
 from .helpers.key_vault_naming import intermediate_ca_vault_name, root_ca_vault_name
 from .helpers.portal_gateway import gateway_id
+from .helpers.subnet_names import subnet_resource_id
+from .helpers.tags import resource_tags
 
 GROUP_API = "2022-09-01"
 DEPLOYMENT_API = "2022-09-01"
@@ -68,8 +70,7 @@ class FirewallCa:
         self.group_id = f"{self.subscription_id}/resourceGroups/{self.group}"
         self.id_group = config["resourceGroupNames"]["id"]
         self.id_group_id = f"{self.subscription_id}/resourceGroups/{self.id_group}"
-        self.tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"], "purpose": PURPOSE}
+        self.tags = {**resource_tags(config, "svc"), "purpose": PURPOSE}
         self.nw_group = config["resourceGroupNames"]["nw"]
         self.nw = f"{self.subscription_id}/resourceGroups/{self.nw_group}"
         self.monitor = f"{self.subscription_id}/resourceGroups/{config['resourceGroupNames']['monitor']}"
@@ -91,8 +92,8 @@ class FirewallCa:
         if group["statusCode"] == 404:
             return False
         if (group.get("id", "").casefold() != self.group_id.casefold()
-                or any(group.get("tags", {}).get(name) != self.tags[name] for name in ("product", "environment"))
-                or group.get("tags", {}).get("layer") != "svc"):
+                or any(group.get("tags", {}).get(name) != self.tags[name] for name in ("azd-product", "azd-env-name"))
+                or group.get("tags", {}).get("module") != "svc"):
             raise DeploymentError("The existing service group has different ownership")
         return True
 
@@ -144,7 +145,7 @@ class FirewallCa:
             "certificateVaultUrl": bootstrap["certificateVaultUri"].rstrip("/"),
             "rootVaultUrl": bootstrap["rootVaultUri"].rstrip("/"),
             "rootKeyType": "RSA", "slotNames": SLOT_NAMES,
-            "auditEnabled": "audit" in config["network"]["subnetPrefixes"],
+            "auditEnabled": "relay" in config["network"]["subnetPrefixes"],
         }
 
     def _shared_arguments(self, dependencies):
@@ -181,7 +182,7 @@ class FirewallCa:
         if (registry["id"].casefold() != registry_id.casefold() or props["publicNetworkAccess"] != "Disabled"
                 or props["adminUserEnabled"] is not False or props["anonymousPullEnabled"] is not False
                 or props["networkRuleBypassAllowedForTasks"] is not False or props["loginServer"] != registry_server
-                or any(registry.get("tags", {}).get(key) != self.tags[key] for key in ("product", "environment"))):
+                or any(registry.get("tags", {}).get(key) != self.tags[key] for key in ("azd-product", "azd-env-name"))):
             raise DeploymentError("Unexpected shared registry network or authentication settings")
         return props
 
@@ -332,12 +333,12 @@ class FirewallCa:
         if prior is not None:
             dependencies = prior["dependencies"]
             worker_subnet = dependencies["workerSubnetResourceId"]
-            expected_subnet = self.nw + f"/providers/Microsoft.Network/virtualNetworks/vnet-{self.stem}/subnets/FirewallCaJobSubnet"
+            expected_subnet = subnet_resource_id(self.config, "inspection")
             if not isinstance(worker_subnet, str) or worker_subnet.casefold() != expected_subnet.casefold():
                 raise DeploymentError("Firewall CA prerequisite record returned a different subnet")
             subnet = self._arm("GET", worker_subnet, NETWORK_API)
             if (subnet["id"].casefold() != expected_subnet.casefold()
-                    or subnet["properties"].get("addressPrefix") != self.config["network"]["subnetPrefixes"]["firewallCa"]):
+                    or subnet["properties"].get("addressPrefix") != self.config["network"]["subnetPrefixes"]["inspection"]):
                 raise DeploymentError("Firewall CA subnet differs from the selected address plan")
             return dependencies
         if diagnostics is None:
@@ -349,7 +350,7 @@ class FirewallCa:
             if item["statusCode"] == 404:
                 return None
             if (item["id"].casefold() != f"{net}/{kind}/{name}".casefold()
-                    or any(item.get("tags", {}).get(key) != self.tags[key] for key in ("product", "environment"))):
+                    or any(item.get("tags", {}).get(key) != self.tags[key] for key in ("azd-product", "azd-env-name"))):
                 raise DeploymentError("An existing Firewall CA network dependency has different ownership")
             return item
 
@@ -360,9 +361,9 @@ class FirewallCa:
             name, "prerequisites.bicep", subscription=True,
             configuration=build_bicep_configuration(self.config), diagnosticSettingProperties=diagnostics,
             createVirtualNetwork=vnet is None, existingSubnetNames=subnets,
-            existingNetworkSecurityGroupNames=[name for name in (f"nsg-{self.stem}-pep", f"nsg-{self.stem}-firewall-ca")
+            existingNetworkSecurityGroupNames=[name for name in (f"nsg-{self.stem}-pep", f"nsg-{self.stem}-inspection")
                                                if existing("networkSecurityGroups", name)],
-            existingRouteTableNames=[name for name in (f"rt-{self.stem}-firewall-ca",) if existing("routeTables", name)],
+            existingRouteTableNames=[name for name in (f"rt-{self.stem}-inspection",) if existing("routeTables", name)],
         )["dependencies"]
 
     def prepare(self, image, diagnostics):
@@ -384,7 +385,7 @@ class FirewallCa:
         previous = self._deployment(INITIAL_REFERENCE)
         if previous is None or "trust" not in previous["reference"]:
             self._deploy("firewall-ca-private-links", "private-endpoints.bicep", group=self.nw_group,
-                         resourceStem=self.stem, location=self.config["location"], ownershipTags=self.tags,
+                         resourceStem=self.stem, location=self.config["location"], ownershipTags={**self.tags, "module": "nw"},
                          rootVaultResourceId=bootstrap["rootVaultResourceId"],
                          certificateVaultResourceId=bootstrap["certificateVaultResourceId"],
                          **{key: dependencies[key] for key in (

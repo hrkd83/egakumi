@@ -38,11 +38,14 @@
       "firewall": "10.41.2.0/26",
       "apim": "10.41.2.64/26",
       "management": "10.41.2.128/26",
-      "bastion": "10.41.4.0/26",
+      "bastion": "10.41.2.192/26",
       "portal": "10.41.3.0/26",
       "broker": "10.41.3.64/26",
-      "certificate": "10.41.3.128/27",
-      "audit": "10.41.3.192/26"
+      "acme": "10.41.3.128/27",
+      "index": "10.41.3.160/27",
+      "relay": "10.41.3.192/26",
+      "inspection": "10.41.4.0/27",
+      "build": "10.41.4.32/27"
     }
   },
   "services": {
@@ -56,7 +59,8 @@
   "management": {
     "adminUsername": "egakumiadmin",
     "accessMode": "bastion",
-    "bastionAllowedSourceCidrs": []
+    "bastionAllowedSourceCidrs": [],
+    "rdpSourceCidrs": []
   },
   "sqlAdministration": {
     "entraDbaGroupId": "00000000-0000-0000-0000-000000000000",
@@ -79,9 +83,7 @@
   },
   "location": "japaneast",
   "foundryLocation": "eastus2",
-  "tags": {
-    "purpose": "egakumi"
-  },
+  "tags": {},
   "portal": {
     "publicHostName": "portal.stg.example.com"
   }

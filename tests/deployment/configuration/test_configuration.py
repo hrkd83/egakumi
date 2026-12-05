@@ -87,12 +87,9 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(provider["oauthTenantId"], actual["tenantId"])
                 self.assertEqual(provider["connectionNames"], [])
                 self.assertEqual(provider["identityEndpoint"], "https://graph.microsoft.com/v1.0/me")
-                for params_section, config_section, key, filename in (
-                    (parameters["management"], options["management"], "sshPublicKeyFile", "management-ssh.pub"),
-                ):
-                    self.assertNotIn(key, params_section)
-                    self.assertEqual(config_section[key], "./secrets/" + filename)
-                self.assertEqual(parameters["tags"]["purpose"], "egakumi")
+                self.assertEqual(actual["management"]["imageReference"]["publisher"], "MicrosoftWindowsServer")
+                self.assertEqual(actual["management"]["imageReference"]["sku"], "2022-datacenter-azure-edition-hotpatch")
+                self.assertNotIn("purpose", actual["tags"])
                 deployed = configuration.build_bicep_configuration(actual)
                 self.assertEqual([item["name"] for item in deployed["credentialPhysicalProviders"]],
                                  ["graph-delegated-" + suffix for suffix in "abcdefghijkl"[:expected_pool["count"]]])
@@ -106,6 +103,26 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertNotIn("tenantId", options)
                 self.assertNotIn("publicHostName", options["gateway"])
                 self.assertNotIn("publisherEmail", options["services"])
+
+    def test_custom_tags_cannot_override_resource_identity(self):
+        raw = fixture()
+        raw["tags"] = {"AZD-PRODUCT": "other", "PRODUCT": "other", "Environment": "other", "DEPLOYMENT": "manual",
+                       "Module": "other", "AZD-ENV-NAME": "other", "layer": "other",
+                       "Purpose": raw["productName"].upper(), "managed-by": "example"}
+        normalized = configuration.normalize_configuration(raw)
+        self.assertEqual(normalized["tags"], {"managed-by": "example"})
+        self.assertEqual(configuration.normalize_configuration({**raw, "tags": normalized["tags"]})["tags"], normalized["tags"])
+        raw["tags"]["Purpose"] = "dedicated-use"
+        self.assertEqual(configuration.normalize_configuration(raw)["tags"]["purpose"], "dedicated-use")
+
+    def test_apim_custom_tag_limit_applies_after_removing_managed_and_duplicate_tags(self):
+        raw = fixture()
+        user_tags = {f"custom-{i}": "example" for i in range(11)}
+        raw["tags"] = {**user_tags, "deployment": "manual", "purpose": raw["productName"]}
+        self.assertEqual(configuration.normalize_configuration(raw)["tags"], user_tags)
+        raw["tags"]["purpose"] = "different-use"
+        with self.assertRaisesRegex(configuration.ConfigurationError, "up to 11 custom tags"):
+            configuration.normalize_configuration(raw)
 
     def test_profiles_supply_full_model_catalogue_and_access(self):
         # モデル一覧の一意性と設定検証は test_initial_models.py で確認する。
@@ -269,53 +286,6 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
 class PortableFileReferenceTests(unittest.TestCase):
     """保存する設定だけを相対化し、実行時の参照先と非ファイル値を守る。"""
 
-    def test_known_references_round_trip_without_reading_or_generating_secrets(self):
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            source, destination = root / "input", root / "generated" / "nested"
-            source.mkdir()
-            destination.mkdir(parents=True)
-            value = {
-                "management": {"sshPublicKeyFile": "../secrets/management-ssh.pub"},
-                "certificate": {"mode": "dnsPlugin", "plugin": "Azure"},
-                "apiDefinitions": [{"backendUrl": "https://provider.example.com/api"}],
-                "resourceId": "/subscriptions/public-id/resourceGroups/example",
-                "$schema": "https://example.com/schema.json",
-            }
-            original = copy.deepcopy(value)
-            with patch.object(Path, "open", side_effect=AssertionError("must not open secret files")):
-                saved = configuration.configuration_for_file(value, base_directory=source,
-                                                              output_directory=destination)
-            self.assertEqual(value, original)
-            self.assertFalse((root / "secrets").exists())
-            self.assertEqual(saved["resourceId"], value["resourceId"])
-            self.assertEqual(saved["$schema"], value["$schema"])
-            self.assertEqual(saved["apiDefinitions"][0]["backendUrl"], value["apiDefinitions"][0]["backendUrl"])
-            for parent, key, _ in configuration._file_reference_fields(saved):
-                self.assertFalse(Path(parent[key]).is_absolute())
-                self.assertTrue(parent[key].startswith("../../secrets/"))
-            filename = destination / "config.json"
-            filename.write_text(json.dumps(saved))
-            reloaded = configuration.load_configuration_source(filename)
-            self.assertEqual(reloaded, configuration._resolve_file_references(original, source))
-
-    def test_saved_references_follow_a_repository_copied_to_another_location(self):
-        import shutil
-        with tempfile.TemporaryDirectory() as temporary:
-            first, second = Path(temporary).resolve() / "first", Path(temporary).resolve() / "another-home" / "clone"
-            (first / "config").mkdir(parents=True)
-            raw = {"management": {"sshPublicKeyFile": str(first / "secrets/management-ssh.pub")}}
-            saved = configuration.configuration_for_file(raw, base_directory=first,
-                                                          output_directory=first / "config")
-            (first / "config/generated.json").write_text(json.dumps(saved))
-            shutil.copytree(first, second)
-            actual = configuration.load_configuration_source(second / "config/generated.json")
-            self.assertEqual(actual["management"]["sshPublicKeyFile"],
-                             str(second / "secrets/management-ssh.pub"))
-            self.assertNotIn(str(first), json.dumps(saved))
-            self.assertFalse((second / "secrets").exists())
-
     def test_schema_and_config_references_use_the_declaring_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -332,14 +302,14 @@ class ConfigurationTests(unittest.TestCase):
         return configuration.normalize_configuration(fixture() if value is None else value, base_directory=CORE / "infra/config")
 
 
-    def test_certificate_subnet_is_allocated_from_free_space_or_checked_when_explicit(self):
+    def test_acme_subnet_is_allocated_from_free_space_or_checked_when_explicit(self):
         raw = fixture()
         prefixes = raw["network"]["subnetPrefixes"]
-        prefixes.pop("certificate", None)
-        derived = self.normalize(raw)["network"]["subnetPrefixes"]["certificate"]
-        self.assertEqual(derived, "10.40.2.192/27")
+        expected = prefixes.pop("acme")
+        derived = self.normalize(raw)["network"]["subnetPrefixes"]["acme"]
+        self.assertEqual(derived, expected)
         for prefix in ("10.40.3.0/28", prefixes["portal"], "192.0.2.0/27"):
-            prefixes["certificate"] = prefix
+            prefixes["acme"] = prefix
             with self.subTest(prefix=prefix), self.assertRaisesRegex(configuration.ConfigurationError, "subnetPrefixes"):
                 self.normalize(raw)
 
@@ -356,7 +326,7 @@ class ConfigurationTests(unittest.TestCase):
             self.normalize(raw)
         self.assertEqual(set(self.normalize()["network"]["subnetPrefixes"]),
                          {"agw", "firewall", "apim", "pep", "management", "portal", "broker",
-                          "certificate", "firewallCa", "bastion"})
+                          "acme", "inspection", "bastion", "build"})
 
     def test_names_are_derived_for_exact_five_groups(self):
         actual = self.normalize()
@@ -417,24 +387,26 @@ class ConfigurationTests(unittest.TestCase):
     def test_omitted_broker_subnet_is_derived_from_unused_vnet_space(self):
         raw = fixture()
         raw["management"]["accessMode"] = "private"
+        raw["management"]["rdpSourceCidrs"] = ["192.0.2.4/32"]
         network = raw["network"]
         network["subnetPrefixes"].pop("broker", None)
         network["subnetPrefixes"].pop("bastion")
+        network["subnetPrefixes"].pop("inspection")
         reserved = dict(network["subnetPrefixes"])
         spare = ipaddress.ip_network(network["addressSpaces"][2])
         allocated = tuple(map(ipaddress.ip_network, reserved.values()))
         remaining = next(subnet for subnet in spare.subnets(new_prefix=26)
                          if not any(subnet.overlaps(block) for block in allocated))
         normalized = self.normalize(raw)["network"]["subnetPrefixes"]
-        ca = ipaddress.ip_network(normalized.pop("firewallCa"))
+        inspection = ipaddress.ip_network(normalized.pop("inspection"))
         self.assertEqual(normalized, {**reserved, "broker": str(remaining)})
-        self.assertEqual(ca.prefixlen, 27)
-        self.assertFalse(ca.overlaps(remaining))
-        only_broker, only_ca = remaining.subnets(new_prefix=27)
-        network["addressSpaces"] = [*reserved.values(), str(only_broker), str(only_ca)]
+        self.assertEqual(inspection.prefixlen, 27)
+        self.assertFalse(inspection.overlaps(remaining))
+        only_broker, only_inspection = remaining.subnets(new_prefix=27)
+        network["addressSpaces"] = [*reserved.values(), str(only_broker), str(only_inspection)]
         self.assertEqual(self.normalize(raw)["network"]["subnetPrefixes"]["broker"], str(only_broker))
         network["addressSpaces"].pop()
-        with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.firewallCa"):
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.inspection"):
             self.normalize(raw)
         network["addressSpaces"].pop()
         with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.broker"):
@@ -462,9 +434,18 @@ class ConfigurationTests(unittest.TestCase):
                 self.normalize(raw)
         raw["management"]["bastionAllowedSourceCidrs"] = []
         raw["management"]["accessMode"] = "private"
-        self.assertNotIn("bastion", self.normalize(raw)["network"]["subnetPrefixes"])
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"management\.rdpSourceCidrs"):
+            self.normalize(raw)
+        source_cidr = "192.0.2.4/32"
+        raw["management"]["rdpSourceCidrs"] = [source_cidr]
+        result = self.normalize(raw)
+        self.assertEqual(result["management"]["rdpSourceCidrs"], [source_cidr])
+        self.assertNotIn("bastion", result["network"]["subnetPrefixes"])
         raw["network"]["subnetPrefixes"]["bastion"] = str(bastion)
         with self.assertRaisesRegex(configuration.ConfigurationError, r"subnetPrefixes\.bastion"):
+            self.normalize(raw)
+        raw["management"]["accessMode"] = "bastion"
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"management\.rdpSourceCidrs"):
             self.normalize(raw)
 
     def test_bgp_route_propagation_defaults_to_enabled_per_route_table(self):
@@ -476,6 +457,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_fixed_network_rules_need_no_client_or_operator_configuration(self):
         raw = fixture()
+        raw["network"]["subnetPrefixes"].pop("inspection")
         before = copy.deepcopy(raw)
         actual = self.normalize(raw)
         for output in (actual, configuration.build_bicep_configuration(actual)):
@@ -484,8 +466,8 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotIn(key, output["network"])
             self.assertEqual(output["network"]["addressSpaces"], raw["network"]["addressSpaces"])
             self.assertEqual({key: value for key, value in output["network"]["subnetPrefixes"].items()
-                              if key != "firewallCa"}, raw["network"]["subnetPrefixes"])
-            self.assertEqual(ipaddress.ip_network(output["network"]["subnetPrefixes"]["firewallCa"]).prefixlen, 27)
+                              if key != "inspection"}, raw["network"]["subnetPrefixes"])
+            self.assertEqual(ipaddress.ip_network(output["network"]["subnetPrefixes"]["inspection"]).prefixlen, 27)
         self.assertEqual(raw, before)
 
     def test_appgw_rule_inputs_are_rejected_even_with_fixed_values(self):
@@ -529,7 +511,6 @@ class ConfigurationTests(unittest.TestCase):
                           "certificatePublicProbeEnabled": False}):
             raw = fixture()
             raw["network"].update(settings)
-            raw["management"]["sshPublicKeyFile"] = "fixture-management-key.pub"
             with self.subTest(settings=settings), tempfile.TemporaryDirectory() as temporary:
                 source = Path(temporary) / "combined.json"
                 source.write_text(json.dumps(raw), encoding="utf-8")
@@ -618,15 +599,17 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(configuration.ConfigurationError, f"{field}.*maximum {limit} characters"):
                 self.normalize({**fixture(), field: value})
 
-    def test_image_version_must_be_fixed(self):
+    def test_windows_marketplace_image_version_is_resolved_or_pinned(self):
         raw = fixture()
         raw["management"]["imageReference"]["version"] = "latest"
+        self.assertEqual(self.normalize(raw)["management"]["imageReference"]["version"], "latest")
+        raw["management"]["imageReference"]["version"] = "unknown"
         with self.assertRaises(configuration.ConfigurationError):
             self.normalize(raw)
 
     def test_v6_controller_must_be_nvme(self):
         raw = fixture()
-        raw["management"]["diskControllerType"] = "SCSI"
+        raw["management"].update(vmSize="Standard_D2as_v6", diskControllerType="SCSI")
         with self.assertRaises(configuration.ConfigurationError):
             self.normalize(raw)
 
@@ -643,7 +626,6 @@ class ConfigurationTests(unittest.TestCase):
     def test_bicep_config_excludes_secret_paths(self):
         result = configuration.build_bicep_configuration(self.normalize())
         rendered = json.dumps(result)
-        self.assertNotIn("sshPublicKeyFile", rendered)
         self.assertNotIn("pluginArgumentsFile", rendered)
         self.assertIn("moduleVersion", result["certificate"])
 
@@ -995,16 +977,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(self.normalize(raw)["certificate"]["certificateName"], "edge-tls")
 
     def test_azure_secret_inputs_do_not_read_or_forward_dns_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            public_key = Path(directory) / "public-key.pub"
-            public_key.write_text(ssh_fixture_key() + "\n")
-            raw = fixture()
-            raw["management"]["sshPublicKeyFile"] = str(public_key)
-            normalized = self.normalize(raw)
-            with mock.patch.object(configuration, "load_dns_plugin_arguments", side_effect=AssertionError("Azure uses managed identity")):
-                secrets = configuration.load_secret_inputs(normalized)
-            self.assertNotIn("dnsPluginArgumentsJson", secrets)
-            self.assertNotIn("pluginArgumentsFile", configuration.build_bicep_configuration(normalized)["certificate"])
+        normalized = self.normalize(fixture())
+        with mock.patch.object(configuration, "load_dns_plugin_arguments", side_effect=AssertionError("Azure uses managed identity")):
+            secrets = configuration.load_secret_inputs(normalized)
+        self.assertNotIn("dnsPluginArgumentsJson", secrets)
+        self.assertNotIn("pluginArgumentsFile", configuration.build_bicep_configuration(normalized)["certificate"])
 
     def test_azure_rejects_a_dns_credentials_path_before_reading_inputs(self):
         raw = fixture()
@@ -1041,8 +1018,8 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(actual[key], before[key])
         self.assertEqual(actual["services"]["apimSkuName"], before["services"]["apimSkuName"])
 
-    def test_linux_patch_modes_and_windows_password_configuration_are_rejected(self):
-        for mode in ("AutomaticByOS", "Manual"):
+    def test_incompatible_windows_patch_mode_and_inline_password_are_rejected(self):
+        for mode in ("ImageDefault", "Manual"):
             raw = fixture()
             raw["management"]["patchMode"] = mode
             with self.assertRaisesRegex(configuration.ConfigurationError, "patchMode"):

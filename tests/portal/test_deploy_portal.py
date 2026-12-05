@@ -179,7 +179,7 @@ class PortalDeploymentTests(unittest.TestCase):
                 environment_id = (portal.group_scope(config) + '/providers/Microsoft.App/managedEnvironments/'
                                   + values['environmentName'])
                 subnet_id = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/rg-test-sample-nw"
-                             '/providers/Microsoft.Network/virtualNetworks/vnet-test-sample/subnets/PortalSubnet')
+                             '/providers/Microsoft.Network/virtualNetworks/vnet-test-sample/subnets/portal')
                 subnet = {'id': subnet_id.upper(), 'properties': {'addressPrefix': values['portalPrefix']}}
                 environment = {'id': environment_id.upper(), 'properties': {'provisioningState': 'Succeeded',
                     'vnetConfiguration': {'internal': True, 'infrastructureSubnetId': subnet_id.upper()}}}
@@ -422,6 +422,11 @@ class PortalDeploymentTests(unittest.TestCase):
             if readiness_failure:
                 raise ValueError('readiness failed')
             return {'protocol': 'Https', 'port': 443}
+        def run_schema(selected, component, arm, identity, prepare, wait, *, image_digest):
+            prepare()
+            job = portal.group_scope(selected) + '/providers/Microsoft.App/jobs/caj-' + selected['resourceStem'] + '-psql'
+            response = arm.request('POST', job + '/start?api-version=' + portal.APP_API, None)
+            wait(selected, response['body']['name'], arm)
         with mock.patch.object(portal, 'deploy_template', side_effect=deploy), \
              mock.patch.object(portal, 'wait_schema', side_effect=schema), \
              mock.patch.object(portal, 'configure_portal_callback_waf', side_effect=lambda *a: phases.append('callback-waf')), \
@@ -433,9 +438,11 @@ class PortalDeploymentTests(unittest.TestCase):
             if schema_failure or public_failure or readiness_failure:
                 error = 'schema failed' if schema_failure else 'public failed' if public_failure else 'readiness failed'
                 with self.assertRaisesRegex(ValueError, error):
-                    portal.deploy_release(config, values, {}, transport, state=state, client_prepare=lambda *a, **k: None)
+                    portal.deploy_release(config, values, {}, transport, state=state,
+                                          client_prepare=lambda *a, **k: None, sql_migrate=run_schema)
             else:
-                release = portal.deploy_release(config, values, {}, transport, state=state, client_prepare=lambda *a, **k: None)
+                release = portal.deploy_release(config, values, {}, transport, state=state,
+                                                client_prepare=lambda *a, **k: None, sql_migrate=run_schema)
                 self.assertEqual(release['backendTls'], {'protocol': 'Https', 'port': 443})
         transport.request.assert_called_once_with('POST', portal.group_scope(config)
             + '/providers/Microsoft.App/jobs/caj-' + config['resourceStem'] + '-psql/start?api-version=' + portal.APP_API, None)

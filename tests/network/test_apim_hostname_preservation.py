@@ -37,8 +37,7 @@ class ApimHostnamePreservationTests(LifecycleFixture, unittest.TestCase):
                            "expiry": "2027-01-01T00:00:00Z", "subject": "CN=api.example.com", "thumbprint": "OBSERVED_METADATA"}}
         self.body = {"id": self.resource_id, "name": self.name, "type": "Microsoft.ApiManagement/service",
                      "location": self.config["location"], "tags": {
-                         "product": self.config["productName"], "environment": self.config["environmentName"],
-                         "azd-env-name": self.config["environmentName"]},
+                         "azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"]},
                      "properties": {"provisioningState": "Succeeded", "hostnameConfigurations": [self.default, self.custom]}}
 
     def transport(self, body=None):
@@ -188,13 +187,17 @@ class ApimHostnamePreservationTests(LifecycleFixture, unittest.TestCase):
 
     def test_preprovision_writes_the_owned_snapshot_into_private_inputs(self):
         absent = {"statusCode": 404, "body": None}
-        responses = [absent, absent]
+        prefixes = ("/Microsoft.ContainerRegistry/registries/", "/Microsoft.Resources/deployments/",
+                    "/Microsoft.Insights/components/")
+        paths = tuple(path for path in self.preprovision_transport().expected_get_paths
+                      if any(prefix in path for prefix in prefixes))
+        transport = ScriptedTransport([absent] * 3, expected_get_paths=paths)
         with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
                 mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
                 mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
                 mock.patch.object(lifecycle, "run", return_value={}), \
-                mock.patch.object(lifecycle, "ArmTransport", return_value=ScriptedTransport(responses)), \
+                mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
                 mock.patch.object(lifecycle, "capacity_preflight"), \
                 mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
                 mock.patch.object(lifecycle, "configure_app_insights_cap"), \
@@ -209,6 +212,8 @@ class ApimHostnamePreservationTests(LifecycleFixture, unittest.TestCase):
             discover.assert_called_once()
             values = json.loads(self.paths.parameters.read_text())["parameters"]
             self.assertEqual(values["existingApimHostnameConfigurations"]["value"], self.expected())
+            self.assertFalse(transport.responses)
+            self.assertFalse(transport.mutations())
 
 
 class ApimHostnameBicepTests(unittest.TestCase):

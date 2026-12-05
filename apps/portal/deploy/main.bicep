@@ -3,7 +3,7 @@ targetScope = 'resourceGroup'
 
 param stem string
 param location string = resourceGroup().location
-param tags object = resourceGroup().tags
+param tags object = resourceGroup().tags ?? {}
 param environmentName string
 param registryName string
 param runtimeIdentity object
@@ -49,11 +49,14 @@ module gatewayEgress 'gateway-egress.bicep' = {
   params: { stem: stem, portalPrefix: portalPrefix, gatewayOrigin: gatewayOrigin }
 }
 
+var secretTagNames = ['azd-product', 'azd-env-name', 'deployment', 'module']
+
 module sessionSecret 'signing-secret.bicep' = {
   name: '${stem}-portal-signing-secret'
   params: {
     vaultName: vaultName
     runtimeIdentity: runtimeIdentity
+    tags: toObject(filter(items(tags), tag => contains(secretTagNames, tag.key)), tag => tag.key, tag => tag.value)
     signingSecret: signingSecret
   }
 }

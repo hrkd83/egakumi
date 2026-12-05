@@ -53,7 +53,7 @@ def require_appgw_backend_tls_ready(config, transport, *, allow_new=False):
     certificate_id = (expected + "/trustedRootCertificates/" + certificate_name).casefold()
     if sum(item.get("name") == certificate_name for item in properties.get("trustedRootCertificates", [])) != 1:
         raise ValueError("Existing App Gateway requires a separate migration to the Firewall TLS inspection root")
-    if "audit" in config.get("network", {}).get("subnetPrefixes", {}):
+    if "relay" in config.get("network", {}).get("subnetPrefixes", {}):
         api_probe = ("apim", "/__egakumi_audit_health", ["200"])
     else:
         api_probe = ("apim", "/status-0123456789abcdef", ["200-399"])
@@ -99,7 +99,7 @@ def _read_backend_health(config, *, timeout):
 def require_audit_backend_healthy(config, transport, *, read_health=_read_backend_health,
                                   timeout=300, sleep=time.sleep, monotonic=time.monotonic):
     """公開DNSの反映前に、監査用VIPへのApp Gatewayプローブ成功を確認する。"""
-    audit_prefix = config.get("network", {}).get("subnetPrefixes", {}).get("audit")
+    audit_prefix = config.get("network", {}).get("subnetPrefixes", {}).get("relay")
     if not audit_prefix:
         return
     identity = gateway_id(config)

@@ -75,7 +75,7 @@ test("実行IDには認証用テーブルの必要な権限だけを付与する
   const { commands, database } = grantFixture();
   await reconcilePortalSqlPermissions(database, principal);
   assert.deepEqual(commands, Object.entries(portalRuntimePermissions).map(([table, operations]) =>
-    `GRANT ${operations} ON OBJECT::dbo.[${table}] TO [${principal}]`));
+    `GRANT ${operations} ON OBJECT::dbo.[${table}] TO [${principal}] AS dbo`));
 
   const alreadyGranted = Object.entries(portalRuntimePermissions).flatMap(([object, permissions]) =>
     permissions.split(", ").map((permission) => ({ permission, object, isPlainGrant: true, isObject: true })));

@@ -72,6 +72,7 @@
     },
     "tags": {
       "type": "object",
+      "description": "追加のタグ。azd-product、azd-env-name、deployment、moduleは資材が設定します。",
       "additionalProperties": {
         "type": "string"
       }
@@ -146,6 +147,13 @@
                 "10.40.2.128/26"
               ]
             },
+            "build": {
+              "type": "string",
+              "description": "短命LinuxビルドVM用の専用サブネット。省略時は空き範囲から/27を割り当てます。",
+              "examples": [
+                "10.40.4.32/27"
+              ]
+            },
             "bastion": {
               "type": "string",
               "description": "AzureBastionSubnet用。Bastion構成では/26以上を使います。"
@@ -164,22 +172,29 @@
                 "10.40.3.64/26"
               ]
             },
-            "certificate": {
+            "acme": {
               "type": "string",
               "description": "証明書専用ACAの委任サブネット。アドレス範囲は/27以上。",
               "examples": [
                 "10.40.3.128/27"
               ]
             },
-            "firewallCa": {
+            "inspection": {
               "type": "string",
               "description": "Firewall CA更新専用ACAへの委任サブネット。省略時はVNet内の未使用範囲から/27を割り当てます。"
             },
-            "audit": {
+            "relay": {
               "type": "string",
               "description": "本文監査中継用ACA環境の委任サブネット。/26以上。",
               "examples": [
                 "10.40.3.192/26"
+              ]
+            },
+            "index": {
+              "type": "string",
+              "description": "本文監査の索引Job用ACA環境の委任サブネット。/27以上。",
+              "examples": [
+                "10.40.3.160/27"
               ]
             }
           }
@@ -614,28 +629,20 @@
             "ImageDefault",
             "AutomaticByPlatform"
           ],
-          "default": "ImageDefault"
+          "default": "AutomaticByPlatform"
         },
         "patchMode": {
           "type": "string",
           "enum": [
-            "ImageDefault",
+            "AutomaticByOS",
             "AutomaticByPlatform"
           ],
-          "default": "ImageDefault",
-          "description": "Linuxの更新方式。ImageDefaultはイメージ既定、AutomaticByPlatformはAzure管理の自動更新。"
-        },
-        "sshPublicKeyFile": {
-          "type": "string",
-          "minLength": 1,
-          "description": "SSH公開鍵の必須入力兼生成先。相対参照はparamsファイル基準です。明示された保護入力にある有効なOpenSSH RSA 2048bit以上またはEd25519公開鍵1件は、対応秘密鍵なしでも再利用できます。鍵対がともに存在しない場合の生成先はチェックアウト直下.local/<environment>/secrets/配下に限定し、リンクと所有者専用権限を確認します。秘密鍵だけが既存、公開鍵が無効、外部参照の生成先が未作成の場合は上書きせず停止します。生成した鍵対は失敗/down後も保持します。",
-          "examples": [
-            "../secrets/management-ssh.pub"
-          ]
+          "default": "AutomaticByPlatform",
+          "description": "Windowsの更新方式。AutomaticByOSはWindows Update、AutomaticByPlatformはAzure管理の自動更新。"
         },
         "imageReference": {
           "type": "object",
-          "description": "現時点の自動構築はCanonical/ubuntu-24_04-lts/server（Ubuntu 24.04 LTS amd64、固定version）に対応。別ディストリビューションは非対応。idで承認済みcustom imageを記入する形式もありますが、現在は互換性を自動確認できず配備前に停止します。"
+          "description": "Windows Server 2022 Datacenter Azure Edition Hotpatch x64 Gen2（Desktop Experience）。latestを指定した場合は配備前に実版を決定します。"
         },
         "vmSize": {
           "type": "string",
@@ -658,28 +665,33 @@
         "adminUsername": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
-          "maxLength": 32,
-          "description": "Linux管理VMのローカル管理者名。root/admin等の予約名は不可。"
+          "maxLength": 20,
+          "description": "Windows管理VMの初期ローカル復旧用管理者名。administrator等の予約名は不可。"
         },
         "accessMode": {
           "type": "string",
           "enum": ["bastion", "private"],
           "default": "bastion",
-          "description": "管理VMへの接続経路。bastionはAzureポータルからのEntra SSHに使うAzure Bastion Basicを配備し、privateは既存のプライベート接続経路を利用します。"
+          "description": "Windows管理VMへのRDP経路。bastionは専用Azure Bastionを配備し、privateは既存の承認済み踏み台経路を使います。"
         },
         "bastionAllowedSourceCidrs": {
           "type": "array",
           "items": {"type": "string"},
           "default": [],
           "description": "Bastionの利用者向けHTTPSに許可された公開IPv4 CIDR。"
+        },
+        "rdpSourceCidrs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "privateモードの承認済み踏み台からのRDP送信元IPv4 CIDR。bastionモードでは空配列。"
         }
       },
       "required": [
         "vmSize",
         "imageReference",
         "diskControllerType",
-        "adminUsername",
-        "sshPublicKeyFile"
+        "adminUsername"
       ],
       "additionalProperties": false
     },

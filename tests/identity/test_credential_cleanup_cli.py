@@ -80,7 +80,7 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
         transport = CredentialTransport(ModelTransport({"id": "unused-synthetic-model-account"}, []))
         transport.resources[apim_id] = {"id": apim_id, "name": apim_id.rsplit("/", 1)[-1],
             "type": "Microsoft.ApiManagement/service", "location": self.config["location"],
-            "tags": {"product": self.config["productName"], "environment": self.config["environmentName"]}}
+            "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"]}}
         deployed = [targets[0], targets[-1]]
         for provider_id in deployed:
             transport.resources[provider_id] = {"id": provider_id, "name": provider_id.rsplit("/", 1)[-1],

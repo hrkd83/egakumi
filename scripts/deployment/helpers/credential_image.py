@@ -1,4 +1,4 @@
-"""公開ソースを既存管理VMへ渡し、非公開ACR用イメージを作る。"""
+"""公開ソースから専用Linux VMで非公開ACR用イメージを作る。"""
 from __future__ import annotations
 
 import base64
@@ -9,16 +9,13 @@ from pathlib import Path
 import re
 import tarfile
 import time
-import uuid
 
 from .paths import REPOSITORY
-from . import image_build
-from .image_build import owned_build_command, read_build_receipt
+from . import build_worker, image_build
+from .image_build import read_build_receipt
 
 COMPUTE_API = '2024-07-01'
-REGISTRY_API = '2023-07-01'
-ROLE_API = '2022-04-01'
-ACR_PUSH = '8311e382-0749-4cb8-b61a-304f252e45ec'
+REGISTRY_API = '2025-11-01'
 MARKER = 'CORE_CREDENTIAL_IMAGE_RESULT='
 
 
@@ -49,7 +46,7 @@ def source_bundle(root=REPOSITORY):
 
 
 def build_targets(config, state):
-    return image_build.build_targets(config, state, output='credentialBroker', command='build-credential-broker')
+    return image_build.build_targets(config, state, output='credentialBroker', repository='credential-broker')
 
 
 def render_build_script(config, targets, data, source_hash, build_tag, root=REPOSITORY):
@@ -61,7 +58,7 @@ def render_build_script(config, targets, data, source_hash, build_tag, root=REPO
     script = (Path(root) / 'apps/credential-broker/deploy/build-image.sh').read_text(encoding='utf-8').replace('\r\n', '\n')
     startup_check = ('import os; from pathlib import Path; import credential_broker.cli; import credential_broker.app; '
                      'assert os.getuid() == 10001; assert "CREATE TABLE broker.Pools" in Path("/app/sql/001_initial.sql").read_text()')
-    for key, value in {'__REGISTRY__': targets['registryServer'], '__TENANT__': config['tenantId'],
+    for key, value in {'__REGISTRY__': targets['registryServer'],
                        '__SOURCE_BASE64__': base64.b64encode(data).decode(), '__SOURCE_SHA256__': source_hash,
                        '__BUILD_TAG__': build_tag, '__STARTUP_CHECK__': startup_check,
                        '__SOURCE_SUBDIRECTORIES__': repr(('credential_broker', 'sql')),
@@ -78,7 +75,7 @@ def reusable_image(config, state, source_hash, path, *, transport=None):
         return None
     targets = build_targets(config, state)
     generation = image_build.current_registry_generation(transport, targets)
-    return image_build.reusable_digest(receipt, source_hash, targets['commandId'], registry_generation=generation)
+    return image_build.reusable_digest(receipt, source_hash, targets['repository'], registry_generation=generation)
 
 
 def checked(transport, method, path, body=None, *, allowed=(200, 201, 202, 204), label):
@@ -113,120 +110,87 @@ def parse_build_result(view, source_hash):
     return image_build.parse_build_result(view, source_hash, marker=MARKER, label='Credential')
 
 
+def _run_image_command(transport, command_id, requested, receipt, record, *, deadline, sleep, monotonic, progress):
+    path = command_id + '?api-version=' + COMPUTE_API
+    started = transport.request('PUT', path, requested)
+    observed = image_build.reconcile_start_503(transport, path, requested, started, receipt, record)
+    if observed is None:
+        checked_response(started, label='Start the temporary Linux image command')
+    notice = monotonic() + 60
+    while monotonic() < deadline:
+        result = observed if observed is not None else checked(
+            transport, 'GET', path + '&$expand=instanceView', allowed=(200, 404), label='Read temporary Linux image command')
+        observed = None
+        properties = result.get('properties') or {}
+        if result and (str(result.get('id', '')).casefold() != command_id.casefold()
+                       or properties.get('source') != requested['properties']['source']):
+            raise ValueError('Image command status does not match the requested worker and script')
+        view = properties.get('instanceView') or {}
+        if view.get('executionState') in build_worker.TERMINAL:
+            if view['executionState'] == 'Succeeded' and properties.get('provisioningState') != 'Succeeded':
+                raise ValueError('Image Run Command provisioning did not reach Succeeded')
+            return view
+        if properties.get('provisioningState') == 'Failed':
+            raise ValueError('Image Run Command provisioning failed')
+        if monotonic() >= notice:
+            progress('専用Linux VMでのイメージ処理を継続中です。', flush=True)
+            notice = monotonic() + 60
+        sleep(10)
+    raise ValueError('Image build exceeded the wait limit')
+
+
 def build_image(config, state, transport, *, data, source_hash, record, sleep=time.sleep,
                 monotonic=time.monotonic, progress=print, timeout=2700, prior_receipt=None,
-                pipeline=None, registry_api=REGISTRY_API):
+                pipeline=None, registry_api=REGISTRY_API, command_body=None, repository=REPOSITORY):
+    """専用Linux VMで、1リポジトリのイメージを構築し一時資源を回収する。"""
     pipeline = pipeline or (build_targets, render_build_script, parse_build_result,
-                            lambda registry: None, '認証窓口')
-    select_targets, render_script, parse_result, validate_registry, component = pipeline
+                            image_build.ensure_private_registry, '認証窓口', MARKER)
+    select_targets, render_script, parse_result, validate_registry, component, marker = pipeline
     targets = select_targets(config, state)
-    prior_id = (prior_receipt or {}).get('commandId')
-    if not owned_build_command(prior_id, targets['commandId']):
-        prior_id = targets['commandId']
-    prior_path = prior_id + '?api-version=' + COMPUTE_API
-    prior = checked(transport, 'GET', prior_path + '&$expand=instanceView', allowed=(200, 404), label='Read image build operation')
-    if prior:
-        properties = prior.get('properties', {})
-        view = properties.get('instanceView', {})
-        if view.get('executionState') not in ('Succeeded', 'Failed', 'TimedOut', 'Canceled'):
-            raise ValueError('Credential image build is still pending; inspect the management VM Run Command before retrying')
-        # Recreate a completed operation so its old instanceView cannot be taken as the new result.
-        checked(transport, 'DELETE', prior_path, allowed=(200, 202, 204, 404), label='Remove completed image build command')
-        for _ in range(60):
-            if transport.request('GET', prior_path).get('statusCode') == 404:
-                break
-            sleep(2)
-        else:
-            raise ValueError('Completed credential image build command deletion is still pending')
-    vm = checked(transport, 'GET', targets['vmId'] + '?api-version=' + COMPUTE_API, label='Read build VM')
-    principal = vm.get('identity', {}).get('principalId', '')
-    if str(vm.get('id', '')).lower() != targets['vmId'].lower() or not re.fullmatch(r'[0-9a-fA-F-]{36}', principal):
-        raise ValueError('Build VM is missing its system managed identity')
+    prior = dict(prior_receipt or {})
+    if prior.get('workerPurpose') == targets['repository'] and prior.get('temporaryResourcesRemoved') is not True:
+        build_worker.recover_receipt(config, transport, prior, sleep=sleep)
+        prior['temporaryResourcesRemoved'] = True
+        record(prior)
     registry = checked(transport, 'GET', targets['registryId'] + '?api-version=' + registry_api, label='Read private registry')
-    if (str(registry.get('id', '')).lower() != targets['registryId'].lower()
-            or registry.get('properties', {}).get('loginServer') != targets['registryServer']):
-        raise ValueError('Build registry differs from the configured registry')
     validate_registry(registry)
-    registry_generation = image_build.registry_generation(registry, targets)
-    run_id = uuid.uuid4().hex
-    # A unique resource name prevents a recreated Run Command from reusing the VM agent's
-    # previous execution state. The receipt still protects a running prior build on retry.
-    command_id = targets['commandId'] + '-' + run_id[:12]
-    command_path = command_id + '?api-version=' + COMPUTE_API
-    view_path = command_path + '&$expand=instanceView'
-    role_id = targets['registryId'] + '/providers/Microsoft.Authorization/roleAssignments/' + str(uuid.uuid4())
-    role_path = role_id + '?api-version=' + ROLE_API
-    receipt = {'status': 'building', 'commandId': command_id, 'temporaryRoleId': role_id,
-               'sourceSha256': source_hash, 'imageDigest': None, 'registryGeneration': registry_generation}
-    record(receipt)
-    submitted, cleanup_errors, failure = False, [], None
-    try:
-        progress(f'{component}: 管理VMへ一時的にAcrPushを付与します。', flush=True)
-        checked(transport, 'PUT', role_path, {'properties': {
-            'principalId': principal, 'principalType': 'ServicePrincipal',
-            'roleDefinitionId': '/subscriptions/' + config['subscriptionId'] + '/providers/Microsoft.Authorization/roleDefinitions/' + ACR_PUSH,
-        }}, label='Grant temporary AcrPush')
-        script = render_script(config, targets, data, source_hash, 'build-' + run_id)
-        progress(f'{component}: 管理VMでイメージを作成し、非公開ACRへ登録します。', flush=True)
-        # submitted is set before sending: a lost PUT response must not leave an untracked root command.
-        submitted = True
-        command_body = {'location': vm['location'], 'properties': {
-            'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 2400,
-            'treatFailureAsDeploymentFailure': True,
-        }}
-        started = transport.request('PUT', command_path, command_body)
-        deadline, notice = monotonic() + timeout, monotonic() + 60
-        observed = image_build.reconcile_start_503(transport, command_path, command_body, started, receipt, record)
-        if observed is None:
-            checked_response(started, label='Start credential image build')
-        while monotonic() < deadline:
-            body = observed if observed is not None else checked(transport, 'GET', view_path, label='Read image build status')
-            observed = None
-            properties = body.get('properties', {})
-            view = properties.get('instanceView', {})
-            if view.get('executionState') in ('Succeeded', 'Failed', 'TimedOut', 'Canceled'):
-                digest = parse_result(view, source_hash)
-                receipt.update(status='built', imageDigest=digest)
-                break
-            if properties.get('provisioningState') == 'Failed':
-                raise ValueError('Credential image Run Command provisioning failed')
-            if monotonic() >= notice:
-                progress(f'{component}: イメージの作成・登録を継続中です。', flush=True)
-                notice = monotonic() + 60
-            sleep(10)
-        else:
-            raise ValueError('Credential image build exceeded the wait limit')
-    except BaseException as error:
-        failure = error
-        receipt['status'] = 'failed'
-        raise
-    finally:
-        # Delete this command (also terminates a timed-out build), then only our unique role assignment.
-        # Existing roles and all other Run Commands remain untouched.
-        for target, label, enabled in ((command_path, 'Remove image build command', submitted),
-                                       (role_path, 'Remove temporary AcrPush', True)):
-            if enabled:
-                try:
-                    # A rejected grant created nothing: avoid an unnecessary DELETE requiring
-                    # permissions the caller may not have. An unknown PUT outcome is read back.
-                    if target == role_path and transport.request('GET', target).get('statusCode') == 404:
-                        continue
-                    checked(transport, 'DELETE', target, allowed=(200, 202, 204, 404), label=label)
-                    for _ in range(60):
-                        observed = transport.request('GET', target)
-                        if observed.get('statusCode') == 404:
-                            break
-                        if observed.get('statusCode') not in (200, 202):
-                            raise ValueError(label + ' could not be verified')
-                        sleep(2)
-                    else:
-                        raise ValueError(label + ' is still pending')
-                except Exception:
-                    cleanup_errors.append(label)
-        receipt['temporaryResourcesRemoved'] = not cleanup_errors
-        receipt['cleanupErrors'] = cleanup_errors
+    generation = image_build.registry_generation(registry, targets)
+    reused = image_build.reusable_digest(prior, source_hash, targets['repository'], registry_generation=generation)
+    if reused:
+        return reused
+    receipt = {'status': 'building', 'sourceSha256': source_hash, 'imageDigest': None, 'registryGeneration': generation}
+
+    def save(details):
+        receipt.update(details)
         record(receipt)
-        if cleanup_errors:
-            detail = (str(failure) + '; ') if failure is not None else ''
-            raise ValueError(detail + 'Image build cleanup did not finish; inspect .local/<environment>/state/credential-broker-build.json') from None
+
+    try:
+        with build_worker.worker_session(config, transport, targets['repository'], save=save, sleep=sleep) as worker:
+            build_tag = 'build-' + worker.attempt
+            script = render_script(config, targets, data, source_hash, build_tag)
+            body = (command_body(config['location'], script, tags=worker.tags) if command_body else
+                    {'location': config['location'], 'tags': worker.tags, 'properties': {
+                        'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 2400,
+                        'treatFailureAsDeploymentFailure': True,
+                    }})
+            wait = {'deadline': monotonic() + timeout, 'sleep': sleep, 'monotonic': monotonic, 'progress': progress}
+            progress(f'{component}: 専用Linux VMでイメージを作成し、自己検査を実行します。', flush=True)
+            view = _run_image_command(transport, worker.command_id, body, receipt, record, **wait)
+            image_id = image_build.parse_local_build_result(view, source_hash, marker=marker, label=component)
+            script = image_build.render_private_push_script(
+                repository, config, targets, source_hash, build_tag, image_id, marker=marker)
+            push = {'location': config['location'], 'tags': worker.tags, 'properties': {
+                'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 720,
+                'treatFailureAsDeploymentFailure': True,
+            }}
+            if monotonic() >= wait['deadline']:
+                raise ValueError('Image build exceeded the wait limit')
+            build_worker.grant_push_role(worker, transport, sleep=sleep)
+            progress(f'{component}: 検査済みイメージを非公開ACRへ登録します。', flush=True)
+            view = _run_image_command(transport, worker.vm_id + '/runCommands/push', push, receipt, record, **wait)
+            save({'status': 'built', 'imageDigest': parse_result(view, source_hash)})
+    except BaseException:
+        if receipt['status'] != 'built':
+            save({'status': 'failed'})
+        raise
     return receipt['imageDigest']

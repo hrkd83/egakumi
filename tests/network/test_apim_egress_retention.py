@@ -20,8 +20,7 @@ class ApimEgressRetentionTests(LifecycleFixture, unittest.TestCase):
         policy = {"statusCode": 200, "body": {
             "id": policy_id, "name": name, "type": "Microsoft.Network/firewallPolicies",
             "location": self.config["location"],
-            "tags": {"product": self.config["productName"], "environment": self.config["environmentName"],
-                     "azd-env-name": self.config["environmentName"]}}}
+            "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"]}}}
         group = {"statusCode": 200, "body": {
             "id": policy_id + "/ruleCollectionGroups/rcg-egress", "properties": {
                 "provisioningState": "Succeeded", "ruleCollections": [{
@@ -64,7 +63,7 @@ class ApimEgressRetentionTests(LifecycleFixture, unittest.TestCase):
     def test_foreign_policy_or_failed_read_cannot_be_used_as_an_empty_snapshot(self):
         policy, _ = self.snapshots()
         foreign = copy.deepcopy(policy)
-        foreign["body"]["tags"]["environment"] = "another-environment"
+        foreign["body"]["tags"]["azd-env-name"] = "another-environment"
         for response in (foreign, {"statusCode": 403}, {"statusCode": 500}, {"statusCode": 200, "body": []}):
             with self.subTest(response=response):
                 with self.assertRaises(lifecycle.DeploymentError):

@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from uuid import UUID
 from tests import REPOSITORY
 
@@ -18,7 +19,8 @@ ROOT = REPOSITORY
 sys.path.insert(0, str(ROOT / 'apps/credential-broker/deploy'))
 import broker_deployment as deploy
 from deployment.helpers import credential_image as image
-from deployment.helpers import cleanup
+from deployment.helpers import build_worker, cleanup
+from tests.support.build_worker_fixtures import BuildArm
 from deployment.helpers.apim_naming import apim_name
 from tests.identity.test_credential_pool_deployment import configured
 
@@ -58,7 +60,7 @@ def fixture():
         'clientId': str(UUID(int=75, version=4)), 'principalId': str(UUID(int=76, version=4))}
     state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
     state['outputs'] = {'credentialBroker': broker, 'gatewayFoundation': foundation, 'managementVm': {
-        'id': base + '/resourceGroups/' + groups['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + stem + '-mgmt'}}
+        'id': base + '/resourceGroups/' + groups['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + stem + '-management'}}
     return config, state
 
 
@@ -66,44 +68,15 @@ def ok(body=None, code=200):
     return {'statusCode': code, 'body': copy.deepcopy(body or {})}
 
 
-class BuildTransport:
-    def __init__(self, config, state, source_hash, *, failed=False, pending=False, cleanup_failed=False):
-        self.targets = image.build_targets(config, state)
-        self.calls, self.present = [], set()
-        self.source_hash, self.failed, self.pending, self.cleanup_failed = source_hash, failed, pending, cleanup_failed
-        if pending:
-            self.present.add(self.targets['commandId'])
-
-    def request(self, method, path, body=None):
-        self.calls.append((method, path, copy.deepcopy(body)))
-        target = path.split('?')[0]
-        if method == 'GET':
-            if target == self.targets['vmId']:
-                return ok({'id': target, 'location': 'japaneast',
-                           'identity': {'principalId': '12345678-1234-4234-8234-123456789006'}})
-            if target == self.targets['registryId']:
-                return ok({'id': target, 'properties': {'creationDate': '2026-01-01T00:00:00.1234567Z', 'loginServer': self.targets['registryServer'], 'publicNetworkAccess': 'Disabled'}})
-            if target not in self.present:
-                return ok({'error': {'code': 'ResourceNotFound', 'message': 'The Resource was not found.'}}, code=404)
-            if image.owned_build_command(target, self.targets['commandId']):
-                result = {'status': 'failed', 'stage': 'image-build'} if self.failed else {
-                    'status': 'built', 'sourceSha256': self.source_hash, 'imageDigest': DIGEST}
-                view = {'executionState': 'Running' if self.pending else 'Failed' if self.failed else 'Succeeded',
-                        'exitCode': 1 if self.failed else 0, 'output': image.MARKER + json.dumps(result)}
-                return ok({'properties': {'provisioningState': 'Succeeded', 'instanceView': view}})
-            return ok({'id': target})
-        if method == 'PUT':
-            self.present.add(target)
-            return ok(code=201)
-        if method == 'DELETE':
-            if self.cleanup_failed and '/roleAssignments/' in target:
-                return ok(code=403)
-            self.present.discard(target)
-            return ok(code=204)
-        raise AssertionError((method, path))
+class BuildTransport(BuildArm):
+    def __init__(self, config, state, source_hash, **kwargs):
+        super().__init__(config, image.build_targets(config, state), source_hash, image.MARKER, **kwargs)
 
 
 class InitialDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(build_worker, '_key', return_value='synthetic-public-key'))
+
     def test_source_bundle_excludes_local_secrets_and_is_stable_across_line_endings(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -142,7 +115,7 @@ class InitialDeploymentTests(unittest.TestCase):
     def test_build_receipt_reuse_requires_same_source_environment_and_successful_cleanup(self):
         config, state = fixture()
         targets = image.build_targets(config, state)
-        receipt = {'status': 'built', 'commandId': targets['commandId'], 'imageDigest': DIGEST,
+        receipt = {'status': 'built', 'workerPurpose': targets['repository'], 'imageDigest': DIGEST,
                    'sourceSha256': 'a' * 64, 'temporaryResourcesRemoved': True,
                    'registryGeneration': {'resourceId': targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'}}
         with tempfile.TemporaryDirectory() as folder:
@@ -150,7 +123,7 @@ class InitialDeploymentTests(unittest.TestCase):
             path.write_text(json.dumps(receipt))
             self.assertEqual(image.reusable_image(config, state, 'a' * 64, path, transport=BuildTransport(config, state, 'a' * 64)), DIGEST)
             for field, invalid in (('status', 'failed'), ('sourceSha256', 'b' * 64),
-                                   ('commandId', targets['commandId'] + '-other'),
+                                   ('workerPurpose', 'portal'),
                                    ('imageDigest', 'latest'), ('temporaryResourcesRemoved', False)):
                 with self.subTest(field=field):
                     path.write_text(json.dumps({**receipt, field: invalid}))
@@ -171,7 +144,7 @@ class InitialDeploymentTests(unittest.TestCase):
                 kind = 'containerApps' if '/containerApps/' in target else 'jobs'
                 return ok({'id': target, 'name': target.rsplit('/', 1)[-1],
                     'type': 'Microsoft.App/' + kind, 'location': config['location'],
-                    'tags': {'product': config['productName'], 'environment': config['environmentName']},
+                    'tags': {'azd-product': config['productName'], 'azd-env-name': config['environmentName']},
                     'properties': {'environmentId': environment}})
         self.assertEqual(cleanup._credential_apps_preflight(config, state, Transport(), environment), expected)
 
@@ -197,18 +170,26 @@ class InitialDeploymentTests(unittest.TestCase):
         self.assertEqual(records[-1]['registryGeneration'], {'resourceId': transport.targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'})
         self.assertEqual(transport.present, set())
         puts = [(path, body) for method, path, body in transport.calls if method == 'PUT']
-        self.assertEqual(len(puts), 2)
-        role_path, role = puts[0]
+        role_path, role = next(item for item in puts if '/roleAssignments/' in item[0])
         self.assertTrue(role_path.startswith(transport.targets['registryId'] + '/providers/Microsoft.Authorization/roleAssignments/'))
-        self.assertTrue(role['properties']['roleDefinitionId'].endswith('/' + image.ACR_PUSH))
+        self.assertTrue(role['properties']['roleDefinitionId'].endswith('/' + build_worker.ACR_WRITER))
+        self.assertTrue(role['properties']['condition'].endswith("StringEqualsIgnoreCase 'credential-broker'))"))
+        self.assertNotIn('portal', role['properties']['condition'])
         self.assertFalse(any('/roleDefinitions' in path for method, path, body in transport.calls if method != 'GET'))
         self.assertFalse(any(path.split('?')[0] == transport.targets['registryId'] for method, path, body in transport.calls if method != 'GET'))
-        script = puts[1][1]['properties']['source']['script']
-        self.assertNotEqual(puts[1][0].split('?')[0], transport.targets['commandId'])
+        operation, payload = next(item for item in puts if '/runCommands/work?' in item[0])
+        script = payload['properties']['source']['script']
+        self.assertNotIn('-management/', operation)
         self.assertNotIn('__SOURCE_BASE64__', script)
-        self.assertIn('--password-stdin', script)
+        self.assertNotIn('--password-stdin', script)
+        self.assertNotIn('/metadata/identity/', script)
+        _, pushed = next(item for item in puts if '/runCommands/push?' in item[0])
+        push_script = pushed['properties']['source']['script']
+        self.assertIn('--password-stdin', push_script)
+        self.assertNotIn('docker build ', push_script)
+        self.assertNotIn('docker run ', push_script)
         self.assertNotIn('entra-client-secret', script)
-        self.assertEqual(puts[1][1]['properties']['timeoutInSeconds'], 2400)
+        self.assertEqual(payload['properties']['timeoutInSeconds'], 2400)
 
     def test_allowed_404_error_document_is_absence_but_403_still_fails(self):
         class Missing:
@@ -222,7 +203,7 @@ class InitialDeploymentTests(unittest.TestCase):
             image.checked(Forbidden(), 'GET', '/fixture', allowed=(200, 404), label='Read build')
         self.assertNotIn('Private response', str(failure.exception))
 
-    def test_build_failure_still_revokes_temporary_role_and_returns_safe_stage(self):
+    def test_build_failure_never_grants_temporary_role_and_returns_safe_stage(self):
         config, state = fixture()
         transport = BuildTransport(config, state, 'b' * 64, failed=True)
         records = []
@@ -232,6 +213,8 @@ class InitialDeploymentTests(unittest.TestCase):
         self.assertTrue(records[-1]['temporaryResourcesRemoved'])
         self.assertEqual(records[-1]['registryGeneration'], {'resourceId': transport.targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'})
         self.assertEqual(transport.present, set())
+        self.assertFalse(any(method == 'PUT' and ('/roleAssignments/' in path or '/runCommands/push?' in path)
+                             for method, path, _ in transport.calls))
 
     def test_cleanup_failure_is_not_reported_as_success(self):
         config, state = fixture()
@@ -241,25 +224,20 @@ class InitialDeploymentTests(unittest.TestCase):
             image.build_image(config, state, transport, data=b'public', source_hash='b' * 64,
                 record=lambda value: records.append(copy.deepcopy(value)), progress=lambda *a, **k: None)
         self.assertFalse(records[-1]['temporaryResourcesRemoved'])
-        self.assertEqual(records[-1]['cleanupErrors'], ['Remove temporary AcrPush'])
+        self.assertIn(records[-1]['temporaryRoleId'], transport.present)
 
-    def test_pending_build_is_not_restarted_or_deleted(self):
+    def test_pending_build_reaches_the_wait_limit_without_duplicate_start(self):
         config, state = fixture()
         transport = BuildTransport(config, state, 'b' * 64, pending=True)
-        with self.assertRaisesRegex(ValueError, 'still pending'):
+        clock = [0]
+        def pause(seconds):
+            clock[0] += seconds
+        with self.assertRaisesRegex(ValueError, 'wait limit'):
             image.build_image(config, state, transport, data=b'public', source_hash='b' * 64,
-                record=lambda value: None, progress=lambda *a, **k: None)
-        self.assertEqual([method for method, path, body in transport.calls], ['GET'])
-
-    def test_unique_pending_build_is_protected_using_its_receipt(self):
-        config, state = fixture()
-        transport = BuildTransport(config, state, 'b' * 64, pending=True)
-        actual = transport.targets['commandId'] + '-0123456789ab'
-        transport.present.add(actual)
-        with self.assertRaisesRegex(ValueError, 'still pending'):
-            image.build_image(config, state, transport, data=b'public', source_hash='b' * 64,
-                record=lambda value: None, progress=lambda *a, **k: None, prior_receipt={'commandId': actual})
-        self.assertEqual([method for method, path, body in transport.calls], ['GET'])
+                record=lambda value: None, progress=lambda *a, **k: None, timeout=15,
+                monotonic=lambda: clock[0], sleep=pause)
+        self.assertEqual(sum(method == 'PUT' and '/runCommands/work?' in path for method, path, _ in transport.calls), 1)
+        self.assertFalse(transport.present)
 
     def test_unverified_digest_or_wrong_source_cannot_be_deployed(self):
         for value in ({'status': 'built', 'sourceSha256': 'other', 'imageDigest': DIGEST},
@@ -324,12 +302,12 @@ elif [ "$1" = login ]; then
     IFS= read -r value || true
     [ "$value" = mock-private-token ]
 elif [ "$1" = image ] && [ "$2" = inspect ]; then
-    printf '["%s/credential-broker@%s"]\\n' "$CORE_BUILD_REGISTRY" "''' + DIGEST + '''"
+    printf '%s\\n' "sha256:''' + ('b' * 64) + '''"
 fi
 ''')
                 # Only VM-specific root/OS/lock/tmp paths are substituted. The flock stub checks the lock invocation.
-                # Archive, token pipe, Docker sequence, digest parsing and EXIT cleanup execute unchanged.
-                lock_redirect = 'exec 9>/run/lock/egakumi-credential-broker-image.lock'
+                # Source archive, Docker build/check and shell cleanup execute unchanged.
+                lock_redirect = 'exec 9>/run/lock/egakumi-private-image.lock'
                 work_template = '/var/tmp/egakumi-credential-broker-image.XXXXXXXX'
                 self.assertIn(lock_redirect, script)
                 self.assertIn(work_template, script)
@@ -350,8 +328,13 @@ fi
                     self.assertIn('"stage":"' + failure_stage + '"', result.stdout)
                     self.assertNotIn('push', calls)
                 else:
-                    digest = image.parse_build_result({'executionState': 'Succeeded', 'exitCode': 0, 'output': result.stdout}, source_hash)
-                    self.assertEqual(digest, DIGEST)
+                    from deployment.helpers.image_build import parse_local_build_result
+                    image_id = parse_local_build_result(
+                        {'executionState': 'Succeeded', 'exitCode': 0, 'output': result.stdout},
+                        source_hash, marker=image.MARKER, label='Credential')
+                    self.assertEqual(image_id, 'sha256:' + 'b' * 64)
+                    self.assertNotIn('push', calls)
+                    self.assertNotIn('login', calls)
 
 
 if __name__ == '__main__':

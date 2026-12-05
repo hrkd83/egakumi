@@ -2,7 +2,7 @@
 targetScope = 'resourceGroup'
 param stem string
 param location string
-param tags object = resourceGroup().tags
+param tags object = resourceGroup().tags ?? {}
 
 resource pullIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-${stem}-portal-pull'

@@ -86,7 +86,7 @@ Graphの通常の権限不足と、条件付きアクセスの追加認証要求
 
 ## 配備・復旧
 
-`azd up`で共通SQLサーバー・SQL初期化ID・ネットワーク・ACA環境・ACR等を準備する。Entra登録後にGateway、Portalを順に個別配備する。個別更新は同じ`deploy_gateway.py --config <params> --execute`を使う。SQL初期化→Broker起動→APIM登録の順。CM tokenはSQLやイメージへ含めない。イメージは管理VMから非公開ACRへ登録し、一時的な`AcrPush`とRun Commandを回収する。
+`azd up`で共通SQLサーバー・スキーマ移行用ID・ネットワーク・ACA環境・ACR等を準備する。Entra登録後にGateway、Portalを順に個別配備する。個別更新は同じ`deploy_gateway.py --config <params> --execute`を使う。SQLユーザー設定とスキーマ移行→Broker起動→APIM登録の順。CM tokenはSQLやイメージへ含めない。専用の一時Linux VMが`credential-broker`リポジトリだけの`Container Registry Repository Writer`で、Private Endpoint経由で非公開ACRへイメージを登録する。処理後は一時権限とVMを回収し、ACAは同じリポジトリだけのReaderで固定digestを取得する。
 
 | リソース | 名前・配置 |
 | --- | --- |
@@ -110,4 +110,4 @@ CMの対象接続を個別GETし、ID・型・名前が確保した接続と一�
 
 CMの接続状態値は未使用期間の判定元にしない。SQLの確保を検証できない場合、不正なETag・412・通信失敗・削除結果が不明な場合や削除保留では枠を保持し、次回へ持ち越す。`LastCheckedAt`を使った試行順で失敗接続の占有を避ける。利用者が解除を要求済みの`deleting`接続は60日条件なしで再試行する。読取計画では削除もSQL更新も行わず、集約件数だけを返す。
 
-SQL復元はCMを巻き戻さない。Brokerと本人接続APIを止め、復元した全セッション・途中取引を失効させる。CMと本人対応の照合、再認証・Graph本人確認後に再開する。[Gatewayの配備と復旧](../../setup/12-deploy-gateway.md)を参照する。
+SQL復元はCMを巻き戻さない。Brokerと本人接続APIを止め、復元した全セッション・途中取引を失効させる。CMと本人対応の照合、再認証・Graph本人確認後に再開する。[Gatewayの配備と復旧](../../setup/10-deploy-gateway.md)を参照する。

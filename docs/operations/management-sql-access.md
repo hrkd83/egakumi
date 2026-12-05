@@ -6,7 +6,7 @@ SQLの保守では、管理VMに接続する担当者のMicrosoft Entra IDを使
 
 ## 初回構築時のSQLユーザー
 
-第05章の `azd up` が、Broker の `credentials` DB と Portal の `portal` DB にスキーマ初期化用のユーザーを作成し、各対象DBの `db_owner` を付与します。初期化が終わると、SQL の Entra 管理者は構築時に指定した DBA グループへ戻ります。通常保守では、DBA が作業者本人に必要な操作だけを許可します。 [SQLユーザーの初期化](../setup/05-build-infra.md#sqlユーザーを初期化する)
+共用SQLサーバーのEntra管理者は構築時に指定するDBAグループです。GatewayとPortalの配備では、承認済み経路から接続するDBAが対象DBの移行用IDに作業中だけ権限を付与します。通常保守では、DBA が作業者本人に必要な操作だけを許可します。 [Gateway配備](../setup/10-deploy-gateway.md) · [Portal配備](../setup/11-deploy-portal.md)
 
 ## 必要なテーブル権限を付与する
 
@@ -49,7 +49,7 @@ EXEC sys.sp_executesql @grant;
 COMMIT TRANSACTION;
 ```
 
-付与後、担当者は管理VMで本人のAzure CLIセッションを用意し、管理クライアントの `sql-query` を本人のEntra IDで実行します。最初の接続で `SELECT DB_NAME(), USER_NAME();` を実行し、対象DB名と作業用SQLユーザー名を確認します。テーブルの読み取り権限は `SELECT TOP (0)` で照合できます。許可したテーブルへの読み取りが成功し、承認外のテーブルへの同じ操作は拒否されることを確認します。他方の構築DBへの権限も付与していない場合は、そちらへの接続拒否を確認します。 [管理クライアントの引数と保護ファイル](management-client.md#保護された入出力で保守コマンドを実行する)
+付与後、Windows管理VMのSSMSでサーバーの標準SQLホスト名と対象DBを指定し、本人のMicrosoft Entra認証で接続します。`SELECT DB_NAME(), USER_NAME();` で接続先を確認し、許可したテーブルの読み取り、承認外のテーブルと他方DBの拒否を確認します。 [Windows管理クライアント](management-client.md)
 
 ## 回収して再接続の拒否を確認する
 

@@ -15,8 +15,8 @@ param existingSubnetNames array = []
 var subnetNames = loadJsonContent('../network/subnet-names.json')
 var vnetName = 'vnet-${resourceStem}'
 var pepNsgName = 'nsg-${resourceStem}-pep'
-var workerNsgName = 'nsg-${resourceStem}-firewall-ca'
-var workerRouteTableName = 'rt-${resourceStem}-firewall-ca'
+var workerNsgName = 'nsg-${resourceStem}-inspection'
+var workerRouteTableName = 'rt-${resourceStem}-inspection'
 var pepDeny = loadJsonContent('../network/nsg/core-rules.json').groups.pep.rules['deny-any-ingress']
 
 var outboundTags = [
@@ -138,9 +138,9 @@ resource pepSubnet 'Microsoft.Network/virtualNetworks/subnets@2025-01-01' = if (
   dependsOn: [newVnet, newPepNsg]
 }
 
-resource workerSubnet 'Microsoft.Network/virtualNetworks/subnets@2025-01-01' = if (!contains(existingSubnetNames, subnetNames.firewallCa)) {
+resource workerSubnet 'Microsoft.Network/virtualNetworks/subnets@2025-01-01' = if (!contains(existingSubnetNames, subnetNames.inspection)) {
   parent: vnet
-  name: subnetNames.firewallCa
+  name: subnetNames.inspection
   properties: {
     addressPrefix: firewallCaSubnetPrefix
     networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', workerNsgName) }
@@ -174,7 +174,7 @@ resource vaultZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@20
 output virtualNetworkResourceId string = vnet.id
 output privateEndpointSubnetResourceId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, subnetNames.pep)
 output vaultPrivateDnsZoneResourceId string = vaultZone.id
-output workerSubnetResourceId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, subnetNames.firewallCa)
+output workerSubnetResourceId string = resourceId('Microsoft.Network/virtualNetworks/subnets', vnetName, subnetNames.inspection)
 output workerSubnetPrefix string = firewallCaSubnetPrefix
 output workerRouteTableResourceId string = resourceId('Microsoft.Network/routeTables', workerRouteTableName)
 output workerNetworkSecurityGroupResourceId string = resourceId('Microsoft.Network/networkSecurityGroups', workerNsgName)

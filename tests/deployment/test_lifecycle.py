@@ -26,6 +26,19 @@ from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport
 
 class LifecycleTests(LifecycleFixture, unittest.TestCase):
     """azdの各段階を正しい順で実行し、失敗時に止まることを検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
+
+    def preprovision_with_storage(self, previous, policy_response):
+        transport = self.preprovision_transport()
+        monitoring = f"/deployments/{self.config['resourceStem']}-monitoring?api-version=2022-09-01"
+        index = next(i for i, path in enumerate(transport.expected_get_paths) if path.endswith(monitoring))
+        transport.responses[index] = {"statusCode": 200, "headers": {},
+            "body": {"properties": {"outputs": {"auditStorage": {"value": previous}}}}}
+        policy, = previous["immutabilityPolicyIds"]
+        transport.responses.insert(index + 1, policy_response)
+        paths = transport.expected_get_paths
+        transport.expected_get_paths = (*paths[:index + 1], policy + "?api-version=2023-05-01", *paths[index + 1:])
+        return transport
+
     def test_acme_delegation_failure_stops_before_provider_registration(self):
         dns_subscription = str(UUID(int=23, version=4))
         self.config["certificate"]["azureDnsSubscriptionId"] = dns_subscription
@@ -124,7 +137,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.assertTrue((self.paths.state / "latest.json").exists())
             self.assertFalse(self.paths.parameters.exists())
             self.assertEqual(json.loads(receipt.read_text(encoding="utf-8")), {"status": "explicit-api-publication"})
-        self.assertEqual(self.sql_bootstrap_complete.call_count, 2)
 
     def test_postprovision_scopes_public_dns_to_its_subscription_and_keeps_azure_tenant(self):
         """DNSを別Subscriptionへ設定し、CMの認証テナントへ接続しない。"""
@@ -184,7 +196,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertTrue(all(call.args[0].resolve().is_relative_to(self.root.resolve())
                             for call in lifecycle.protected_json.call_args_list))
 
-    def test_preprovision_hands_only_initial_generation_to_native_azd_after_recording_provenance(self):
+    def test_preprovision_only_writes_bootstrap_password_to_protected_parameters(self):
         transport = self.preprovision_transport()
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
@@ -192,19 +204,13 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
              mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
              mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
              mock.patch.object(lifecycle, "configure_app_insights_cap"), \
-             mock.patch.object(lifecycle, "_prepare_management_serial_password", return_value="PRIVATE_SERIAL_FIXTURE") as prepare, \
-             mock.patch.object(lifecycle, "_confirm_management_serial_target") as confirm, \
-             mock.patch.object(lifecycle, "_management_serial_generation", return_value="INITIAL_SERIAL_GENERATION_FIXTURE"), \
-             mock.patch.object(lifecycle, "_record_management_serial_creation") as record, \
+             mock.patch.object(lifecycle, "_prepare_windows_bootstrap", return_value="PRIVATE_SERIAL_FIXTURE") as prepare, \
              contextlib.redirect_stdout(io.StringIO()):
             lifecycle.preprovision(self.config)
         prepare.assert_called_once_with(self.config, transport)
-        confirm.assert_called_once_with(self.config, transport, "PRIVATE_SERIAL_FIXTURE")
         values = json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]
-        record.assert_called_once_with(self.config, "PRIVATE_SERIAL_FIXTURE")
-        self.assertNotIn("managementAdminPassword", values)
-        self.assertEqual(values["managementInitialSerialGeneration"]["value"], "INITIAL_SERIAL_GENERATION_FIXTURE")
-        self.assertNotIn("PRIVATE_SERIAL_FIXTURE", json.dumps(values))
+        self.assertEqual(values["managementAdminPassword"]["value"], "PRIVATE_SERIAL_FIXTURE")
+        self.assertNotIn("PRIVATE_SERIAL_FIXTURE", json.dumps(values["configuration"]))
 
     def test_preprovision_passes_the_verified_broker_mode_as_a_boolean(self):
         self.config["credentialBroker"]["zoneRedundant"] = "auto"
@@ -293,7 +299,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_monitoring_cap_failure_clears_core_inputs_and_preserves_cleanup_state(self):
         """上限設定に失敗した場合は本体配備を止め、監視資源の撤去用記録を残す。"""
         lifecycle.protected_json(self.paths.parameters, {"fixture": "PRIVATE_FIXTURE"})
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": None}] * 4)
+        transport = self.preprovision_transport()
         cap_error = lifecycle.DeploymentError("Application Insights cap failed")
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
@@ -306,8 +312,10 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         self.assertFalse(self.paths.parameters.exists())
         self.assertTrue((self.paths.state / "latest.json").exists())
-        self.assertEqual([call["method"] for call in transport.calls], ["GET"] * 4)
-        self.assertIn("/deployments/", transport.calls[-1]["path"])
+        self.assertEqual([call["method"] for call in transport.calls], ["GET"] * 5)
+        self.assertIn("/deployments/", transport.calls[-2]["path"])
+        self.assertTrue(transport.calls[-1]["path"].endswith(
+            f"/Microsoft.Insights/components/appi-{self.config['resourceStem']}?api-version=2020-02-02"))
         self.assertFalse(transport.mutations())
 
     def test_arm_token_selects_subscription_only_and_verifies_returned_directory(self):
@@ -337,14 +345,13 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_public_configuration_and_secret_parameters_are_separate(self):
         secret_inputs = {
-            "sshPublicKey": "SYNTHETIC_SSH_PUBLIC_KEY",
+            "managementAdminPassword": "SYNTHETIC_SSH_BOOTSTRAP_PASSWORD",
             "l7IngressSecret": "PRIVATE_INGRESS_SECRET_FIXTURE",
         }
         values = lifecycle.parameters(self.config, "core", secrets=secret_inputs)["parameters"]
         public = json.dumps(values["configuration"]["value"])
-        self.assertNotIn("SYNTHETIC_SSH_PUBLIC_KEY", public)
+        self.assertNotIn("SYNTHETIC_SSH_BOOTSTRAP_PASSWORD", public)
         self.assertNotIn("PRIVATE_INGRESS_SECRET_FIXTURE", public)
-        self.assertNotIn("sshPublicKeyFile", public)
         for name, value in secret_inputs.items():
             self.assertEqual(values[name]["value"], value)
         self.assertEqual(values["phase"]["value"], "core")
@@ -361,7 +368,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(actual["serviceLocations"], {
             "keyVault": "japaneast", "apimVault": "japaneast", "certificateVault": "japaneast", "apim": "japaneast",
             **dict.fromkeys(ai_accounts, "eastus2")})
-        self.assertNotIn("sshPublicKeyFile", json.dumps(actual))
 
     def test_registered_providers_only_read_and_never_register(self):
         with mock.patch.object(lifecycle, "run", return_value={"registrationState": "Registered"}) as run, \
@@ -386,11 +392,11 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_failed_monitoring_preparation_removes_secret_parameters_but_keeps_cleanup_state(self):
         parameter_path, state_path = self.paths.parameters, self.paths.state / "latest.json"
         lifecycle.protected_json(parameter_path, {"fixture": "PREVIOUS_SECRET_FIXTURE"})
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": None}] * 4)
+        transport = self.preprovision_transport()
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
              mock.patch.object(lifecycle, "capacity_preflight"), \
-             mock.patch.object(lifecycle, "load_secret_inputs", return_value={"sshPublicKey": "NEW_SECRET_FIXTURE"}), \
+             mock.patch.object(lifecycle, "load_secret_inputs", return_value={"managementAdminPassword": "NEW_SECRET_FIXTURE"}), \
              mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
              mock.patch.object(lifecycle, "configure_app_insights_cap", side_effect=lifecycle.DeploymentError("mock cap failure")):
             with self.assertRaisesRegex(lifecycle.DeploymentError, "mock cap failure"):
@@ -408,22 +414,23 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
              mock.patch.object(lifecycle, "capacity_preflight"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
-             mock.patch.object(lifecycle, "load_secret_inputs", return_value={"sshPublicKey": "LOCAL_ONLY_FIXTURE"}), \
+             mock.patch.object(lifecycle, "_prepare_windows_bootstrap", return_value="LOCAL_ONLY_FIXTURE"), \
              mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()) as deploy, \
              mock.patch.object(lifecycle, "configure_app_insights_cap"):
             lifecycle.preprovision(self.config)
         deploy.assert_called_once_with(self.config,
                                        retained_policy_ids=[], preserve_collection=False, preserve_agent_content_export=False,
+                                       app_insights_local_auth_disabled=False,
                                        diagnostic_setting_properties=mock.ANY)
         state = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertEqual(state["resourceGroupNames"], self.config["resourceGroupNames"])
         self.assertNotIn("LOCAL_ONLY_FIXTURE", state_path.read_text(encoding="utf-8"))
         parameters = json.loads(parameter_path.read_text(encoding="utf-8"))["parameters"]
         self.assertEqual(parameters["phase"]["value"], "core")
-        self.assertEqual(parameters["sshPublicKey"]["value"], "LOCAL_ONLY_FIXTURE")
+        self.assertEqual(parameters["managementAdminPassword"]["value"], "LOCAL_ONLY_FIXTURE")
         self.assertEqual(parameters["existingNetworkSecurityGroupNames"]["value"], [])
         self.assertEqual(parameters["existingRouteTableRoutes"]["value"],
-                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in ("agw", "apim", "vm", "portal", "certificate", "broker")})
+                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in ("agw", "apim", "management", "portal", "acme", "broker", "build")})
         self.assertEqual(transport.responses, [])
 
     def test_retry_with_disabled_deleted_zero_policies_reaches_core_parameters(self):
@@ -431,12 +438,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         policy = '/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.Storage/storageAccounts/fixture/blobServices/default/containers/audit/immutabilityPolicies/default'
         previous = {'immutabilityMode': 'Disabled', 'retentionInDays': 2557,
                     'immutabilityPolicyIds': [policy]}
-        response = {'statusCode': 200, 'headers': {},
-                    'body': {'properties': {'outputs': {'auditStorage': {'value': previous}}}}}
         absent_policy = {'statusCode': 200, 'headers': {}, 'body': {'properties': {
             'state': 'Deleted', 'immutabilityPeriodSinceCreationInDays': 0}}}
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": None}] * 3 + [response, absent_policy] +
-                                      [{'statusCode': 404, 'headers': {}, 'body': None}] * 18)
+        transport = self.preprovision_with_storage(previous, absent_policy)
         with mock.patch.object(lifecycle, 'local_preflight'), mock.patch.object(lifecycle, 'azure_preflight'), \
              mock.patch.object(lifecycle, 'register_providers'), mock.patch.object(lifecycle, 'ArmTransport', return_value=transport), \
              mock.patch.object(lifecycle, 'capacity_preflight'), \
@@ -446,10 +450,12 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         deploy.assert_called_once_with(self.config,
                                        retained_policy_ids=[], preserve_collection=False, preserve_agent_content_export=False,
+                                       app_insights_local_auth_disabled=False,
                                        diagnostic_setting_properties=mock.ANY)
         params = json.loads(self.paths.parameters.read_text(encoding="utf-8"))['parameters']
         self.assertEqual(params['phase']['value'], 'core')
         self.assertFalse(transport.mutations())
+        self.assertFalse(transport.responses)
 
     def test_reapply_preserves_the_existing_foundry_content_export(self):
         ids = lifecycle.log_privacy_resource_ids(self.config)
@@ -467,6 +473,12 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             "id": ids["export"], "properties": {"enable": True, "destination": {"resourceId": ids["storage"]},
                 "tableNames": [*lifecycle.EXPORT_TABLES, lifecycle.ARCHIVE["agentContentTable"]]},
         }})
+        app_insights = next(i for i, path in enumerate(paths) if path.endswith(
+            f"/Microsoft.Insights/components/appi-{self.config['resourceStem']}?api-version=2020-02-02"))
+        transport.responses[app_insights] = {"statusCode": 200, "body": {
+            "id": paths[app_insights].split("?", 1)[0], "properties": {"DisableLocalAuth": True},
+            "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"]},
+        }}
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
              mock.patch.object(lifecycle, "capacity_preflight"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
@@ -476,8 +488,10 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         self.assertTrue(deploy.call_args.kwargs["preserve_collection"])
         self.assertTrue(deploy.call_args.kwargs["preserve_agent_content_export"])
+        self.assertTrue(deploy.call_args.kwargs["app_insights_local_auth_disabled"])
         entries = json.loads(self.paths.parameters.read_text())["parameters"]
         self.assertTrue(entries["preserveAgentContentExport"]["value"])
+        self.assertTrue(entries["appInsightsLocalAuthDisabled"]["value"])
         self.assertFalse(transport.responses)
 
     def test_existing_locked_audit_ids_reach_monitoring_without_disabling_new_protection(self):
@@ -488,10 +502,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
                   'insights-logs-gatewaylogs/immutabilityPolicies/default')
         previous = {'immutabilityMode': 'Locked', 'retentionInDays': 2557,
                     'immutabilityPolicyIds': [policy]}
-        response = {'statusCode': 200, 'headers': {},
-                    'body': {'properties': {'outputs': {'auditStorage': {'value': previous}}}}}
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": None}] * 3 + [response, response_policy('Locked')] +
-                                      [{'statusCode': 404, 'headers': {}, 'body': None}] * 18)
+        transport = self.preprovision_with_storage(previous, response_policy('Locked'))
         with mock.patch.object(lifecycle, 'local_preflight'), mock.patch.object(lifecycle, 'azure_preflight'), \
              mock.patch.object(lifecycle, 'register_providers'), mock.patch.object(lifecycle, 'ArmTransport', return_value=transport), \
              mock.patch.object(lifecycle, 'capacity_preflight'), \
@@ -502,11 +513,13 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         deploy.assert_called_once_with(self.config,
                                        retained_policy_ids=[policy], preserve_collection=False, preserve_agent_content_export=False,
+                                       app_insights_local_auth_disabled=False,
                                        diagnostic_setting_properties=mock.ANY)
         # 監視で保護を揃えた後のnative coreは、LockedへのPUTをしない。
         params = json.loads(self.paths.parameters.read_text(encoding="utf-8"))['parameters']
         self.assertFalse(params['manageAuditImmutabilityPolicies']['value'])
         self.assertEqual(params['retainedAuditImmutabilityPolicyIds']['value'], [])
+        self.assertFalse(transport.responses)
 
     def test_locked_audit_protection_cannot_be_downgraded_even_with_other_missing_policies(self):
         self.config['monitoring']['auditImmutabilityMode'] = 'Disabled'
@@ -565,8 +578,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
                        f"databases/{database_name}")
         database = {"id": resource_id, "name": database_name, "type": "Microsoft.Sql/servers/databases",
                     "location": self.config["location"], "tags": {
-                        "product": self.config["productName"], "environment": self.config["environmentName"],
-                        "azd-env-name": self.config["environmentName"],
+                        "azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"],
                     }, "properties": {"status": "Online", "zoneRedundant": False}}
         for mode in (False, True):
             database["properties"]["zoneRedundant"] = mode
@@ -810,8 +822,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         settings = {'Microsoft.WindowsAzure.ApiManagement.Gateway.Protocols.Server.Http2': 'true',
                     'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls11': 'false'}
         body = {'id': scope, 'name': name, 'type': 'Microsoft.ApiManagement/service', 'location': self.config['location'],
-                'tags': {'product': self.config['productName'], 'environment': self.config['environmentName'],
-                         'azd-env-name': self.config['environmentName']},
+                'tags': {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']},
                 'properties': {'provisioningState': 'Succeeded', 'hostnameConfigurations': [domain], 'customProperties': settings}}
         transport = ScriptedTransport([{'statusCode': 200, 'body': {'value': [{'name': name}]}},
                                        {'statusCode': 200, 'body': body}])

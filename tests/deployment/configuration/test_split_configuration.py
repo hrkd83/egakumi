@@ -113,13 +113,12 @@ class SplitConfigurationTests(unittest.TestCase):
             ):
                 self.sources(**{owner: {"management": {"loginAssignments": []}}})
 
-    def test_references_resolve_from_the_enterprise_parameters_directory(self):
+    def test_azure_dns_ids_and_provider_tenant_are_preserved(self):
         dns = {key: value for key, value in fixture()["certificate"].items()
                if key in ("azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases")}
         graph_options = {"displayName": "Synthetic Graph", "pool": {"count": 1, "capacity": 1}}
         result = self.sources(
-            {"certificate": {"mode": "dnsPlugin"}, "credentialProviders": {"graphDelegated": graph_options},
-             "management": {"sshPublicKeyFile": "secrets/key.pub"}},
+            {"certificate": {"mode": "dnsPlugin"}, "credentialProviders": {"graphDelegated": graph_options}},
             {"certificate": dns,
              "tenantId": "99999999-9999-4999-8999-999999999999",
              "credentialProviders": {"graphDelegated": {
@@ -128,32 +127,7 @@ class SplitConfigurationTests(unittest.TestCase):
         # AzureのリソースIDは端末上のファイルパスへ変換しない。
         self.assertEqual(result["certificate"]["azureDnsManagedIdentityResourceId"], dns["azureDnsManagedIdentityResourceId"])
         self.assertEqual(result["certificate"]["azureDnsSubscriptionId"], dns["azureDnsSubscriptionId"])
-        self.assertEqual(result["management"]["sshPublicKeyFile"], str(self.parameters.parent / "secrets/key.pub"))
         self.assertEqual(result["credentialProviders"][0]["oauthTenantId"], result["tenantId"])
-
-    def test_combined_internal_configuration_remains_supported(self):
-        self.write(self.parameters, {"management": {"sshPublicKeyFile": "key.pub"}})
-        result = load_configuration_source(self.parameters)
-        self.assertEqual(result["management"]["sshPublicKeyFile"], str(self.parameters.parent / "key.pub"))
-
-    def test_parameters_cannot_override_standard_local_paths(self):
-        with self.assertRaisesRegex(ConfigurationError, "sshPublicKeyFile"):
-            self.sources(parameters={"management": {"sshPublicKeyFile": "secrets/alternate.pub"}})
-
-    def test_standard_paths_cannot_leave_the_environment_secrets_directory(self):
-        for value in ("../secrets/key.pub", "secrets/../key.pub", "/secrets/key.pub", "secrets/nested/key.pub"):
-            with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, "management.sshPublicKeyFile"):
-                self.sources(options={"management": {"sshPublicKeyFile": value}})
-
-    def test_linked_standard_secrets_directory_is_rejected(self):
-        self.parameters.parent.mkdir()
-        self.options.parent.mkdir()
-        try:
-            (self.parameters.parent / "secrets").symlink_to(self.options.parent, target_is_directory=True)
-        except (NotImplementedError, OSError):
-            self.skipTest("Creating directory links is unavailable on this platform")
-        with self.assertRaisesRegex(ConfigurationError, "symbolic links"):
-            self.sources(options={"management": {"sshPublicKeyFile": "secrets/key.pub"}})
 
     def test_unknown_manifest_metadata_is_rejected(self):
         with self.assertRaisesRegex(ConfigurationError, "unsupported field.*configFiles"):
@@ -202,11 +176,9 @@ class SplitConfigurationTests(unittest.TestCase):
                 loaded = load_configuration(self.parameters)
                 self.assertEqual(loaded["services"]["projectDisplayName"], "egakumi")
                 self.assertTrue(loaded["services"]["grantApimFoundryModelsAccess"])
-                self.assertEqual(loaded["management"]["sshPublicKeyFile"], str(self.parameters.parent / "secrets/management-ssh.pub"))
                 arm = build_bicep_configuration(loaded)
                 self.assertNotIn("configFile", arm)
                 self.assertNotIn("$schema", arm)
-                self.assertNotIn("sshPublicKeyFile", arm["management"])
                 self.assertNotIn("pluginArgumentsFile", arm["certificate"])
 
     def test_project_defaults_use_egakumi_display_name(self):

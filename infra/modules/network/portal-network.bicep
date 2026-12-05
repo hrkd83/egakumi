@@ -9,9 +9,8 @@ param tags object
 param registryId string
 param vnetId string
 param pepSubnetId string
-param managementPrefix string
-param managementNsgName string
-param managementPrivateIp string
+param buildPrefix string = ''
+param buildNsgName string = ''
 param portalNsgName string
 param portalPrefix string
 param brokerPrefix string
@@ -20,11 +19,15 @@ param firewallPolicyName string
 param pepNsgName string
 param auditPrefix string = ''
 param auditNsgName string = ''
+param auditIndexPrefix string = ''
+param auditIndexNsgName string = ''
 // 環境の認証URLからホスト部分を取り出して、Firewallの宛先に使います。
 var entraLoginHost = split(az.environment().authentication.loginEndpoint, '/')[2]
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
+var buildRules = loadJsonContent('nsg/build-rules.json').groups
 var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
 var auditEnabled = !empty(auditPrefix)
+var buildEnabled = !empty(buildPrefix)
 
 // NSGには固定の初期集合を登録し、構築資材のCIDR・割当IPだけを宛先に差し込みます。
 
@@ -34,24 +37,24 @@ module endpoint 'registry-private-link.bicep' = {
 }
 var registryPrivateIps = endpoint.outputs.privateIps
 resource pepNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: pepNsgName }
-resource managementNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: managementNsgName }
+resource buildNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = if (buildEnabled) { name: buildNsgName }
 resource portalNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: portalNsgName }
 resource brokerNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: brokerNsgName }
 resource registryIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: pepNsg
-  name: 'allow-aca-acr-https-ingress'
-  properties: allowRule('allow-aca-acr-https-ingress', nsgPriorities.groups.pep.rules['allow-aca-acr-https-ingress'].priority, 'Inbound', 'Tcp', [portalPrefix, brokerPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  name: 'allow-portal-broker-acr-https-ingress'
+  properties: allowRule('allow-portal-broker-acr-https-ingress', nsgPriorities.groups.pep.rules['allow-portal-broker-acr-https-ingress'].priority, 'Inbound', 'Tcp', [portalPrefix, brokerPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
 }
-resource managementRegistryIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
+resource buildRegistryIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (buildEnabled) {
   parent: pepNsg
   dependsOn: [registryIn]
-  name: 'allow-mgmt-vm-acr-https-ingress'
-  properties: allowRule('allow-mgmt-vm-acr-https-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-acr-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  name: 'allow-build-acr-https-ingress'
+  properties: allowRule('allow-build-acr-https-ingress', buildRules.pep['allow-build-acr-https-ingress'].priority, 'Inbound', 'Tcp', [buildPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
 }
-resource runnerRegistryAccess 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
-  parent: managementNsg
+resource buildRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (buildEnabled) {
+  parent: buildNsg
   name: 'allow-acr-https-egress'
-  properties: allowRule('allow-acr-https-egress', nsgPriorities.groups.management.rules['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  properties: allowRule('allow-acr-https-egress', buildRules.build['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [buildPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
 }
 resource portalRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: portalNsg
@@ -65,28 +68,46 @@ resource brokerRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRule
 }
 
 resource auditNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = if (auditEnabled) { name: auditNsgName }
+resource auditIndexNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = if (auditEnabled) { name: auditIndexNsgName }
 resource auditRegistryIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
   parent: pepNsg
-  name: 'allow-audit-acr-https-ingress'
-  properties: allowRule('allow-audit-acr-https-ingress', auditPriorities.pep['allow-audit-acr-https-ingress'].priority, 'Inbound', 'Tcp', [auditPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
-  dependsOn: [registryIn, managementRegistryIn]
+  name: 'allow-relay-index-acr-https-ingress'
+  properties: allowRule('allow-relay-index-acr-https-ingress', auditPriorities.pep['allow-relay-index-acr-https-ingress'].priority, 'Inbound', 'Tcp', [auditPrefix, auditIndexPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  dependsOn: [registryIn, buildRegistryIn]
 }
 resource auditRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
   parent: auditNsg
   name: 'allow-acr-https-egress'
-  properties: allowRule('allow-acr-https-egress', auditPriorities.audit['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [auditPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+  properties: allowRule('allow-acr-https-egress', auditPriorities.relay['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [auditPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
+}
+resource auditIndexRegistryOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditIndexNsg
+  name: 'allow-acr-https-egress'
+  properties: allowRule('allow-acr-https-egress', auditPriorities.index['allow-acr-https-egress'].priority, 'Outbound', 'Tcp', [auditIndexPrefix], map(registryPrivateIps, ip => '${ip}/32'), ['443']).properties
 }
 resource auditInboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
   parent: auditNsg
   name: 'deny-any-ingress'
-  properties: denyProperties('Inbound', auditPriorities.audit['deny-any-ingress'].priority)
+  properties: denyProperties('Inbound', auditPriorities.relay['deny-any-ingress'].priority)
   dependsOn: [auditRegistryOut]
 }
 resource auditOutboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
   parent: auditNsg
   name: 'deny-any-egress'
-  properties: denyProperties('Outbound', auditPriorities.audit['deny-any-egress'].priority)
+  properties: denyProperties('Outbound', auditPriorities.relay['deny-any-egress'].priority)
   dependsOn: [auditInboundDeny]
+}
+resource auditIndexInboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditIndexNsg
+  name: 'deny-any-ingress'
+  properties: denyProperties('Inbound', auditPriorities.index['deny-any-ingress'].priority)
+  dependsOn: [auditIndexRegistryOut]
+}
+resource auditIndexOutboundDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (auditEnabled) {
+  parent: auditIndexNsg
+  name: 'deny-any-egress'
+  properties: denyProperties('Outbound', auditPriorities.index['deny-any-egress'].priority)
+  dependsOn: [auditIndexInboundDeny]
 }
 
 resource policy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
@@ -103,34 +124,6 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: acaPlatformNetworkRules([portalPrefix, brokerPrefix])
-      }
-      {
-        name: 'portal-runner'
-        priority: 300
-        ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
-        action: { type: 'Allow' }
-        rules: [{
-          name: 'allow-mgmt-vm-github-docker-node-build'
-          ruleType: 'ApplicationRule'
-          sourceAddresses: [managementPrefix]
-          protocols: [{ protocolType: 'Https', port: 443 }]
-          targetFqdns: [
-            'github.com'
-            '*.github.com'
-            '*.githubusercontent.com'
-            'registry.npmjs.org'
-            'nodejs.org'
-            'api.nuget.org'
-            'mcr.microsoft.com'
-            '*.data.mcr.microsoft.com'
-            'auth.docker.io'
-            'registry-1.docker.io'
-            'production.cloudflare.docker.com'
-            'production.cloudfront.docker.com'
-            '*.r2.cloudflarestorage.com'
-          ]
-          terminateTLS: false
-        }]
       }
       {
         name: 'portal-platform-and-probe'

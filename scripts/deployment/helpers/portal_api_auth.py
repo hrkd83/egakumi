@@ -5,6 +5,7 @@ import secrets
 
 from .key_vault_naming import application_vault_name, application_vault_origin
 from .private_permissions import check_private_permissions
+from .tags import managed_resource_tags
 
 SECRET = 'core-portal-api-auth-key'
 CONTENT_TYPE = 'application/x-egakumi-portal-api-auth-key'
@@ -72,7 +73,7 @@ def ensure_initial_key(config, workspace, transport, save_json):
         generation = secrets.token_hex(16)
         record = {**binding, 'generation': generation, 'status': 'requested'}
         save_json(path, record)
-        body = {'tags': {**TAGS, GENERATION: generation}, 'properties': {
+        body = {'tags': {**managed_resource_tags(config, 'svc', deployment='script'), **TAGS, GENERATION: generation}, 'properties': {
             'value': secrets.token_urlsafe(32), 'contentType': CONTENT_TYPE, 'attributes': {'enabled': True}}}
         created = transport.request('PUT', url, body=body)
         if created['statusCode'] not in (200, 201, 202):

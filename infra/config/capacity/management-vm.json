@@ -1,15 +1,15 @@
 {
   "$schema": "./capacity.schema.json",
-  "$comment": "閉域の保守とコンテナビルド用のVM・ディスク・機能要件。",
+  "$comment": "人用Windows管理VMのサイズ・OSイメージ・ディスク・機能要件。",
   "common": {
     "management": {
-      "vmSize": "Standard_D2as_v6",
-      "diskControllerType": "NVMe",
+      "vmSize": "Standard_D2s_v5",
+      "diskControllerType": "SCSI",
       "imageReference": {
-        "publisher": "Canonical",
-        "offer": "ubuntu-24_04-lts",
-        "sku": "server",
-        "version": "24.04.202610160"
+        "publisher": "MicrosoftWindowsServer",
+        "offer": "WindowsServer",
+        "sku": "2022-datacenter-azure-edition-hotpatch",
+        "version": "latest"
       },
       "osDiskSizeGB": 128,
       "osDiskSku": "StandardSSD_LRS",

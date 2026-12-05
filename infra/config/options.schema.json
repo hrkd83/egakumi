@@ -394,20 +394,20 @@
             "ImageDefault",
             "AutomaticByPlatform"
           ],
-          "default": "ImageDefault"
+          "default": "AutomaticByPlatform"
         },
         "patchMode": {
           "type": "string",
           "enum": [
-            "ImageDefault",
+            "AutomaticByOS",
             "AutomaticByPlatform"
           ],
-          "default": "ImageDefault",
-          "description": "Linuxの更新方式。ImageDefaultはイメージ既定、AutomaticByPlatformはAzure管理の自動更新。"
+          "default": "AutomaticByPlatform",
+          "description": "Windowsの更新方式。AutomaticByOSはWindows Update、AutomaticByPlatformはAzure管理の自動更新。"
         },
         "imageReference": {
           "type": "object",
-          "description": "現時点の自動構築はCanonical/ubuntu-24_04-lts/server（Ubuntu 24.04 LTS amd64、固定version）に対応。別ディストリビューションは非対応。idで承認済みcustom imageを記入する形式もありますが、現在は互換性を自動確認できず配備前に停止します。"
+          "description": "Windows Server 2022 Datacenter Azure Edition Hotpatch x64 Gen2（Desktop Experience）。latestを配備前に実版へ解決します。"
         },
         "vmSize": {
           "type": "string",
@@ -426,11 +426,6 @@
         "encryptionAtHost": {
           "type": "boolean",
           "default": true
-        },
-        "sshPublicKeyFile": {
-          "type": "string",
-          "pattern": "^(?:\\./)?secrets/[A-Za-z0-9][A-Za-z0-9._-]*$",
-          "description": "管理VMのSSH公開鍵の標準ファイル名。選択した環境のparamsの親フォルダーを基準にします。"
         }
       },
       "additionalProperties": false

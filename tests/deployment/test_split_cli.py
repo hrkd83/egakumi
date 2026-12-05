@@ -63,9 +63,6 @@ class SplitCliTests(unittest.TestCase):
         self.parameters["services"]["apimInstanceId"] = "abc123"
         bind_dns_subscription(self.parameters["certificate"], SUBSCRIPTION)
         self.parameters["certificate"]["azureDnsManagedIdentityResourceId"] = DNS_IDENTITY
-        # 企業固有の参照はparamsだけに置きます。標準configの配置や合成先が
-        # 異なるフォルダーでも、同じSSH参照とDNS用IDを保持することを調べます。
-        self.options["management"]["sshPublicKeyFile"] = "secrets/nonexistent-management.pub"
         self.config = self.config_directory / "options.json"
         self.source = self.parameter_directory / "params.local.json"
         self.config.write_text(json.dumps(self.options))
@@ -92,7 +89,7 @@ class SplitCliTests(unittest.TestCase):
         rendered = json.loads(output.read_text())
         self.assertNotIn("configFile", rendered)
         self.assertNotIn("$schema", rendered)
-        self.assertNotIn("sshPublicKeyFile", rendered["management"])
+        self.assertEqual(rendered["management"]["imageReference"]["publisher"], "MicrosoftWindowsServer")
         self.assertNotIn("pluginArgumentsFile", rendered["certificate"])
         self.assertEqual(rendered["certificate"]["azureDnsSubscriptionId"], SUBSCRIPTION)
         self.assertEqual(rendered["certificate"]["azureDnsManagedIdentityResourceId"], DNS_IDENTITY)

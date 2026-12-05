@@ -17,6 +17,8 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment.helpers import portal_image as image
+from deployment.helpers import build_worker
+from tests.support.build_worker_fixtures import BuildArm, registry
 from deployment.helpers.apim_document_contract import DOCUMENT_API_VERSION
 
 DIGEST = 'sha256:' + 'a' * 64
@@ -28,9 +30,10 @@ PRINCIPAL = '12345678-1234-4234-8234-123456789006'
 def fixture():
     config = {'subscriptionId': '12345678-1234-4234-8234-123456789000',
               'tenantId': '12345678-1234-4234-8234-123456789001',
-              'resourceStem': 'test-sample', 'resourceGroupNames': {'maint': 'rg-test-sample-maint', 'svc': 'rg-test-sample-svc'}}
+              'resourceStem': 'test-sample', 'productName': 'sample', 'environmentName': 'test', 'location': 'japaneast',
+              'tags': {}, 'resourceGroupNames': {'maint': 'rg-test-sample-maint', 'svc': 'rg-test-sample-svc', 'nw': 'rg-test-sample-nw'}}
     base = '/subscriptions/' + config['subscriptionId']
-    vm = base + '/resourceGroups/rg-test-sample-maint/providers/Microsoft.Compute/virtualMachines/vm-test-sample-mgmt'
+    vm = base + '/resourceGroups/rg-test-sample-maint/providers/Microsoft.Compute/virtualMachines/vm-test-sample-management'
     state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},
              'outputs': {'portal': {'registryName': 'acrtestsample'}, 'managementVm': {'id': vm}}}
     return config, state
@@ -40,45 +43,10 @@ def response(body=None, status=200):
     return {'statusCode': status, 'body': copy.deepcopy(body or {})}
 
 
-class BuildTransport:
-    def __init__(self, *, failed=False, pending=False, cleanup_failed=False, lost_submit=False):
+class BuildTransport(BuildArm):
+    def __init__(self, **kwargs):
         config, state = fixture()
-        self.targets = image.build_targets(config, state)
-        self.calls, self.present, self.roles = [], set(), {}
-        self.failed, self.pending, self.cleanup_failed, self.lost_submit = failed, pending, cleanup_failed, lost_submit
-        if pending:
-            self.present.add(self.targets['commandId'])
-
-    def request(self, method, path, body=None):
-        self.calls.append((method, path, copy.deepcopy(body)))
-        target = path.split('?')[0]
-        if method == 'GET':
-            if target == self.targets['vmId']:
-                return response({'id': target, 'location': 'japaneast', 'identity': {'principalId': PRINCIPAL}})
-            if target == self.targets['registryId']:
-                return response({'id': target, 'properties': {'creationDate': '2026-01-01T00:00:00.1234567Z', 'loginServer': self.targets['registryServer']}})
-            if target not in self.present:
-                return response({'error': {'code': 'ResourceNotFound'}}, 404)
-            if image.owned_build_command(target, self.targets['commandId']):
-                value = {'status': 'failed', 'stage': 'image-build'} if self.failed else {
-                    'status': 'built', 'sourceSha256': SOURCE_HASH, 'imageDigest': DIGEST}
-                state = 'Running' if self.pending else 'Failed' if self.failed else 'Succeeded'
-                return response({'properties': {'instanceView': {'executionState': state,
-                    'exitCode': 1 if self.failed else 0, 'output': image.MARKER + json.dumps(value)}}})
-            return response({'id': target, 'properties': self.roles.get(target, {})})
-        if method == 'PUT':
-            self.present.add(target)
-            if '/roleAssignments/' in target:
-                self.roles[target] = body['properties']
-            if self.lost_submit and '/runCommands/' in target:
-                raise TimeoutError('lost response')
-            return response(status=201)
-        if method == 'DELETE':
-            if self.cleanup_failed and '/roleAssignments/' in target:
-                return response(status=403)
-            self.present.discard(target)
-            return response(status=204)
-        raise AssertionError((method, path))
+        super().__init__(config, image.build_targets(config, state), SOURCE_HASH, image.MARKER, **kwargs)
 
 
 def build(transport, **kwargs):
@@ -88,6 +56,9 @@ def build(transport, **kwargs):
 
 
 class PortalImageTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(build_worker, '_key', return_value='synthetic-public-key'))
+
     def test_actual_run_command_json_includes_base64_and_escape_overhead_in_size_limit(self):
         config, state = fixture()
         targets = image.build_targets(config, state)
@@ -308,10 +279,11 @@ class PortalImageTests(unittest.TestCase):
 
     def test_targets_use_portal_output_without_requiring_credential_broker(self):
         config, state = fixture()
+        state['outputs'].pop('managementVm', None)
         targets = image.build_targets(config, state)
-        self.assertTrue(targets['commandId'].endswith('/runCommands/build-portal'))
+        self.assertEqual(targets['repository'], 'portal')
         state['outputs']['portal']['registryName'] = 'different'
-        with self.assertRaisesRegex(ValueError, 'management VM and registry'):
+        with self.assertRaisesRegex(ValueError, 'configured build registry'):
             image.build_targets(config, state)
 
     def run_guest_extraction(self, data, folder, *, received_data=None):
@@ -407,7 +379,7 @@ class PortalImageTests(unittest.TestCase):
     def test_receipt_reuse_requires_success_same_source_and_cleanup(self):
         config, state = fixture()
         targets = image.build_targets(config, state)
-        receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'commandId': targets['commandId'] + '-0123456789ab',
+        receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'workerPurpose': targets['repository'],
                    'imageDigest': DIGEST, 'temporaryResourcesRemoved': True,
                    'registryGeneration': {'resourceId': targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'}}
         with tempfile.TemporaryDirectory() as directory:
@@ -415,7 +387,7 @@ class PortalImageTests(unittest.TestCase):
             path.write_text(json.dumps(receipt))
             self.assertEqual(image.reusable_image(config, state, SOURCE_HASH, path, transport=BuildTransport()), DIGEST)
             for field, invalid in (('status', 'failed'), ('sourceSha256', 'other'), ('temporaryResourcesRemoved', False),
-                                   ('imageDigest', 'latest'), ('commandId', targets['commandId'] + '-other-task')):
+                                   ('imageDigest', 'latest'), ('workerPurpose', 'credential-broker')):
                 path.write_text(json.dumps({**receipt, field: invalid}))
                 self.assertIsNone(image.reusable_image(config, state, SOURCE_HASH, path, transport=BuildTransport()))
 
@@ -427,7 +399,7 @@ class PortalImageTests(unittest.TestCase):
         for implementation in (image, credential_image):
             targets = implementation.build_targets(config, state)
             generation = {'resourceId': targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'}
-            receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'commandId': targets['commandId'],
+            receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'workerPurpose': targets['repository'],
                        'imageDigest': DIGEST, 'temporaryResourcesRemoved': True, 'registryGeneration': generation}
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'receipt.json'
@@ -436,12 +408,11 @@ class PortalImageTests(unittest.TestCase):
                                                ('absent', 404, None)):
                     path.write_text(json.dumps(receipt))
                     transport = mock.Mock()
-                    transport.request.return_value = response({'id': targets['registryId'], 'properties': {
-                        'loginServer': targets['registryServer'], 'creationDate': created}}, status)
+                    transport.request.return_value = response(registry(targets, created), status)
                     with self.subTest(implementation=implementation.__name__, registry=name):
                         actual = implementation.reusable_image(config, state, SOURCE_HASH, path, transport=transport)
                         self.assertEqual(actual, DIGEST if name == 'same' else None)
-                        transport.request.assert_called_once_with('GET', targets['registryId'] + '?api-version=2023-07-01')
+                        transport.request.assert_called_once_with('GET', targets['registryId'] + '?api-version=2025-11-01')
                 path.write_text(json.dumps({key: value for key, value in receipt.items() if key != 'registryGeneration'}))
                 transport = mock.Mock()
                 self.assertIsNone(implementation.reusable_image(config, state, SOURCE_HASH, path, transport=transport))
@@ -456,7 +427,7 @@ class PortalImageTests(unittest.TestCase):
         for implementation in (image, credential_image):
             targets = implementation.build_targets(config, state)
             generation = {'resourceId': targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'}
-            receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'commandId': targets['commandId'],
+            receipt = {'status': 'built', 'sourceSha256': SOURCE_HASH, 'workerPurpose': targets['repository'],
                        'imageDigest': DIGEST, 'temporaryResourcesRemoved': True, 'registryGeneration': generation}
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'receipt.json'
@@ -479,14 +450,19 @@ class PortalImageTests(unittest.TestCase):
         self.assertTrue(records[-1]['temporaryResourcesRemoved'])
         self.assertEqual(records[-1]['registryGeneration'], {'resourceId': transport.targets['registryId'].casefold(), 'createdAt': '2026-01-01T00:00:00.1234567Z'})
         puts = [(path, body) for method, path, body in transport.calls if method == 'PUT']
-        self.assertEqual(len(puts), 2)
-        self.assertTrue(puts[0][1]['properties']['roleDefinitionId'].endswith('/' + image.ACR_PUSH))
-        self.assertNotEqual(puts[1][0].split('?')[0], transport.targets['commandId'])
-        script = puts[1][1]['properties']['source']['script']
+        _, role = next(item for item in puts if '/roleAssignments/' in item[0])
+        self.assertTrue(role['properties']['roleDefinitionId'].endswith('/' + build_worker.ACR_WRITER))
+        self.assertTrue(role['properties']['condition'].endswith("StringEqualsIgnoreCase 'portal'))"))
+        self.assertNotIn('credential-broker', role['properties']['condition'])
+        operation, payload = next(item for item in puts if '/runCommands/work?' in item[0])
+        self.assertNotIn('-management/', operation)
+        script = payload['properties']['source']['script']
         self.assertIn('CORE_PORTAL_IMAGE_RESULT=', script)
         self.assertIn('/portal:', script)
-        self.assertIn('egakumi-portal-image.lock', script)
-        self.assertIn('--password-stdin', script)
+        self.assertIn('egakumi-private-image.lock', script)
+        self.assertNotIn('--password-stdin', script)
+        _, pushed = next(item for item in puts if '/runCommands/push?' in item[0])
+        self.assertIn('--password-stdin', pushed['properties']['source']['script'])
         self.assertNotIn('__SOURCE_BASE64__', script)
         self.assertNotIn('MICROSOFT_CLIENT_SECRET', script)
         self.assertFalse(any('/roleDefinitions/' in path for method, path, body in transport.calls if method != 'GET'))
@@ -500,19 +476,53 @@ class PortalImageTests(unittest.TestCase):
                 self.assertFalse(transport.present)
                 self.assertTrue(records[-1]['temporaryResourcesRemoved'])
                 self.assertEqual(records[-1]['status'], 'failed')
+                self.assertFalse(any(method == 'PUT' and ('/roleAssignments/' in path or '/runCommands/push?' in path)
+                                     for method, path, _ in transport.calls))
 
-    def test_pending_run_is_not_restarted_or_deleted(self):
+    def test_pending_work_reaches_wait_limit_without_duplicate_start(self):
         transport = BuildTransport(pending=True)
-        with self.assertRaisesRegex(ValueError, 'still pending'):
+        clock = [0]
+        def pause(seconds):
+            clock[0] += seconds
+        with self.assertRaisesRegex(ValueError, 'wait limit'):
+            build(transport, timeout=15, monotonic=lambda: clock[0], sleep=pause)
+        self.assertEqual(sum(method == 'PUT' and '/runCommands/work?' in path for method, path, _ in transport.calls), 1)
+        self.assertFalse(transport.present)
+
+    def test_build_report_without_matching_local_image_never_grants_write(self):
+        class WrongImageTransport(BuildTransport):
+            def request(self, method, path, body=None):
+                result = super().request(method, path, body)
+                if method == 'GET' and '/runCommands/work?' in path:
+                    result['body']['properties']['instanceView']['output'] = image.MARKER + json.dumps({
+                        'status': 'local-image', 'sourceSha256': SOURCE_HASH, 'imageId': 'latest'})
+                return result
+
+        transport = WrongImageTransport()
+        with self.assertRaisesRegex(ValueError, 'verified local image ID'):
             build(transport)
-        self.assertEqual([method for method, path, body in transport.calls], ['GET'])
+        self.assertFalse(any(method == 'PUT' and ('/roleAssignments/' in path or '/runCommands/push?' in path)
+                             for method, path, _ in transport.calls))
+        self.assertFalse(transport.present)
+
+    def test_failed_push_revokes_writer_and_removes_worker(self):
+        transport, records = BuildTransport(push_failed=True), []
+        with self.assertRaisesRegex(ValueError, 'image-push'):
+            build(transport, record=lambda item: records.append(copy.deepcopy(item)))
+        paths = [(method, path.split('?', 1)[0]) for method, path, _ in transport.calls]
+        receipt = records[-1]
+        self.assertLess(paths.index(('PUT', receipt['temporaryRoleId'])),
+                        paths.index(('PUT', receipt['workerId'] + '/runCommands/push')))
+        self.assertIn(('DELETE', receipt['temporaryRoleId']), paths)
+        self.assertTrue(receipt['temporaryResourcesRemoved'])
+        self.assertFalse(transport.present)
 
     def test_cleanup_failure_is_reported_and_previous_role_is_recovered(self):
         transport, records = BuildTransport(cleanup_failed=True), []
         with self.assertRaisesRegex(ValueError, 'cleanup did not finish'):
             build(transport, record=lambda item: records.append(copy.deepcopy(item)))
         self.assertFalse(records[-1]['temporaryResourcesRemoved'])
-        self.assertEqual(records[-1]['cleanupErrors'], ['Remove temporary AcrPush'])
+        self.assertIn(records[-1]['temporaryRoleId'], transport.present)
         transport.cleanup_failed = False
         self.assertEqual(build(transport, prior_receipt=records[-1]), DIGEST)
         self.assertFalse(transport.present)

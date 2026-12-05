@@ -9,7 +9,8 @@ import tempfile
 from unittest import TestCase, mock
 import uuid
 
-from deployment.helpers import certificate_image, certificate_jobs as jobs
+from deployment.helpers import build_worker, certificate_image, certificate_jobs as jobs
+from tests.support.build_worker_fixtures import BuildArm, registry
 from deployment.helpers.paths import LocalPaths
 
 
@@ -42,8 +43,8 @@ class CertificateJobTests(TestCase):
         validation_zone_id = (f'/subscriptions/{dns_subscription}'
                               '/resourceGroups/rg-fixture-dns/providers/Microsoft.Network/dnszones/acme.example.com')
         self.config = {'subscriptionId': synthetic_id(7), 'tenantId': synthetic_id(8),
-                       'location': 'testregion', 'resourceStem': 'fixture',
-                       'resourceGroupNames': {'svc': 'rg-fixture-svc', 'maint': 'rg-fixture-maint'},
+                       'location': 'testregion', 'resourceStem': 'fixture', 'productName': 'fixture', 'environmentName': 'test',
+                       'tags': {}, 'resourceGroupNames': {'svc': 'rg-fixture-svc', 'maint': 'rg-fixture-maint', 'nw': 'rg-fixture-nw'},
                        'certificate': {'certificateName': 'public-tls', 'contactEmail': 'build@example.com',
                                        'azureDnsSubscriptionId': dns_subscription,
                                        'azureDnsValidationZoneResourceId': validation_zone_id,
@@ -53,10 +54,10 @@ class CertificateJobTests(TestCase):
                        'portal': {'publicHostName': 'portal.example.com'}}
         self.subscription = '/subscriptions/' + self.config['subscriptionId']
         svc = self.subscription + '/resourceGroups/rg-fixture-svc'
-        self.vm = self.subscription + '/resourceGroups/rg-fixture-maint/providers/Microsoft.Compute/virtualMachines/vm-fixture-mgmt'
+        self.vm = self.subscription + '/resourceGroups/rg-fixture-maint/providers/Microsoft.Compute/virtualMachines/vm-fixture-management'
         env = svc + '/providers/Microsoft.App/managedEnvironments/cae-fixture-certificate'
         registry = svc + '/providers/Microsoft.ContainerRegistry/registries/acrfixture'
-        storage_name, vault_name = 'certfixture', 'kv-fixture-tls'
+        storage_name, vault_name = 'stfixturecert', 'kv-fixture-tls'
         storage = svc + '/providers/Microsoft.Storage/storageAccounts/' + storage_name
         self.vault_origin = f'https://{vault_name}.vault.azure.net'
         id_scope = svc + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
@@ -81,7 +82,7 @@ class CertificateJobTests(TestCase):
                                             'azureDnsValidationZoneResourceId': validation_zone_id,
                                             'azureDnsChallengeAliases': {'gateway.example.com': 'gateway.acme.example.com',
                                                                          'portal.example.com': 'portal.acme.example.com'}}}
-        self.outputs = {'managementVm': {'id': self.vm}, 'certificateBootstrap': bootstrap}
+        self.outputs = {'certificateBootstrap': bootstrap}
         self.target = jobs._targets(self.config, self.outputs)
         self.job = self.target['tlsJobId']
         self.image = jobs._job_image(self.target, bootstrap['imageDigest'])
@@ -90,7 +91,10 @@ class CertificateJobTests(TestCase):
 
     @staticmethod
     def save(path, state):
-        path.touch(mode=0o600, exist_ok=True)
+        if not path.exists():
+            from deployment.helpers.private_permissions import protect_new_path
+            path.touch(mode=0o600)
+            protect_new_path(path)
         path.write_text(json.dumps(state), encoding='utf-8')
 
     def job_definition(self):
@@ -137,7 +141,7 @@ class CertificateJobTests(TestCase):
                      'properties': {'template': self.job_definition()['properties']['template'], 'status': 'Succeeded'}}
             return arm(200, {'value': [other, exact]}) if '/executions?' in path else arm(200, exact)
         transport.request.side_effect = request
-        with mock.patch.object(jobs, 'read_private_receipt', side_effect=lambda _, __, record, *_args, **_kw: self.receipt(record['attemptId'])):
+        with mock.patch.object(jobs, 'read_private_receipt', side_effect=lambda _config, _target, _transport, record, *_args, **_kw: self.receipt(record['attemptId'])):
             result = jobs.run_certificate_action(self.config, self.outputs, transport, self.save, workspace=self.workspace,
                 mode='tls', action='initial', monotonic=self.time, sleep=self.time.sleep, timeout=20, operation_id='a' * 32)
             saved = json.loads((self.workspace.state / 'certificate-job-tls-initial.json').read_text())
@@ -255,43 +259,39 @@ class CertificateJobTests(TestCase):
         transport.request.assert_not_called()
         save.assert_not_called()
 
-    def test_private_receipt_chunks_are_bound_and_temp_role_and_commands_removed(self):
+    def test_private_receipt_chunks_are_bound_and_worker_is_removed(self):
         container = self.target['receiptContainerName']
-        transport = mock.Mock()
         payload = self.receipt('a' * 32)
         payload['result']['publicCertificate'] += 'A' * 3500
         encoded = json.dumps(payload).encode()
         scope = self.target['storageAccountId'] + '/blobServices/default/containers/' + container
-        cloud = {}
-        role = None
-        def request(method, path, body=None):
-            nonlocal role
-            resource = path.split('?', 1)[0]
-            if resource == self.vm:
-                return arm(200, {'id': self.vm, 'identity': {'principalId': synthetic_id(13)}, 'location': 'testregion'})
-            if method == 'GET':
-                return arm(200, cloud[resource]) if resource in cloud else arm(404)
-            if method == 'DELETE':
-                cloud.pop(resource)
-                return arm(204)
-            if '/roleAssignments/' in path:
-                role = resource
-                cloud[resource] = {'id': resource, 'properties': {**body['properties'], 'scope': scope}}
-            else:
-                offset = int(resource.rsplit('-', 1)[1], 16)
-                self.assertIn(json.dumps(container), body['properties']['source']['script'])
-                result = jobs.VM_RESULT + json.dumps({'offset': offset, 'length': len(encoded),
-                    'chunk': base64.b64encode(encoded[offset:offset + 1800]).decode(),
-                    'sha256': hashlib.sha256(encoded).hexdigest()})
-                cloud[resource] = {'id': resource, 'properties': {**body['properties'],
-                    'instanceView': {'executionState': 'Succeeded', 'exitCode': 0, 'output': result}}}
-            return arm(201)
-        transport.request.side_effect = request
-        self.assertEqual(jobs.read_private_receipt(self.target, transport, {'mode': 'tls', 'attemptId': 'a' * 32}, mock.Mock(),
-                                                   monotonic=self.time, sleep=self.time.sleep), payload)
-        self.assertTrue(role.startswith(scope + '/providers/Microsoft.Authorization/roleAssignments/'))
-        self.assertEqual(cloud, {})
-        self.assertGreaterEqual(sum(call.args[0] == 'PUT' for call in transport.request.call_args_list), 3)
+        targets = certificate_image.targets(self.config, {'outputs': self.outputs})
+
+        class Transport(BuildArm):
+            def request(inner, method, path, body=None):
+                response = super().request(method, path, body)
+                resource = path.split('?', 1)[0]
+                if method == 'PUT' and '/runCommands/receipt-' in resource:
+                    offset = int(resource.rsplit('-', 1)[1], 16)
+                    self.assertIn(json.dumps(container), body['properties']['source']['script'])
+                    result = jobs.VM_RESULT + json.dumps({'offset': offset, 'length': len(encoded),
+                        'chunk': base64.b64encode(encoded[offset:offset + 1800]).decode(),
+                        'sha256': hashlib.sha256(encoded).hexdigest()})
+                    inner.resources[resource]['properties']['instanceView']['output'] = result
+                return response
+
+        transport = Transport(self.config, targets, 'b' * 64, certificate_image.MARKER)
+        with mock.patch.object(build_worker, '_key', return_value='synthetic-public-key'):
+            self.assertEqual(jobs.read_private_receipt(self.config, self.target, transport,
+                {'mode': 'tls', 'attemptId': 'a' * 32}, mock.Mock(), monotonic=self.time, sleep=self.time.sleep), payload)
+        role_path, assignment = next((path, body['properties']) for method, path, body in transport.calls
+                                     if method == 'PUT' and '/roleAssignments/' in path)
+        self.assertTrue(role_path.startswith(scope + '/providers/Microsoft.Authorization/roleAssignments/'))
+        self.assertIn("receipts/" + "a" * 32 + ".json", assignment['condition'])
+        self.assertIn("!(SubOperationMatches{'Blob.List'})", assignment['condition'])
+        self.assertTrue(assignment['roleDefinitionId'].endswith('/' + build_worker.BLOB_READER))
+        self.assertFalse(transport.present)
+        self.assertNotIn(self.vm, {path.split('?', 1)[0] for _, path, _ in transport.calls})
 
     def test_start_projects_the_execution_template_from_the_azure_job_definition(self):
         job = self.job_definition()
@@ -322,48 +322,17 @@ class CertificateJobTests(TestCase):
             jobs._template(job, self.target, 'initial', {}, 'a' * 32, self.image)
 
     def test_private_registry_requirements_are_verified_without_enabling_bypass(self):
-        value = {'sku': {'name': 'Premium'}, 'properties': {'adminUserEnabled': False,
-            'publicNetworkAccess': 'Disabled', 'networkRuleBypassOptions': 'None', 'dataEndpointEnabled': True,
-            'roleAssignmentMode': 'LegacyRegistryPermissions', 'policies': {'azureADAuthenticationAsArmPolicy': {'status': 'enabled'}}}}
+        targets = certificate_image.targets(self.config, {'outputs': self.outputs})
+        value = registry(targets)
         certificate_image.ensure_private_registry(value)
         for key, setting in (('networkRuleBypassOptions', 'AzureServices'),
-                             ('roleAssignmentMode', 'AbacRepositoryPermissions')):
+                             ('roleAssignmentMode', 'LegacyRegistryPermissions')):
             with self.subTest(key=key):
                 original = value['properties'][key]
                 value['properties'][key] = setting
-                with self.assertRaisesRegex(ValueError, 'private registry configuration'):
+                with self.assertRaisesRegex(ValueError, 'private registry requires'):
                     certificate_image.ensure_private_registry(value)
                 value['properties'][key] = original
-
-    def test_interrupted_build_recovers_only_exact_finished_command_and_role(self):
-        target = certificate_image.targets(self.config, {'outputs': self.outputs})
-        command = target['commandId'] + '-' + 'a' * 12
-        role = target['registryId'] + '/providers/Microsoft.Authorization/roleAssignments/' + synthetic_id(15)
-        record = {'commandId': command, 'status': 'building', 'sourceSha256': 'b' * 64,
-                  'temporaryRoleId': role, 'temporaryResourcesRemoved': False}
-        cloud = {
-            self.vm: {'id': self.vm, 'identity': {'principalId': synthetic_id(13)}},
-            command: {'id': command, 'properties': {'instanceView': {'executionState': 'Succeeded', 'exitCode': 0,
-                       'output': certificate_image.MARKER + json.dumps({'status': 'built',
-                                    'sourceSha256': 'b' * 64, 'imageDigest': 'sha256:' + 'd' * 64})}}},
-            role: {'id': role, 'properties': {'scope': target['registryId'], 'principalId': synthetic_id(13),
-                   'roleDefinitionId': self.subscription + '/providers/Microsoft.Authorization/roleDefinitions/' +
-                   certificate_image.credential_image.ACR_PUSH}},
-        }
-        transport = mock.Mock()
-        def request(method, path, _=None):
-            resource = path.split('?', 1)[0]
-            if method == 'DELETE':
-                cloud.pop(resource)
-                return arm(204)
-            return arm(200, cloud[resource]) if resource in cloud else arm(404)
-        transport.request.side_effect = request
-        result = certificate_image._reconcile_build(self.config, target, record, transport, mock.Mock(),
-                                                     monotonic=self.time, sleep=self.time.sleep)
-        self.assertEqual(set(cloud), {self.vm})
-        self.assertEqual(result['imageDigest'], 'sha256:' + 'd' * 64)
-        self.assertTrue(result['temporaryResourcesRemoved'])
-        self.assertTrue(all(call.args[0] in ('GET', 'DELETE') for call in transport.request.call_args_list))
 
     def test_initial_orchestration_deploys_only_after_private_image_is_approved(self):
         with mock.patch.object(certificate_image, 'build_or_reuse', return_value='sha256:' + 'd' * 64) as build, \

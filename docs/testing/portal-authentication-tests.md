@@ -1,6 +1,6 @@
 # Portal認証とGateway OBOの構築・受入試験
 
-[APIのフェデレーション資格情報](../setup/06-entra-api.md)、[Portalアプリの登録](../setup/08-entra-portal.md)、[Portal個別配備](../setup/13-deploy-portal.md)の受入に使います。
+[APIのフェデレーション資格情報](../setup/06-entra-api.md)、[Portalアプリの登録](../setup/08-entra-portal.md)、[Portal個別配備](../setup/11-deploy-portal.md)の受入に使います。
 
 ## ローカルで確認する契約
 

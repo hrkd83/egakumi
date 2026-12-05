@@ -22,7 +22,7 @@ module caIdentities './identities.bicep' = {
   scope: resourceGroup(idResourceGroup)
   params: {
     location: location
-    ownershipTags: ownershipTags
+    ownershipTags: union(ownershipTags, { module: 'id' })
     identityNames: [
       'id-${resourceStem}-firewall-ca'
       'id-${resourceStem}-ca-scheduler'

@@ -1,14 +1,12 @@
-"""App実構築出力からのclient単独配備と、失敗時の境界を確認する。"""
+"""App の実構築出力から作る保守台帳と失敗時の境界を確認する。"""
 import copy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
-from tests import REPOSITORY
-
-ROOT = REPOSITORY
 from deployment.helpers import management_client_assets as assets
+from deployment.helpers.management_inventory import validate_inventory
 from deployment import lifecycle
 from tests.support.management_fixtures import client_core_outputs
 
@@ -23,37 +21,24 @@ def fixture():
     targets = assets._expected_targets(config)
     expected = targets['portal']
     outputs = {'managementMaintenance': copy.deepcopy(expected)}
-    template = {'parameters': {'inventory': {'type': 'secureObject'}}, 'resources': [
-        {'type': 'Microsoft.Compute/virtualMachines/runCommands', 'name': 'prepare-maintenance-client'}]}
-    return config, state, outputs, template
+    return config, state, outputs
 
 
 class AssetTransport:
-    def __init__(self, config, state, *, failed=False, active=False):
+    def __init__(self, config, state, *, os_type='Windows'):
         self.config, self.inventory, self.calls = config, state['outputs']['managementClientInventory'], []
-        self.failed, self.active, self.submitted = failed, active, False
+        self.os_type = os_type
         self.environments = assets.expected_maintenance_environments(config, state)
         self.targets = assets._expected_targets(config)
 
     def request(self, method, path, body=None):
         self.calls.append((method, path, body))
         target = path.split('?', 1)[0]
-        tags = {'product': self.config['productName'], 'environment': self.config['environmentName'], 'azd-env-name': self.config['environmentName']}
+        tags = {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']}
         resource_type = target.split('/providers/')[-1].rsplit('/', 1)[0]
-        if '/Microsoft.Resources/deployments/' in target:
-            if method == 'PUT':
-                self.submitted = True
-                return {'statusCode': 202, 'body': {}}
-            return {'statusCode': 200, 'body': {'properties': {'provisioningState': 'Failed' if self.failed else 'Succeeded'}}}
-        if '/runCommands/' in target:
-            if not self.submitted and not self.active:
-                return {'statusCode': 404, 'body': {}}
-            return {'statusCode': 200, 'body': {'id': target, 'type': 'Microsoft.Compute/virtualMachines/runCommands', 'tags': tags,
-                'properties': {'instanceView': {'executionState': 'Running' if self.active else 'Succeeded', 'exitCode': 0,
-                    'output': '{"status":"client-prepared","runtimeVerified":false}\n'}}}}
         if target == self.inventory['managementVmId']:
             return {'statusCode': 200, 'body': {'id': target, 'type': 'Microsoft.Compute/virtualMachines', 'tags': tags,
-                'identity': {'principalId': self.inventory['managementPrincipalId']}, 'properties': {'provisioningState': 'Succeeded'}}}
+                'identity': {'principalId': self.inventory['managementPrincipalId']}, 'properties': {'provisioningState': 'Succeeded', 'storageProfile': {'osDisk': {'osType': self.os_type}}}}}
         if '/connectionPolicies/' in target:
             return {'statusCode': 200, 'body': {'id': target, 'properties': {'connectionType': 'Proxy'}}}
         if '/Microsoft.Sql/servers/' in target:
@@ -68,17 +53,8 @@ class AssetTransport:
 
 
 class ManagementClientAssetTests(unittest.TestCase):
-    def test_local_compilation_uses_the_shared_windows_aware_runner(self):
-        config, state, outputs, template = fixture()
-        assets._client_template.cache_clear()
-        self.addCleanup(assets._client_template.cache_clear)
-        with mock.patch.object(lifecycle, 'run', return_value=template) as run:
-            self.assertEqual(assets._client_template(), template)
-        run.assert_called_once_with(['az', 'bicep', 'build', '--file',
-            str(assets.REPOSITORY / 'infra/modules/management/management-maintenance-client.bicep'), '--stdout'])
-
     def test_missing_or_foreign_core_inventory_is_not_inferred_from_names(self):
-        config, state, outputs, _ = fixture()
+        config, state, _ = fixture()
         for bad in ({}, {'outputs': {}}, {**state, 'subscriptionId': 'other'}):
             with self.subTest(state=bad), self.assertRaises(ValueError):
                 assets.management_client_inventory(config, bad)
@@ -87,16 +63,16 @@ class ManagementClientAssetTests(unittest.TestCase):
             assets.management_client_inventory(config, state)
 
     def test_other_app_scope_is_rejected_before_any_azure_calls(self):
-        config, state, outputs, template = fixture()
+        config, state, outputs = fixture()
         outputs['managementMaintenance']['jobIds'] = ['/another/job']
         transport = mock.Mock()
         with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, 'another constructed scope'):
             assets.update_management_client_assets(config, state, outputs, transport,
-                component='portal', template=template, repository=Path(root))
+                component='portal', repository=Path(root))
         transport.request.assert_not_called()
 
     def test_sql_target_requires_the_constructed_user_database_and_alias(self):
-        config, state, outputs, _ = fixture()
+        config, state, outputs = fixture()
         for invalid in ('master', 'another-database', 'credentials'):
             changed = copy.deepcopy(outputs)
             changed['managementMaintenance']['sqlDatabaseIds'] = [outputs['managementMaintenance']['sqlDatabaseIds'][0].rsplit('/', 1)[0] + '/' + invalid]
@@ -110,8 +86,25 @@ class ManagementClientAssetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'alias'):
             assets.management_client_inventory(config, swapped)
 
+    def test_maintenance_inventory_rejects_invalid_sql_ids_and_duplicates(self):
+        config, state, _ = fixture()
+        baseline = state['outputs']['managementClientInventory']
+        for component, targets in assets._expected_targets(config).items():
+            baseline, _ = assets._merge_outputs(config, baseline, {'managementMaintenance': targets}, component)
+        self.assertEqual(validate_inventory(baseline), baseline)
+        base, original = baseline['sqlDatabases']
+        for replacement in (
+            {**base, 'id': base['id'].rsplit('/', 1)[0] + '/master'},
+            {**base, 'id': base['id'].replace(baseline['subscriptionId'], baseline['tenantId'])},
+            {**base, 'alias': original['alias']},
+            {**base, 'id': original['id']},
+            {**base, 'id': base['id'] + ';TrustServerCertificate=yes'},
+        ):
+            with self.assertRaisesRegex(ValueError, 'duplicate, foreign or system database'):
+                validate_inventory({**baseline, 'sqlDatabases': [replacement, original]})
+
     def test_core_gateway_portal_inventory_merge_is_additive_and_idempotent(self):
-        config, state, outputs, _ = fixture()
+        config, state, _ = fixture()
         original = copy.deepcopy(state['outputs']['managementClientInventory'])
         combined = copy.deepcopy(original)
         for component in ('gateway', 'portal', 'gateway', 'portal'):
@@ -123,7 +116,7 @@ class ManagementClientAssetTests(unittest.TestCase):
         self.assertEqual(state['outputs']['managementClientInventory'], original)
 
     def test_split_environment_requires_both_core_ids_and_exact_gateway_scope(self):
-        config, state, _, template = fixture()
+        config, state, _ = fixture()
         invalid = copy.deepcopy(state)
         invalid['outputs']['managementClientInventory']['environments'].pop()
         with self.assertRaisesRegex(ValueError, 'both required'):
@@ -134,12 +127,10 @@ class ManagementClientAssetTests(unittest.TestCase):
             assets.management_client_inventory(config, invalid)
         outputs = {'managementMaintenance': assets._expected_targets(config)['gateway']}
         transport = AssetTransport(config, state)
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json'):
-            self.assertEqual(assets.update_management_client_assets(config, state, outputs, transport,
-                component='gateway', template=template, repository=Path(root))['clientPrepared'], True)
-        _, path, payload = next(call for call in transport.calls if call[0] == 'PUT')
-        self.assertIn('/resourceGroups/rg-test-fixture-maint/', path)
-        self.assertEqual(payload['properties']['parameters']['inventory']['value']['environments'],
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json') as record:
+            self.assertTrue(assets.update_management_client_assets(config, state, outputs, transport,
+                component='gateway', repository=Path(root))['inventoryRecorded'])
+        self.assertEqual(record.call_args.args[1]['inventory']['environments'],
                          state['outputs']['managementClientInventory']['environments'])
         transport = AssetTransport(config, state)
         original = transport.request
@@ -153,11 +144,11 @@ class ManagementClientAssetTests(unittest.TestCase):
         transport.request = wrong_parent
         with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, 'outside the constructed ACA'):
             assets.update_management_client_assets(config, state, outputs, transport,
-                component='gateway', template=template, repository=Path(root))
+                component='gateway', repository=Path(root))
         self.assertFalse(any(method == 'PUT' for method, path, body in transport.calls))
 
     def test_sql_redirect_policy_is_rejected_before_client_asset_changes(self):
-        config, state, outputs, template = fixture()
+        config, state, outputs = fixture()
         transport = AssetTransport(config, state)
         original = transport.request
         def request(method, path, body=None):
@@ -168,11 +159,11 @@ class ManagementClientAssetTests(unittest.TestCase):
         transport.request = request
         with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, 'TCP1433 Proxy'):
             assets.update_management_client_assets(config, state, outputs, transport,
-                component='portal', template=template, repository=Path(root))
+                component='portal', repository=Path(root))
         self.assertFalse(any(method == 'PUT' for method, path, body in transport.calls))
 
     def test_portal_outside_the_expected_aca_stops_client_preparation(self):
-        config, state, outputs, template = fixture()
+        config, state, outputs = fixture()
         transport = AssetTransport(config, state)
         original_request = transport.request
 
@@ -185,11 +176,11 @@ class ManagementClientAssetTests(unittest.TestCase):
         transport.request = request
         with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, 'outside the constructed ACA'):
             assets.update_management_client_assets(config, state, outputs, transport,
-                component='portal', template=template, repository=Path(root))
+                component='portal', repository=Path(root))
         self.assertFalse(any(method == 'PUT' for method, path, body in transport.calls))
 
     def test_sql_initialization_excludes_portal_until_application_exists(self):
-        config, state, outputs, _ = fixture()
+        config, state, outputs = fixture()
         outputs['managementMaintenance']['applicationIds'] = []
         merged, additions = assets._merge_outputs(config, state['outputs']['managementClientInventory'], outputs, 'portal')
         self.assertEqual(merged['applications'], state['outputs']['managementClientInventory']['applications'])
@@ -197,7 +188,7 @@ class ManagementClientAssetTests(unittest.TestCase):
 
     def test_unrelated_storage_in_the_same_monitor_group_and_unknown_container_are_rejected(self):
         for change in ('other-storage', 'other-container', 'other-workspace-id', 'other-vm-principal'):
-            config, state, outputs, template = fixture()
+            config, state, outputs = fixture()
             inventory = state['outputs']['managementClientInventory']
             if change == 'other-storage':
                 inventory['auditStorage'][0]['id'] = inventory['auditStorage'][0]['id'].rsplit('/', 1)[0] + '/stunrelatedfixture'
@@ -210,59 +201,30 @@ class ManagementClientAssetTests(unittest.TestCase):
             transport = mock.Mock()
             with tempfile.TemporaryDirectory() as root, self.subTest(change=change), self.assertRaises(ValueError):
                 assets.update_management_client_assets(config, state, outputs, transport,
-                    component='portal', template=template, repository=Path(root))
+                    component='portal', repository=Path(root))
             transport.request.assert_not_called()
 
-    def test_success_deploys_only_the_client_in_maint_and_records_protected_inventory(self):
-        config, state, outputs, template = fixture()
+    def test_records_windows_inventory_in_protected_workspace_without_arm_writes(self):
+        config, state, outputs = fixture()
         original = copy.deepcopy(state)
         transport = AssetTransport(config, state)
         with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json') as record:
             result = assets.update_management_client_assets(config, state, outputs, transport,
-                component='portal', template=template, repository=Path(root))
-            self.assertEqual(result, {'clientPrepared': True, 'runtimeVerified': False})
-            self.assertTrue(all(path.is_relative_to(Path(root).resolve() / '.local/test') for path, value in (call.args for call in record.call_args_list)))
-            saved = next(value for path, value in (call.args for call in record.call_args_list) if path.name == 'management-client-inventory.json')
+                component='portal', repository=Path(root))
+            self.assertEqual(result, {'inventoryRecorded': True, 'runtimeVerified': False})
+            path, saved = record.call_args.args
+            self.assertEqual(path, Path(root).resolve() / '.local/test/state/management-client-inventory.json')
             self.assertEqual(saved['inventory']['jobs'], outputs['managementMaintenance']['jobIds'])
-        writes = [call for call in transport.calls if call[0] == 'PUT']
-        self.assertEqual(len(writes), 1)
-        _, path, payload = writes[0]
-        self.assertIn('/resourceGroups/rg-test-fixture-maint/providers/Microsoft.Resources/deployments/', path)
-        self.assertEqual(payload['properties']['mode'], 'Incremental')
-        self.assertEqual(payload['properties']['template'], template)
-        self.assertEqual(payload['properties']['parameters']['inventory']['value']['applications'], outputs['managementMaintenance']['applicationIds'])
+        self.assertTrue(all(method == 'GET' for method, _, _ in transport.calls))
         self.assertEqual(state, original)
-        self.assertTrue(transport.calls[-1][1].endswith('&$expand=instanceView'))
 
-    def test_active_guest_operation_stops_without_submission_or_checkpoint(self):
-        config, state, outputs, template = fixture()
-        transport = AssetTransport(config, state, active=True)
+    def test_linux_vm_does_not_advance_windows_inventory(self):
+        config, state, outputs = fixture()
+        transport = AssetTransport(config, state, os_type='Linux')
         with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json') as record:
-            with self.assertRaisesRegex(ValueError, 'still active'):
+            with self.assertRaisesRegex(ValueError, 'VM instance identity'):
                 assets.update_management_client_assets(config, state, outputs, transport,
-                    component='portal', template=template, repository=Path(root))
-        self.assertFalse(any(method == 'PUT' for method, path, body in transport.calls))
-        record.assert_not_called()
-
-    def test_failed_client_deployment_does_not_advance_inventory_checkpoint(self):
-        config, state, outputs, template = fixture()
-        transport = AssetTransport(config, state, failed=True)
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json') as record:
-            with self.assertRaisesRegex(ValueError, 'asset deployment failed'):
-                assets.update_management_client_assets(config, state, outputs, transport,
-                    component='portal', template=template, repository=Path(root))
-            self.assertEqual(record.call_count, 1)
-            self.assertEqual(record.call_args.args[1]['status'], 'planned')
-
-    def test_broad_resource_template_is_rejected_without_submission(self):
-        config, state, outputs, template = fixture()
-        template['resources'].append({'type': 'Microsoft.Network/routeTables'})
-        transport = AssetTransport(config, state)
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(lifecycle, 'protected_json') as record:
-            with self.assertRaisesRegex(ValueError, 'only its protected runCommand'):
-                assets.update_management_client_assets(config, state, outputs, transport,
-                    component='portal', template=template, repository=Path(root))
-        self.assertFalse(any(method == 'PUT' for method, path, body in transport.calls))
+                    component='portal', repository=Path(root))
         record.assert_not_called()
 
 

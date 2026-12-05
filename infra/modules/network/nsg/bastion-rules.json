@@ -45,7 +45,7 @@
         "destination": ["tag:VirtualNetwork"],
         "destinationPorts": ["8080", "5701"]
       },
-      "allow-target-vm-egress": {
+      "allow-management-egress": {
         "designRecordId": "N-BASTION-OUT-TARGET",
         "direction": "Outbound",
         "priority": 100,
@@ -53,7 +53,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": ["literal:*"],
-        "destination": ["tag:VirtualNetwork"],
+        "destination": ["subnet:management"],
         "destinationPorts": ["22", "3389"]
       },
       "allow-azure-cloud-egress": {

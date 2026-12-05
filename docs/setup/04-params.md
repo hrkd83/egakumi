@@ -45,6 +45,7 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `network.addressSpaces` | IP計画のVNetアドレス範囲をCIDRの配列で指定 |
 | `network.subnetPrefixes` | ひな型にある各サブネットのCIDRをIP計画に合わせる。VNetの範囲内で重複のない値を使用 |
 | `network.subnetPrefixes.bastion` | Bastion 用の重複のない `/26`。この区画に `AzureBastionSubnet` を作成 |
+| `management.rdpSourceCidrs` | `private` では承認済み踏み台が送信元になるIPv4 CIDRを指定する。`bastion` では空配列 |
 | `gateway.publicHostName`、`portal.publicHostName` | GatewayとPortalの公開FQDN。ホスト名のみを記入 |
 | `services.publisherName`、`services.publisherEmail` | APIM発行者の表示名とメールアドレス |
 | `monitoring.operatorEmailAddresses` | 監視通知先のメールアドレス。1件の場合も配列で指定 |
@@ -53,11 +54,11 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `management.bastionAllowedSourceCidrs` | Azure ポータルを開くブラウザーから Bastion の HTTPS 443 へ接続する際の、承認済み公開 IPv4 CIDR を1件以上指定。固定 IP 1 件の場合は `/32` |
 | `sqlAdministration.entraDbaGroupId`、`sqlAdministration.entraDbaGroupName` | 第01章で確認したSQL管理者グループのObject IDと表示名 |
 | `capacity` | 標準値を確認し、処理量に合わせて調整が必要な項目を変更 |
-| `tags.purpose` | リソースの用途タグ。導入先で指定がある場合に変更 |
+| `tags` | 任意の追加タグ。製品名は `azd-product`、環境名は `azd-env-name` に資材が設定 |
 
 [ひな型のVNet割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) · [環境別の容量入力](../reference/configuration/parameters.md#環境ごとに確定する容量)
 
-クラウドプロキシを使う場合は、Azure ポータルを開くブラウザーから Bastion 宛てに使う承認済み出口をネットワーク担当者と確認します。ブラウザーの IP 確認サイトが示す値は、そのブラウザーがサイトへ接続したときの出口です。宛先ごとに出口が変わる場合は、Bastion のホスト名に対するプロキシの通信ログで照合します。SSH 接続後は Bastion の監査ログに `ClientIpAddress` が記録されていれば、その値を照合できます。 [Bastion の接続要件](https://learn.microsoft.com/en-us/troubleshoot/azure/bastion/troubleshoot-connection-blocked-ports) · [Bastion 監査ログの列](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/microsoftazurebastionauditlogs)
+クラウドプロキシを使う場合は、Azure ポータルを開くブラウザーから Bastion 宛てに使う承認済み出口をネットワーク担当者と確認します。ブラウザーの IP 確認サイトが示す値は、そのブラウザーがサイトへ接続したときの出口です。宛先ごとに出口が変わる場合は、Bastion のホスト名に対するプロキシの通信ログで照合します。RDP 接続後は Bastion の監査ログに `ClientIpAddress` が記録されていれば、その値を照合できます。 [Bastion の接続要件](https://learn.microsoft.com/en-us/troubleshoot/azure/bastion/troubleshoot-connection-blocked-ports) · [Bastion 監査ログの列](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/microsoftazurebastionauditlogs)
 
 ### 証明書検証の公開DNS設定
 

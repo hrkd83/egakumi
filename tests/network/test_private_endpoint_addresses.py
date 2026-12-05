@@ -18,6 +18,8 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                        if item['type'] == 'Microsoft.Resources/deployments'}
         cls.services = deployments["[format('{0}-private-endpoints', variables('stem'))]"]
         cls.certificate = deployments["[format('{0}-certificate-network', variables('stem'))]"]
+        certificate_resources = cls.certificate['template']['resources']
+        cls.certificate_links = {name: certificate_resources[name]['properties'] for name in ('tlsVaultPe', 'blobPe')}
 
     @staticmethod
     def readers(resources):
@@ -43,22 +45,22 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertIn(f"reference({endpoint_id}, '2024-05-01').networkInterfaces", value)
                 self.assertIn("lambdaVariables('nic').id", value)
                 self.assertNotIn("-nic", value)
-        certificate_resources = self.certificate['template']['resources']
-        for reader_name, endpoint_name in (
-            ('vaultIps', 'tlsVaultPe'), ('blobIps', 'blobPe'),
-        ):
-            with self.subTest(reader=reader_name):
-                reader = certificate_resources[reader_name]
-                self.assertEqual(certificate_resources[endpoint_name]['type'], 'Microsoft.Network/privateEndpoints')
-                self.assertEqual(reader['dependsOn'], [endpoint_name])
+        for name, link in self.certificate_links.items():
+            with self.subTest(endpoint=name):
+                resources = link['template']['resources']
+                endpoint, = [resource for resource in resources if resource['type'] == 'Microsoft.Network/privateEndpoints']
+                reader, = self.readers(resources).values()
+                endpoint_id = f"resourceId('Microsoft.Network/privateEndpoints', {endpoint['name'][1:-1]})"
+                self.assertEqual(reader['dependsOn'], [f'[{endpoint_id}]'])
                 value = reader['properties']['parameters']['privateEndpointNicIds']['value']
-                self.assertEqual(value, f"[map(reference('{endpoint_name}').networkInterfaces, "
+                self.assertEqual(value, f"[map(reference({endpoint_id}, '{endpoint['apiVersion']}').networkInterfaces, "
                                         "lambda('nic', lambdaVariables('nic').id))]")
 
     def test_reader_only_reads_every_nic_and_every_ip_configuration(self):
-        readers = (self.readers(self.services['template']['resources'])
-                   | self.readers(self.certificate['template']['resources'].values()))
-        for reader in readers.values():
+        readers = list(self.readers(self.services['template']['resources']).values())
+        for link in self.certificate_links.values():
+            readers.extend(self.readers(link['template']['resources']).values())
+        for reader in readers:
             child = reader["properties"]["template"]
             self.assertEqual(child["resources"], [])
             self.assertEqual(child["parameters"]["privateEndpointNicIds"]["minLength"], 1)
@@ -85,16 +87,23 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             self.assertIn("resourceId('Microsoft.Resources/deployments', '" + reader_name + "')", value)
             self.assertIn(".outputs.privateIpsByNic.value", value)
             self.assertNotIn("Microsoft.Network/networkInterfaces", value)
+        for name, link in self.certificate_links.items():
+            with self.subTest(endpoint=name):
+                template = link['template']
+                reader, = self.readers(template['resources']).values()
+                value = template['outputs']['privateIps']['value']
+                self.assertIn("union(createArray(), flatten(", value)
+                self.assertIn(f"reference(resourceId('Microsoft.Resources/deployments', {reader['name'][1:-1]})", value)
+                self.assertIn('.outputs.privateIpsByNic.value', value)
+                self.assertNotIn('Microsoft.Network/networkInterfaces', value)
         certificate_resources = self.certificate['template']['resources']
         for rule_name in ('sharedRulesOnNsg', 'allow'):
             with self.subTest(rule=rule_name):
                 rule = certificate_resources[rule_name]
-                self.assertIn('vaultIps', rule['dependsOn'])
-                self.assertIn('blobIps', rule['dependsOn'])
-                self.assertIn("map(union(createArray(), flatten(reference('vaultIps').outputs.privateIpsByNic.value)), "
-                              "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
-                self.assertIn("map(union(createArray(), flatten(reference('blobIps').outputs.privateIpsByNic.value)), "
-                              "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
+                for name in self.certificate_links:
+                    self.assertIn(name, rule['dependsOn'])
+                    self.assertIn(f"map(reference('{name}').outputs.privateIps.value, "
+                                  "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
                 self.assertIn("map(parameters('registryPrivateIps'), "
                               "lambda('ip', format('{0}/32', lambdaVariables('ip'))))", rule['properties'])
 
@@ -125,15 +134,12 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 self.assertEqual(dns['properties']['privateDnsZoneConfigs'], zones)
 
     def test_vault_endpoints_share_the_private_dns_zone_with_distinct_vault_targets(self):
+        resources = self.services['template']['resources']
         bindings = (
-            (self.services['template']['resources'], 'kv', "[parameters('serviceResourceIds').keyVault]",
-             "[parameters('privateDnsZoneIds').keyVault]"),
-            (self.services['template']['resources'], 'kv-api', "[parameters('serviceResourceIds').apimVault]",
-             "[parameters('privateDnsZoneIds').keyVault]"),
-            (self.certificate['template']['resources'].values(), 'kv-tls', "[parameters('tlsVaultId')]",
-             "[parameters('vaultPrivateDnsZoneId')]"),
+            ('kv', "[parameters('serviceResourceIds').keyVault]"),
+            ('kv-api', "[parameters('serviceResourceIds').apimVault]"),
         )
-        for resources, suffix, target, zone_id in bindings:
+        for suffix, target in bindings:
             key = f"format('pe-{{0}}-{suffix}',"
             endpoint, = [resource for resource in resources if resource['type'] == 'Microsoft.Network/privateEndpoints'
                          and key in resource['name']]
@@ -143,7 +149,22 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             zone, = [resource for resource in resources if resource['type'].endswith('/privateDnsZoneGroups')
                      and key in resource['name']]
             self.assertEqual(zone['properties']['privateDnsZoneConfigs'], [
-                {'name': 'vault', 'properties': {'privateDnsZoneId': zone_id}}])
+                {'name': 'vault', 'properties': {'privateDnsZoneId': "[parameters('privateDnsZoneIds').keyVault]"}}])
+        tls_link = self.certificate_links['tlsVaultPe']
+        tls_parameters = tls_link['parameters']
+        self.assertEqual(tls_parameters['serviceId']['value'], "[parameters('tlsVaultId')]")
+        self.assertEqual(tls_parameters['groupId']['value'], 'vault')
+        self.assertEqual(tls_parameters['zoneId']['value'], "[parameters('vaultPrivateDnsZoneId')]")
+        tls_resources = tls_link['template']['resources']
+        endpoint, = [resource for resource in tls_resources if resource['type'] == 'Microsoft.Network/privateEndpoints']
+        connection, = endpoint['properties']['privateLinkServiceConnections']
+        self.assertEqual(connection['properties'], {
+            'privateLinkServiceId': "[parameters('serviceId')]",
+            'groupIds': ["[parameters('groupId')]"],
+        })
+        zone, = [resource for resource in tls_resources if resource['type'].endswith('/privateDnsZoneGroups')]
+        self.assertEqual(zone['properties']['privateDnsZoneConfigs'], [
+            {'name': "[parameters('groupId')]", 'properties': {'privateDnsZoneId': "[parameters('zoneId')]"}}])
         service_dns_zones = self.services['parameters']['privateDnsZoneIds']['value']
         self.assertEqual(self.certificate['parameters']['vaultPrivateDnsZoneId']['value'],
                          service_dns_zones[:-1] + '.keyVault]')

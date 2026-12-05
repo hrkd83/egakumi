@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from deployment import lifecycle
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import normalize_configuration
-from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
+from tests.support.configuration_fixtures import connection_fixture, fixture
 
 
 from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport, response_policy
@@ -36,13 +36,13 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         return {"statusCode": 200, "body": {
             "id": resource_id, "name": name, "type": "Microsoft.Network/networkSecurityGroups",
             "location": self.config["location"],
-            "tags": {"product": self.config["productName"], "environment": self.config["environmentName"],
-                     "azd-env-name": self.config["environmentName"], "custom-owner": "preserved"},
+            "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"],
+                     "deployment": "bicep", "module": "nw", "custom-owner": "preserved"},
             "properties": {"securityRules": [{"name": "existing-dynamic-rule", "properties": {"priority": 150}}]},
         }}
 
     def test_first_partial_and_repeated_up_only_read_owned_nsgs(self):
-        suffixes = ("agw", "apim", "pep", "vm", "portal", "certificate", "broker")
+        suffixes = ("agw", "apim", "pep", "management", "portal", "acme", "broker", "build")
         for present in ((), ("agw", "pep"), suffixes):
             responses = [self.nsg_response(suffix) if suffix in present else {"statusCode": 404, "body": None}
                          for suffix in suffixes]
@@ -63,13 +63,14 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
                 self.assertNotIn("existing-dynamic-rule", json.dumps(values))
                 self.assertEqual(responses, before)
 
-    def test_audit_nsg_is_preserved_on_resume(self):
+    def test_audit_nsgs_are_preserved_on_resume(self):
         config = copy.deepcopy(self.config)
-        config["network"]["subnetPrefixes"]["audit"] = "203.0.113.192/26"
-        audit = self.nsg_response("audit")
-        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 7 + [audit])
+        config["network"]["subnetPrefixes"]["relay"] = "203.0.113.192/26"
+        config["network"]["subnetPrefixes"]["index"] = "203.0.113.32/27"
+        audit_and_build = [self.nsg_response(suffix) for suffix in ("relay", "index", "build")]
+        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 7 + audit_and_build)
         self.assertEqual(lifecycle.discover_existing_network_security_groups(config, transport),
-                         [audit["body"]["name"]])
+                         [response["body"]["name"] for response in audit_and_build])
         self.assertFalse(transport.mutations())
 
     def test_unverified_identity_location_type_or_owner_stops_without_writes(self):
@@ -78,9 +79,9 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
             ("id", self.nsg_response("agw")["body"]["id"].replace(self.config["resourceGroupNames"]["nw"], "rg-other-nw")),
             ("name", "nsg-other-prod-agw"), ("type", "Microsoft.Network/routeTables"),
             ("location", "westus"), ("tags", {}),
-            ("tags", {"product": "other", "environment": "test", "azd-env-name": "test"}),
-            ("tags", {"product": self.config["productName"], "environment": "prod", "azd-env-name": "test"}),
-            ("tags", {"product": self.config["productName"], "environment": "test", "azd-env-name": "prod"}),
+            ("tags", {"azd-product": "other", "azd-env-name": "test"}),
+            ("tags", {"azd-product": self.config["productName"], "azd-env-name": "prod"}),
+            ("tags", {"azd-product": self.config["productName"], "deployment": "bicep", "module": "nw"}),
         ]
         for field, value in changes:
             response = self.nsg_response("agw")
@@ -151,9 +152,10 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
 
     def test_final_preprovision_generates_current_discovered_internal_parameter(self):
         expected = [f"nsg-{self.config['resourceStem']}-agw"]
-        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 4
-                                     + [self.nsg_response("agw")]
-                                     + [{"statusCode": 404, "body": None}] * 17)
+        transport = self.preprovision_transport()
+        response = self.nsg_response("agw")
+        index = transport.expected_get_paths.index(response["body"]["id"] + "?api-version=2025-01-01")
+        transport.responses[index] = response
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
                 mock.patch.object(lifecycle, "capacity_preflight"), \
@@ -164,7 +166,9 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         self.assertEqual(json.loads(self.paths.parameters.read_text())["parameters"]["existingNetworkSecurityGroupNames"]["value"], expected)
         self.assertEqual(json.loads(self.paths.parameters.read_text())["parameters"]["existingRouteTableRoutes"]["value"],
-                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in ("agw", "apim", "vm", "portal", "certificate", "broker")})
+                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in
+                          ("agw", "apim", "management", "portal", "acme", "broker", "build")})
+        self.assertFalse(transport.responses)
 
 
 class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
@@ -177,8 +181,8 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         result = {"statusCode": 200, "body": {
             "id": resource_id, "name": name, "type": "Microsoft.Network/routeTables", "etag": "read-only-table-etag",
             "location": self.config["location"],
-            "tags": {"product": self.config["productName"], "environment": self.config["environmentName"],
-                     "azd-env-name": self.config["environmentName"]},
+            "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"],
+                     "deployment": "bicep", "module": "nw"},
             "properties": {"disableBgpRoutePropagation": True, "provisioningState": "Succeeded",
                 "subnets": [{"id": "read-only-subnet"}], "resourceGuid": "read-only-table-guid",
                 "routes": [{"id": resource_id + "/routes/apim-vip", "name": "apim-vip",
@@ -188,7 +192,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                     {"name": "direct-default", "properties": {"addressPrefix": "0.0.0.0/0", "nextHopType": "Internet"}}]},
         }}
 
-        if suffix in ("certificate", "broker", "audit"):
+        if suffix in ("acme", "broker", "relay", "index", "build"):
             result["body"]["properties"]["disableBgpRoutePropagation"] = True
             result["body"]["properties"]["routes"] = [{"name": "default-egress", "properties": {
                 "addressPrefix": "0.0.0.0/0", "nextHopType": "VirtualAppliance",
@@ -224,7 +228,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         response = self.route_table_response("portal")
         routes = response["body"]["properties"]["routes"]
         default_route = routes.pop()
-        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 2)
+        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 3)
         snapshot = lifecycle.discover_existing_route_table_routes(self.config, transport)
         self.assertEqual(len(snapshot[response["body"]["name"]]), 1)
         self.assertFalse(transport.mutations())
@@ -245,7 +249,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                   "nextHopIpAddress": "10.40.2.4"}
         response["body"]["properties"]["routes"].append({"name": "agw-return", "properties": fields})
         prefix_responses = [{"statusCode": 404, "body": None}] * 3
-        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 2)
+        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 3)
         snapshot = lifecycle.discover_existing_route_table_routes(config, transport)
         self.assertEqual(snapshot[response["body"]["name"]][-1]["properties"], fields)
         self.assertFalse(transport.mutations())
@@ -257,7 +261,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_first_partial_and_repeated_up_snapshot_only_owned_tables(self):
-        suffixes = ("agw", "apim", "vm", "portal", "certificate", "broker")
+        suffixes = ("agw", "apim", "management", "portal", "acme", "broker", "build")
         for present in ((), ("agw",), suffixes):
             responses = [self.route_table_response(suffix) if suffix in present else {"statusCode": 404, "body": None}
                          for suffix in suffixes]
@@ -283,13 +287,15 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                 self.assertNotIn("read-only", json.dumps(snapshots))
                 self.assertNotIn("disableBgpRoutePropagation", json.dumps(snapshots))
 
-    def test_audit_route_is_preserved_on_resume(self):
+    def test_audit_routes_are_preserved_on_resume(self):
         config = copy.deepcopy(self.config)
-        config["network"]["subnetPrefixes"]["audit"] = "203.0.113.192/26"
-        audit = self.route_table_response("audit")
-        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 6 + [audit])
+        config["network"]["subnetPrefixes"]["relay"] = "203.0.113.192/26"
+        config["network"]["subnetPrefixes"]["index"] = "203.0.113.32/27"
+        audit_and_build = [self.route_table_response(suffix) for suffix in ("relay", "index", "build")]
+        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 6 + audit_and_build)
         snapshots = lifecycle.discover_existing_route_table_routes(config, transport)
-        self.assertEqual(snapshots[audit["body"]["name"]], audit["body"]["properties"]["routes"])
+        for response in audit_and_build:
+            self.assertEqual(snapshots[response["body"]["name"]], response["body"]["properties"]["routes"])
         self.assertFalse(transport.mutations())
 
     def test_foreign_identity_type_location_and_owner_are_rejected_before_any_write(self):
@@ -297,9 +303,9 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                    ("id", self.route_table_response("agw")["body"]["id"].replace(self.config["resourceGroupNames"]["nw"], "rg-other-nw")),
                    ("name", "rt-other-prod-agw"), ("type", "Microsoft.Network/networkSecurityGroups"),
                    ("location", "westus"), ("tags", {}),
-                   ("tags", {"product": "other", "environment": "test", "azd-env-name": "test"}),
-                   ("tags", {"product": self.config["productName"], "environment": "prod", "azd-env-name": "test"}),
-                   ("tags", {"product": self.config["productName"], "environment": "test", "azd-env-name": "prod"})]
+                   ("tags", {"azd-product": "other", "azd-env-name": "test"}),
+                   ("tags", {"azd-product": self.config["productName"], "azd-env-name": "prod"}),
+                   ("tags", {"azd-product": self.config["productName"], "deployment": "bicep", "module": "nw"})]
         for key, value in changes:
             response = self.route_table_response("agw")
             response["body"][key] = value
@@ -349,7 +355,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         properties["responseMetadata"] = "READ_METADATA_FIXTURE"
         properties["routes"][0]["responseMetadata"] = "READ_METADATA_FIXTURE"
         properties["routes"][0]["properties"]["responseMetadata"] = "READ_METADATA_FIXTURE"
-        transport = ScriptedTransport([response] + [{"statusCode": 404, "body": None}] * 5)
+        transport = ScriptedTransport([response] + [{"statusCode": 404, "body": None}] * 6)
         observed = lifecycle.discover_existing_route_table_routes(self.config, transport)
         self.assertEqual(observed[response["body"]["name"]][0]["properties"]["addressPrefix"], "10.40.2.68/32")
         self.assertNotIn("READ_METADATA_FIXTURE", json.dumps(observed))
@@ -365,7 +371,9 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
             transport.assert_not_called()
 
     def test_final_preprovision_route_discovery_failure_clears_secret_input_but_keeps_state(self):
-        transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 11 + [{"statusCode": 403, "body": {}}])
+        transport = self.preprovision_transport()
+        target = self.route_table_response("agw")["body"]["id"] + "?api-version=2025-01-01"
+        transport.responses[transport.expected_get_paths.index(target)] = {"statusCode": 403, "body": {}}
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
                 mock.patch.object(lifecycle, "capacity_preflight"), \
@@ -377,6 +385,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(self.paths.parameters.exists())
         self.assertTrue((self.paths.state / "latest.json").exists())
         self.assertFalse(transport.mutations())
+        self.assertEqual(transport.calls[-1]["path"], target)
 
 
 if __name__ == "__main__":

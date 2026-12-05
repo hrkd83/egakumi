@@ -1,6 +1,6 @@
 """Schema bootstrap and read-first CM reconciliation for the SQL broker.
 
-The migration job uses the separate SQL Entra administrator identity. Runtime
+The migration job uses a separate, temporary database-scoped identity. Runtime
 connections use a contained Entra user with explicit object permissions. Neither
 command accepts a SQL password or emits OAuth tokens or user display names.
 """
@@ -73,10 +73,12 @@ def pool_inventory(profiles):
     return rows
 
 
-def grant_runtime_access(store, *, runtime_user_name, runtime_sid):
+def grant_runtime_access(store, *, runtime_user_name, runtime_sid, attempt=None):
     """Atomically replace the dedicated runtime user's broad data-role grants."""
     name = _identifier(runtime_user_name)
     with store._db(transaction=True) as cursor:
+        if attempt is not None:
+            _verify_migration_attempt(cursor, attempt)
         # Recheck in this transaction, after schema initialization. A replacement
         # principal must not receive grants merely because its name still matches.
         cursor.execute("SELECT sid,type FROM sys.database_principals WHERE name=?", runtime_user_name)
@@ -84,8 +86,8 @@ def grant_runtime_access(store, *, runtime_user_name, runtime_sid):
         if existing is None or bytes(existing[0]) != runtime_sid or existing[1] != "E":
             raise StoreConflict("Existing SQL runtime principal differs from the configured identity")
         for table, permissions in RUNTIME_TABLE_PERMISSIONS.items():
-            cursor.execute("GRANT " + permissions + " ON OBJECT::broker." + _identifier(table) + " TO " + name)
-        cursor.execute("GRANT EXECUTE ON OBJECT::broker.AllocateConnection TO " + name)
+            cursor.execute("GRANT " + permissions + " ON OBJECT::broker." + _identifier(table) + " TO " + name + " AS dbo")
+        cursor.execute("GRANT EXECUTE ON OBJECT::broker.AllocateConnection TO " + name + " AS dbo")
         # Grant the required objects before dropping the old memberships. The
         # transaction keeps a repeated deployment from exposing a partial grant set.
         for role in ("db_datareader", "db_datawriter"):
@@ -124,10 +126,12 @@ def migration_reconcile_principal(environment, runtime_client_id):
     return name, reconcile.bytes_le
 
 
-def grant_reconcile_access(store, name, sid):
+def grant_reconcile_access(store, name, sid, *, attempt=None):
     """照合・回収ジョブが使う接続台帳の権限だけを付与する。"""
     identifier = _identifier(name)
     with store._db(transaction=True) as cursor:
+        if attempt is not None:
+            _verify_migration_attempt(cursor, attempt)
         cursor.execute("SELECT name,sid,type FROM sys.database_principals WHERE name=? OR sid=?", name, sid)
         principals = cursor.fetchall()
         if principals and (len(principals) != 1 or principals[0][0] != name
@@ -139,10 +143,10 @@ def grant_reconcile_access(store, name, sid):
         if cursor.fetchone() is not None:
             raise StoreConflict("The SQL reconciliation principal must not inherit database roles")
         for table, permissions in RECONCILE_TABLE_PERMISSIONS.items():
-            cursor.execute("GRANT " + permissions + " ON OBJECT::broker." + _identifier(table) + " TO " + identifier)
+            cursor.execute("GRANT " + permissions + " ON OBJECT::broker." + _identifier(table) + " TO " + identifier + " AS dbo")
 
 
-def migrate(store, *, runtime_client_id, runtime_user_name, profiles, schema_path=SCHEMA):
+def migrate(store, *, runtime_client_id, runtime_user_name, profiles, schema_path=SCHEMA, attempt=None):
     """Create versioned schema, seed capacity, and grant the runtime Entra user."""
     # WITH SID/TYPE=E uses the application (client) ID for a managed identity.
     # Its service-principal object ID is used for Azure RBAC, not this SQL SID.
@@ -156,6 +160,8 @@ def migrate(store, *, runtime_client_id, runtime_user_name, profiles, schema_pat
         raise ValueError("Ordered schema migrations are required")
     # 適用済みの版は再実行しない。特に002の旧証明回収を通常の再配備で繰り返さない。
     with store._db() as cursor:
+        if attempt is not None:
+            _verify_migration_attempt(cursor, attempt)
         cursor.execute("SELECT CASE WHEN OBJECT_ID(N'broker.SchemaVersions',N'U') IS NULL THEN 0 ELSE 1 END")
         applied = set()
         if cursor.fetchone()[0]:
@@ -178,9 +184,11 @@ def migrate(store, *, runtime_client_id, runtime_user_name, profiles, schema_pat
             cursor.execute("CREATE USER " + name + " WITH SID=0x" + raw_sid.hex() + ", TYPE=E;")
         elif bytes(existing[0]) != raw_sid or existing[1] != "E":
             raise StoreConflict("Existing SQL runtime principal differs from the configured identity")
-    grant_runtime_access(store, runtime_user_name=runtime_user_name, runtime_sid=raw_sid)
+    grant_runtime_access(store, runtime_user_name=runtime_user_name, runtime_sid=raw_sid, attempt=attempt)
     if pools:
         with store._db(transaction=True) as cursor:
+            if attempt is not None:
+                _verify_migration_attempt(cursor, attempt)
             # Disable only new allocation into retired pools. An empty initial
             # profile set creates schema and identity without retiring old pools.
             cursor.execute("UPDATE broker.Pools SET Enabled=0")
@@ -400,6 +408,22 @@ def reconcile(store, arm, apim_resource_id, *, profiles, execute=False, delete_c
             "deletedConnections": cleanup["deleted"], "cleanup": cleanup, "expiredState": expired, **counts}
 
 
+def _verify_migration_attempt(cursor, attempt):
+    if not isinstance(attempt, str) or not re.fullmatch(r'[0-9a-f]{32}', attempt):
+        raise StoreUnavailable('An active SQL migration attempt is required')
+    cursor.execute("SELECT CONVERT(nvarchar(32), value) FROM sys.extended_properties "
+                   "WHERE class=0 AND name=N'egakumi-sql-migration-attempt'")
+    row = cursor.fetchone()
+    if not row or row[0] != attempt:
+        raise StoreUnavailable('An active SQL migration attempt is required')
+
+
+def verify_migration_attempt(store, attempt):
+    """再開前の遅延実行に、今回の SQL 権限を使わせない。"""
+    with store._db() as cursor:
+        _verify_migration_attempt(cursor, attempt)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -411,14 +435,17 @@ def main(argv=None):
     runtime_client_id = migration_runtime_client_id(os.environ) if args.command == "migrate" else None
     reconcile_principal = migration_reconcile_principal(os.environ, runtime_client_id) if args.command == "migrate" else None
     store = SqlStore.from_environment()
+    if args.command in ('observe-schema', 'migrate'):
+        attempt = os.environ.get('EGAKUMI_SQL_MIGRATION_ATTEMPT')
+        verify_migration_attempt(store, attempt)
     if args.command == "observe-schema":
         result = schema_snapshot(store)
     elif args.command == "migrate":
         print(json.dumps(observe_schema_before_migration(store)), flush=True)
         result = migrate(store, runtime_client_id=runtime_client_id,
                          runtime_user_name=os.environ["SQL_RUNTIME_USER_NAME"],
-                         profiles=json.loads(os.environ["BROKER_PROFILES_JSON"]))
-        grant_reconcile_access(store, *reconcile_principal)
+                         profiles=json.loads(os.environ["BROKER_PROFILES_JSON"]), attempt=attempt)
+        grant_reconcile_access(store, *reconcile_principal, attempt=attempt)
     else:
         import httpx
         from azure.identity import ManagedIdentityCredential

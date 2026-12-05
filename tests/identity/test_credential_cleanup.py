@@ -482,7 +482,7 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
         self.pre(transport)
         self.assertFalse(any(call["id"] in (foreign_provider, unconfigured) for call in transport.calls))
         transport = self.credential_transport()
-        transport.resources[self.state["serviceResourceIds"]["apim"]]["tags"]["product"] = "other"
+        transport.resources[self.state["serviceResourceIds"]["apim"]]["tags"]["azd-product"] = "other"
         self.assert_code("apim-owner-mismatch", lambda: self.pre(transport))
         self.assertFalse(any("/authorizationProviders/" in call["id"] for call in transport.calls))
         self.assertFalse(transport.mutations())
@@ -846,13 +846,13 @@ class CredentialCleanupTests(CleanupFixture, unittest.TestCase):
                 self.assertEqual(sum(c["method"] == "DELETE" and c["id"] == apim_id for c in transport.calls), 1)
 
     def test_apim_service_locked_fresh_owner_change_stops_before_second_delete(self):
-        for field in ("id", "name", "type", "location", "product", "environment"):
+        for field in ("id", "name", "type", "location", "azd-product", "azd-env-name"):
             with self.subTest(field=field):
                 original = self.credential_transport()
                 apim_id = self.state["serviceResourceIds"]["apim"]
                 def change_owner(current):
                     resource = current.resources[apim_id]
-                    if field in ("product", "environment"):
+                    if field in ("azd-product", "azd-env-name"):
                         resource["tags"][field] = "other"
                     else:
                         resource[field] += "-other"

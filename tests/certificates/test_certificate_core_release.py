@@ -65,7 +65,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
              mock.patch.object(lifecycle, 'state_from_outputs', return_value={}), \
              mock.patch('operations.common.OperationContext') as context, \
              mock.patch.object(lifecycle, '_save_deployment_state', side_effect=checkpoint), \
-             mock.patch.object(lifecycle, '_bind_management_serial_password'), \
+             mock.patch.object(lifecycle, '_require_windows_management_ready'), \
              mock.patch.object(lifecycle, 'ensure_management_patch_logs'), \
              mock.patch.object(lifecycle, 'verify_core_network_after_deployment'), \
              mock.patch('deployment.helpers.payload_capture.ensure_capture',
@@ -84,15 +84,15 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             context.return_value.locked.return_value = nullcontext()
             if issuance_error:
                 with self.assertRaisesRegex(ValueError, 'Job pending'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
             elif audit_health_error:
                 with self.assertRaisesRegex(ValueError, 'Audit backend probe pending'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
             elif backend_config_error:
                 with self.assertRaisesRegex(ValueError, 'App Gateway HTTPS backend configuration'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
             else:
-                final, dns = lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), '', 'test', '')
+                final, dns = lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
                 self.assertTrue(final['ingressSecrets']['enabled'])
                 self.assertEqual(final['endpoints']['public'], self.gateway['publicUrl'])
                 self.assertEqual(final['certificateBootstrap']['imageDigest'], self.issued['imageDigest'])
@@ -110,16 +110,16 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         transport.request.assert_called_once_with("GET", registry_id + "?api-version=2025-11-01")
 
         registry = {"id": registry_id, "sku": {"name": "Premium"}, "tags": {
-            "product": config["productName"], "environment": config["environmentName"]}, "properties": {
+            "azd-product": config["productName"], "azd-env-name": config["environmentName"]}, "properties": {
             "publicNetworkAccess": "Disabled", "networkRuleBypassOptions": "None", "adminUserEnabled": False,
-            "dataEndpointEnabled": True, "roleAssignmentMode": "LegacyRegistryPermissions",
+            "dataEndpointEnabled": True, "anonymousPullEnabled": False, "roleAssignmentMode": "AbacRepositoryPermissions",
             "policies": {"azureADAuthenticationAsArmPolicy": {"status": "enabled"}}}}
         transport.request.return_value = {"statusCode": 200, "body": registry}
         lifecycle.require_certificate_registry_ready(config, transport)
-        registry["properties"]["roleAssignmentMode"] = "AbacRepositoryPermissions"
+        registry["properties"]["roleAssignmentMode"] = "LegacyRegistryPermissions"
         with self.assertRaisesRegex(lifecycle.DeploymentError, "private registry"):
             lifecycle.require_certificate_registry_ready(config, transport)
-        registry["tags"]["product"] = "another-product"
+        registry["tags"]["azd-product"] = "another-product"
         with self.assertRaisesRegex(lifecycle.DeploymentError, "selected environment"):
             lifecycle.require_certificate_registry_ready(config, transport)
         self.assertTrue(all(call.args[0] == "GET" for call in transport.request.call_args_list))
@@ -139,7 +139,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                      ingressMonitoringPlan=outputs['ingressMonitoringPlan'])
         state_path = self.path / 'public-ingress-pending.json'
         state_path.touch()
-        lifecycle.protect_serial_storage(state_path)
+        lifecycle.protect_new_path(state_path)
         state_path.write_text(json.dumps(state), encoding='utf-8')
         self.workspace.checked.side_effect = lambda path: path
         operation = {
@@ -149,14 +149,14 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                            'parameters': {key: {'value': outputs[key]} for key in ('gatewayPlan', 'ingressMonitoringPlan')}},
         }
         appgw = {'id': self.gateway['id'],
-                 'tags': {'environment': config['environmentName'], 'product': config['productName']},
+                 'tags': {'azd-env-name': config['environmentName'], 'azd-product': config['productName']},
                  'properties': {'provisioningState': 'Failed'}}
         with mock.patch.object(lifecycle, 'local_paths', return_value=self.workspace), \
              mock.patch.object(lifecycle, 'require_appgw_backend_tls_ready', side_effect=ValueError('TLS gate')):
             transport = mock.Mock()
             transport.request.side_effect = [{'statusCode': 200, 'body': operation}, {'statusCode': 200, 'body': appgw}]
             self.assertTrue(lifecycle.require_core_appgw_ready(config, transport)['certificateReleasePending'])
-            appgw['tags']['product'] = 'another-product'
+            appgw['tags']['azd-product'] = 'another-product'
             transport.request.side_effect = [{'statusCode': 200, 'body': operation}, {'statusCode': 200, 'body': appgw}]
             with self.assertRaisesRegex(ValueError, 'TLS gate'):
                 lifecycle.require_core_appgw_ready(config, transport)
@@ -178,15 +178,27 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         app_scope = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{group}/providers/Microsoft.App"
         environment_name = f'cae-{stem}-audit'
         environment_id = f'{app_scope}/managedEnvironments/{environment_name}'
+        index_environment_name = environment_name + '-index'
+        index_environment_id = environment_id + '-index'
         app_name, job_name = f'ca-{stem}-audit', f'caj-{stem}-audit-index'
         host = 'aud.aca.example.com'
         route_id = environment_id + '/httpRouteConfigs/aud'
         outputs['payloadAuditBootstrap'] = {'resourceGroup': group, 'plan': {
             'environmentName': environment_name, 'environmentId': environment_id,
+            'indexEnvironmentName': index_environment_name, 'indexEnvironmentId': index_environment_id,
             'appName': app_name, 'jobName': job_name, 'registryServer': f"acr{stem.replace('-', '')}.azurecr.io",
             'backendRouteName': 'aud', 'backendHost': host, 'defaultDomain': 'aca.example.com',
         }}
         outputs['gatewayPlan']['auditBackendHost'] = host
+        plan = outputs['payloadAuditBootstrap']['plan']
+        plan['indexEnvironmentId'] = environment_id
+        transport = mock.Mock()
+        with mock.patch.object(payload_audit, '_build_image') as build, \
+             self.assertRaisesRegex(ValueError, 'configured Azure resources'):
+            payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
+        build.assert_not_called()
+        transport.request.assert_not_called()
+        plan['indexEnvironmentId'] = index_environment_id
         verified = {'relayId': f'{app_scope}/containerApps/{app_name}', 'indexJobId': f'{app_scope}/jobs/{job_name}',
                     'backendRouteId': route_id, 'backendHost': host}
         for wrong in ({}, {'backendRouteId': environment_id + '/httpRouteConfigs/different'},

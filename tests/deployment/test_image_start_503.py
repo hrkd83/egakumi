@@ -7,7 +7,8 @@ from unittest import mock
 
 from tests.deployment.test_credential_broker_initial_deployment import BuildTransport as BrokerTransport, fixture as broker_fixture
 from tests.portal.test_portal_image import BuildTransport as PortalTransport, fixture as portal_fixture
-from deployment.helpers import credential_image, portal_image
+from deployment.helpers import build_worker, credential_image, portal_image
+from tests.support.build_worker_fixtures import LOCAL_IMAGE_ID
 
 SOURCE = b'independent public source fixture'
 SOURCE_HASH = hashlib.sha256(SOURCE).hexdigest()
@@ -24,19 +25,20 @@ class Start503Tests(unittest.TestCase):
             def __init__(self):
                 if family == 'broker': super().__init__(config, state, SOURCE_HASH, cleanup_failed=cleanup_failed)
                 else: super().__init__(cleanup_failed=cleanup_failed)
+                self.source_hash = SOURCE_HASH
                 self.command = None; self.requested = None; self.expanded = 0
 
             def request(self, method, path, body=None):
                 result = super().request(method, path, body)
                 target = path.split('?')[0]
-                if method == 'PUT' and '/runCommands/' in target:
+                if method == 'PUT' and target.endswith('/runCommands/work'):
                     self.command = target; self.requested = copy.deepcopy(body)
                     if scenario == 'start-exception': raise TimeoutError('Synthetic Start delivery unknown')
                     return {'statusCode': start_status, 'headers': {}, 'body': {}}
                 if method == 'GET' and target == self.command and '$expand=instanceView' in path:
                     self.expanded += 1
                     if start_status != 503:
-                        result['body']['properties']['instanceView']['output'] = image.MARKER + json.dumps({'status':'built','sourceSha256':SOURCE_HASH,'imageDigest':DIGEST})
+                        result['body']['properties']['instanceView']['output'] = image.MARKER + json.dumps({'status':'local-image','sourceSha256':SOURCE_HASH,'imageId':LOCAL_IMAGE_ID})
                         return result
                     if scenario == 'read-exception': raise TimeoutError('Synthetic read unknown')
                     if scenario in ('missing', 'forbidden'): return {'statusCode': 404 if scenario == 'missing' else 403, 'body': None}
@@ -46,7 +48,7 @@ class Start503Tests(unittest.TestCase):
                     properties = observed['properties']
                     properties.update(provisioningState='Succeeded', instanceView={
                         'executionState': 'Running' if scenario == 'running' and self.expanded == 1 else 'Succeeded',
-                        'exitCode': 0, 'output': image.MARKER + json.dumps({'status':'built','sourceSha256':SOURCE_HASH,'imageDigest':DIGEST})})
+                        'exitCode': 0, 'output': image.MARKER + json.dumps({'status':'local-image','sourceSha256':SOURCE_HASH,'imageId':LOCAL_IMAGE_ID})})
                     if scenario == 'wrong-id': observed['id'] += '-other'
                     elif scenario == 'wrong-type': observed['type'] = 'Microsoft.Compute/virtualMachines'
                     elif scenario == 'wrong-name': observed['name'] += '-other'
@@ -72,14 +74,25 @@ class Start503Tests(unittest.TestCase):
         def sleep(seconds): clock[0] += seconds
         result = error = None
         try:
-            result = image.build_image(config, state, transport, data=SOURCE, source_hash=SOURCE_HASH,
+            with mock.patch.object(build_worker, '_key', return_value='synthetic-public-key'):
+                result = image.build_image(config, state, transport, data=SOURCE, source_hash=SOURCE_HASH,
                 record=save, sleep=sleep, monotonic=lambda:clock[0], progress=lambda *a, **k:None)
         except Exception as failure: error = failure
-        starts = [call for call in transport.calls if call[0] == 'PUT' and '/runCommands/' in call[1]]
+        starts = [call for call in transport.calls if call[0] == 'PUT' and '/runCommands/work?' in call[1]]
         self.assertEqual(len(starts), 1)
-        self.assertEqual(len([call for call in transport.calls if call[0]=='PUT' and '/roleAssignments/' in call[1]]), 1)
-        self.assertEqual(len([call for call in transport.calls if call[0]=='DELETE' and '/runCommands/' in call[1]]), 1)
-        self.assertEqual(len([call for call in transport.calls if call[0]=='DELETE' and '/roleAssignments/' in call[1]]), 1)
+        push = next((index for index, call in enumerate(transport.calls)
+                     if call[0] == 'PUT' and '/runCommands/push?' in call[1]), None)
+        grants = [index for index, call in enumerate(transport.calls)
+                  if call[0] == 'PUT' and '/roleAssignments/' in call[1]]
+        self.assertEqual(len(grants), int(push is not None))
+        if push is not None:
+            reads = [index for index, call in enumerate(transport.calls)
+                     if call[0] == 'GET' and '/runCommands/work?' in call[1]]
+            self.assertLess(max(reads), grants[0])
+            self.assertLess(grants[0], push)
+        self.assertEqual(len([call for call in transport.calls if call[0]=='DELETE' and '/virtualMachines/' in call[1]]), 0 if cleanup_failed else 1)
+        self.assertEqual(len([call for call in transport.calls if call[0]=='DELETE' and '/roleAssignments/' in call[1]]),
+                         int(push is not None))
         self.assertTrue(records)
         for record in records:
             self.assertFalse(any(name in record for name in ('script','source','body','headers','output','error')))
@@ -124,8 +137,7 @@ class Start503Tests(unittest.TestCase):
                 self.assertIsNone(error)
                 self.assertEqual(transport.expanded,1)
                 self.assertNotIn('startHttpStatus',records[-1])
-                self.assertEqual([method for method,_,_ in transport.calls],
-                    ['GET','GET','GET','PUT','PUT','GET','DELETE','GET','GET','DELETE','GET'])
+                self.assertEqual([method for method, path, _ in transport.calls if '/runCommands/work?' in path], ['PUT', 'GET'])
 
     def test_other_status_and_start_exception_do_not_enter_503_readback(self):
         for family in ('broker','portal'):

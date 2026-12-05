@@ -50,11 +50,11 @@
 
 ## Entraと基盤の準備
 
-[Graph用アプリ](../../setup/09-entra-graph.md)にCMの戻り先とGraph委任権限を設定し、APIMの準備後に[物理プロバイダーごとのフェデレーション資格情報](../../setup/11-entra-graph-federation.md)を登録する。[Credential](../../setup/07-entra-credential.md)には本人確認の戻り先と専用マネージド ID のフェデレーション資格情報を設定する。本人確認は`openid profile`を要求する。
+[Graph用アプリ](../../setup/09-entra-graph.md)にCMの戻り先とGraph委任権限を設定し、APIMの準備後に[物理プロバイダーごとのフェデレーション資格情報](../../setup/09-entra-graph.md#9-4-entra担当がフェデレーション資格情報を登録する)を登録する。[Credential](../../setup/07-entra-credential.md)には本人確認の戻り先と専用マネージド ID のフェデレーション資格情報を設定する。本人確認は`openid profile`を要求する。
 
 論理プロファイル`graph-delegated`に対して、初期値は`graph-delegated-a`〜`graph-delegated-l`の12プール、各8,000件。プールと接続名をクライアントに選択させない。[接続台帳とプールの設計](credential-pool-design.md)を参照する。
 
-Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBOは、APIアプリに登録した専用マネージドIDのフェデレーション資格情報を使う。[Gatewayの配備](../../setup/12-deploy-gateway.md)を参照する。
+Gatewayの個別配備でSQL・Broker・APIMのAPIとポリシーを用意する。BrokerのGraph OBOは、APIアプリに登録した専用マネージドIDのフェデレーション資格情報を使う。[Gatewayの配備](../../setup/10-deploy-gateway.md)を参照する。
 
 ### 本人確認callbackのWAF調整
 

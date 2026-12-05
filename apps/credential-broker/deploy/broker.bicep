@@ -32,6 +32,8 @@ param memory string = '1Gi'
 param deployApplication bool = false
 @allowed(['migrate', 'observe-schema'])
 param schemaAction string = 'migrate'
+var tags = resourceGroup().tags ?? {}
+
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' existing = { name: 'cae-${stem}-broker' }
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
 var image = '${registry.properties.loginServer}/credential-broker@${imageDigest}'
@@ -55,13 +57,16 @@ var commonEnvironment = {
   BROKER_LOGIN_CALLS_PER_MINUTE: string(loginCallsPerMinute)
 }
 var runtimeEnvironment = union(commonEnvironment, { AZURE_CLIENT_ID: runtimeIdentity.clientId })
-var schemaEnvironment = union(commonEnvironment, {
+var schemaEnvironment = {
+  AZURE_SQL_SERVER: sqlServer
+  AZURE_SQL_DATABASE: database
+  BROKER_PROFILES_JSON: string(profiles)
   AZURE_CLIENT_ID: schemaIdentity.clientId
   SQL_RUNTIME_CLIENT_ID: runtimeIdentity.clientId
   SQL_RUNTIME_USER_NAME: runtimeIdentity.name
   SQL_RECONCILE_CLIENT_ID: reconcileIdentity.clientId
   SQL_RECONCILE_USER_NAME: reconcileIdentity.name
-})
+}
 var reconcileEnvironment = [
   { name: 'AZURE_SQL_SERVER', value: sqlServer }
   { name: 'AZURE_SQL_DATABASE', value: database }
@@ -87,7 +92,7 @@ var runtimeIdentities = union({ '${runtimeIdentity.id}': {} }, empty(graphObo) ?
 resource migration 'Microsoft.App/jobs@2025-01-01' = {
   name: 'caj-${stem}-schema'
   location: location
-  tags: resourceGroup().tags
+  tags: tags
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${schemaIdentity.id}': {} } }
   properties: {
     environmentId: environment.id
@@ -112,7 +117,7 @@ resource migration 'Microsoft.App/jobs@2025-01-01' = {
 resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
   name: 'ca-${stem}-credentials'
   location: location
-  tags: resourceGroup().tags
+  tags: tags
   identity: { type: 'UserAssigned', userAssignedIdentities: runtimeIdentities }
   properties: {
     managedEnvironmentId: environment.id
@@ -147,7 +152,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
 resource reconciliation 'Microsoft.App/jobs@2025-01-01' = if (deployApplication) {
   name: 'caj-${stem}-recon'
   location: location
-  tags: resourceGroup().tags
+  tags: tags
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${reconcileIdentity.id}': {} } }
   properties: {
     environmentId: environment.id

@@ -116,10 +116,11 @@ class OperationsCommonTests(CleanupFixture, unittest.TestCase):
         resource = self.state["serviceResourceIds"]["apim"]
         group = self.svc_rg
         valid = {"id": resource, "type": "Microsoft.ApiManagement/service"}
-        tags = {"product": self.configuration["productName"], "environment": "test"}
-        for failure in (None, "group", "resource", "type"):
+        tags = {"azd-product": self.configuration["productName"], "azd-env-name": "test", "module": "svc"}
+        for failure in (None, "group", "module", "resource", "type"):
             transport = FakeTransport({group: {"id": group, "tags": dict(tags)}, resource: dict(valid)})
-            if failure == "group": transport.resources[group]["tags"]["environment"] = "other"
+            if failure == "group": transport.resources[group]["tags"]["azd-env-name"] = "other"
+            if failure == "module": transport.resources[group]["tags"]["module"] = "nw"
             if failure == "resource": transport.resources[resource]["id"] += "-other"
             if failure == "type": transport.resources[resource]["type"] = "other"
             self.ctx.transport = transport

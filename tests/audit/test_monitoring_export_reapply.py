@@ -49,7 +49,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
                     'HttpClient: Response status code does not indicate success - 404 (Not Found), due to reason - [The workspace could not be found].'}}}}]}
         workspace = {'id': ids['workspace'], 'name': 'law-' + self.config['resourceStem'],
             'type': 'Microsoft.OperationalInsights/workspaces', 'location': self.config['location'],
-            'tags': {'product': self.config['productName'], 'environment': self.config['environmentName']},
+            'tags': {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']},
             'properties': {'provisioningState': 'Succeeded', 'customerId': '11111111-1111-1111-1111-111111111111'}}
         export = {'id': ids['export'], 'properties': {'enable': True,
             'destination': {'resourceId': ids['storage']}, 'tableNames': list(self.tables)}}
@@ -208,7 +208,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
                 rows = self.responses()
                 workspace, export = rows[3]['body'], rows[4]['body']
                 if case == 'law403': rows[3] = {'statusCode': 403, 'body': None}
-                elif case == 'foreign-owner': workspace['tags']['environment'] = 'another-fixture'
+                elif case == 'foreign-owner': workspace['tags']['azd-env-name'] = 'another-fixture'
                 elif case == 'customer-changed': workspace['properties']['customerId'] = '22222222-2222-2222-2222-222222222222'
                 elif case == 'export403': rows[4] = {'statusCode': 403, 'body': None}
                 elif case == 'disabled': export['properties']['enable'] = False

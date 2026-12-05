@@ -39,6 +39,14 @@ def ok(body=None, code=200, headers=None):
 
 class IngressBootstrapTests(unittest.TestCase):
     """APIMのHTTPS・HTTP/2と入口の鍵の管理を検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
+    def symlink(self, path: Path, target: Path, *, directory=False) -> None:
+        try:
+            path.symlink_to(target, target_is_directory=directory)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows symbolic-link privilege is unavailable")
+            raise
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -225,7 +233,7 @@ class IngressBootstrapTests(unittest.TestCase):
         self.assertEqual([path for path, _ in writes], [ingress.secret_path(self.config, self.root),
                          ingress.secret_path(self.config, self.root, "realtime-ticket")])
 
-    def test_wrong_environment_weak_file_and_symlink_fail_without_replacing(self):
+    def test_wrong_environment_and_weak_file_fail_without_replacing(self):
         path = ingress.secret_path(self.config, self.root)
         lifecycle.private_parent(path, self.root)
         lifecycle.protected_json(path, {"value": "a" * 128, "subscriptionId": "other"})
@@ -237,10 +245,13 @@ class IngressBootstrapTests(unittest.TestCase):
             path.chmod(0o644)
             with self.assertRaisesRegex(ValueError, "private regular"):
                 ingress.prepare_secret(self.config, self.root, lifecycle.protected_json)
-            path.unlink()
+
+    def test_secret_file_symlink_never_replaces_or_unlinks_foreign_credential(self):
+        path = ingress.secret_path(self.config, self.root)
+        lifecycle.private_parent(path, self.root)
         target = self.root / "unrelated.json"
         target.write_text("do not change")
-        path.symlink_to(target)
+        self.symlink(path, target)
         with self.assertRaisesRegex(ValueError, "symlinks"):
             ingress.prepare_secret(self.config, self.root, lifecycle.protected_json)
         with self.assertRaisesRegex(ValueError, "symlinks"):
@@ -253,7 +264,7 @@ class IngressBootstrapTests(unittest.TestCase):
             external.write_text("unrelated fixture")
             directory = lifecycle.local_paths(self.config, self.root).secrets
             lifecycle.private_parent(directory, self.root)
-            directory.symlink_to(Path(outside), target_is_directory=True)
+            self.symlink(directory, Path(outside), directory=True)
             for action in (lambda: ingress.prepare_secret(self.config, self.root, lifecycle.protected_json),
                            lambda: ingress.remove_secret(self.config, self.root)):
                 with self.assertRaisesRegex(ValueError, "symlinks"):

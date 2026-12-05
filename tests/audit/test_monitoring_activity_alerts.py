@@ -93,7 +93,7 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         tables = re.findall(r"union isfuzzy=true (\w+), \(datatable\([^)]*\)\[\]\)", rendered)
         self.assertEqual(Counter(tables), {
             "ApiManagementGatewayLogs": 2,
-            "ContainerAppConsoleLogs": 2,
+            "ContainerAppConsoleLogs": 3,
             "AZMSArchiveLogs": 1,
             "AGWAccessLogs": 1,
         })

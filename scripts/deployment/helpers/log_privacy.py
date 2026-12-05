@@ -5,6 +5,7 @@ import copy
 import json
 import time
 from .paths import REPOSITORY
+from .tags import resource_tags
 
 PRIVACY = json.loads((REPOSITORY / "infra/modules/monitoring/log-privacy.json").read_text(encoding="utf-8"))
 ARCHIVE = json.loads((REPOSITORY / "infra/modules/monitoring/audit-archive.json").read_text(encoding="utf-8"))
@@ -64,7 +65,7 @@ def existing_workspace_link(config: dict, transport) -> str:
 def desired_dcr(config: dict) -> dict:
     """Bicepと同じJSON正本から、Workspace専用変換の定義を作る。"""
     ids = resource_ids(config)
-    tags = {**config.get("tags", {}), "product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}
+    tags = resource_tags(config, "monitor", deployment="script")
     return {"location": config["location"], "kind": "WorkspaceTransforms", "tags": tags, "properties": {
         "dataSources": {}, "destinations": {"logAnalytics": [{"name": "law-core", "workspaceResourceId": ids["workspace"]}]},
         "dataFlows": [{"streams": ["Microsoft-Table-" + table], "destinations": ["law-core"], "transformKql": query}

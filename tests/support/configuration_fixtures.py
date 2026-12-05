@@ -78,7 +78,8 @@ def fixture():
     value["credentialBroker"]["zoneRedundant"] = False
     value["environmentName"] = "test"
     value["network"].update(reference["network"])
-    value["network"]["subnetPrefixes"].pop("audit", None)
+    value["network"]["subnetPrefixes"].pop("relay", None)
+    value["network"]["subnetPrefixes"].pop("index", None)
     for key in ("snatPrivateRanges", "idpsPrivateRanges"):
         value["network"]["firewall"].pop(key, None)
     value["gateway"]["publicHostName"] = reference["gateway"]["publicHostName"]

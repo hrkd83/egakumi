@@ -105,4 +105,4 @@ PORTAL_LOCAL_SQL_ENV_FILE="$DEPLOY_LOCAL_DIRECTORY/secrets/portal-local-sql-admi
   -f apps/portal/compose.local.yml stop
 ```
 
-Azure用の`sqldb-<環境>-<製品>-portal`は、[基盤構築](../setup/05-build-infra.md)が共通SQLサーバー上に作成します。[Portal配備コマンド](../setup/13-deploy-portal.md)は、第05章で作成したDBユーザーでSQL初期化ジョブを起動し、テーブルと実行用IDの権限を準備してからアプリを更新します。ローカルのDB・`portal/runtime.env`・管理者資格情報をAzureへコピーしません。
+Azure用の`sqldb-<環境>-<製品>-portal`は、[基盤構築](../setup/05-build-infra.md)が共通SQLサーバー上に作成します。[Portal配備コマンド](../setup/11-deploy-portal.md)は、第05章で作成したDBユーザーでSQL初期化ジョブを起動し、テーブルと実行用IDの権限を準備してからアプリを更新します。ローカルのDB・`portal/runtime.env`・管理者資格情報をAzureへコピーしません。
