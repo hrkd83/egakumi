@@ -4751,7 +4751,8 @@
       "paths": [
         "docs/reference/entra-app-rollout-plan.md",
         "docs/setup/02b-entra-codex.md",
-        "docs/tips/codex-entra-registration.md"
+        "docs/tips/codex-entra-registration.md",
+        "docs/tips/codex-gateway-oauth.md"
       ],
       "reason": "Official OpenAI Gateway OAuth documentation host; exact reviewed documentation paths and host only."
     },
@@ -6865,6 +6866,11 @@
       "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
     },
     {
+      "path": "docs/images/06-entra-api/01-register-form.png",
+      "sha256": "2cf267fe668afa13c56c1dea208fef22c03c5336d57e2e8b4c2ae9c779159692",
+      "reason": "Chapter 06 Azure portal registration example at 1920x1080. Account and tenant details are covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
       "path": "docs/images/entra-api-setup/02-overview.png",
       "sha256": "84549bdfd0a0b94657c2e7868591ff0af1343ce421bf95105ab12f79493b848e",
       "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
@@ -6903,6 +6909,241 @@
       "path": "docs/images/entra-api-setup/09-graph-user-read-granted.png",
       "sha256": "f09e8e2da35c0dde09363f5695fdea043201a7e5ca241fdf80b22632e9293721",
       "reason": "Masked Chapter 02 Entra setup illustration, 1920x1080. Identifiers and account details replaced by opaque labels and synthetic examples. Visible content and PNG metadata reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/10-obo-federation-form.png",
+      "sha256": "1f44c037e2be69e7f4e94ddbd731661113790e44f3b5b6c03c289c216d7bbca0",
+      "reason": "Chapter 06 OBO federation form example at 1920x1080. Account and tenant information are covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/02-overview.png",
+      "sha256": "d1f0b99b564cb29286f5dfd860d28bd21036fa8634a1c5539ee79728bfbfc602",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/06-manifest-v2.png",
+      "sha256": "d7e79ec25025ac24834a1bcdc40db9c770e09592e26ef1a9552766c2ac49b5f5",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/03-api-uri.png",
+      "sha256": "2c38b0616d356b76bc3496ca220da5ed84b976ec468c0dbb02f6090d6a47b023",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/04-scope-form.png",
+      "sha256": "19e688ed136da7798504349882dbec788081fb6a14bf6d80939d633eb3fc29ca",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/05-expose-api.png",
+      "sha256": "fa19f82257a1576b3d821374e45a72fe3711792e055883d685309c1d314b7e68",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/07-graph-user-read-before.png",
+      "sha256": "1beca7b63573eae5a51fd99453f98efcc0307fc73080c22081ec56b42c6d0599",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/08-graph-admin-consent-confirm.png",
+      "sha256": "76e19172a0b970febd246fd6ce309f6795218f4e95a59a57a942195dbff74f6b",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/06-entra-api/09-graph-user-read-granted.png",
+      "sha256": "49604e2239a68b606ff5f77bfb2855cb414ce9dfe43e2a4c4835d063e7ca3dbc",
+      "reason": "Refreshed Chapter 06 Azure portal illustration at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/01-register-form.png",
+      "sha256": "b7240d8d1993d40c4b23e55a8033166eb36bcd9fd83ea703e22ca20f5cc41b8c",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/02-overview.png",
+      "sha256": "fb2ca3a4c524c032cfd36fad76321197329cd3ba2b440a857ba963267acd7091",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/03-web-redirect.png",
+      "sha256": "8bc8c7a598ea0db2bc647ad1c8e9663714f22825c651df89d48e49ebd0fd7474",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/04-auth-settings.png",
+      "sha256": "951868a30cab42e4308d0f02e257a8e4ad9c5229262a187964ef86b1ea8f76f0",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/05-delegated-scopes.png",
+      "sha256": "ace2f91a0da22f04cbcf96cc0b09f316ef28708cf093305b5880f74114ca054f",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/06-admin-consent-confirm.png",
+      "sha256": "13175328a764504876292d803de41414268f7d765d4ca87e0f355cfc6fd68782",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/07-admin-consent-granted.png",
+      "sha256": "29fc5aeb4e5466438c3ff56833b8cc9a4c0122c6d4df8825446032d9988bfd2d",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/07-entra-credential/08-uami-federation-form.png",
+      "sha256": "96637ef043948bcdd63b77ea3f904ccfed27bd72ff550edae68e33293af2a0f4",
+      "reason": "Chapter 07 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/01-register-form.png",
+      "sha256": "9a4444c8bba58618cf76f164509554494596b58450348d522a26d2b168948e65",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/02-overview.png",
+      "sha256": "8d447ca44c62312e03d3a89f8c7c74bbe696b7f80e73ee9c831214f1c67a30fd",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/03-add-second-web-redirect.png",
+      "sha256": "a46e8515baa2818262a9cbf9f8a11f4fabfea8fa7dcac7f871cf6b7826554792",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/04-web-redirects.png",
+      "sha256": "2764c0ce72646f15698511db840a75cdbc4c24250e9dd7c2fa0c772a18ed67d9",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/05-auth-settings.png",
+      "sha256": "7b7ab16ad1f69f1c4ca5814feb1d1d2216ad1fb77b4f7bdada1791f06dca109a",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/06-graph-delegated-scopes.png",
+      "sha256": "28d4fcf176adba733cb3df9145f0f26e054369fdfdd6c3913fd5ee446fd9c6fd",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/07-select-api-by-client-id.png",
+      "sha256": "1663a4b32271bc1734b404b3efc1aeda60eaa6d48ed7377c767db99b30fa1a0d",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/08-gateway-invoke.png",
+      "sha256": "43af3c5d226f0e35d006a2cb8e1c63e769bdf6dbf818f982dfeea935eb9fd257",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/09-admin-consent-confirm.png",
+      "sha256": "cf1d13341c6b8acd351ac26b0a4bce03d4b10aeb143984dfbfbdf19e607a9103",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/10-admin-consent-granted.png",
+      "sha256": "cc67834148442bbb165a00aa791bb72e562e756dfd7a4ef0025579149e7e82d9",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/08-entra-portal/11-uami-federation-form.png",
+      "sha256": "e8054ce7d577528118f226c788cea9a7d600c55432adbe55abf026b497b43e72",
+      "reason": "Chapter 08 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/01-register-form.png",
+      "sha256": "d37eb222882c1ae1d2614deb89dfe544dd4a8fb85930f777582aa3e381356ab8",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/02-overview.png",
+      "sha256": "30ee72b7c85581a8508b0b89b4781b379c3ec38b7db097f5e105260a6a932d30",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/03-web-redirect.png",
+      "sha256": "6f3ef28cf83984d3ab79ece4d8c1e97c6fb2f5a47399e094a25ce2643fa3eea4",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/04-auth-settings.png",
+      "sha256": "bd6e56d5340234cccaeebe1511f3839f014b095c4c652dc551e23096ca176e2a",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/05-graph-delegated-scopes.png",
+      "sha256": "c2d88e649a27f19bb3b9605134a74dd113924700f85048fe5e4e702007fe0686",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/06-admin-consent-confirm.png",
+      "sha256": "efbb9bbf59c9736630d7de6a48d83e343c70a649d95fd6dd6eb0daeecbc945b8",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/07-admin-consent-granted.png",
+      "sha256": "a42d73ef73b148ba84901cc616fc9e594980aa03bedf6f0a21aa7c0a56a6714c",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/09-entra-graph/08-federation-form-example.png",
+      "sha256": "969e70b010491af5671f2372a9cde571ebc1cee2b898ece535d4f0fbe3b48f19",
+      "reason": "Chapter 09 Azure portal illustration at 1920x1080. Account and environment identifiers masked with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/03-register-form.png",
+      "sha256": "0dd1058385de2053db4e9ea519bf5e56bd43f5040bdd999bceebf58764cc9bf7",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/04-overview.png",
+      "sha256": "bf0315681526e74f2d0b1c36a7a37f5e0ed8516aa9cf4cb4f0f96725d3804a04",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/05-public-redirect.png",
+      "sha256": "772105b9dc4c0a3e875c5aeccbaf5958b4b43623d8c31bebb01bed4f073ce03e",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/06-public-flows-off.png",
+      "sha256": "c91fce03f0fa1473c69a52007eb9bc253f683d7868fb15832f5d283ec202c943",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/07-api-by-client-id.png",
+      "sha256": "7889fef0f155eb60b72f4cc1561b8531886be80ba1ff686caf9edbe872700b06",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/07-delegated-scope.png",
+      "sha256": "14a9e759dca8b0a95edd0ba7e1fc66c5503c0be3fb12f468792344354cb2f3fd",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/08-permissions-before-consent.png",
+      "sha256": "9fdabea04bbc6ceca8c0a7fafb67286e5b020d10f1e74ee83df23e3356b481a7",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/09-admin-consent-confirmation.png",
+      "sha256": "2e02eda636c9c032cc5e99f08100d0a1180efd9ea7c6ed287e19e0984ae159e8",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/10-permissions-consented.png",
+      "sha256": "06a60f22a21fad8fec8080e72e3af3347b8dd67afff7e67609998dafb78ecbca",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/11-no-credentials.png",
+      "sha256": "d33e90f5347ce96f5ed0cffa9f6e59f3da9510fe4d6b83b03d00101ebe06ef81",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
+    },
+    {
+      "path": "docs/images/tips/codex-gateway-oauth/12-assignment-not-required.png",
+      "sha256": "a714f4b3c1c9b48f24375325d486cd16493269b3883d1c45e2de31d8a80953b3",
+      "reason": "Reviewed Codex Entra walkthrough screenshot at 1920x1080. Account and environment identifiers covered with opaque labels. Visible content and PNG chunks reviewed."
     },
     {
       "path": "docs/images/entra-codex-setup/03-register-form.png",

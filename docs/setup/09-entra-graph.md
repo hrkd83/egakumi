@@ -4,41 +4,64 @@
 
 `egakumi-graph` は、購読キーで呼ばれたGraph APIが利用するAPIM Credential ManagerのOAuthクライアントです。利用者が自分のMicrosoft Graph接続を作成するときに使います。GatewayのAPI認可は[egakumi-api](06-entra-api.md)、接続を始める利用者の本人確認は[egakumi-credential](07-entra-credential.md)が担当します。
 
-APIMのプロバイダーにはGraph用アプリのClient IDが必要です。Entraのフェデレーション資格情報には、APIMでそのプロバイダーを作成した後に得られる値を使います。担当が分かれている場合は、各工程の設定値と結果を保護された方法で引き継ぎます。
+必要な権限があれば、一人で9-1から9-5まで順に進められます。Azureポータルでは対象テナントのアプリ登録を管理できるアカウントを使い、管理者同意は同意権限を持つアカウントで行います。Azure CLIでは対象APIMを読み取り、プロバイダーを作成し、対象のEntraアプリ登録と資格情報を読み取れるアカウントを使います。値や確認結果を記録するときは、同じ環境の保護領域を使います。 [管理者同意に必要な権限](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent#prerequisites)
 
-| 工程 | 担当 | 次へ渡すもの |
+| 工程 | 操作先 | 次の工程で使うもの |
 | --- | --- | --- |
-| 9-1. アプリ登録に使う値を確認 | 構築担当 | 対象テナント、アプリ名、CMのWeb戻り先 |
-| 9-2. アプリの登録・同意 | Entra担当 | Directory (tenant) ID、Application (client) ID、登録と同意の確認結果 |
-| 9-3. CMのプロバイダーを準備 | 構築担当 | プロバイダー名ごとのIssuer・Subject・Audience |
-| 9-4. フェデレーション資格情報を登録 | Entra担当 | 資格情報の登録と照合の結果 |
-| 9-5. EntraとAPIMの設定を照合 | APIMとEntraアプリを読み取れる担当 | 照合の結果とGateway配備に使う保護記録 |
+| 9-1. コールバックの準備 | 構築端末・Bicep CLI | 対象テナント、APIM Credential ManagerのWebリダイレクトURI |
+| 9-2. アプリ登録と同意 | Entra | Graph用のApplication (client) ID、管理者同意の確認結果 |
+| 9-3. paramsの入力とプロバイダーの準備 | 構築端末・APIM | プロバイダーごとのIssuer・Subject・Audience |
+| 9-4. フェデレーション資格情報の登録 | Entra | 保存した資格情報の組み合わせ |
+| 9-5. 設定の一括照合 | 構築端末・APIM・Entra | Gateway配備前に確認する照合結果 |
 
 ## 9-1. 構築担当が登録に使う値を確認する
 
-[第05章](05-build-infra.md)の配備記録と保護paramsを確認してから、リポジトリのルートで次を実行します。コマンドはローカルのBicep CLIで名前とURIを求めます。出力されたAPIM名を今回の配備記録と照合します。
+[第05章](05-build-infra.md)と[第06〜08章](06-entra-api.md)を完了し、第01章で設定した `DEPLOY_PARAMS_FILE` が構築対象の `.local/<environment>/params.local.json` を指すことを確認します。リポジトリのルートで次を実行します。コマンドはローカルのBicep CLIで名前とURIを求めます。
 
 ```sh
 python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FILE"
 ```
 
-出力の `credentialManagerRedirectUri` が登録値です。形式は `https://authorization-manager.consent.azure-apim.net/redirect/apim/<APIM_NAME>` です。環境固有の出力を保存する場合は、同じ環境の `.local/<environment>/evidence/` を使います。 [MicrosoftのCredential Manager構成](https://learn.microsoft.com/en-us/azure/api-management/credentials-how-to-azure-ad)
+WindowsのPowerShellの場合
 
-第05章の基盤と[第06章のAPI用アプリ](06-entra-api.md)に使用したテナント、Graph用のアプリ名（例 `egakumi-graph`）、確認したWeb戻り先を登録に使います。
+```powershell
+python -I -B scripts/setup/prepare_registration.py --config $env:DEPLOY_PARAMS_FILE
+```
+
+出力の `apimName` が第05章の `.local/<environment>/state/latest.json` にある `serviceResourceIds.apim` の末尾と一致することを確認します。出力の `credentialManagerRedirectUri` が登録値です。形式は `https://authorization-manager.consent.azure-apim.net/redirect/apim/<APIM_NAME>` です。環境固有の出力を保存する場合は、同じ環境の `.local/<environment>/evidence/` を使います。 [MicrosoftのCredential Manager構成](https://learn.microsoft.com/en-us/azure/api-management/credentials-how-to-azure-ad)
 
 ## 9-2. Entra担当がGraph用アプリを登録する
 
-1. Azureポータルで9-1で確認したテナントを開き、「Microsoft Entra ID」→「アプリの登録」→「新規登録」を選びます。
-2. Graph用のアプリ名を入力し、サポートされるアカウントの種類で「この組織ディレクトリ内のアカウントのみ（シングルテナント）」を選びます。
-3. リダイレクトURIに「Web」を選び、9-1で確認したWeb戻り先を入力して「登録」を選びます。登録後に入力する場合は「認証」→「プラットフォームの追加」→「Web」を開きます。
+1. Azureポータルで第05章の基盤と第06〜08章のアプリ登録に使ったテナントを選択します。テナントIDがparamsの `tenantId` と一致することを確認し、「Microsoft Entra ID」→「アプリの登録」→「新規登録」を選びます。
+2. 名前に `egakumi-graph` を入力し、サポートされるアカウントの種類で「この組織ディレクトリ内のアカウントのみ（シングルテナント）」を選びます。
+3. リダイレクトURIに「Web」を選び、9-1の `credentialManagerRedirectUri` を入力します。Microsoftプラットフォームポリシーへの同意が表示されたら、内容を確認し、同意できる場合に「登録」を選びます。登録後に入力する場合は「認証」→「リダイレクト URI の構成」→「リダイレクト URI の追加」→「Web」を開きます。
+
+   画面では架空のAPIM名を使っています。対象環境では9-1で確認したURIを入力します。
+
+   [![egakumi-graphの名前、シングルテナント、APIM用のWeb戻り先を指定するフォーム](../images/09-entra-graph/01-register-form.png)](../images/09-entra-graph/01-register-form.png)
+
 4. 「認証」でWebの戻り先が保存されていることを確認します。「暗黙的な許可およびハイブリッド フロー」のアクセストークンとIDトークンの発行、「パブリック クライアント フローを許可する」は無効にします。 [アプリ登録とWebのリダイレクトURI](https://learn.microsoft.com/en-us/graph/auth-register-app-v2)
+
+   [![Web戻り先に保存されたCredential Managerのコールバック例](../images/09-entra-graph/03-web-redirect.png)](../images/09-entra-graph/03-web-redirect.png)
+
+   [![Graphアプリの暗黙的なフローとパブリッククライアントフローが無効な状態](../images/09-entra-graph/04-auth-settings.png)](../images/09-entra-graph/04-auth-settings.png)
 
 ### Graphの委任アクセス許可を設定する
 
-1. 「APIのアクセス許可」を開き、「Microsoft Graph → 委任されたアクセス許可 → `User.Read`」があることを確認します。なければ「アクセス許可の追加」で追加します。
-2. 標準のGraphデータアクセス許可は委任 `User.Read` です。アプリケーションのアクセス許可と`Gateway.Invoke` は追加しません。
-3. Microsoft Graphの「委任されたアクセス許可」で `openid`、`profile`、`email`、`offline_access` を確認し、不足していれば追加します。管理者が委任アクセス許可を照合して「管理者の同意を与えます」を選び、付与済みを確認します。 [MicrosoftのOIDCスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
-4. 「概要」のDirectory (tenant) IDとApplication (client) IDを控え、Web戻り先と管理者同意の確認結果と一緒に構築担当へ渡します。Application (client) IDとObject IDは別の値です。
+1. 「APIのアクセス許可」を開き、Microsoft Graphの委任 `User.Read` があることを確認します。不足している場合は「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で選んで追加します。
+2. 同じ画面で `openid`、`profile`、`email`、`offline_access` を確認し、不足しているものを委任アクセス許可として追加します。 [MicrosoftのOIDCスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc)
+
+   [![User.Readに加えて設定するMicrosoft GraphのOIDC委任アクセス許可4件](../images/09-entra-graph/05-graph-delegated-scopes.png)](../images/09-entra-graph/05-graph-delegated-scopes.png)
+
+3. 対象のアプリとテナントを照合し、一覧に上記のMicrosoft Graphの委任アクセス許可だけが5件あることを確認します。同意権限を持つアカウントで「管理者の同意を与えます」を選び、確認画面で同意します。一覧の状態が対象テナントで「付与されました」になったことを確認します。
+
+   [![Graph用アプリの管理者同意を確定する前の確認画面](../images/09-entra-graph/06-admin-consent-confirm.png)](../images/09-entra-graph/06-admin-consent-confirm.png)
+
+   [![Microsoft Graphの委任5件の管理者同意が付与済みの一覧](../images/09-entra-graph/07-admin-consent-granted.png)](../images/09-entra-graph/07-admin-consent-granted.png)
+
+4. 「概要」でDirectory (tenant) ID、Application (client) ID、Object IDを控えます。WebリダイレクトURIと管理者同意の結果とともに保護領域へ記録し、次の工程ではApplication (client) IDを使います。
+
+   [![Graph用アプリの概要で3種のIDを確認する位置](../images/09-entra-graph/02-overview.png)](../images/09-entra-graph/02-overview.png)
 
 ## 9-3. 構築担当がAPIMプロバイダーを準備する
 
@@ -54,37 +77,57 @@ python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FIL
 }
 ```
 
-保存後にparamsを開き直し、Graph用のClient IDをEntra担当の返却値と照合します。API・Credential・Portal・Graph用アプリのClient IDが互いに異なることを確認し、Web戻り先とGraph委任の管理者同意の結果を記録します。
+保存後にparamsを開き直し、Graph用のClient IDを9-2の記録と照合します。API・Credential・Portal・Graph用アプリのClient IDが互いに異なることを確認します。
 
 ### プロバイダーを作成しフェデレーション情報を読み戻す
 
-1. Azure CLIで配備対象のサブスクリプションと共通の `tenantId` を選びます。対象APIMのプロバイダーを作成でき、対応するEntraアプリ登録を読み取れるアカウントを使用します。
-2. リポジトリのルートで、4アプリのClient IDを記入済みの保護paramsと、第05章の基盤の配備記録を使います。最初のコマンドで計画とプロバイダー数を確認し、続いて `--execute` でプロバイダーを準備します。
+1. [第05章のAzure CLIの手順](05-build-infra.md#5-2-azure-cliとazdの両方へログインする)に従って、対象APIMの読み取りとプロバイダーの作成が可能なアカウントでサインインします。`az account show` の結果がparamsの `tenantId` と `subscriptionId` に一致することを確認します。
+2. リポジトリのルートで、4アプリのClient IDを記入済みの保護paramsと第05章の `state/latest.json` を使います。最初のコマンドはローカルで入力と配備記録を照合し、`status: planned` とプロバイダー数の `providers` を出力します。標準のGraphは12プロバイダーです。計画を確認してから `--execute` を実行します。
 
 ```sh
 python3 -B scripts/deployment/prepare_gateway_federation.py --config "$DEPLOY_PARAMS_FILE"
 python3 -B scripts/deployment/prepare_gateway_federation.py --config "$DEPLOY_PARAMS_FILE" --execute
 ```
 
-プロバイダーにはAPIバージョン `2025-09-01-preview` を使います。`--execute` はGraph用アプリの設定を読み取り、APIMで不足しているプロバイダーを作成してから、全対象の発行者・サブジェクト・オーディエンスを読み戻します。 [APIMのフェデレーション仕様](https://learn.microsoft.com/en-us/azure/api-management/credentials-configure-common-providers#microsoft-entra-provider)
+WindowsのPowerShellの場合
 
-終了コード `0` と `status: providers-ready` を確認します。同じ環境の `.local/<environment>/state/credential-provider-federation.json` を開きます。フェデレーション資格情報の登録には、対象テナントとGraph用アプリのClient ID、プロバイダー名、APIMが返したIssuer・Subject・Audienceを使います。
+```powershell
+python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_PARAMS_FILE
+python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_PARAMS_FILE --execute
+```
+
+`--execute` は対象のEntraアプリの登録を読み取り、APIMで不足しているプロバイダーを作成します。既存のプロバイダーは設定を照合して使います。CLIはAPIバージョン `2025-09-01-preview` で全対象の発行者・サブジェクト・オーディエンスを読み戻します。 [APIMのフェデレーション仕様](https://learn.microsoft.com/en-us/azure/api-management/credentials-configure-common-providers#microsoft-entra-provider)
+
+終了コード `0` と `status: providers-ready` を確認し、同じ環境の `.local/<environment>/state/credential-provider-federation.json` を開きます。`tenantId` と `apimId` が今回の対象と一致することを確認します。`providers` の各行にある `providerName`、`clientId`、`issuer`、`subject`、`audience` を次の工程で使います。この時点の `entraFederationVerified` は `false` です。
 
 ## 9-4. Entra担当がフェデレーション資格情報を登録する
 
-1. 対象テナントのGraph用アプリのClient IDを9-3の記録と照合します。
-2. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「その他の発行者」を選び、9-3で確認した発行者（Issuer）、サブジェクト（Subject）、オーディエンス（Audience）を入力します。
-3. 資格情報に対応するプロバイダーが分かる名前を付けて追加します。APIMが返したサブジェクトの異なるプロバイダーには、それぞれ資格情報を登録します。同じClient IDに対し3値がすべて一致する行が複数ある場合は、資格情報を1件登録します。 [プールと資格情報の上限](../reference/identity/entra-apps.md#プールとフェデレーション資格情報の上限)
+1. Azureポータルで対象テナントの `egakumi-graph` を開き、アプリのClient IDを9-3の記録と照合します。
+2. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「その他の発行者」を選びます。Graph用アプリのClient IDに対応する行から、`issuer` を「発行者」に転記します。「種類」で「明示的なサブジェクト識別子」を選び、`subject` を「値」に入力します。「対象ユーザー（Audience）」は `audience` と照合します。 [Microsoftの入力手順](https://learn.microsoft.com/en-us/azure/api-management/credentials-how-to-azure-ad)
+
+   画面は架空値を入力した未保存の例です。対象環境では9-3でAPIMから読み戻した値を使います。
+
+   [![その他の発行者、明示的なサブジェクト識別子、対象ユーザーを確認する架空の入力例](../images/09-entra-graph/08-federation-form-example.png)](../images/09-entra-graph/08-federation-form-example.png)
+
+3. 名前には対応するプロバイダーが分かる名前（例 `graph-delegated-a`）を入力し、「追加」を選びます。APIMが異なるサブジェクトを返したプロバイダーには、それぞれ資格情報を登録します。同じClient IDに対し3値がすべて一致する行が複数ある場合は、資格情報を1件登録します。 [プールと資格情報の上限](../reference/identity/entra-apps.md#プールとフェデレーション資格情報の上限)
 4. 保存後の資格情報を開き、9-3の記録と3値が一致することを確認して、資格情報の名前と照合結果を記録します。
 
 ## 9-5. 照合担当がEntraとAPIMの設定を確認する
 
-Entraの4アプリとAPIMの対象プロバイダーを読み取れる担当者が、Azure CLIで保護paramsの `tenantId` と `subscriptionId` に対応するサブスクリプションを選びます。リポジトリのルートで次のコマンドを実行し、4アプリのフェデレーション資格情報を対象のAzure ID・APIMプロバイダーと照合します。クライアントシークレットと署名証明書が登録されていないことも確認します。
+Entraの4アプリと資格情報、およびAPIMの対象プロバイダーを読み取れるアカウントで、9-3と同じテナントとサブスクリプションを選びます。リポジトリのルートで次のコマンドを実行します。
 
 ```sh
 python3 -B scripts/deployment/prepare_gateway_federation.py --config "$DEPLOY_PARAMS_FILE" --verify
 ```
 
-終了コード `0`、`status: verified`、保護記録 `.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認し、Gatewayの構築担当へ引き継ぎます。
+WindowsのPowerShellの場合
+
+```powershell
+python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_PARAMS_FILE --verify
+```
+
+`--verify` はAPI・Credential・Portal用アプリの資格情報を第05章のUAMI出力と照合し、Graph用アプリの資格情報をAPIMのプロバイダー出力と照合します。各アプリが対象テナントのシングルテナントアプリであること、クライアントシークレットと証明書が登録されていないこと、資格情報の不足・余分な登録・重複がないことも確認します。
+
+今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。これらが揃ったら第10章へ進みます。
 
 次：[10. Gatewayの個別配備](10-deploy-gateway.md)

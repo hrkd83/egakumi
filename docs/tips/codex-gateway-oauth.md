@@ -1,30 +1,98 @@
 # TIPS: CodexをAIゲートウェイにOAuthで接続する
 
-基盤の初回構築と受入が済んだ環境で、Codexを採用するときの手動手順です。AzureポータルとMicrosoft Entraの画面で登録・確認し、利用端末でCodexの `config.toml` を編集します。リポジトリのクローン、構築資材、設定生成スクリプトは不要です。 [初回構築の受入](../setup/12-verify-deployment.md)
+基盤の初回構築と受入が済んだ環境で、CodexをGateway OAuthで接続する任意手順です。EntraでCodex用のアプリを登録し、Azureポータルで接続先を確認してから、利用端末に設定します。各操作に必要な権限があれば、同じ担当者が記載順に進められます。 [初回構築の受入](../setup/12-verify-deployment.md)
+
+公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
 ## 1. EntraでCodex専用アプリを登録する
 
-`egakumi-api` と同じEntraテナントに `egakumi-codex` をPublic clientとして登録します。固定のループバックURIを設定し、既存APIの委任権限 `Gateway.Invoke` を追加して管理者同意を確認します。Client secretは作成しません。 [Azureポータルでの登録手順](codex-entra-registration.md)
+### アプリを作成してWebブラウザーの戻り先を登録する
 
-## 2. Azureポータルで端末設定に使う値を確認する
+Azureポータルで、第06章で `egakumi-api` を登録した認証用テナントを選びます。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次の値を設定します。画像をクリックすると原寸で開けます。 [第06章のAPIアプリ登録](../setup/06-entra-api.md)
+
+| 入力欄 | 設定 |
+| --- | --- |
+| 名前 | `egakumi-codex` |
+| サポートされているアカウントの種類 | シングルテナント。この組織ディレクトリ内のアカウントのみ |
+| リダイレクトURIのプラットフォーム | パブリック クライアント／ネイティブ（モバイルとデスクトップ） |
+| リダイレクトURI | `http://127.0.0.1:43127/callback` |
+
+[![Codex専用アプリの名前、単一テナント、Public clientの戻り先を指定する登録フォーム](../images/tips/codex-gateway-oauth/03-register-form.png)](../images/tips/codex-gateway-oauth/03-register-form.png)
+
+Microsoftプラットフォームポリシーへの同意が表示された場合は内容を確認し、同意できる場合に「登録」を選びます。フォームでHTTPのループバックURIを保存できない場合は、リダイレクトURIを空欄にして登録します。作成後に「マニフェスト」→「Microsoft Graph アプリ マニフェスト」を開き、既存の構成を維持したまま `publicClient.redirectUris` の配列に表のURIを追加して保存します。 [MicrosoftのループバックURIの制約](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#prefer-127001-over-localhost) · [Microsoft Graph形式のマニフェスト](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest#publicclient-attribute)
+
+「概要」で次のIDを控えます。作業を再開するときは、Client IDとObject IDを照合して対象アプリを特定します。実値は保護された作業記録で管理します。
+
+| 画面の項目 | 用途 |
+| --- | --- |
+| ディレクトリ（テナント）ID | `<AUTH_TENANT_ID>`。`egakumi-api` と同じであることを確認する |
+| アプリケーション（クライアント）ID | `<CODEX_APP_CLIENT_ID>`。端末の `gateway_oauth.client_id` に使う |
+| オブジェクトID | このアプリ登録を管理するときに使う |
+
+[![Codex用アプリの概要でClient ID、Object ID、登録先テナントを確認する画面](../images/tips/codex-gateway-oauth/04-overview.png)](../images/tips/codex-gateway-oauth/04-overview.png)
+
+### Public clientの設定を確認する
+
+「認証」（`Authentication (Preview)` と表示される場合があります）→「リダイレクト URI の構成」で、登録済みの戻り先がモバイル・デスクトップの `http://127.0.0.1:43127/callback` の1件であることを確認します。別の固定ポートを使う場合は、Entraの登録URIと手順3の `redirect_port` をそろえ、パスは `/callback` にします。 [OpenAIのGateway OAuth](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#use-native-gateway-oauth)
+
+[![モバイル・デスクトップに登録したループバックURIを確認する画面](../images/tips/codex-gateway-oauth/05-public-redirect.png)](../images/tips/codex-gateway-oauth/05-public-redirect.png)
+
+この手順は、ネイティブのリダイレクトURIを使うAuthorization Code＋PKCEです。「設定」で「パブリック クライアント フローを許可する」は無効のまま使います。このスイッチは、戻り先を使わないDevice Codeなどのクライアント判定に使用されます。 [MicrosoftのPublic client判定](https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/app-integration/confidential-client-application-authentication-error-aadsts7000218#how-microsoft-entra-id-determines-the-client-type)
+
+[![パブリック クライアント フローを許可する設定が無効であることを確認する画面](../images/tips/codex-gateway-oauth/06-public-flows-off.png)](../images/tips/codex-gateway-oauth/06-public-flows-off.png)
+
+「暗黙的な許可およびハイブリッド フロー」のアクセストークンとIDトークンの発行は無効にします。画面に項目が表示されない場合は、マニフェストの `web.implicitGrantSettings` で `enableAccessTokenIssuance` と `enableIdTokenIssuance` が `false` であることを確認します。アクセストークンのバージョンは [第06章のAPIアプリ側の設定](../setup/06-entra-api.md#4-v2アクセストークンを要求する)を使います。
+
+### Gatewayの委任アクセス許可を追加し、管理者同意を確認する
+
+1. `egakumi-codex` の「APIのアクセス許可」に既定のMicrosoft Graph `User.Read` が表示されていれば、該当行のメニューから削除します。
+2. 「アクセス許可の追加」→「所属する組織で使用している API」を開きます。フィルターに第06章で控えたAPIアプリのClient IDを入力し、一致した `egakumi-api` の行を選びます。
+
+   [![egakumi-apiをClient IDで絞り込んで選択する画面](../images/tips/codex-gateway-oauth/07-api-by-client-id.png)](../images/tips/codex-gateway-oauth/07-api-by-client-id.png)
+
+3. 「委任されたアクセス許可」で `Gateway.Invoke` を選択し、「アクセス許可の追加」を実行します。
+
+   [![egakumi-apiのGateway.Invokeを委任されたアクセス許可として選択する画面](../images/tips/codex-gateway-oauth/07-delegated-scope.png)](../images/tips/codex-gateway-oauth/07-delegated-scope.png)
+
+一覧で `egakumi-api` の `Gateway.Invoke` が唯一の設定済みアクセス許可で、種類が「委任」であることを確認します。
+
+[![Gateway.Invokeを追加した後の管理者同意前の一覧](../images/tips/codex-gateway-oauth/08-permissions-before-consent.png)](../images/tips/codex-gateway-oauth/08-permissions-before-consent.png)
+
+同意できるEntra管理者ロールのアカウントで「管理者の同意を与えます」を開き、テナント、対象の `egakumi-codex`、委任アクセス許可を確認して「はい」を選びます。 [Microsoftの管理者同意](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)
+
+[![テナント全体の管理者同意を確定する前の画面](../images/tips/codex-gateway-oauth/09-admin-consent-confirmation.png)](../images/tips/codex-gateway-oauth/09-admin-consent-confirmation.png)
+
+同意後、`Gateway.Invoke` の状態がテナントに「付与されました」と表示されることを確認します。
+
+[![Gateway.Invokeへの管理者同意が付与された状態](../images/tips/codex-gateway-oauth/10-permissions-consented.png)](../images/tips/codex-gateway-oauth/10-permissions-consented.png)
+
+### 資格情報と利用者割り当てを確認する
+
+「証明書とシークレット」で、証明書、クライアントシークレット、フェデレーション資格情報の一覧が空であることを確認します。Codexは各利用者のサインインでGateway用トークンを取得します。
+
+[![Codex用アプリに証明書・クライアントシークレット・フェデレーション資格情報がない画面](../images/tips/codex-gateway-oauth/11-no-credentials.png)](../images/tips/codex-gateway-oauth/11-no-credentials.png)
+
+「概要」→「エンタープライズ アプリケーションに移動」→「プロパティ」でサインインが有効であることを確認します。シングルテナントでも同じディレクトリのゲストが利用対象に含まれ得ます。利用者を限定する運用では「割り当てが必要ですか?」を「はい」にし、「ユーザーとグループ」で対象を割り当てます。対象の利用者に適用される条件付きアクセスも確認します。
+
+[![エンタープライズアプリケーションのサインインと利用者割り当ての設定例](../images/tips/codex-gateway-oauth/12-assignment-not-required.png)](../images/tips/codex-gateway-oauth/12-assignment-not-required.png)
+
+## 2. EntraとAzureポータルで端末設定に使う値を確認する
 
 | 確認する値 | 確認する画面と項目 |
 | --- | --- |
-| 認証用テナントID、Codex用Client ID | Microsoft Entra ID → アプリの登録 → `egakumi-codex` → 概要 → 「ディレクトリ（テナント）ID」「アプリケーション（クライアント）ID」 |
+| 認証用テナントID、Codex用Client ID | 手順1で `egakumi-codex` の「概要」から控えたID |
 | OAuthスコープ | Microsoft Entra ID → アプリの登録 → `egakumi-api` → APIの公開 → `Gateway.Invoke` の完全なスコープ名。標準構成は `api://<API_APP_CLIENT_ID>/Gateway.Invoke` |
 | Gatewayの公開ホスト名 | Application Gateway → リスナー → `listener-https` → ホスト名 |
 | APIのパス | API Management → API → `Openai Inference V1` →「設定」でAPI URLサフィックス `models/openai/v1`、「デザイン」で `POST /responses` を確認 |
-| モデル名 | Gatewayの受入試験で `POST /responses` が受理したリクエストの `model`。別名がある場合も、実際に送信した値を使う |
+| モデル名 | 公開入口でBearerを使った受入試験で `POST /responses` が受理したリクエストの `model`。別名がある場合も実際に送信した値を使う |
 
 公開ホストとAPI URLサフィックスから `base_url` を組み立てます。標準例は `https://gateway.example.com/models/openai/v1` です。Codexが末尾に `/responses` を付けます。 [Application Gatewayのリスナー](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-listeners) · [APIMのAPI URLサフィックス](https://learn.microsoft.com/en-us/azure/api-management/import-and-publish)
 
-対象モデルが公開入口からEntra Bearerで認可され、Responses APIがSSEで応答することを前提にします。この構成が受入済みであれば、Codex接続のためのAPIM・App Gateway・WAFの設定変更や再配備は不要です。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
-
 ## 3. 利用端末でCodexの設定を編集する
 
-CLIではGateway OAuthのトークンを既定のAuthorization Bearerで送る0.166.0以降を使用します。Desktopは対象版でGateway OAuthの動作を確認します。 [CodexのGateway OAuth](https://developers.openai.com/codex/enterprise/connect-to-a-gateway#use-native-gateway-oauth)
+CLIにはGateway OAuthのトークンを既定の `Authorization: Bearer` で送る0.166.0以降を使います。DesktopではGateway OAuthに対応する対象版で、手順4の動作を確認します。 [OpenAIのGateway OAuth](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#use-native-gateway-oauth)
 
-現在の設定を控え、macOS／Linuxでは `~/.codex/config.toml`、Windowsでは `%USERPROFILE%\.codex\config.toml` をテキストエディターで開きます。`CODEX_HOME` を変更している場合は、そのディレクトリのファイルを使います。既に同じキーやテーブルがある場合は、該当箇所を編集します。
+現在の設定を控え、macOS／Linuxでは `~/.codex/config.toml`、Windowsでは `%USERPROFILE%\.codex\config.toml` をテキストエディターで開きます。`CODEX_HOME` を変更している場合は、そのディレクトリのファイルを使います。既に同じキーやテーブルがある場合は、該当箇所を編集します。組織から管理設定を配布されている端末では、有効なプロバイダーと設定元を確認します。
 
 端末でEgakumiを既定にする場合の例です。先頭の3項目は最初のテーブルより前に置きます。公開例のホスト名とプレースホルダーを手順2で確認した値へ置き換えます。
 
@@ -47,15 +115,21 @@ scopes = ["api://<API_APP_CLIENT_ID>/Gateway.Invoke", "offline_access"]
 redirect_port = 43127
 ```
 
-認可・トークンURLのテナントIDには認証用の値を使います。`client_id` にはCodex専用アプリのClient ID、`scopes` の先頭にはAPI側で公開した完全なスコープ名を入れます。`offline_access` はトークン更新用です。`redirect_port` は手順1で登録したURIに合わせます。BearerはCodexがサインイン後に付与します。現行のResponses APIはfunctionツールを受け付けるため、この設定例ではモデルの組み込みWeb検索を無効にします。
+認可・トークンURLには認証用テナントIDを使います。`client_id` にはCodex専用アプリのClient ID、`scopes` にはAPI側が公開した完全なスコープ名と、更新トークンの発行を要求する `offline_access` を指定します。`redirect_port` は手順1の登録URIと一致させます。この例ではモデルの組み込みWeb検索を無効にします。 [MicrosoftのOAuthスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc#the-offline_access-scope)
 
-対象版の組み込みカタログに必要なモデルのメタデータがあることを確認します。独自のモデル別名を使う場合にカタログが必要なら、Gateway管理者が用意したCodex形式のカタログを端末に置き、`model_catalog_json` に絶対パスを設定します。`model` とカタログの `slug` はGatewayが受理する名前に揃えます。 [Codexのモデルカタログ](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#start-with-a-local-modelsjson-file)
+既存の `egakumi` 設定をOAuthへ切り替える場合は、そのプロバイダーにある `env_key`、`experimental_bearer_token`、`auth` と、`http_headers`／`env_http_headers` 内の `Authorization` を取り除きます。サインイン後にCodexが `Authorization: Bearer` を付与します。 [OpenAIのGateway OAuth](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#use-native-gateway-oauth)
+
+同じプロバイダーに以前の購読キーヘッダーが設定されていれば、その設定も削除します。Gatewayは購読キーヘッダーを受信すると購読キー認証を選びます。標準の購読キーヘッダーは `api-key` です。 [Gatewayの購読キーとEntra認証](../reference/gateway/apim-policy-catalog.md)
+
+対象版の組み込みカタログにモデルのメタデータがあることを確認します。Codexが認識しないモデル別名を使う場合は、対象版に対応するCodex形式のカタログを端末に置き、最初のテーブルより前に `model_catalog_json` として絶対パスを設定します。`model` とカタログの `slug` をGatewayが受理する名前にそろえます。 [OpenAIのモデルカタログ](https://learn.chatgpt.com/docs/enterprise/roll-out-a-gateway#start-with-a-local-modelsjson-file)
 
 ## 4. サインインして接続を確認する
 
-1. CLIを起動するかDesktopを再起動し、Egakumiのプロバイダーと対象モデルを選びます。Desktopでプロバイダーの選択に対応している場合は、設定の「Model Providers」でEgakumiを選びます。 [Desktopでのプロバイダー設定](https://developers.openai.com/codex/enterprise/connect-to-a-gateway)
-2. Gatewayのサインイン案内からブラウザーで会社のEntraアカウントにサインインします。MFAや条件付きアクセスは会社の運用に従います。
-3. 新規セッションで機密情報を含まない短い質問を送り、応答の逐次表示と完了を確認します。同じセッションで追加の質問を送り、利用予定のローカルツールも試します。CLIでは `/status` でプロバイダーとモデルを照合します。Gateway管理者は監査ログで利用者・モデル・接続を確認します。
-4. トークン更新または再サインインが成立することを確認します。
+1. CLIを起動するかDesktopを再起動し、Egakumiのプロバイダーと対象モデルを選びます。CLIでは `/status`、Desktopでは選択したモデルとプロバイダーの設定で照合します。 [OpenAIの接続確認](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#verify-the-connection)
+2. Gatewayのサインイン案内からブラウザーで対象テナントのEntraアカウントにサインインし、求められたMFA等を完了してCodexに戻ります。
+3. 新規セッションで機密情報を含まない短い質問を送り、逐次表示と応答完了を確認します。同じセッションで追加の質問を送り、利用予定のローカルツールで呼び出しから最終応答までを確認します。
+4. Gateway管理者は監査ログで今回の利用者・モデル・認証経路を照合します。有効期限後のトークン更新と、更新できない場合の再サインインを利用対象のクライアントで確認します。 [OpenAIのGateway互換性要件](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
-端末設定を戻す場合は、今回追加した項目を取り除き、編集した項目を作業前の値へ戻します。組織として利用を停止する場合は、管理者がEntraで専用アプリの割当や同意を見直し、発行済みトークンの有効期限と処理中の接続を別に確認します。
+Entraの `AADSTS50011` が出た場合は、`127.0.0.1`、ポート、`/callback`、対象Client IDを手順1の登録と照合します。Codexへの戻りが成立しない場合は、ブラウザーとCodexが同じ端末のループバックへ到達できることを確認します。Entraで同意を求められる場合は、対象テナントの `egakumi-codex` に `Gateway.Invoke` が付与済みかを確認します。Bearer認可やSSEが成立しない場合は、手順2の接続先・モデルとGateway側の受入結果を照合します。
+
+端末設定を戻す場合は、今回追加した項目を取り除き、編集した項目を作業前の値へ戻します。組織として利用を停止する場合は、管理者がEntraで専用アプリの割り当てや同意を見直し、発行済みトークンの有効期限と処理中の接続も確認します。
