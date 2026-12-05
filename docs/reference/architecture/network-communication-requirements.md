@@ -11,7 +11,7 @@
 | 判断 | 採用する設計 | 理由と境界 |
 | --- | --- | --- |
 | 初期ネットワーク | 独立VNetと用途別のサブネット・NSG・ルートテーブル | AppGW、APIM、Private Endpoint、管理VM、Portal用ACA、Broker用ACA、証明書用ACA、監査用ACA、BastionへNSGを関連付ける。AzureFirewallSubnetには顧客NSGを関連付けない |
-| 標準管理経路 | 作業端末の Azure CLI から Bastion Standard へ HTTPS 443、Bastion から管理 VM のプライベート IP へ SSH 22 | Bastion 専用サブネットの NSG で承認済み公開 IPv4 を許可する。管理 VM の SSH は保守時だけ許可する。 [Bastion の NSG](../../operations/network-security-groups.md#azure-bastionbastion) |
+| 標準管理経路 | Azure ポータルを開くブラウザーから Bastion Basic へ HTTPS 443、Bastion から管理 VM のプライベート IP へ SSH 22 | Bastion の NSG で承認済み公開 IPv4 を許可する。管理 VM の NSG は `AzureBastionSubnet` の CIDR から管理 VM の `/32` への SSH を常時許可する。本人の Entra ログイン権限は作業時間に限定する。 [Bastion の NSG](../../operations/network-security-groups.md#azure-bastionbastion) |
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
 | 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。全プロファイルの初期許可元は `0.0.0.0/0`。環境ごとの制限は構築後に設定する |
 | AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
@@ -89,6 +89,7 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 
 | 通信ID | 送信元 → 宛先 | プロトコル・宛先ポート | 用途 | 経路・制御 |
 | --- | --- | --- | --- | --- |
+| <a id="flow-bastion-mgmt-ssh"></a>`FLOW-BASTION-MGMT-SSH` | `AzureBastionSubnet` の CIDR → 管理 VM のプライベート IP `/32` | TCP22 / SSH | 担当者本人の管理 VM ログイン | 管理 VM Inbound 210 の常時許可。Entra ログイン権限は作業時間に付与 |
 | <a id="flow-mgmt-kv"></a>`FLOW-MGMT-KV` | 管理VM → 業務用・APIM専用Key Vault PE | TCP443 / HTTPS | Vaultの保守と許可されたメタデータの確認 | PE直接。管理VM Outbound、PE Inbound、担当者本人への期限付き権限 |
 | <a id="flow-mgmt-foundry"></a>`FLOW-MGMT-FOUNDRY` | 管理VM → Foundry PE群 | TCP443 / HTTPS | Foundryデータ面の保守 | PE直接。管理VM Outbound、PE Inbound。ARM管理は別接続 |
 | <a id="flow-mgmt-acr"></a>`FLOW-MGMT-ACR` | 管理VM → ACR PEの全IP | TCP443 / HTTPS | イメージ配備・取得の保守 | PE直接。管理VM Outbound、PE Inbound |
@@ -163,7 +164,7 @@ FWの許可先が一定でも、各通信が常に発生するという意味で
 
 ## 通常NSGルールへ置き換えない通信
 
-以下は操作端末・サービス側の制御通信の要件である。構築のAzure CLI認証は操作端末で行い、管理VMで保守クライアントを使う担当者はゲスト内のAzure CLIにも本人でサインインする。SSHの到達経路と作業中の許可は[管理VMへの接続手順](../../operations/management-vm-access.md)に従う。
+以下は操作端末・サービス側の制御通信の要件である。構築のAzure CLI認証は操作端末で行い、管理VMで保守クライアントを使う担当者はゲスト内のAzure CLIにも本人でサインインする。標準の SSH 経路と作業時間中の VM ログイン権限は[管理 VM への接続手順](../../operations/management-vm-access.md)に従う。
 
 | 主体 → 宛先 | プロトコル・用途 | 構築VNet側の制御との関係 |
 | --- | --- | --- |

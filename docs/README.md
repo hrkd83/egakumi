@@ -7,6 +7,7 @@
 | 配備後に更新・保守・復旧する | [運用手順](operations/README.md) |
 | 設計や設定値を調べる | [仕様と構成のリファレンス](reference/README.md) |
 | 受入後に企業ハブへ接続する | [ハブ＆スポーク接続の任意手順](tips/hub-spoke.md) |
+| Bastion から本人の Entra ID で管理 VM へ接続する | [Bastion の Entra SSH](tips/bastion-entra-ssh.md) |
 | 会社の踏み台から管理 VM へ接続する | [企業の踏み台への切替](tips/management-jump-host.md) |
 | CodexをGatewayへ接続する | [構築後の任意手順](tips/codex-gateway-oauth.md) |
 | 開発・公開の手順を確認する | [開発手順](../DEVELOPMENT.md)、[公開データの検査](public-data-guard.md) |

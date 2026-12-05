@@ -8,7 +8,7 @@ Azureポータルの「Microsoft Entra ID」から認証用テナントへ切り
 
 ## 1. 認証用テナントでアプリを登録する
 
-[egakumi-api](../setup/07-entra-api.md)と同じ認証用Entraテナントを選び、「アプリの登録」→「新規登録」を開きます。
+[egakumi-api](../setup/06-entra-api.md)と同じ認証用Entraテナントを選び、「アプリの登録」→「新規登録」を開きます。
 
 | 入力欄 | 設定 |
 | --- | --- |
@@ -63,7 +63,7 @@ Web／SPAの戻り先を持たない登録ではImplicit grantの項目が画面
 }
 ```
 
-これは確認する部分の抜粋です。既存マニフェストを維持しながら該当箇所を確認します。`api.requestedAccessTokenVersion = 2`は[APIリソース側のegakumi-api](../setup/07-entra-api.md#4-v2アクセストークンを要求する)で設定します。
+これは確認する部分の抜粋です。既存マニフェストを維持しながら該当箇所を確認します。`api.requestedAccessTokenVersion = 2`は[APIリソース側のegakumi-api](../setup/06-entra-api.md#4-v2アクセストークンを要求する)で設定します。
 
 ## 4. APIの委任アクセス許可を追加する
 

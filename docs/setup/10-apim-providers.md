@@ -1,8 +1,8 @@
-# 11. APIM Credential Managerのプロバイダーを準備する
+# 10. APIM Credential Managerのプロバイダーを準備する
 
-前：[10. egakumi-graphの登録](10-entra-graph.md) · [README](../../README.md#新規クローンから構築する) · 次：[12. Graph用のフェデレーション資格情報を登録](12-entra-graph-federation.md)
+前：[09. egakumi-graphの登録](09-entra-graph.md) · [README](../../README.md#新規クローンから構築する) · 次：[11. Graph用のフェデレーション資格情報を登録](11-entra-graph-federation.md)
 
-Gatewayの構築担当が、第05章で作成したAPIMに、委任接続の親プロバイダーを用意します。プロバイダー作成に使うClient IDは第10章で登録したGraph用アプリのものです。構築担当は作成結果をEntra担当へ引き継ぎます。
+Gatewayの構築担当が、第05章で作成したAPIMに、委任接続の親プロバイダーを用意します。プロバイダー作成に使うClient IDは第09章で登録したGraph用アプリのものです。構築担当は作成結果をEntra担当へ引き継ぎます。
 
 1. Azure CLIで配備対象のサブスクリプションと共通の `tenantId` を選びます。対象APIMのプロバイダーを作成でき、対応するEntraアプリ登録を読み取れるアカウントを使用します。
 2. リポジトリのルートで、4アプリのClient IDを記入済みの保護paramsと、第05章の基盤の配備記録を使います。最初のコマンドで計画とプロバイダー数を確認し、続いて `--execute` でプロバイダーを準備します。
@@ -16,4 +16,4 @@ python3 -B scripts/deployment/prepare_gateway_federation.py --config "$DEPLOY_PA
 
 終了コード `0` と `status: providers-ready` を確認します。同じ環境の `.local/<environment>/state/credential-provider-federation.json` の発行者・サブジェクト・オーディエンスを、プロバイダー名・Client IDと一緒にEntra担当へ保護された方法で引き継ぎます。
 
-次：[12. Graph用のフェデレーション資格情報を登録](12-entra-graph-federation.md)
+次：[11. Graph用のフェデレーション資格情報を登録](11-entra-graph-federation.md)

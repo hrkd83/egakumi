@@ -1,6 +1,6 @@
 # Portalを修正・更新・切り戻す
 
-Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/09-entra-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/14-deploy-portal.md)します。アプリとマネージドIDの組を[フェデレーション資格情報の運用](portal-authentication.md)で照合します。
+Portalはログインした利用者が本人のBearerでAPIを試す画面です。初回は[PortalのEntraアプリ登録](../setup/08-entra-portal.md)とGateway配備を済ませ、[Portalを個別配備](../setup/13-deploy-portal.md)します。アプリとマネージドIDの組を[フェデレーション資格情報の運用](portal-authentication.md)で照合します。
 
 [共通手順](common.md) · [運用テスト](../testing/operations-tests.md)
 

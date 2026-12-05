@@ -665,7 +665,7 @@
           "type": "string",
           "enum": ["bastion", "private"],
           "default": "bastion",
-          "description": "管理VMへの接続経路。bastionはネイティブ接続を有効にしたAzure Bastion Standardを配備し、privateは既存のプライベート接続経路を利用します。"
+          "description": "管理VMへの接続経路。bastionはAzureポータルからのEntra SSHに使うAzure Bastion Basicを配備し、privateは既存のプライベート接続経路を利用します。"
         },
         "bastionAllowedSourceCidrs": {
           "type": "array",

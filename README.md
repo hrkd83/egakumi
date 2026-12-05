@@ -18,7 +18,7 @@ Application Gateway・Azure Firewall・API Management・Private Endpointを使�
 
 初回構築は、共用基盤、証明書のEntra登録、Gateway、Portalの順に進みます。GatewayとPortalは、それぞれ初回配備・更新・再試行ができます。
 
-APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。公開例の`<AUTO_GENERATED_APIM_INSTANCE_ID>`は初回自動生成のマーカーです。第01章の準備コマンドが6文字の英小文字・数字へ置換してローカルparamsへ保存します。基盤構築後、[第10章](docs/setup/10-entra-graph.md)でこの値から得たEntraのCM戻り先を実際のAPIM名と照合します。構築・更新・途中再開では識別子を保持し、撤去後の新規構築は[新しいAPIM識別子の準備](docs/operations/teardown.md#撤去後に新しく構築する)から進めます。
+APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。公開例の`<AUTO_GENERATED_APIM_INSTANCE_ID>`は初回自動生成のマーカーです。第01章の準備コマンドが6文字の英小文字・数字へ置換してローカルparamsへ保存します。基盤構築後、[第09章](docs/setup/09-entra-graph.md)でこの値から得たEntraのCM戻り先を実際のAPIM名と照合します。構築・更新・途中再開では識別子を保持し、撤去後の新規構築は[新しいAPIM識別子の準備](docs/operations/teardown.md#撤去後に新しく構築する)から進めます。
 
 共通基盤の構築資材は[infra/](infra/README.md)、証明書Jobと管理VMで実行するスクリプトは[infra/guest/](infra/guest/)にあります。[apps/api-gateway/](apps/api-gateway/README.md)にAPI定義、APIMポリシー、WAFポリシーの設定、Gatewayの配備資材をまとめています。認証窓口のアプリとSQLは[apps/credential-broker/](apps/credential-broker/README.md)にあります。
 
@@ -38,21 +38,20 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
-| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、Portal初期サンプル、DB、認証用マネージドIDを準備 |
-| 06 | [SQLユーザーを準備](docs/setup/06-sql-bootstrap.md) | DBAが各アプリのDBに専用IDと必要な権限を設定 |
-| 07 | [egakumi-apiを登録](docs/setup/07-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
-| 08 | [egakumi-credentialを登録](docs/setup/08-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
-| 09 | [egakumi-portalを新規登録](docs/setup/09-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
-| 10 | [egakumi-graphを登録](docs/setup/10-entra-graph.md) | Web戻り先、Graph委任権限と管理者同意を設定し、Client IDを記録 |
-| 11 | [APIMのプロバイダーを準備](docs/setup/11-apim-providers.md) | Azure側でCMプロバイダーを作成し、フェデレーションの信頼情報を取得 |
-| 12 | [Graph用のフェデレーション資格情報を登録](docs/setup/12-entra-graph-federation.md) | Entra側でAPIMの信頼情報を登録し、4アプリの設定を照合 |
-| 13 | [Gatewayを個別配備する](docs/setup/13-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 14 | [Portalを個別配備する](docs/setup/14-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 15 | [初回構築を受け入れる](docs/setup/15-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、両アプリのDBとスキーマ初期化用ユーザー、認証用マネージドIDを準備 |
+| 06 | [egakumi-apiを登録](docs/setup/06-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
+| 07 | [egakumi-credentialを登録](docs/setup/07-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
+| 08 | [egakumi-portalを新規登録](docs/setup/08-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
+| 09 | [egakumi-graphを登録](docs/setup/09-entra-graph.md) | Web戻り先、Graph委任権限と管理者同意を設定し、Client IDを記録 |
+| 10 | [APIMのプロバイダーを準備](docs/setup/10-apim-providers.md) | Azure側でCMプロバイダーを作成し、フェデレーションの信頼情報を取得 |
+| 11 | [Graph用のフェデレーション資格情報を登録](docs/setup/11-entra-graph-federation.md) | Entra側でAPIMの信頼情報を登録し、4アプリの設定を照合 |
+| 12 | [Gatewayを個別配備する](docs/setup/12-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
+| 13 | [Portalを個別配備する](docs/setup/13-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
+| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第14章の配備後に確認します。
+基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第13章の配備後に確認します。
 
 Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` を使います。基盤の監査ログはAzure Monitorへ集約します。 [テナントの設定](docs/setup/04-params.md#azureとentraのテナント指定)
 
@@ -81,7 +80,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/14-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/13-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 
@@ -111,6 +110,7 @@ App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.exampl
 - [Foundryモデルカタログ](docs/reference/gateway/foundry-model-catalog.md)：初回に配備するモデルと選定時の確認先を参照します。
 - 独立VNetで初回構築と受入を終えた後、必要な場合はハブ側の出口FW、DNS、Private DNSゾーン、経路伝搬を変更します。 [構築後に企業ハブへ接続する（任意）](docs/tips/hub-spoke.md)
 - 会社の踏み台を使う場合は、管理VMのプライベートIPへの到達性に応じて接続方法を選びます。 [企業の踏み台への切替](docs/tips/management-jump-host.md)
+- 管理 VM を保守する際は、Bastion から作業担当者の Entra ID で SSH します。 [Bastion から管理 VM に接続する手順](docs/tips/bastion-entra-ssh.md)
 - [テスト・検証](docs/testing/README.md)：構築テスト・動作テストの対象、手順、受入条件と、検証用の補助資料をまとめています。
 - [TIPS: CodexをAIゲートウェイにOAuthで接続する](docs/tips/codex-gateway-oauth.md) — Azureポータルで専用アプリを登録し、端末でCodexを手動設定する任意の手順。
 - [音声の回帰試験画面](tests/browser/realtime.html)：`scripts/clients/realtime_browser.py`のローカル専用relayで利用します。PortalやGatewayのAzure配備には含めません。

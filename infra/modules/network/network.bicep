@@ -20,7 +20,7 @@ param tags object = {}
 @description('親から受け取る検証済みの設定値。このモジュールが担当する項目だけを参照します。')
 param config object = {}
 
-@description('独立 VNet の標準管理経路として、ネイティブ接続を有効にした Azure Bastion Standard を配置します。')
+@description('独立 VNet のポータル経由の標準管理経路として Azure Bastion Basic を配置します。')
 param bastionEnabled bool = false
 @description('Azure Bastion の HTTPS 接続を許可する公開 IPv4 CIDR。空の場合は利用者向け規則を作成しません。')
 param bastionAllowedSourceCidrs array = []
@@ -522,28 +522,15 @@ resource bastionPublicIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = if (
   }
 }
 
-resource bastionHost 'Microsoft.Network/bastionHosts@2025-01-01' = if (bastionEnabled) {
-  name: 'bas-${resourcePrefix}'
-  location: location
-  tags: tags
-  sku: { name: 'Standard' }
-  properties: {
-    enableTunneling: true
-    ipConfigurations: [{
-      name: 'bastion'
-      properties: {
-        privateIPAllocationMethod: 'Dynamic'
-        subnet: { id: '${vnet.id}/subnets/${subnetNames.bastion}' }
-        publicIPAddress: { id: bastionPublicIp!.id }
-      }
-    }]
+module bastion 'bastion-host.bicep' = if (bastionEnabled) {
+  name: '${resourcePrefix}-bastion-host'
+  params: {
+    resourceStem: resourcePrefix
+    location: location
+    tags: tags
+    diagnosticSettingProperties: diagnosticSettingProperties['bastion-logs']
   }
-}
-
-resource bastionDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (bastionEnabled) {
-  scope: bastionHost
-  name: 'diag-${resourcePrefix}-bastion'
-  properties: diagnosticSettingProperties['bastion-logs']
+  dependsOn: [vnet, bastionPublicIp]
 }
 
 // Firewall CA Job の公開 IP は基盤本体より先に作成されます。
@@ -949,10 +936,10 @@ output appGatewayPublicIpId string = appGatewayPublicIp.id
 output appGatewayPublicIpAddress string = appGatewayPublicIp.properties.ipAddress
 output apimManagementPublicIpId string = apimManagementIp.id
 output managementBastion object = bastionEnabled ? {
-  id: bastionHost!.id
+  id: bastion!.outputs.id
   subnetId: '${vnet.id}/subnets/${subnetNames.bastion}'
   networkSecurityGroupId: bastionNsg!.id
   publicIpId: bastionPublicIp!.id
   publicIpAddress: bastionPublicIp!.properties.ipAddress
-  dnsName: bastionHost!.properties.dnsName
+  dnsName: bastion!.outputs.dnsName
 } : {}

@@ -25,7 +25,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 AppGWの公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サービス・タグはAzureが管理する範囲であり、
 そのサービスへの認証・認可を意味しない。同じタグを使う複数の用途は説明で区別する。
 
-企業のIP制限と管理VMのSSH接続元は、環境の要件に合わせてAzureポータルで設定する。企業ハブへの接続や独自DNSへの切替は、独立VNetの初回受入後に行う。 [企業ネットワークとの接続](../tips/hub-spoke.md) · [管理VMへの本人接続](management-vm-access.md)
+独立 VNet の標準構成では、Bastion から管理 VM への SSH 受信規則を資材で配備する。企業の IP 制限や代替の管理経路、企業ハブへの接続や独自 DNS への切替は、独立 VNet の初回受入後に行う。 [企業ネットワークとの接続](../tips/hub-spoke.md) · [管理 VM への本人接続](management-vm-access.md)
 
 | Bicep | 定義区間 |
 | --- | --- |
@@ -133,7 +133,10 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 
 | 優先度 | 規則名 | 送信元 | 宛先 | プロトコル／宛先ポート | 設計ID |
 | --- | --- | --- | --- | --- | --- |
+| 210 | `allow-bastion-ssh-ingress` | `AzureBastionSubnet` の CIDR | 管理 VM のプライベート IP `/32` | TCP／22 | `N-MGMT-IN-BASTION-SSH` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `B-MGMT-19` |
+
+`allow-bastion-ssh-ingress` は Bastion を配備する構成で作成する。
 
 ### Outbound
 
@@ -174,14 +177,14 @@ metadata返却先・replicaの`logStreamEndpoint`を照合し、TLS、ライブ�
 
 | 方向 | 送信元 | 宛先 | プロトコル／宛先ポート |
 | --- | --- | --- | --- |
-| 受信 | 承認済み公開 IPv4 CIDR | Any | TCP／443。許可元が空なら規則を省略 |
+| 受信 | Azure ポータルを開くブラウザーに承認した公開 IPv4 CIDR | Any | TCP／443 |
 | 受信 | `GatewayManager`、`AzureLoadBalancer` | Any | TCP／443 |
 | 双方向 | `VirtualNetwork` | `VirtualNetwork` | Any／8080、5701 |
 | 送信 | Any | `VirtualNetwork` | TCP／22、3389 |
 | 送信 | Any | `AzureCloud` | TCP／443 |
 | 送信 | Any | `Internet` | TCP／80 |
 
-管理 VM 側では受信を閉じて配備します。Bastion から管理 VM への TCP 22 は、保守中だけ送信元を `AzureBastionSubnet`、宛先を対象 VM のプライベート IP に限定して許可します。 [Azure Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [管理 VM への接続手順](management-vm-access.md)
+管理 VM 側では、Bastion から管理 VM への TCP 22 を常時許可します。送信元は `AzureBastionSubnet` の CIDR、宛先は対象 VM のプライベート IP `/32` です。担当者本人の Entra ログイン権限は作業時間に限定します。 [Azure Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [管理 VM への接続手順](management-vm-access.md)
 
 ## Portal用ACA（portal）
 
@@ -319,7 +322,7 @@ DHCP、host time等を通常NSGのAllowへ置き換えない。[非NSG通信と�
 
 初回構築とGateway・Portalの個別配備が完了したら、公開入口を制限する環境ではAzureポータルでApp GatewayサブネットのNSGを開く。受信規則 `allow-client-http-ingress` と `allow-client-https-ingress` の送信元を、環境で許可するIPv4 CIDRに変更する。許可範囲には利用者、配備runner、公開ヘルスを確認する端末の送信元を含める。プロキシやNATを経由する場合は、App Gatewayから見える外向きIPv4アドレスを使う。
 
-基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/15-verify-deployment.md#gatewayとportalの実接続)
+基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/14-verify-deployment.md#gatewayとportalの実接続)
 
 制限後に `azd up` または `azd provision` で共用基盤を再配備すると、現行の固定規則との差を検出して基盤配備前に停止する。再配備が必要な場合は、手動変更の扱いを運用担当者が確認する。
 

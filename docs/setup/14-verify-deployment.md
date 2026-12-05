@@ -1,8 +1,8 @@
-# 15. 初回構築の受入を確認する
+# 14. 初回構築の受入を確認する
 
-前：[14. Portalを配備](14-deploy-portal.md) · [README](../../README.md)
+前：[13. Portalを配備](13-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[DBユーザー準備](06-sql-bootstrap.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph-federation.md)、[Gateway配備](13-deploy-gateway.md)、[Portal配備](14-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築とSQLユーザーの初期化](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](11-entra-graph-federation.md)、[Gateway配備](12-deploy-gateway.md)、[Portal配備](13-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 ## 配備結果・公開DNS・TLS
 

@@ -1,6 +1,6 @@
-# 08. egakumi-credentialを登録する
+# 07. egakumi-credentialを登録する
 
-前：[07. egakumi-apiを登録](07-entra-api.md) · [README](../../README.md#新規クローンから構築する) · 次：[09. egakumi-portalを登録](09-entra-portal.md)
+前：[06. egakumi-apiを登録](06-entra-api.md) · [README](../../README.md#新規クローンから構築する) · 次：[08. egakumi-portalを登録](08-entra-portal.md)
 
 Gatewayの接続画面で利用者の本人確認に使うEntraのWebアプリ`egakumi-credential`を登録します。
 
@@ -14,7 +14,7 @@ Gatewayの接続画面で利用者の本人確認に使うEntraのWebアプリ`e
 2. 名前に `egakumi-credential` を入力し、サポートされるアカウントの種類で「この組織ディレクトリ内のアカウントのみ（シングルテナント）」を選びます。
 3. リダイレクトURIに「Web」を選び、前節で確認したWeb戻り先を入力して「登録」を選びます。登録後に入力する場合は「認証」→「プラットフォームの追加」→「Web」を開きます。
 4. 「認証」でGatewayのWeb戻り先が保存されていることを確認します。「暗黙的な許可およびハイブリッド フロー」のアクセストークンとIDトークンの発行、「パブリック クライアント フローを許可する」は無効にします。 [アプリ登録とWebのリダイレクトURI](https://learn.microsoft.com/en-us/graph/auth-register-app-v2)
-5. 「概要」で認証用テナントIDとアプリケーション（クライアント）IDを控え、第07章のAPI用Client IDと異なることを確認します。
+5. 「概要」で認証用テナントIDとアプリケーション（クライアント）IDを控え、第06章のAPI用Client IDと異なることを確認します。
 
 ## 本人確認のアクセス許可を確認する
 
@@ -29,7 +29,7 @@ Gatewayの接続画面で利用者の本人確認に使うEntraのWebアプリ`e
 
 ## 本人確認アプリのClient IDをparamsに追加する
 
-同じ環境の`.local/<environment>/params.local.json`を開き、第07章で追加した`gateway.authentication`に`credentialLogin.identity.clientId`を追加します。`clientId`には`egakumi-credential`の「概要」で控えたアプリケーション（クライアント）IDを記入します。`gateway.publicHostName`と`gateway.authentication.entra.audience`には設定済みの値を使います。
+同じ環境の`.local/<environment>/params.local.json`を開き、第06章で追加した`gateway.authentication`に`credentialLogin.identity.clientId`を追加します。`clientId`には`egakumi-credential`の「概要」で控えたアプリケーション（クライアント）IDを記入します。`gateway.publicHostName`と`gateway.authentication.entra.audience`には設定済みの値を使います。
 
 ```json
 {
@@ -47,4 +47,4 @@ Gatewayの接続画面で利用者の本人確認に使うEntraのWebアプリ`e
 
 保存後にparamsの`clientId`を「概要」と照合し、Web戻り先、事前管理者同意、フェデレーション資格情報の確認結果を記録します。
 
-次：[09. egakumi-portalを登録](09-entra-portal.md)
+次：[08. egakumi-portalを登録](08-entra-portal.md)

@@ -50,10 +50,12 @@ def _active_groups(config):
     return (*groups, 'audit') if 'audit' in subnet_prefixes else groups
 
 
-def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False):
+def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, bastion=False):
     groups = _catalog('core-rules.json')['groups']
     if not firewall_ca:
         del groups['pep']['rules']['allow-firewall-ca-https-ingress']
+    if not bastion:
+        del groups['management']['rules']['allow-bastion-ssh-ingress']
     additions = []
     if certificate:
         additions.append('certificate-rules.json')
@@ -299,9 +301,10 @@ def _verify_bastion(config, transport, subnets, nw, stem, prefixes, *, required)
         host_properties = bastion['properties']
         configuration = host_properties.get('ipConfigurations') or []
         properties = configuration[0].get('properties', {}) if len(configuration) == 1 else {}
-        if ((bastion.get('sku') or {}).get('name') != 'Standard'
-                or host_properties.get('enableTunneling') is not True):
-            raise FixedNsgError('The owned Bastion must use Standard with native client connectivity enabled')
+        tunneling = host_properties.get('enableTunneling')
+        if ((bastion.get('sku') or {}).get('name') != 'Basic'
+                or (tunneling is not None and tunneling is not False)):
+            raise FixedNsgError('The owned Bastion must use Basic with native client tunneling disabled')
         if (not candidates or pip is None
                 or _ref(properties.get('subnet')) != subnet_id.casefold()
                 or _ref(properties.get('publicIPAddress')) != public_ip_id.casefold()):
@@ -445,6 +448,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         prefixes.pop('firewallCa', None)
     bastion_present = _verify_bastion(config, transport, raw_subnets, nw, stem, prefixes,
                                       required='bastion' in prefixes and not permit_pending_bindings)
+    if not bastion_present:
+        prefixes.pop('bastion', None)
     policy = _read(config, transport, nw + 'firewallPolicies/afwp-' + stem, 'Microsoft.Network/firewallPolicies')
     dns = policy['properties'].get('dnsSettings', {})
     if (not isinstance(dns, dict) or dns.get('servers') not in (None, []) or dns.get('enableProxy') is not True):
@@ -673,8 +678,9 @@ def _definition(rule, bindings):
 
 def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False):
     """Accept only exact current rule tuples; completion also requires every rule."""
-    fixed = _fixed_catalog(certificate='certificate' in bindings['subnets'],
-                           audit='audit' in bindings['subnets'], firewall_ca='firewallCa' in bindings['subnets'])
+    subnets = bindings['subnets']
+    fixed = _fixed_catalog(certificate='certificate' in subnets, audit='audit' in subnets,
+                           firewall_ca='firewallCa' in subnets, bastion='bastion' in subnets)
     for group, parent in parents.items():
         current = _inventory(parent)
         expected = fixed[group]['rules']
@@ -699,7 +705,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
     parents = _parents(config, transport)
     groups, stem, prefixes = _scope(config)
     fixed = _fixed_catalog(certificate='certificate' in prefixes, audit='audit' in prefixes,
-                           firewall_ca='firewallCa' in prefixes)
+                           firewall_ca='firewallCa' in prefixes, bastion='bastion' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():
         for name in _inventory(parent):

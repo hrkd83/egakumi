@@ -1,6 +1,6 @@
 # Gatewayの利用資格・例外発行キー・本人接続プールを保守する
 
-既定の接続は、クライアントが本人の `Gateway.Invoke` アクセストークンを取得して送信するBearer接続です。Portalも本人のBearerで試用します。[APIアプリ登録](../setup/07-entra-api.md) · [Portalアプリ登録](../setup/09-entra-portal.md)
+既定の接続は、クライアントが本人の `Gateway.Invoke` アクセストークンを取得して送信するBearer接続です。Portalも本人のBearerで試用します。[APIアプリ登録](../setup/06-entra-api.md) · [Portalアプリ登録](../setup/08-entra-portal.md)
 
 ## 1. APIMで例外の購読キーを発行する
 

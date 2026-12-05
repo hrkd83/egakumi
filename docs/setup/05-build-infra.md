@@ -1,12 +1,12 @@
 # 05. azd upで共用基盤を構築する
 
-前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. SQLユーザーの準備](06-sql-bootstrap.md)
+前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. egakumi-apiを登録](06-entra-api.md)
 
-第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。作成対象にはネットワーク、APIM、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDが含まれます。`azd provision` でも同じ工程を実行できます。
+第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。作成対象にはネットワーク、APIM、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDが含まれます。配備の完了までに、両方のDBへスキーマ初期化用のユーザーを登録します。`azd provision` でも同じ工程を実行できます。
 
 この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
-独立 VNet の管理経路として、専用の `AzureBastionSubnet`、NSG、Standard の静的 Public IP と、ネイティブ接続を有効にした Azure Bastion Standard を配備します。管理 VM はプライベート IP で稼働し、作業端末の Azure CLI から担当者本人の Microsoft Entra ID で SSH します。Bastion は配備している間、時間単位で課金されます。 [Bastion のネイティブ接続](https://learn.microsoft.com/azure/bastion/native-client) · [Bastion の料金](https://azure.microsoft.com/pricing/details/azure-bastion/)
+独立 VNet の管理経路として、専用の `AzureBastionSubnet`、NSG、Standard SKU の静的 Public IP と Azure Bastion Basic を配備します。管理 VM の NSG では `AzureBastionSubnet` の CIDR から管理 VM のプライベート IP `/32` への TCP 22 を常時許可します。担当者は作業時間中に本人の Microsoft Entra ID で SSH します。Bastion は配備している間、時間単位で課金されます。 [Bastion の Entra SSH](https://learn.microsoft.com/en-us/azure/bastion/bastion-entra-id-authentication) · [Bastion の料金](https://azure.microsoft.com/pricing/details/azure-bastion/)
 
 ## 5-1. 実行フォルダと入力を確認する
 
@@ -82,6 +82,14 @@ Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルー�
 
 本文アーカイブは、Capture の有効化と一時権限の回収を確認してから、保持ポリシーを適用します。Azure は Capture の有効化時に保存先を検査します。保持ポリシーの適用と読み戻しが終わった後に、監査中継に送信権限を付与して配備します。 [Capture の保存先の要件](https://learn.microsoft.com/azure/event-hubs/event-hubs-capture-overview#azure-storage-account-as-a-destination)
 
+### SQLユーザーを初期化する
+
+共用SQLサーバーの Entra 管理者は、第04章で指定した DBA グループです。`azd up` の `postprovision` は、両DB、SQL Private Endpoint、Private DNS、Broker の内部ACA環境と非公開ACRの準備後に、一時 Container Apps Job `caj-<stem>-sql-init` でSQLユーザーを初期化します。Job のシステム割り当てマネージドIDで、既存のPrivate Endpoint経由でSQLに接続します。初期化用のSQL認証はこのIDで完結します。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md) · [Azure SQLのEntra管理者](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/authentication-aad-overview)
+
+Job を動かす間だけ、対象のSQLサーバーの Entra 管理者を一時IDへ切り替えます。`credentials` と `portal` の各DBに、対応するスキーマ初期化用マネージドIDのユーザーを作り、そのDB内の `db_owner` を付与・確認します。テーブルやスキーマのマイグレーションは後続のアプリ配備で適用します。
+
+成功・失敗とも、一時の実行を終了し、管理者を当初の DBA グループに戻したことを読み戻します。一時Jobとシステム割り当てIDを回収し、両DBの準備と権限回収が確認できた時点で基盤構築を完了とします。途中で中断した場合は、[SQL初期化の中断から再開する](#sql初期化の中断から再開する)を参照します。
+
 ```sh
 azd up --environment "$DEPLOY_ENVIRONMENT"
 echo "終了コード: $?"
@@ -94,9 +102,10 @@ echo "終了コード: $?"
 1. 基盤構築コマンドの終了コードが `0` であることと、今回の `postprovision` の成功を確認します。
 2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
-4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](15-verify-deployment.md#gatewayとportalの実接続)で確認します。
+4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](14-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
+7. `.local/<environment>/state/sql-bootstrap.json` で `phase: complete`、`dbaRestored: true`、`jobAndIdentityRemoved: true` を確認します。この結果は、両DBのスキーマ初期化用ユーザーと `db_owner` の確認、SQLサーバーの Entra 管理者の復元、一時JobとIDの回収が完了したことを示します。Azureポータルの対象SQLサーバーの Microsoft Entra 管理者は、paramsで指定した DBA グループと照合します。構築コマンドの出力・終了コードと確認結果を `.local/<environment>/evidence/05/` に記録します。
 
 ### Public IP の診断設定を確認する
 
@@ -114,9 +123,9 @@ Azure ポータルで下表のリソースを開き、**監視** → **診断設
 
 ### 管理経路を確認する
 
-`state/latest.json` の `outputs.managementBastion` を使い、Azure ポータルで Bastion の配備成功と Standard SKU、ネイティブクライアント接続の有効化、専用サブネットとその NSG、Standard の静的 Public IP の関連付けを照合します。Bastion の利用者向け HTTPS 443 の許可元が、第04章で設定した CIDR と一致することを確認します。Azure が必要とするサービス通信は Bastion の NSG で許可します。診断設定で `BastionAuditLogs` の送信先が監査用 Log Analytics ワークスペースであることも確認します。 [Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [Bastion の監査ログ](https://learn.microsoft.com/azure/bastion/diagnostic-logs)
+`state/latest.json` の `outputs.managementBastion` を使い、Azure ポータルで Bastion の配備成功と Basic SKU、専用サブネットとその NSG、Standard SKU の静的 Public IP の関連付けを照合します。Bastion の利用者向け HTTPS 443 の許可元が、第04章で設定した CIDR と一致することを確認します。Azure が必要とするサービス通信は Bastion の NSG で許可します。診断設定で `BastionAuditLogs` の送信先が監査用 Log Analytics ワークスペースであることも確認します。 [Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [Bastion の監査ログ](https://learn.microsoft.com/azure/bastion/diagnostic-logs)
 
-SSH の開通と担当者本人の認証は [第06章](06-sql-bootstrap.md) の作業時間に行います。
+管理 VM サブネットの NSG `nsg-<stem>-vm` を開き、`allow-bastion-ssh-ingress`（優先度 `210`）が `AzureBastionSubnet` の CIDR から管理 VM のプライベート IP `/32` への TCP 22 を許可し、終端拒否より先に評価されることを確認します。配備後に VM 上で保守する場合は、[Bastion から本人の Entra ID で接続する手順](../tips/bastion-entra-ssh.md)に従います。 [管理 VM の NSG 規則](../operations/network-security-groups.md#管理vmmanagement)
 
 管理VMのパッチ診断は、VMが公開する対応カテゴリだけを基盤のLog Analyticsに送ります。パッチの評価・適用履歴はAzure Update Managerで確認できます。 [パッチ履歴の確認](https://learn.microsoft.com/azure/update-manager/query-logs)
 
@@ -137,11 +146,25 @@ SSH の開通と担当者本人の認証は [第06章](06-sql-bootstrap.md) の�
 - 修正した資材の再適用で必要な構成に揃う場合は、同じ環境の入力と配備記録で `azd up` を再試行します。
 - 新規構築の検証で、途中まで作った設定が再適用後も残り、移行処理や旧設定の判別が必要になる場合は、今回作成した資源の所有と依存関係を確認してから、撤去と新規構築を行います。入力と証跡を保護保存し、監査保持や削除保護が有効な資源はその保護条件に従います。 [撤去と再構築の手順](../operations/teardown.md#撤去する)
 
+SQL初期化の回収を確認できない場合は、[SQL初期化の中断から再開する](#sql初期化の中断から再開する)の回収コマンドを先に実行します。
+
 Capture の一時ロールの回収が済んでいない場合は、構築ログと保護記録から割り当てを確認し、同じ環境で再実行して回収を確認します。構築を中止する場合は、対象 Storage の IAM で記録された割り当てを照合して回収し、削除を証跡に残します。
 
 APIMのドメイン配備でAzureの操作が進行中なら、その操作の完了を待ちます。公開TLSの発行や非公開ACRへの到達性で停止した場合は、証明書用Jobの記録を確認します。 [APIMの更新仕様](https://learn.microsoft.com/azure/api-management/configure-custom-domain) · [証明書用Jobの再開条件](../operations/certificate-jobs.md)
 
 Firewall CA の初回 Job で停止した場合は、対象の Job の実行履歴を開き、失敗した実行のコンソールログを確認します。`Firewall CA execution failed.` に続く処理名、HTTP ステータス、Azure エラーコードを証跡に控えます。Azure が詳細コードを返した場合は、Blob のアクセス権や Private Endpoint のどちらを調べるかの判断に使えます。
+
+### SQL初期化の中断から再開する
+
+実行端末の強制終了などで回収結果を確認できなかった場合は、元の `azd up` の終了を確認します。同じ構築環境を選び、対象環境のparamsを指定して次の回収コマンドを実行します。構築を中止する場合も、このコマンドで回収まで行います。
+
+```sh
+python3 -B scripts/deployment/lifecycle.py recover-sql-bootstrap --config "$DEPLOY_PARAMS_FILE"
+```
+
+回収コマンドは Azure 側の配備記録 `<stem>-sql-bootstrap` と対象サーバー・Job を照合します。対象の一時Jobの実行を停止し、SQLサーバーの Entra 管理者を DBA グループに復元してから、一時Jobとそのシステム割り当てIDを回収します。強制終了直後に Azure の短時間のリースが残っている場合は、失効を待って回収コマンドを再実行します。対象の所有や管理者を照合できない場合は、エラーを構築担当に引き継ぎます。
+
+回収コマンドが終了コード `0` で終わり、SQLサーバーの Entra 管理者が DBA グループで、一時Jobが存在しないことを確認します。構築を続行する場合は、5-4 の `azd up --environment "$DEPLOY_ENVIRONMENT"` を再実行します。片方のDBだけ成功していた場合は、既存のユーザーと権限を照合し、もう片方のDBも準備します。回収コマンドの出力・終了コードと両DBの結果を第05章の証跡に記録してから、第06章へ進みます。
 
 ### Firewall CA の定期更新の配備を再開する
 
@@ -151,4 +174,4 @@ Firewall CA の初回 Job で停止した場合は、対象の Job の実行履�
 python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_PARAMS_FILE"
 ```
 
-完了確認後、独立VNetのまま[第06章のSQLユーザー準備](06-sql-bootstrap.md)へ進みます。
+第05章の完了項目を確認したら、独立VNetのまま[第06章のAPIアプリ登録](06-entra-api.md)へ進みます。

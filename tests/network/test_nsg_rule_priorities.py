@@ -25,7 +25,8 @@ class FixedExpression(NetworkArmExpression):
     def evaluate(self, parameters, index=0, tree=None, bindings=None):
         tree = self.tree if tree is None else tree
         if tree[0] == 'call' and tree[1] == 'reference':
-            return {'outputs': {'privateIpsByNic': {'value': [parameters['referencePrivateIps']]}}}
+            ips = parameters['referencePrivateIps']
+            return {'outputs': {'privateIps': {'value': ips}, 'privateIpsByNic': {'value': [ips]}}}
         if tree[0] == 'call' and tree[1] == 'contains':
             values = [self.evaluate(parameters, index, item, bindings) for item in tree[2]]
             return values[1] in values[0]
@@ -53,10 +54,12 @@ class NsgRulePriorityTests(unittest.TestCase):
         cls.contract = json.loads((ROOT / 'infra/modules/network/nsg/core-rules.json').read_text())
         cls.templates = {name: compile_bicep(f'infra/modules/network/{name}.bicep') for name in MODULES}
 
-    def parameters(self, multiple=True, prefix='10.70'):
+    def parameters(self, multiple=True, prefix='10.70', *, bastion=False):
         subnets = {'agw': prefix+'.0.0/24', 'pep': prefix+'.1.0/24', 'firewall': prefix+'.2.0/26',
                    'apim': prefix+'.2.64/26', 'management': prefix+'.2.128/26', 'portal': prefix+'.2.192/26',
                    'broker': prefix+'.3.0/26'}
+        if bastion:
+            subnets['bastion'] = prefix+'.4.0/26'
         sets = {k: [prefix+'.1.'+str(i), prefix+'.1.'+str(i+1)] for k, i in
                 (('foundry', 4), ('keyVault', 6), ('registry', 8), ('sql', 10),
                  ('auditPlatformBlob', 12), ('auditFoundryBlob', 14), ('apimKeyVault', 16))}
@@ -64,6 +67,7 @@ class NsgRulePriorityTests(unittest.TestCase):
         ips = {'apim': prefix+'.2.68', 'portal': prefix+'.2.196', 'management': prefix+'.2.132', 'broker': prefix+'.3.4',
                'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'}
         return {'config': {'subnetPrefixes': subnets}, 'resourcePrefix': 'test-fixture', 'subnetPrefixes': subnets,
+                'nsgNames': {'management': 'nsg-test-fixture-vm'},
                 'foundryPrivateIps': sets['foundry'], 'keyVaultPrivateIps': sets['keyVault'],
                 'apimKeyVaultPrivateIps': sets['apimKeyVault'],
                 'auditPlatformBlobPrivateIps': sets['auditPlatformBlob'],
@@ -288,6 +292,22 @@ class NsgRulePriorityTests(unittest.TestCase):
             item = self.templates[m]['resources'][symbol]
             self.assertNotIn('condition', item, (m, symbol)); self.assertNotIn(name, result[g])
             result[g][name] = self.resolve(m, item['properties'], parameters)
+        parent = 'network-bindings'
+        module = self.templates[parent]['resources']['managementBastionSsh']
+        if self.resolve(parent, module['condition'], parameters):
+            nested = module['properties']['template']
+            nested_parameters = {
+                name: self.resolve(parent, value['value'], parameters)
+                for name, value in module['properties']['parameters'].items()
+            }
+            resources = nested['resources']
+            nodes = resources.values() if isinstance(resources, dict) else resources
+            rule, = (node for node in nodes if not node.get('existing'))
+            resolve = FixedExpression('[true()]', nested).resolve
+            nsg_name, rule_name = resolve(rule['name'], nested_parameters).split('/')
+            self.assertEqual(nsg_name, parameters['nsgNames']['management'])
+            self.assertNotIn(rule_name, result['management'])
+            result['management'][rule_name] = resolve(rule['properties'], nested_parameters)
         return result
 
     def bind(self, tokens, p):
@@ -325,15 +345,33 @@ class NsgRulePriorityTests(unittest.TestCase):
 
     def test_compiled_tuples_match_fixed_manifest_with_single_and_multiple_ips(self):
         for multiple, prefix in ((False, '10.70'), (True, '10.80')):
-            p = self.parameters(multiple, prefix); actual = self.compiled_rules(p)
-            for g, rules in actual.items():
-                manifest = self.contract['groups'][g]['rules']; self.assertEqual(set(rules), set(manifest), g)
-                for name, properties in rules.items():
-                    r = manifest[name]
-                    expected = {**{k: r[k] for k in ('direction', 'priority', 'access', 'protocol', 'sourcePort', 'destinationPorts')},
-                                'source': self.bind(r['source'], p), 'destination': self.bind(r['destination'], p)}
-                    with self.subTest(group=g, rule=name, multiple=multiple):
-                        self.assertEqual(canonical(properties), expected)
+            for bastion in (False, True):
+                p = self.parameters(multiple, prefix, bastion=bastion)
+                for g, rules in self.compiled_rules(p).items():
+                    manifest = dict(self.contract['groups'][g]['rules'])
+                    if g == 'pep' and 'firewallCa' not in p['subnetPrefixes']:
+                        del manifest['allow-firewall-ca-https-ingress']
+                    if g == 'management' and not bastion:
+                        del manifest['allow-bastion-ssh-ingress']
+                    self.assertEqual(set(rules), set(manifest), g)
+                    for name, properties in rules.items():
+                        r = manifest[name]
+                        expected = {**{k: r[k] for k in ('direction', 'priority', 'access', 'protocol', 'sourcePort', 'destinationPorts')},
+                                    'source': self.bind(r['source'], p), 'destination': self.bind(r['destination'], p)}
+                        with self.subTest(group=g, rule=name, multiple=multiple, bastion=bastion):
+                            self.assertEqual(canonical(properties), expected)
+
+    def test_management_ssh_is_open_only_from_bastion_to_the_vm_ip(self):
+        name = 'allow-bastion-ssh-ingress'
+        parameters = self.parameters(bastion=True)
+        rules = self.compiled_rules(parameters)['management']
+        self.assertEqual(canonical(rules[name]), {
+            'direction': 'Inbound', 'priority': 210, 'access': 'Allow', 'protocol': 'Tcp',
+            'sourcePort': '*', 'source': [parameters['subnetPrefixes']['bastion']],
+            'destination': [parameters['managementPrivateIp'] + '/32'], 'destinationPorts': ['22'],
+        })
+        self.assertLess(rules[name]['priority'], rules['deny-any-ingress']['priority'])
+        self.assertNotIn(name, self.compiled_rules(self.parameters())['management'])
 
     def test_apim_load_balancer_health_probes_use_documented_tcp_ports(self):
         rules = self.compiled_rules(self.parameters())['apim']
@@ -505,7 +543,7 @@ class NsgRulePriorityTests(unittest.TestCase):
         p['config'].update(dnsServers=['192.0.2.53'], firewall={'dnsServers': ['192.0.2.54']},
                            generatedIdpsPrivateRanges=['192.0.2.0/24'])
         self.assertEqual(self.resolve('network', network['resources']['vnet']['properties']['dhcpOptions'], p), {'dnsServers': []})
-        firewall_dns = network['resources']['firewallPolicy']['properties']['dnsSettings']
+        firewall_dns = network['resources']['initialFirewallPolicy']['properties']['dnsSettings']
         self.assertEqual(self.resolve('network', firewall_dns, p), {'enableProxy': True, 'servers': []})
         for m in MODULES:
             self.assertFalse(any(r['type'].endswith('/defaultSecurityRules') for r in self.templates[m]['resources'].values()))
