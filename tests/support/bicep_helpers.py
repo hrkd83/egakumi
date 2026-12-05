@@ -48,3 +48,9 @@ def _compiled_template(source, executable):
 def compile_bicep(relative):
     """Return an independently mutable template; cache only within this test run."""
     return deepcopy(_compiled_template((ROOT / relative).resolve(), bicep_executable()))
+
+
+def template_resources(template):
+    """Return compiled ARM resources in either standard or symbolic-name form."""
+    resources = template["resources"]
+    return resources.values() if isinstance(resources, dict) else resources

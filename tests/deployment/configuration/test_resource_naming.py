@@ -9,7 +9,7 @@ import unittest
 
 from tests import REPOSITORY
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 
 
 CORE = REPOSITORY
@@ -26,7 +26,7 @@ class ResourceNamingTests(unittest.TestCase):
     @classmethod
     def module(cls, name):
         """main から実際に呼び出される埋め込み ARM モジュールを取得する。"""
-        resource = next(item for item in cls.template["resources"]
+        resource = next(item for item in template_resources(cls.template)
                         if item["type"] == "Microsoft.Resources/deployments"
                         and item["name"] == "[format('{0}-" + name + "', variables('stem'))]")
         return resource["properties"]["template"]
@@ -48,7 +48,7 @@ class ResourceNamingTests(unittest.TestCase):
         expected_names["apim"] = "[format('apim-{0}-{1}', variables('stem'), parameters('configuration').services.apimInstanceId)]"
         self.assertEqual(self.variables["serviceNames"], expected_names)
         storage = self.module("certificate-storage")
-        vaults = {item["name"] for item in storage["resources"] if item["type"] == "Microsoft.KeyVault/vaults"}
+        vaults = {item["name"] for item in template_resources(storage) if item["type"] == "Microsoft.KeyVault/vaults"}
         self.assertEqual(vaults, {
             "[format('kv-{0}-tls', parameters('stem'))]",
         })
@@ -68,7 +68,7 @@ class ResourceNamingTests(unittest.TestCase):
                     cleanup["serviceResourceIds"][service],
                     "[resourceId(subscription().subscriptionId, format('rg-{0}-svc', variables('stem')), "
                     f"'Microsoft.KeyVault/vaults', {vault_name})]")
-        groups = [item for item in self.template["resources"]
+        groups = [item for item in template_resources(self.template)
                   if item["type"] == "Microsoft.Resources/resourceGroups"]
         self.assertEqual({item["name"] for item in groups}, {
             "[format('rg-{0}-" + kind + "', variables('stem'))]"
@@ -85,13 +85,13 @@ class ResourceNamingTests(unittest.TestCase):
 
     def test_broker_core_outputs_and_dns_share_the_dedicated_platform(self):
         template = self.module("broker-platform")
-        environment, = [item for item in template["resources"] if item["type"] == "Microsoft.App/managedEnvironments"]
+        environment, = [item for item in template_resources(template) if item["type"] == "Microsoft.App/managedEnvironments"]
         self.assertEqual(environment["name"], "[format('cae-{0}-broker', parameters('stem'))]")
         self.assertEqual(environment["properties"]["vnetConfiguration"], {
             "infrastructureSubnetId": "[parameters('subnetId')]", "internal": True,
         })
         self.assertEqual(environment["properties"]["publicNetworkAccess"], "Disabled")
-        dns = next(item for item in self.template["resources"]
+        dns = next(item for item in template_resources(self.template)
                    if item["name"] == "[format('{0}-broker-dns', variables('stem'))]")
         for parameter, output in (("defaultDomain", "defaultDomain"), ("staticIp", "privateIp")):
             value = dns["properties"]["parameters"][parameter]["value"]
@@ -112,13 +112,19 @@ class ResourceNamingTests(unittest.TestCase):
                     {"key": "collectFoundry", "name": "sttestegakumifndry", "location": foundry_location},
                 ])
         certificate = self.module("certificate-storage")
-        account, = [resource for resource in certificate["resources"] if resource["type"] == "Microsoft.Storage/storageAccounts"]
+        account, = [resource for resource in template_resources(certificate)
+                    if resource["type"] == "Microsoft.Storage/storageAccounts"]
         expression = NetworkArmExpression("[true()]", certificate)
         self.assertEqual(expression.resolve(account["name"], {"stem": "test-egakumi"}), "sttestegakumicert")
 
-    def test_linux_host_name_remains_recognizable_without_hash(self):
-        self.assertEqual(self.module("management")["variables"]["computerName"],
-                         "[format('mgmt-{0}', parameters('resourceStem'))]")
+    def test_management_keeps_the_azure_resource_name_and_a_windows_length_host_name(self):
+        management = self.module("management")
+        vm, = [resource for resource in template_resources(management)
+               if resource["type"] == "Microsoft.Compute/virtualMachines"]
+        self.assertEqual(vm["name"], "[format('vm-{0}-management', parameters('resourceStem'))]")
+        self.assertEqual(management["variables"]["computerName"],
+                         "[format('mg-{0}', take(uniqueString(resourceGroup().id, parameters('resourceStem')), 12))]")
+        self.assertIn("'computerName', variables('computerName')", vm["properties"]["osProfile"])
 
 
 if __name__ == "__main__":
