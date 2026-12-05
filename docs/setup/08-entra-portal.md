@@ -1,62 +1,94 @@
-# 08. egakumi-portalを新規登録する
+# 08. egakumi-portalを登録する
 
-前：[07. egakumi-credentialを登録](07-entra-credential.md) · [README](../../README.md) · 次：[09. egakumi-graphを登録](09-entra-graph.md)
+前：[07. egakumi-credentialを登録](07-entra-credential.md) · [README](../../README.md#新規クローンから構築する) · 次：[09. egakumi-graphを登録](09-entra-graph.md)
 
-[第05章](05-build-infra.md#5-5-基盤構築の完了を確認する)で作成したPortal認証専用のユーザー割り当てマネージドID（UAMI）を、`egakumi-portal`でフェデレーション資格情報として登録します。Azure基盤とEntraアプリ登録には、保護paramsの`tenantId`が示すテナントを使います。Portalアプリの構成は全プロファイルで共通です。
+PortalへのサインインとBearerによるAPI試用に使うWebアプリ `egakumi-portal` を登録します。2つのWeb戻り先を設定し、[第05章](05-build-infra.md#5-5-基盤構築の完了を確認する)で作成したPortal認証専用のユーザー割り当てマネージドID（UAMI）をフェデレーション資格情報として登録します。
 
-PortalログインとBearerによるAPI試用のために、専用のWebアプリを登録します。ログインとAPI試用の戻り先・権限をまとめて登録し、管理者同意を確認します。
-
-## 構築担当が登録前に確認する
-
-登録作業前に、構築担当が次の入力を確認します。
+## 構築｜登録に使う値を確認する
 
 | 入力 | 確認元・用途 |
 | --- | --- |
-| テナント | 保護paramsの`tenantId`。AzureのUAMIとPortal・APIのアプリ登録に使うテナント |
+| 登録先テナントとサブスクリプション | `.local/<environment>/params.local.json` の `tenantId` と `subscriptionId` |
 | Portalの公開HTTPSホスト | 保護paramsの`portal.publicHostName`。以下の2つの戻り先へ同じホストを使う |
-| APIアプリのClient ID | 保護paramsの`gateway.authentication.entra.audience`。アクセス許可の追加で既存APIアプリを選ぶために使う |
-| Portal認証専用UAMI | 第05章の`.local/<environment>/state/latest.json`にある`outputs.portal.authIdentity`。AzureポータルのUAMIのテナント、Resource ID、Client ID、Principal IDを照合する |
+| APIアプリのClient ID | [第06章](06-entra-api.md)で設定した `gateway.authentication.entra.audience`。アクセス許可の追加でAPIアプリを特定するために使う |
+| Portal認証専用UAMI | 第05章の `.local/<environment>/state/latest.json` にある `outputs.portal.authIdentity` |
 
-Entraアプリの登録を別担当に依頼する場合は、表の入力を保護された方法で共有します。PortalアプリのClient IDは新規作成後に決まります。
+Azureポータルで対象サブスクリプションのUAMIを開き、テナントと基盤出力の `id`（Resource ID）、`clientId`、`principalId` を照合します。担当が分かれる場合は、確認した入力と結果を同じ環境の保護領域で引き継ぎます。
 
-## EntraでPortalアプリを登録・設定する
+## Entra｜Portalアプリを登録・設定する
 
-### 一度の登録依頼に含める設定
+### 1. Webアプリを登録し、2つの戻り先を設定する
 
-下表のドメインとIDは例示です。各項目には、事前に確認した対象環境の値を使います。
+Azureポータルで、選択中のディレクトリが保護paramsの `tenantId` が示すテナントであることを確認します。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開きます。
 
 | 項目 | 設定 |
 | --- | --- |
-| 登録先テナント | 保護paramsの`tenantId` |
-| アプリ | 専用Portalアプリ。名前は組織の命名規則で決める |
+| 名前 | `egakumi-portal` |
 | サポートされるアカウント | この組織ディレクトリ内のアカウントのみ（Single tenant） |
 | プラットフォーム | Web |
-| PortalログインのRedirect URI | `https://portal.example.com/api/auth/callback/microsoft` |
-| API用Redirect URI | `https://portal.example.com/api/api-auth/callback`。API試用の追加認証からPortalへ戻る固定経路 |
-| フェデレーション資格情報 | Portal認証専用UAMI。発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトはUAMIのPrincipal ID、オーディエンス `api://AzureADTokenExchange` |
-| GraphのOIDC Delegated権限 | `openid`、`profile`、`email`、`offline_access`。ID tokenとAPI用更新トークン要求に対応する同意を同じ作業で確認 |
-| API Delegated権限 | API用アプリが公開する`Gateway.Invoke`を、新しいPortal用アプリに追加。完全なscopeは`api://<API_APP_CLIENT_ID>/Gateway.Invoke`。ユーザー本人のアクセストークンでGateway APIを呼ぶための許可。API用アプリの構築・scope公開は[APIアプリの準備](06-entra-api.md)の前提 |
-| 管理者同意 | 上記権限を組織の手続きに従って同意 |
-| Implicit grant / Public client flows | 無効 |
-| 利用者割当・条件付きアクセス | 組織のルールを確認し、割当必須の場合は受入利用者の割当も同じ作業で実施 |
+| 登録時に入力するWeb戻り先 | Portalへのサインイン用の `https://<PORTAL_HOST>/api/auth/callback/microsoft` |
 
-`openid`、`profile`、`email`はPortalのサインイン用、`offline_access`は更新トークン取得用、`Gateway.Invoke`はAPI試用用の許可です。
+1. `<PORTAL_HOST>` には事前に確認した `portal.publicHostName` のホスト名を使います。Microsoftプラットフォームポリシーへの同意が表示されたら、内容を確認し、同意できる場合に「登録」を選びます。
 
-### Azureポータルで操作する
+   [![egakumi-portalの単一テナント登録とサインイン用のWeb戻り先](../images/08-entra-portal/01-register-form.png)](../images/08-entra-portal/01-register-form.png)
 
-1. 保護paramsの`tenantId`と同じテナントで、「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開きます。専用PortalアプリをSingle tenantで作成し、WebのPortalログイン戻り先を指定します。
-2. 「認証」（`Authentication (Preview)`と表示される場合があります）でWebのRedirect URIを確認し、API用戻り先も同時に追加します。タブに分かれている画面では「リダイレクト URI の構成」からWebを選んで追加し、「設定」でフローを確認します。2件とも実際のPortal公開HTTPSホストを使い、表の固定パスと一致させます。Implicit grantのアクセストークン・IDトークンのチェック、Public client flowsはOFFにします。
-3. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」を開き、シナリオに「マネージド ID」を選びます。対象のサブスクリプションとPortal認証専用UAMIを選び、資格情報に用途が分かる名前（例 `portal-auth`）を入力して「追加」を選びます。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
-4. 追加後に発行者、Portal認証専用UAMIのPrincipal ID、オーディエンスを表の値と照合します。`<TENANT_ID>`は保護paramsの`tenantId`です。
-5. 「APIのアクセス許可」→「アクセス許可の追加」でMicrosoft Graphの委任アクセス許可を選び、OIDC用の `openid`、`profile`、`email`、`offline_access` を追加します。Portalで使用しない既定の `User.Read` は削除します。次に「所属する組織で使用しているAPI」で `gateway.authentication.entra.audience` に対応するAPIアプリを選び、委任アクセス許可の `Gateway.Invoke` を追加します。
-6. 必要な管理者同意を実施し、許可の種類・対象API・同意状態を確認します。Entra担当が必要とする申請・承認は組織の手続きに従います。
-7. 「概要」でDirectory tenant IDとApplication client IDを確認します。利用者割当必須や条件付きアクセスがある場合は、受入用の利用者も許可されていることを確認します。
+2. 「概要」でディレクトリ（テナント）ID、アプリケーション（クライアント）ID、オブジェクトIDを `.local/<environment>/` に控えます。テナントを保護paramsの `tenantId` と照合し、Client IDが第06・07章のClient IDと異なることを確認します。作業を再開するときは、控えたClient IDとObject IDで今回の登録を特定します。
+
+   [![Portalアプリの概要でディレクトリ、クライアント、オブジェクトの各IDを確認する位置](../images/08-entra-portal/02-overview.png)](../images/08-entra-portal/02-overview.png)
+
+3. 「認証」（`Authentication (Preview)` と表示される場合があります）→「リダイレクト URI の構成」→「リダイレクト URI の追加」→「Web」で、API試用の戻り先 `https://<PORTAL_HOST>/api/api-auth/callback` を入力して「構成」を選びます。Webの一覧で、同じ公開HTTPSホストの2件が保存されていることを確認します。
+
+   [![API試用のWeb戻り先を追加する入力欄と構成ボタン](../images/08-entra-portal/03-add-second-web-redirect.png)](../images/08-entra-portal/03-add-second-web-redirect.png)
+
+   [![同じホストのサインイン用とAPI試用用のWeb戻り先を確認する一覧](../images/08-entra-portal/04-web-redirects.png)](../images/08-entra-portal/04-web-redirects.png)
+
+4. 「設定」で「暗黙的な許可およびハイブリッド フロー」のアクセストークン、IDトークン、「パブリック クライアント フローを許可する」をすべて無効にします。 [MicrosoftのリダイレクトURIの追加手順](https://learn.microsoft.com/entra/identity-platform/how-to-add-redirect-uri)
+
+   [![Portalの暗黙的なフローとパブリッククライアントフローが無効な状態](../images/08-entra-portal/05-auth-settings.png)](../images/08-entra-portal/05-auth-settings.png)
+
+### 2. PortalとGatewayのアクセス許可と同意を設定する
+
+| 対象API | 委任アクセス許可 | 用途 |
+| --- | --- | --- |
+| Microsoft Graph | `openid`、`profile`、`email` | Portalへのサインイン |
+| Microsoft Graph | `offline_access` | API試用で更新トークンを取得 |
+| 第06章の `egakumi-api` | `Gateway.Invoke` | Gatewayを利用者本人のアクセストークンで呼び出す |
+
+1. 「APIのアクセス許可」に既定のMicrosoft Graph `User.Read` が表示されていれば、該当行のメニューから削除します。
+2. 「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で、表の4つの許可を選び、「アクセス許可の追加」を実行します。
+
+   [![Portalで使うMicrosoft Graphの委任アクセス許可4件を選択した画面](../images/08-entra-portal/06-graph-delegated-scopes.png)](../images/08-entra-portal/06-graph-delegated-scopes.png)
+
+3. 再度「アクセス許可の追加」を開き、「所属する組織で使用している API」で第06章のAPIアプリを探します。フィルターに `gateway.authentication.entra.audience` のClient IDを入力し、一致する行を選びます。委任アクセス許可で `Gateway.Invoke` を追加します。完全なスコープ名は `api://<API_APP_CLIENT_ID>/Gateway.Invoke` です。
+
+   [![所属する組織のAPI一覧で第06章のAPIをClient IDで絞り込む画面](../images/08-entra-portal/07-select-api-by-client-id.png)](../images/08-entra-portal/07-select-api-by-client-id.png)
+
+   [![APIアプリの委任Gateway.Invokeを選択した画面](../images/08-entra-portal/08-gateway-invoke.png)](../images/08-entra-portal/08-gateway-invoke.png)
+
+4. 一覧に表で指定した委任アクセス許可だけが5件あることを確認します。管理者は「管理者の同意を与えます」を選び、対象アプリと権限を確認して同意します。一覧で5件とも付与済みであることを確認します。
+
+   [![Portalアプリの管理者同意を確定する前の確認画面](../images/08-entra-portal/09-admin-consent-confirm.png)](../images/08-entra-portal/09-admin-consent-confirm.png)
+
+   [![Graphの委任4件とGateway.Invokeの管理者同意が付与済みの一覧](../images/08-entra-portal/10-admin-consent-granted.png)](../images/08-entra-portal/10-admin-consent-granted.png)
+
+5. 利用者割り当てが必須の場合は、受入確認用の利用者を割り当てます。条件付きアクセスを適用している場合は、受入確認用の利用者に適用されるポリシーも確認します。
+
+### 3. フェデレーション資格情報を登録する
+
+1. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で、シナリオに「マネージド ID」を選択します。
+
+   画面はマネージドIDを選ぶ前の入力例です。対象環境では次の手順でPortal認証専用UAMIを選びます。
+
+   [![マネージドIDの選択欄とPortal用の資格情報名を示す未保存の入力例](../images/08-entra-portal/11-uami-federation-form.png)](../images/08-entra-portal/11-uami-federation-form.png)
+
+2. 「マネージド ID を選択」で対象のサブスクリプションを開き、事前に照合したPortal認証専用UAMIを選びます。資格情報名に `portal-auth` など、用途が分かる名前を入力して「追加」を選びます。
+3. 保存後に資格情報を開き、発行者が `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトが `authIdentity.principalId`、オーディエンスが `api://AzureADTokenExchange` であることを照合します。`<TENANT_ID>` は保護paramsの `tenantId` です。再開時にこの3項目が一致する資格情報があれば、その設定を使います。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
 ### 登録結果を確認する
 
-2件のWeb戻り先、フェデレーション資格情報、OIDCの委任アクセス許可、APIの`Gateway.Invoke`、管理者同意を保存後の画面で再確認します。担当が分かれる場合は、Directory tenant ID、新PortalのApplication client IDと確認結果を構築担当へ保護された方法で引き継ぎます。
+2件のWeb戻り先、フェデレーション資格情報、OIDCと `Gateway.Invoke` の委任アクセス許可、管理者同意を保存後の画面で確認します。認証資格情報はフェデレーションを使い、「クライアント シークレット」と「証明書」の一覧が空であることも確認します。
 
-## 構築担当が登録情報をparamsに追加する
+## 構築｜PortalアプリのClient IDをparamsに追加する
 
 同じ環境の`.local/<environment>/params.local.json`を開きます。`portal.publicHostName`の設定済みの値を維持し、`portal`の中に`authentication.clientId`を追加します。PortalアプリのApplication（Client）IDを設定します。
 
@@ -71,6 +103,6 @@ Entraアプリの登録を別担当に依頼する場合は、表の入力を保
 }
 ```
 
-保存後にparamsを開き直し、追加したClient IDをPortalアプリの「概要」と照合します。登録内容と同意を確認した結果を同じ環境の保護証跡に保存します。
+保存後にparamsを開き直し、`tenantId` と `portal.authentication.clientId` がPortalアプリの「概要」と一致することを確認します。Entraの設定を確認した結果は `.local/<environment>/evidence/08/` に保存し、第09章へ進みます。
 
 次：[第09章のGraph用アプリ登録](09-entra-graph.md)

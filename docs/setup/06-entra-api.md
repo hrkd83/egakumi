@@ -4,16 +4,18 @@
 
 APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を登録します。`Gateway.Invoke`とGraphの委任アクセス許可を設定し、[基盤構築](05-build-infra.md)で作成したGraph OBO用マネージドIDをフェデレーション資格情報に登録します。
 
-## 構築担当が登録前に確認する
+第06〜09章では、Azureリソースとローカルのparamsを扱う工程を「構築」、Entraのアプリ登録・権限・同意を扱う工程を「Entra」として示します。両方の操作に必要な権限があれば、同じ担当者が記載順に進められます。管理者同意には、対象テナントで同意できるEntraロールが必要です。 [Microsoftの管理者同意の手順](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)
+
+## 構築｜登録に使う値を確認する
 
 | 入力 | 確認元 |
 | --- | --- |
-| 登録先テナント | 保護paramsの`tenantId` |
+| 登録先テナントとサブスクリプション | `.local/<environment>/params.local.json` の `tenantId` と `subscriptionId` |
 | GatewayのGraph OBO専用ユーザー割り当てマネージドID（UAMI） | [第05章の構築結果](05-build-infra.md#5-5-基盤構築の完了を確認する)の `.local/<environment>/state/latest.json` にある `outputs.gatewayFoundation.graphOboIdentity` |
 
-AzureポータルでUAMIを開き、テナントとResource ID、Client ID、Principal IDを照合します。Entraアプリの登録を別担当に依頼する場合は、登録先テナントと照合済みのUAMIを保護された方法で共有します。
+Azureポータルで対象サブスクリプションのUAMIを開き、テナントと基盤出力の `id`（Resource ID）、`clientId`、`principalId` を照合します。担当が分かれる場合は、確認した入力と結果を同じ環境の保護領域で引き継ぎます。
 
-## EntraでAPIアプリを登録・設定する
+## Entra｜APIアプリを登録・設定する
 
 ### 1. 認証テナントでAPIアプリを登録する
 
@@ -26,9 +28,9 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 | リダイレクトURI | 未設定。プラットフォームも追加しない |
 | Service management reference (optional) | 表示される場合は未設定 |
 
-[![APIアプリの名前・単一テナント・リダイレクト未設定を確認する登録画面](../images/entra-api-setup/01-register-form.png)](../images/entra-api-setup/01-register-form.png)
+[![APIアプリの名前・単一テナント・リダイレクト未設定を確認する登録画面](../images/06-entra-api/01-register-form.png)](../images/06-entra-api/01-register-form.png)
 
-ポータルに続行によるMicrosoftプラットフォームポリシーへの同意が表示されたら、組織の担当者がポリシーを確認し、同意できる場合に「登録」を実行します。
+ポータルに続行によるMicrosoftプラットフォームポリシーへの同意が表示されたら、内容を確認し、同意できる場合に「登録」を実行します。
 
 登録後の「概要」で、次の値を保護した設定表へ控えます。実値はチェックアウト直下の`.local/<environment>/`で管理し、公開文書・Gitへ転記しません。
 
@@ -38,7 +40,9 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 | ディレクトリ（テナント）ID | `<AUTH_TENANT_ID>`。APIアプリを登録した認証テナント |
 | オブジェクトID | アプリ登録自体の管理用ID。Client IDとは別に扱う |
 
-[![登録後のAPIアプリの概要でClient ID、Object ID、認証テナントを確認する画面](../images/entra-api-setup/02-overview.png)](../images/entra-api-setup/02-overview.png)
+[![登録後のAPIアプリの概要でClient ID、Object ID、認証テナントを確認する画面](../images/06-entra-api/02-overview.png)](../images/06-entra-api/02-overview.png)
+
+作業を再開するときは、アプリの表示名で検索した後、「概要」で今回のClient IDとObject IDを照合してから設定を変更します。同名の登録がある場合も、この2つのIDで対象を特定します。
 
 ### 2. Application ID URIを設定する
 
@@ -50,7 +54,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 `<API_APP_CLIENT_ID>`には、このAPIアプリのアプリケーション（クライアント）IDを使います。保存後にURIを再表示して確認します。
 
-[![APIアプリのClient IDを使ったApplication ID URIを設定する画面](../images/entra-api-setup/03-api-uri.png)](../images/entra-api-setup/03-api-uri.png)
+[![APIアプリのClient IDを使ったApplication ID URIを設定する画面](../images/06-entra-api/03-api-uri.png)](../images/06-entra-api/03-api-uri.png)
 
 ### 3. Gateway.Invokeを公開する
 
@@ -64,7 +68,9 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 | 管理者の同意の説明 | `Allows the signed-in user to invoke egakumi APIs through APIM.` |
 | 状態 | 有効（Enabled） |
 
-[![Gateway.Invokeの管理者同意設定・表示名・説明・有効状態を入力する画面](../images/entra-api-setup/04-scope-form.png)](../images/entra-api-setup/04-scope-form.png)
+画面は、登録後に `Gateway.Invoke` を開き直して入力内容を確認した例です。
+
+[![保存済みのGateway.Invokeで管理者のみ、表示名、説明、有効状態を確認する画面](../images/06-entra-api/04-scope-form.png)](../images/06-entra-api/04-scope-form.png)
 
 「スコープの追加」を実行し、「APIの公開」で次を確認します。
 
@@ -74,7 +80,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 | 同意の種類 | Admin |
 | 状態 | Enabled |
 
-[![APIの公開で追加したGateway.Invokeを確認する画面](../images/entra-api-setup/05-expose-api.png)](../images/entra-api-setup/05-expose-api.png)
+[![APIの公開で追加したGateway.Invokeを確認する画面](../images/06-entra-api/05-expose-api.png)](../images/06-entra-api/05-expose-api.png)
 
 一覧でURIが省略表示される場合は、スコープ名をコピーして全体を確認します。
 
@@ -86,7 +92,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 2. エディター内をクリックし、`Ctrl+F` で `requestedAccessTokenVersion` を検索します。`api` 内の該当行に移動したら検索欄を閉じます。現在値が `2` 以外の場合は、値（新規登録時は `null`）だけを選択して整数の `2` を入力します。
 3. `"requestedAccessTokenVersion": 2` と表示されていることを確認します。値を変更した場合は保存します。マニフェストを開き直して値が `2` と表示されることを確認し、「APIの公開」で `Gateway.Invoke` が有効であることを確認します。
 
-[![Microsoft Graph形式のマニフェストでrequestedAccessTokenVersionの値が2であることを確認する画面](../images/entra-api-setup/06-manifest-v2.png)](../images/entra-api-setup/06-manifest-v2.png)
+[![Microsoft Graph形式のマニフェストでrequestedAccessTokenVersionの値が2であることを確認する画面](../images/06-entra-api/06-manifest-v2.png)](../images/06-entra-api/06-manifest-v2.png)
 
 v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClient IDのGUIDが入ります。`api://.../Gateway.Invoke`は要求するスコープの形式です。
 
@@ -94,28 +100,34 @@ v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClie
 
 1. 認証テナントの `egakumi-api` で「APIのアクセス許可」を開き、Microsoft Graph の `User.Read` が「委任」として登録されているか確認します。
 2. 未登録の場合は「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で `User.Read` を選び、「アクセス許可の追加」を実行します。
-3. 一覧で API が「Microsoft Graph」、アクセス許可が `User.Read`、種類が「委任」であることを確認します。既定で表示されている場合は同意の確認に進みます。
+3. 一覧に指定するアクセス許可が Microsoft Graph の委任 `User.Read` 1件であることを確認します。既定で表示されている場合は同意の確認に進みます。
 
-[![APIのアクセス許可でMicrosoft Graphの委任User.Readを確認する画面](../images/entra-api-setup/07-graph-user-read-before.png)](../images/entra-api-setup/07-graph-user-read-before.png)
+[![管理者同意済みの例で、Microsoft GraphのUser.Readの種類が委任であることを確認する画面](../images/06-entra-api/07-graph-user-read-before.png)](../images/06-entra-api/07-graph-user-read-before.png)
 
 4. 状態が未付与の場合は、管理者が「管理者の同意を与えます」を選びます。確認画面で対象アプリと付与する権限を確認してから同意します。
 
-[![Microsoft Graphの委任User.Readへの管理者同意を確定する前の確認ダイアログ](../images/entra-api-setup/08-graph-admin-consent-confirm.png)](../images/entra-api-setup/08-graph-admin-consent-confirm.png)
+[![Microsoft Graphの委任User.Readへの管理者同意を確定する前の確認ダイアログ](../images/06-entra-api/08-graph-admin-consent-confirm.png)](../images/06-entra-api/08-graph-admin-consent-confirm.png)
 
 5. `User.Read` の状態がテナントへの付与済みになっていることを確認し、結果を記録します。 [Microsoft EntraのOBOと同意](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)
 
-[![委任User.Readの状態にテナントへの付与済みと表示される画面](../images/entra-api-setup/09-graph-user-read-granted.png)](../images/entra-api-setup/09-graph-user-read-granted.png)
+[![委任User.Readの状態にテナントへの付与済みと表示される画面](../images/06-entra-api/09-graph-user-read-granted.png)](../images/06-entra-api/09-graph-user-read-granted.png)
 
 ### 6. APIのOBO用フェデレーション資格情報を登録する
 
-1. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選択します。事前に照合したUAMIのサブスクリプションとGateway OBO専用UAMIを選び、用途の分かる資格情報名を入力して「追加」を選びます。
-2. 追加後に発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を照合します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
+1. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で、シナリオに「マネージド ID」を選択します。
+
+   画面はマネージドIDを選ぶ前の入力例です。対象環境では次の手順で基盤のUAMIを選びます。
+
+   [![マネージドIDの選択欄とOBO用の資格情報名を示す未保存の入力例](../images/06-entra-api/10-obo-federation-form.png)](../images/06-entra-api/10-obo-federation-form.png)
+
+2. 「マネージド ID を選択」で対象のサブスクリプションを開き、事前に照合したGatewayのGraph OBO専用UAMIを選びます。資格情報名に `gateway-graph-obo` など、用途が分かる名前を入力して「追加」を選びます。
+3. 保存後に資格情報を開き、発行者が `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトが `graphOboIdentity.principalId`、オーディエンスが `api://AzureADTokenExchange` であることを照合します。`<TENANT_ID>` は保護paramsの `tenantId` です。再開時にこの3項目が一致する資格情報があれば、その設定を使います。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
 ### 登録結果を確認する
 
-「概要」のDirectory tenant IDとApplication client ID、Application ID URI、`Gateway.Invoke` の有効状態、v2トークン設定、委任 `User.Read` の管理者同意、OBO用フェデレーション資格情報を確認します。担当が分かれる場合は、両方のIDと確認結果を構築担当へ保護された方法で引き継ぎます。
+「概要」のディレクトリ（テナント）IDとアプリケーション（クライアント）ID、Application ID URI、`Gateway.Invoke` の有効状態、v2トークン設定、委任 `User.Read` の管理者同意、OBO用フェデレーション資格情報を確認します。認証資格情報はフェデレーションを使い、「クライアント シークレット」と「証明書」の一覧が空であることも確認します。
 
-## 構築担当がAPIアプリのClient IDをparamsに追加する
+## 構築｜APIアプリのClient IDをparamsに追加する
 
 同じ環境の`.local/<environment>/params.local.json`を開きます。`gateway.publicHostName`を維持し、`gateway`の中に`authentication.entra.audience`を追加します。`audience`には「概要」で控えたAPIアプリのアプリケーション（クライアント）IDをGUIDの形式で記入します。下の例は`gateway`部分の抜粋です。
 
@@ -130,9 +142,9 @@ v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClie
 }
 ```
 
-保存後にparamsを開き直し、対象テナントと`audience`がAPIアプリの「概要」と一致することを確認します。Application ID URI、`Gateway.Invoke`、v2トークン設定、Graphの管理者同意、OBO用フェデレーション資格情報の確認結果を同じ環境の保護証跡に保存します。
+保存後にparamsを開き直し、`tenantId` と `audience` がAPIアプリの「概要」と一致することを確認します。Entraの設定を確認した結果は `.local/<environment>/evidence/06/` に保存し、第07章へ進みます。
 
-掲載画像はフルHD（1920×1080ピクセル）の画面を原寸で撮影し、拡大縮小せずPNGで保存しています。文書上で縮小表示される場合は、画像をクリックして原寸画像を開き、確認してください。
+第06〜09章の画像はクリックすると原寸で開けます。
 
 画像は操作項目の説明のために設定画面を再表示・再撮影したものです。登録済みのアプリに`Gateway.Invoke`を重複して追加しないでください。
 
