@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import copy
 import ipaddress
-import json
 from ipaddress import ip_network
 import unittest
-import uuid
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment.helpers import fixed_nsg as nsg
-from deployment.helpers import management_host_time as host_time
 from deployment.helpers.foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, ai_account_name
 
 
@@ -36,6 +33,7 @@ def fixture_config():
 
 def fixture_bindings(config):
     bindings = {'subnets': copy.deepcopy(config['network']['subnetPrefixes']),
+            'location': config['location'],
             'ips': {'apim': '10.70.2.68', 'portal': '10.70.2.196', 'management': '10.70.2.132',
                     'broker': str(ip_network(config['network']['subnetPrefixes']['broker'])[4]),
                     'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'},
@@ -49,10 +47,14 @@ def fixture_bindings(config):
         if key != 'foundryLanguage':
             bindings['ipSets']['foundry'].extend(fixture_foundry_ips(config, key))
     bindings['ipSets']['foundry'].sort()
-    if 'audit' in bindings['subnets']:
-        bindings['ips']['audit'] = str(ip_network(bindings['subnets']['audit'])[4])
+    if 'relay' in bindings['subnets']:
+        bindings['ips']['relay'] = str(ip_network(bindings['subnets']['relay'])[4])
+        bindings['ips']['index'] = str(ip_network(bindings['subnets']['index'])[4])
         bindings['ipSets']['auditEventHub'] = [str(ip_network(bindings['subnets']['pep'])[16])]
-    if 'firewallCa' in bindings['subnets']:
+    sources = nsg._rdp_sources(config, bindings['subnets'])
+    if sources:
+        bindings['cidrs'] = {'rdpSources': sources}
+    if 'inspection' in bindings['subnets']:
         pep = ip_network(bindings['subnets']['pep'])
         for key, offset in (('firewallRootVault', 22), ('firewallIntermediateVault', 23), ('certificateBlob', 24)):
             bindings['ipSets'][key] = [str(pep[offset])]
@@ -83,38 +85,43 @@ class MemoryTransport:
         self.serial = 1; self.get_hook = None; self.fail_after_put = False; self.hold_pending = False
         self.config = copy.deepcopy(config)
         self.groups, self.stem, self.prefixes = nsg._scope(config)
-        self.tags = {'product': config['productName'], 'environment': config['environmentName'], 'azd-env-name': config['environmentName']}
+        self.tags = {'azd-product': config['productName'], 'azd-env-name': config['environmentName']}
         self.nw = self.groups['nw']+'/providers/Microsoft.Network/'
         self.vnet_id = self.nw+'virtualNetworks/vnet-'+self.stem
         self.portal_route_table_id = self.nw + 'routeTables/rt-' + self.stem + '-portal'
         self.firewall_id = self.nw + 'azureFirewalls/afw-' + self.stem
         self.firewall_ip = str(ipaddress.ip_network(self.prefixes['firewall'])[4])
         subnet_names = {
-            'agw': 'AppGatewaySubnet', 'apim': 'ApiManagementSubnet', 'pep': 'PrivateEndpointSubnet',
-            'management': 'ManagementSubnet', 'portal': 'PortalSubnet', 'broker': 'CredentialBrokerSubnet',
+            'agw': 'agw', 'apim': 'apim', 'pep': 'pep',
+            'management': 'management', 'portal': 'portal', 'broker': 'broker',
             'firewall': 'AzureFirewallSubnet',
         }
-        has_audit = 'audit' in self.prefixes
-        has_ca = 'firewallCa' in self.prefixes
+        has_audit = 'relay' in self.prefixes
+        has_ca = 'inspection' in self.prefixes
+        has_build = 'build' in self.prefixes
         if has_audit:
-            subnet_names['audit'] = 'AuditSubnet'
+            subnet_names['relay'] = 'relay'
+            subnet_names['index'] = 'index'
         if has_ca:
-            subnet_names['firewallCa'] = 'FirewallCaJobSubnet'
+            subnet_names['inspection'] = 'inspection'
+        if has_build:
+            subnet_names['build'] = 'build'
         self.subnets = {key: self.vnet_id + '/subnets/' + name for key, name in subnet_names.items()}
-        for identity in self.groups.values():
-            self.resources[identity] = {'id': identity, 'name': identity.rsplit('/', 1)[-1], 'tags': self.tags}
+        for module, identity in self.groups.items():
+            self.resources[identity] = {'id': identity, 'name': identity.rsplit('/', 1)[-1],
+                                        'tags': {**self.tags, 'module': module}}
         subnet_properties = []
         for key, identity in self.subnets.items():
             properties = {'addressPrefix': self.prefixes[key]}
             if key == 'pep':
                 properties['privateEndpointNetworkPolicies'] = 'NetworkSecurityGroupEnabled'
-            if key in ('portal', 'broker', 'audit'):
-                route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + key
+            if key in ('portal', 'broker', 'relay', 'index', 'build'):
+                route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + nsg.SUFFIXES[key]
                 properties.update(routeTable={'id': route_table}, defaultOutboundAccess=False)
-            if key == 'firewallCa':
+            if key == 'inspection':
                 properties.update(defaultOutboundAccess=False,
-                    networkSecurityGroup={'id': self.nw + 'networkSecurityGroups/nsg-' + self.stem + '-firewall-ca'},
-                    routeTable={'id': self.nw + 'routeTables/rt-' + self.stem + '-firewall-ca'},
+                    networkSecurityGroup={'id': self.nw + 'networkSecurityGroups/nsg-' + self.stem + '-inspection'},
+                    routeTable={'id': self.nw + 'routeTables/rt-' + self.stem + '-inspection'},
                     natGateway={'id': self.nw + 'natGateways/nat-' + self.stem + '-firewall-ca'})
             elif key != 'firewall':
                 properties['networkSecurityGroup'] = {'id': self.nsg_id(key)}
@@ -135,12 +142,15 @@ class MemoryTransport:
                        for name, destination in (('default-egress', '0.0.0.0/0'),
                                                  ('agw-return', self.prefixes['agw']))],
         })
-        if has_audit:
-            self.add(self.nw + 'routeTables/rt-' + self.stem + '-audit', 'Microsoft.Network/routeTables', {
-                'disableBgpRoutePropagation': True, 'routes': [{'name': 'default-egress', 'properties': {
-                    'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
-            })
-        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca)
+        for role in ('relay', 'index', 'build'):
+            if role in self.prefixes:
+                suffix = nsg.SUFFIXES[role]
+                self.add(self.nw + 'routeTables/rt-' + self.stem + '-' + suffix, 'Microsoft.Network/routeTables', {
+                    'disableBgpRoutePropagation': True, 'routes': [{'name': 'default-egress', 'properties': {
+                        'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
+                })
+        rdp = config.get('management', {}).get('accessMode') == 'private' and 'cidrs' in self.bindings
+        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca, build=has_build, rdp=rdp)
         for key in nsg._active_groups(config):
             rules = [] if empty else [self.child(self.nsg_id(key), name, nsg._definition(rule, self.bindings))
                     for name, rule in manifest[key]['rules'].items()]
@@ -155,23 +165,15 @@ class MemoryTransport:
                   'virtualNetworkConfiguration': {'subnetResourceId': self.subnets['apim']}})
         environments = [('portal', ''), ('broker', '-broker')]
         if has_audit:
-            environments.append(('audit', '-audit'))
+            environments.extend([('relay', '-audit'), ('index', '-audit-index')])
         for key, suffix in environments:
             self.add(svc+'Microsoft.App/managedEnvironments/cae-'+self.stem+suffix, 'Microsoft.App/managedEnvironments',
                      {'staticIp': self.bindings['ips'][key], 'publicNetworkAccess': 'Disabled', 'vnetConfiguration': {
                          'internal': True, 'infrastructureSubnetId': self.subnets[key]}})
-        self.vm_id = self.groups['maint']+'/providers/Microsoft.Compute/virtualMachines/vm-'+self.stem+'-mgmt'
-        self.nic_id = self.groups['maint']+'/providers/Microsoft.Network/networkInterfaces/nic-'+self.stem+'-mgmt'
+        self.vm_id = self.groups['maint']+'/providers/Microsoft.Compute/virtualMachines/vm-'+self.stem+'-management'
+        self.nic_id = self.groups['maint']+'/providers/Microsoft.Network/networkInterfaces/nic-'+self.stem+'-management'
         self.add(self.vm_id, 'Microsoft.Compute/virtualMachines', {
-            'vmId': str(uuid.UUID(int=2)), 'timeCreated': '2026-11-01T09:00:00Z',
             'networkProfile': {'networkInterfaces': [{'id': self.nic_id}]}})
-        self.host_time_command_id = self.vm_id + '/runCommands/configure-linux-audit'
-        self.add(self.host_time_command_id, 'Microsoft.Compute/virtualMachines/runCommands', {
-            'source': {'script': host_time.GUEST_SCRIPT.read_text(encoding='utf-8')},
-            'instanceView': {'executionState': 'Succeeded', 'exitCode': 0,
-                'startTime': '2026-11-01T10:00:00Z', 'endTime': '2026-11-01T10:01:00Z',
-                'output': json.dumps({'status': 'configured', 'timeSource': 'azure-host-phc',
-                                     'timeSynchronized': True, 'timeService': 'chrony.service'}) + '\n'}})
         self.add(self.nic_id, 'Microsoft.Network/networkInterfaces', {'virtualMachine': {'id': self.vm_id},
                  'ipConfigurations': [{'properties': {'subnet': {'id': self.subnets['management']}, 'privateIPAddress': self.bindings['ips']['management']}}]})
         mon = self.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
@@ -267,7 +269,7 @@ class MemoryTransport:
         return {'statusCode': 200 if value else 404, 'body': value}
 
     def deploy_fixed(self):
-        manifest = {'groups': nsg._fixed_catalog(firewall_ca='firewallCa' in self.prefixes)}
+        manifest = {'groups': nsg._fixed_catalog(firewall_ca='inspection' in self.prefixes)}
         for group in nsg.GROUPS:
             identity = self.nsg_id(group)
             if identity not in self.resources:
@@ -323,11 +325,11 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_firewall_ca_prelude_verifies_the_fixed_rule_without_a_firewall(self):
         config = fixture_config()
-        config['network']['subnetPrefixes']['firewallCa'] = '198.51.100.128/27'
+        config['network']['subnetPrefixes']['inspection'] = '198.51.100.128/27'
         transport = MemoryTransport(config, empty=True)
         transport.resources[transport.vnet_id]['properties']['subnets'] = [
             subnet for subnet in transport.resources[transport.vnet_id]['properties']['subnets']
-            if subnet['id'] in (transport.subnets['pep'], transport.subnets['firewallCa'])
+            if subnet['id'] in (transport.subnets['pep'], transport.subnets['inspection'])
         ]
         for key in ('agw', 'apim', 'management', 'portal', 'broker'):
             del transport.resources[transport.nsg_id(key)]
@@ -337,7 +339,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         expected = nsg._fixed_catalog(firewall_ca=True)['pep']['rules']
         transport.resources[pep]['properties']['securityRules'] = [
             transport.child(pep, name, nsg._definition(expected[name], transport.bindings))
-            for name in ('deny-any-ingress', 'allow-firewall-ca-https-ingress')
+            for name in ('deny-any-ingress', 'allow-inspection-https-ingress')
         ]
         nsg.verify_fixed_nsg_before_deployment(config, transport)
         self.assertFalse(any(call['path'].startswith(policy) for call in transport.calls))
@@ -350,7 +352,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_complete_network_verifies_the_ca_subnet_and_both_vault_endpoints(self):
         config = fixture_config()
-        config['network']['subnetPrefixes']['firewallCa'] = '198.51.100.128/27'
+        config['network']['subnetPrefixes']['inspection'] = '198.51.100.128/27'
         transport = MemoryTransport(config)
         nsg.verify_fixed_nsg_after_deployment(config, transport)
 
@@ -384,19 +386,30 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_audit_network_completion_verifies_firewall_and_event_hubs_private_access(self):
         config = fixture_config()
-        config['network']['subnetPrefixes']['audit'] = '203.0.113.192/26'
+        config['network']['subnetPrefixes']['relay'] = '203.0.113.192/26'
+        config['network']['subnetPrefixes']['index'] = '203.0.113.32/27'
         transport = MemoryTransport(config)
         nsg.verify_fixed_nsg_after_deployment(config, transport)
         self.assertFalse(transport.mutations())
+        index = (transport.groups['svc'] + '/providers/Microsoft.App/managedEnvironments/cae-'
+                 + transport.stem + '-audit-index')
+        index_network = transport.resources[index]['properties']['vnetConfiguration']
+        index_network['infrastructureSubnetId'] = transport.subnets['relay']
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'ACA environment subnet differs'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        index_network['infrastructureSubnetId'] = transport.subnets['index']
         namespace = transport.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + transport.stem + '-audit'
         transport.resources[namespace]['properties']['disableLocalAuth'] = False
         with self.assertRaisesRegex(nsg.FixedNsgError, 'Private Link and Entra authentication'):
             nsg.verify_fixed_nsg_after_deployment(config, transport)
         transport.resources[namespace]['properties']['disableLocalAuth'] = True
-        route = transport.nw + 'routeTables/rt-' + transport.stem + '-audit'
-        transport.resources[route]['properties']['routes'][0]['properties']['nextHopType'] = 'Internet'
-        with self.assertRaisesRegex(nsg.FixedNsgError, 'public traffic uses the owned Firewall'):
-            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        for suffix in ('-relay', '-index'):
+            route = transport.nw + 'routeTables/rt-' + transport.stem + suffix
+            properties = transport.resources[route]['properties']['routes'][0]['properties']
+            properties['nextHopType'] = 'Internet'
+            with self.assertRaisesRegex(nsg.FixedNsgError, 'public traffic uses the owned Firewall'):
+                nsg.verify_fixed_nsg_after_deployment(config, transport)
+            properties['nextHopType'] = 'VirtualAppliance'
         self.assertFalse(transport.mutations())
 
     def test_audit_blob_discovery_keeps_every_ip_across_every_endpoint_nic(self):
@@ -416,7 +429,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         for key, suffix in (('auditPlatformBlob', 'platform'), ('auditFoundryBlob', 'foundry')):
             allowed = [ip + '/32' for ip in discovered['ipSets'][key]]
             for group, name in (('management', f'allow-audit-{suffix}-blob-https-egress'),
-                                ('pep', f'allow-mgmt-vm-audit-{suffix}-blob-https-ingress')):
+                                ('pep', f'allow-management-audit-{suffix}-blob-https-ingress')):
                 with self.subTest(group=group, storage=key):
                     rule = nsg._definition(manifest['groups'][group]['rules'][name], discovered)
                     self.assertEqual(rule['sourceAddressPrefix'], [discovered['ips']['management'] + '/32'])
@@ -621,7 +634,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_configured_certificate_subnet_is_required_at_completion(self):
         transport = MemoryTransport(self.config)
-        self.config['network']['subnetPrefixes']['certificate'] = '192.0.2.0/27'
+        self.config['network']['subnetPrefixes']['acme'] = '192.0.2.0/27'
         nsg.verify_fixed_nsg_before_deployment(self.config, transport)
         with self.assertRaisesRegex(nsg.FixedNsgError, 'dedicated certificate subnet is missing'):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
@@ -636,15 +649,15 @@ class FixedNsgValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(nsg.FixedNsgError, 'dedicated AzureBastionSubnet'):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
 
-        ssh_rule_name = 'allow-bastion-ssh-ingress'
+        rdp_rule_name = 'allow-rdp-ingress'
         management_nsg = transport.nsg_id('management')
         management_rules = transport.resources[management_nsg]['properties']['securityRules']
-        ssh_definition = nsg._fixed_catalog(bastion=True)['management']['rules'][ssh_rule_name]
-        ssh_rule = transport.child(management_nsg, ssh_rule_name, nsg._definition(ssh_definition, transport.bindings))
-        management_rules.append(ssh_rule)
+        rdp_definition = nsg._fixed_catalog(rdp=True)['management']['rules'][rdp_rule_name]
+        rdp_rule = transport.child(management_nsg, rdp_rule_name, nsg._definition(rdp_definition, transport.bindings))
+        management_rules.append(rdp_rule)
         with self.assertRaisesRegex(nsg.FixedNsgError, 'unknown, manually modified or conflicting'):
             nsg.verify_fixed_nsg_before_deployment(self.config, transport)
-        management_rules.remove(ssh_rule)
+        management_rules.remove(rdp_rule)
 
         subnet_id = transport.vnet_id + '/subnets/AzureBastionSubnet'
         nsg_id = transport.nw + 'networkSecurityGroups/nsg-' + transport.stem + '-bastion'
@@ -659,7 +672,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         for rule in defaults:
             rule['id'] = nsg_id + '/defaultSecurityRules/' + rule['name']
         manifest = nsg._catalog('bastion-rules.json')['groups']['bastion']
-        rules = [transport.child(nsg_id, name, nsg._definition(rule, {}))
+        rules = [transport.child(nsg_id, name, nsg._definition(rule, transport.bindings))
                  for name, rule in manifest.items() if name != 'allow-client-https-ingress']
         transport.add(nsg_id, nsg.NSG_TYPE, {'subnets': [{'id': subnet_id}], 'networkInterfaces': [],
                       'securityRules': rules, 'defaultSecurityRules': defaults})
@@ -675,16 +688,22 @@ class FixedNsgValidationTests(unittest.TestCase):
         nsg.verify_fixed_nsg_before_deployment(self.config, transport)
         with self.assertRaisesRegex(nsg.FixedNsgError, 'complete fixed NSG rule set'):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
-        management_rules.append(ssh_rule)
+        management_rules.append(rdp_rule)
         nsg.verify_fixed_nsg_before_deployment(self.config, transport)
         nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        target_rule = next(rule for rule in transport.resources[nsg_id]['properties']['securityRules']
+                           if rule['name'] == 'allow-management-egress')
+        target_rule['properties']['destinationAddressPrefix'] = 'VirtualNetwork'
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'Bastion NSG rule set differs'):
+            nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        target_rule['properties']['destinationAddressPrefix'] = transport.prefixes['management']
         for key in ('sourceAddressPrefix', 'destinationAddressPrefix'):
-            original = ssh_rule['properties'][key]
+            original = rdp_rule['properties'][key]
             with self.subTest(widened=key):
-                ssh_rule['properties'][key] = '*'
+                rdp_rule['properties'][key] = '*'
                 with self.assertRaisesRegex(nsg.FixedNsgError, 'unknown, manually modified or conflicting'):
                     nsg.verify_fixed_nsg_before_deployment(self.config, transport)
-                ssh_rule['properties'][key] = original
+                rdp_rule['properties'][key] = original
         for sku, tunneling in (('Standard', False), ('Basic', True)):
             with self.subTest(sku=sku, tunneling=tunneling):
                 bastion['sku']['name'] = sku
@@ -700,17 +719,36 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_public_tls_worker_private_ingress_is_scoped_to_its_dependencies(self):
         bindings = fixture_bindings(self.config)
-        bindings["subnets"]["certificate"] = "192.0.2.0/27"
+        bindings["subnets"]["acme"] = "192.0.2.0/27"
+        bindings["subnets"]["build"] = "192.0.2.32/27"
         pep = ip_network(bindings["subnets"]["pep"])
         vault, blob = str(pep[17]), str(pep[18])
         bindings["ipSets"].update(certificateVault=[vault], certificateBlob=[blob])
-        rules = nsg._fixed_catalog(certificate=True)["pep"]["rules"]
-        policy = nsg._definition(rules["allow-certificate-jobs-private-https-ingress"], bindings)
+        groups = nsg._fixed_catalog(certificate=True, build=True)
+        rules = groups["pep"]["rules"]
+        policy = nsg._definition(rules["allow-acme-private-https-ingress"], bindings)
         self.assertEqual(policy["sourceAddressPrefix"], ["192.0.2.0/27"])
         destinations = [vault, blob, *bindings["ipSets"]["registry"]]
         self.assertEqual(policy["destinationAddressPrefix"], sorted(ip + "/32" for ip in destinations))
         self.assertEqual(policy["destinationPortRange"], ["443"])
         self.assertEqual(policy["protocol"], "Tcp")
+        receipt_ingress = nsg._definition(rules["allow-build-certificate-blob-https-ingress"], bindings)
+        receipt_egress = nsg._definition(groups["build"]["rules"]["allow-certificate-blob-https-egress"], bindings)
+        for route in (receipt_ingress, receipt_egress):
+            self.assertEqual(route["sourceAddressPrefix"], ["192.0.2.32/27"])
+            self.assertEqual(route["destinationAddressPrefix"], [blob + "/32"])
+            self.assertEqual(route["destinationPortRange"], ["443"])
+
+    def test_build_requires_the_owned_firewall_route_and_managed_nsg(self):
+        self.config["network"]["subnetPrefixes"]["build"] = "192.0.2.32/27"
+        transport = MemoryTransport(self.config)
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        table = transport.nw + "routeTables/rt-" + transport.stem + "-build"
+        transport.resources[table]["properties"]["routes"][0]["properties"]["nextHopType"] = "Internet"
+        with self.assertRaisesRegex(nsg.FixedNsgError, "public traffic uses the owned Firewall"):
+            nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        self.assertFalse(transport.mutations())
 
     def test_foundry_rules_require_all_five_private_endpoint_bindings(self):
         transport = MemoryTransport(self.config)

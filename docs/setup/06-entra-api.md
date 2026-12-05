@@ -4,9 +4,20 @@
 
 APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を登録します。`Gateway.Invoke`とGraphの委任アクセス許可を設定し、[基盤構築](05-build-infra.md)で作成したGraph OBO用マネージドIDをフェデレーション資格情報に登録します。
 
-## 1. 認証テナントでAPIアプリを登録する
+## 構築担当が登録前に確認する
 
-APIアプリの登録手順は全プロファイルで共通です。Entraのアプリ登録を担当できるアカウントで、Azureポータルの現在のディレクトリが第01章で確認した共通テナントと一致することを確認します。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次を入力します。
+| 入力 | 確認元 |
+| --- | --- |
+| 登録先テナント | 保護paramsの`tenantId` |
+| GatewayのGraph OBO専用ユーザー割り当てマネージドID（UAMI） | [第05章の構築結果](05-build-infra.md#5-5-基盤構築の完了を確認する)の `.local/<environment>/state/latest.json` にある `outputs.gatewayFoundation.graphOboIdentity` |
+
+AzureポータルでUAMIを開き、テナントとResource ID、Client ID、Principal IDを照合します。Entraアプリの登録を別担当に依頼する場合は、登録先テナントと照合済みのUAMIを保護された方法で共有します。
+
+## EntraでAPIアプリを登録・設定する
+
+### 1. 認証テナントでAPIアプリを登録する
+
+APIアプリの登録手順は全プロファイルで共通です。Entraのアプリ登録を担当できるアカウントで、Azureポータルの現在のディレクトリが登録先テナントと一致することを確認します。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次を入力します。
 
 | 入力欄 | 設定 |
 | --- | --- |
@@ -29,7 +40,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 [![登録後のAPIアプリの概要でClient ID、Object ID、認証テナントを確認する画面](../images/entra-api-setup/02-overview.png)](../images/entra-api-setup/02-overview.png)
 
-## 2. Application ID URIを設定する
+### 2. Application ID URIを設定する
 
 「APIの公開」で「Add the App ID URI」から編集画面を開きます。URIがすでに表示されている場合は、横の編集リンクを開きます。
 
@@ -41,7 +52,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 [![APIアプリのClient IDを使ったApplication ID URIを設定する画面](../images/entra-api-setup/03-api-uri.png)](../images/entra-api-setup/03-api-uri.png)
 
-## 3. Gateway.Invokeを公開する
+### 3. Gateway.Invokeを公開する
 
 「APIの公開」で「スコープの追加」（ポータルによっては「Scope の追加」）を開き、次を設定します。
 
@@ -69,7 +80,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 **「管理者のみ」は、このスコープに同意できる人を定める設定です。**
 
-## 4. v2アクセストークンを要求する
+### 4. v2アクセストークンを要求する
 
 1. 「マニフェスト」で「Microsoft Graph アプリ マニフェスト」を開きます。
 2. エディター内をクリックし、`Ctrl+F` で `requestedAccessTokenVersion` を検索します。`api` 内の該当行に移動したら検索欄を閉じます。現在値が `2` 以外の場合は、値（新規登録時は `null`）だけを選択して整数の `2` を入力します。
@@ -79,7 +90,7 @@ APIアプリの登録手順は全プロファイルで共通です。Entraのア
 
 v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClient IDのGUIDが入ります。`api://.../Gateway.Invoke`は要求するスコープの形式です。
 
-## 5. Graphの委任許可を設定する
+### 5. Graphの委任許可を設定する
 
 1. 認証テナントの `egakumi-api` で「APIのアクセス許可」を開き、Microsoft Graph の `User.Read` が「委任」として登録されているか確認します。
 2. 未登録の場合は「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で `User.Read` を選び、「アクセス許可の追加」を実行します。
@@ -95,13 +106,16 @@ v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClie
 
 [![委任User.Readの状態にテナントへの付与済みと表示される画面](../images/entra-api-setup/09-graph-user-read-granted.png)](../images/entra-api-setup/09-graph-user-read-granted.png)
 
-## APIのOBO用フェデレーション資格情報を登録する
+### 6. APIのOBO用フェデレーション資格情報を登録する
 
-1. [第05章の構築結果](05-build-infra.md#5-5-基盤構築の完了を確認する)の `.local/<environment>/state/latest.json` で `outputs.gatewayFoundation.graphOboIdentity` を確認します。Azureポータルで同じテナントのUAMIを開き、Resource ID、Client ID、Principal IDを照合します。
-2. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選択し、照合したGateway OBO専用UAMIを選びます。
-3. 発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を確認します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
+1. 同じアプリの「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「マネージド ID」を選択します。事前に照合したUAMIのサブスクリプションとGateway OBO専用UAMIを選び、用途の分かる資格情報名を入力して「追加」を選びます。
+2. 追加後に発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトのUAMI Principal ID、オーディエンス `api://AzureADTokenExchange` を照合します。 [Microsoftの登録手順](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
-## APIアプリのClient IDをparamsに追加する
+### 登録結果を確認する
+
+「概要」のDirectory tenant IDとApplication client ID、Application ID URI、`Gateway.Invoke` の有効状態、v2トークン設定、委任 `User.Read` の管理者同意、OBO用フェデレーション資格情報を確認します。担当が分かれる場合は、両方のIDと確認結果を構築担当へ保護された方法で引き継ぎます。
+
+## 構築担当がAPIアプリのClient IDをparamsに追加する
 
 同じ環境の`.local/<environment>/params.local.json`を開きます。`gateway.publicHostName`を維持し、`gateway`の中に`authentication.entra.audience`を追加します。`audience`には「概要」で控えたAPIアプリのアプリケーション（クライアント）IDをGUIDの形式で記入します。下の例は`gateway`部分の抜粋です。
 

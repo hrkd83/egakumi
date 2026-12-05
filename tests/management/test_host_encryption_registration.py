@@ -57,17 +57,12 @@ class HostEncryptionRegistrationTests(unittest.TestCase):
             lifecycle.ensure_host_encryption(self.config)
         return [call.args[0] for call in run.call_args_list], sleep
 
-    def test_disabled_or_omitted_setting_makes_no_feature_or_provider_calls(self):
+    def test_worker_requires_host_encryption_regardless_of_windows_setting(self):
         for management in ({"encryptionAtHost": False}, {}):
             with self.subTest(management=management):
                 self.config["management"] = management
-                with mock.patch.object(lifecycle, "run") as run:
-                    lifecycle.ensure_host_encryption(self.config)
-                run.assert_not_called()
-        self.config.pop("management")
-        with mock.patch.object(lifecycle, "run") as run:
-            lifecycle.ensure_host_encryption(self.config)
-        run.assert_not_called()
+                calls, _ = self.run_transition(["Registered"])
+                self.assertEqual(calls, [self.feature("show"), self.provider("register"), self.provider("show")])
 
     def test_already_registered_skips_feature_registration_but_refreshes_compute(self):
         calls, sleep = self.run_transition(["Registered"])
@@ -205,6 +200,7 @@ class HostEncryptionRegistrationTests(unittest.TestCase):
         secret = "SENSITIVE-CLI-OUTPUT-FIXTURE"
         sequence = [self.feature("show"), self.feature("register"), self.feature("show"),
                     self.provider("register"), self.provider("show")]
+        az_executable = r"C:\fixture\az.cmd" if lifecycle.os.name == "nt" else "az"
         for failing in range(len(sequence)):
             with self.subTest(command=sequence[failing]):
                 observed = []
@@ -212,16 +208,17 @@ class HostEncryptionRegistrationTests(unittest.TestCase):
                 def process(arguments, **kwargs):
                     position = len(observed)
                     observed.append(arguments)
-                    self.assertEqual(arguments, sequence[position])
+                    self.assertEqual(arguments, [az_executable, *sequence[position][1:]])
                     if position == failing:
                         return subprocess.CompletedProcess(arguments, 1, stdout=secret, stderr=secret)
-                    if arguments == self.feature("show"):
+                    if sequence[position] == self.feature("show"):
                         state = "NotRegistered" if position == 0 else "Registered"
                         return subprocess.CompletedProcess(arguments, 0, stdout='{"properties":{"state":"' + state + '"}}', stderr="")
                     return subprocess.CompletedProcess(arguments, 0, stdout="{}", stderr="")
 
                 output = io.StringIO()
                 with mock.patch.object(lifecycle.subprocess, "run", side_effect=process), \
+                     mock.patch.object(lifecycle.shutil, "which", return_value=az_executable), \
                      mock.patch.object(lifecycle.time, "monotonic", return_value=0), \
                      mock.patch.object(lifecycle.time, "sleep"), \
                      contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):

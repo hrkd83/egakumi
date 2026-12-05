@@ -1,15 +1,21 @@
-# 14. 初回構築の受入を確認する
+# 12. 初回構築の受入を確認する
 
-前：[13. Portalを配備](13-deploy-portal.md) · [README](../../README.md)
+前：[11. Portalを配備](11-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築とSQLユーザーの初期化](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](11-entra-graph-federation.md)、[Gateway配備](12-deploy-gateway.md)、[Portal配備](13-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Gateway配備](10-deploy-gateway.md)、[Portal配備](11-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 ## 配備結果・公開DNS・TLS
 
 1. `azd up`による共用基盤の構築、Gateway個別配備、Portal個別配備の終了コードがそれぞれ`0`であることを確認します。今回更新された`.local/<environment>/state/`の`latest.json`、`gateway-deployment.json`、`portal-deployment.json`を、対象Subscriptionとリソースグループに照合します。アプリの記録では`status: deployed`、Portalでは`publicHealthVerified: true`も確認します。
 2. `state/public-dns.json`でGateway・Portal用Aエイリアスの接続先が、`latest.json`の`outputs.gateway.publicIpId`と一致することを確認します。公開TLS Jobの発行結果と、チャレンジ用CNAME 2件が検証専用ゾーン内の予定した宛先を指すことも照合します。公開HTTPSは「GatewayとPortalの実接続」の操作で確認します。 [公開DNSとACME検証](02-public-dns.md)
-3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・Document Intelligence・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に、許可された接続元から公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。管理VMからPortal内部VIPのTCP 443・31443への接続は拒否されます。 [FoundryとDocument Intelligenceの配置](../reference/configuration/capacity/foundry.md)・[Portalの保守確認](../operations/management-client.md#portalの公開経路とバックエンドを確認する)
+3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・Document Intelligence・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に、許可された接続元から公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。管理VMからPortal内部VIPのTCP 443・31443への接続は拒否されます。 [FoundryとDocument Intelligenceの配置](../reference/configuration/capacity/foundry.md)・[Portalの保守確認](../operations/management-client.md#portal-の公開経路とバックエンドを確認する)
 4. `latest.json` の `outputs.foundryProjects` から、対象環境の language・audio・creative・workflow のプロジェクトを特定します。各プロジェクトの権限を持つ利用者が、親 Foundry の Private Endpoint に到達できる経路から新しい Foundry ポータルを開き、該当プロジェクトの概要を表示できることを確認します。**Build** → **Models** の一覧を `foundryModels` に記録された対象アカウントの配備と照合します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [Foundryでモデルを確認する手順](https://learn.microsoft.com/en-us/azure/foundry/tutorials/quickstart-create-foundry-resources#verify-team-member-access)
+
+## 管理経路と一時権限を確認する
+
+- 承認済み踏み台から本人の Entra ID で Windows 管理VMへ RDP し、Windows 上の Azure CLI から許可された操作ができることを確認します。回収前後は同じ操作を新規ログインで試し、回収後の拒否と残存 RDP セッション終了を確認します。踏み台以外からの RDP 拒否と復旧用アクセスも確認します。 [管理VMの接続と回収](../operations/management-vm-access.md)
+- SQL・Key Vault・監査 Blob は、Windows 管理VMで標準ホスト名が Private Endpoint の IP に解決されることを確認し、本人への権限付与前・付与中・回収後に対象操作を確認します。SQL の移行中に、通常運用者の実効 RBAC が移行 Job の起動・変更・exec と ID の割当を許可していないことも確認します。 [SQL保守手順](../operations/management-sql-access.md)
+- 空の環境から公開 TLS の初回発行と Gateway・Portal の配備を行い、非公開 ACR の読み取りを各 App・Job で確認します。一時LinuxビルドVM・NIC・ディスクとロールの回収を読み戻します。中断後の再実行と期限切れ資源の回収を照合してから、撤去手順で残存を確認します。 [撤去と一時ビルド資源の回収](../operations/teardown.md)
 
 ## GatewayとPortalの実接続
 

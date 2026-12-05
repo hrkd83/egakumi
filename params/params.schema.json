@@ -199,20 +199,26 @@
         "adminUsername": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
-          "maxLength": 32,
-          "description": "Linux管理VMのローカル管理者名。root/admin等の予約名は不可。"
+          "maxLength": 20,
+          "description": "Windows管理VMの初期ローカル復旧用管理者名。administrator等の予約名は不可。"
         },
         "accessMode": {
           "type": "string",
           "enum": ["bastion", "private"],
           "default": "bastion",
-          "description": "管理VMへの接続経路。bastionはAzureポータルからのEntra SSHに使うAzure Bastion Basicを構築します。privateは既存のプライベート接続経路を使います。"
+          "description": "Windows管理VMへのRDP経路。bastionは専用Azure Bastionを配備し、privateは既存の承認済み踏み台経路を使います。"
         },
         "bastionAllowedSourceCidrs": {
           "type": "array",
           "items": {"type": "string"},
           "default": [],
           "description": "Bastionの利用者向けHTTPS 443を許可する承認済みの公開IPv4 CIDR。Bastionを構築する場合は1件以上を指定します。"
+        },
+        "rdpSourceCidrs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": [],
+          "description": "privateモードの承認済み踏み台からのRDP送信元IPv4 CIDR。bastionモードでは空配列。"
         }
       },
       "required": [
@@ -319,7 +325,8 @@
             "apim",
             "management",
             "portal",
-            "audit"
+            "relay",
+            "index"
           ],
           "description": "Portal、Credential Broker、証明書Job、本文監査用の委任サブネットをVNet内へ重複なく割り当てます。",
           "properties": {
@@ -358,11 +365,18 @@
                 "10.40.2.128/26"
               ]
             },
+            "build": {
+              "type": "string",
+              "description": "短命LinuxビルドVM用の専用サブネット。省略時は空き範囲から/27を割り当てます。",
+              "examples": [
+                "10.40.4.32/27"
+              ]
+            },
             "bastion": {
               "type": "string",
               "description": "専用AzureBastionSubnet用。Bastion構成では/26以上が必要です。省略時は未使用範囲から/26を割り当てます。privateでは指定しません。",
               "examples": [
-                "10.40.4.0/26"
+                "10.40.2.192/26"
               ]
             },
             "portal": {
@@ -379,22 +393,29 @@
                 "10.40.3.64/26"
               ]
             },
-            "certificate": {
+            "acme": {
               "type": "string",
               "description": "証明書専用ACAの委任サブネット。アドレス範囲は/27以上。",
               "examples": [
                 "10.40.3.128/27"
               ]
             },
-            "firewallCa": {
+            "inspection": {
               "type": "string",
               "description": "Firewall CA更新専用ACAへの委任サブネット。省略時はVNet内の未使用範囲から/27を割り当てます。"
             },
-            "audit": {
+            "relay": {
               "type": "string",
               "description": "本文監査中継用ACA環境の委任サブネット。/26以上。",
               "examples": [
                 "10.40.3.192/26"
+              ]
+            },
+            "index": {
+              "type": "string",
+              "description": "本文監査の索引Job用ACA環境の委任サブネット。/27以上。",
+              "examples": [
+                "10.40.3.160/27"
               ]
             }
           }
@@ -413,6 +434,7 @@
     },
     "tags": {
       "type": "object",
+      "description": "追加のタグ。azd-product、azd-env-name、deployment、moduleは資材が設定します。",
       "additionalProperties": {
         "type": "string"
       }

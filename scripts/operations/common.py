@@ -196,14 +196,16 @@ class OperationContext:
         """現物ID・種類と親RGの所有タグを確認してから資源の本文を返す。"""
         path = self._resource_path(resource_id)
         group_id = "/".join(path.split("/")[:5])
+        group_name = group_id.rsplit("/", 1)[-1].casefold()
+        module = next(key for key, name in self.config["resourceGroupNames"].items() if name.casefold() == group_name)
         # 各操作の開始時に親RGを読む。子資源がタグ非対応でも所属を確認する。
         group = self.request("GET", group_id, "2024-03-01")
         group_body = group.get("body") or {}
         tags = group_body.get("tags") or {}
         if (group.get("statusCode") != 200
                 or str(group_body.get("id", "")).casefold() != group_id.casefold()
-                or tags.get("product") != self.config["productName"]
-                or tags.get("environment") != self.config["environmentName"]):
+                or tags.get("azd-product") != self.config["productName"]
+                or tags.get("azd-env-name") != self.config["environmentName"] or tags.get("module") != module):
             raise OperationError("The parent resource group ownership could not be verified")
         response = self.request("GET", path, api_version)
         value = response.get("body")

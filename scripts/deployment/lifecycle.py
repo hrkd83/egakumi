@@ -73,6 +73,7 @@ from http.client import IncompleteRead
 import json
 from pathlib import Path
 import re
+from secrets import token_urlsafe
 import shutil
 import ssl
 import subprocess
@@ -105,7 +106,6 @@ from .helpers.log_privacy import (
     ARCHIVE, EXPORT_TABLES, LogPrivacyError, ensure_workspace_link,
     existing_workspace_link as read_workspace_privacy_link, resource_ids as log_privacy_resource_ids,
 )
-from .helpers.ssh_keys import ensure_management_ssh_key
 from .helpers.apim_preflight import verify_apim_name, ApimPreflightError
 from .helpers.apim_naming import apim_instance_id
 from .helpers.apim_generations import assert_current_instance, verify_state as verify_apim_state
@@ -127,14 +127,9 @@ from .helpers.ingress import (
 )
 from .helpers.fixed_nsg import FixedNsgError, verify_fixed_nsg_before_deployment, verify_fixed_nsg_after_deployment
 from .helpers.portal_gateway import gateway_id, require_appgw_backend_tls_ready, require_audit_backend_healthy
-from .helpers.management_host_time import ManagementHostTimeError, require_management_host_time_core_ready
-from .helpers import serial_initialization
-from .helpers.serial_credentials import (
-    SerialCredentialError, prepare_initial_serial_password, bind_initial_serial_password, prepared_initial_serial_generation,
-)
 from .helpers.private_permissions import (
-    check_private_permissions as require_serial_storage_permissions,
-    protect_new_path as protect_serial_storage,
+    check_private_permissions,
+    protect_new_path,
 )
 
 ROOT = REPOSITORY
@@ -158,7 +153,7 @@ def require_core_appgw_ready(config, transport):
         workspace = local_paths(config, ROOT)
         path = workspace.checked(workspace.state / "public-ingress-pending.json")
         try:
-            require_serial_storage_permissions(path)
+            check_private_permissions(path)
             state = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raise tls_error from None
@@ -187,8 +182,8 @@ def require_core_appgw_ready(config, transport):
         current = transport.request("GET", identity + "?api-version=2024-05-01")
         gateway = current.get("body") or {}
         if (current.get("statusCode") != 200 or str(gateway.get("id", "")).casefold() != identity.casefold()
-                or (gateway.get("tags") or {}).get("environment") != config["environmentName"]
-                or (gateway.get("tags") or {}).get("product") != config["productName"]
+                or (gateway.get("tags") or {}).get("azd-env-name") != config["environmentName"]
+                or (gateway.get("tags") or {}).get("azd-product") != config["productName"]
                 or gateway.get("properties", {}).get("provisioningState") not in ("Creating", "Updating", "Failed")):
             raise
         return {"newGateway": True, "certificateReleasePending": True}
@@ -209,8 +204,8 @@ def require_certificate_registry_ready(config, transport):
     if not isinstance(observed, dict) or str(observed.get("id", "")).casefold() != resource.casefold():
         raise DeploymentError("The existing private registry response identifies another resource")
     tags = observed.get("tags")
-    if (not isinstance(tags, dict) or tags.get("product") != config["productName"]
-            or tags.get("environment") != config["environmentName"]):
+    if (not isinstance(tags, dict) or tags.get("azd-product") != config["productName"]
+            or tags.get("azd-env-name") != config["environmentName"]):
         raise DeploymentError("The existing private registry does not match the selected environment")
     try:
         ensure_private_registry(observed)
@@ -219,11 +214,7 @@ def require_certificate_registry_ready(config, transport):
 
 
 def verify_core_network_before_deployment(config: dict, transport) -> None:
-    """VMのPHC同期とApp GatewayのHTTPS構成を確認してからNSGを更新する。"""
-    try:
-        require_management_host_time_core_ready(config, transport)
-    except ManagementHostTimeError as error:
-        raise DeploymentError(str(error)) from None
+    """App GatewayのHTTPS構成と既存の固定NSGを確認する。"""
     require_core_appgw_ready(config, transport)
     try:
         verify_fixed_nsg_before_deployment(config, transport)
@@ -342,7 +333,7 @@ def protected_json(path: Path, value: dict) -> None:
     """所有者だけが読める一時ファイルへ書き、置換によって途中までのJSONを残さない。"""
     path = private_parent(path)
     if os.name == "nt":
-        require_serial_storage_permissions(path.parent, directory=True)
+        check_private_permissions(path.parent, directory=True)
     handle, temporary = tempfile.mkstemp(prefix=".core-", dir=path.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -351,7 +342,7 @@ def protected_json(path: Path, value: dict) -> None:
             if os.name != "nt":
                 os.fchmod(stream.fileno(), 0o600)
             else:
-                protect_serial_storage(Path(temporary))
+                protect_new_path(Path(temporary))
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
             stream.flush()
@@ -417,6 +408,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                existing_portal_app: bool = False,
                existing_apim_egress_fqdns: list[str] | None = None,
                existing_workspace_privacy_dcr_id: str = "",
+               app_insights_local_auth_disabled: bool = False,
                model_deployments_to_create: list[dict] | None = None,
                foundry_plan: dict | None = None,
                diagnostic_setting_properties: dict | None = None) -> dict:
@@ -451,6 +443,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
               "manageAuditImmutabilityPolicies": manage_policies,
               "retainedAuditImmutabilityPolicyIds": list(retained_policy_ids or []),
               "preserveAuditCollection": preserve_collection, "preserveAgentContentExport": preserve_agent_content_export,
+              "appInsightsLocalAuthDisabled": app_insights_local_auth_disabled,
               "diagnosticSettingProperties": diagnostics, **secure_inputs,
               "existingNetworkSecurityGroupNames": list(existing_nsg_names or []),
               "existingRouteTableRoutes": copy.deepcopy(existing_route_table_routes or {}),
@@ -467,154 +460,52 @@ def arm_parameter_document(values: dict) -> dict:
             "contentVersion": "1.0.0.0", "parameters": {key: {"value": value} for key, value in values.items()}}
 
 
-def _management_serial_vm_response(config: dict, transport: ArmTransport) -> dict:
-    """管理RGと正確なVMだけを読み、404と所有確認済み200を区別する。"""
-    group_id = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['maint']}"
+def _management_vm_id(config: dict) -> str:
+    group = config["resourceGroupNames"]["maint"]
+    return (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{group}"
+            f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-management")
+
+
+def _prepare_windows_bootstrap(config: dict, transport: ArmTransport) -> str:
+    """固定名の新規Windows VMにだけ、初期化で失効するランダムパスワードを渡す。"""
+    vm_id = _management_vm_id(config)
+    group_id = vm_id.rsplit("/providers/", 1)[0]
     response = transport.request("GET", group_id + "?api-version=2024-03-01")
     group = require_success(response, "Read management VM parent ownership", allowed=(200, 404))
+    owned_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     if response["statusCode"] == 200:
-        tags = group.get("tags") if isinstance(group, dict) else None
-        if (not isinstance(group, dict) or str(group.get("id", "")).casefold() != group_id.casefold()
+        tags = group.get("tags", {})
+        if (str(group.get("id", "")).casefold() != group_id.casefold()
                 or not same_azure_location(group.get("location"), config["location"])
-                or not isinstance(tags, dict)
-                or any(tags.get(key) != value for key, value in {
-                    "product": config["productName"], "environment": config["environmentName"],
-                    "azd-env-name": config["environmentName"], "layer": "maint"}.items())):
-            raise DeploymentError("The management VM parent does not belong to the selected environment")
-    vm_id = group_id + f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-mgmt"
+                or tags.get("module") != "maint"
+                or any(tags.get(key) != value for key, value in owned_tags.items())):
+            raise DeploymentError("The management group does not belong to the selected environment")
     vm_response = transport.request("GET", vm_id + "?api-version=2024-11-01")
-    body = require_success(vm_response, "Read initial management VM identity", allowed=(200, 404))
-    if vm_response["statusCode"] == 200:
-        if (response["statusCode"] != 200 or not isinstance(body, dict)
-                or not same_azure_location(body.get("location"), config["location"])):
-            raise DeploymentError("The management VM ownership or location could not be verified")
-    return vm_response
+    vm = require_success(vm_response, "Read existing management VM", allowed=(200, 404))
+    if vm_response["statusCode"] == 404:
+        return "aA7!" + token_urlsafe(32)
+    properties = vm.get("properties", {})
+    if (response["statusCode"] != 200 or str(vm.get("id", "")).casefold() != vm_id.casefold()
+            or not same_azure_location(vm.get("location"), config["location"])
+            or any(vm.get("tags", {}).get(key) != value for key, value in owned_tags.items())
+            or properties.get("storageProfile", {}).get("osDisk", {}).get("osType") != "Windows"
+            or properties.get("osProfile", {}).get("adminUsername", "").casefold() != config["management"]["adminUsername"].casefold()):
+        raise DeploymentError("The existing fixed management VM is not the selected Windows management VM")
+    return ""
 
 
-def _serial_core_response(config: dict, transport: ArmTransport, provenance: dict) -> dict:
-    """元の内部世代を持つ、選択した基盤配備だけを再開時に読む。"""
-    deployment = provenance.get("coreDeploymentId")
-    if deployment is None:
-        environment = run(["azd", "env", "get-values", "--environment", config["environmentName"], "-o", "json"])
-        name = environment.get("CORE_DEPLOYMENT_NAME")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.()-]{1,64}", name):
-            raise DeploymentError("The original native infrastructure deployment reference is missing")
-        deployment = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{name}"
-    if not isinstance(deployment, str):
-        raise DeploymentError("The original infrastructure deployment reference is missing")
-    response = transport.request("GET", deployment + "?api-version=2022-09-01")
-    body = response.get("body")
-    properties = body.get("properties", {}) if isinstance(body, dict) else {}
-    tags = body.get("tags", {}) if isinstance(body, dict) else {}
-    if (response.get("statusCode") == 200 and properties.get("provisioningState") in {"Failed", "Canceled"}
-            and str(body.get("id", "")).casefold() == deployment.casefold()
-            and properties.get("parameters", {}).get("managementInitialSerialGeneration", {}).get("value") == provenance["credentialGeneration"]
-            and isinstance(tags, dict) and all(tags.get(k) == v for k, v in {"azd-env-name": config["environmentName"], "azd-project-name": PROJECT_NAME, "azd-layer-name": ""}.items())):
-        child_id = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['maint']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-management"
-        operations = require_success(transport.request("GET", deployment + "/operations?api-version=2022-09-01"),
-                                     "Read the original management deployment operation")
-        if not any(op.get("properties", {}).get("provisioningState") == "Succeeded"
-                   and str((op.get("properties", {}).get("targetResource") or {}).get("id", "")).casefold() == child_id.casefold()
-                   for op in operations.get("value", [])):
-            raise DeploymentError("The original infrastructure deployment did not confirm the management deployment operation")
-        child = transport.request("GET", child_id + "?api-version=2022-09-01")
-        child_body = child.get("body")
-        child_props = child_body.get("properties", {}) if isinstance(child_body, dict) else {}
-        original = child_props.get("outputs", {}).get("initialSerialCreation", {}).get("value")
-        if (child.get("statusCode") == 200 and str(child_body.get("id", "")).casefold() == child_id.casefold()
-                and child_props.get("provisioningState") == "Succeeded"
-                and child_props.get("parameters", {}).get("initialSerialGeneration", {}).get("value") == provenance["credentialGeneration"]
-                and isinstance(original, dict) and set(original) == {"generation", "managementVm"}
-                and original.get("generation") == provenance["credentialGeneration"]):
-            response = {**response, "managementCreation": {**original, "coreDeploymentId": deployment}}
-    return response
-
-
-def _prepare_management_serial_password(config: dict, transport: ArmTransport) -> str:
-    """初回404だけ生成し、既存200の回復は元の基盤配備の証跡の確認後だけ秘密を読む。"""
-    try:
-        workspace = local_paths(config, ROOT)
-        response = _management_serial_vm_response(config, transport)
-        password = prepare_initial_serial_password(config, workspace, response)
-        if response["statusCode"] == 200:
-            return serial_initialization.recover_password(config, workspace, response["body"],
-                lambda provenance: _serial_core_response(config, transport, provenance), protected_json)
-        return password
-    except SerialCredentialError as error:
-        raise DeploymentError(str(error)) from None
-
-
-def _management_serial_generation(config: dict, password: str) -> str:
-    try:
-        if password:
-            return prepared_initial_serial_generation(config, local_paths(config, ROOT), password)
-        pending = serial_initialization.journal(config, local_paths(config, ROOT))
-        return pending["credentialGeneration"] if pending is not None and pending["status"] != "complete" else ""
-    except SerialCredentialError as error:
-        raise DeploymentError(str(error)) from None
-
-
-def _record_management_serial_creation(config: dict, password: str) -> None:
-    try:
-        serial_initialization.record_core_request(config, local_paths(config, ROOT), password, protected_json)
-    except SerialCredentialError as error:
-        raise DeploymentError(str(error)) from None
-
-
-def _confirm_management_serial_target(config: dict, transport: ArmTransport, password: str) -> None:
-    """基盤配備への引渡し直前に不存在または元作成証跡で固定したUUIDを再確認する。"""
-    response = _management_serial_vm_response(config, transport)
-    if response["statusCode"] == 200:
-        try:
-            prepare_initial_serial_password(config, local_paths(config, ROOT), response)
-            value = serial_initialization.journal(config, local_paths(config, ROOT))
-            if password or value is not None and value["target"] is not None and value["status"] != "complete":
-                vm_generation = str(response["body"].get("properties", {}).get("vmId", "")).lower()
-                if value is None or value["target"] is None or value["target"]["vmId"] != vm_generation:
-                    raise SerialCredentialError("The infrastructure deployment was stopped before it started because the management VM changed during preparation")
-        except SerialCredentialError as error:
-            raise DeploymentError(str(error)) from None
-    elif not password:
-        raise DeploymentError("The infrastructure deployment was stopped before it started because the management VM changed during preparation")
-
-
-def _bind_management_serial_password(config: dict, outputs: dict, transport: ArmTransport, password: str, *, successful_core=None) -> None:
-    """元VM UUIDの永続化→公開初期化資材→exact完了証跡→資格情報bindingの順で処理する。"""
-    try:
-        workspace = local_paths(config, ROOT)
-        pending = serial_initialization.journal(config, workspace)
-        if not password and (pending is None or pending["status"] == "complete"):
-            return
-        response = _management_serial_vm_response(config, transport)
-        if response["statusCode"] != 200:
-            raise SerialCredentialError("The original management VM could not be read; retain its pending credential")
-        value = serial_initialization.confirm_creation(config, workspace, response["body"],
-            outputs.get("managementInitialSerialCreation"), protected_json, successful_core=successful_core)
-        if not password:
-            password = serial_initialization.saved_password(config, workspace, value)
-        template = run(["az", "bicep", "build", "--file", str(ROOT / "infra/modules/management/management-serial-initialization.bicep"), "--stdout"])
-        serial_initialization.initialize_guest(config, workspace, value, password, transport, template, protected_json)
-        bind_initial_serial_password(config, workspace, response["body"], initial_password=password)
-        serial_initialization.mark_complete(config, workspace, protected_json)
-    except SerialCredentialError as error:
-        raise DeploymentError(str(error)) from None
-
-
-def _read_initial_serial_deployment_input(config: dict) -> str:
-    """生成ARM入力の回収後も、保護した元の基盤配備の証跡の照合後だけ回復する。"""
-    try:
-        workspace = local_paths(config, ROOT)
-        value = serial_initialization.journal(config, workspace)
-        if value is None or value["status"] == "complete":
-            return ""
-        transport = ArmTransport(config)
-        response = _management_serial_vm_response(config, transport)
-        if response["statusCode"] != 200:
-            raise SerialCredentialError("The original management VM is not available for completion")
-        return serial_initialization.recover_password(config, workspace, response["body"],
-            lambda provenance: _serial_core_response(config, transport, provenance), protected_json)
-    except SerialCredentialError as error:
-        raise DeploymentError(str(error)) from None
+def _require_windows_management_ready(config: dict, outputs: dict, transport: ArmTransport) -> None:
+    vm_id = _management_vm_id(config)
+    if str(outputs.get("managementVm", {}).get("id", "")).casefold() != vm_id.casefold():
+        raise DeploymentError("Deployment outputs do not identify the selected Windows management VM")
+    command = vm_id + "/runCommands/configure-windows-management"
+    response = transport.request("GET", command + "?api-version=2024-11-01&$expand=instanceView")
+    body = require_success(response, "Read Windows management guest configuration")
+    view = body.get("properties", {}).get("instanceView", {})
+    if (str(body.get("id", "")).casefold() != command.casefold()
+            or view.get("executionState") != "Succeeded" or view.get("exitCode") != 0
+            or "Windows management configuration verified." not in str(view.get("output", "")).splitlines()):
+        raise DeploymentError("Windows event audit, host time synchronization, and recovery account initialization are not verified")
 
 
 def _arm_success_body(method, parsed, request_body, response_headers, content):
@@ -744,7 +635,7 @@ class ArmTransport:
 
 
 def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
-    """選択環境・依存関係を検査し、必要な秘密とSSH鍵をAzure操作前にローカル準備する。"""
+    """選択環境・依存関係を検査し、パラメーター橋渡しをAzure操作前に確認する。"""
     # Bicep consumes the reviewed static rendering. Stop before any Azure write
     # if input types/API routes changed without regenerating that source asset.
     from validation.waf_contracts import render as check_waf_contract_manifest
@@ -760,7 +651,7 @@ def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
     for variable, key in (("AZURE_SUBSCRIPTION_ID", "subscriptionId"), ("AZURE_TENANT_ID", "tenantId")):
         if os.environ.get(variable) and os.environ[variable].lower() != config[key].lower():
             raise DeploymentError(f"{variable} differs from the selected configuration")
-    for command in ("az", "azd"):
+    for command in ("az", "azd", "ssh-keygen"):
         if shutil.which(command) is None:
             raise DeploymentError(f"Install {command} before deployment")
     if check_power_shell:
@@ -772,16 +663,6 @@ def local_preflight(config: dict, *, check_power_shell: bool = True) -> None:
 
     # パラメーター読取の互換性を、RP登録や監視資源作成より前に実測する。
     check_parameter_bridge(config)
-
-    # Azureへの要求より前に行う構築の準備です。
-    # validate/renderは鍵を作らず、既存の公開鍵は従来どおりそのまま使います。
-    # 秘密鍵はこの端末のsecrets内だけに保ち、後段は公開鍵だけを読み込みます。
-    try:
-        prepared = ensure_management_ssh_key(config, local_paths(config, ROOT).root)
-    except ValueError as error:
-        raise DeploymentError(str(error)) from None
-    if prepared["created"]:
-        print("Management SSH key pair created locally. Retain the private key in secrets; only its public key is sent to Azure.")
 
 
 def azure_preflight(config: dict) -> None:
@@ -796,7 +677,7 @@ def provider_registration_scope(source: Path) -> dict:
     protected = private_output(source, ROOT)
     if not protected.is_relative_to(ROOT / ".local"):
         raise DeploymentError("Provider registration requires a configuration under .local/<environment>")
-    require_serial_storage_permissions(protected.parent, directory=True)
+    check_private_permissions(protected.parent, directory=True)
     try:
         raw = json.loads(protected.read_text(encoding="utf-8-sig"))
         scope = {key: raw[key] for key in ("environmentName", "subscriptionId", "tenantId")}
@@ -822,8 +703,7 @@ def _existing_broker_sql_zone_mode(config: dict, transport: ArmTransport) -> boo
     if not isinstance(database, dict):
         raise DeploymentError("The existing Broker SQL database or its zone redundancy could not be verified")
     tags = database.get("tags")
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     properties = database.get("properties")
     if (str(database.get("id", "")).casefold() != resource_id.casefold()
             or database.get("name") != name
@@ -843,7 +723,7 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
     標準環境で、記録のない既存配備を発見した場合は構築を止めて配備記録の確認を求める。
     """
     scope = f"/subscriptions/{config['subscriptionId']}/resourceGroups/"
-    vm_id = scope + config['resourceGroupNames']['maint'] + f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-mgmt"
+    vm_id = scope + config['resourceGroupNames']['maint'] + f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-management"
     vm_response = transport.request("GET", vm_id + "?api-version=2024-07-01")
     vm_body = require_success(vm_response, "Read current management VM allocation", allowed=(200, 404))
     vm = vm_body if vm_response["statusCode"] == 200 else None
@@ -890,7 +770,8 @@ def capacity_preflight(config: dict, transport: ArmTransport, previous_outputs: 
     broker_zone_mode = (_existing_broker_sql_zone_mode(config, transport)
                         if config.get("credentialBroker", {}).get("zoneRedundant") == "auto" else None)
     report = verify_capacity(config, run, existing_resources=existing, initialize_models=initialize_models,
-                             existing_broker_sql_zone_redundant=broker_zone_mode)
+                             existing_broker_sql_zone_redundant=broker_zone_mode,
+                             check_build_worker=True)
     if report["status"] == "verified" and _automatic_foundry(config):
         previous = _read_core_checkpoint(config)
         if previous and previous.get("foundryModels"):
@@ -928,13 +809,11 @@ def _registration_run(arguments: list[str], *, namespace: str, stage: str) -> di
 
 
 def ensure_host_encryption(config: dict) -> None:
-    """ホスト暗号化を使う場合だけ機能登録を待ち、Computeへ登録結果を反映する。
+    """一時Linuxワーカーに必要なホスト暗号化の登録を確認し、Computeへ反映する。
 
     RP登録と個別機能の登録は別です。機能登録済みなら再登録はせず、
     他の実行が登録中なら重ねて登録せず待ちます。失敗時はVM配備へ進みません。
     """
-    if not config.get("management", {}).get("encryptionAtHost", False):
-        return
     subscription = config["subscriptionId"]
     arguments = ["--namespace", "Microsoft.Compute", "--name", "EncryptionAtHost",
                  "--subscription", subscription, "-o", "json"]
@@ -1025,7 +904,7 @@ def register_providers(config: dict) -> dict:
     ensure_host_encryption(config)
     return {"initialStates": initial, "registrationRequested": requested,
             "verifiedRegistered": list(PROVIDERS),
-            "hostEncryptionPrepared": bool(config.get("management", {}).get("encryptionAtHost", False))}
+            "hostEncryptionPrepared": True}
 
 
 def prepare_diagnostic_settings(config: dict, transport: ArmTransport, phase: str, preserve_collection=False) -> dict:
@@ -1101,7 +980,7 @@ def _monitoring_export_reapply_ready(config: dict, template: dict, deployment: d
                 or not same(body.get('id'), ids['workspace']) or body.get('name') != 'law-' + config['resourceStem']
                 or not same(body.get('type'), 'Microsoft.OperationalInsights/workspaces')
                 or not same_azure_location(body.get('location'), config['location'])
-                or tags.get('product') != config['productName'] or tags.get('environment') != config['environmentName']
+                or tags.get('azd-product') != config['productName'] or tags.get('azd-env-name') != config['environmentName']
                 or props.get('provisioningState') != 'Succeeded'
                 or not isinstance(props.get('customerId'), str) or re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', props['customerId']) is None):
             return None
@@ -1164,6 +1043,7 @@ def _record_monitoring_reapply(config: dict, proof: dict) -> tuple[Path, dict]:
 
 def deploy_monitoring(config: dict, *, preserve_collection: bool,
                       preserve_agent_content_export: bool = False,
+                      app_insights_local_auth_disabled: bool = False,
                       retained_policy_ids: list[str] | None = None,
                       diagnostic_setting_properties: dict | None = None) -> dict:
     """監視の先行配備を実行し、Azureが成功を返してから出力を渡す。"""
@@ -1178,6 +1058,7 @@ def deploy_monitoring(config: dict, *, preserve_collection: bool,
         retained_policy_ids=retained_policy_ids,
         preserve_collection=preserve_collection,
         preserve_agent_content_export=preserve_agent_content_export,
+        app_insights_local_auth_disabled=app_insights_local_auth_disabled,
         existing_workspace_privacy_dcr_id=read_workspace_privacy_link(config, transport),
         diagnostic_setting_properties=diagnostic_setting_properties,
     )
@@ -1435,6 +1316,23 @@ def lock_and_verify_policies(storage: dict, transport: ArmTransport) -> None:
                 raise DeploymentError("Audit policy lock could not be confirmed")
 
 
+def read_app_insights_local_auth(config: dict, transport) -> bool:
+    """Preserve an explicitly hardened, owned Application Insights component on reapply."""
+    expected = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['monitor']}"
+                f"/providers/Microsoft.Insights/components/appi-{config['resourceStem']}")
+    response = transport.request("GET", expected + "?api-version=2020-02-02")
+    if response["statusCode"] == 404:
+        return False
+    component = require_success(response, "Read Application Insights local authentication settings")
+    tags = component.get("tags", {})
+    disabled = component.get("properties", {}).get("DisableLocalAuth")
+    if (str(component.get("id", "")).casefold() != expected.casefold()
+            or tags.get("azd-product") != config["productName"] or tags.get("azd-env-name") != config["environmentName"]
+            or type(disabled) is not bool):
+        raise DeploymentError("Application Insights ownership or local authentication setting could not be verified")
+    return disabled
+
+
 def configure_app_insights_cap(config: dict, outputs: dict) -> None:
     """ARM資格情報を標準入力でPowerShellへ渡し、Application Insightsの日次上限を設定・再読取する。"""
     auth = arm_access_token(config["subscriptionId"], config["tenantId"])
@@ -1480,21 +1378,23 @@ def _preprovision(config: dict) -> None:
     # 第2段階: ログイン先・固定名・残り利用枠を読取で確認する。
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
-    from .helpers.capture_access import recover_capture_access
-    from .helpers.sql_bootstrap import recover as recover_sql_bootstrap
+    from .helpers.capture_access import recover_capture_access, recover_stale_assignments
 
-    transport = ArmTransport(config)
-    recover_sql_bootstrap(config, transport, local_paths(config, ROOT), protected_json)
-    recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
+    transport = ArmTransport(config)
+    recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
+    if "relay" in config["network"]["subnetPrefixes"]:
+        recover_stale_assignments(config, transport)
     require_core_appgw_ready(config, transport)
     require_certificate_registry_ready(config, transport)
-    serial_password = _prepare_management_serial_password(config, transport)
-    secrets = {**load_secret_inputs(config), **prepare_ingress_secrets(config, ROOT, protected_json),
-               "managementInitialSerialGeneration": _management_serial_generation(config, serial_password)}
+    from .helpers.build_worker import recover_workers
+
+    recover_workers(config, transport)
+    bootstrap_password = _prepare_windows_bootstrap(config, transport)
+    secrets = {**load_secret_inputs(config), **prepare_ingress_secrets(config, ROOT, protected_json)}
     secrets["ingressSecretRegistration"] = plan_secret_registration(config, ROOT, transport, secrets)
     # 固定名の競合は有料の監視・ネットワーク作成より前に検出する。
     # 回避名のAPIMを増やさず、同名で再実行できる状態かだけを読み取る。
@@ -1511,11 +1411,18 @@ def _preprovision(config: dict) -> None:
     previous_outputs = require_success(previous_response, "Read prior monitoring deployment", allowed=(200, 404)).get("properties", {}).get("outputs", {})
     capacity_report = capacity_preflight(config, transport, previous_outputs)
     core_config = config
+    image = config["management"]["imageReference"]
+    if image["version"] == "latest":
+        version = capacity_report.get("vm", {}).get("image", {}).get("version", "")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise DeploymentError("Capacity preflight did not resolve the Windows Marketplace image version")
+        core_config = {**config, "management": {**config["management"],
+                                                "imageReference": {**image, "version": version}}}
     if config.get("credentialBroker", {}).get("zoneRedundant") == "auto":
         broker_zone_mode = capacity_report.get("sqlZoneRedundancy", {}).get("brokerZoneRedundant")
         if type(broker_zone_mode) is not bool:
             raise DeploymentError("The verified automatic zone redundancy decision for Broker SQL is missing")
-        core_config = {**config, "credentialBroker": {
+        core_config = {**core_config, "credentialBroker": {
             **config["credentialBroker"], "zoneRedundant": broker_zone_mode,
         }}
     initial_models = None
@@ -1563,9 +1470,11 @@ def _preprovision(config: dict) -> None:
     # 第4段階: コアの操作ログを受け取れるよう、監視・監査の保存先を先に作る。
     # 実際のResource IDを直ちに記録し、途中失敗でも撤去時に同じ対象を辿れるようにする。
     monitoring_diagnostics = prepare_diagnostic_settings(config, transport, "monitoring", preserve_collection)
+    app_insights_local_auth_disabled = read_app_insights_local_auth(config, transport)
     outputs = deploy_monitoring(
         config, retained_policy_ids=retained_policy_ids, preserve_collection=preserve_collection,
         preserve_agent_content_export=preserve_agent_content_export,
+        app_insights_local_auth_disabled=app_insights_local_auth_disabled,
         diagnostic_setting_properties=monitoring_diagnostics,
     )
     _save_deployment_state(config, outputs)
@@ -1599,8 +1508,7 @@ def _preprovision(config: dict) -> None:
     existing_portal_app = discover_existing_portal_app(config, transport)
     existing_apim_egress_fqdns = discover_existing_apim_egress_fqdns(config, transport)
 
-    _confirm_management_serial_target(config, transport, serial_password)
-    _record_management_serial_creation(config, serial_password)
+    secrets["managementAdminPassword"] = bootstrap_password
     write_arm_parameters(config, parameters(core_config, "core", secrets=secrets,
         manage_policies=config["monitoring"]["auditImmutabilityMode"] != "Locked",
         preserve_agent_content_export=preserve_agent_content_export,
@@ -1611,6 +1519,7 @@ def _preprovision(config: dict) -> None:
         existing_portal_app=existing_portal_app,
         existing_apim_egress_fqdns=existing_apim_egress_fqdns,
         existing_workspace_privacy_dcr_id=workspace_privacy_dcr_id,
+        app_insights_local_auth_disabled=app_insights_local_auth_disabled,
         model_deployments_to_create=initial_models,
         foundry_plan=foundry_plan,
         diagnostic_setting_properties=core_diagnostics))
@@ -1717,7 +1626,7 @@ def finish_public_dns(config, outputs, transport):
     return configure_public_dns(config, outputs, transport, dns_transport)
 
 
-def finish_certificate_core(config, outputs, transport, serial_password, l7_secret, firewall_root_ca, *, successful_core=None):
+def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root_ca):
     """基盤の依存先を記録し、初回発行・公開・DNSを同じ順序で完了する。"""
     from .helpers.certificate_jobs import complete_initial_certificates
     from .helpers.payload_audit import deploy_workloads as deploy_payload_audit
@@ -1732,7 +1641,7 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
             _save_deployment_state(config, outputs)
             dns_path = workspace.state / "public-dns.json"
             dns_path.unlink(missing_ok=True)
-            _bind_management_serial_password(config, outputs, transport, serial_password, successful_core=successful_core)
+            _require_windows_management_ready(config, outputs, transport)
             ensure_management_patch_logs(config, outputs, transport)
             verify_core_network_after_deployment(config, transport)
             if outputs.get("payloadAuditBootstrap"):
@@ -1768,9 +1677,8 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
 
 
 def postprovision(config: dict) -> None:
-    """今回の基盤、SQLユーザー、初回発行と公開入口を仕上げる。"""
+    """今回の基盤の初回発行と公開入口を仕上げる。"""
     from operations.common import lock_environment
-    from .helpers.sql_bootstrap import complete as complete_sql_bootstrap
 
     workspace = local_paths(config, ROOT)
     try:
@@ -1786,17 +1694,14 @@ def postprovision(config: dict) -> None:
         if response["properties"].get("provisioningState") != "Succeeded" or not outputs.get("certificateBootstrap"):
             raise DeploymentError("The infrastructure deployment did not succeed or has no certificate bootstrap output")
         transport = ArmTransport(config)
-        initial_password = _read_initial_serial_deployment_input(config)
         parameters_path = workspace.checked(workspace.parameters)
-        require_serial_storage_permissions(parameters_path)
+        check_private_permissions(parameters_path)
         generated = json.loads(parameters_path.read_text(encoding="utf-8"))
         entries = generated["parameters"]
         credential = entries["l7IngressSecret"]["value"]
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
-        outputs, dns_receipt = finish_certificate_core(config, outputs, transport, initial_password, credential,
-                                                       firewall_root_ca, successful_core=response)
+        outputs, dns_receipt = finish_certificate_core(config, outputs, transport, credential, firewall_root_ca)
         with lock_environment(workspace):
-            complete_sql_bootstrap(config, outputs, transport, workspace, protected_json)
             _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), outputs)
     finally:
         workspace.parameters.unlink(missing_ok=True)
@@ -1826,10 +1731,13 @@ def main(argv=None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("validate", "capacity", "register-providers", "clear-inputs",
-                                            "preprovision", "postprovision", "finish-firewall-ca", "recover-sql-bootstrap",
-                                            "predown", "postdown"))
+                                            "preprovision", "postprovision", "finish-firewall-ca", "recover-sql-migration",
+                                            "recover-capture-access", "recover-build-workers", "predown", "postdown"))
     parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--component", choices=("gateway", "portal"))
     args = parser.parse_args(argv)
+    if (args.command == "recover-sql-migration") != (args.component is not None):
+        parser.error("recover-sql-migration requires --component gateway or portal")
     try:
         selected = args.config or configuration_path(ROOT)
         source = selected if selected.is_absolute() else ROOT / selected
@@ -1837,7 +1745,8 @@ def main(argv=None) -> int:
         if args.command in ("validate", "preprovision"):
             validate_parameters = lambda config: _validate_parameter_registrations(config, source)
         foundation_commands = ("capacity", "clear-inputs", "preprovision",
-                               "postprovision", "finish-firewall-ca", "recover-sql-bootstrap", "predown", "postdown")
+                               "postprovision", "finish-firewall-ca", "recover-sql-migration",
+                               "recover-capture-access", "recover-build-workers", "predown", "postdown")
         config = (provider_registration_scope(source) if args.command == "register-providers"
                   else load_configuration(source, validate_parameters=validate_parameters,
                                           foundation_only=args.command in foundation_commands))
@@ -1877,14 +1786,32 @@ def main(argv=None) -> int:
             postprovision(config)
         elif args.command == "finish-firewall-ca":
             finish_firewall_ca(config)
-        elif args.command == "recover-sql-bootstrap":
+        elif args.command == "recover-capture-access":
             from operations.common import lock_environment
-            from .helpers.sql_bootstrap import recover as recover_sql_bootstrap
+            from .helpers.capture_access import recover_capture_access, recover_stale_assignments
 
             with lock_environment(workspace):
                 azure_preflight(config)
-                result = recover_sql_bootstrap(config, ArmTransport(config), workspace, protected_json, interrupt=True)
-            print(json.dumps({"sqlBootstrap": result["phase"] if result else "not-started"}))
+                transport = ArmTransport(config)
+                local = recover_capture_access(config, transport, workspace=workspace, save_json=protected_json)
+                stale = recover_stale_assignments(config, transport)
+            print(json.dumps({"captureRecovery": {"localReceiptChecked": local, "staleAssignmentsRemoved": stale}}))
+        elif args.command == "recover-build-workers":
+            from operations.common import lock_environment
+            from .helpers.build_worker import recover_workers
+
+            with lock_environment(workspace):
+                azure_preflight(config)
+                recover_workers(config, ArmTransport(config))
+            print("Expired Linux build workers and their temporary roles were checked.")
+        elif args.command == "recover-sql-migration":
+            from operations.common import lock_environment
+            from .helpers.sql_migration import recover, target
+
+            with lock_environment(workspace):
+                transport = ArmTransport(config)
+                recover(config, target(config, args.component, transport), transport)
+            print(json.dumps({"component": args.component, "sqlMigrationAccess": "removed"}))
         else:
             from .helpers.cleanup import CleanupError, pre_down, post_down
             if not (local_paths(config, ROOT).state / "latest.json").exists():
@@ -1905,9 +1832,25 @@ def main(argv=None) -> int:
                     protected_json((local_paths(config, ROOT).state / "latest.json"), updated)
                     state["applicationInfrastructure"] = inventory
 
-                options = {"checkpoint": checkpoint} if args.command == "predown" else {}
                 cleanup_transport = ArmTransport(config)
+
+                def recover_build_workers() -> None:
+                    from operations.common import lock_environment
+                    from .helpers.build_worker import recover_workers
+
+                    with lock_environment(workspace):
+                        recover_workers(config, cleanup_transport, stop_active=True)
+
+                options = {"checkpoint": checkpoint, "recover_build_workers": recover_build_workers} if args.command == "predown" else {}
                 result = operation(source, state, cleanup_transport, **options)
+                if args.command == "predown" and "relay" in config["network"]["subnetPrefixes"]:
+                    from operations.common import lock_environment
+                    from .helpers.capture_access import recover_capture_access, recover_stale_assignments, remove_role_definition
+
+                    with lock_environment(workspace):
+                        recover_capture_access(config, cleanup_transport, workspace=workspace, save_json=protected_json)
+                        recover_stale_assignments(config, cleanup_transport)
+                        remove_role_definition(config, cleanup_transport)
                 receipt = {"subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
                            "apimInstanceId": apim_instance_id(config),
                            "resourceStem": config["resourceStem"], "result": result,

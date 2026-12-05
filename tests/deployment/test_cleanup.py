@@ -102,8 +102,9 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_nonproduction_teardown_removes_only_matching_unlocked_policies(self):
-        audit_subnet = public_parameters("prod")["network"]["subnetPrefixes"]["audit"]
-        self.raw["network"]["subnetPrefixes"]["audit"] = audit_subnet
+        audit_subnets = public_parameters("prod")["network"]["subnetPrefixes"]
+        for key in ("relay", "index"):
+            self.raw["network"]["subnetPrefixes"][key] = audit_subnets[key]
         body_id = (self.state["storage"]["collectPlatform"]["id"]
                    + "/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default")
         policy_ids = [*self.policy_ids, body_id]
@@ -208,7 +209,7 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
             result[tombstone] = {"id": tombstone, "properties": {
                 "vaultId": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/" + name,
                 "purgeProtectionEnabled": True,
-                "tags": {"product": "egakumi", "environment": "test", "purpose": "firewall-tls-inspection-ca"},
+                "tags": {"azd-product": "egakumi", "azd-env-name": "test", "purpose": "firewall-tls-inspection-ca"},
             }}
         return result
 
@@ -585,10 +586,10 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
                 self.assertFalse(transport.calls)
 
     def test_apim_live_identity_type_location_and_ownership_must_match(self):
-        for field in ("id", "name", "type", "location", "product", "environment", "tags-shape"):
+        for field in ("id", "name", "type", "location", "azd-product", "azd-env-name", "tags-shape"):
             with self.subTest(field=field):
                 apim = self.apim()
-                if field in ("product", "environment"):
+                if field in ("azd-product", "azd-env-name"):
                     apim["tags"][field] = "other"
                 elif field == "tags-shape":
                     apim["tags"] = ["unknown"]

@@ -57,7 +57,6 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 
 | configの項目 | 同じ環境での保存先 |
 | --- | --- |
-| `management.sshPublicKeyFile` | `secrets/management-ssh.pub` |
 
 #### ネットワークの通信機能（network）
 
@@ -71,7 +70,7 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 | `network.appGatewayZones` | 全環境：`[]`（Azureの自動配置） | AppGW用Standard公開IPの可用性ゾーン番号。`gateway.zones`と揃える。 |
 | `network.dnsTtl` | `300` | 作成するPrivate DNSレコードのTTL、秒。1〜86400。 |
 
-NSGは全サブネットの通信要件に対応する固定の初期集合をBicepで作成し、送信元・宛先には構築したサブネットCIDRと割当IPを組み込みます。AppGWは公開TCP80／443を別々に許可し、同じVNetのFirewall公開IP `/32`からのHTTPSも独立した規則にします。gRPC専用のTCP8443入口は作成しません。`network.clientAddressPrefixes`・`certificatePublicProbeEnabled`・`dnsServers`・`operatorAddressPrefixes`・`operatorProtocol`・`operatorPorts`・`ntpAddressPrefixes`・`ntpFqdns`・`managementAdditionalSecurityRules`・`apimKeyVaultAccessEnabled`と`network.firewall.dnsServers`は入力項目から削除しました。以前のJSONから取り除いてください。APIM→Key Vault の通信と、独立 VNet の `AzureBastionSubnet` から管理 VM の `/32` への TCP 22 は常時許可します。企業のIP制限・ハブ接続・独自DNSに合わせる変更は構築後にAzureポータルで行い、再構築・再適用時には初期集合との差を再確認します。 [AppGW の固定 NSG 規則](../../operations/network-security-groups.md#appgwagw) · [管理 VM の固定 NSG 規則](../../operations/network-security-groups.md#管理vmmanagement)
+NSGは全サブネットの通信要件に対応する固定の初期集合をBicepで作成し、送信元・宛先には構築したサブネットCIDRと割当IPを組み込みます。AppGWは公開TCP80／443を別々に許可し、同じVNetのFirewall公開IP `/32`からのHTTPSも独立した規則にします。gRPC専用のTCP8443入口は作成しません。`network.clientAddressPrefixes`・`certificatePublicProbeEnabled`・`dnsServers`・`operatorAddressPrefixes`・`operatorProtocol`・`operatorPorts`・`ntpAddressPrefixes`・`ntpFqdns`・`managementAdditionalSecurityRules`・`apimKeyVaultAccessEnabled`と`network.firewall.dnsServers`は入力項目から削除しました。以前のJSONから取り除いてください。APIMからKey VaultへはPrivate Endpointを使います。Windows管理VMへのTCP 3389は、`bastion` モードでは `AzureBastionSubnet`、`private` モードでは `management.rdpSourceCidrs` で指定した既存踏み台から、管理VMのプライベートIP `/32` に許可します。企業のIP制限・ハブ接続・独自DNSに合わせる変更は構築後にAzureポータルで行い、再構築・再適用時には初期集合との差を再確認します。 [AppGW の固定 NSG 規則](../../operations/network-security-groups.md#appgwagw) · [管理 VM の固定 NSG 規則](../../operations/network-security-groups.md#管理vmmanagement)
 
 ルート伝搬はGateway由来経路だけを対象とし、UDR・ピアリング・デフォルトルート変更とは別です。独立VNetには伝搬元Gatewayがないため、既定trueでもGateway由来の経路はありません。Azureの否定形属性へはBicep内部で反転します。[ルート伝搬](https://learn.microsoft.com/en-us/azure/virtual-network/manage-route-table)
 
@@ -171,35 +170,29 @@ Graphと本人接続窓口のClient IDはparamsに、標準の秘密ファイル
 
 APIの初回公開は標準定義を使います。Azureポータルから業務APIを追加する手順は [運用手順](../../operations/README.md) を参照してください。
 
-#### Linux管理VM（management）
+#### Windows 管理VM（management）
 
-管理VMはUbuntu 24.04 LTS amd64＋SSH公開鍵認証です。現在の自動構築が対応するイメージはCanonical / ubuntu-24_04-lts / serverで、別ディストリビューション・custom imageを指定して動作保証するものではありません。SSHのパスワード認証・RDPは構成しません。初期VMのSerial Console用ローカル認証は[配備工程](../../setup/05-build-infra.md)で別に準備します。OSログ収集はLinux AMA/DCRで行います。公開TLSの取得・更新は固定版PowerShellを含むイメージで動く、専用ACAのJobが担当します。
+管理 VM は Windows Server 2022 Datacenter: Azure Edition (x64 Gen2) の Desktop Experience と、Microsoft Entra ID の RDP 認証を使います。初期構築時に作成したローカル管理者はゲストの初期化で無効化します。Windows Time で Azure ホスト時刻を同期し、Windows 用 AMA と DCR でログオン・ログオフ、RDP、更新結果の指定イベントと性能を収集します。 [管理 VM の本人接続と復旧](../../operations/management-vm-access.md) · [Azure の Windows VM 時刻同期](https://learn.microsoft.com/azure/virtual-machines/windows/time-sync)
 
-管理VMはUbuntu 24.04のChronyでAzureホストのPHCを同期元にします。ゲスト設定、管理VM側で観測する時刻とAPIMの外部NTPは [時刻同期の設計](../architecture/platform-communications.md#管理vmのazureホスト時刻とapimの外部ntp) を参照してください。
-
-認証監査はSSH・PAMの認証/account/sessionを保持します。コマンド本文を含むsudoの`COMMAND=`行とcron本文は、AMA転送前のrsyslog規則でイベントごと収集対象から除外し、マスク済み行は新造しません。DCR側の追加マスクは維持します。rsyslogの構文検査とサービス操作は失敗段階を分けて返します。
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
-| `management.vmSize` | `"Standard_D2as_v6"` | VMサイズ。リージョン・利用枠・固定イメージとの適合を配備前に確認。 |
-| `management.diskControllerType` | `"NVMe"` | SCSI/NVMe。D2as_v6はNVMe。 |
-| `management.imageReference.publisher` | `"Canonical"` | Linuxイメージの発行者。 |
-| `management.imageReference.offer` | `"ubuntu-24_04-lts"` | Linuxイメージの製品。 |
-| `management.imageReference.sku` | `"server"` | LinuxイメージのSKU。 |
-| `management.imageReference.version` | `"24.04.202610160"` | 固定版。latest不可。 |
-| `management.imageReference.id` | 省略→未使用（Marketplaceの固定イメージを指定） | 承認済みイメージのResource ID形式。上記4項目と排他。ただし現時点の自動構築ではmanual-checkとなり配備を止める。 |
+| `management.vmSize` | `"Standard_D2s_v5"` | VM サイズ。リージョン・利用枠・イメージとの適合を配備前に確認。 |
+| `management.diskControllerType` | `"SCSI"` | SCSI/NVMe。使用するサイズとイメージに合わせる。 |
+| `management.imageReference.publisher` | `"MicrosoftWindowsServer"` | Windows Server Marketplace イメージの発行者。 |
+| `management.imageReference.offer` | `"WindowsServer"` | Windows Server の製品。 |
+| `management.imageReference.sku` | `"2022-datacenter-azure-edition-hotpatch"` | Desktop Experience を含む Windows Server 2022 の SKU。 |
+| `management.imageReference.version` | `"latest"` | 選択リージョンで具体版へ解決して配備する。Marketplace の具体版も指定可能。 |
 | `management.osDiskSizeGB` | `128` | OSディスク容量、GiB。現資材は128〜4095。 |
 | `management.osDiskSku` | `"StandardSSD_LRS"` | OSディスクのStandard_LRS/StandardSSD_LRS/Premium_LRS。 |
 | `management.enableAcceleratedNetworking` | `true` | 高速ネットワーク。サイズ・イメージの対応を検査。 |
 | `management.encryptionAtHost` | `true` | ホストでの暗号化。 |
-| `management.patchAssessmentMode` | 全環境：`"AutomaticByPlatform"` | Linux更新の評価。ImageDefault/AutomaticByPlatform。 |
-| `management.patchMode` | 全環境：`"AutomaticByPlatform"` | Linux更新の適用。ImageDefault/AutomaticByPlatform。 |
+| `management.patchAssessmentMode` | 全環境：`"AutomaticByPlatform"` | Windows 更新の評価。 |
+| `management.patchMode` | 全環境：`"AutomaticByPlatform"` | Windows 更新の適用。既定の方式では Hotpatch を有効にする。 |
 
 #### 監視・監査（monitoring）
 
-Application Insights は language 用の Foundry プロジェクト `proj-<環境>-<製品>-language` に接続します。接続名は `appi-` にプロジェクトの ARM ID から生成した識別子を付けます。認証には `AppInsights` category 専用の `ProjectManagedIdentity` を使います。`AAD`という汎用名は、この接続種別ではサービスに拒否されます。接続先のARM IDに加え、metadataには`ApiType`・`ResourceId`・`ApplicationInsightsConnectionString`の3項目を登録します。接続文字列は先に作成したApplication Insightsから取得し、secureなモジュール引数で渡します。これは送信先を特定する情報であり、connectionの認証用credentialは作りません。 [プロジェクト接続の名前の仕様](https://learn.microsoft.com/en-us/rest/api/aifoundry/accountmanagement/project-connections/create?view=rest-aifoundry-accountmanagement-2025-06-01#uri-parameters) · [Microsoft公式Bicepの接続例](https://github.com/microsoft-foundry/foundry-samples/blob/main/samples/python/foundry-autopilot-agent/infra/modules/project.bicep)
-
-`useWorkspaceManagedIdentity:true` は ARM のフィールド名で、ここでは language プロジェクトのマネージド ID を使います。資材の `monitoring-bindings.bicep` は、この ID に対象 Application Insights の組み込みロール `Monitoring Metrics Publisher` を付与します。接続の作成と実際のtrace送信は別判定です。[公式のEntra trace送信要件](https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/trace-ingestion-entra-authentication)
+Foundryの本文トレースを使う場合は、本文の保存先と閲覧権限を確認してから、対象プロジェクトをApplication Insightsへ接続します。認証には `ProjectManagedIdentity` を使用します。基盤はlanguageプロジェクトのマネージドIDに、基盤のApplication Insightsをスコープとする `Monitoring Metrics Publisher` を付与します。別のApplication InsightsやHosted agentの送信IDを使う場合は、それぞれの送信権限と実際の着信を確認します。Application Insightsのローカル認証を受入後に無効化すると、正式CLIの再配備はその設定を維持します。 [本文監査と認証の手順](../../operations/foundry-agent-audit.md) · [FoundryトレースのEntra認証](https://learn.microsoft.com/azure/foundry/observability/how-to/trace-ingestion-entra-authentication)
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |

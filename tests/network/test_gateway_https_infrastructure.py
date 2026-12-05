@@ -17,6 +17,8 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
             "network": compile_bicep("infra/modules/network/network-bindings.bicep"),
             "coreNetwork": compile_bicep("infra/modules/network/network.bicep"),
             "services": compile_bicep("infra/modules/services/services.bicep"),
+            "auditEnvironments": compile_bicep("infra/modules/audit/environment.bicep"),
+            "auditWorkloads": compile_bicep("infra/modules/audit/workloads.bicep"),
         }
 
     def main_value(self, value, config):
@@ -85,7 +87,10 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
     def test_nsg_bindings_allow_https_on_relay_and_private_audit_endpoints(self):
         template = self.templates["network"]
         parameters = self.defaults("network")
-        parameters.update(config={}, subnetPrefixes={"agw": "192.0.2.0/26", "apim": "198.51.100.0/26", "management": "203.0.113.0/26", "pep": "192.0.2.128/26", "portal": "198.51.100.128/26", "broker": "203.0.113.128/26", "audit": "203.0.113.192/26"},
+        parameters.update(config={}, subnetPrefixes={
+                              "agw": "192.0.2.0/26", "apim": "198.51.100.0/26", "management": "203.0.113.0/26",
+                              "pep": "192.0.2.128/26", "portal": "198.51.100.128/26", "broker": "203.0.113.128/26",
+                              "relay": "203.0.113.192/26", "index": "198.51.100.192/27"},
                           foundryPrivateIps=["192.0.2.132"], keyVaultPrivateIps=["192.0.2.133"],
                           apimKeyVaultPrivateIps=["192.0.2.138"],
                           auditPlatformBlobPrivateIps=["192.0.2.134"], auditFoundryBlobPrivateIps=["192.0.2.135"],
@@ -95,15 +100,18 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         resolver = NetworkArmExpression("[true()]", template)
         groups = resolver.resolve("[variables('rulesByNsg')]", parameters)
         for index, name, destination in (
-            (0, "allow-audit-https-egress", "203.0.113.196/32"),
+            (0, "allow-relay-https-egress", "203.0.113.196/32"),
             (6, "allow-apim-https-egress", "198.51.100.4/32"),
-            (6, "allow-audit-platform-blob-https-egress", "192.0.2.134/32"),
+            (7, "allow-audit-platform-blob-https-egress", "192.0.2.134/32"),
         ):
             rule = next(item["properties"] for item in groups[index] if item["name"] == name)
             self.assertEqual(rule["access"], "Allow")
             self.assertEqual(rule["destinationPortRange"], "443")
             self.assertEqual(rule["destinationAddressPrefix"], destination)
-        for index, name in ((6, "allow-event-hubs-https-egress"), (2, "allow-audit-event-hubs-https-ingress")):
+        index_blob, = [item["properties"] for item in groups[2]
+                       if item["name"] == "allow-index-audit-platform-blob-https-ingress"]
+        self.assertEqual(index_blob["sourceAddressPrefix"], "198.51.100.192/27")
+        for index, name in ((6, "allow-event-hubs-https-egress"), (2, "allow-relay-event-hubs-https-ingress")):
             rule = next(item["properties"] for item in groups[index] if item["name"] == name)
             self.assertEqual(rule["sourceAddressPrefix"], "203.0.113.192/26")
             self.assertEqual(rule["destinationAddressPrefixes"], ["192.0.2.136/32", "192.0.2.137/32"])
@@ -125,6 +133,26 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         self.assertEqual(custom["KeepSetting"], "true")
         config = {"gateway": {"publicHostName": "api.example.com"}, "apiDefinitions": []}
         self.assertIs(self.main_value(self.templates["main"]["variables"]["useIngressSecrets"], config), True)
+
+    def test_relay_and_index_job_use_separate_internal_aca_environments(self):
+        environments = self.resources("auditEnvironments")
+        properties = [item["properties"] for item in environments if item["type"] == "Microsoft.App/managedEnvironments"]
+        self.assertEqual(len(properties), 2)
+        self.assertEqual({item["vnetConfiguration"]["infrastructureSubnetId"] for item in properties},
+                         {"[parameters('subnetId')]", "[parameters('indexSubnetId')]"})
+        for item in properties:
+            self.assertIs(item["vnetConfiguration"]["internal"], True)
+            self.assertEqual(item["publicNetworkAccess"], "Disabled")
+        diagnostics = [item for item in environments if item["type"] == "Microsoft.Insights/diagnosticSettings"]
+        self.assertEqual(len(diagnostics), 2)
+        self.assertEqual({item["name"] for item in diagnostics}, {"gateway-audit"})
+        self.assertEqual(len({item["scope"] for item in diagnostics}), 2)
+        self.assertEqual({item["properties"] for item in diagnostics},
+                         {"[parameters('diagnosticSettingProperties')]", "[parameters('indexDiagnosticSettingProperties')]"})
+        by_type = {item["type"]: item["properties"] for item in self.resources("auditWorkloads")
+                   if not item.get("existing")}
+        self.assertEqual(by_type["Microsoft.App/containerApps"]["environmentId"], "[parameters('plan').environmentId]")
+        self.assertEqual(by_type["Microsoft.App/jobs"]["environmentId"], "[parameters('plan').indexEnvironmentId]")
 
     def test_both_apim_skus_use_a_static_standard_management_ip_and_keep_the_gateway_internal(self):
         template = self.templates["services"]

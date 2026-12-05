@@ -21,7 +21,7 @@ Azure CLI・azdの認証先、`.local/`内の環境名、paramsのTenant／Subsc
 | 記録 | 用途 |
 | --- | --- |
 | `.azure/` | azd専用の環境と配備先の設定 |
-| `.local/<environment>/params.local.json`・`secrets/` | 対象環境の入力と参照configの指定、秘密・SSH鍵 |
+| `.local/<environment>/params.local.json`・`secrets/` | 対象環境の入力と参照configの指定、秘密入力 |
 | `.local/<environment>/state/latest.json` | 共通基盤の配備ID・outputs・所有資源・監査保護・ACA管理RGの記録 |
 | `.local/<environment>/state/gateway-deployment.json`・`portal-deployment.json` | 各アプリの配備結果・イメージdigest・確認範囲 |
 | `.local/<environment>/state/credential-broker-build.json`・`portal-build.json` | ビルドしたソースとイメージの対応、再利用・一時資源の回収結果 |

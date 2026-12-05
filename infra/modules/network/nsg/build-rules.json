@@ -1,0 +1,63 @@
+{
+  "groups": {
+    "build": {
+      "allow-acr-https-egress": {
+        "designRecordId": "N-BUILD-OUT-ACR",
+        "direction": "Outbound",
+        "priority": 220,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:build"],
+        "destination": ["ips:registry"],
+        "destinationPorts": ["443"]
+      },
+      "allow-internet-egress": {
+        "designRecordId": "N-BUILD-OUT-PACKAGES",
+        "direction": "Outbound",
+        "priority": 320,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:build"],
+        "destination": ["tag:Internet"],
+        "destinationPorts": ["80", "443"]
+      },
+      "deny-any-ingress": {
+        "designRecordId": "N-BUILD-IN-TERMINAL",
+        "direction": "Inbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      },
+      "deny-any-egress": {
+        "designRecordId": "N-BUILD-OUT-TERMINAL",
+        "direction": "Outbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      }
+    },
+    "pep": {
+      "allow-build-acr-https-ingress": {
+        "designRecordId": "N-PEP-IN-BUILD-ACR",
+        "direction": "Inbound",
+        "priority": 228,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:build"],
+        "destination": ["ips:registry"],
+        "destinationPorts": ["443"]
+      }
+    }
+  }
+}

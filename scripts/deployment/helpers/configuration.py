@@ -45,8 +45,9 @@ from .apim_input_contract import validate_input_contract
 from .apim_document_contract import DOCUMENT_API_VERSION
 from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_DEPLOYMENT_LIMIT, LANGUAGE_ACCOUNT_KEY, concrete_model_version, model_account
 from .credential_login import SESSION_POLICY_DEFAULTS, SESSION_POLICY_BOUNDS, MAX_TRANSACTION_LIFETIME_SECONDS
+from .tags import custom_resource_tags
 from .paths import (ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH, RESOURCE_NAME_COMPONENT,
-                    STANDARD_CONFIG_PROFILES, _no_links)
+                    STANDARD_CONFIG_PROFILES)
 
 
 class ConfigurationError(ValueError):
@@ -105,7 +106,7 @@ PARAMETER_SECTION_KEYS = {
     "network": PARAMETER_NETWORK_IP_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
     "gateway": {"publicHostName", "authentication"},
-    "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs"},
+    "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
     "monitoring": {"operatorEmailAddresses"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
@@ -403,7 +404,7 @@ def _network(raw: Any, *, bastion: bool) -> dict:
         "appGatewayZones", "dnsTtl",
     })
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
-    subnet_kinds = (*SUBNET_KINDS, "certificate", "audit", "firewallCa", "bastion")
+    subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
@@ -418,13 +419,14 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     for key in (kind for kind in subnet_kinds if kind in prefixes):
         item = _cidrs([prefixes[key]], "network.subnetPrefixes." + key, minimum=1)[0]
         subnet = ipaddress.ip_network(item)
-        maximum_prefix = {"agw": 24, "pep": 24, "portal": 27, "broker": 27, "certificate": 27, "firewallCa": 27}.get(key, 26)
+        maximum_prefix = {"agw": 24, "pep": 24, "portal": 27, "broker": 27, "acme": 27,
+                          "index": 27, "inspection": 27, "build": 27}.get(key, 26)
         if subnet.prefixlen > maximum_prefix or not any(subnet.subnet_of(parent) for parent in networks):
             _fail("network.subnetPrefixes." + key, "must fit the address space and meet the designed subnet size")
         subnet_networks.append(subnet)
     if any(left.overlaps(right) for i, left in enumerate(subnet_networks) for right in subnet_networks[i + 1:]):
         _fail("network.subnetPrefixes", "subnets overlap")
-    automatic = ("certificate", "broker", "firewallCa", "bastion") if bastion else ("certificate", "broker", "firewallCa")
+    automatic = ("acme", "broker", "bastion", "inspection", "build") if bastion else ("acme", "broker", "inspection", "build")
     for key in automatic:
         if key in prefixes:
             continue
@@ -1124,11 +1126,13 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     tags = _object(c.get("tags", {}), "tags")
     if any(not isinstance(key, str) or not isinstance(value, str) for key, value in tags.items()):
         _fail("tags", "keys and values must be strings")
-    c["tags"] = {**tags, "product": c["productName"], "environment": c["environmentName"]}
+    c["tags"] = custom_resource_tags(tags, c["productName"])
+    if len(c["tags"]) > 11:
+        _fail("tags", "API Management allows up to 11 custom tags alongside its four managed tags")
     management = _object(c.get("management"), "management", {
         "vmSize", "imageReference", "diskControllerType", "osDiskSizeGB", "osDiskSku",
-        "enableAcceleratedNetworking", "encryptionAtHost", "adminUsername", "sshPublicKeyFile",
-        "patchAssessmentMode", "patchMode", "accessMode", "bastionAllowedSourceCidrs",
+        "enableAcceleratedNetworking", "encryptionAtHost", "adminUsername",
+        "patchAssessmentMode", "patchMode", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs",
     })
     access_mode = _choice(management.setdefault("accessMode", "bastion"), "management.accessMode",
                           ("bastion", "private"))
@@ -1137,12 +1141,28 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         management.get("bastionAllowedSourceCidrs", []))
     if access_mode == "private" and management["bastionAllowedSourceCidrs"]:
         _fail(source_path, "must be empty when management.accessMode is private")
+    rdp_path = "management.rdpSourceCidrs"
+    rdp_sources = [ipaddress.IPv4Network(item) for item in _cidrs(management.get("rdpSourceCidrs", []), rdp_path)]
+    if any(network.prefixlen == 0 or network.is_multicast or network.is_loopback for network in rdp_sources):
+        _fail(rdp_path, "must contain only bounded IPv4 ranges for the approved RDP jump path")
+    if any(left.overlaps(right) for i, left in enumerate(rdp_sources) for right in rdp_sources[i + 1:]):
+        _fail(rdp_path, "contains duplicate or overlapping approved ranges")
+    if access_mode == "private" and not rdp_sources:
+        _fail(rdp_path, "must contain the approved jump path source ranges in private mode")
+    if access_mode == "bastion" and rdp_sources:
+        _fail(rdp_path, "must be empty when RDP is limited to the deployed Bastion subnet")
+    management["rdpSourceCidrs"] = [str(network) for network in sorted(rdp_sources)]
     c["network"] = _network(c.get("network"), bastion=access_mode == "bastion")
     profile = c.get("capacityProfile")
+    audit_subnets = c["network"]["subnetPrefixes"]
     if "capacityProfile" in c:
         _choice(profile, "capacityProfile", STANDARD_CONFIG_PROFILES)
-        if "audit" not in c["network"]["subnetPrefixes"]:
-            _fail("network.subnetPrefixes.audit", "a dedicated /26 or larger is required for the gateway audit environment")
+        if "relay" not in audit_subnets:
+            _fail("network.subnetPrefixes.relay", "a dedicated /26 or larger is required for the gateway audit environment")
+    if "relay" in audit_subnets and "index" not in audit_subnets:
+        _fail("network.subnetPrefixes.index", "a dedicated /27 or larger is required for the audit index job")
+    if "index" in audit_subnets and "relay" not in audit_subnets:
+        _fail("network.subnetPrefixes.index", "requires the gateway audit environment")
     s = _object(c.get("services"), "services", {"publisherName", "publisherEmail", "apimInstanceId", "apimSkuName", "apimCapacity", "vaultSkuName", "vaultRetentionDays", "vaultPurgeProtection", "modelDeployments", "projectDisplayName", "projectDescription", "grantApimSecretAccess", "speechEnabled", "grantApimFoundryModelsAccess"})
     try:
         apim_instance_id(c)
@@ -1261,33 +1281,31 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     g.setdefault("existingWafPolicyId", "")
     _bool(g.setdefault("realtimeControlEnabled", False), "gateway.realtimeControlEnabled")
     c["gateway"] = g
-    # VMはサイズとOSイメージだけでなく、ディスク方式・SSH鍵・管理者名も検査する。
-    # latestの自動選択は使わず、検証した固定版で再現可能にする。
+    # 管理VMのWindowsイメージ、ディスク方式と復旧用管理者名を検査する。
+    # latestは配備前にリージョンで解決し、具体版をBicepへ渡す。
     m = management
     _string(m.get("vmSize"), "management.vmSize")
     controller = _choice(m.get("diskControllerType"), "management.diskControllerType", ("SCSI", "NVMe"))
     if m["vmSize"] == "Standard_D2as_v6" and controller != "NVMe":
         _fail("management.diskControllerType", "Standard_D2as_v6 requires NVMe")
-    image = _object(m.get("imageReference"), "management.imageReference", {"id", "publisher", "offer", "sku", "version"})
-    if "id" in image:
-        if set(image) != {"id"} or not _string(image["id"], "management.imageReference.id").startswith("/subscriptions/"):
-            _fail("management.imageReference", "an explicit image resource ID cannot be combined with marketplace fields")
-    else:
-        for key in ("publisher", "offer", "sku", "version"):
-            _string(image.get(key), "management.imageReference." + key)
-        if not re.fullmatch(r"\d+\.\d+\.\d+", image["version"]):
-            _fail("management.imageReference.version", "must be a fixed numeric version; latest is not allowed")
+    image = _object(m.get("imageReference"), "management.imageReference", {"publisher", "offer", "sku", "version"})
+    for key in ("publisher", "offer", "sku", "version"):
+        _string(image.get(key), "management.imageReference." + key)
+    if (image["publisher"].casefold(), image["offer"].casefold(), image["sku"].casefold()) != (
+            "microsoftwindowsserver", "windowsserver", "2022-datacenter-azure-edition-hotpatch"):
+        _fail("management.imageReference", "must use the supported Windows Server 2022 Desktop Azure Edition Hotpatch image")
+    if image["version"] != "latest" and not re.fullmatch(r"\d+\.\d+\.\d+", image["version"]):
+        _fail("management.imageReference.version", "must be latest or a numeric Marketplace version")
     _integer(m.setdefault("osDiskSizeGB", 128), "management.osDiskSizeGB", 128, 4095)
     _choice(m.setdefault("osDiskSku", "StandardSSD_LRS"), "management.osDiskSku", ("Standard_LRS", "StandardSSD_LRS", "Premium_LRS"))
     for key in ("enableAcceleratedNetworking", "encryptionAtHost"):
         _bool(m.setdefault(key, True), "management." + key)
-    username = _string(m.get("adminUsername"), "management.adminUsername", maximum=32)
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", username) or username.lower() in {"administrator", "admin", "root", "guest"}:
-        _fail("management.adminUsername", "must be a non-reserved Linux administrator name")
-    base = Path(base_directory).resolve()
-    m["sshPublicKeyFile"] = _secret_path(m.get("sshPublicKeyFile"), "management.sshPublicKeyFile", base)
-    _choice(m.setdefault("patchAssessmentMode", "ImageDefault"), "management.patchAssessmentMode", ("ImageDefault", "AutomaticByPlatform"))
-    _choice(m.setdefault("patchMode", "ImageDefault"), "management.patchMode", ("ImageDefault", "AutomaticByPlatform"))
+    username = _string(m.get("adminUsername"), "management.adminUsername", maximum=20)
+    reserved = {"admin", "administrator", "defaultaccount", "guest", "root", "wdagutilityaccount"}
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", username) or username.casefold() in reserved:
+        _fail("management.adminUsername", "must be a custom Windows recovery administrator name")
+    _choice(m.setdefault("patchAssessmentMode", "AutomaticByPlatform"), "management.patchAssessmentMode", ("ImageDefault", "AutomaticByPlatform"))
+    _choice(m.setdefault("patchMode", "AutomaticByPlatform"), "management.patchMode", ("AutomaticByOS", "AutomaticByPlatform"))
     c["management"] = m
     # 監査ログの保持は検証用の便宜で暗黙に弱めない。Locked/Unlocked/Disabledと
     # 保持日数を明示した設定として扱い、撤去時も実状態との照合に使う。
@@ -1311,7 +1329,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         tiers = _object(mon["auditPayloadTiers"], tiers_path, set(fields))
         for field in fields:
             _integer(tiers.get(field), f"{tiers_path}.{field}", 1, 146000)
-    if "audit" in c["network"]["subnetPrefixes"]:
+    if "relay" in c["network"]["subnetPrefixes"]:
         required_mode = "Unlocked" if nonproduction_profile else "Locked"
         if retention_mode != required_mode:
             _fail("monitoring.auditImmutabilityMode", f"gateway body audit requires {required_mode} retention")
@@ -1554,56 +1572,11 @@ def _read_configuration_source(source: Path) -> dict:
     return _object(raw, "configuration")
 
 
-def _file_reference_fields(raw: dict):
-    """設定でファイル入力と定めた欄だけを列挙する。URLやAzureのIDは含めない。"""
-    for section, keys in (
-        ("management", ("sshPublicKeyFile",)),
-    ):
-        settings = raw.get(section)
-        if isinstance(settings, dict):
-            for key in keys:
-                if key in settings:
-                    yield settings, key, f"{section}.{key}"
-
-
-def _resolve_file_references(raw: dict, base_directory: Path, *, standard_secret_paths: bool = False) -> dict:
-    """共通configのファイル名は環境のsecretsへ、その他の参照は宣言元から解決する。"""
-    result = copy.deepcopy(raw)
-    for parent, key, label in _file_reference_fields(result):
-        if standard_secret_paths:
-            label = "config." + label
-            path = _string(parent[key], label)
-            if not re.fullmatch(r"(?:\./)?secrets/[A-Za-z0-9][A-Za-z0-9._-]*", path):
-                _fail(label, "must name a file in the selected environment's secrets directory")
-            target = base_directory / path
-            try:
-                _no_links(target, base_directory)
-            except OSError:
-                _fail(label, "cannot verify the selected environment's secrets directory")
-            except ValueError as error:
-                _fail(label, str(error))
-            parent[key] = str(target)
-        else:
-            parent[key] = _secret_path(parent[key], label, base_directory)
-    return result
-
-
 def configuration_for_file(raw: dict, *, base_directory: Path, output_directory: Path) -> dict:
-    """合成設定を保存する前に、ファイル参照を出力JSONの場所からの相対パスに戻す。
-
-    読込・検査中は絶対パスを使い、入力元が違う設定を取り違えないようにする。
-    そのままJSONへ保存すると利用者の端末名まで残るため、保存するコピーだけを
-    相対化する。元の辞書、APIのURL、AzureのリソースID、秘密ファイルの内容は
-    変更・読出ししない。存在しないSSH鍵の参照先も文字列として扱い、生成しない。
-    """
+    """合成設定を書き出すとき、スキーマと共通設定の参照を相対化する。"""
     source = Path(base_directory).expanduser().resolve()
     destination = Path(output_directory).expanduser().resolve()
-    result = _resolve_file_references(raw, source)
-    for parent, key, label in _file_reference_fields(result):
-        try:
-            parent[key] = Path(os.path.relpath(parent[key], destination)).as_posix()
-        except ValueError:
-            _fail(label, "must be on the same filesystem drive as the output configuration")
+    result = copy.deepcopy(raw)
     # エディター用schemaとparamsのconfig参照も、ローカルファイルなら同じ規則。
     # 公開JSON Schemaのhttps URLはファイルパスへ変換しない。
     for key in ("$schema", "configFile"):
@@ -1711,7 +1684,7 @@ def load_configuration_source(path: Path | str, *, foundation_only: bool = False
 def _compose_configuration_source(source: Path, raw: dict, *, foundation_only: bool = False,
                                   teardown: bool = False) -> dict:
     if "configFile" not in raw:
-        return _resolve_file_references(raw, source.parent)
+        return copy.deepcopy(raw)
     _reject_fixed_initial_inputs(raw, "params")
     _object(raw, "parameters", PARAMETER_KEYS)
     for key in ("$schema", "$comment"):
@@ -1756,10 +1729,8 @@ def _compose_configuration_source(source: Path, raw: dict, *, foundation_only: b
     parameters = copy.deepcopy(raw)
     parameters.pop("configFile")
     parameters.pop("capacity", None)
-    # configにはファイル名だけを置き、参照先は選択した環境のparamsから決める。
-    # ファイル名だけでTLS検査の登録を有効化しない。
-    resolved_standard = _resolve_file_references(standard, source.parent, standard_secret_paths=True)
-    resolved_parameters = _resolve_file_references(parameters, source.parent)
+    resolved_standard = copy.deepcopy(standard)
+    resolved_parameters = parameters
     from .credential_provider_inputs import compose_credential_providers
     provider_options = resolved_standard.pop("credentialProviders", None)
     provider_registrations = resolved_parameters.pop("credentialProviders", None)
@@ -1878,7 +1849,6 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     result.pop("$schema", None)
     result.pop("$comment", None)
     result.pop("codex", None)
-    result["management"].pop("sshPublicKeyFile", None)
     from .credential_pools import physical_providers, logical_profiles, broker_session_settings
     result["credentialPhysicalProviders"] = physical_providers(result)
     result["credentialProfiles"] = logical_profiles(result)
@@ -1904,7 +1874,7 @@ def _read_protected_file(raw_path: str, label: str, *, binary: bool = False) -> 
 
 def load_ssh_public_key(raw_path: str) -> str:
     """OpenSSH公開鍵の形式・鍵長を検査する。秘密鍵は読み込む対象にしない。"""
-    label = "management.sshPublicKeyFile"
+    label = "Linux worker SSH public key"
     path = Path(raw_path)
     try:
         if not path.is_file():
@@ -2120,10 +2090,9 @@ def load_dns_plugin_arguments(certificate: dict) -> str:
 
 
 def load_secret_inputs(configuration: dict) -> dict:
-    """SSH公開鍵とFirewallのTLS検査設定を基盤の保護入力として返す。"""
+    """基盤配備の直前にも公開TLS設定を検査する。"""
     validate_supported_certificate(configuration["certificate"])
-    public_key = load_ssh_public_key(configuration["management"]["sshPublicKeyFile"])
-    return {"sshPublicKey": public_key}
+    return {}
 
 
 def main(argv: list[str] | None = None) -> int:

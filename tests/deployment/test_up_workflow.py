@@ -17,7 +17,7 @@ ROOT = REPOSITORY
 
 def hooks():
     """Read the project's simple hook mappings without an extra YAML dependency."""
-    result, active, inside = {}, None, False
+    result, active, platform, inside = {}, None, None, False
     for line in (ROOT / "azure.yaml").read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -30,22 +30,29 @@ def hooks():
             break
         header = re.fullmatch(r"  ([A-Za-z][A-Za-z0-9_-]*):", line)
         if header:
-            active = header[1]
+            active, platform = header[1], None
             if active in result:
                 raise AssertionError("Duplicate hook definitions")
             result[active] = {}
             continue
-        field = re.fullmatch(r"    ([A-Za-z][A-Za-z0-9_-]*): (.+)", line)
-        if not field or active is None:
+        branch = re.fullmatch(r"    (windows|posix):", line)
+        if branch and active is not None:
+            platform = branch[1]
+            if platform in result[active]:
+                raise AssertionError("Duplicate platform hook settings")
+            result[active][platform] = {}
+            continue
+        field = re.fullmatch(r"      ([A-Za-z][A-Za-z0-9_-]*): (.+)", line)
+        if not field or platform is None:
             raise AssertionError("Unsupported hook mapping; update the reader for the new YAML structure")
-        if field[1] in result[active]:
+        if field[1] in result[active][platform]:
             raise AssertionError("Duplicate hook setting")
-        result[active][field[1]] = field[2]
+        result[active][platform][field[1]] = field[2]
     return result
 
 
 def hook_arguments(name, script):
-    command = shlex.split(hooks()[name]["run"])
+    command = shlex.split(hooks()[name]["posix"]["run"])
     if len(command) < 2 or Path(command[1]).name != script:
         raise AssertionError("The hook must invoke its supported Python entry point")
     return command[2:]
@@ -59,7 +66,14 @@ class UpWorkflowTests(LifecycleFixture, unittest.TestCase):
         workflows = project.split("workflows:\n", 1)[1].split("hooks:\n", 1)[0]
         self.assertEqual(workflows.split(), ["up:", "-", "azd:", "provision"])
         self.assertEqual(set(hooks()), {"preprovision", "postprovision", "predown", "postdown"})
-        self.assertEqual(hooks()["preprovision"]["shell"], "sh")
+        for stage, platforms in hooks().items():
+            self.assertEqual(platforms["posix"]["shell"], "sh")
+            self.assertEqual(hook_arguments(stage, "lifecycle.py"), [stage])
+            self.assertEqual(platforms["windows"], {
+                "shell": "pwsh",
+                "run": ("$ErrorActionPreference = 'Stop'; python -B scripts/deployment/lifecycle.py "
+                        + stage + "; exit $LASTEXITCODE"),
+            })
         self.assertEqual(hook_arguments("preprovision", "lifecycle.py"), ["preprovision"])
         self.assertEqual(hook_arguments("postprovision", "lifecycle.py"), ["postprovision"])
 

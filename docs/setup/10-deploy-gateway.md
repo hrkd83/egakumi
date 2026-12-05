@@ -1,6 +1,6 @@
-# 12. Gatewayを個別配備する
+# 10. Gatewayを個別配備する
 
-前：[11. Graph用のフェデレーション資格情報を登録](11-entra-graph-federation.md) · [README](../../README.md) · 次：[13. Portalの個別配備](13-deploy-portal.md)
+前：[09. Graph用アプリとAPIMの本人接続を準備](09-entra-graph.md) · [README](../../README.md) · 次：[11. Portalの個別配備](11-deploy-portal.md)
 
 基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
@@ -15,7 +15,7 @@
 
 ## 1. APIMとEntraの引き継ぎを確認する
 
-[第10章](10-apim-providers.md)のAPIMプロバイダー準備と、[第11章](11-entra-graph-federation.md)のEntra照合が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
+[第09章](09-entra-graph.md)でAPIMプロバイダーの準備と[Entraの照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
 
 ## 2. 本人接続の設定を確認する
 
@@ -27,9 +27,9 @@ python3 scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"
 
 Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` で指定する。バックアップ・ゾーン冗長化は[サービス別config](../../infra/config/capacity/azure-sql.json)の `credentialBroker` に従う。
 
-## 3. 基盤とSQLユーザーの準備完了を確認する
+## 3. 基盤とDBAの配備経路を確認する
 
-[基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、[第05章のDBユーザー準備](05-build-infra.md#sqlユーザーを初期化する)が完了したことを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
+[基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、対象SQLサーバー・`credentials` DB・Private Endpoint・マネージドIDが揃っていることを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
@@ -37,9 +37,11 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`�
 
 共有SQLの接続ポリシーはProxy固定、Private Endpointへの通信はTCP1433とする。[Proxyを採用する理由](../reference/architecture/sql-connectivity.md)に、ネットワークの制限、Portalが同じSQL接続を保持する理由、ライブラリの対応範囲と性能上のトレードオフを記載する。
 
+初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。承認済みの経路でSQL Private Endpointに到達できる実行端末を使い、Azure CLIに本人でサインインする。同じ本人に対象リソースへの配備権限を付与し、端末に `pyodbc` と Microsoft ODBC Driver 18 for SQL Server を用意する。Azure CLIの本人認証、Private DNS、暗号化されたSQL接続が成立することを確認してから反映する。
+
 ## 4. Gatewayを配備する
 
-初回配備・更新・再試行には同じコマンドを使う。リポジトリルートで、同じparamsと基盤の配備記録を使う。GitHub Actions、PC上のDocker、PCからのSQL／ACRへの直接接続は不要。
+初回配備・更新・再試行には同じコマンドを使う。リポジトリルートで、同じparamsと基盤の配備記録を使う。実行端末でのイメージビルドは不要。
 
 ```bash
 python3 scripts/deployment/deploy_gateway.py \
@@ -50,13 +52,21 @@ python3 scripts/deployment/deploy_gateway.py \
   --execute
 ```
 
+Windows管理VMのPowerShellから実行する場合は、承認済みのチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
+
+```powershell
+python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE"
+python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE" --execute
+```
+
+
 最初のコマンドは、保存済みの基盤配備記録を使ってローカル計画`.local/<environment>/state/gateway-plan.json`を作る。計画を確認し、`--execute`で次を順に実行する。
 
-1. 共通基盤の実IDを確認し、認証窓口の公開ソースだけを既存管理VMへ転送する。params・secrets・個人セッションはイメージへ含めない。
-2. 管理VMへACRスコープの組み込み`AcrPush`を一時付与し、イメージを作成して非公開ACRへ登録する。実際のdigestを取得し、そのビルドで作成した一時Run Commandと一時権限を回収する。
-3. 基盤のDBとマネージドIDを参照し、第10章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
-4. 第05章で用意したDBユーザーで同じdigestのSQL初期化ジョブを実行し、テーブルとプール台帳を準備する。初回はスキーマ版4まで適用する。同じ資材で再試行する場合は適用済みのスキーマ、本人対応、取引・セッション、CMプールを引き継ぐ。
-5. SQL初期化に成功してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup・Readiness・Liveness probeは`/health/gateway-caller-v1`でSQL版4とユーザー主体用の列を検査する。初期化に失敗した場合はアプリ更新とAPI登録を停止する。
+1. 共通基盤を照合し、認証窓口の公開ソースだけをビルド入力にまとめる。
+2. 専用サブネットに一時LinuxビルドVMを作成し、対象リポジトリにだけ書き込めるIDで非公開ACRに登録する。実際のdigestを取得し、そのVMと一時権限を回収する。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
+3. 基盤のDBとマネージドIDを参照し、第09章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
+4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
+5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup・Readiness・Liveness probeは`/health/gateway-caller-v1`でSQL版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
 6. API・バックエンド・Product・ポリシーを登録する。必要な診断ログと初期サンプルの整理も行う。
 
 共通認証のNamed Valuesは、`tenantId`とAPIアプリの`audience`をparamsから、委任スコープ`Gateway.Invoke`を構築資材から、利用上限を標準configから取得して生成する。
@@ -67,11 +77,18 @@ python3 scripts/deployment/deploy_gateway.py \
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 
-実行者には管理VMのRun Command操作、対象資源の配備、必要なスコープでのロール割当・解除権限が必要。`Owner`、または`Contributor`と`Role Based Access Control Administrator`等の組み込みロールの組合せを使う。Brokerと定期照合ジョブには、基盤で定義した専用のAPIMロールを対象プロバイダーのスコープに割り当てる。
+実行者には、一時LinuxビルドVMの作成・Run Command・回収、対象資源の配備、指定スコープでのロール割当と回収の権限が必要です。Brokerと定期照合ジョブには、基盤で定義した専用のAPIMロールを対象プロバイダーのスコープに割り当てます。
 
 コマンドが終了コード`0`で完了し、今回更新された`.local/<environment>/state/gateway-deployment.json`が`status: deployed`になることを確認する。イメージ作成と一時資源の回収状況は、同じディレクトリの`credential-broker-build.json`に記録する。
 
-Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。
+Gatewayが失敗した場合は、基盤と配備記録を保ち、原因を修正して再試行する。同じ環境・同じソースで登録済みのイメージは再利用する。強制終了や接続断で移行用ユーザーの回収を確認できない場合は、承認済みの経路を使うDBAが次のコマンドで対象DBの一時ユーザーと残存Job実行を回収する。別の承認済み端末からも、対象環境を指定して回収できる。SQLサーバーのEntra管理者は配備中もDBAグループを維持する。
+
+```bash
+python3 -B scripts/deployment/lifecycle.py recover-sql-migration \
+  --config "$DEPLOY_PARAMS_FILE" --component gateway
+```
+
+APIMに子資源が一部作成された場合や同じAPI範囲の更新時に停止した場合は、[途中失敗時の手順](../operations/deployment.md#アプリ配備の途中で失敗した場合)で再開条件を確認する。
 
 ## 5. 本人接続を試験する
 
@@ -96,4 +113,4 @@ Graph APIの試験には、基盤管理者が対象APIに限定して発行し�
 
 本人セッションの照合・回収とSQLの復旧は[Credential Brokerの運用](../operations/credential-broker.md)を参照する。
 
-構築後の更新や継続配備は、運用手順を参照する。 [Gatewayの更新](../operations/deployment.md#同じ環境を更新する) · [GitHub Actionsの設定例](../../.github/workflow-templates/README.md)
+構築後の更新と、GitHub Actionsで読み取り計画を確認する場合の設定例を参照する。 [Gatewayの更新](../operations/deployment.md#同じ環境を更新する) · [GitHub Actionsの設定例](../../.github/workflow-templates/README.md)

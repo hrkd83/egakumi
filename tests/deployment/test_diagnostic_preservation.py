@@ -23,7 +23,7 @@ class Directory:
         for key, item in desired.items():
             if existing and key != "activity":
                 self.values[item["ownerId"].casefold()] = {"id": item["ownerId"], "type": item["ownerType"], "location": item["location"], "tags": {
-                    "product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}}
+                    "azd-product": config["productName"], "azd-env-name": config["environmentName"]}}
                 if item["ownerId"] != item["parentId"]:
                     self.values[item["parentId"].casefold()] = {"id": item["parentId"], "type": item["parentType"]}
             if existing:
@@ -46,8 +46,7 @@ class FirewallCaDirectory(Directory):
         super().__init__(config)
         self.settings = {item["id"].casefold(): item for item in diagnostics.canonical_settings(config, "firewall-ca").values()}
         self.policy_settings = {}
-        tags = {"product": config["productName"], "environment": config["environmentName"],
-                "azd-env-name": config["environmentName"]}
+        tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
         for item in self.settings.values():
             self.values[item["ownerId"].casefold()] = {"id": item["ownerId"], "type": item["ownerType"],
                                                       "location": item["location"], "tags": copy.deepcopy(tags)}
@@ -142,7 +141,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
         stem = self.config["resourceStem"]
         groups = self.config["resourceGroupNames"]
         expected = {
-            "nsg-firewall-ca": (groups["nw"], "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-firewall-ca",
+            "nsg-inspection": (groups["nw"], "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-inspection",
                                  ("NetworkSecurityGroupEvent", "NetworkSecurityGroupRuleCounter")),
             "root-ca-vault-logs": (groups["svc"], "Microsoft.KeyVault/vaults", f"kv-{stem}-rca", ("AuditEvent",)),
             "intermediate-ca-vault-logs": (groups["svc"], "Microsoft.KeyVault/vaults", f"kv-{stem}-ica", ("AuditEvent",)),
@@ -186,7 +185,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
                     properties = {**item["properties"], "workspaceId": self.workspace + "-central"}
                     transport.values[item["id"].casefold()] = transport.setting(item["id"], properties)
                 else:
-                    transport.values[item["ownerId"].casefold()]["tags"]["product"] = "another-product"
+                    transport.values[item["ownerId"].casefold()]["tags"]["azd-product"] = "another-product"
                 with self.assertRaises(diagnostics.DiagnosticPreservationError):
                     diagnostics.ensure_firewall_ca_logs(self.config, transport)
                 self.assertTrue(all(method == "GET" for method, _, _ in transport.calls))
@@ -238,7 +237,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
 
     def test_native_audit_blobs_are_in_the_owned_regional_retention_catalog(self):
         settings = diagnostics.canonical_settings(self.config, "core")
-        self.assertTrue({"acr-logs", "sql-logs", "nsg-certificate", "certificate-blob-logs", "foundry-language-project-logs"} <= settings.keys())
+        self.assertTrue({"acr-logs", "sql-logs", "nsg-acme", "certificate-blob-logs", "foundry-language-project-logs"} <= settings.keys())
         self.assertTrue(settings["sql-logs"]["parentId"].endswith("/databases/master"))
         primary = settings["foundry-language-logs"]
         self.assertTrue(primary["parentId"].endswith(f"/aif-{self.config['resourceStem']}-language"))
@@ -272,7 +271,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
     def test_vm_patch_logs_use_categories_advertised_by_the_deployed_vm(self):
         stem = self.config["resourceStem"]
         vm = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{self.config['resourceGroupNames']['maint']}"
-              f"/providers/Microsoft.Compute/virtualMachines/vm-{stem}-mgmt")
+              f"/providers/Microsoft.Compute/virtualMachines/vm-{stem}-management")
         outputs = {"managementVm": {"id": vm}}
         categories = vm + "/providers/Microsoft.Insights/diagnosticSettingsCategories?api-version=" + diagnostics.API
         setting = vm + "/providers/Microsoft.Insights/diagnosticSettings/core-patch-logs"
@@ -346,7 +345,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
         for kind in ("403", "owner", "schema"):
             transport = Directory(self.config)
             if kind == "403": transport.status[selected["id"].casefold()] = 403
-            elif kind == "owner": transport.values[selected["ownerId"].casefold()]["tags"]["environment"] = "other"
+            elif kind == "owner": transport.values[selected["ownerId"].casefold()]["tags"]["azd-env-name"] = "other"
             else: transport.values[selected["id"].casefold()]["properties"] = []
             with self.assertRaises(diagnostics.DiagnosticPreservationError): diagnostics.prepare_settings(self.config, transport, "monitoring")
             self.assertFalse(any(call[0] != "GET" for call in transport.calls))
@@ -374,7 +373,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
             previous = self.workspace + "-previous"
             metadata = copy.deepcopy(transport.values[self.workspace.casefold()])
             metadata["id"] = previous
-            if not known: metadata["tags"]["environment"] = "foreign"
+            if not known: metadata["tags"]["azd-env-name"] = "foreign"
             transport.values[previous.casefold()] = metadata
             transport.values[selected["id"].casefold()]["properties"]["workspaceId"] = previous
             if known:

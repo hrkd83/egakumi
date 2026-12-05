@@ -6,11 +6,13 @@
 
 ## 1-1. 実行する端末を用意する
 
-macOS・Linux・WindowsのWSLで、POSIX `sh`を実行できる端末を使います。Windowsの通常のPowerShellだけでhookを動かす構成ではありません。インターネットへ接続し、GitHub、Microsoftのログイン／Azure管理API、ツール・PowerShellモジュールの配布元へ到達できる必要があります。
+WindowsではPowerShell 7の `pwsh` とWindows版のAzure CLI・Azure Developer CLI・Pythonを使います。macOS・Linux・WSLではPOSIX `sh` を使います。条件付きアクセスでLinux上のサインインが許可されない場合は、会社の承認済みWindows端末から基盤を配備します。 [Azure Developer CLIのOS別フック](https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema#hook-definition)
+
+PowerShellで以降のPOSIX例を読む場合、`export NAME='値'` は `$env:NAME = '値'`、`$NAME` は `$env:NAME`、`python3` は `python` に読み替えます。インターネットへ接続し、GitHub、Microsoftのログイン／Azure管理API、ツール・PowerShellモジュールの配布元へ到達できる必要があります。
 
 WSLでWindowsドライブ（`/mnt/c`等）にあるcloneを使う場合は、DrvFSの`metadata`を有効にし、`chmod`でディレクトリー700・秘密ファイル600を保存できる状態にします。既存の`.local/<environment>/secrets/`も700にします。`wsl.conf`の変更は対象ディストリビューションの再起動後に反映されます。[WSLのファイル権限](https://learn.microsoft.com/windows/wsl/file-permissions)・[マウント設定](https://learn.microsoft.com/windows/wsl/wsl-config#automount-options)
 
-実際に使うcloneの中で合成データだけの一時ディレクトリーとファイルを作り、`chmod 700`・`chmod 600`の後に`stat -c '%a'`でそれぞれの権限を確認し、確認用のデータを削除します。Windows側からアクセスできる範囲は、保存先のWindowsアクセス権でも確認します。
+POSIXでは、実際に使うcloneの中で合成データだけの一時ディレクトリーとファイルを作り、`chmod 700`・`chmod 600`の後に`stat -c '%a'`でそれぞれの権限を確認し、確認用のデータを削除します。Windows側からアクセスできる範囲は、保存先のWindowsアクセス権でも確認します。
 
 Linux用スクリプトの改行は`.gitattributes`でLFを指定しています。
 
@@ -22,7 +24,7 @@ Linux用スクリプトの改行は`.gitattributes`でLFを指定しています
 | Azure Developer CLI | 1.33以上。up/down・環境管理 | `azd version` | [Microsoft](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) |
 | Bicep CLI | 名前計算・テンプレートのコンパイル | `az bicep version` | [Microsoft](https://learn.microsoft.com/azure/azure-resource-manager/bicep/install) |
 | PowerShell | 7.2以上。監視設定に使用 | `pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'` | [Microsoft](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) |
-| OpenSSH | SSH鍵の生成 | `command -v ssh-keygen` | OSのOpenSSHを導入 |
+| OpenSSH | 一時Linuxワーカー作成用の鍵生成 | Windowsは `Get-Command ssh-keygen`、POSIXは `command -v ssh-keygen` | OSのOpenSSHを導入 |
 
 Bicepが未導入なら、`az bicep install`で導入します。Azure CLIで導入したBicepを使う場合は、すでにインストール済みでも、配備を実行するシェルで実行ファイルを確認します。
 
@@ -30,6 +32,8 @@ Bicepが未導入なら、`az bicep install`で導入します。Azure CLIで導
 export BICEP_CLI="${AZURE_CONFIG_DIR:-$HOME/.azure}/bin/bicep"
 "$BICEP_CLI" --version
 ```
+
+Windowsでは `az bicep install` の後、標準配置なら `$env:BICEP_CLI = Join-Path ($env:USERPROFILE) '.azure/bin/bicep.exe'` を設定し、`& $env:BICEP_CLI --version` で確認します。
 
 別の場所へBicep CLIを導入した場合は、`BICEP_CLI`にその実行ファイルのパスを設定します。直接実行した結果が`az bicep version`と同じ版であることを確認してください。
 
@@ -137,6 +141,17 @@ python3 scripts/setup/prepare_local_environment.py \
 export DEPLOY_LOCAL_DIRECTORY="$(pwd)/.local/${DEPLOY_ENVIRONMENT}"
 export DEPLOY_PARAMS_FILE="$DEPLOY_LOCAL_DIRECTORY/params.local.json"
 export WORKFORCE_CONFIG="$DEPLOY_PARAMS_FILE"
+```
+
+Windows PowerShell 7では、リポジトリルートから次を実行します。保存先を自分のアカウントだけが読み取れるようにしたうえで、準備コマンドを実行してください。
+
+```powershell
+$env:DEPLOY_PROFILE = 'dev' # 本番は prod、ステージング検証は stg
+python -B scripts/setup/prepare_local_environment.py --environment $env:DEPLOY_ENVIRONMENT --profile $env:DEPLOY_PROFILE
+if ($LASTEXITCODE -ne 0) { throw 'ローカル環境の準備に失敗しました。' }
+$env:DEPLOY_LOCAL_DIRECTORY = Join-Path (Get-Location).Path ".local/$env:DEPLOY_ENVIRONMENT"
+$env:DEPLOY_PARAMS_FILE = Join-Path $env:DEPLOY_LOCAL_DIRECTORY 'params.local.json'
+$env:WORKFORCE_CONFIG = $env:DEPLOY_PARAMS_FILE
 ```
 
 初回の準備コマンドは、英小文字・数字の6文字からなる`services.apimInstanceId`をparamsへ保存します。同じコマンドで再開すると、生成済みの識別子を含む既存のparamsを保持します。

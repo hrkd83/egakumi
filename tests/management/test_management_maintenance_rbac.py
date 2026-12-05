@@ -93,15 +93,15 @@ class ManagementMaintenanceRbacTests(unittest.TestCase):
             self.assertFalse(any('microsoft.operationalinsights/workspaces' in grant.get('scope', '').casefold()
                                  for grant in grants))
 
-    def test_management_vm_supports_named_operator_ssh(self):
+    def test_management_vm_supports_named_operator_entra_rdp(self):
         resources = self.vm['resources']
         resources = resources.values() if isinstance(resources, dict) else resources
         machine, = [item for item in resources if item['type'] == 'Microsoft.Compute/virtualMachines']
-        self.assertIs(machine['properties']['osProfile']['linuxConfiguration']['disablePasswordAuthentication'], True)
+        self.assertEqual(machine['properties']['storageProfile']['osDisk']['osType'], 'Windows')
         self.assertEqual(machine['identity']['type'], 'SystemAssigned')
         extensions = [item['properties'] for item in resources
                       if item['type'] == 'Microsoft.Compute/virtualMachines/extensions']
-        login, = [item for item in extensions if item['type'] == 'AADSSHLoginForLinux']
+        login, = [item for item in extensions if item['type'] == 'AADLoginForWindows']
         self.assertEqual(login['publisher'], 'Microsoft.Azure.ActiveDirectory')
 
     def test_custom_roles_have_exact_approved_control_and_data_permissions(self):

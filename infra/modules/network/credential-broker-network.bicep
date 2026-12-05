@@ -16,7 +16,6 @@ param apimPrefix string
 param apimNsgName string
 param brokerPrivateIp string
 param firewallPolicyName string
-param managementPrefix string
 param managementPrivateIp string
 param managementNsgName string
 param portalNsgName string
@@ -32,6 +31,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
   parent: zone
   name: 'link-${stem}'
   location: 'global'
+  tags: tags
   properties: { registrationEnabled: false, virtualNetwork: { id: vnetId } }
 }
 resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
@@ -60,14 +60,14 @@ resource portalNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing
 resource brokerNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: brokerNsgName }
 resource sqlIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: pepNsg
-  name: 'allow-aca-sql-1433-ingress'
-  properties: allowRule('allow-aca-sql-1433-ingress', nsgPriorities.groups.pep.rules['allow-aca-sql-1433-ingress'].priority, 'Inbound', 'Tcp', [portalPrefix, brokerPrefix], map(ips, ip => '${ip}/32'), ['1433']).properties
+  name: 'allow-portal-broker-sql-1433-ingress'
+  properties: allowRule('allow-portal-broker-sql-1433-ingress', nsgPriorities.groups.pep.rules['allow-portal-broker-sql-1433-ingress'].priority, 'Inbound', 'Tcp', [portalPrefix, brokerPrefix], map(ips, ip => '${ip}/32'), ['1433']).properties
 }
 resource managementSqlIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: pepNsg
   dependsOn: [sqlIn]
-  name: 'allow-mgmt-vm-sql-1433-ingress'
-  properties: allowRule('allow-mgmt-vm-sql-1433-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-sql-1433-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(ips, ip => '${ip}/32'), ['1433']).properties
+  name: 'allow-management-sql-1433-ingress'
+  properties: allowRule('allow-management-sql-1433-ingress', nsgPriorities.groups.pep.rules['allow-management-sql-1433-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(ips, ip => '${ip}/32'), ['1433']).properties
 }
 resource brokerOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: apimNsg
@@ -101,7 +101,6 @@ resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-
       { name: 'credential-broker-azure', priority: 200, ruleCollectionType: 'FirewallPolicyFilterRuleCollection', action: { type: 'Allow' }, rules: [
         { name: 'allow-aca-entra-login', ruleType: 'ApplicationRule', sourceAddresses: [portalPrefix, brokerPrefix], protocols: [{ protocolType: 'Https', port: 443 }], targetFqdns: ['login.microsoftonline.com'], terminateTLS: false }
         { name: 'allow-broker-arm', ruleType: 'ApplicationRule', sourceAddresses: [brokerPrefix], protocols: [{ protocolType: 'Https', port: 443 }], targetFqdns: ['management.azure.com'], terminateTLS: false }
-        { name: 'allow-mgmt-vm-python-build', ruleType: 'ApplicationRule', sourceAddresses: [managementPrefix], protocols: [{ protocolType: 'Https', port: 443 }], targetFqdns: ['pypi.org', 'files.pythonhosted.org', 'packages.microsoft.com', 'deb.debian.org', 'security.debian.org'], terminateTLS: false }
       ] }
     ]
   }

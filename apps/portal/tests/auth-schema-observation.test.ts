@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Kysely, MssqlAdapter, MssqlIntrospector, MssqlQueryCompiler,
   type DatabaseConnection, type Driver, type CompiledQuery, type QueryResult } from "kysely";
-import { observeAuthSchemaBeforeMigration } from "../scripts/auth-migrations.ts";
+import { observeAuthSchemaBeforeMigration, verifyMigrationAttempt } from "../scripts/auth-migrations.ts";
 
 /** SQL Serverコンパイラーを通し、外部接続せずDDL前の観測結果だけを返します。 */
 function fixture(rows: Record<string, unknown>[], failure = false) {
@@ -54,4 +54,16 @@ test("不可視メタデータ・不正値・取得障害を空DBへ置き換え
   const failed = fixture([], true);
   try { await assert.rejects(observeAuthSchemaBeforeMigration(failed.database), /metadata unavailable/); }
   finally { await failed.database.destroy(); }
+});
+
+test("回収後や次の配備中に遅れて起動したJobを拒否する", async () => {
+  const attempt = "a".repeat(32);
+  for (const [rows, allowed] of [[[], false], [[{ attempt: "b".repeat(32) }], false], [[{ attempt }], true]] as const) {
+    const f = fixture([...rows]);
+    try {
+      if (allowed) await verifyMigrationAttempt(f.database, attempt);
+      else await assert.rejects(verifyMigrationAttempt(f.database, attempt), /active SQL migration attempt/);
+      assert.match(f.commands[0]!.sql, /sys\.extended_properties/);
+    } finally { await f.database.destroy(); }
+  }
 });

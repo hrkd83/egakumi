@@ -29,9 +29,11 @@ class SqlSchemaIdentityInfrastructureTests(unittest.TestCase):
             'credentialOidcIdentity': {'id': 'synthetic-broker-oidc'},
         }), {'synthetic-broker-runtime': {}, 'synthetic-broker-obo': {}, 'synthetic-broker-oidc': {}})
         schema_environment = self.broker['variables']['schemaEnvironment']
-        self.assertIn("'AZURE_CLIENT_ID', parameters('schemaIdentity').clientId", schema_environment)
-        self.assertIn("'SQL_RUNTIME_CLIENT_ID', parameters('runtimeIdentity').clientId", schema_environment)
-        self.assertIn("'SQL_RECONCILE_CLIENT_ID', parameters('reconcileIdentity').clientId", schema_environment)
+        self.assertEqual(schema_environment['AZURE_CLIENT_ID'], "[parameters('schemaIdentity').clientId]")
+        self.assertEqual(schema_environment['SQL_RUNTIME_CLIENT_ID'], "[parameters('runtimeIdentity').clientId]")
+        self.assertEqual(schema_environment['SQL_RUNTIME_USER_NAME'], "[parameters('runtimeIdentity').name]")
+        self.assertEqual(schema_environment['SQL_RECONCILE_CLIENT_ID'], "[parameters('reconcileIdentity').clientId]")
+        self.assertEqual(schema_environment['SQL_RECONCILE_USER_NAME'], "[parameters('reconcileIdentity').name]")
         self.assertEqual(job['properties']['template']['containers'][0]['args'], ["[parameters('schemaAction')]"])
 
     def test_reconciliation_has_only_its_own_identity_and_ledger_configuration(self):
@@ -48,7 +50,7 @@ class SqlSchemaIdentityInfrastructureTests(unittest.TestCase):
             'AZURE_RESOURCE_GROUP', 'APIM_NAME', 'BROKER_PROFILES_JSON'})
 
     def test_portal_schema_job_uses_only_the_schema_identity_to_grant_runtime_sql_access(self):
-        job = next(resource for resource in self.portal_schema['resources']
+        job = next(resource for resource in self.portal_schema['resources'].values()
                    if resource['type'] == 'Microsoft.App/jobs')
         self.assertEqual(job['identity']['userAssignedIdentities'], {
             "[format('{0}', parameters('schemaIdentity').id)]": {},

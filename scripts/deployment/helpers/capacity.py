@@ -398,12 +398,12 @@ def _existing_allocations(config: dict, resources: dict | None) -> tuple[dict | 
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", stem):
             raise Unverified()
         scope = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/rg-" + stem
-        vm_id = scope + "-maint/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-mgmt"
+        vm_id = scope + "-maint/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-management"
         vm = resources.get("vm")
         if vm is not None:
             if not isinstance(vm, dict) or str(vm.get("id", "")).lower() != vm_id.lower():
                 raise Unverified()
-            if str(vm.get("name", "")).lower() != ("vm-" + stem + "-mgmt").lower():
+            if str(vm.get("name", "")).lower() != ("vm-" + stem + "-management").lower():
                 raise Unverified()
             if str(vm.get("type", "")).lower() != "microsoft.compute/virtualmachines" or vm.get("location", "").lower() != config["location"].lower():
                 raise Unverified()
@@ -467,9 +467,70 @@ def _broker_sql_objective(capabilities, broker):
         return None
 
 
+def _regional_vm_sku(query, location: str, size: str) -> dict:
+    records = _entries(query(["az", "vm", "list-skus", "--location", location, "--size", size,
+                              "--resource-type", "virtualMachines", "--all"]))
+    matches = [entry for entry in records if isinstance(entry, dict)
+               and entry.get("name") == size
+               and entry.get("resourceType", "virtualMachines").lower() == "virtualmachines"]
+    if len(matches) != 1:
+        raise Unverified()
+    sku = matches[0]
+    if not isinstance(sku.get("locations"), list) or location.lower() not in [str(v).lower() for v in sku["locations"]]:
+        raise Unverified()
+    return sku
+
+
+def _build_worker_capacity(query, location: str, windows: dict) -> dict:
+    """Windows VMと同時に1台だけLinuxワーカーを追加できるか照合する。"""
+    from .build_worker import BUILD_WORKER_IMAGE, BUILD_WORKER_SIZE
+
+    sku = _regional_vm_sku(query, location, BUILD_WORKER_SIZE)
+    restrictions = sku["restrictions"]
+    if not isinstance(restrictions, list):
+        raise Unverified()
+    for restriction in restrictions:
+        kind = restriction["type"].casefold()
+        if kind == "zone":
+            continue
+        locations = ((restriction.get("restrictionInfo") or {}).get("locations")
+                     or restriction.get("values") or [])
+        if kind != "location" or not locations or location.casefold() in [place.casefold() for place in locations]:
+            return {"status": "blocked", "size": BUILD_WORKER_SIZE, "location": location, "skuCompatible": False}
+    capabilities = _attributes(sku.get("capabilities"))
+    vcpus = _number(capabilities.get("vcpus"))
+    if not vcpus.is_integer() or vcpus < 1:
+        raise Unverified()
+    reachable_sku = (
+        "nvme" in _tokens(capabilities.get("diskcontrollertypes"))
+        and "v2" in _tokens(capabilities.get("hypervgenerations"))
+        and _true(capabilities.get("acceleratednetworkingenabled"))
+        and _true(capabilities.get("encryptionathostsupported"))
+    )
+    urn = ":".join(BUILD_WORKER_IMAGE[key] for key in ("publisher", "offer", "sku", "version"))
+    image = query(["az", "vm", "image", "show", "--location", location, "--urn", urn])
+    properties = image.get("properties", image)
+    image_ok = (image.get("name") == BUILD_WORKER_IMAGE["version"]
+                and properties.get("hyperVGeneration") == "V2"
+                and properties.get("architecture", "").casefold() == "x64"
+                and properties.get("osDiskImage", {}).get("operatingSystem") == "Linux"
+                and properties.get("imageDeprecationStatus", {}).get("imageState") != "Deprecated")
+    family = _identifier(sku.get("family"))
+    usage = _entries(query(["az", "vm", "list-usage", "--location", location]))
+    add_windows = windows["additionalVcpus"]
+    shared_family = family.casefold() == windows["family"].casefold()
+    quota = [_usage(usage, family, vcpus + (add_windows if shared_family else 0)),
+             _usage(usage, "cores", vcpus + add_windows)]
+    ready = reachable_sku and image_ok and all(row["sufficient"] for row in quota)
+    return {"status": "verified" if ready else "blocked", "size": BUILD_WORKER_SIZE,
+            "location": location, "skuCompatible": reachable_sku, "imageCompatible": image_ok,
+            "image": urn, "quota": quota}
+
+
 def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
                     existing_resources: dict | None = None, initialize_models: bool = False,
-                    existing_broker_sql_zone_redundant: bool | None = None) -> dict:
+                    existing_broker_sql_zone_redundant: bool | None = None,
+                    check_build_worker: bool = False) -> dict:
     """VM互換性・利用枠・モデル機能・SQLゾーン冗長アクセスを読取で照合する。
 
     VMサイズだけでなくOS世代やNVMe、モデル版・SKU・利用枠プールも確認する。
@@ -542,16 +603,7 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
     vm = report["vm"]
     sku = None
     try:
-        records = _entries(query(["az", "vm", "list-skus", "--location", location, "--size", management["vmSize"],
-                                  "--resource-type", "virtualMachines", "--all"]))
-        matches = [entry for entry in records if isinstance(entry, dict)
-                   and entry.get("name") == management["vmSize"]
-                   and entry.get("resourceType", "virtualMachines").lower() == "virtualmachines"]
-        if len(matches) != 1:
-            raise Unverified()
-        sku = matches[0]
-        if not isinstance(sku.get("locations"), list) or location.lower() not in [str(v).lower() for v in sku["locations"]]:
-            raise Unverified()
+        sku = _regional_vm_sku(query, location, management["vmSize"])
         restrictions = sku.get("restrictions")
         if not isinstance(restrictions, list):
             raise Unverified()
@@ -602,61 +654,84 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
     except (Unverified, KeyError, TypeError, AttributeError):
         issue("vm", "VM_AVAILABILITY_UNVERIFIED")
 
-    # 2. OSイメージの世代とCPUアーキテクチャをSKUと照合する。Linuxというだけで
-    # 起動や証明書bootstrapの互換性があるとはせず、検証対象Ubuntu系を確認する。
-    image = management["imageReference"]
-    if "id" in image:
-        vm["image"] = {"status": "manual-check", "source": "resource-id"}
-        issue("vm.image", "CUSTOM_IMAGE_COMPATIBILITY_REQUIRES_MANUAL_CHECK")
-    else:
-        try:
-            urn = ":".join(image[key] for key in ("publisher", "offer", "sku", "version"))
-            details = query(["az", "vm", "image", "show", "--location", location, "--urn", urn])
-            if not isinstance(details, dict):
+    # 2. Windows Serverの実イメージとVM SKUの互換性を照合する。
+    try:
+        image = dict(management["imageReference"])
+        fields = ("publisher", "offer", "sku")
+        if existing_vm is not None:
+            current = existing_vm["properties"]["storageProfile"]["imageReference"]
+            current_version = current.get("exactVersion") or current.get("version")
+            if any(current.get(key, "").casefold() != image[key].casefold() for key in fields):
+                issue("vm.image", "EXISTING_WINDOWS_IMAGE_DIFFERS")
+            elif image["version"] == "latest":
+                image["version"] = current_version
+            elif image["version"] != current_version:
+                issue("vm.image", "EXISTING_WINDOWS_IMAGE_VERSION_DIFFERS")
+        if image["version"] == "latest":
+            versions = _entries(query(["az", "vm", "image", "list", "--all", "--location", location,
+                                       "--publisher", image["publisher"], "--offer", image["offer"],
+                                       "--sku", image["sku"]]))
+            versions = [entry.get("version", "") for entry in versions]
+            versions = [version for version in versions if re.fullmatch(r"\d+\.\d+\.\d+", version)]
+            if not versions:
                 raise Unverified()
-            properties = details.get("properties", details)
-            if not isinstance(properties, dict) or details.get("name") != image["version"]:
-                raise Unverified()
-            generation = properties.get("hyperVGeneration")
-            if generation not in ("V1", "V2"):
-                raise Unverified()
-            features = _attributes(properties.get("features"))
-            vm["image"] = {"status": "verified", "source": "marketplace", "urn": urn, "generation": generation}
-            if properties.get("osDiskImage", {}).get("operatingSystem") != "Linux":
-                issue("vm.image", "IMAGE_LINUX_REQUIRED")
-            # OS初期設定・Entra SSH・証明書処理を検証するのはこのLTS系だけ。
-            # 別のLinuxイメージまで互換性確認済みと扱わない。
-            supported_image = {"publisher": "canonical", "offer": "ubuntu-24_04-lts", "sku": "server"}
-            if any(str(image.get(key, "")).lower() != expected for key, expected in supported_image.items()):
-                issue("vm.image", "IMAGE_UBUNTU_2404_SERVER_REQUIRED")
-            if properties.get("architecture", "").lower() != "x64" or generation != "V2":
-                issue("vm.image", "IMAGE_UBUNTU_2404_X64_GEN2_REQUIRED")
-            if management["diskControllerType"] == "NVMe":
-                if generation != "V2" or "nvme" not in _tokens(features.get("diskcontrollertypes")):
-                    issue("vm.image", "IMAGE_NVME_UNSUPPORTED")
-            elif "diskcontrollertypes" in features and "scsi" not in _tokens(features["diskcontrollertypes"]):
-                issue("vm.image", "IMAGE_DISK_CONTROLLER_UNSUPPORTED")
-            if management.get("enableAcceleratedNetworking") and not _true(features.get("isacceleratednetworksupported")):
-                issue("vm.image", "IMAGE_ACCELERATED_NETWORKING_UNVERIFIED")
-            if sku is not None:
-                capabilities = _attributes(sku.get("capabilities"))
-                if generation.lower() not in _tokens(capabilities.get("hypervgenerations")):
-                    issue("vm.image", "IMAGE_VM_GENERATION_MISMATCH")
-                architecture = properties.get("architecture")
-                sku_architecture = capabilities.get("cpuarchitecturetype")
-                if architecture is not None and sku_architecture is not None and architecture.lower() != sku_architecture.lower():
-                    issue("vm.image", "IMAGE_VM_ARCHITECTURE_MISMATCH")
-            state = properties.get("imageDeprecationStatus", {}).get("imageState")
-            if state == "Deprecated":
-                issue("vm.image", "IMAGE_DEPRECATED")
-        except (Unverified, KeyError, TypeError, AttributeError):
-            vm["image"] = {"status": "blocked", "source": "marketplace"}
-            issue("vm.image", "IMAGE_COMPATIBILITY_UNVERIFIED")
+            image["version"] = max(versions, key=lambda version: tuple(map(int, version.split("."))))
+        if not re.fullmatch(r"\d+\.\d+\.\d+", image["version"]):
+            raise Unverified()
+        urn = ":".join(image[key] for key in ("publisher", "offer", "sku", "version"))
+        details = query(["az", "vm", "image", "show", "--location", location, "--urn", urn])
+        if not isinstance(details, dict):
+            raise Unverified()
+        properties = details.get("properties", details)
+        if not isinstance(properties, dict) or details.get("name") != image["version"]:
+            raise Unverified()
+        generation = properties.get("hyperVGeneration")
+        if generation not in ("V1", "V2"):
+            raise Unverified()
+        features = _attributes(properties.get("features"))
+        vm["image"] = {"status": "verified", "source": "marketplace", "urn": urn, "version": image["version"], "generation": generation}
+        if properties.get("osDiskImage", {}).get("operatingSystem") != "Windows":
+            issue("vm.image", "IMAGE_WINDOWS_REQUIRED")
+        expected = ("microsoftwindowsserver", "windowsserver", "2022-datacenter-azure-edition-hotpatch")
+        if tuple(image[key].casefold() for key in fields) != expected:
+            issue("vm.image", "IMAGE_WINDOWS_SERVER_DESKTOP_REQUIRED")
+        if properties.get("architecture", "").lower() != "x64" or generation != "V2":
+            issue("vm.image", "IMAGE_WINDOWS_X64_GEN2_REQUIRED")
+        if management["diskControllerType"] == "NVMe":
+            if generation != "V2" or "nvme" not in _tokens(features.get("diskcontrollertypes")):
+                issue("vm.image", "IMAGE_NVME_UNSUPPORTED")
+        elif "diskcontrollertypes" in features and "scsi" not in _tokens(features["diskcontrollertypes"]):
+            issue("vm.image", "IMAGE_DISK_CONTROLLER_UNSUPPORTED")
+        if management.get("enableAcceleratedNetworking") and not _true(features.get("isacceleratednetworksupported")):
+            issue("vm.image", "IMAGE_ACCELERATED_NETWORKING_UNVERIFIED")
+        if sku is not None:
+            capabilities = _attributes(sku.get("capabilities"))
+            if generation.lower() not in _tokens(capabilities.get("hypervgenerations")):
+                issue("vm.image", "IMAGE_VM_GENERATION_MISMATCH")
+            architecture = properties.get("architecture")
+            sku_architecture = capabilities.get("cpuarchitecturetype")
+            if architecture is not None and sku_architecture is not None and architecture.lower() != sku_architecture.lower():
+                issue("vm.image", "IMAGE_VM_ARCHITECTURE_MISMATCH")
+        state = properties.get("imageDeprecationStatus", {}).get("imageState")
+        if state == "Deprecated":
+            issue("vm.image", "IMAGE_DEPRECATED")
+    except (Unverified, KeyError, TypeError, AttributeError):
+        vm["image"] = {"status": "blocked", "source": "marketplace"}
+        issue("vm.image", "IMAGE_COMPATIBILITY_UNVERIFIED")
 
     if not any(value["target"].startswith("vm") for value in report["issues"]):
         vm["status"] = "verified"
     elif vm.get("image", {}).get("status") == "verified":
         vm["image"]["status"] = "blocked" if any(value["target"] == "vm.image" for value in report["issues"]) else "verified"
+
+    if check_build_worker and vm["status"] == "verified":
+        try:
+            report["buildWorker"] = _build_worker_capacity(query, location, vm)
+        except (Unverified, KeyError, TypeError, AttributeError):
+            report["buildWorker"] = {"status": "unverified"}
+        if report["buildWorker"]["status"] != "verified":
+            issue("buildWorker", "BUILD_WORKER_CAPACITY_UNVERIFIED" if report["buildWorker"]["status"] == "unverified"
+                  else "BUILD_WORKER_CAPACITY_INCOMPATIBLE")
 
     # 3. モデル名だけでなく、版・形式・SKU・必要API機能・利用枠プールまで揃える。
     # Azureにモデルが表示されても、要求したSKUや容量が使えるとは限らない。

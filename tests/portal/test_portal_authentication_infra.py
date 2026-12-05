@@ -214,7 +214,7 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
         app = self.module("portal-application", "portal")
         self.assertEqual(app["condition"], "[parameters('deployApplication')]")
         schema = self.module("portal-schema-job", "portal")["properties"]["template"]
-        migration, = [item for item in schema["resources"] if item["type"] == "Microsoft.App/jobs"]
+        migration, = [item for item in schema["resources"].values() if item["type"] == "Microsoft.App/jobs"]
         self.assertNotIn("condition", migration)
         self.assertEqual(migration["name"], "[format('caj-{0}-psql', parameters('stem'))]")
         config = migration["properties"]["configuration"]
@@ -229,10 +229,12 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
                          {"[format('{0}', parameters('schemaIdentity').id)]": {}})
         container = migration["properties"]["template"]["containers"][0]
         self.assertIn("scripts/migrate-auth.ts", container["command"])
-        image_access, = [item for item in schema["resources"] if item["type"] == "Microsoft.Authorization/roleAssignments"]
+        image_access, = [item for item in schema["resources"].values() if item["type"] == "Microsoft.Authorization/roleAssignments"]
         self.assertEqual(image_access["properties"]["principalId"], "[parameters('schemaIdentity').principalId]")
         self.assertIn("Microsoft.ContainerRegistry/registries", image_access["scope"])
-        self.assertIn("7f951dda-4ed3-4680-a7ca-43fe172d538d", schema["variables"]["acrPull"])
+        self.assertIn("b93aa761-3e63-49ed-ac28-beffa264f7ac", json.dumps(schema["variables"]))
+        self.assertEqual(image_access["properties"]["conditionVersion"], "2.0")
+        self.assertIn("'portal'", image_access["properties"]["condition"])
 
     def test_portal_ingress_keeps_the_configured_long_request_budget(self):
         ingress = compile_bicep('infra/modules/ingress/public-ingress.bicep')

@@ -37,10 +37,11 @@
 | [本文監査索引の再走査と削除](../audit/gateway-payload-audit-design.md) | 再走査97日、作成後2,557日超で削除対象 | 再走査14日、作成後21日超で削除対象 | 再走査14日、作成後21日超で削除対象 |
 | [監査本文Blobの層移行](capacity/storage.md) | Hotで着信、作成後1日超でCold、最終更新後1,095日超かつ最終層変更後30日超でArchive | Hotで着信、作成後1日超でCold、最終更新後16日超かつ最終層変更後2日超でArchive | Hotで着信、作成後1日超でCold、最終更新後16日超かつ最終層変更後2日超でArchive |
 | [Azure Monitor](capacity/azure-monitor.md) | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export | Log Analytics `PerGB2018`、90日、日次上限なし。Application Insightsは100 GB/日、80 GBの警報。診断とData Export |
-| [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2as_v6` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
+| [管理VM・ディスク](capacity/management-vm.md) | `Standard_D2s_v5` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2s_v5` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB | `Standard_D2s_v5` 1台（2 vCPU・8 GiB）、`StandardSSD_LRS` 128 GiB |
+| 短命LinuxビルドVM | 作業時のみ `Standard_D2as_v6` | 同左 | 同左 |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/14-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/12-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 

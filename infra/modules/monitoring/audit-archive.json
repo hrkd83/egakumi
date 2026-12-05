@@ -1,5 +1,5 @@
 {
-  "exportTables": ["AppRequests", "AppDependencies", "AppExceptions", "AppTraces", "AppEvents", "Syslog"],
+  "exportTables": ["AppRequests", "AppDependencies", "AppExceptions", "AppTraces", "AppEvents", "Event"],
   "agentContentTable": "AppGenAIContent",
   "collectors": {
     "collectPlatform": {

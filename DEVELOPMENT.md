@@ -166,7 +166,7 @@ SQL統合試験は通常の `npm test` ではスキップします。[SQL統合�
 | 2 | [azure.yaml](azure.yaml) | 基盤のup/downのhookと処理順序 |
 | 3 | [configuration.py](scripts/deployment/helpers/configuration.py)・[lifecycle.py](scripts/deployment/lifecycle.py) | 合成、入力・秘密参照検査、事前確認、構築後の設定 |
 | 4 | [main.bicep](infra/main.bicep)・[資材一覧](infra/README.md) | 5RG、ネットワーク、ID、サービスの依存関係 |
-| 5 | [certificate.ps1](infra/guest/certificate.ps1)・[configure-audit.sh](infra/guest/configure-audit.sh)・[prepare-management-client.sh](infra/guest/prepare-management-client.sh) | 証明書Jobのワーカー、管理VMのOS監視、保守クライアントの準備 |
+| 5 | [certificate.ps1](infra/guest/certificate.ps1)・[configure-management-windows.ps1](infra/guest/configure-management-windows.ps1)・[管理クライアント手順](docs/operations/management-client.md) | 証明書Jobのワーカー、Windows管理VMの時刻・イベントログ・初期アカウント設定、保守クライアント |
 | 6 | [release.py](scripts/operations/release.py) | 構築後のGateway→Portalの順次更新と、途中失敗時の停止 |
 | 7 | [Gateway配備資材](apps/api-gateway/deploy/README.md)・[deploy_gateway.py](scripts/deployment/deploy_gateway.py)・[deploy_portal.py](scripts/deployment/deploy_portal.py) | GatewayのBroker・監査アプリ・API・製品と、Portalアプリの個別配備 |
 | 8 | [cleanup.py](scripts/deployment/helpers/cleanup.py) | モデル・APIM先削除、削除保護と所有照合 |
@@ -176,7 +176,7 @@ Pythonのdocstring、PowerShellのhelp、Bicepの入力説明、policy XMLとshe
 
 `scripts/`には構築以外の手動コマンドや疎通試験クライアントも含まれます。基盤のhookは`deployment/lifecycle.py`、アプリの個別配備は`deploy_gateway.py`と`deploy_portal.py`が担当し、補助処理は`deployment/helpers/`にまとめています。[用途別の一覧](scripts/README.md)で、構築時に使う処理とAPI登録・試験・運用で使う処理を確認できます。
 
-`infra/`は共通基盤です。Gatewayは`apps/api-gateway/`と`apps/credential-broker/`の資材を統合配備し、Portalは`apps/portal/`から配備します。証明書Jobのワーカーと管理VMのOS設定・保守クライアントは[infra/guest/](infra/guest/)に置き、BrokerとPortalのイメージ構築は各アプリの`deploy/build-image.sh`に置きます。初回の`azd up`はAPIM、共通SQLサーバー、ネットワーク、Private Endpoint、ACA環境、非公開ACRを用意します。`azd provision`も同じ基盤の構築工程を実行し、`postprovision`で認証用公開証明書2枚と入口設定を確認します。証明書のEntra登録とPortalアプリの登録後にGatewayを配備し、APIと製品の登録が成功したらPortalを配備します。
+`infra/`は共通基盤です。Gatewayは`apps/api-gateway/`と`apps/credential-broker/`の資材を統合配備し、Portalは`apps/portal/`から配備します。[infra/guest/](infra/guest/)には証明書Jobのワーカー、Windows管理VMの初期設定、一時Linux VMで実行する共通ビルド処理を置きます。BrokerとPortalのイメージ構築の入口は各アプリの`deploy/build-image.sh`です。初回の`azd up`はAPIM、共通SQLサーバー、ネットワーク、Private Endpoint、ACA環境、非公開ACRを用意します。`azd provision`も同じ基盤の構築工程を実行し、`postprovision`で認証用公開証明書2枚と入口設定を確認します。証明書のEntra登録とPortalアプリの登録後にGatewayを配備し、APIと製品の登録が成功したらPortalを配備します。
 
 初回構築では[空環境からの構築手順](docs/setup/05-build-infra.md)に沿って段階的に行います。標準APIは[API正本](apps/api-gateway/apis/)から解決します。[環境別params](docs/setup/04-params.md)には環境固有の入力を置きます。基盤に必要なWAF・監査ログの情報も同じ正本から準備します。環境別endpointを解決したAPI配列をparamsへ書き戻しません。
 

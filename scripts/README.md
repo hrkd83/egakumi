@@ -17,10 +17,10 @@
 ## 新規構築の順序
 
 1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、共通のテナントと構築対象を確認します。
-2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼び、[SQLユーザーの初期化](../docs/setup/05-build-infra.md#sqlユーザーを初期化する)まで実行します。
-3. [APIのEntraアプリ登録](../docs/setup/06-entra-api.md)から[Graph用アプリの登録](../docs/setup/09-entra-graph.md)まで順に進めます。[APIMのプロバイダー準備](../docs/setup/10-apim-providers.md)を行い、[Graph用のフェデレーション資格情報を登録・照合](../docs/setup/11-entra-graph-federation.md)します。
-4. [Gateway](../docs/setup/12-deploy-gateway.md)、[Portal](../docs/setup/13-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
-5. [受入確認](../docs/setup/14-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。
+2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼び、公開入口と本文監査を仕上げます。SQLユーザーとスキーマはGateway・Portalの配備工程で準備します。
+3. [APIのEntraアプリ登録](../docs/setup/06-entra-api.md)から順に進め、[Graph用アプリとAPIMの本人接続を準備](../docs/setup/09-entra-graph.md)します。
+4. [Gateway](../docs/setup/10-deploy-gateway.md)、[Portal](../docs/setup/11-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
+5. [受入確認](../docs/setup/12-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"

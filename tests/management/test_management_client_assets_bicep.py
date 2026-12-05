@@ -1,20 +1,14 @@
-"""Compile management-client assets and validate the infrastructure and app inventories."""
-import base64
+"""Validate management inventories from the compiled infrastructure and app outputs."""
 import copy
-import re
 import unittest
 
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.configuration_fixtures import public_parameters
 from tests.support.management_fixtures import client_core_outputs
 from tests.management.test_management_maintenance_rbac import MaintenanceExpression
-from tests.network.test_nsg_deployment_order import ancestors, dependency_graph, same_template
+from tests.network.test_nsg_deployment_order import dependency_graph
 from tests.network.test_fixed_nsg_validation import fixture_config
 from deployment.helpers import management_client_assets as assets
-from tests import REPOSITORY
-
-
-ROOT = REPOSITORY
 
 
 class ClientExpression(MaintenanceExpression):
@@ -33,9 +27,7 @@ def resolve(template, value, parameters):
 class ManagementClientBicepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = compile_bicep('infra/modules/management/management-maintenance-client.bicep')
         cls.core = compile_bicep('infra/main.bicep')
-        cls.network = compile_bicep('infra/modules/network/network.bicep')
         cls.credential_network = compile_bicep('infra/modules/network/credential-broker-network.bicep')
 
     def test_aca_dev_firewall_and_environment_use_the_same_constructed_region(self):
@@ -55,9 +47,10 @@ class ManagementClientBicepTests(unittest.TestCase):
         for module in environments:
             self.assertEqual(module['properties']['parameters']['location']['value'], network_region)
             resources = module['properties']['template']['resources']
-            environment, = [node for node in (resources.values() if isinstance(resources, dict) else resources)
-                            if node['type'].casefold() == 'microsoft.app/managedenvironments']
-            self.assertEqual(environment['location'], "[parameters('location')]")
+            for resource in resources.values() if isinstance(resources, dict) else resources:
+                if resource['type'].casefold() == 'microsoft.app/managedenvironments':
+                    with self.subTest(environment=resource['name']):
+                        self.assertEqual(resource['location'], "[parameters('location')]")
 
     def fixture(self):
         config = fixture_config()
@@ -87,42 +80,12 @@ class ManagementClientBicepTests(unittest.TestCase):
         state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}, 'outputs': outputs}
         return config, parameters, expected, state
 
-    def test_client_embeds_current_public_source_and_exact_constructed_inventory(self):
-        _, _, inventory, _ = self.fixture()
-        self.assertEqual(self.client['parameters']['inventory']['type'], 'secureObject')
-        resource, = self.client['resources']
-        self.assertEqual(resource['type'], 'Microsoft.Compute/virtualMachines/runCommands')
-        properties = resolve(self.client, resource['properties'],
-                             {'vmName': 'vm-fixture-mgmt', 'location': 'japaneast', 'tags': {}, 'inventory': inventory})
-        script = properties['source']['script']
-        embedded = dict(re.findall(r"export (CORE_MAINTENANCE_[A-Z_]+_B64)='([^']*)'", script))
-        self.assertEqual(base64.b64decode(embedded['CORE_MAINTENANCE_SOURCE_B64']).decode(),
-                         (ROOT / 'scripts/operations/management_client.py').read_text(encoding='utf-8'))
-        self.assertEqual(base64.b64decode(embedded['CORE_MAINTENANCE_REQUIREMENTS_B64']).decode().replace('\r\n', '\n'),
-                         (ROOT / 'scripts/operations/maintenance-requirements.txt').read_text(encoding='utf-8'))
-        import json
-        self.assertEqual(json.loads(base64.b64decode(embedded['CORE_MAINTENANCE_INVENTORY_B64'])), inventory)
-        self.assertFalse(properties['asyncExecution'])
-        self.assertTrue(properties['treatFailureAsDeploymentFailure'])
-        self.assertEqual(properties['timeoutInSeconds'], 1800)
-
     def test_initial_core_inventory_uses_actual_outputs_including_both_empty_databases(self):
         _, parameters, expected, _ = self.fixture()
         actual = resolve(self.core, self.core['outputs']['managementClientInventory']['value'], parameters)
         self.assertEqual(actual, expected)
         parameters['phase'] = 'monitoring'
         self.assertEqual(resolve(self.core, self.core['outputs']['managementClientInventory']['value'], parameters), {})
-
-    def test_core_client_waits_for_network_dns_and_guest_bootstrap(self):
-        graph, nodes = dependency_graph(self.core)
-        selected = [key for key, node in nodes.items()
-                    if same_template(node.get('properties', {}).get('template'), self.client)]
-        self.assertEqual(len(selected), 1)
-        predecessors = ancestors(graph, selected[0])
-        required = ('credential-network', 'credential-sql', 'audit-private-dns-link')
-        names = [node['name'] for key, node in nodes.items() if key in predecessors]
-        for suffix in required:
-            with self.subTest(suffix=suffix): self.assertTrue(any(suffix in name for name in names))
 
     def test_app_deployments_extend_the_constructed_core_inventory(self):
         config, parameters, _, state = self.fixture()
@@ -138,7 +101,7 @@ class ManagementClientBicepTests(unittest.TestCase):
         self.assertEqual(combined['sqlDatabases'], core['sqlDatabases'])
         self.assertEqual(combined['environments'], core['environments'])
 
-    def test_broker_firewall_has_only_routed_azure_and_package_traffic(self):
+    def test_broker_firewall_routes_https_to_the_approved_azure_endpoints(self):
         template = self.credential_network
         resource = template['resources']['rules']
         parameters = {'managementPrefix': '10.70.2.128/26',
@@ -148,14 +111,16 @@ class ManagementClientBicepTests(unittest.TestCase):
         from tests.network.test_nsg_rule_priorities import FixedExpression
         rules = FixedExpression('[true()]', template).resolve(resource['properties']['ruleCollections'], parameters)
         self.assertEqual([collection['name'] for collection in rules], ['credential-broker-azure'])
-        self.assertEqual({rule['ruleType'] for collection in rules for rule in collection['rules']}, {'ApplicationRule'})
-        build = next(rule for collection in rules for rule in collection['rules'] if rule['name'] == 'allow-mgmt-vm-python-build')
-        self.assertEqual(build['sourceAddresses'], [parameters['managementPrefix']])
-        self.assertTrue({'pypi.org', 'files.pythonhosted.org'} <= set(build['targetFqdns']))
-        self.assertEqual(build['protocols'], [{'protocolType': 'Https', 'port': 443}])
+        routes = rules[0]['rules']
+        self.assertEqual({item['name']: (item['sourceAddresses'], item['targetFqdns']) for item in routes}, {
+            'allow-aca-entra-login': ([parameters['portalPrefix'], parameters['brokerPrefix']],
+                                     ['login.microsoftonline.com']),
+            'allow-broker-arm': ([parameters['brokerPrefix']], ['management.azure.com']),
+        })
+        for item in routes:
+            self.assertEqual(item['ruleType'], 'ApplicationRule')
+            self.assertEqual(item['protocols'], [{'protocolType': 'Https', 'port': 443}])
         self.assertNotIn('condition', resource)
-        self.assertTrue({'azure.archive.ubuntu.com', 'archive.ubuntu.com', 'security.ubuntu.com'}
-                        <= set(self.network['variables']['linuxPackageFqdns']))
 
 
 if __name__ == '__main__': unittest.main()

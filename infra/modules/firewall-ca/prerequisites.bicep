@@ -10,9 +10,9 @@ param existingSubnetNames array
 var stem = '${configuration.environmentName}-${configuration.productName}'
 var location = configuration.location
 var tags = union(configuration.tags, {
-  product: configuration.productName
-  environment: configuration.environmentName
+  'azd-product': configuration.productName
   'azd-env-name': configuration.environmentName
+  deployment: 'bicep'
 })
 var svc = resourceGroup('rg-${stem}-svc')
 var nw = resourceGroup('rg-${stem}-nw')
@@ -24,10 +24,10 @@ module network './job-network.bicep' = {
   params: {
     resourceStem: stem
     location: location
-    ownershipTags: tags
+    ownershipTags: union(tags, { module: 'nw' })
     addressSpaces: configuration.network.addressSpaces
     privateEndpointSubnetPrefix: configuration.network.subnetPrefixes.pep
-    firewallCaSubnetPrefix: configuration.network.subnetPrefixes.firewallCa
+    firewallCaSubnetPrefix: configuration.network.subnetPrefixes.inspection
     createVirtualNetwork: createVirtualNetwork
     existingNetworkSecurityGroupNames: existingNetworkSecurityGroupNames
     existingRouteTableNames: existingRouteTableNames
@@ -37,12 +37,12 @@ module network './job-network.bicep' = {
 module portalIdentity '../container-apps/portal-identity.bicep' = {
   name: '${stem}-ca-prerequisite-portal-pull'
   scope: identity
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: union(tags, { module: 'id' }) }
 }
 module certificateIdentities '../certificates/certificate-identities.bicep' = {
   name: '${stem}-ca-prerequisite-certificate-ids'
   scope: identity
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: union(tags, { module: 'id' }) }
 }
 module registry '../container-apps/portal-registry.bicep' = {
   name: '${stem}-ca-prerequisite-registry'
@@ -50,7 +50,7 @@ module registry '../container-apps/portal-registry.bicep' = {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: union(tags, { module: 'svc' })
     pullIdentityId: portalIdentity.outputs.id
     pullIdentityPrincipalId: portalIdentity.outputs.principalId
     diagnosticSettingProperties: diagnosticSettingProperties
@@ -62,7 +62,7 @@ module certificateStorage '../certificates/certificate-storage.bicep' = {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: union(tags, { module: 'svc' })
     tenantId: configuration.tenantId
     vaultSkuName: configuration.services.vaultSkuName
     vaultRetentionDays: configuration.services.vaultRetentionDays
@@ -79,7 +79,7 @@ module registryLink '../network/registry-private-link.bicep' = {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: union(tags, { module: 'nw' })
     registryId: registry.outputs.id
     vnetId: network.outputs.virtualNetworkResourceId
     pepSubnetId: network.outputs.privateEndpointSubnetResourceId
@@ -91,7 +91,7 @@ module blobLink './certificate-blob-link.bicep' = {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: union(tags, { module: 'nw' })
     vnetId: network.outputs.virtualNetworkResourceId
     subnetId: network.outputs.privateEndpointSubnetResourceId
     storageId: certificateStorage.outputs.storageAccountId

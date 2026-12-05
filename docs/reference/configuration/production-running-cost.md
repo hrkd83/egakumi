@@ -1,6 +1,6 @@
 # 本番の概算月額
 
-**固定・最低構成の概算は月額約 23,300 USD。** `prod` の公開paramsに記入済みの容量で日本東部を730時間稼働させる場合の公開価格で、2026年11月28日時点の試算。APIMの12ユニットが約78%を占める。実契約の見積もりは、導入先の `capacity`、選択したリージョン、価格プランに合わせる。契約割引、予約割引、税、為替換算は含めていない。 [prodの公開params](../../../params/prod.example.json) · [サービス別の初期配備値](environment-capacity.md) · [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Azure料金計算ツール](https://azure.microsoft.com/ja-jp/pricing/calculator/)
+下表で金額を掲載する固定費は **月額約 23,200 USD**。日本東部で730時間稼働させる場合の2026年11月28日時点の価格を使う。現行構成の見積もりには、Windows 管理 VM、ビルドワーカーと管理経路の料金も導入先の `capacity`、リージョン、価格プランに合わせて計上する。契約割引、予約割引、税、為替換算は個別に扱う。 [prodの公開params](../../../params/prod.example.json) · [サービス別の初期配備値](environment-capacity.md) · [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices) · [Azure料金計算ツール](https://azure.microsoft.com/ja-jp/pricing/calculator/)
 
 ## 一定の構成で発生する費用
 
@@ -11,11 +11,11 @@
 | Azure Firewall Premium | 1基 × 1.75 USD/時間。TLS検査・IDPSを使う。処理GBは別。 [Azure Firewallの料金](https://azure.microsoft.com/ja-jp/pricing/details/azure-firewall/) | 1,278 |
 | Azure SQL Broker DB | GP Gen5 4 vCoreの0.68802 USD/時間＋ゾーン冗長0.412812 USD/時間。設定32 GBとトランザクションログ分30% × 0.276 USD/GB月。 [SQL単一DBの料金](https://azure.microsoft.com/ja-jp/pricing/details/azure-sql-database/single/) · [ストレージの課金](https://learn.microsoft.com/en-us/azure/azure-sql/database/service-tiers-sql-database-vcore#data-and-log-storage) | 815 |
 | Azure SQL Portal認証DB | GP Gen5 2 vCoreの0.34401 USD/時間。設定32 GBとログ分30% × 0.138 USD/GB月。論理サーバーの別料金なし。 [SQL単一DBの料金](https://azure.microsoft.com/ja-jp/pricing/details/azure-sql-database/single/) | 257 |
-| 管理VM・OSディスク | Linux D2as v6を0.118 USD/時間、E10 Standard SSD LRS（128 GiB）を9.60 USD/月とする。 [Linux VMの料金](https://azure.microsoft.com/ja-jp/pricing/details/virtual-machines/linux/) · [Managed Diskの料金](https://azure.microsoft.com/ja-jp/pricing/details/managed-disks/) | 96 |
+| 管理VM・OSディスク | Windows Server の VM サイズと稼働時間、OS ディスクの構成を指定して見積もる。 [Windows VMの料金](https://azure.microsoft.com/ja-jp/pricing/details/virtual-machines/windows/) · [Managed Diskの料金](https://azure.microsoft.com/ja-jp/pricing/details/managed-disks/) | 個別見積 |
 | Container Registry Premium | 1個を1.6666 USD/日。追加ストレージとレプリカは別。 [ACRの料金](https://azure.microsoft.com/ja-jp/pricing/details/container-registry/) | 51 |
 | Private Endpoint・IP・DNS・ACAの管理ネットワーク | Private Endpoint 9個 × 0.01 USD/時、Standard IPv4 6個 × 0.005 USD/時、ACA管理のStandard LB 3基 × 0.025 USD/時を目安とする。Private DNS 10ゾーン × 0.50 USD/月。 [Private Link](https://azure.microsoft.com/ja-jp/pricing/details/private-link/) · [IPアドレス](https://azure.microsoft.com/ja-jp/pricing/details/ip-addresses/) · [Load Balancer](https://azure.microsoft.com/ja-jp/pricing/details/load-balancer/) · [DNS](https://azure.microsoft.com/ja-jp/pricing/details/dns/) · [ACAの管理リソース](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#managed-resources) | 約147 |
 | Azure Monitorのログ検索アラート | ワークスペース対象の5分間隔、6件 × 1.50 USD/月。 [Azure Monitorの料金](https://azure.microsoft.com/ja-jp/pricing/details/monitor/) | 9 |
-| **小計** | 端数は合計後に丸める | **約23,300** |
+| **掲載金額の小計** | 端数は合計後に丸める | **約23,200** |
 
 Private EndpointはFoundry、Key Vault 3用途、監査Blob 2用途、証明書状態Blob、ACR、SQL。Standard IPv4はApp Gateway、Firewall、APIMの管理面、ACAの管理ネットワーク3環境分を計上。Private DNSはFoundryの3ゾーン、Key Vault、Blob、ACR、SQL、APIM、Portal用ACA、Broker用ACA。メトリックアラートは最初の10時系列/月が無料で、超過分は0.10 USD/時系列・月。App Gateway等のディメンション展開と、同じサブスクリプションの無料枠消費で変動する。事前準備の公開DNSゾーン、社内のハブ回線、Firewall中間CA用の持ち込みVault、Entraライセンスは共用費用として導入先で計上する。 [Azure Monitorの料金](https://azure.microsoft.com/ja-jp/pricing/details/monitor/)
 

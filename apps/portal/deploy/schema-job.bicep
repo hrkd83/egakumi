@@ -1,5 +1,6 @@
 // 配備時だけ手動実行するSQL初期化ジョブです。アプリにはDDL権限を付けません。
 targetScope = 'resourceGroup'
+import { repositoryReaderRole, repositoryReadCondition } from '../../../infra/modules/container-apps/registry-abac.bicep'
 param stem string
 param location string
 param tags object
@@ -13,11 +14,17 @@ param database string
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' existing = { name: environmentName }
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
 // CMを使わない環境でもジョブが取得できます。同じIDの既存割り当ては再利用します。
-var acrPull = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+var repositoryReader = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', repositoryReaderRole)
 resource schemaImageAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, schemaIdentity.principalId, acrPull)
+  name: guid(registry.id, schemaIdentity.principalId, repositoryReader)
   scope: registry
-  properties: { roleDefinitionId: acrPull, principalId: schemaIdentity.principalId, principalType: 'ServicePrincipal' }
+  properties: {
+    roleDefinitionId: repositoryReader
+    principalId: schemaIdentity.principalId
+    principalType: 'ServicePrincipal'
+    conditionVersion: '2.0'
+    condition: repositoryReadCondition(['portal'])
+  }
 }
 var variables = {
   NODE_ENV: 'production'

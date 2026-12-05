@@ -19,7 +19,7 @@ class GatewayCleanupTests(unittest.TestCase):
                     self.base + "containerApps/ca-test-fixture-credentials"]
         self.resources = {resource_id: {"id": resource_id, "name": resource_id.rsplit('/', 1)[-1],
                           "type": "Microsoft.App/" + resource_id.split("/")[-2],
-                          "location": "Japan East", "tags": {"product": "fixture", "environment": "test"},
+                          "location": "Japan East", "tags": {"azd-product": "fixture", "azd-env-name": "test"},
                           "properties": {"environmentId" if "/jobs/" in resource_id else "managedEnvironmentId":
                                          self.environment}}
                           for resource_id in self.ids}

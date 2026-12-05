@@ -81,7 +81,7 @@ class PortalCleanupTests(unittest.TestCase):
         self.application_id = self.base.svc_rg + "/providers/Microsoft.App/containerApps/ca-test-egakumi-portal"
         self.environment_id = self.base.svc_rg + "/providers/Microsoft.App/managedEnvironments/cae-test-egakumi"
         self.nw_rg = f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{self.config['resourceGroupNames']['nw']}"
-        self.subnet_id = self.nw_rg + "/providers/Microsoft.Network/virtualNetworks/vnet-test-egakumi/subnets/PortalSubnet"
+        self.subnet_id = self.nw_rg + "/providers/Microsoft.Network/virtualNetworks/vnet-test-egakumi/subnets/portal"
         self.managed_rg = f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/ME-fixture-portal"
         self.lb_ip_id = self.managed_rg + "/providers/Microsoft.Network/loadBalancers/fixture/frontendIPConfigurations/private-ip"
         self.state["outputs"]["portal"] = self.portal_output()
@@ -94,7 +94,7 @@ class PortalCleanupTests(unittest.TestCase):
                 "environmentResourceGroup": self.config["resourceGroupNames"]["svc"]}
 
     def transport(self, **options):
-        own_tags = {"product": "egakumi", "environment": "test"}
+        own_tags = {"azd-product": "egakumi", "azd-env-name": "test"}
         resources = {
             self.application_id: {"id": self.application_id, "name": "ca-test-egakumi-portal", "type": "Microsoft.App/containerApps",
                 "location": "Japan East", "tags": copy.deepcopy(own_tags),
@@ -103,7 +103,7 @@ class PortalCleanupTests(unittest.TestCase):
                 "location": "japaneast", "tags": copy.deepcopy(own_tags),
                 "properties": {"vnetConfiguration": {"infrastructureSubnetId": self.subnet_id, "internal": True},
                                "infrastructureResourceGroup": "ME-fixture-portal", "provisioningState": "Succeeded"}},
-            self.subnet_id: {"id": self.subnet_id, "name": "PortalSubnet", "type": "Microsoft.Network/virtualNetworks/subnets",
+            self.subnet_id: {"id": self.subnet_id, "name": "portal", "type": "Microsoft.Network/virtualNetworks/subnets",
                 "properties": {"ipConfigurations": [{"id": self.lb_ip_id}],
                     "serviceAssociationLinks": [{"id": self.subnet_id + "/serviceAssociationLinks/fixture-app"}]}},
             self.managed_rg: {"id": self.managed_rg, "name": "ME-fixture-portal"},
@@ -159,7 +159,7 @@ class PortalCleanupTests(unittest.TestCase):
         model_transport = self.base.model_transport(count=1)
         transport.resources.update(model_transport.resources)
         # 拒否は最初の所有検査で起こるため、Foundryの一覧処理に入ってはいけない。
-        transport.resources[self.environment_id]["tags"]["product"] = "foreign"
+        transport.resources[self.environment_id]["tags"]["azd-product"] = "foreign"
         self.assert_error("portal-owner-mismatch", transport)
         self.assertFalse(transport.mutations())
         self.assertFalse(any(c["id"].endswith("/deployments") for c in transport.calls))
@@ -177,7 +177,7 @@ class PortalCleanupTests(unittest.TestCase):
                     resource_id = self.base.svc_rg + '/providers/Microsoft.App/jobs/' + name
                     transport.resources[resource_id] = {'id': resource_id, 'name': name, 'type': 'Microsoft.App/jobs',
                         'location': self.config['location'],
-                        'tags': {'product': self.config['productName'], 'environment': self.config['environmentName']},
+                        'tags': {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']},
                         'properties': {'environmentId': self.environment_id}}
                     jobs.append(resource_id)
                 result = self.pre(transport)
@@ -192,7 +192,7 @@ class PortalCleanupTests(unittest.TestCase):
         resource_id = self.base.svc_rg + '/providers/Microsoft.App/jobs/' + name
         transport.resources[resource_id] = {'id': resource_id, 'name': name, 'type': 'Microsoft.App/jobs',
             'location': self.config['location'],
-            'tags': {'product': 'foreign', 'environment': self.config['environmentName']},
+            'tags': {'azd-product': 'foreign', 'azd-env-name': self.config['environmentName']},
             'properties': {'environmentId': self.environment_id}}
         self.assert_error('portal-owner-mismatch', transport)
         self.assertFalse(transport.mutations())
@@ -202,8 +202,8 @@ class PortalCleanupTests(unittest.TestCase):
                  ("name", lambda r: r.update(name=r["name"] + "-foreign")),
                  ("type", lambda r: r.update(type="Microsoft.Network/virtualNetworks")),
                  ("location", lambda r: r.update(location="eastus2")),
-                 ("product", lambda r: r["tags"].update(product="other")),
-                 ("environment", lambda r: r["tags"].update(environment="production")))
+                 ("product", lambda r: r["tags"].update({'azd-product': "other"})),
+                 ("environment", lambda r: r["tags"].update({'azd-env-name': "production"})))
         for target in (self.application_id, self.environment_id):
             for label, mutation in cases:
                 with self.subTest(target=target, mismatch=label):
@@ -385,7 +385,7 @@ class PortalCleanupTests(unittest.TestCase):
                 environment = transport.resources[self.environment_id]
                 environment["properties"]["provisioningState"] = "ScheduledForDelete"
                 if bad_owner:
-                    environment["tags"]["environment"] = "foreign-fixture"
+                    environment["tags"]["azd-env-name"] = "foreign-fixture"
                 else:
                     environment["properties"]["vnetConfiguration"]["infrastructureSubnetId"] = self.subnet_id + "-foreign"
                 self.assert_error("portal-owner-mismatch" if bad_owner else "portal-binding-mismatch", transport)
@@ -518,7 +518,7 @@ class PortalCleanupTests(unittest.TestCase):
         def replace_owner_during_delete(method, path, *, body=None, headers=None):
             target = urlsplit(path).path
             if method == "GET" and target == self.application_id and target in transport.pending:
-                transport.resources[target]["tags"]["environment"] = "foreign"
+                transport.resources[target]["tags"]["azd-env-name"] = "foreign"
             return original_request(method, path, body=body, headers=headers)
 
         transport.request = replace_owner_during_delete

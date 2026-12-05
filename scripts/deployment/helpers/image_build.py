@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import tarfile
 
-from operations.management_client import IMDS_ORIGIN
+from .build_worker import IMDS_ORIGIN
 
 
 def source_bundle(sources):
@@ -46,9 +46,9 @@ def render_private_build_script(root, config, target, data, source_hash, build_t
         raise ValueError("Image build script is not an approved regular file")
     script = path.read_text(encoding="utf-8")
     values = {
-        "__REGISTRY__": target["registryServer"], "__TENANT__": config["tenantId"],
+        "__REGISTRY__": target["registryServer"],
         "__SOURCE_BASE64__": base64.b64encode(data).decode(), "__SOURCE_SHA256__": source_hash,
-        "__BUILD_TAG__": build_tag, "__IMDS_ORIGIN__": IMDS_ORIGIN, "__IMAGE_REPOSITORY__": repository,
+        "__BUILD_TAG__": build_tag, "__IMAGE_REPOSITORY__": repository,
         "__RESULT_MARKER__": marker, "__REQUIRED_SOURCE_NAMES__": repr(tuple(sorted(names))),
         "__STARTUP_CHECK__": startup_check,
     }
@@ -59,19 +59,39 @@ def render_private_build_script(root, config, target, data, source_hash, build_t
     return script
 
 
-def build_targets(config, state, *, output, command):
-    """配備記録を照合し、構築に使う管理VMとACRの完全なIDを返す。"""
+def render_private_push_script(root, config, target, source_hash, build_tag, image_id, *, marker):
+    values = {
+        "__REGISTRY__": (target["registryServer"], r"[a-z0-9]+\.azurecr\.io"),
+        "__TENANT__": (config["tenantId"], r"[0-9a-fA-F-]{36}"),
+        "__SOURCE_SHA256__": (source_hash, r"[0-9a-f]{64}"),
+        "__BUILD_TAG__": (build_tag, r"build-[0-9a-f]{32}"),
+        "__IMAGE_REPOSITORY__": (target["repository"], r"[a-z0-9-]+"),
+        "__RESULT_MARKER__": (marker, r"[A-Z_]+="),
+        "__LOCAL_IMAGE_ID__": (image_id, r"sha256:[0-9a-f]{64}"),
+    }
+    if any(not re.fullmatch(pattern, value) for value, pattern in values.values()):
+        raise ValueError("Invalid private image push inputs")
+    path = Path(root).resolve() / "infra/guest/push-private-image.sh"
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError("Image push script is not an approved regular file")
+    script = path.read_text(encoding="utf-8").replace("__IMDS_ORIGIN__", IMDS_ORIGIN)
+    for key, (value, _) in values.items():
+        if key not in script:
+            raise ValueError("Image push script is missing a protected template marker")
+        script = script.replace(key, value)
+    return script
+
+
+def build_targets(config, state, *, output, repository):
+    """配備記録を照合し、専用ワーカーが書き込むACRとリポジトリを返す。"""
     base = '/subscriptions/' + config['subscriptionId']
     groups, stem = config['resourceGroupNames'], config['resourceStem']
-    vm_id = base + '/resourceGroups/' + groups['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + stem + '-mgmt'
     registry = 'acr' + stem.replace('-', '')
-    if (state['outputs'][output]['registryName'] != registry
-            or state['outputs'].get('managementVm', {}).get('id', '').lower() != vm_id.lower()):
-        raise ValueError('Infrastructure outputs do not identify the configured management VM and registry')
-    return {'vmId': vm_id,
-            'registryId': base + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.ContainerRegistry/registries/' + registry,
+    if state['outputs'][output]['registryName'] != registry:
+        raise ValueError('Infrastructure outputs do not identify the configured build registry')
+    return {'registryId': base + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.ContainerRegistry/registries/' + registry,
             'registryServer': registry + '.azurecr.io',
-            'commandId': vm_id + '/runCommands/' + command}
+            'repository': repository}
 
 
 def read_build_receipt(path):
@@ -82,9 +102,18 @@ def read_build_receipt(path):
     return receipt if isinstance(receipt, dict) else {}
 
 
-def owned_build_command(command_id, prefix):
-    return isinstance(command_id, str) and (command_id == prefix
-        or re.fullmatch(re.escape(prefix) + r'-[0-9a-f]{12}', command_id) is not None)
+def ensure_private_registry(registry):
+    """ビルドと ACA pull に必要な非公開ACRの設定を照合する。"""
+    properties = registry.get('properties') or {}
+    policy = (properties.get('policies') or {}).get('azureADAuthenticationAsArmPolicy') or {}
+    if (registry.get('sku', {}).get('name') != 'Premium'
+            or properties.get('publicNetworkAccess') != 'Disabled'
+            or properties.get('networkRuleBypassOptions') != 'None'
+            or properties.get('adminUserEnabled') is not False or properties.get('anonymousPullEnabled') is not False
+            or properties.get('dataEndpointEnabled') is not True
+            or str(properties.get('roleAssignmentMode', '')).casefold() != 'abacrepositorypermissions'
+            or str(policy.get('status', '')).casefold() != 'enabled'):
+        raise ValueError('The private registry requires the configured data endpoints, repository permissions and ARM audience')
 
 
 def registry_generation(registry, targets):
@@ -110,29 +139,29 @@ def registry_generation(registry, targets):
 
 def current_registry_generation(transport, targets):
     """再利用直前に対象ACRだけを読み、403や不明状態をキャッシュmissにしない。"""
-    response = transport.request('GET', targets['registryId'] + '?api-version=2023-07-01')
+    response = transport.request('GET', targets['registryId'] + '?api-version=2025-11-01')
     if not isinstance(response, dict):
         raise ValueError('Registry generation read could not be verified')
     if response.get('statusCode') == 404:
         return None
     if response.get('statusCode') != 200:
         raise ValueError('Registry generation read could not be verified')
+    ensure_private_registry(response.get('body'))
     return registry_generation(response.get('body'), targets)
 
 
-def reusable_digest(receipt, source_hash, command_prefix, *, registry_generation):
+def reusable_digest(receipt, source_hash, repository, *, registry_generation):
     """同じソースを構築し、一時権限の回収まで完了した記録だけを認める。"""
     if (not isinstance(registry_generation, dict) or receipt.get('registryGeneration') != registry_generation
             or receipt.get('status') != 'built' or receipt.get('sourceSha256') != source_hash
-            or not owned_build_command(receipt.get('commandId'), command_prefix)
+            or receipt.get('workerPurpose') != repository
             or receipt.get('temporaryResourcesRemoved') is not True
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', str(receipt.get('imageDigest', '')))):
         return None
     return receipt['imageDigest']
 
 
-def parse_build_result(view, source_hash, *, marker, label):
-    """専用マーカー・実行結果・ソースhash・不変digestをまとめて照合する。"""
+def _read_stage_result(view, *, marker, label):
     values = []
     for line in view.get('output', '').splitlines():
         if line.startswith(marker):
@@ -140,12 +169,27 @@ def parse_build_result(view, source_hash, *, marker, label):
                 values.append(json.loads(line[len(marker):]))
             except ValueError:
                 pass
-    value = values[-1] if values else {}
-    if view.get('executionState') != 'Succeeded' or view.get('exitCode') != 0:
+    value = values[-1] if values and isinstance(values[-1], dict) else {}
+    if (view.get('executionState') != 'Succeeded' or type(view.get('exitCode')) is not int
+            or view['exitCode'] != 0):
         stage = value.get('stage', 'managed-run-command')
         if not isinstance(stage, str) or not re.fullmatch(r'[a-z-]+', stage):
             stage = 'managed-run-command'
         raise ValueError(label + ' image build failed at ' + stage)
+    return value
+
+
+def parse_local_build_result(view, source_hash, *, marker, label):
+    value = _read_stage_result(view, marker=marker, label=label)
+    image_id = value.get('imageId', '')
+    if (value.get('status') != 'local-image' or value.get('sourceSha256') != source_hash
+            or not isinstance(image_id, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id)):
+        raise ValueError(label + ' image build did not return a verified local image ID')
+    return image_id
+
+
+def parse_build_result(view, source_hash, *, marker, label):
+    value = _read_stage_result(view, marker=marker, label=label)
     if (value.get('status') != 'built' or value.get('sourceSha256') != source_hash
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', str(value.get('imageDigest', '')))):
         raise ValueError(label + ' image build did not return a verified digest')

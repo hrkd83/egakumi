@@ -1,7 +1,6 @@
 """Compile actual deployment payloads with Windows line endings and cloud URLs.
 
-Only local compilation, shell syntax checks and a harmless shebang probe run.
-No guest setup, cloud deployment, credential handling or host service changes run.
+Only local compilation and a parser-only PowerShell check run.
 """
 import json
 import os
@@ -34,19 +33,17 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
         cls.templates = {}
         templates = {
             "management-audit": "infra/modules/management/management-audit.bicep",
-            "management-host-time": "infra/modules/management/management-host-time.bicep",
             "portal-network": "infra/modules/network/portal-network.bicep",
         }
         with tempfile.TemporaryDirectory(prefix="core-guest-payloads-") as folder:
             root = Path(folder)
             network = "infra/modules/network"
             shutil.copytree(CORE / network, root / network)
-            for name in ("management-audit", "management-host-time"):
-                target = root / templates[name]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(CORE / templates[name], target)
+            target = root / templates["management-audit"]
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(CORE / templates["management-audit"], target)
             (root / "infra/guest").mkdir()
-            guest = "infra/guest/configure-audit.sh"
+            guest = "infra/guest/configure-management-windows.ps1"
             content = (CORE / guest).read_bytes().replace(b"\r\n", b"\n")
             for newline in (b"\n", b"\r\n"):
                 (root / guest).write_bytes(content.replace(b"\n", newline))
@@ -59,7 +56,7 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
                     )
                     if result.returncode:
                         raise AssertionError(result.stderr)
-                    cls.templates[newline, name] = json.loads(output.read_text())
+                    cls.templates[newline, name] = json.loads(output.read_text(encoding="utf-8"))
 
     @staticmethod
     def payload(template, expression, login_endpoint="https://login.microsoftonline.com/"):
@@ -68,43 +65,40 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
              "agwPrefix": "<APPGW_SUBNET_PREFIX>", "azureLoginEndpoint": login_endpoint})
 
 
-    def test_actual_run_command_scripts_are_lf_and_have_a_working_linux_shebang(self):
-        for newline in (b"\n", b"\r\n"):
-            for name in ("management-audit", "management-host-time"):
-                with self.subTest(source_newline=newline, module=name):
-                    template = self.templates[newline, name]
-                    command, = [item for item in template["resources"]
-                                if item["type"] == "Microsoft.Compute/virtualMachines/runCommands"]
-                    script = self.payload(template, command["properties"]["source"]["script"])
-                    self.assertNotIn("\r", script)
-                    self.assertIn(script.partition("\n")[0], ("#!/usr/bin/env bash", "#!/bin/bash"))
-                    syntax = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True)
-                    self.assertEqual(syntax.returncode, 0, syntax.stderr)
-                    if os.name != "nt":
-                        # Preserve the emitted shebang bytes; execute no guest setup commands.
-                        with tempfile.TemporaryDirectory(prefix="core-shebang-") as folder:
-                            probe = Path(folder) / "probe"
-                            probe.write_bytes((script[:script.index("\n") + 1] + "printf 'ready\\n'\n").encode())
-                            probe.chmod(0o700)
-                            result = subprocess.run([str(probe)], capture_output=True, text=True, timeout=5)
-                            self.assertEqual(result.returncode, 0, result.stderr)
-                            self.assertEqual(result.stdout, "ready\n")
-
-    def test_host_time_only_payload_shares_the_audit_script_with_one_fixed_mode_change(self):
+    def test_windows_run_command_configures_the_named_bootstrap_account(self):
+        expected = (CORE / "infra/guest/configure-management-windows.ps1").read_text(encoding="utf-8")
         for newline in (b"\n", b"\r\n"):
             with self.subTest(source_newline=newline):
-                scripts = {}
-                for name in ("management-audit", "management-host-time"):
-                    template = self.templates[newline, name]
-                    command, = [item for item in template["resources"]
-                                if item["type"] == "Microsoft.Compute/virtualMachines/runCommands"]
-                    scripts[name] = self.payload(template, command["properties"]["source"]["script"])
-                mode = "readonly core_host_time_only=false"
-                self.assertEqual(scripts["management-audit"].count(mode), 1)
-                self.assertEqual(scripts["management-host-time"], scripts["management-audit"].replace(
-                    mode, "readonly core_host_time_only=true"))
-                self.assertEqual(set(self.templates[newline, "management-host-time"]["parameters"]),
-                                 {"vmName", "location", "tags"})
+                template = self.templates[newline, "management-audit"]
+                command, = [item for item in template["resources"]
+                            if item["type"] == "Microsoft.Compute/virtualMachines/runCommands"]
+                properties = command["properties"]
+                self.assertIn("configure-windows-management", command["name"])
+                self.assertFalse(properties["asyncExecution"])
+                self.assertTrue(properties["treatFailureAsDeploymentFailure"])
+                self.assertEqual(properties["parameters"], [
+                    {"name": "AdminUsername", "value": "[parameters('adminUsername')]"},
+                ])
+                self.assertNotIn("protectedParameters", properties)
+                self.assertEqual(self.payload(template, properties["source"]["script"]), expected)
+
+    def test_powershell_payload_parses_without_running_guest_commands(self):
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if not powershell:
+            self.skipTest("PowerShell parser not installed")
+        template = self.templates[b"\n", "management-audit"]
+        command, = [item for item in template["resources"]
+                    if item["type"] == "Microsoft.Compute/virtualMachines/runCommands"]
+        script = self.payload(template, command["properties"]["source"]["script"])
+        parser = (
+            "$tokens = $null; $errors = $null; "
+            "[void][System.Management.Automation.Language.Parser]::ParseInput("
+            "[Console]::In.ReadToEnd(), [ref] $tokens, [ref] $errors); "
+            "if ($errors.Count) { $errors | ForEach-Object Message; exit 1 }"
+        )
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", parser],
+                                input=script, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_portal_firewall_uses_hosts_without_url_separators_in_each_cloud(self):
         template = self.templates[b"\n", "portal-network"]

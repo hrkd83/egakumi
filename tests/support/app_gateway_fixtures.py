@@ -26,7 +26,7 @@ def app_gateway_fixture():
         "type": "Microsoft.Network/applicationGateways",
         "etag": '"v1"',
         "location": "japaneast",
-        "tags": {"layer": "nw"},
+        "tags": {"module": "nw"},
         "identity": {
             "type": "UserAssigned", "principalId": "readonly", "tenantId": "readonly",
             "userAssignedIdentities": {identity: {"principalId": "readonly", "clientId": "readonly"}},

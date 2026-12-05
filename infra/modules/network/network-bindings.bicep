@@ -50,6 +50,8 @@ param eventHubPrivateIps array = []
 @minLength(1)
 @description('管理 VM の確定済みプライベート IP。運用操作と内部接続の通信元・宛先に使います。')
 param managementPrivateIp string
+@description('既設の承認済み踏み台からの RDP を使う場合の IPv4 CIDR。専用 Bastion を作る構成では空。')
+param rdpSourceCidrs array = []
 @description('構築したAppGWの公開IP。ACAから通常HTTPSの入口へ戻る送信先。')
 param appGatewayPublicIpAddress string
 
@@ -66,8 +68,8 @@ func denyRule(direction string, priority int) object => {
 
 var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 var auditPriorities = loadJsonContent('nsg/audit-rules.json').groups
-var auditEnabled = contains(subnetPrefixes, 'audit')
-var nsgKeys = concat(['agw', 'apim', 'pep', 'management', 'portal', 'broker'], auditEnabled ? ['audit'] : [])
+var auditEnabled = contains(subnetPrefixes, 'relay')
+var nsgKeys = concat(['agw', 'apim', 'pep', 'management', 'portal', 'broker'], auditEnabled ? ['relay', 'index'] : [])
 var eventHubAddresses = map(eventHubPrivateIps, ip => '${ip}/32')
 var auditArchiveAddresses = map(auditPlatformBlobPrivateIps, ip => '${ip}/32')
 
@@ -76,11 +78,11 @@ var rulesByNsg = [
   [
     allowRule('allow-firewall-public-https-ingress', nsgPriorities.groups.agw.rules['allow-firewall-public-https-ingress'].priority, 'Inbound', 'Tcp', ['${firewallPublicIpAddress}/32'], [subnetPrefixes.agw], ['443'])
     auditEnabled
-      ? allowRule('allow-audit-https-egress', auditPriorities.agw['allow-audit-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], ['${auditPrivateIp}/32'], ['443'])
+      ? allowRule('allow-relay-https-egress', auditPriorities.agw['allow-relay-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], ['${auditPrivateIp}/32'], ['443'])
       : allowRule('allow-apim-https-egress', nsgPriorities.groups.agw.rules['allow-apim-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.agw], ['${apimPrivateIp}/32'], ['443'])
   ]
   concat(auditEnabled ? [] : [
-    allowRule('allow-mgmt-vm-https-ingress', nsgPriorities.groups.apim.rules['allow-mgmt-vm-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], [subnetPrefixes.apim], ['443'])
+    allowRule('allow-management-https-ingress', nsgPriorities.groups.apim.rules['allow-management-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], [subnetPrefixes.apim], ['443'])
   ], [
     allowRule('allow-foundry-https-egress', nsgPriorities.groups.apim.rules['allow-foundry-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-key-vault-https-egress', nsgPriorities.groups.apim.rules['allow-key-vault-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.apim], apimVaultAddresses, ['443'])
@@ -89,14 +91,14 @@ var rulesByNsg = [
     allowRule('allow-apim-foundry-https-ingress', nsgPriorities.groups.pep.rules['allow-apim-foundry-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-apim-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-apim-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.apim], apimVaultAddresses, ['443'])
     allowRule('allow-broker-apim-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-broker-apim-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.broker], apimVaultAddresses, ['443'])
-    allowRule('allow-aca-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-aca-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.portal, subnetPrefixes.broker], coreVaultAddresses, ['443'])
-    allowRule('allow-mgmt-vm-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], maintenanceVaultAddresses, ['443'])
-    allowRule('allow-mgmt-vm-foundry-https-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-foundry-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
-    allowRule('allow-mgmt-vm-audit-platform-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditPlatformBlobPrivateIps, ip => '${ip}/32'), ['443'])
-    allowRule('allow-mgmt-vm-audit-foundry-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-mgmt-vm-audit-foundry-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
+    allowRule('allow-portal-broker-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-portal-broker-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.portal, subnetPrefixes.broker], coreVaultAddresses, ['443'])
+    allowRule('allow-management-key-vault-https-ingress', nsgPriorities.groups.pep.rules['allow-management-key-vault-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], maintenanceVaultAddresses, ['443'])
+    allowRule('allow-management-foundry-https-ingress', nsgPriorities.groups.pep.rules['allow-management-foundry-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
+    allowRule('allow-management-audit-platform-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-management-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditPlatformBlobPrivateIps, ip => '${ip}/32'), ['443'])
+    allowRule('allow-management-audit-foundry-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-management-audit-foundry-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
   ], auditEnabled ? [
-    allowRule('allow-audit-event-hubs-https-ingress', auditPriorities.pep['allow-audit-event-hubs-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.audit], eventHubAddresses, ['443'])
-    allowRule('allow-audit-platform-blob-https-ingress', auditPriorities.pep['allow-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.audit], auditArchiveAddresses, ['443'])
+    allowRule('allow-relay-event-hubs-https-ingress', auditPriorities.pep['allow-relay-event-hubs-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.relay], eventHubAddresses, ['443'])
+    allowRule('allow-index-audit-platform-blob-https-ingress', auditPriorities.pep['allow-index-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.index], auditArchiveAddresses, ['443'])
   ] : [])
   concat(auditEnabled ? [] : [
     allowRule('allow-apim-https-egress', nsgPriorities.groups.management.rules['allow-apim-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], [subnetPrefixes.apim], ['443'])
@@ -107,7 +109,7 @@ var rulesByNsg = [
     allowRule('allow-audit-foundry-blob-https-egress', nsgPriorities.groups.management.rules['allow-audit-foundry-blob-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
   ])
   [
-    allowRule('allow-appgw-https-egress', nsgPriorities.groups.portal.rules['allow-appgw-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], ['${appGatewayPublicIpAddress}/32'], ['443'])
+    allowRule('allow-agw-https-egress', nsgPriorities.groups.portal.rules['allow-agw-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], ['${appGatewayPublicIpAddress}/32'], ['443'])
     allowRule('allow-key-vault-https-egress', nsgPriorities.groups.portal.rules['allow-key-vault-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], coreVaultAddresses, ['443'])
   ]
   [
@@ -115,9 +117,11 @@ var rulesByNsg = [
     allowRule('allow-apim-key-vault-https-egress', nsgPriorities.groups.broker.rules['allow-apim-key-vault-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.broker], apimVaultAddresses, ['443'])
   ]
   auditEnabled ? [
-    allowRule('allow-apim-https-egress', auditPriorities.audit['allow-apim-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], ['${apimPrivateIp}/32'], ['443'])
-    allowRule('allow-event-hubs-https-egress', auditPriorities.audit['allow-event-hubs-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], eventHubAddresses, ['443'])
-    allowRule('allow-audit-platform-blob-https-egress', auditPriorities.audit['allow-audit-platform-blob-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.audit], auditArchiveAddresses, ['443'])
+    allowRule('allow-apim-https-egress', auditPriorities.relay['allow-apim-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.relay], ['${apimPrivateIp}/32'], ['443'])
+    allowRule('allow-event-hubs-https-egress', auditPriorities.relay['allow-event-hubs-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.relay], eventHubAddresses, ['443'])
+  ] : []
+  auditEnabled ? [
+    allowRule('allow-audit-platform-blob-https-egress', auditPriorities.index['allow-audit-platform-blob-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.index], auditArchiveAddresses, ['443'])
   ] : []
 ]
 
@@ -136,11 +140,12 @@ resource dynamicSecurityRules 'Microsoft.Network/networkSecurityGroups/securityR
   properties: entry.rule.properties
 }]
 
-module managementBastionSsh 'management-bastion-ssh.bicep' = if (contains(subnetPrefixes, 'bastion')) {
-  name: '${resourcePrefix}-management-bastion-ssh'
+var managementRdpSources = contains(subnetPrefixes, 'bastion') ? [subnetPrefixes.bastion] : rdpSourceCidrs
+module managementRdp 'management-rdp.bicep' = if (!empty(managementRdpSources)) {
+  name: '${resourcePrefix}-management-rdp'
   params: {
     managementNsgName: nsgNames.management
-    bastionSubnetPrefix: subnetPrefixes.bastion
+    sourceCidrs: managementRdpSources
     managementPrivateIp: managementPrivateIp
   }
   dependsOn: [dynamicSecurityRules]
@@ -160,7 +165,7 @@ var terminalRules = [
 resource terminalSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = [for entry in terminalRules: {
   parent: nsgs[entry.nsgIndex]
   name: entry.rule.name
-  dependsOn: [dynamicSecurityRules, managementBastionSsh]
+  dependsOn: [dynamicSecurityRules, managementRdp]
   properties: entry.rule.properties
 }]
 
@@ -172,7 +177,7 @@ resource agwRouteTable 'Microsoft.Network/routeTables@2025-01-01' existing = {
 // VIP の /32 だけ Firewall を経由させます。AppGW のデフォルトルート全体は変更しません。
 resource agwToApi 'Microsoft.Network/routeTables/routes@2025-01-01' = {
   parent: agwRouteTable
-  name: auditEnabled ? 'audit-via-firewall' : 'apim-via-firewall'
+  name: auditEnabled ? 'relay-via-firewall' : 'apim-via-firewall'
   properties: {
     addressPrefix: '${auditEnabled ? auditPrivateIp : apimPrivateIp}/32'
     nextHopType: 'VirtualAppliance'

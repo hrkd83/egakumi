@@ -1,6 +1,7 @@
 // Public TLS certificate and ACME state are isolated from the application vault.
 // Blob storage only carries exclusive leases and public certificate metadata.
 targetScope = 'resourceGroup'
+import { repositoryReaderRole, repositoryReadCondition } from '../container-apps/registry-abac.bicep'
 param stem string
 param location string
 param tags object
@@ -88,9 +89,11 @@ resource tlsStateRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
 resource pullRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: registry
-  name: guid(registry.id, pullPrincipalId, 'AcrPull')
+  name: guid(registry.id, pullPrincipalId, repositoryReaderRole)
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', repositoryReaderRole)
+    conditionVersion: '2.0'
+    condition: repositoryReadCondition(['certificate-jobs', 'firewall-ca'])
     principalId: pullPrincipalId
     principalType: 'ServicePrincipal'
   }

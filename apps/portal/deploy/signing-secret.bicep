@@ -2,6 +2,7 @@
 targetScope = 'resourceGroup'
 param vaultName string
 param runtimeIdentity object
+param tags object
 @secure()
 param signingSecret string = ''
 
@@ -9,6 +10,7 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: vaultNa
 resource signingKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(signingSecret)) {
   parent: vault
   name: 'core-portal-auth-secret'
+  tags: tags
   properties: { value: signingSecret, attributes: { enabled: true } }
 }
 resource signingKeyReference 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = {

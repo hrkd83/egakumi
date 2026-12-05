@@ -85,7 +85,7 @@ resource indexer 'Microsoft.App/jobs@2025-07-01' = {
     userAssignedIdentities: union(commonIdentity, { '${plan.indexer.id}': {} })
   }
   properties: {
-    environmentId: plan.environmentId
+    environmentId: plan.indexEnvironmentId
     workloadProfileName: 'Consumption'
     configuration: {
       triggerType: 'Schedule'

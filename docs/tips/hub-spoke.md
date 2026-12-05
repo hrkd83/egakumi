@@ -1,6 +1,6 @@
 # 構築後にハブ＆スポークへ切り替える
 
-[README](../../README.md) · [初回構築の受入](../setup/14-verify-deployment.md) · [通信要件](../reference/architecture/network-communication-requirements.md)
+[README](../../README.md) · [初回構築の受入](../setup/12-verify-deployment.md) · [通信要件](../reference/architecture/network-communication-requirements.md)
 
 独立 VNet で基盤、Gateway、Portal の構築と受入を完了してから、企業ハブへの接続が必要な環境で実施します。既存 VNet をスポークとして接続し、必要なルート、DNS、通信許可を保守時間内に変更します。企業ハブ側の設定は、そのネットワークの担当者と一緒に変更します。初回配備時点からハブ経由の通信が必須の環境では、構築方式を先に設計します。 [Azure のハブ＆スポーク構成](https://learn.microsoft.com/azure/architecture/networking/architecture/hub-spoke)
 
@@ -32,11 +32,11 @@
    | ルートテーブル | 変更時に合わせて確認する設定 |
    | --- | --- |
    | APIM の `rt-<stem>-apim` | `apim-management-direct`（`ApiManagement` 宛て → `Internet`）を保つ。監査中継との内部 HTTPS、Key Vault・Foundry の Private Endpoint への経路も確認する |
-   | 管理 VM の `rt-<stem>-vm` | 管理接続、認証、監視、OS 更新と、ACR・SQL へのプライベート接続を確認する |
+   | 管理 VM の `rt-<stem>-management` | 管理接続、認証、監視、OS 更新と、SQL・Key Vault・監査Blobへのプライベート接続を確認する |
 
 3. 外向き接続を新規に確立し、ハブ Firewall のログで想定した送信元と宛先を確認します。APIM のネットワーク状態と公開 Gateway の API 実行を確認します。失敗した場合は `default-egress` の次ホップを切替前の値に戻します。
 
-このケースの変更対象は APIM と管理 VM の外向き経路です。App Gateway から監査中継・Portal の内部 VIP に向かう `/32` ルートと、Portal の `agw-return` は、基盤 Firewall での TLS 検査を維持するため残します。Portal・Broker・本文監査・公開 TLS Job の ACA は基盤 Firewall を引き続き使用します。Firewall CA Job は専用 NAT Gateway から外へ出ます。Foundry サービス側の外向き通信は、この変更の影響範囲外です。 [業務経路と監査](../reference/audit/gateway-payload-audit-design.md#通信経路) · [App Gateway v2 の UDR 要件](https://learn.microsoft.com/azure/application-gateway/configuration-infrastructure#supported-user-defined-routes)
+このケースの変更対象は APIM と管理 VM の外向き経路です。App Gateway から監査中継・Portal の内部 VIP に向かう `/32` ルートと、Portal の `agw-return` は、基盤 Firewall での TLS 検査を維持するため残します。Portal・Broker・本文監査・公開 TLS Job の ACA と、一時Linuxワーカーを配置する`build`は基盤 Firewall を引き続き使用します。Firewall CA Job は専用 NAT Gateway から外へ出ます。Foundry サービス側の外向き通信は、この変更の影響範囲外です。 [業務経路と監査](../reference/audit/gateway-payload-audit-design.md#通信経路) · [App Gateway v2 の UDR 要件](https://learn.microsoft.com/azure/application-gateway/configuration-infrastructure#supported-user-defined-routes)
 
 ## 2. ハブの Resolver を利用する
 
@@ -108,6 +108,6 @@ ACA の切替を単体で確かめる場合は、隔離した VNet に同じワ�
 
 ## 変更後の受入と保守
 
-- 公開 TLS と公開 DNS を確認し、外部から新しいセッションで Gateway API を実行し、Portal のヘルスとサインインを確認します。App Gateway の各バックエンド正常性、基盤 Firewall の TLS 検査、監査中継から APIM と Event Hubs への通信、Capture と監査データの到着を照合します。APIM 内部 VIP に対する未許可元からの直接 HTTPS も確認します。 [初回構築の受入項目](../setup/14-verify-deployment.md) · [通信検証](../testing/network-security-validation.md)
+- 公開 TLS と公開 DNS を確認し、外部から新しいセッションで Gateway API を実行し、Portal のヘルスとサインインを確認します。App Gateway の各バックエンド正常性、基盤 Firewall の TLS 検査、監査中継から APIM と Event Hubs への通信、Capture と監査データの到着を照合します。APIM 内部 VIP に対する未許可元からの直接 HTTPS も確認します。 [初回構築の受入項目](../setup/12-verify-deployment.md) · [通信検証](../testing/network-security-validation.md)
 - 管理 VM から ACR と SQL、APIM から各バックエンドと専用 Key Vault、Broker の本人接続、公開 TLS と Firewall CA の各 Job の名前解決・実行結果を確認します。切替時の確認結果、担当、変更した設定、戻す値と戻し方を記録します。
 - 次の基盤再配備・撤去を計画する際は、先に企業側の変更を確認します。現行 `azd up` の標準検査では、VNet と Firewall Policy のカスタム DNS や、追加した NSG ルールで配備が止まることがあります。また、基盤再配備は `default-egress` や DNS ゾーングループを資材の定義で設定します。企業側の値を先に保全し、保守時間内に標準構成への切戻し、必要な再配備、企業設定の再適用と受入を計画します。APIM の外向き通信を集約した環境では、後から Gateway に API や外部バックエンドを加える際の宛先許可も、ハブ Firewall の担当者と更新します。 [基盤の更新手順](../operations/deployment.md#同じ環境を更新する) · [Firewall Policy の設計](../reference/architecture/firewall-policy-design.md)

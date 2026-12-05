@@ -12,7 +12,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         self.environment_id = self.svc_rg + "/providers/Microsoft.App/managedEnvironments/cae-test-egakumi"
         self.subnet_prefix = (cleanup._rg_id(self.configuration, "nw")
                               + "/providers/Microsoft.Network/virtualNetworks/vnet-test-egakumi/subnets/")
-        self.subnet_id = self.subnet_prefix + "PortalSubnet"
+        self.subnet_id = self.subnet_prefix + "portal"
         self.managed_name = "ME-fixture-shared-applications"
         self.managed_group = "/subscriptions/" + self.configuration["subscriptionId"] + "/resourceGroups/" + self.managed_name
         self.inventory = [{"environmentId": self.environment_id, "resourceGroupId": self.managed_group}]
@@ -21,7 +21,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         return FakeTransport({
             self.environment_id: {
                 "id": self.environment_id, "name": "cae-test-egakumi", "type": "Microsoft.App/managedEnvironments",
-                "location": "japaneast", "tags": {"product": "egakumi", "environment": "test"},
+                "location": "japaneast", "tags": {"azd-product": "egakumi", "azd-env-name": "test"},
                 "properties": {"provisioningState": "Succeeded", "infrastructureResourceGroup": self.managed_name,
                                "vnetConfiguration": {"infrastructureSubnetId": self.subnet_id}},
             },
@@ -59,10 +59,10 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
 
     def test_firewall_ca_jobs_and_environment_release_the_owned_subnet_and_managed_group(self):
         ca_environment_id = self.environment_id + "-firewall-ca"
-        ca_subnet_id = self.subnet_prefix + "FirewallCaJobSubnet"
+        ca_subnet_id = self.subnet_prefix + "inspection"
         ca_managed_group = self.managed_group + "-firewall-ca"
         inventory = [{"environmentId": ca_environment_id, "resourceGroupId": ca_managed_group}]
-        tags = {"product": "egakumi", "environment": "test", "purpose": "firewall-tls-inspection-ca"}
+        tags = {"azd-product": "egakumi", "azd-env-name": "test", "purpose": "firewall-tls-inspection-ca"}
         jobs = [self.svc_rg + "/providers/Microsoft.App/jobs/caj-test-egakumi-ca-" + mode
                 for mode in ("bootstrap", "scheduler", "issuer", "applier")]
         resources = {
@@ -107,7 +107,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
     def test_broker_app_and_its_dedicated_environment_release_both_owned_subnets(self):
         transport = self.transport()
         broker_environment_id = self.environment_id + "-broker"
-        broker_subnet_id = self.subnet_prefix + "CredentialBrokerSubnet"
+        broker_subnet_id = self.subnet_prefix + "broker"
         broker_managed_group = self.managed_group + "-broker"
         broker_environment = copy.deepcopy(transport.resources[self.environment_id])
         broker_environment.update(id=broker_environment_id, name=broker_environment_id.rsplit("/", 1)[-1])
@@ -175,7 +175,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
 
     def test_foreign_environment_is_rejected_before_checkpoint(self):
         transport = self.transport()
-        transport.resources[self.environment_id]["tags"]["environment"] = "foreign"
+        transport.resources[self.environment_id]["tags"]["azd-env-name"] = "foreign"
         snapshots = []
         with self.assertRaises(cleanup.CleanupError):
             self.pre(transport, checkpoint=snapshots.append)

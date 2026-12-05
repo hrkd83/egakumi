@@ -159,7 +159,7 @@ class FoundryPublicationTests(unittest.TestCase):
                        for key in ("foundryLanguage", "foundryCreative", "foundryWorkflow")}
         extra_roles["foundryAudio"] = (publish.SPEECH_USER_ROLE,)
         inventory = {}
-        tags = {"project": publish.PROJECT_NAME, "product": config["productName"], "environment": config["environmentName"]}
+        tags = {"project": publish.PROJECT_NAME, "azd-product": config["productName"], "azd-env-name": config["environmentName"]}
         add_foundry_inventory(inventory, state, tags, principal, extra_roles=extra_roles)
         audio_id = state["serviceResourceIds"]["foundryAudio"]
         path = audio_id + "/deployments/fixture-audio"
@@ -196,7 +196,7 @@ class FoundryPublicationTests(unittest.TestCase):
         config, state = publication_fixture()
         principal = "44444444-4444-4444-8444-444444444444"
         apim = {"identity": {"principalId": principal}}
-        tags = {"project": publish.PROJECT_NAME, "product": config["productName"], "environment": config["environmentName"]}
+        tags = {"project": publish.PROJECT_NAME, "azd-product": config["productName"], "azd-env-name": config["environmentName"]}
         inventory = {}
         add_foundry_inventory(inventory, state, tags, principal)
         account_id = state["serviceResourceIds"][DOCUMENT_ACCOUNT_KEY]
@@ -348,11 +348,11 @@ class PublicationTests(unittest.TestCase):
         names = self.state["outputs"]["names"]
         ids = self.state["serviceResourceIds"]
         self.plan = publish.prepare_plan(self.config, self.state)
-        self.tags = {"product": "fixture", "environment": "test"}
+        self.tags = {"azd-product": "fixture", "azd-env-name": "test"}
         self.inventory = {}
         for layer in publish.LAYERS:
             rid = publish._scope(self.config, layer)
-            self.inventory[rid] = ok({"id": rid, "tags": {**self.tags, "layer": layer, "azd-env-name": "test"}})
+            self.inventory[rid] = ok({"id": rid, "tags": {**self.tags, "module": layer}})
         principal = "44444444-4444-4444-8444-444444444444"
         self.inventory[ids["apim"]] = ok({"id": ids["apim"], "tags": self.tags,
             "identity": {"type": "SystemAssigned", "principalId": principal},
@@ -367,7 +367,7 @@ class PublicationTests(unittest.TestCase):
         # 通常の再配備fixtureでは接続初期化済み。初回作成は専用ケースで検証する。
         policy = self.plan["firewall"]["policyId"]
         self.inventory[policy] = ok({"id": policy, "tags": self.tags})
-        subnet = publish._scope(self.config, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-test-fixture/subnets/ApiManagementSubnet"
+        subnet = publish._scope(self.config, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-test-fixture/subnets/apim"
         self.inventory[subnet] = ok({"id": subnet, "properties": {"addressPrefix": "10.40.2.64/26"}})
         self.inventory[self.plan["deploymentId"]] = ok({"fixtureApimId": ids["apim"], "properties": {
             "provisioningState": "Succeeded", "outputs": {"publishedApiResourceIds": {"value": [ids["apim"] + "/apis/model"]}}}})
@@ -376,7 +376,7 @@ class PublicationTests(unittest.TestCase):
                 "secretIdentifier": "https://" + names["apimVault"] + ".vault.azure.net/secrets/" + name,
                 "lastStatus": {"code": "Success"}}}})
         self.old_rule = {"name": "existing-apim-rule", "ruleType": "ApplicationRule", "targetFqdns": ["existing.example.com"]}
-        self.other_collection = {"name": "allow-vm-egress", "priority": 210, "rules": [{"name": "keep-vm", "targetFqdns": ["vm.example.com"]}]}
+        self.other_collection = {"name": "allow-management-egress", "priority": 210, "rules": [{"name": "keep-vm", "targetFqdns": ["vm.example.com"]}]}
         self.group = {"id": self.plan["firewall"]["groupId"], "etag": '"fixture-etag"', "properties": {
             "priority": 400, "provisioningState": "Succeeded", "ruleCollections": [{"name": "allow-apim-egress",
                 "priority": 200, "ruleCollectionType": "FirewallPolicyFilterRuleCollection", "action": {"type": "Allow"},
@@ -1252,7 +1252,7 @@ class PublicationTests(unittest.TestCase):
     def test_foreign_live_tag_or_unprepared_key_prevents_all_writes(self):
         for reason in ("tag", "key"):
             inventory = copy.deepcopy(self.inventory)
-            if reason == "tag": inventory[self.plan["apimId"]]["body"]["tags"]["product"] = "other"
+            if reason == "tag": inventory[self.plan["apimId"]]["body"]["tags"]["azd-product"] = "other"
             else: inventory[self.plan["apimId"] + "/namedValues/core-realtime-ticket-key"]["body"]["properties"]["keyVault"]["lastStatus"]["code"] = "Denied"
             transport = Transport(inventory)
             with self.subTest(reason=reason), self.assertRaises(ValueError):

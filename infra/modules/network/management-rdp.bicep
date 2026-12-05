@@ -1,4 +1,4 @@
-// Bastion 専用サブネットから管理 VM の実 IP への SSH だけを許可します。
+// 承認済み接続元から管理 VM の実 IP への RDP を許可します。
 targetScope = 'resourceGroup'
 
 import { allowRule } from './nsg/rule-properties.bicep'
@@ -7,22 +7,22 @@ import { allowRule } from './nsg/rule-properties.bicep'
 param managementNsgName string
 
 @minLength(1)
-@description('この VNet に作成した AzureBastionSubnet の IPv4 CIDR。')
-param bastionSubnetPrefix string
+@description('専用 AzureBastionSubnet または既設の承認済み踏み台の IPv4 CIDR。')
+param sourceCidrs array
 
 @minLength(1)
 @description('管理 VM の NIC に割り当て済みのプライベート IPv4 アドレス。')
 param managementPrivateIp string
 
-var ruleName = 'allow-bastion-ssh-ingress'
+var ruleName = 'allow-rdp-ingress'
 var rule = loadJsonContent('nsg/core-rules.json').groups.management.rules[ruleName]
 
 resource managementNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = {
   name: managementNsgName
 }
 
-resource bastionSshIngress 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
+resource rdpIngress 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: managementNsg
   name: ruleName
-  properties: allowRule(ruleName, rule.priority, rule.direction, rule.protocol, [bastionSubnetPrefix], ['${managementPrivateIp}/32'], rule.destinationPorts).properties
+  properties: allowRule(ruleName, rule.priority, rule.direction, rule.protocol, sourceCidrs, ['${managementPrivateIp}/32'], rule.destinationPorts).properties
 }

@@ -137,9 +137,7 @@ class LocalPreparationTests(unittest.TestCase):
         self.assertEqual(raw["services"]["apimInstanceId"], "m8q3r2")
         public = json.loads((self.root / "params/dev.example.json").read_text(encoding="utf-8"))
         self.assertEqual(raw["capacity"], public["capacity"])
-        self.assertNotIn("sshPublicKeyFile", raw["management"])
         normalized = load_configuration_source(paths.params)
-        self.assertEqual(normalized["management"]["sshPublicKeyFile"], str(paths.secrets / "management-ssh.pub"))
         self.assertEqual(stat.S_IMODE(paths.params.stat().st_mode), 0o600)
         raw["productName"] = "synth-prod"
         raw["capacity"]["applicationGateway"]["maxInstances"] = 3

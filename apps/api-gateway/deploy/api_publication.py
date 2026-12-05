@@ -348,14 +348,14 @@ def source_checkpoint(plan, source, global_policy, *, entra_authentication=None,
     return result
 
 
-def _owned(body, resource_id, config, label, *, layer=None):
+def _owned(body, resource_id, config, label, *, module=None):
     """実資源のIDと所有タグを検査し、別環境や別用途の資源への変更を防ぐ。"""
     _assert_same(body.get("id"), resource_id, label)
     tags = body.get("tags", {})
-    if any(tags.get(key) != config[value] for key, value in (("product", "productName"), ("environment", "environmentName"))):
+    if any(tags.get(key) != config[value] for key, value in (("azd-product", "productName"), ("azd-env-name", "environmentName"))):
         raise ValueError(label + " ownership tags differ from the selected environment")
-    if layer and (tags.get("layer") != layer or tags.get("azd-env-name") != config["environmentName"]):
-        raise ValueError("Resource-group layer/azd ownership tags differ")
+    if module and tags.get("module") != module:
+        raise ValueError("Resource-group module tag differs")
 
 
 def _etag(response):
@@ -1426,7 +1426,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     for layer in LAYERS:
         rid = _scope(config, layer)
         body = require_success(transport.request("GET", rid + "?api-version=2024-03-01"), "Read owned resource group")
-        _owned(body, rid, config, "Resource group", layer=layer)
+        _owned(body, rid, config, "Resource group", module=layer)
     apim = require_success(transport.request("GET", plan["apimId"] + "?api-version=" + APIM_API), "Read owned API Management")
     _owned(apim, plan["apimId"], config, "API Management")
     if apim.get("properties", {}).get("virtualNetworkType") != "Internal":

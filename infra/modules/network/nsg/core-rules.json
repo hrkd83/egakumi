@@ -123,7 +123,7 @@
             "443"
           ]
         },
-        "allow-aca-https-egress": {
+        "allow-portal-https-egress": {
           "designRecordId": "N-AGW-OUT-03",
           "direction": "Outbound",
           "priority": 121,
@@ -162,7 +162,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-https-ingress": {
+        "allow-management-https-ingress": {
           "designRecordId": "N-APIM-IN-VM-CANDIDATE",
           "direction": "Inbound",
           "priority": 220,
@@ -310,7 +310,7 @@
             "subnet:apim"
           ],
           "destination": [
-            "tag:Storage"
+            "regional-tag:Storage"
           ],
           "destinationPorts": [
             "443"
@@ -327,7 +327,7 @@
             "subnet:apim"
           ],
           "destination": [
-            "tag:Sql"
+            "regional-tag:Sql"
           ],
           "destinationPorts": [
             "1433"
@@ -366,25 +366,6 @@
           "destinationPorts": [
             "1886",
             "443"
-          ]
-        },
-        "allow-event-hubs-egress": {
-          "designRecordId": "N-APIM-OUT-08",
-          "direction": "Outbound",
-          "priority": 324,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "subnet:apim"
-          ],
-          "destination": [
-            "tag:EventHub"
-          ],
-          "destinationPorts": [
-            "443",
-            "5671",
-            "5672"
           ]
         },
         "allow-entra-egress": {
@@ -580,7 +561,7 @@
             "443"
           ]
         },
-        "allow-aca-key-vault-https-ingress": {
+        "allow-portal-broker-key-vault-https-ingress": {
           "designRecordId": "B-PE-03",
           "direction": "Inbound",
           "priority": 222,
@@ -598,7 +579,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-key-vault-https-ingress": {
+        "allow-management-key-vault-https-ingress": {
           "designRecordId": "B-PE-04",
           "direction": "Inbound",
           "priority": 223,
@@ -616,7 +597,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-foundry-https-ingress": {
+        "allow-management-foundry-https-ingress": {
           "designRecordId": "B-PE-06",
           "direction": "Inbound",
           "priority": 224,
@@ -633,7 +614,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-sql-1433-ingress": {
+        "allow-management-sql-1433-ingress": {
           "designRecordId": "N-PE-IN-MGMT-SQL",
           "direction": "Inbound",
           "priority": 225,
@@ -650,7 +631,7 @@
             "1433"
           ]
         },
-        "allow-aca-sql-1433-ingress": {
+        "allow-portal-broker-sql-1433-ingress": {
           "designRecordId": "B-PE-07",
           "direction": "Inbound",
           "priority": 226,
@@ -668,7 +649,7 @@
             "1433"
           ]
         },
-        "allow-aca-acr-https-ingress": {
+        "allow-portal-broker-acr-https-ingress": {
           "designRecordId": "B-PE-08",
           "direction": "Inbound",
           "priority": 227,
@@ -686,24 +667,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-acr-https-ingress": {
-          "designRecordId": "B-PE-09",
-          "direction": "Inbound",
-          "priority": 228,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "ip:management"
-          ],
-          "destination": [
-            "ips:registry"
-          ],
-          "destinationPorts": [
-            "443"
-          ]
-        },
-        "allow-mgmt-vm-audit-foundry-blob-https-ingress": {
+        "allow-management-audit-foundry-blob-https-ingress": {
           "designRecordId": "N-PEP-IN-MGMT-AUDIT-FOUNDRY-BLOB-HTTPS",
           "direction": "Inbound",
           "priority": 230,
@@ -720,7 +684,7 @@
             "443"
           ]
         },
-        "allow-mgmt-vm-audit-platform-blob-https-ingress": {
+        "allow-management-audit-platform-blob-https-ingress": {
           "designRecordId": "N-PEP-IN-MGMT-AUDIT-PLATFORM-BLOB-HTTPS",
           "direction": "Inbound",
           "priority": 229,
@@ -737,7 +701,7 @@
             "443"
           ]
         },
-        "allow-firewall-ca-https-ingress": {
+        "allow-inspection-https-ingress": {
           "designRecordId": "N-PEP-IN-FIREWALL-CA-HTTPS",
           "direction": "Inbound",
           "priority": 234,
@@ -745,7 +709,7 @@
           "protocol": "Tcp",
           "sourcePort": "*",
           "source": [
-            "subnet:firewallCa"
+            "subnet:inspection"
           ],
           "destination": [
             "ips:firewallRootVault",
@@ -777,23 +741,23 @@
       }
     },
     "management": {
-      "suffix": "vm",
+      "suffix": "management",
       "rules": {
-        "allow-bastion-ssh-ingress": {
-          "designRecordId": "N-MGMT-IN-BASTION-SSH",
+        "allow-rdp-ingress": {
+          "designRecordId": "N-MGMT-IN-RDP",
           "direction": "Inbound",
           "priority": 210,
           "access": "Allow",
           "protocol": "Tcp",
           "sourcePort": "*",
           "source": [
-            "subnet:bastion"
+            "cidrs:rdpSources"
           ],
           "destination": [
             "ip:management"
           ],
           "destinationPorts": [
-            "22"
+            "3389"
           ]
         },
         "deny-any-ingress": {
@@ -826,23 +790,6 @@
           "destination": [
             "ips:keyVault",
             "ips:apimKeyVault"
-          ],
-          "destinationPorts": [
-            "443"
-          ]
-        },
-        "allow-acr-https-egress": {
-          "designRecordId": "B-MGMT-03",
-          "direction": "Outbound",
-          "priority": 221,
-          "access": "Allow",
-          "protocol": "Tcp",
-          "sourcePort": "*",
-          "source": [
-            "ip:management"
-          ],
-          "destination": [
-            "ips:registry"
           ],
           "destinationPorts": [
             "443"
@@ -984,8 +931,8 @@
             "443"
           ]
         },
-        "allow-storage-egress": {
-          "designRecordId": "B-MGMT-09",
+        "allow-kms-egress": {
+          "designRecordId": "N-MGMT-OUT-KMS",
           "direction": "Outbound",
           "priority": 323,
           "access": "Allow",
@@ -995,10 +942,10 @@
             "subnet:management"
           ],
           "destination": [
-            "tag:Storage"
+            "tag:AzureCloud"
           ],
           "destinationPorts": [
-            "443"
+            "1688"
           ]
         },
         "allow-internet-egress": {
@@ -1076,7 +1023,7 @@
             "30000-32767"
           ]
         },
-        "allow-appgw-https-egress": {
+        "allow-agw-https-egress": {
           "designRecordId": "B-ACA-11",
           "direction": "Outbound",
           "priority": 120,

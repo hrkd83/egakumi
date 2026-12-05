@@ -18,7 +18,7 @@ def fixtures():
         "subscriptionId": "11111111-1111-4111-8111-111111111111", "location": "japaneast", "foundryLocation": "eastus2",
         "management": {"vmSize": "Standard_D2as_v6", "diskControllerType": "NVMe", "encryptionAtHost": True,
                        "enableAcceleratedNetworking": True,
-                       "imageReference": {"publisher": "Canonical", "offer": "ubuntu-24_04-lts", "sku": "server", "version": "24.04.202610160"}},
+                       "imageReference": {"publisher": "MicrosoftWindowsServer", "offer": "WindowsServer", "sku": "2022-datacenter-azure-edition-hotpatch", "version": "20348.1000.1024"}},
         "services": {"modelDeployments": [{"name": "gpt-4.1-mini", "modelName": "gpt-4.1-mini", "modelVersion": "2025-04-14",
                                            "modelFormat": "OpenAI", "skuName": "DataZoneStandard", "capacity": 1,
                                            "versionUpgradeOption": "NoAutoUpgrade"}]},
@@ -35,7 +35,8 @@ def fixtures():
                       "AcceleratedNetworkingEnabled": "True", "CpuArchitectureType": "x64"}.items()]}],
         "vm-usage": [{"name": {"value": "standardDav6Family"}, "currentValue": 0, "limit": 10},
                      {"name": {"value": "cores"}, "currentValue": 0, "limit": 10}],
-        "image": {"name": "24.04.202610160", "hyperVGeneration": "V2", "architecture": "x64", "osDiskImage": {"operatingSystem": "Linux"},
+        "image-versions": [{"version": "20348.9.9999"}, {"version": "20348.1000.1024"}],
+        "image": {"name": "20348.1000.1024", "hyperVGeneration": "V2", "architecture": "x64", "osDiskImage": {"operatingSystem": "Windows"},
                   "features": [{"name": "DiskControllerTypes", "value": "SCSI,NVMe"}, {"name": "IsAcceleratedNetworkSupported", "value": "True"}]},
         "models": [{"kind": "AIServices", "skuName": "S0", "model": {"format": "OpenAI", "name": "gpt-4.1-mini", "version": "2025-04-14",
                      "lifecycleStatus": "GenerallyAvailable",
@@ -102,9 +103,11 @@ class Runner:
             assert "--all" in arguments and "--size" in arguments
         elif prefix[:3] == ["az", "vm", "list-usage"]:
             key = "vm-usage"
+        elif prefix == ["az", "vm", "image", "list"]:
+            key = "image-versions"
         elif prefix == ["az", "vm", "image", "show"]:
             key = "image"
-            assert arguments[arguments.index("--urn") + 1].endswith(":24.04.202610160")
+            assert arguments[arguments.index("--urn") + 1].endswith(":20348.1000.1024")
         elif prefix == ["az", "cognitiveservices", "model", "list"]:
             key = "models"
         elif prefix == ["az", "cognitiveservices", "usage", "list"]:
@@ -234,9 +237,10 @@ class CapacityTests(unittest.TestCase):
         prefix = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/rg-test-egakumi"
         deployment = config["services"]["modelDeployments"][0]
         return {
-            "vm": {"id": prefix + "-maint/providers/Microsoft.Compute/virtualMachines/vm-test-egakumi-mgmt",
-                   "name": "vm-test-egakumi-mgmt", "type": "Microsoft.Compute/virtualMachines", "location": "japaneast",
-                   "properties": {"hardwareProfile": {"vmSize": "Standard_D2as_v6"}}},
+            "vm": {"id": prefix + "-maint/providers/Microsoft.Compute/virtualMachines/vm-test-egakumi-management",
+                   "name": "vm-test-egakumi-management", "type": "Microsoft.Compute/virtualMachines", "location": "japaneast",
+                   "properties": {"hardwareProfile": {"vmSize": "Standard_D2as_v6"},
+                                  "storageProfile": {"imageReference": copy.deepcopy(config["management"]["imageReference"])}}},
             "modelDeployments": [{"id": prefix + "-svc/providers/Microsoft.CognitiveServices/accounts/aif-test-egakumi-language/deployments/" + deployment["name"],
                                   "name": deployment["name"], "type": "Microsoft.CognitiveServices/accounts/deployments",
                                   "sku": {"name": deployment["skuName"], "capacity": deployment["capacity"]},
@@ -811,18 +815,18 @@ class CapacityTests(unittest.TestCase):
             report, _ = self.check(config, responses)
             self.assertEqual(report["status"], "blocked")
 
-    def test_linux_os_is_required_even_when_controller_and_generation_match(self):
-        for operating_system in ("Windows", "", None):
+    def test_windows_os_is_required_even_when_controller_and_generation_match(self):
+        for operating_system in ("Linux", "", None):
             with self.subTest(operating_system=operating_system):
                 config, responses = fixtures()
                 responses["image"]["osDiskImage"]["operatingSystem"] = operating_system
                 report, _ = self.check(config, responses)
                 self.assertEqual(report["status"], "blocked")
-                self.assertIn("IMAGE_LINUX_REQUIRED", self.codes(report))
+                self.assertIn("IMAGE_WINDOWS_REQUIRED", self.codes(report))
         config, responses = fixtures()
         report, _ = self.check(config, responses)
         self.assertEqual(report["status"], "verified")
-        self.assertNotIn("IMAGE_LINUX_REQUIRED", self.codes(report))
+        self.assertNotIn("IMAGE_WINDOWS_REQUIRED", self.codes(report))
 
     def test_image_architecture_must_match_vm(self):
         config, responses = fixtures()
@@ -830,16 +834,16 @@ class CapacityTests(unittest.TestCase):
         report, _ = self.check(config, responses)
         self.assertIn("IMAGE_VM_ARCHITECTURE_MISMATCH", self.codes(report))
 
-    def test_other_linux_families_are_not_reported_ready_for_ubuntu_bootstrap(self):
+    def test_other_windows_skus_are_not_reported_ready_for_the_management_vm(self):
         for field, value in (("publisher", "RedHat"), ("offer", "ubuntu-22_04-lts"), ("sku", "server-arm64")):
             with self.subTest(field=field):
                 config, responses = fixtures()
                 config["management"]["imageReference"][field] = value
                 report, _ = self.check(config, responses)
                 self.assertEqual(report["status"], "blocked")
-                self.assertIn("IMAGE_UBUNTU_2404_SERVER_REQUIRED", self.codes(report))
+                self.assertIn("IMAGE_WINDOWS_SERVER_DESKTOP_REQUIRED", self.codes(report))
 
-    def test_missing_linux_architecture_or_gen1_image_is_not_ready(self):
+    def test_missing_windows_architecture_or_gen1_image_is_not_ready(self):
         for change in ("architecture", "generation"):
             with self.subTest(change=change):
                 config, responses = fixtures()
@@ -848,15 +852,49 @@ class CapacityTests(unittest.TestCase):
                 else:
                     responses["image"]["hyperVGeneration"] = "V1"
                 report, _ = self.check(config, responses)
-                self.assertIn("IMAGE_UBUNTU_2404_X64_GEN2_REQUIRED", self.codes(report))
+                self.assertIn("IMAGE_WINDOWS_X64_GEN2_REQUIRED", self.codes(report))
 
-    def test_explicit_image_id_requires_manual_check(self):
+    def test_explicit_image_id_is_not_supported(self):
         config, responses = fixtures()
         config["management"]["imageReference"] = {"id": "/subscriptions/example/resourceGroups/images/providers/Microsoft.Compute/images/approved"}
         report, runner = self.check(config, responses)
         self.assertEqual(report["status"], "blocked")
-        self.assertEqual(report["vm"]["image"]["status"], "manual-check")
+        self.assertIn("IMAGE_COMPATIBILITY_UNVERIFIED", self.codes(report))
         self.assertFalse(any(call[:4] == ["az", "vm", "image", "show"] for call in runner.calls))
+
+    def test_latest_resolves_numerically_and_reapply_reuses_the_vm_version(self):
+        config, responses = fixtures()
+        allocated = self.allocated(config)
+        config["management"]["imageReference"]["version"] = "latest"
+        report, runner = self.check(config, responses)
+        self.assertEqual(report["vm"]["image"]["version"], "20348.1000.1024")
+        self.assertTrue(any(call[:4] == ["az", "vm", "image", "list"] for call in runner.calls))
+        runner = Runner(responses)
+        report = capacity.verify_capacity(config, runner, existing_resources=allocated)
+        self.assertEqual(report["vm"]["image"]["version"], "20348.1000.1024")
+        self.assertFalse(any(call[:4] == ["az", "vm", "image", "list"] for call in runner.calls))
+
+    def test_linux_worker_and_windows_vm_share_the_aggregate_cpu_quota(self):
+        from deployment.helpers.build_worker import BUILD_WORKER_IMAGE
+
+        config, responses = fixtures()
+        runner = Runner(responses)
+
+        def catalogue(arguments):
+            if arguments[:4] == ["az", "vm", "image", "show"] and "Canonical:" in arguments[arguments.index("--urn") + 1]:
+                return {**responses["image"], "name": BUILD_WORKER_IMAGE["version"],
+                        "osDiskImage": {"operatingSystem": "Linux"}}
+            return runner(arguments)
+
+        report = capacity.verify_capacity(config, catalogue, check_build_worker=True)
+        self.assertEqual(report["buildWorker"]["status"], "verified")
+        self.assertEqual([row["requested"] for row in report["buildWorker"]["quota"]], [4, 4])
+        for row in responses["vm-usage"]:
+            row["limit"] = 3
+        report = capacity.verify_capacity(config, catalogue, check_build_worker=True)
+        self.assertEqual(report["vm"]["status"], "verified")
+        self.assertEqual(report["buildWorker"]["status"], "blocked")
+        self.assertIn("BUILD_WORKER_CAPACITY_INCOMPATIBLE", self.codes(report))
 
     def test_selected_model_version_sku_and_quota_must_match(self):
         for field in ("version", "sku", "quota"):

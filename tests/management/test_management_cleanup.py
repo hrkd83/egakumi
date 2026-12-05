@@ -222,7 +222,7 @@ class ManagementCleanupTests(CleanupFixture, unittest.TestCase):
                     transport.resources[module_id]["properties"]["outputs"]["managementVm"]["value"]["principalId"] = "55555555-5555-4555-8555-555555555555"
                 if mode == "nic-subnet":
                     transport.resources[transport.management_nic_id]["properties"]["ipConfigurations"][0]["properties"]["subnet"]["id"] += "-foreign"
-                if mode == "owner-tag": transport.resources[transport.management_vm_id]["tags"]["product"] = "foreign"
+                if mode == "owner-tag": transport.resources[transport.management_vm_id]["tags"]["azd-product"] = "foreign"
                 self.assert_code("management-owner-mismatch" if mode == "owner-tag" else "management-binding-mismatch", lambda: self.pre(transport))
                 self.assertFalse(transport.mutations())
 

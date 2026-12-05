@@ -1,21 +1,17 @@
-"""App配備の実出力を管理VMの保守inventoryへ加え、client資材だけを更新する。"""
+"""App配備の実出力を、保護されたWindows保守対象台帳へ記録する。"""
 from __future__ import annotations
 
 from copy import deepcopy
-from functools import cache
 import json
-import re
-import time
 
-from operations.management_client import validate_inventory
 from .credential_broker_lifecycle import broker_environment_id
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
+from .management_inventory import validate_inventory
 from .paths import REPOSITORY, local_paths
 from .portal_resources import resource_names as portal_resource_names
 from .private_permissions import check_private_permissions
 
 
-ARM_API = '2022-09-01'
 COMPUTE_API = '2024-07-01'
 APP_API = '2025-01-01'
 SQL_API = '2023-08-01'
@@ -86,7 +82,7 @@ def management_client_inventory(config, state):
     except (ValueError, RuntimeError, TypeError, KeyError):
         raise ValueError('The provisioned management client inventory is invalid') from None
     vm = ('/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['maint']
-          + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt')
+          + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-management')
     if (value['subscriptionId'] != config['subscriptionId'] or value['tenantId'] != config['tenantId']
             or value['managementVmId'].casefold() != vm.casefold()):
         raise ValueError('The constructed management client identity differs from the selected environment')
@@ -175,18 +171,8 @@ def _merge_outputs(config, inventory, outputs, component):
     return validate_inventory(inventory), list(dict.fromkeys(additions))
 
 
-@cache
-def _client_template():
-    """Windows側の公開CLIでローカルBicepだけをcompileし、エラー本文を出さない。"""
-    # The common runner selects the native Bicep executable on Windows and
-    # keeps Azure authentication on the Windows CLI without relying on az.cmd.
-    from ..lifecycle import run
-    return run(['az', 'bicep', 'build', '--file', str(REPOSITORY / 'infra/modules/management/management-maintenance-client.bicep'), '--stdout'])
-
-
-def update_management_client_assets(config, state, outputs, transport, *, component, template=None,
-                                    repository=REPOSITORY, timeout=1800, sleep=time.sleep, monotonic=time.monotonic):
-    """実構築確認→client単独Incremental→runCommand読戻しを行い、本文を公開しない。"""
+def update_management_client_assets(config, state, outputs, transport, *, component, repository=REPOSITORY):
+    """構築対象とWindows VMの所有・用途を照合し、ローカル保護台帳を更新する。"""
     # Local imports keep the shared lifecycle free of a helper import cycle.
     from ..lifecycle import protected_json
     from .credential_image import checked
@@ -207,7 +193,7 @@ def update_management_client_assets(config, state, outputs, transport, *, compon
         except (ValueError, TypeError, KeyError, RuntimeError):
             raise ValueError('The prior protected management client inventory could not be reconciled') from None
     inventory, additions = _merge_outputs(config, inventory, outputs, component)
-    tags = {'product': config['productName'], 'environment': config['environmentName'], 'azd-env-name': config['environmentName']}
+    tags = {'azd-product': config['productName'], 'azd-env-name': config['environmentName']}
     expected_environment = expected_maintenance_environments(config, state)[component]
 
     def owned(body, resource_id, resource_type):
@@ -240,49 +226,8 @@ def update_management_client_assets(config, state, outputs, transport, *, compon
     body = checked(transport, 'GET', vm + '?api-version=' + COMPUTE_API, label='Verify management client VM identity')
     owned(body, vm, 'Microsoft.Compute/virtualMachines')
     if (body.get('properties', {}).get('provisioningState') != 'Succeeded'
+            or body.get('properties', {}).get('storageProfile', {}).get('osDisk', {}).get('osType') != 'Windows'
             or body.get('identity', {}).get('principalId', '').casefold() != inventory['managementPrincipalId'].casefold()):
         raise ValueError('The management VM instance identity differs from the constructed client inventory')
-    command = vm + '/runCommands/prepare-maintenance-client'
-    prior_response = transport.request('GET', command + '?api-version=' + COMPUTE_API + '&$expand=instanceView')
-    if prior_response.get('statusCode') == 200:
-        prior = prior_response.get('body')
-        owned(prior, command, 'Microsoft.Compute/virtualMachines/runCommands')
-        if prior.get('properties', {}).get('instanceView', {}).get('executionState') not in ('Succeeded', 'Failed', 'Canceled'):
-            raise ValueError('A management client preparation operation is still active or unrecognized')
-    elif prior_response.get('statusCode') != 404:
-        raise ValueError('The existing management client operation could not be inspected')
-    template = _client_template() if template is None else deepcopy(template)
-    resources = template.get('resources') if isinstance(template, dict) else None
-    if (not isinstance(resources, list) or len(resources) != 1
-            or resources[0].get('type') != 'Microsoft.Compute/virtualMachines/runCommands'
-            or str(template.get('parameters', {}).get('inventory', {}).get('type', '')).lower() != 'secureobject'):
-        raise ValueError('The management client template must contain only its protected runCommand resource')
-    group = re.split('/providers/', vm, flags=re.IGNORECASE)[0]
-    deployment = group + '/providers/Microsoft.Resources/deployments/' + config['resourceStem'] + '-management-client-' + component
-    path = deployment + '?api-version=' + ARM_API
-    parameters = {'vmName': vm.rsplit('/', 1)[-1], 'location': config['location'],
-                  'tags': {**config.get('tags', {}), **tags}, 'inventory': inventory}
-    record = workspace.checked(workspace.root / 'evidence' / ('management-client-' + component + '.json'))
-    receipt = {'status': 'planned', 'component': component, 'managementVmId': vm, 'inventory': inventory, 'runtimeVerified': False}
-    protected_json(record, receipt)
-    checked(transport, 'PUT', path, {'properties': {'mode': 'Incremental', 'template': template,
-        'parameters': {key: {'value': value} for key, value in parameters.items()}}}, label='Deploy management maintenance client only')
-    deadline = monotonic() + timeout
-    while monotonic() < deadline:
-        response = checked(transport, 'GET', path, label='Read management maintenance client deployment')
-        status = response.get('properties', {}).get('provisioningState')
-        if status in ('Failed', 'Canceled'):
-            raise ValueError('Management client asset deployment failed; retain its protected planned record')
-        if status == 'Succeeded':
-            observed = checked(transport, 'GET', command + '?api-version=' + COMPUTE_API + '&$expand=instanceView', label='Read management client preparation result')
-            owned(observed, command, 'Microsoft.Compute/virtualMachines/runCommands')
-            view = observed.get('properties', {}).get('instanceView', {})
-            lines = str(view.get('output', '')).splitlines()
-            if (view.get('executionState') != 'Succeeded' or view.get('exitCode') != 0
-                    or not any(line.strip() == '{"status":"client-prepared","runtimeVerified":false}' for line in lines)):
-                raise ValueError('The management client guest preparation has not been verified')
-            protected_json(checkpoint, {'schemaVersion': 1, 'inventory': inventory, 'runtimeVerified': False})
-            protected_json(record, {**receipt, 'status': 'client-prepared'})
-            return {'clientPrepared': True, 'runtimeVerified': False}
-        sleep(10)
-    raise ValueError('Management client asset deployment is still pending; retain its protected planned record')
+    protected_json(checkpoint, {'schemaVersion': 1, 'inventory': inventory, 'runtimeVerified': False})
+    return {'inventoryRecorded': True, 'runtimeVerified': False}

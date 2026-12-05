@@ -36,6 +36,11 @@ class FixedExpression(NetworkArmExpression):
         if tree[0] == 'call' and tree[1] == 'split':
             values = [self.evaluate(parameters, index, item, bindings) for item in tree[2]]
             return values[0].split(values[1])
+        if tree[0] == 'call' and tree[1] == 'items':
+            mapping = self.evaluate(parameters, index, tree[2][0], bindings)
+            return [{'key': key, 'value': value} for key, value in sorted(mapping.items())]
+        if tree[0] == 'call' and tree[1] == 'or':
+            return any(self.evaluate(parameters, index, part, bindings) for part in tree[2])
         return super().evaluate(parameters, index, tree, bindings)
 
 
@@ -67,7 +72,9 @@ class NsgRulePriorityTests(unittest.TestCase):
         ips = {'apim': prefix+'.2.68', 'portal': prefix+'.2.196', 'management': prefix+'.2.132', 'broker': prefix+'.3.4',
                'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'}
         return {'config': {'subnetPrefixes': subnets}, 'resourcePrefix': 'test-fixture', 'subnetPrefixes': subnets,
-                'nsgNames': {'management': 'nsg-test-fixture-vm'},
+                'location': 'japaneast',
+                'gatewayPublicHostName': 'api.example.com', 'portalPublicHostName': 'portal.example.com',
+                'nsgNames': {'management': 'nsg-test-fixture-management'},
                 'foundryPrivateIps': sets['foundry'], 'keyVaultPrivateIps': sets['keyVault'],
                 'apimKeyVaultPrivateIps': sets['apimKeyVault'],
                 'auditPlatformBlobPrivateIps': sets['auditPlatformBlob'],
@@ -91,11 +98,11 @@ class NsgRulePriorityTests(unittest.TestCase):
     def test_firewall_ingress_inspects_only_the_app_gateway_backend_hosts(self):
         parameters = self.parameters()
         hosts = {
-            'allow-appgw-audit-https': 'relay-backend.example.com',
-            'allow-appgw-portal-https': 'portal-backend.example.com',
+            'allow-agw-relay-https': 'relay-backend.example.com',
+            'allow-agw-portal-https': 'portal-backend.example.com',
         }
-        parameters.update(auditBackendHost=hosts['allow-appgw-audit-https'],
-                          portalBackendHost=hosts['allow-appgw-portal-https'])
+        parameters.update(auditBackendHost=hosts['allow-agw-relay-https'],
+                          portalBackendHost=hosts['allow-agw-portal-https'])
         group = self.templates['portal-network-bindings']['resources']['ingressRules']
         collection, = group['properties']['ruleCollections']
         rules = self.resolve('portal-network-bindings', collection['rules'], parameters)
@@ -139,21 +146,19 @@ class NsgRulePriorityTests(unittest.TestCase):
         resource = self.templates['network']['resources']['egressRules']
         self.assertNotIn('condition', resource)
         self.assertEqual(resource['properties']['priority'], 400)
-        collection, = [c for c in resource['properties']['ruleCollections']
-                       if c['name'] == 'allow-vm-egress']
-        self.assertEqual(collection['priority'], 210)
-        self.assertEqual(collection['action'], {'type': 'Allow'})
-        rule, = [r for r in collection['rules'] if r['name'] == 'allow-mgmt-vm-aca-dev-https']
-        self.assertNotIn('condition', rule)
         for location, host in (('japaneast', 'japaneast.azurecontainerapps.dev'),
                                ('Japan East', 'japaneast.azurecontainerapps.dev'),
                                ('EAST US 2', 'eastus2.azurecontainerapps.dev')):
             for prefix in ('10.40', '10.70'):
                 with self.subTest(location=location, prefix=prefix):
                     parameters = {**self.parameters(prefix=prefix), 'location': location}
-                    actual = self.resolve('network', rule, parameters)
+                    collections = self.resolve('network', resource['properties']['ruleCollections'], parameters)
+                    collection, = [item for item in collections if item['name'] == 'allow-management-egress']
+                    self.assertEqual(collection['priority'], 210)
+                    self.assertEqual(collection['action'], {'type': 'Allow'})
+                    actual, = [rule for rule in collection['rules'] if rule['name'] == 'allow-management-aca-dev-https']
                     self.assertEqual(actual, {
-                        'name': 'allow-mgmt-vm-aca-dev-https',
+                        'name': 'allow-management-aca-dev-https',
                         'ruleType': 'ApplicationRule',
                         'sourceAddresses': [parameters['subnetPrefixes']['management']],
                         'protocols': [{'protocolType': 'Https', 'port': 443}],
@@ -204,7 +209,9 @@ class NsgRulePriorityTests(unittest.TestCase):
     def test_audit_aca_firewall_platform_dependencies_are_available_before_ip_bindings(self):
         parameters = self.parameters()
         audit_prefix = '203.0.113.192/26'
-        parameters['subnetPrefixes']['audit'] = audit_prefix
+        index_prefix = '203.0.113.32/27'
+        parameters['subnetPrefixes']['relay'] = audit_prefix
+        parameters['subnetPrefixes']['index'] = index_prefix
         resource = self.templates['network']['resources']['auditPlatformRules']
         self.assertTrue(self.resolve('network', resource['condition'], parameters))
         collections = self.resolve('network', resource['properties']['ruleCollections'], parameters)
@@ -212,25 +219,51 @@ class NsgRulePriorityTests(unittest.TestCase):
         self.assertEqual({tag for rule in platform for tag in rule['destinationAddresses']},
                          {'AzureMonitor', 'AzureActiveDirectory'})
         self.assertTrue(any('mcr.microsoft.com' in rule['targetFqdns'] for rule in apps))
-        self.assertTrue(all(rule['sourceAddresses'] == [audit_prefix] for rule in [*platform, *apps]))
+        self.assertTrue(all(rule['sourceAddresses'] == [audit_prefix, index_prefix] for rule in [*platform, *apps]))
 
-    def test_apim_business_ingress_is_restricted_to_audit_subnet(self):
+    def test_audit_relay_and_indexer_have_separate_private_routes(self):
         parameters = self.parameters()
-        parameters['subnetPrefixes']['audit'] = '203.0.113.192/26'
-        rules = []
+        parameters['subnetPrefixes']['relay'] = '203.0.113.192/26'
+        parameters['subnetPrefixes']['index'] = '203.0.113.32/27'
+        parameters.update(auditPrivateIp='203.0.113.196', eventHubPrivateIps=['192.0.2.16'])
+        rules = {1: {}, 6: {}, 7: {}}
         for module, variable in (
             ('network', 'staticNsgRules'),
             ('network-bindings', 'dynamicRules'),
             ('network-bindings', 'terminalRules'),
         ):
-            entries = self.resolve(module, "[variables('" + variable + "')]", {
-                **parameters, 'auditPrivateIp': '203.0.113.196', 'eventHubPrivateIps': ['192.0.2.16']})
-            rules.extend(canonical(entry['rule']['properties']) for entry in entries if entry['nsgIndex'] == 1)
-        business_ports = [rule for rule in rules if rule['direction'] == 'Inbound'
+            entries = self.resolve(module, "[variables('" + variable + "')]", parameters)
+            for entry in entries:
+                if entry['nsgIndex'] in rules:
+                    rule = entry['rule']
+                    rules[entry['nsgIndex']][rule['name']] = canonical(rule['properties'])
+        business_ports = [rule for rule in rules[1].values() if rule['direction'] == 'Inbound'
                           and rule['access'] == 'Allow' and rule['destinationPorts'] == ['443']]
         self.assertEqual([rule['source'] for rule in business_ports], [['203.0.113.192/26']])
         self.assertTrue(any(rule['direction'] == 'Inbound' and rule['access'] == 'Deny'
-                            and rule['source'] == ['*'] for rule in rules))
+                            and rule['source'] == ['*'] for rule in rules[1].values()))
+        self.assertEqual(rules[6]['allow-apim-https-egress']['destination'], [parameters['apimPrivateIp']+'/32'])
+        self.assertEqual(rules[6]['allow-event-hubs-https-egress']['destination'], ['192.0.2.16/32'])
+        self.assertNotIn('allow-audit-platform-blob-https-egress', rules[6])
+        index = rules[7]
+        self.assertEqual(index['allow-aca-internal-egress']['destination'], ['203.0.113.32/27'])
+        self.assertEqual(index['allow-audit-platform-blob-https-egress']['destination'],
+                         [address+'/32' for address in parameters['auditPlatformBlobPrivateIps']])
+        self.assertFalse({'allow-apim-https-egress', 'allow-event-hubs-https-egress',
+                          'allow-firewall-https-ingress'} & index.keys())
+        parameters.update(auditIndexPrefix='203.0.113.32/27', auditPrefix='203.0.113.192/26')
+        index_egress = self.templates['portal-network']['resources']['auditIndexOutboundDeny']
+        self.assertTrue(self.resolve('portal-network', index_egress['condition'], parameters))
+        self.assertEqual(canonical(self.resolve('portal-network', index_egress['properties'], parameters)), {
+            'access': 'Deny', 'direction': 'Outbound', 'priority': 4096, 'protocol': '*',
+            'sourcePort': '*', 'source': ['*'], 'destination': ['*'], 'destinationPorts': ['*'],
+        })
+        definitions = self.resolve('network', "[variables('routeTableDefinitions')]", parameters)
+        routes = self.resolve('network', "[variables('initialRoutes')]", parameters)
+        index_table = definitions.index({'key': 'index', 'suffix': 'index'})
+        self.assertEqual([route for route in routes if route['tableIndex'] == index_table],
+                         [{'tableIndex': index_table, 'name': 'default-egress',
+                           'prefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance'}])
 
     def test_aca_firewall_arm_allows_only_broker(self):
         resource = self.templates['credential-broker-network']['resources']['rules']
@@ -249,11 +282,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                     'allow-aca-entra-login': ['login.microsoftonline.com'],
                     'allow-broker-arm': ['management.azure.com'],
                 }
-                self.assertEqual(len(actual['rules']), 3)
-                self.assertEqual({r['name'] for r in actual['rules']},
-                                 set(purposes) | {'allow-mgmt-vm-python-build'})
-                owned_rules = [r for r in actual['rules'] if r['name'] in purposes]
-                self._application_rule_tuples(owned_rules, purposes, {
+                self._application_rule_tuples(actual['rules'], purposes, {
                     'allow-aca-entra-login': [parameters['portalPrefix'], parameters['brokerPrefix']],
                     'allow-broker-arm': [parameters['brokerPrefix']],
                 })
@@ -272,14 +301,12 @@ class NsgRulePriorityTests(unittest.TestCase):
                 g = GROUPS[e['nsgIndex']]; r = e['rule']
                 self.assertNotIn(r['name'], result[g]); result[g][r['name']] = r['properties']
         additional = (
-            ('portal-network', 'registryIn', 'pep', 'allow-aca-acr-https-ingress'),
-            ('portal-network', 'managementRegistryIn', 'pep', 'allow-mgmt-vm-acr-https-ingress'),
-            ('portal-network', 'runnerRegistryAccess', 'management', 'allow-acr-https-egress'),
+            ('portal-network', 'registryIn', 'pep', 'allow-portal-broker-acr-https-ingress'),
             ('portal-network', 'portalRegistryOut', 'portal', 'allow-acr-https-egress'),
             ('portal-network', 'brokerRegistryOut', 'broker', 'allow-acr-https-egress'),
-            ('portal-network-bindings', 'appgwPortalOut', 'agw', 'allow-aca-https-egress'),
-            ('credential-broker-network', 'sqlIn', 'pep', 'allow-aca-sql-1433-ingress'),
-            ('credential-broker-network', 'managementSqlIn', 'pep', 'allow-mgmt-vm-sql-1433-ingress'),
+            ('portal-network-bindings', 'appgwPortalOut', 'agw', 'allow-portal-https-egress'),
+            ('credential-broker-network', 'sqlIn', 'pep', 'allow-portal-broker-sql-1433-ingress'),
+            ('credential-broker-network', 'managementSqlIn', 'pep', 'allow-management-sql-1433-ingress'),
             ('credential-broker-network', 'brokerOut', 'apim', 'allow-broker-https-egress'),
             ('credential-broker-network', 'portalSqlOut', 'portal', 'allow-sql-1433-egress'),
             ('credential-broker-network', 'brokerSqlOut', 'broker', 'allow-sql-1433-egress'),
@@ -293,7 +320,7 @@ class NsgRulePriorityTests(unittest.TestCase):
             self.assertNotIn('condition', item, (m, symbol)); self.assertNotIn(name, result[g])
             result[g][name] = self.resolve(m, item['properties'], parameters)
         parent = 'network-bindings'
-        module = self.templates[parent]['resources']['managementBastionSsh']
+        module = self.templates[parent]['resources']['managementRdp']
         if self.resolve(parent, module['condition'], parameters):
             nested = module['properties']['template']
             nested_parameters = {
@@ -317,7 +344,11 @@ class NsgRulePriorityTests(unittest.TestCase):
             if kind == 'subnet': result.append(p['subnetPrefixes'][value])
             elif kind == 'ip': result.append(p['__ips'][value]+'/32')
             elif kind == 'ips': result.extend(ip+'/32' for ip in p['__sets'][value])
+            elif kind == 'cidrs' and value == 'rdpSources':
+                result.extend([p['subnetPrefixes']['bastion']] if 'bastion' in p['subnetPrefixes']
+                              else p.get('rdpSourceCidrs', []))
             elif kind in ('tag', 'literal'): result.append(value)
+            elif kind == 'regional-tag': result.append(value + '.' + p['location'])
             else: self.fail('Unknown fixed token: '+token)
         return result
 
@@ -349,10 +380,10 @@ class NsgRulePriorityTests(unittest.TestCase):
                 p = self.parameters(multiple, prefix, bastion=bastion)
                 for g, rules in self.compiled_rules(p).items():
                     manifest = dict(self.contract['groups'][g]['rules'])
-                    if g == 'pep' and 'firewallCa' not in p['subnetPrefixes']:
-                        del manifest['allow-firewall-ca-https-ingress']
+                    if g == 'pep' and 'inspection' not in p['subnetPrefixes']:
+                        del manifest['allow-inspection-https-ingress']
                     if g == 'management' and not bastion:
-                        del manifest['allow-bastion-ssh-ingress']
+                        del manifest['allow-rdp-ingress']
                     self.assertEqual(set(rules), set(manifest), g)
                     for name, properties in rules.items():
                         r = manifest[name]
@@ -361,17 +392,83 @@ class NsgRulePriorityTests(unittest.TestCase):
                         with self.subTest(group=g, rule=name, multiple=multiple, bastion=bastion):
                             self.assertEqual(canonical(properties), expected)
 
-    def test_management_ssh_is_open_only_from_bastion_to_the_vm_ip(self):
-        name = 'allow-bastion-ssh-ingress'
+    def test_management_rdp_uses_only_the_chosen_source_and_vm_ip(self):
+        name = 'allow-rdp-ingress'
         parameters = self.parameters(bastion=True)
         rules = self.compiled_rules(parameters)['management']
         self.assertEqual(canonical(rules[name]), {
             'direction': 'Inbound', 'priority': 210, 'access': 'Allow', 'protocol': 'Tcp',
             'sourcePort': '*', 'source': [parameters['subnetPrefixes']['bastion']],
-            'destination': [parameters['managementPrivateIp'] + '/32'], 'destinationPorts': ['22'],
+            'destination': [parameters['managementPrivateIp'] + '/32'], 'destinationPorts': ['3389'],
         })
         self.assertLess(rules[name]['priority'], rules['deny-any-ingress']['priority'])
         self.assertNotIn(name, self.compiled_rules(self.parameters())['management'])
+        private = {**self.parameters(), 'rdpSourceCidrs': ['192.0.2.2/32', '198.51.100.1/32']}
+        private_rdp = canonical(self.compiled_rules(private)['management'][name])
+        self.assertEqual(private_rdp['source'], private['rdpSourceCidrs'])
+        self.assertEqual(private_rdp['destination'], [private['managementPrivateIp'] + '/32'])
+        self.assertEqual(private_rdp['destinationPorts'], ['3389'])
+        bastion = self.templates['network']['resources']['bastionNsg']
+        bastion_rules = {rule['name']: canonical(rule['properties']) for rule in
+                         self.resolve('network', bastion['properties']['securityRules'], parameters)}
+        self.assertEqual(bastion_rules['allow-management-egress'], {
+            'direction': 'Outbound', 'priority': 100, 'access': 'Allow', 'protocol': 'Tcp',
+            'sourcePort': '*', 'source': ['*'], 'destination': [parameters['subnetPrefixes']['management']],
+            'destinationPorts': ['22', '3389'],
+        })
+        self.assertEqual(bastion_rules['allow-bastion-communication-egress']['destination'], ['VirtualNetwork'])
+        self.assertEqual(bastion_rules['allow-bastion-communication-egress']['destinationPorts'], ['8080', '5701'])
+
+    def test_build_subnet_denies_inbound_and_has_own_package_and_registry_paths(self):
+        parameters = self.parameters()
+        build = '203.0.113.32/27'
+        parameters['subnetPrefixes']['build'] = build
+        groups = self.resolve('network', "[variables('activeNsgDefinitions')]", parameters)
+        group, = [item for item in groups if item['key'] == 'build']
+        rules = {rule['name']: canonical(rule['properties']) for rule in group['rules']}
+        self.assertEqual([rule for rule in rules.values() if rule['direction'] == 'Inbound'],
+                         [{'direction': 'Inbound', 'access': 'Deny', 'priority': 4096, 'protocol': '*',
+                           'sourcePort': '*', 'source': ['*'], 'destination': ['*'], 'destinationPorts': ['*']}])
+        self.assertEqual(rules['allow-internet-egress']['source'], [build])
+        self.assertEqual(rules['allow-internet-egress']['destination'], ['Internet'])
+        self.assertEqual(rules['allow-internet-egress']['destinationPorts'], ['80', '443'])
+        self.assertEqual(rules['deny-any-egress']['priority'], 4096)
+        parameters.update(buildPrefix=build)
+        registry = self.templates['portal-network']['resources']
+        for name in ('buildRegistryIn', 'buildRegistryOut'):
+            rule = canonical(self.resolve('portal-network', registry[name]['properties'], parameters))
+            self.assertEqual(rule['source'], [build])
+            self.assertEqual(rule['destination'], [address + '/32' for address in parameters['__sets']['registry']])
+            self.assertEqual(rule['destinationPorts'], ['443'])
+        egress = self.templates['network']['resources']['egressRules']['properties']['ruleCollections']
+        collections = self.resolve('network', egress, parameters)
+        build_rules, = [item['rules'] for item in collections if item['name'] == 'allow-build-egress']
+        self.assertTrue(all(rule['sourceAddresses'] == [build] for rule in build_rules))
+        destinations = {host for rule in build_rules for host in rule['targetFqdns']}
+        self.assertTrue({'archive.ubuntu.com', 'pypi.org', 'registry-1.docker.io', 'registry.npmjs.org',
+                         'cdn.powershellgallery.com'} <= destinations)
+
+    def test_windows_management_platform_has_exact_licensing_and_installer_routes(self):
+        parameters = self.parameters()
+        network = self.templates['network']['resources']
+        management = parameters['subnetPrefixes']['management']
+        platform = self.resolve('network', network['platformRules']['properties']['ruleCollections'], parameters)
+        rules, = [item['rules'] for item in platform if item['name'] == 'allow-management-platform']
+        self.assertEqual({tag for rule in rules for tag in rule.get('destinationAddresses', [])},
+                         {'AzureActiveDirectory', 'AzureResourceManager', 'AzureMonitor'})
+        kms, = [rule for rule in rules if rule['destinationPorts'] == ['1688']]
+        self.assertEqual(kms['destinationFqdns'], ['azkms.core.windows.net'])
+        self.assertEqual(kms['sourceAddresses'], [management])
+        compiled = self.compiled_rules(parameters)['management']
+        self.assertEqual(canonical(compiled['allow-kms-egress'])['destination'], ['AzureCloud'])
+        egress = self.resolve('network', network['egressRules']['properties']['ruleCollections'], parameters)
+        rules, = [item['rules'] for item in egress if item['name'] == 'allow-management-egress']
+        installer, = [rule for rule in rules if rule['name'] == 'allow-management-azure-cli-installer']
+        updates, = [rule for rule in rules if rule['name'] == 'allow-management-windows-update']
+        self.assertEqual(installer['targetFqdns'], ['aka.ms', 'azcliprod.blob.core.windows.net'])
+        self.assertEqual(updates['fqdnTags'], ['WindowsUpdate'])
+        self.assertEqual(installer['sourceAddresses'], [management])
+        self.assertEqual(updates['sourceAddresses'], [management])
 
     def test_apim_load_balancer_health_probes_use_documented_tcp_ports(self):
         rules = self.compiled_rules(self.parameters())['apim']
@@ -414,7 +511,7 @@ class NsgRulePriorityTests(unittest.TestCase):
         self.assertEqual(destination('pep', 'allow-broker-apim-key-vault-https-ingress'), apim_vault)
         self.assertEqual(destination('broker', 'allow-key-vault-https-egress'), business_vault)
         self.assertEqual(destination('management', 'allow-key-vault-https-egress'), business_vault | apim_vault)
-        self.assertEqual(destination('pep', 'allow-mgmt-vm-key-vault-https-ingress'), business_vault | apim_vault)
+        self.assertEqual(destination('pep', 'allow-management-key-vault-https-ingress'), business_vault | apim_vault)
         for group in ('agw', 'portal'):
             for rule in compiled[group].values():
                 if rule['access'] == 'Allow' and rule['direction'] == 'Outbound':
@@ -430,7 +527,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                                parameters)
         vault_service_subnets = [item['name'] for item in subnets if {'service': 'Microsoft.KeyVault'}
                                  in item['properties'].get('serviceEndpoints', [])]
-        self.assertEqual(vault_service_subnets, ['ApiManagementSubnet'])
+        self.assertEqual(vault_service_subnets, ['apim'])
 
     def test_public_listener_ingress_and_portal_callback_use_distinct_sources(self):
         parameters = self.parameters()
@@ -441,7 +538,7 @@ class NsgRulePriorityTests(unittest.TestCase):
         self.assertEqual(firewall_ingress['source'], [parameters['__ips']['firewallPublic'] + '/32'])
         self.assertEqual(firewall_ingress['destinationPorts'], ['443'])
 
-    def test_management_host_phc_has_no_network_time_allow_and_apim_keeps_internet_ntp(self):
+    def test_windows_host_time_has_no_network_time_allow_and_apim_keeps_internet_ntp(self):
         p = self.parameters(); actual = self.compiled_rules(p)
         management = actual['management']
         self.assertNotIn('allow-time-sync-egress', management)

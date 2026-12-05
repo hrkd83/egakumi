@@ -234,6 +234,7 @@ var baseQueryDefinitions = [
   { key: 'api-failure-rate', query: failureRateQuery, range: 'PT15M', aggregation: 'Maximum', measure: 'FailureRate', threshold: 5, severity: 2 }
 ]
 var payloadAuditLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string)[])\n| where EnvironmentName =~ "${payloadAuditMonitoring.environmentName}"' : ''
+var payloadIndexLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string, JobName:string)[])\n| where EnvironmentName =~ "${payloadAuditMonitoring.indexEnvironmentName}" and (JobName =~ "${payloadAuditMonitoring.indexJobName}" or JobName startswith "${payloadAuditMonitoring.indexJobName}-")' : ''
 var payloadAuditQueries = payloadAuditEnabled ? [
   {
     key: 'payload-audit-loss'
@@ -264,7 +265,7 @@ var payloadAuditQueries = payloadAuditEnabled ? [
   }
   {
     key: 'payload-index-stale'
-    query: '${payloadAuditLogs}\n| where TimeGenerated > ago(30m)\n| extend record = parse_json(Log)\n| summarize Runs = countif(isnotnull(toint(record.primaryLagSeconds))), Lag = max(toint(record.primaryLagSeconds))\n| where Runs == 0 or Lag > 1800'
+    query: '${payloadIndexLogs}\n| where TimeGenerated > ago(30m)\n| extend record = parse_json(Log)\n| summarize Runs = countif(isnotnull(toint(record.primaryLagSeconds))), Lag = max(toint(record.primaryLagSeconds))\n| where Runs == 0 or Lag > 1800'
     range: 'PT30M'
     aggregation: 'Count'
     measure: ''
@@ -273,7 +274,7 @@ var payloadAuditQueries = payloadAuditEnabled ? [
   }
   {
     key: 'payload-index-failed'
-    query: '${payloadAuditLogs}\n| extend record = parse_json(Log)\n| where toint(record.auditIndexFailure) > 0 or toint(record.missingCaptureBlob) > 0 or toint(record.unreadableCaptureBlob) > 0 or toint(record.invalidAuditRecord) > 0'
+    query: '${payloadIndexLogs}\n| extend record = parse_json(Log)\n| where toint(record.auditIndexFailure) > 0 or toint(record.missingCaptureBlob) > 0 or toint(record.unreadableCaptureBlob) > 0 or toint(record.invalidAuditRecord) > 0'
     range: 'PT30M'
     aggregation: 'Count'
     measure: ''

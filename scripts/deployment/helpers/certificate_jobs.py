@@ -10,9 +10,8 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from operations.management_client import IMDS_ORIGIN, STORAGE_AUDIENCE
-
-from . import certificate_image
+from . import build_worker, certificate_image
+from .build_worker import IMDS_ORIGIN, STORAGE_AUDIENCE
 from .credential_image import checked, checked_response
 from .key_vault_naming import public_tls_vault_name
 from .paths import REPOSITORY
@@ -21,7 +20,6 @@ from .private_permissions import check_private_permissions
 APP_API = '2025-07-01'
 COMPUTE_API = '2024-07-01'
 ARM_API = '2022-09-01'
-BLOB_READER = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
 ATTEMPT = re.compile(r'[0-9a-f]{32}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 EXECUTION = re.compile(r'[a-zA-Z0-9-]{1,100}')
@@ -61,7 +59,6 @@ def _targets(config, outputs):
         subscription = _subscription(config)
         b = outputs['certificateBootstrap']
         svc = subscription + '/resourceGroups/' + config['resourceGroupNames']['svc']
-        vm = subscription + '/resourceGroups/' + config['resourceGroupNames']['maint'] + '/providers/Microsoft.Compute/virtualMachines/vm-' + config['resourceStem'] + '-mgmt'
         app_scope = svc + '/providers/Microsoft.App'
         ids = b['jobPlan']
         certificate = config['certificate']
@@ -73,13 +70,12 @@ def _targets(config, outputs):
         environment = b['environmentId']
         cert_vault = b['certificateVaultName']
         name = b['jobName']
-        if (outputs['managementVm']['id'].casefold() != vm.casefold()
-                or b['resourceGroup'] != config['resourceGroupNames']['svc']
+        if (b['resourceGroup'] != config['resourceGroupNames']['svc']
                 or b['location'] != config['location']
                 or b['registryName'] != registry or b['registryServer'] != registry + '.azurecr.io'
                 or b['registryId'].casefold() != (svc + '/providers/Microsoft.ContainerRegistry/registries/' + registry).casefold()
                 or b['receiptContainerName'] != 'certificate-jobs'
-                or not re.fullmatch(r'[a-z0-9]{3,24}', storage)
+                or storage != 'st' + stem.replace('-', '') + 'cert'
                 or b['storageAccountId'].casefold() != (svc + '/providers/Microsoft.Storage/storageAccounts/' + storage).casefold()
                 or b['storageUrl'].rstrip('/') != 'https://' + storage + '.blob.core.windows.net'
                 or name != f'caj-{stem}-tls'
@@ -105,7 +101,7 @@ def _targets(config, outputs):
                 'pullIdentityId', 'tlsIdentity', 'dnsIdentityId', 'dnsClientId', 'storageUrl',
                 'receiptContainerName', 'tlsConfig')}
         return {**b, 'jobPlan': plan, 'stem': stem, 'subscription': subscription, 'svc': svc,
-                'vmId': vm, 'tlsJobId': app_scope + '/jobs/' + name}
+                'tlsJobId': app_scope + '/jobs/' + name}
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ValueError('The certificate job outputs differ from the selected infrastructure deployment') from None
 
@@ -445,14 +441,6 @@ EGAKUMI_CERT_RECEIPT
 """
 
 
-def _matching_role(body, role_id, scope, principal, definition):
-    values = body.get('properties') or {}
-    return (str(body.get('id', '')).casefold() == role_id.casefold()
-            and str(values.get('scope', '')).casefold() == scope.casefold()
-            and str(values.get('principalId', '')).casefold() == principal.casefold()
-            and str(values.get('roleDefinitionId', '')).casefold() == definition.casefold())
-
-
 def _matching_command(body, command_id, source):
     values = body.get('properties') or {}
     return (str(body.get('id', '')).casefold() == command_id.casefold()
@@ -487,124 +475,67 @@ def _chunk(output, offset):
         raise ValueError('The private certificate receipt reader did not return a complete chunk') from None
 
 
-def _cleanup_resource(transport, path, verify, *, sleep, monotonic):
-    observed = transport.request('GET', path)
-    if observed.get('statusCode') == 404:
-        return
-    body = checked_response(observed, allowed=(200,), label='Read temporary certificate receipt resources')
-    if not verify(body):
-        raise ValueError('A temporary certificate receipt resource no longer matches its saved identity')
-    checked(transport, 'DELETE', path, allowed=(200, 202, 204, 404), label='Remove temporary certificate receipt resources')
-    deadline = monotonic() + 90
-    while monotonic() < deadline:
-        response = transport.request('GET', path)
-        if response.get('statusCode') == 404:
-            return
-        if response.get('statusCode') not in (200, 202):
-            raise ValueError('Temporary certificate receipt resource removal is unconfirmed')
-        _sleep(sleep, monotonic, deadline, response)
-    raise ValueError('Temporary certificate receipt resource removal is still pending')
-
-
-def read_private_receipt(target, transport, record, save, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900):
-    """管理VMへ一時読取を付け、PEから公開証明書のreceiptだけを読んで回収する。"""
+def read_private_receipt(config, target, transport, record, save, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900):
+    """専用Linux VMで対象実行の公開証明書だけを読み、読取資源を回収する。"""
     attempt = record['attemptId']
     if not ATTEMPT.fullmatch(attempt) or record.get('mode') != 'tls':
         raise ValueError('A receipt requires the recorded certificate job attempt')
     container = target['receiptContainerName']
-    vm_path = target['vmId'] + '?api-version=' + COMPUTE_API
-    vm = checked(transport, 'GET', vm_path, label='Read certificate receipt VM')
-    principal = vm.get('identity', {}).get('principalId')
-    if (str(vm.get('id', '')).casefold() != target['vmId'].casefold()
-            or vm.get('location') != target['location'] or not _guid(principal)):
-        raise ValueError('Certificate receipt readback belongs to another management VM')
-    role_def = target['subscription'] + '/providers/Microsoft.Authorization/roleDefinitions/' + BLOB_READER
-    scope = target['storageAccountId'] + '/blobServices/default/containers/' + container
-    role_name = str(uuid.uuid5(uuid.NAMESPACE_URL, scope.lower() + '/certificate-readback/' + attempt))
-    role_id = scope + '/providers/Microsoft.Authorization/roleAssignments/' + role_name
-    role_path = role_id + '?api-version=2022-04-01'
-    offsets = record.get('readerOffsets', [])
-    if not isinstance(offsets, list) or any(type(item) is not int or item < 0 or item >= 65536 or item % 1800 for item in offsets):
-        raise ValueError('The protected certificate readback offsets are invalid')
-    record['readerOffsets'] = list(offsets)
-    save(record)
-    clock = monotonic
+    previous = record.get('readerWorker')
+    if previous:
+        if previous.get('workerPurpose') != build_worker.RECEIPT or previous.get('workerBlobAttempt') != attempt:
+            raise ValueError('The previous certificate receipt worker does not match this attempt')
+        build_worker.recover_receipt(config, transport, previous, sleep=sleep)
 
-    def role_matches(value):
-        return _matching_role(value, role_id, scope, principal, role_def)
+    def save_worker(details):
+        record['readerWorker'] = details.copy()
+        save(record)
 
-    def command(offset):
-        command_id = target['vmId'] + f'/runCommands/cert-job-read-{attempt}-{offset:04x}'
-        return (command_id, command_id + '?api-version=' + COMPUTE_API + '&$expand=instanceView',
-                _reader_script(target['storageUrl'], container, attempt, offset))
-
-    deadline = clock() + timeout
     data = bytearray()
-    length, digest = None, None
-    # The known stable identifiers also permit removal after a lost PUT response.
-    try:
-        found = transport.request('GET', role_path)
-        if found.get('statusCode') == 404:
-            checked(transport, 'PUT', role_path, {'properties': {'roleDefinitionId': role_def,
-                    'principalId': principal, 'principalType': 'ServicePrincipal'}},
-                    label='Grant temporary certificate receipt readback')
-        elif not role_matches(checked_response(found, allowed=(200,), label='Read current certificate receipt role')):
-            raise ValueError('The saved certificate receipt role differs from its intended scope')
+    length = digest = None
+    with build_worker.worker_session(config, transport, build_worker.RECEIPT, blob_attempt=attempt,
+                                     save=save_worker, sleep=sleep) as worker:
+        expected_scope = target['storageAccountId'] + '/blobServices/default/containers/' + container
+        if worker.scope.casefold() != expected_scope.casefold():
+            raise ValueError('The certificate receipt worker is scoped to a different container')
+        deadline = monotonic() + timeout
         while length is None or len(data) < length:
             offset = len(data)
-            command_id, path, script = command(offset)
-            if offset not in record['readerOffsets']:
-                record['readerOffsets'].append(offset)
-                save(record)
-            found = transport.request('GET', path)
-            if found.get('statusCode') == 404:
-                checked(transport, 'PUT', path.split('&', 1)[0], {'location': target['location'],
-                    'properties': {'source': {'script': script}, 'asyncExecution': True,
-                                  'timeoutInSeconds': 720, 'treatFailureAsDeploymentFailure': True}},
-                    label='Start the bounded certificate receipt reader')
-            while clock() < deadline:
-                response = transport.request('GET', path)
+            command_id = worker.vm_id + f'/runCommands/receipt-{offset:04x}'
+            command_path = command_id + '?api-version=' + COMPUTE_API
+            script = _reader_script(target['storageUrl'], container, attempt, offset)
+            checked(transport, 'PUT', command_path, {'location': target['location'], 'tags': worker.tags, 'properties': {
+                'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 720,
+                'treatFailureAsDeploymentFailure': True,
+            }}, label='Start the bounded certificate receipt reader')
+            while monotonic() < deadline:
+                response = transport.request('GET', command_path + '&$expand=instanceView')
                 body = checked_response(response, allowed=(200, 404), label='Read certificate receipt reader status')
                 if body:
                     if not _matching_command(body, command_id, script):
                         raise ValueError('The certificate receipt reader differs from the saved request')
                     view = body.get('properties', {}).get('instanceView', {})
-                    state = view.get('executionState')
-                    if state == 'Succeeded' and type(view.get('exitCode')) is int and view['exitCode'] == 0:
+                    status = view.get('executionState')
+                    if status == 'Succeeded' and type(view.get('exitCode')) is int and view['exitCode'] == 0:
                         piece, chunk_length, chunk_digest = _chunk(view.get('output'), offset)
                         if length is not None and (length != chunk_length or digest != chunk_digest):
                             raise ValueError('The private certificate receipt changed during readback')
                         length, digest = chunk_length, chunk_digest
                         data.extend(piece)
                         break
-                    if state in ('Failed', 'Canceled', 'TimedOut', 'Succeeded'):
+                    if status in build_worker.TERMINAL:
                         raise ValueError('The certificate receipt reader failed')
                 _sleep(sleep, monotonic, deadline, response)
             else:
                 raise ValueError('The certificate receipt reader timed out')
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError('The private certificate receipt did not match the readback hash')
-        try:
-            return json.loads(data, object_pairs_hook=_unique_json)
-        except (ValueError, UnicodeError):
-            raise ValueError('The private certificate receipt is not valid JSON') from None
-    finally:
-        errors = False
-        for offset in record['readerOffsets']:
-            command_id, path, script = command(offset)
-            try:
-                _cleanup_resource(transport, path, lambda value: _matching_command(value, command_id, script),
-                                  sleep=sleep, monotonic=monotonic)
-            except (ValueError, RuntimeError, OSError):
-                errors = True
-        try:
-            _cleanup_resource(transport, role_path, role_matches, sleep=sleep, monotonic=monotonic)
-        except (ValueError, RuntimeError, OSError):
-            errors = True
-        if errors:
-            raise ValueError('Exact temporary certificate receipt resources could not be revoked; resume from the protected state') from None
-        record.pop('readerOffsets', None)
-        save(record)
+    record.pop('readerWorker', None)
+    save(record)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError('The private certificate receipt did not match the readback hash')
+    try:
+        return json.loads(data, object_pairs_hook=_unique_json)
+    except (ValueError, UnicodeError):
+        raise ValueError('The private certificate receipt is not valid JSON') from None
 
 
 def _covers(host, dns_name):
@@ -690,7 +621,7 @@ def run_certificate_action(config, outputs, transport, save_json, *, workspace, 
     if record['status'] != 'executed':
         wait_execution(transport, record, lambda state: save_json(path, state), first_response=response,
                        sleep=sleep, monotonic=monotonic, timeout=timeout)
-    body = read_private_receipt(target, transport, record, lambda state: save_json(path, state),
+    body = read_private_receipt(config, target, transport, record, lambda state: save_json(path, state),
                                 sleep=sleep, monotonic=monotonic)
     result = _result(config, target, mode, action, record['attemptId'], body)
     record.update(status='completed', result=result)

@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from "kysely";
 import { z } from "zod";
+import { verifyMigrationAttempt } from "./auth-migrations.ts";
 
 type Database = Kysely<Record<string, unknown>>;
 type GrantConnection = Database | Transaction<Record<string, unknown>>;
@@ -82,13 +83,14 @@ export async function reconcilePortalSqlPermissions(database: GrantConnection, n
   }
   for (const [object, permissions] of Object.entries(expected)) {
     const missing = permissions.split(", ").filter((permission) => !current.some((entry) => entry.object === object && entry.permission === permission));
-    if (missing.length) await sql.raw(`GRANT ${missing.join(", ")} ON OBJECT::dbo.[${object}] TO ${principal}`).execute(database);
+    if (missing.length) await sql.raw(`GRANT ${missing.join(", ")} ON OBJECT::dbo.[${object}] TO ${principal} AS dbo`).execute(database);
   }
 }
 
 /** 初期化ジョブが限定権限を適用し、同じ接続先での再実行では付与差分だけを処理します。 */
-export async function grantRuntimeAccess(database: Database, identity: RuntimeIdentity): Promise<void> {
+export async function grantRuntimeAccess(database: Database, identity: RuntimeIdentity, attempt?: string): Promise<void> {
   await database.transaction().execute(async (transaction) => {
+    if (attempt) await verifyMigrationAttempt(transaction, attempt);
     await sql`DECLARE @result int;
       EXEC @result = sp_getapplock @Resource=N'portal-auth-schema', @LockMode='Exclusive',
         @LockOwner='Transaction', @LockTimeout=20000;

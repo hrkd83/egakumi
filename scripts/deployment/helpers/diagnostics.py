@@ -206,7 +206,7 @@ def canonical_settings(config, phase, preserve_collection=False):
     if phase == "firewall-ca":
         nsg_type = "Microsoft.Network/networkSecurityGroups"
         vault_type = "Microsoft.KeyVault/vaults"
-        add("nsg-firewall-ca", resource("nw", nsg_type, f"nsg-{stem}-firewall-ca"),
+        add("nsg-inspection", resource("nw", nsg_type, f"nsg-{stem}-inspection"),
             nsg_type, "2025-01-01", "core-audit", logs=NSG_LOGS)
         for key, name in (("root-ca-vault-logs", root_ca_vault_name(stem)),
                           ("intermediate-ca-vault-logs", intermediate_ca_vault_name(stem))):
@@ -235,8 +235,8 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("fw-dns-logs", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-dns-logs",
         logs=["AZFWDnsQuery", "AZFWFqdnResolveFailure"], dedicated=True)
     add("fw-metrics", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-metrics", metrics=["AllMetrics"])
-    payload_audit = "audit" in config["network"].get("subnetPrefixes", {})
-    nsg_suffixes = ("agw", "apim", "pep", "vm", "portal", "broker", "certificate")
+    payload_audit = "relay" in config["network"].get("subnetPrefixes", {})
+    nsg_suffixes = ("agw", "apim", "pep", "management", "build", "portal", "broker", "acme")
     public_ips = {"afw": f"pip-afw-{stem}", "agw": f"pip-agw-{stem}",
                   "apim": f"pip-{apim_name(config)}-management", "firewall-ca": f"pip-{stem}-firewall-ca-egress"}
     if config.get("management", {}).get("accessMode") == "bastion":
@@ -250,7 +250,7 @@ def canonical_settings(config, phase, preserve_collection=False):
     for purpose, name in public_ips.items():
         add(f"pip-{purpose}", resource("nw", "Microsoft.Network/publicIPAddresses", name),
             "Microsoft.Network/publicIPAddresses", "2025-01-01", f"diag-{stem}-pip-{purpose}", metrics=["AllMetrics"])
-    for suffix in (*nsg_suffixes, *(("audit",) if payload_audit else ())):
+    for suffix in (*nsg_suffixes, *(("relay", "index") if payload_audit else ())):
         nsg = resource("nw", "Microsoft.Network/networkSecurityGroups", f"nsg-{stem}-{suffix}")
         add(f"nsg-{suffix}", nsg, "Microsoft.Network/networkSecurityGroups", "2025-01-01", "core-audit",
             logs=NSG_LOGS, storage=platform_storage)
@@ -313,6 +313,9 @@ def canonical_settings(config, phase, preserve_collection=False):
         add("audit-aca", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit"),
             "Microsoft.App/managedEnvironments", "2025-07-01", "gateway-audit",
             logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
+        add("audit-index-aca", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit-index"),
+            "Microsoft.App/managedEnvironments", "2025-07-01", "gateway-audit",
+            logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
         event_categories = ["ArchiveLogs", "OperationalLogs", "DiagnosticErrorLogs", "EventHubVNetConnectionEvent"]
         if config.get("capacityProfile") in ("prod", "stg"):
             event_categories.append("RuntimeAuditLogs")
@@ -325,7 +328,7 @@ def canonical_settings(config, phase, preserve_collection=False):
 
 def ensure_firewall_ca_logs(config, transport):
     """初回 CA 発行前に、専用 NSG と Vault の環境内監査を有効化する。"""
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     settings = canonical_settings(config, "firewall-ca")
     workspace = canonical_settings(config, "monitoring")["law"]
     _need(_resource_exists(transport, workspace["ownerId"], workspace["ownerType"], workspace["ownerApi"],
@@ -357,7 +360,7 @@ def ensure_management_patch_logs(config, outputs, transport):
     if "AutomaticByPlatform" not in (management.get("patchAssessmentMode"), management.get("patchMode")):
         return
     vm = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['maint']}"
-          f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-mgmt")
+          f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-management")
     _need(_same(outputs.get("managementVm", {}).get("id"), vm), "management-vm-identity")
     scope = vm + "/providers/Microsoft.Insights/"
     categories = transport.request("GET", scope + "diagnosticSettingsCategories?api-version=" + API)
@@ -403,7 +406,7 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
     """最初の監視PUTより前に資材が管理する診断設定を照合し、その段階に必要なpropertiesを返す。"""
     all_settings = canonical_settings(config, "core", True)
     requested = canonical_settings(config, phase, preserve_collection)
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"], "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     owners, observed = {}, {}
     archive = all_settings["blob-collectPlatform"]["ownerId"]
     archives = {all_settings[key]["ownerId"].casefold() for key in ("blob-collectPlatform", "blob-collectFoundry")}

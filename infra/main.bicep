@@ -13,11 +13,9 @@ param certificateNotificationContact object
 @allowed(['monitoring', 'core'])
 @description('監視保存先の準備と共用基盤の配備を分ける内部パラメーター。どちらも azd up の中で実行します。')
 param phase string = 'core'
-@description('管理 VM の SSH 公開鍵。秘密鍵は渡さず、手元で安全に保持します。')
+@description('Windows管理VMの初期ローカル復旧用パスワード。通常の保守には本人のEntra認証を使います。')
 @secure()
-param sshPublicKey string = ''
-@description('正式CLIが保護保存した初期作成証跡の内部世代。公開params/configで変更する値ではありません。')
-param managementInitialSerialGeneration string = ''
+param managementAdminPassword string = ''
 @description('Firewallの中間CAの参照とAppGW用公開ルート証明書。中間CAの秘密鍵は渡しません。')
 @secure()
 param firewallTlsInspection object = {}
@@ -38,6 +36,8 @@ param retainedAuditImmutabilityPolicyIds array = []
 param preserveAuditCollection bool = false
 @description('稼働中の同じ監査Storage向け本文トレース転送を維持するか。正式CLIが確認する内部入力です。')
 param preserveAgentContentExport bool = false
+@description('正式CLIが同じ Application Insights の既存設定から確認したローカル認証の無効化状態。')
+param appInsightsLocalAuthDisabled bool = false
 @description('azd が実在と所有を確認した NSG 名。初回は空で、再 up 時の親 NSG の再 PUT を避けます。利用者向けの設定項目ではありません。')
 param existingNetworkSecurityGroupNames array = []
 @description('azd が同じ環境の実ルート表から確認した既存経路。再 up 時も後続段階の経路を保ち、公開 config では指定しません。')
@@ -59,11 +59,18 @@ var product = configuration.productName
 var environmentName = configuration.environmentName
 var stem = '${environmentName}-${product}'
 var location = configuration.location
-var tags = union(configuration.tags, { product: product, environment: environmentName, 'azd-env-name': environmentName })
+var commonTags = union(configuration.tags, { 'azd-product': product, 'azd-env-name': environmentName, deployment: 'bicep' })
+var moduleTags = {
+  id: union(commonTags, { module: 'id' })
+  nw: union(commonTags, { module: 'nw' })
+  monitor: union(commonTags, { module: 'monitor' })
+  svc: union(commonTags, { module: 'svc' })
+  maint: union(commonTags, { module: 'maint' })
+}
 var groupKinds = ['id', 'nw', 'monitor', 'svc', 'maint']
 var deployCore = phase == 'core'
 var capacityProfile = configuration.?capacityProfile ?? 'dev'
-var payloadAuditEnabled = contains(configuration.network.subnetPrefixes, 'audit')
+var payloadAuditEnabled = contains(configuration.network.subnetPrefixes, 'relay')
 var eventHubCapacity = loadJsonContent('config/capacity/event-hubs.json').profiles[capacityProfile].auditEventHubs
 var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').profiles[capacityProfile].auditRelay
 var servicesConfig = configuration.services
@@ -126,45 +133,45 @@ var serviceNames = {
 resource idGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'rg-${stem}-id'
   location: location
-  tags: union(tags, { layer: 'id' })
+  tags: moduleTags.id
 }
 // VNet・Firewall・AppGW・DNS・PE をまとめるネットワーク RG。
 resource nwGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'rg-${stem}-nw'
   location: location
-  tags: union(tags, { layer: 'nw' })
+  tags: moduleTags.nw
 }
 // 監視・監査保存用 RG。保護済み保存先は後続の構築より先に準備します。
 resource monitorGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'rg-${stem}-monitor'
   location: location
-  tags: union(tags, { layer: 'monitor' })
+  tags: moduleTags.monitor
 }
 // APIM・Foundry・Key Vault・PortalのACR/CAE/CAをまとめるサービスRG。
 resource svcGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'rg-${stem}-svc'
   location: location
-  tags: union(tags, { layer: 'svc' })
+  tags: moduleTags.svc
 }
-// Linux 管理 VM と VM 内の保守処理をまとめる RG。実行層 VMSS は作りません。
+// Windows管理VMと一時Linuxワーカー と VM 内の保守処理をまとめる RG。実行層 VMSS は作りません。
 resource maintGroup 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   name: 'rg-${stem}-maint'
   location: location
-  tags: union(tags, { layer: 'maint' })
+  tags: moduleTags.maint
 }
 
 // 証明書参照用 ID を作成。Entra のアプリ登録とは独立して Azure 内で完結します。
 module identity 'modules/certificates/public-tls-identity.bicep' = {
   name: '${stem}-identity'
   scope: idGroup
-  params: { resourceStem: stem, location: location, tags: tags }
+  params: { resourceStem: stem, location: location, tags: moduleTags.id }
 }
 
 // 監視準備の段階で通知専用 ID を作成し、コア構築の前にログ読み取り権限を付けます。
 module certificateNotificationIdentities 'modules/monitoring/certificate-notification-identities.bicep' = {
   name: '${stem}-cert-notification-identities'
   scope: idGroup
-  params: { resourceStem: stem, location: location, tags: tags }
+  params: { resourceStem: stem, location: location, tags: moduleTags.id }
 }
 
 // 構築中の記録も保存できるよう、監視保存先と収集定義を最初に用意します。
@@ -178,7 +185,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     resourceStem: stem
     location: location
     foundryLocation: configuration.foundryLocation
-    tags: tags
+    tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact
     certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
@@ -191,6 +198,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     retainedAuditImmutabilityPolicyIds: retainedAuditImmutabilityPolicyIds
     enableAuditCollection: deployCore || preserveAuditCollection
     preserveAgentContentExport: preserveAgentContentExport
+    appInsightsLocalAuthDisabled: appInsightsLocalAuthDisabled
     payloadAuditEnabled: payloadAuditEnabled
     existingWorkspaceDataCollectionRuleResourceId: existingWorkspaceDataCollectionRuleResourceId
   }
@@ -206,7 +214,7 @@ module network 'modules/network/network.bicep' = if (deployCore) {
     #disable-next-line BCP334
     resourcePrefix: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     config: configuration.network
     bastionEnabled: managementConfig.accessMode == 'bastion'
     bastionAllowedSourceCidrs: managementConfig.bastionAllowedSourceCidrs
@@ -250,7 +258,7 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     names: serviceNames
     location: location
     foundryLocation: configuration.foundryLocation
-    tags: tags
+    tags: moduleTags.svc
     tenantId: configuration.tenantId
     apimSubnetId: network!.outputs.subnetIds.apim
     apimManagementPublicIpId: network!.outputs.apimManagementPublicIpId
@@ -263,8 +271,6 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     vaultSkuName: servicesConfig.vaultSkuName
     vaultRetentionDays: servicesConfig.vaultRetentionDays
     vaultPurgeProtection: servicesConfig.vaultPurgeProtection
-    applicationInsightsResourceId: monitoring.outputs.monitoring.appInsightsId
-    applicationInsightsConnectionString: monitoring.outputs.monitoring.appInsightsConnectionString
     modelDeployments: servicesConfig.modelDeployments
     projectDisplayName: servicesConfig.projectDisplayName
     projectDescription: servicesConfig.projectDescription
@@ -278,14 +284,14 @@ module endpoints 'modules/network/services-private-endpoints.bicep' = if (deploy
   params: {
     resourcePrefix: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     privateEndpointSubnetId: network!.outputs.subnetIds.pep
     privateDnsZoneIds: network!.outputs.privateDnsZoneIds
     serviceResourceIds: services!.outputs.serviceResourceIds
   }
 }
 
-// プライベートな管理 VM を作成。初期 SSH 公開鍵と監視エージェントを設定します。
+// プライベートな人用Windows管理VMを作成します。
 module management 'modules/management/management.bicep' = if (deployCore) {
   name: '${stem}-management'
   scope: maintGroup
@@ -294,9 +300,9 @@ module management 'modules/management/management.bicep' = if (deployCore) {
     environmentName: environmentName
     resourceStem: stem
     location: location
-    tags: tags
+    tags: moduleTags.maint
     subnetId: network!.outputs.subnetIds.management
-    linuxDataCollectionRuleId: monitoring.outputs.monitoring.linuxDataCollectionRuleId
+    windowsDataCollectionRuleId: monitoring.outputs.monitoring.windowsDataCollectionRuleId
     vmSize: managementConfig.vmSize
     imageReference: managementConfig.imageReference
     diskControllerType: managementConfig.diskControllerType
@@ -305,8 +311,7 @@ module management 'modules/management/management.bicep' = if (deployCore) {
     enableAcceleratedNetworking: managementConfig.enableAcceleratedNetworking
     encryptionAtHost: managementConfig.encryptionAtHost
     adminUsername: managementConfig.adminUsername
-    sshPublicKey: sshPublicKey
-    initialSerialGeneration: managementInitialSerialGeneration
+    adminPassword: managementAdminPassword
     patchAssessmentMode: managementConfig.patchAssessmentMode
     patchMode: managementConfig.patchMode
   }
@@ -319,7 +324,7 @@ module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints
   params: {
     resourcePrefix: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     pepSubnetId: network!.outputs.subnetIds.pep
     auditStorage: monitoring.outputs.storage
   }
@@ -331,7 +336,7 @@ module payloadIdentities 'modules/audit/identities.bicep' = if (deployCore && pa
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.id
   }
 }
 
@@ -341,11 +346,13 @@ module payloadEnvironment 'modules/audit/environment.bicep' = if (deployCore && 
   params: {
     stem: stem
     location: location
-    tags: tags
-    subnetId: network!.outputs.subnetIds.audit
+    tags: moduleTags.svc
+    subnetId: network!.outputs.subnetIds.relay
+    indexSubnetId: network!.outputs.subnetIds.index
     registryName: portalRegistry!.outputs.name
     identities: payloadIdentities!.outputs.identities
     diagnosticSettingProperties: diagnosticSettingProperties['audit-aca']
+    indexDiagnosticSettingProperties: diagnosticSettingProperties['audit-index-aca']
   }
 }
 
@@ -355,7 +362,7 @@ module payloadEventHubs 'modules/audit/event-hubs.bicep' = if (deployCore && pay
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.monitor
     capacity: eventHubCapacity
     storageAccountName: monitoring.outputs.storage.collectPlatform.name
     relayPrincipalId: payloadEnvironment!.outputs.plan.relay.principalId
@@ -370,7 +377,7 @@ module payloadEventHubEndpoint 'modules/network/audit-event-hub-private-endpoint
   params: {
     resourcePrefix: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     pepSubnetId: network!.outputs.subnetIds.pep
     vnetId: network!.outputs.vnetId
     eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
@@ -383,7 +390,7 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
   scope: nwGroup
   params: {
     resourcePrefix: stem
-    tags: tags
+    tags: moduleTags.nw
     config: configuration.network
     vnetId: network!.outputs.vnetId
     subnetPrefixes: network!.outputs.subnetPrefixes
@@ -400,6 +407,7 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     keyVaultPrivateIps: endpoints!.outputs.keyVaultPrivateIps
     apimKeyVaultPrivateIps: endpoints!.outputs.apimKeyVaultPrivateIps
     managementPrivateIp: management!.outputs.managementVm.privateIp
+    rdpSourceCidrs: managementConfig.rdpSourceCidrs
     auditPlatformBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps
     auditFoundryBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps
   }
@@ -410,7 +418,7 @@ module auditPrivateDns 'modules/monitoring/audit-storage-private-dns.bicep' = if
   name: '${stem}-audit-private-dns'
   scope: nwGroup
   params: {
-    tags: tags
+    tags: moduleTags.nw
     auditStorage: monitoring.outputs.storage
     privateEndpoints: auditPrivateEndpoints!.outputs.privateEndpoints
   }
@@ -430,7 +438,7 @@ module auditPrivateDnsLink 'modules/monitoring/audit-storage-private-dns-link.bi
   scope: nwGroup
   params: {
     resourcePrefix: stem
-    tags: tags
+    tags: moduleTags.nw
     vnetId: network!.outputs.vnetId
     privateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
     // ARM validates the allowed true value after the real DNS reads resolve.
@@ -461,12 +469,12 @@ module serviceBindings 'modules/services/service-bindings.bicep' = if (deployCor
 module credentialIdentities 'modules/services/shared-sql-identity.bicep' = if (deployCore) {
   name: '${stem}-credential-identities'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 module credentialRuntimeIdentity '../apps/credential-broker/deploy/identity.bicep' = if (deployCore) {
   name: '${stem}-gateway-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 module credentialManagerRoles 'modules/services/credential-manager-roles.bicep' = if (deployCore) {
   name: '${stem}-credential-manager-roles'
@@ -478,7 +486,7 @@ module credentialSql 'modules/services/shared-sql.bicep' = if (deployCore) {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.svc
     tenantId: configuration.tenantId
     administration: configuration.sqlAdministration
     brokerDatabaseSettings: configuration.credentialBroker
@@ -487,11 +495,16 @@ module credentialSql 'modules/services/shared-sql.bicep' = if (deployCore) {
   }
   dependsOn: [monitoring]
 }
-// 管理 VM を Azure ホスト PHC に同期し、認証ログを設定。証明書処理より先に完了します。
+// WindowsイベントログとAzureホスト時刻同期を確認します。
 module auditConfiguration 'modules/management/management-audit.bicep' = if (deployCore) {
   name: '${stem}-management-audit'
   scope: maintGroup
-  params: { vmName: management!.outputs.managementVm.name, location: location, tags: tags }
+  params: {
+    vmName: management!.outputs.managementVm.name
+    adminUsername: managementConfig.adminUsername
+    location: location
+    tags: moduleTags.maint
+  }
   dependsOn: [networkBindings]
 }
 
@@ -499,7 +512,7 @@ module auditConfiguration 'modules/management/management-audit.bicep' = if (depl
 module certificateJobIdentities 'modules/certificates/certificate-identities.bicep' = if (deployCore) {
   name: '${stem}-certificate-job-identities'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 
 resource dnsJobIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = if (deployCore) {
@@ -512,6 +525,7 @@ module ingressValues 'modules/ingress/ingress-values.bicep' = if (deployCore) {
   name: '${stem}-ingress-values'
   scope: svcGroup
   params: {
+    tags: moduleTags.svc
     vaultName: serviceNames.apimVault
     ownerTicketEnabled: ownerTicketEnabled
     registration: ingressSecretRegistration
@@ -525,29 +539,29 @@ module ingressValues 'modules/ingress/ingress-values.bicep' = if (deployCore) {
 module portalPullIdentity 'modules/container-apps/portal-identity.bicep' = if (deployCore) {
   name: '${stem}-portal-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 
 // Entraアプリへ登録するフェデレーション用IDをアプリごとに用意します。
 module portalAuthIdentity '../apps/portal/deploy/auth-identity.bicep' = if (deployCore) {
   name: '${stem}-portal-auth-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 module graphOboIdentity 'modules/container-apps/graph-obo-identity.bicep' = if (deployCore) {
   name: '${stem}-graph-obo-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 module credentialOidcIdentity 'modules/container-apps/credential-oidc-identity.bicep' = if (deployCore) {
   name: '${stem}-credential-oidc-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags }
+  params: { stem: stem, location: location, tags: moduleTags.id }
 }
 module portalApiAuthIdentity '../apps/portal/deploy/auth-identity.bicep' = if (deployCore) {
   name: '${stem}-portal-api-auth-identity'
   scope: idGroup
-  params: { stem: stem, location: location, tags: tags, purpose: 'portal-api-auth' }
+  params: { stem: stem, location: location, tags: moduleTags.id, purpose: 'portal-api-auth' }
 }
 module portalRegistry 'modules/container-apps/portal-registry.bicep' = if (deployCore) {
   name: '${stem}-portal-registry'
@@ -555,7 +569,7 @@ module portalRegistry 'modules/container-apps/portal-registry.bicep' = if (deplo
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.svc
     pullIdentityId: portalPullIdentity!.outputs.id
     pullIdentityPrincipalId: portalPullIdentity!.outputs.principalId
     diagnosticSettingProperties: diagnosticSettingProperties
@@ -571,19 +585,20 @@ module portalNetwork 'modules/network/portal-network.bicep' = if (deployCore) {
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     registryId: portalRegistry!.outputs.id
     vnetId: network!.outputs.vnetId
     pepSubnetId: network!.outputs.subnetIds.pep
-    managementPrefix: network!.outputs.subnetPrefixes.management
-    managementNsgName: network!.outputs.nsgNames.management
-    managementPrivateIp: management!.outputs.managementVm.privateIp
+    buildPrefix: network!.outputs.subnetPrefixes.build
+    buildNsgName: network!.outputs.nsgNames.build
     portalNsgName: network!.outputs.nsgNames.portal
     portalPrefix: network!.outputs.subnetPrefixes.portal
     brokerNsgName: network!.outputs.nsgNames.broker
     brokerPrefix: network!.outputs.subnetPrefixes.broker
-    auditPrefix: payloadAuditEnabled ? network!.outputs.subnetPrefixes.audit : ''
-    auditNsgName: payloadAuditEnabled ? network!.outputs.nsgNames.audit : ''
+    auditPrefix: payloadAuditEnabled ? network!.outputs.subnetPrefixes.relay : ''
+    auditNsgName: payloadAuditEnabled ? network!.outputs.nsgNames.relay : ''
+    auditIndexPrefix: payloadAuditEnabled ? network!.outputs.subnetPrefixes.index : ''
+    auditIndexNsgName: payloadAuditEnabled ? network!.outputs.nsgNames.index : ''
     firewallPolicyName: network!.outputs.firewallPolicyName
     pepNsgName: network!.outputs.nsgNames.pep
   }
@@ -598,7 +613,7 @@ module portal 'modules/container-apps/portal-platform.bicep' = if (deployCore) {
     existingPortalApp: existingPortalApp
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.svc
     subnetId: network!.outputs.subnetIds.portal
     registryName: portalRegistry!.outputs.name
     pullIdentityId: portalPullIdentity!.outputs.id
@@ -611,7 +626,7 @@ module brokerEnvironment 'modules/container-apps/broker-platform.bicep' = if (de
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.svc
     subnetId: network!.outputs.subnetIds.broker
     diagnosticSettingProperties: diagnosticSettingProperties.?broker ?? diagnosticSettingProperties
   }
@@ -626,6 +641,7 @@ module brokerDns 'modules/container-apps/container-app-private-dns.bicep' = if (
     defaultDomain: brokerEnvironment!.outputs.platform.defaultDomain
     staticIp: brokerEnvironment!.outputs.platform.privateIp
     vnetId: network!.outputs.vnetId
+    tags: moduleTags.nw
   }
 }
 
@@ -638,6 +654,7 @@ module portalNetworkBindings 'modules/network/portal-network-bindings.bicep' = i
     defaultDomain: portal!.outputs.defaultDomain
     staticIp: portal!.outputs.staticIp
     vnetId: network!.outputs.vnetId
+    tags: moduleTags.nw
     agwRouteTableName: network!.outputs.routeTableNames.agw
     agwNsgName: network!.outputs.nsgNames.agw
     agwPrefix: network!.outputs.subnetPrefixes.agw
@@ -657,7 +674,7 @@ module certificateStorage 'modules/certificates/certificate-storage.bicep' = if 
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.svc
     tenantId: configuration.tenantId
     vaultSkuName: servicesConfig.vaultSkuName
     vaultRetentionDays: servicesConfig.vaultRetentionDays
@@ -675,12 +692,11 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     subnetIds: network!.outputs.subnetIds
     subnetPrefixes: network!.outputs.subnetPrefixes
     nsgNames: network!.outputs.nsgNames
     firewallPolicyName: network!.outputs.firewallPolicyName
-    managementPrivateIp: management!.outputs.managementVm.privateIp
     registryPrivateIps: portalNetwork!.outputs.registryPrivateIps
     tlsVaultId: certificateStorage!.outputs.vaultId
     storageAccountId: certificateStorage!.outputs.storageAccountId
@@ -693,7 +709,7 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
 module certificateEnvironment 'modules/certificates/certificate-environment.bicep' = if (deployCore) {
   name: '${stem}-certificate-environment'
   scope: svcGroup
-  params: { stem: stem, location: location, tags: tags, subnetId: network!.outputs.subnetIds.certificate, diagnosticSettingProperties: diagnosticSettingProperties }
+  params: { stem: stem, location: location, tags: moduleTags.svc, subnetId: network!.outputs.subnetIds.acme, diagnosticSettingProperties: diagnosticSettingProperties }
   dependsOn: [certificateNetwork]
 }
 
@@ -703,7 +719,7 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
   params: {
     stem: stem
     location: location
-    tags: tags
+    tags: moduleTags.nw
     sqlServerId: credentialSql!.outputs.id
     vnetId: network!.outputs.vnetId
     pepSubnetId: network!.outputs.subnetIds.pep
@@ -713,7 +729,6 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
     apimNsgName: network!.outputs.nsgNames.apim
     brokerPrivateIp: brokerEnvironment!.outputs.platform.privateIp
     firewallPolicyName: network!.outputs.firewallPolicyName
-    managementPrefix: network!.outputs.subnetPrefixes.management
     portalNsgName: network!.outputs.nsgNames.portal
     brokerNsgName: network!.outputs.nsgNames.broker
     brokerPrefix: network!.outputs.subnetPrefixes.broker
@@ -743,18 +758,6 @@ var managementClientInventory = deployCore ? {
     containers: map(filter(monitoring.outputs.storage.containerIds, id => startsWith(toLower(id), '${toLower(monitoring.outputs.storage[collector].id)}/')), id => last(split(id, '/')))
   })
 } : {}
-module managementClient 'modules/management/management-maintenance-client.bicep' = if (deployCore) {
-  name: '${stem}-management-client'
-  scope: maintGroup
-  params: {
-    vmName: management!.outputs.managementVm.name
-    location: location
-    tags: tags
-    inventory: managementClientInventory
-  }
-  // PyPI/OSパッケージの既存の構築用経路とVMの初期設定が完成してから準備します。
-  dependsOn: [credentialNetwork, auditConfiguration, auditPrivateDnsLink]
-}
 // The native infrastructure deployment produces nonsecret plans. Verified Job completion gates
 // public-ingress.bicep in postprovision; an ARM Job PUT is not a successful run.
 var useIngressSecrets = true
@@ -769,7 +772,7 @@ var gatewayPlan = {
   resourceStem: stem
   wafPolicyIdentifier: configuration.services.apimInstanceId
   location: location
-  tags: tags
+  tags: moduleTags.nw
   portalHostName: portalConfig.publicHostName
   publicHostName: gatewayConfig.publicHostName
   skuName: gatewayConfig.skuName
@@ -808,7 +811,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
   params: {
     location: location
     resourceStem: stem
-    tags: tags
+    tags: moduleTags.monitor
     workspaceName: monitoring.outputs.monitoring.workspaceName
     actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
     notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
@@ -825,7 +828,7 @@ output ingressMonitoringPlan object = deployCore ? {
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location
-  tags: tags
+  tags: moduleTags.monitor
   monitoring: monitoring.outputs.monitoring
   storage: monitoring.outputs.storage
   apimId: services!.outputs.serviceResourceIds.apim
@@ -836,7 +839,12 @@ output ingressMonitoringPlan object = deployCore ? {
   apimSkuName: servicesConfig.apimSkuName
   appInsightsIngestionWarningGb: monitoringConfig.appInsightsIngestionWarningGb
   telemetryPublisherPrincipalIds: [services!.outputs.principalIds.project]
-  payloadAuditMonitoring: payloadAuditEnabled ? { environmentName: payloadEnvironment!.outputs.plan.environmentName, eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId } : {}
+  payloadAuditMonitoring: payloadAuditEnabled ? {
+    environmentName: payloadEnvironment!.outputs.plan.environmentName
+    indexEnvironmentName: payloadEnvironment!.outputs.plan.indexEnvironmentName
+    indexJobName: payloadEnvironment!.outputs.plan.jobName
+    eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
+  } : {}
   certificateMonitoring: { environmentName: certificateEnvironment!.outputs.name, jobName: certificateJobName, checkEveryHours: certConfig.checkEveryHours }
 } : {}
 output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
@@ -855,7 +863,7 @@ output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
   eventHubCapacity: eventHubCapacity
   plan: union(payloadEnvironment!.outputs.plan, {
     location: location
-    tags: tags
+    tags: moduleTags.svc
     capacity: auditRelayCapacity
     registryServer: portalRegistry!.outputs.server
     eventHubNamespace: payloadEventHubs!.outputs.namespaceName
@@ -871,7 +879,7 @@ output certificateBootstrap object = deployCore ? {
   location: location
   environmentId: certificateEnvironment!.outputs.id
   environmentName: certificateEnvironment!.outputs.name
-  subnetId: network!.outputs.subnetIds.certificate
+  subnetId: network!.outputs.subnetIds.acme
   registryId: portalRegistry!.outputs.id
   registryName: portalRegistry!.outputs.name
   registryServer: portalRegistry!.outputs.server
@@ -886,7 +894,7 @@ output certificateBootstrap object = deployCore ? {
   jobName: certificateJobName
   jobPlan: {
     location: location
-    tags: tags
+    tags: moduleTags.svc
     environmentId: certificateEnvironment!.outputs.id
     registryServer: portalRegistry!.outputs.server
     jobName: certificateJobName
@@ -973,12 +981,6 @@ output endpoints object = deployCore ? {
 } : {}
 output managementVm object = deployCore ? management!.outputs.managementVm : {}
 output managementBastion object = deployCore ? network!.outputs.managementBastion : {}
-// 初回404と元の基盤配備の入出力を再開時に照合する非秘密の世代証跡。秘密はOSProfileへ渡しません。
-output managementInitialSerialCreation object = deployCore && !empty(managementInitialSerialGeneration) ? {
-  generation: managementInitialSerialGeneration
-  coreDeploymentId: subscriptionResourceId('Microsoft.Resources/deployments', deployment().name)
-  managementVm: management!.outputs.managementVm
-} : {}
 output AZURE_LOCATION string = location
 output gateway object = {}
 // 通常HTTP(S)の入口保護を常設します。APIM保守は標準FQDNのHTTPSを使用します。

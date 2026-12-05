@@ -21,7 +21,8 @@ def standard_fixture(*, product_name=None):
     network_example = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))["network"]
     options = profile_options("dev", CORE)
     raw["capacityProfile"] = "dev"
-    raw["network"]["subnetPrefixes"]["audit"] = network_example["subnetPrefixes"]["audit"]
+    for key in ("relay", "index"):
+        raw["network"]["subnetPrefixes"][key] = network_example["subnetPrefixes"][key]
     raw["monitoring"].update({key: options["monitoring"][key] for key in ("auditImmutabilityMode", "auditRetentionDays")})
     raw["services"]["modelDeployments"] = options["services"]["modelDeployments"]
     raw["credentialProviders"] = [{

@@ -13,7 +13,7 @@
       }
     },
     "pep": {
-      "allow-appgw-public-tls-vault-https-ingress": {
+      "allow-agw-public-tls-vault-https-ingress": {
         "priority": 231,
         "direction": "Inbound",
         "access": "Allow",
@@ -23,35 +23,35 @@
         "destination": ["ips:certificateVault"],
         "destinationPorts": ["443"]
       },
-      "allow-certificate-jobs-private-https-ingress": {
+      "allow-acme-private-https-ingress": {
         "priority": 232,
         "direction": "Inbound",
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",
-        "source": ["subnet:certificate"],
+        "source": ["subnet:acme"],
         "destination": ["ips:certificateVault", "ips:registry", "ips:certificateBlob"],
         "destinationPorts": ["443"]
       },
-      "allow-mgmt-vm-certificate-blob-https-ingress": {
+      "allow-build-certificate-blob-https-ingress": {
         "priority": 233,
         "direction": "Inbound",
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",
-        "source": ["ip:management"],
+        "source": ["subnet:build"],
         "destination": ["ips:certificateBlob"],
         "destinationPorts": ["443"]
       }
     },
-    "management": {
+    "build": {
       "allow-certificate-blob-https-egress": {
         "priority": 229,
         "direction": "Outbound",
         "access": "Allow",
         "protocol": "Tcp",
         "sourcePort": "*",
-        "source": ["ip:management"],
+        "source": ["subnet:build"],
         "destination": ["ips:certificateBlob"],
         "destinationPorts": ["443"]
       }

@@ -38,158 +38,12 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(kwargs, {"environment": {"FIXTURE_ONLY": "1"}})
         return {}
 
-    def test_azd_preparation_hook_calls_the_core_entry_point(self):
-        """YAMLのhooks直下にある配備前のPython入口を照合する。"""
-        path = Path(__file__).resolve().parents[2] / "azure.yaml"
-        lines = path.read_text(encoding="utf-8").splitlines()
-        headers = [index for index, line in enumerate(lines) if line == "hooks:"]
-        self.assertEqual(len(headers), 1, "The azd project must have one root hooks mapping")
-        hook_blocks = {}
-        active = None
-        for line in lines[headers[0] + 1:]:
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            if not line.startswith(" "):
-                break
-            header = re.fullmatch(r"  ([A-Za-z][A-Za-z0-9_-]*):", line)
-            if header:
-                active = header.group(1)
-                self.assertNotIn(active, hook_blocks, "Duplicate azd hook definitions are ambiguous")
-                hook_blocks[active] = []
-            elif active is not None:
-                hook_blocks[active].append(line)
-        self.assertIn("preprovision", hook_blocks)
-        fields = {}
-        for line in hook_blocks["preprovision"]:
-            field = re.fullmatch(r"    (shell|run): (.+)", line)
-            if field:
-                self.assertNotIn(field.group(1), fields, "A hook setting must not be repeated")
-                fields[field.group(1)] = field.group(2)
-        self.assertEqual(fields.get("shell"), "sh")
-        self.assertEqual(fields.get("run"), "python3 scripts/deployment/lifecycle.py preprovision")
-
-    def test_normal_local_preflight_prepares_isolated_key_after_dependencies(self):
-        events = []
-
-        def dependencies(arguments, **kwargs):
-            result = self.dependency_command(arguments, **kwargs)
-            events.append("dependencies")
-            return result
-
-        def prepare(config, root):
-            self.assertIs(config, self.config)
-            self.assertEqual(root, self.paths.root)
-            self.assertEqual(Path(config["management"]["sshPublicKeyFile"]), self.root / ".local/test/secrets/management-ssh.pub")
-            self.assertTrue(Path(config["management"]["sshPublicKeyFile"]).is_relative_to(root))
-            events.append("ssh")
-            return {"created": False}
-
-        with mock.patch.object(lifecycle.shutil, "which", return_value="/fixture/tool"), \
-             mock.patch.object(lifecycle, "locate_powershell", return_value="/fixture/pwsh"), \
-             mock.patch.object(lifecycle, "powershell_environment", return_value={"FIXTURE_ONLY": "1"}), \
-             mock.patch.object(lifecycle, "run", side_effect=dependencies), \
-             mock.patch.object(lifecycle, "ensure_management_ssh_key", side_effect=prepare) as key:
-            lifecycle.local_preflight(self.config)
-        key.assert_called_once_with(self.config, self.paths.root)
-        self.assertEqual(events, ["dependencies", "ssh"])
-        self.assertEqual(list((self.root / ".local/test/secrets").glob("*")), [])
-
-    def test_environment_or_dependency_failure_never_attempts_key_preparation(self):
-        cases = [
-            ("environment", {"AZURE_ENV_NAME": "wrong-environment"}, None, None, None),
-            ("subscription", {"AZURE_SUBSCRIPTION_ID": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, None, None, None),
-            ("tenant", {"AZURE_TENANT_ID": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, None, None, None),
-            ("az", {}, "az", None, None),
-            ("azd", {}, "azd", None, None),
-            ("powershell", {}, None, RuntimeError("fixture PowerShell missing"), None),
-            ("module", {}, None, None, lifecycle.DeploymentError("fixture module missing")),
-        ]
-        for label, environment, missing_cli, powershell_error, dependency_error in cases:
-            with self.subTest(failure=label), \
-                 mock.patch.dict(os.environ, environment, clear=True), \
-                 mock.patch.object(lifecycle.shutil, "which", side_effect=lambda command: None if command == missing_cli else "/fixture/tool"), \
-                 mock.patch.object(lifecycle, "locate_powershell", return_value="/fixture/pwsh", side_effect=powershell_error), \
-                 mock.patch.object(lifecycle, "powershell_environment", return_value={"FIXTURE_ONLY": "1"}), \
-                 mock.patch.object(lifecycle, "run", side_effect=dependency_error or self.dependency_command), \
-                 mock.patch.object(lifecycle, "ensure_management_ssh_key", return_value={"created": False}) as key:
-                with self.assertRaises(lifecycle.DeploymentError):
-                    lifecycle.local_preflight(self.config)
-                key.assert_not_called()
-        self.assertEqual(list((self.root / ".local/test/secrets").glob("*")), [])
-
-    def test_preprovision_prepares_key_with_foundation_params_before_app_registrations(self):
-        """SQL管理者グループを指定し、アプリ登録前の基盤準備を行う。"""
-        source = self.clone_public_inputs()
-        expected_config = configuration.load_configuration(source, foundation_only=True)
-        self.assertEqual(expected_config["sqlAdministration"], self.config["sqlAdministration"])
-        self.assertEqual(expected_config["credentialProviders"], [])
-        events = []
-
-        def prepare(config, root):
-            self.assertEqual(config, expected_config)
-            self.assertEqual(root, self.paths.root)
-            events.append("ssh")
-            return {"created": False}
-
-        def azure_boundary(config):
-            events.append("azure-boundary")
-            raise lifecycle.DeploymentError("fixture stop before Azure")
-
-        def dependencies(arguments, **kwargs):
-            result = self.dependency_command(arguments, **kwargs)
-            events.append("dependencies")
-            return result
-
-        with mock.patch.object(lifecycle.shutil, "which", return_value="/fixture/tool"), \
-             mock.patch.object(lifecycle, "locate_powershell", return_value="/fixture/pwsh"), \
-             mock.patch.object(lifecycle, "powershell_environment", return_value={"FIXTURE_ONLY": "1"}), \
-             mock.patch.object(lifecycle, "run", side_effect=dependencies), \
-             mock.patch.object(lifecycle, "ensure_management_ssh_key", side_effect=prepare) as key, \
-             mock.patch.object(lifecycle, "load_secret_inputs", side_effect=lambda _: events.append("secret-inputs") or {}), \
-             mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
-             mock.patch.object(lifecycle, "azure_preflight", side_effect=azure_boundary), \
-             mock.patch.object(lifecycle, "register_providers") as providers, \
-             mock.patch.object(lifecycle, "ArmTransport") as arm, \
-             mock.patch.object(lifecycle, "deploy_monitoring") as deploy, \
-             contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(lifecycle.main(["preprovision", "--config", str(source)]), 1)
-            key.assert_called_once_with(expected_config, self.paths.root)
-            providers.assert_not_called()
-            arm.assert_not_called()
-            deploy.assert_not_called()
-        self.assertEqual(events, ["dependencies", "ssh", "azure-boundary"])
-        self.assertFalse(self.paths.parameters.exists())
-        self.assertEqual(list(self.paths.secrets.glob("*")), [])
-
-    def test_key_preparation_failure_stops_preprovision_before_secret_or_azure_access(self):
-        error_output = io.StringIO()
-        with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
-             mock.patch.object(lifecycle.shutil, "which", return_value="/fixture/tool"), \
-             mock.patch.object(lifecycle, "locate_powershell", return_value="/fixture/pwsh"), \
-             mock.patch.object(lifecycle, "powershell_environment", return_value={"FIXTURE_ONLY": "1"}), \
-             mock.patch.object(lifecycle, "run", side_effect=self.dependency_command), \
-             mock.patch.object(lifecycle, "ensure_management_ssh_key", side_effect=ValueError("fixture SSH preparation failed")) as key, \
-             mock.patch.object(lifecycle, "load_secret_inputs") as secrets, \
-             mock.patch.object(lifecycle, "prepare_ingress_secrets") as ingress, \
-             mock.patch.object(lifecycle, "azure_preflight") as azure, \
-             mock.patch.object(lifecycle, "register_providers") as providers, \
-             mock.patch.object(lifecycle, "ArmTransport") as arm, \
-             mock.patch.object(lifecycle, "deploy_monitoring") as deploy, \
-             contextlib.redirect_stderr(error_output):
-            self.assertEqual(lifecycle.main(["preprovision"]), 1)
-            key.assert_called_once_with(self.config, self.paths.root)
-            for downstream in (secrets, ingress, azure, providers, arm, deploy):
-                downstream.assert_not_called()
-        self.assertIn("fixture SSH preparation failed", error_output.getvalue())
-        self.assertFalse(self.paths.parameters.exists())
-        self.assertEqual(list((self.root / ".local/test/secrets").glob("*")), [])
-
     def test_validation_and_input_cleanup_do_not_prepare_resources(self):
-        """設定の確認と生成入力の掃除では鍵生成やAzure操作へ進まない。"""
+        """設定の確認と生成入力の掃除では初期資格情報の生成やAzure操作へ進まない。"""
         for command in ("validate", "clear-inputs"):
             with self.subTest(command=command), \
                  mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
-                 mock.patch.object(lifecycle, "ensure_management_ssh_key") as key, \
+                 mock.patch.object(lifecycle, "_prepare_windows_bootstrap") as key, \
                  mock.patch.object(lifecycle, "azure_preflight") as azure, \
                  mock.patch.object(lifecycle, "ArmTransport") as arm, \
                  contextlib.redirect_stdout(io.StringIO()):
@@ -220,7 +74,7 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         raw = (public_parameters() if app_registrations else
                json.loads((core / "params/dev.example.json").read_text(encoding="utf-8")))
         if not bastion:
-            raw["management"]["accessMode"] = "private"
+            raw["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.8/32"])
             raw["network"]["subnetPrefixes"].pop("bastion", None)
         raw["environmentName"] = "test"
         for field in ("subscriptionId", "tenantId"):
@@ -290,7 +144,7 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
             output = io.StringIO()
             with self.subTest(case=case), contextlib.ExitStack() as stack:
                 boundaries = [stack.enter_context(mock.patch.object(lifecycle, name)) for name in (
-                    "ensure_management_ssh_key", "load_secret_inputs", "prepare_ingress_secrets",
+                    "_prepare_windows_bootstrap", "load_secret_inputs", "prepare_ingress_secrets",
                     "azure_preflight", "register_providers", "ArmTransport", "deploy_monitoring")]
                 input_call = stack.enter_context(mock.patch("builtins.input", side_effect=AssertionError("No input is allowed")))
                 stack.enter_context(contextlib.redirect_stdout(output))

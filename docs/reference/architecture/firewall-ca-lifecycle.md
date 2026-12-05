@@ -12,7 +12,7 @@
 
 ## 初回発行
 
-[第05章の azd up](../../setup/05-build-infra.md) は、既存5種のリソースグループに共通ネットワークと依存リソースを先に用意し、初回 Job がルート鍵と中間 A を発行してから Firewall と Application Gateway を構成します。初回 Job・その署名用アクセス・一時マネージド ID は完了後に回収します。
+[第05章の azd up](../../setup/05-build-infra.md) は、既存5種のリソースグループに共通ネットワークと依存リソースを先に用意し、初回 Job がルート鍵と中間 CA を発行してから Firewall と Application Gateway を構成します。初回 Job・その署名用アクセス・一時マネージド ID は完了後に回収します。
 
 初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault に診断設定 `core-audit` を作成します。NSG の `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`、両 Key Vault の `AuditEvent` を、この環境の `law-<stem>` だけに送ります。 [第05章の診断設定の確認](../../setup/05-build-infra.md#firewall-ca-の診断設定を確認する)
 
@@ -23,11 +23,11 @@ Firewall CA worker を更新する際は、メンテナーが `main` で **Publi
 | `rg-<stem>-svc` | `kv-<stem>-rca` と `kv-<stem>-ica`、`cae-<stem>-firewall-ca`、`caj-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。既存の共通 ACR と証明書用 Storage Account を使い、Blob コンテナー `firewall-ca` と `renew-requests` で状態と依頼を分離する |
 | `rg-<stem>-id` | `id-<stem>-firewall-ca`、`id-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。イメージの取得にはプラットフォームが既存の証明書用プル ID を使う |
 | `rg-<stem>-monitor` | 既存の `law-<stem>` に記録し、`ag-<stem>-ops` に通知する |
-| `rg-<stem>-nw` | 既存 VNet の `FirewallCaJobSubnet`、`nsg-<stem>-firewall-ca`、`rt-<stem>-firewall-ca`、`nat-<stem>-firewall-ca`、送信用 `pip-<stem>-firewall-ca-egress`。既存の `PrivateEndpointSubnet` に `pe-<stem>-kv-rca` と `pe-<stem>-kv-ica` を追加する |
+| `rg-<stem>-nw` | 既存 VNet の `inspection`、`nsg-<stem>-inspection`、`rt-<stem>-inspection`、`nat-<stem>-firewall-ca`、送信用 `pip-<stem>-firewall-ca-egress`。既存の `pep` に `pe-<stem>-kv-rca` と `pe-<stem>-kv-ica` を追加する |
 
 Job 名が31文字を超える場合は該当名の `-ca` を省きます。専用 ACA 環境のインフラは Azure が管理するリソースグループに作成され、撤去時は ACA 環境と関連付けて確認します。 [Azure が管理するリソース](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#managed-resources)
 
-`FirewallCaJobSubnet` は既存 VNet の空き範囲から /27 を選びます。IP 計画で位置を指定する場合は構築時に `network.subnetPrefixes.firewallCa` に入力します。定期更新はその入力ファイルを参照しません。 [Container Apps の専用サブネット](https://learn.microsoft.com/en-us/azure/container-apps/networking)
+`inspection` は既存 VNet の空き範囲から /27 を選びます。IP 計画で位置を指定する場合は構築時に `network.subnetPrefixes.inspection` に入力します。定期更新はその入力ファイルを参照しません。 [Container Apps の専用サブネット](https://learn.microsoft.com/en-us/azure/container-apps/networking)
 
 | 証明書 | Key Vault 上の名前 | Subject | プロファイル |
 | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Job 名が31文字を超える場合は該当名の `-ca` を省きます。専�
 3. 適用 Job は Firewall Policy の論理名とバージョン付き URI をまとめて候補へ切り替えます。プライベートの検査経路で新しく張った HTTPS 接続の証明書チェーンと Application Gateway のバックエンドの正常性を照合します。検証中は旧側の名前・バージョンを保持します。
 4. 確認できた候補を Azure Blob の稼働中参照に記録します。検証に失敗したときは、対象設定が処理中に変わっておらず旧版が有効な場合に切り戻し、旧側の実通信を確認します。
 
-A → B の例では `certificateAuthority.name` が `firewall-inspection-ca-b`、`certificateAuthority.keyVaultSecretId` が `https://<INTERMEDIATE_VAULT>.vault.azure.net/secrets/firewall-inspection-ca-b/<Bの新バージョン>` になります。次回は中間 A に新しい鍵とバージョンを発行します。
+A → B の例では `certificateAuthority.name` が `firewall-inspection-ca-b`、`certificateAuthority.keyVaultSecretId` が `https://<INTERMEDIATE_VAULT>.vault.azure.net/secrets/firewall-inspection-ca-b/<Bの新バージョン>` になります。次回は中間 CA に新しい鍵とバージョンを発行します。
 
 ### dev・stg の短サイクル検証
 

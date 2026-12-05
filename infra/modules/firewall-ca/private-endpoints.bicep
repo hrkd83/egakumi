@@ -86,7 +86,7 @@ resource workerOutbound 'Microsoft.Network/networkSecurityGroups/securityRules@2
   dependsOn: [vaultDnsGroups]
 }
 
-var sharedRuleName = 'allow-firewall-ca-https-ingress'
+var sharedRuleName = 'allow-inspection-https-ingress'
 var sharedRules = loadJsonContent('../network/nsg/core-rules.json').groups.pep.rules
 resource privateEndpointIngress 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: endpointNsg

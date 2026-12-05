@@ -8,7 +8,6 @@ param subnetIds object
 param subnetPrefixes object
 param nsgNames object
 param firewallPolicyName string
-param managementPrivateIp string
 param registryPrivateIps array
 param tlsVaultId string
 param storageAccountId string
@@ -51,16 +50,17 @@ func prefixProperties(sources array, destinations array) object => union(
   length(destinations) == 1 ? { destinationAddressPrefix: destinations[0] } : { destinationAddressPrefixes: destinations }
 )
 
-var knownTargets = {
+var buildEnabled = contains(subnetPrefixes, 'build')
+var knownTargets = union({
   'subnet:agw': [subnetPrefixes.agw]
-  'subnet:certificate': [subnetPrefixes.certificate]
-  'ip:management': ['${managementPrivateIp}/32']
+  'subnet:acme': [subnetPrefixes.acme]
   'ips:certificateVault': vaultCidrs
   'ips:certificateBlob': blobCidrs
   'ips:registry': map(registryPrivateIps, ip => '${ip}/32')
-}
+}, buildEnabled ? { 'subnet:build': [subnetPrefixes.build] } : {})
 var boundary = loadJsonContent('../network/nsg/certificate-rules.json').groups
-var sharedRules = flatten(map(items(boundary), group => map(items(group.value), rule => {
+var activeBoundary = filter(items(boundary), group => buildEnabled || group.key != 'build')
+var sharedRules = flatten(map(activeBoundary, group => map(filter(items(group.value), rule => buildEnabled || !contains(rule.value.source, 'subnet:build')), rule => {
   name: '${nsgNames[group.key]}/${rule.key}'
   definition: rule.value
 })))
@@ -78,20 +78,20 @@ resource sharedRulesOnNsg 'Microsoft.Network/networkSecurityGroups/securityRules
 }]
 
 var certificateRules = [
-  { name: 'allow-aca-health-ingress', priority: 320, direction: 'Inbound', protocol: 'Tcp', source: ['AzureLoadBalancer'], target: [subnetPrefixes.certificate], ports: ['30000-32767'] }
-  { name: 'allow-aca-internal-ingress', priority: 321, direction: 'Inbound', protocol: '*', source: [subnetPrefixes.certificate], target: [subnetPrefixes.certificate], ports: ['*'] }
-  { name: 'allow-private-https-egress', priority: 220, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: [], ports: ['443'] }
-  { name: 'allow-aca-internal-egress', priority: 320, direction: 'Outbound', protocol: '*', source: [subnetPrefixes.certificate], target: [subnetPrefixes.certificate], ports: ['*'] }
-  { name: 'allow-entra-egress', priority: 321, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['AzureActiveDirectory'], ports: ['443'] }
-  { name: 'allow-monitor-egress', priority: 322, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['AzureMonitor'], ports: ['443'] }
-  { name: 'allow-arm-egress', priority: 323, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['AzureResourceManager'], ports: ['443'] }
-  { name: 'allow-mcr-egress', priority: 324, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['MicrosoftContainerRegistry'], ports: ['443'] }
-  { name: 'allow-afd-first-party-egress', priority: 325, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['AzureFrontDoor.FirstParty'], ports: ['443'] }
-  { name: 'allow-firewall-routed-https-egress', priority: 326, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: ['Internet'], ports: ['443'] }
-  { name: 'allow-regional-registry-storage-egress', priority: 328, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.certificate], target: [regionalRegistryStorage], ports: ['443'] }
+  { name: 'allow-aca-health-ingress', priority: 320, direction: 'Inbound', protocol: 'Tcp', source: ['AzureLoadBalancer'], target: [subnetPrefixes.acme], ports: ['30000-32767'] }
+  { name: 'allow-aca-internal-ingress', priority: 321, direction: 'Inbound', protocol: '*', source: [subnetPrefixes.acme], target: [subnetPrefixes.acme], ports: ['*'] }
+  { name: 'allow-private-https-egress', priority: 220, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: [], ports: ['443'] }
+  { name: 'allow-aca-internal-egress', priority: 320, direction: 'Outbound', protocol: '*', source: [subnetPrefixes.acme], target: [subnetPrefixes.acme], ports: ['*'] }
+  { name: 'allow-entra-egress', priority: 321, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['AzureActiveDirectory'], ports: ['443'] }
+  { name: 'allow-monitor-egress', priority: 322, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['AzureMonitor'], ports: ['443'] }
+  { name: 'allow-arm-egress', priority: 323, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['AzureResourceManager'], ports: ['443'] }
+  { name: 'allow-mcr-egress', priority: 324, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['MicrosoftContainerRegistry'], ports: ['443'] }
+  { name: 'allow-afd-first-party-egress', priority: 325, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['AzureFrontDoor.FirstParty'], ports: ['443'] }
+  { name: 'allow-firewall-routed-https-egress', priority: 326, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: ['Internet'], ports: ['443'] }
+  { name: 'allow-regional-registry-storage-egress', priority: 328, direction: 'Outbound', protocol: 'Tcp', source: [subnetPrefixes.acme], target: [regionalRegistryStorage], ports: ['443'] }
 ]
 
-resource certificateNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: nsgNames.certificate }
+resource certificateNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: nsgNames.acme }
 @batchSize(1)
 resource allow 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = [for rule in certificateRules: {
   parent: certificateNsg
@@ -127,42 +127,42 @@ resource deny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01'
 resource policy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
 resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   parent: policy
-  name: 'rcg-certificate'
+  name: 'rcg-acme'
   properties: {
     priority: 370
     ruleCollections: [
       {
-        name: 'certificate-controls'
+        name: 'acme-controls'
         priority: 100
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: [{
-          name: 'allow-certificate-azure-control-plane'
+          name: 'allow-acme-azure-control-plane'
           ruleType: 'NetworkRule'
-          sourceAddresses: [subnetPrefixes.certificate]
+          sourceAddresses: [subnetPrefixes.acme]
           destinationAddresses: ['AzureResourceManager', 'AzureActiveDirectory', 'AzureMonitor', 'MicrosoftContainerRegistry', 'AzureFrontDoor.FirstParty', regionalRegistryStorage]
           destinationPorts: ['443']
           ipProtocols: ['TCP']
         }]
       }
       {
-        name: 'certificate-runtime'
+        name: 'acme-runtime'
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: [
           {
-            name: 'allow-certificate-acme'
+            name: 'allow-acme-issuers'
             ruleType: 'ApplicationRule'
-            sourceAddresses: [subnetPrefixes.certificate]
+            sourceAddresses: [subnetPrefixes.acme]
             protocols: [{ protocolType: 'Https', port: 443 }]
             targetFqdns: [acmeIssuerHost]
             terminateTLS: false
           }
           {
-            name: 'allow-certificate-aca-platform'
+            name: 'allow-acme-aca-platform'
             ruleType: 'ApplicationRule'
-            sourceAddresses: [subnetPrefixes.certificate]
+            sourceAddresses: [subnetPrefixes.acme]
             protocols: [{ protocolType: 'Https', port: 443 }]
             targetFqdns: ['packages.aks.azure.com', 'acs-mirror.azureedge.net', '*.identity.azure.net']
             terminateTLS: false

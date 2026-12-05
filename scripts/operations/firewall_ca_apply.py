@@ -149,7 +149,7 @@ def _policy(ctx, policy_id, firewall_id):
     ):
         raise ApplyError("The live Firewall Policy certificate alias and versioned URI do not match")
     if (any((resource.get("tags") or {}).get(tag) != ctx.trust[key] for resource in (policy, firewall)
-            for tag, key in (("product", "productName"), ("environment", "environmentName")))
+            for tag, key in (("azd-product", "productName"), ("azd-env-name", "environmentName")))
             or not all(_same(resource.get("location"), ctx.trust["location"]) for resource in (policy, firewall))
             or any(body.get("sku", {}).get("tier") != "Premium" for body in (properties, firewall_properties))
             or identity.get("type") != "UserAssigned"
@@ -248,8 +248,9 @@ class _ApplyContext:
         group = self.request("GET", self.group, "2024-03-01")
         tags = (group.get("body") or {}).get("tags") or {}
         if (group["statusCode"] != 200 or not _same((group["body"] or {}).get("id"), self.group)
+                or tags.get("module") != "nw"
                 or any(tags.get(tag) != self.trust[key] for tag, key in
-                       (("product", "productName"), ("environment", "environmentName")))):
+                       (("azd-product", "productName"), ("azd-env-name", "environmentName")))):
             raise ApplyError("The network resource group's ownership could not be verified")
         result = self.request("GET", resource_id, api_version)
         if optional and result["statusCode"] == 404:
@@ -689,7 +690,7 @@ def require_live_active_policy(expected_trust, active, *, token, http=None):
                 or len(identities) != 1 or not _same(next(iter(identities)), expected_trust["firewallIdentityResourceId"])
                 or not _same(before.get("location"), expected_trust["location"])
                 or any((before.get("tags") or {}).get(tag) != expected_trust[key] for tag, key in
-                       (("product", "productName"), ("environment", "environmentName")))):
+                       (("azd-product", "productName"), ("azd-env-name", "environmentName")))):
             raise ApplyError("The live Policy does not select the active certificate slot")
     except SharedStateError:
         raise

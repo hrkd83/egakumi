@@ -55,7 +55,7 @@ def verify_apim_name(config: dict, transport) -> dict:
                 or actual_location.replace(" ", "").casefold() != config["location"].casefold()
                 or not isinstance(tags, Mapping)
                 or any(tags.get(key) != config[source] for key, source in
-                       (("product", "productName"), ("environment", "environmentName")))):
+                       (("azd-product", "productName"), ("azd-env-name", "environmentName")))):
             raise ApimPreflightError("同名APIMの配置先・所有タグが一致しません。名前を変更せず、既存資源の所有を確認してください。")
         properties = service.get("properties")
         if not isinstance(properties, Mapping) or properties.get("provisioningState") != "Succeeded":

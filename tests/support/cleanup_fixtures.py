@@ -267,7 +267,7 @@ class CleanupFixture:
     def model_transport(self, count=2):
         account_id = self.state["serviceResourceIds"]["foundryLanguage"]
         account = {"id": account_id, "name": account_id.rsplit("/", 1)[1], "type": "Microsoft.CognitiveServices/accounts", "kind": "AIServices", "location": "eastus2",
-                   "tags": {"product": "egakumi", "environment": "test"}}
+                   "tags": {"azd-product": "egakumi", "azd-env-name": "test"}}
         deployments = [{"id": account_id + "/deployments/model-" + str(index), "name": "model-" + str(index),
                         "type": "Microsoft.CognitiveServices/accounts/deployments", "properties": {"provisioningState": "Succeeded"}}
                        for index in range(count)]
@@ -278,7 +278,7 @@ class CleanupFixture:
         resource_id = self.state["serviceResourceIds"]["apim"]
         return {"id": resource_id, "name": resource_id.rsplit("/", 1)[-1],
                 "type": "Microsoft.ApiManagement/service", "location": "Japan East",
-                "tags": {"product": "egakumi", "environment": "test"}}
+                "tags": {"azd-product": "egakumi", "azd-env-name": "test"}}
 
     def tombstones(self):
         current = cleanup._validate_state(self.configuration, self.state)
@@ -374,15 +374,15 @@ class CleanupFixture:
         """IaCの実出力・VMのdeleteOption・NICの逆参照を持つ最小ARM形。"""
         stem = self.configuration["resourceStem"]
         maint = cleanup._rg_id(self.configuration, "maint")
-        vm_id = maint + "/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-mgmt"
-        nic_id = maint + "/providers/Microsoft.Network/networkInterfaces/nic-" + stem + "-mgmt"
-        disk_id = maint + "/providers/Microsoft.Compute/disks/osdisk-" + stem + "-mgmt"
-        subnet_id = cleanup._rg_id(self.configuration, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/ManagementSubnet"
+        vm_id = maint + "/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-management"
+        nic_id = maint + "/providers/Microsoft.Network/networkInterfaces/nic-" + stem + "-management"
+        disk_id = maint + "/providers/Microsoft.Compute/disks/osdisk-" + stem + "-management"
+        subnet_id = cleanup._rg_id(self.configuration, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/management"
         principal = "44444444-4444-4444-8444-444444444444"
         self.state["outputs"]["managementVm"] = {"id": vm_id, "name": vm_id.rsplit("/", 1)[-1],
             "nicId": nic_id, "osDiskId": disk_id, "principalId": principal}
         transport = ManagementTransport(self.model_transport(models), vm_id, nic_id, auto_nic=auto_nic)
-        tags = {"product": "egakumi", "environment": "test"}
+        tags = {"azd-product": "egakumi", "azd-env-name": "test"}
         transport.resources[vm_id] = {"id": vm_id, "name": vm_id.rsplit("/", 1)[-1],
             "type": "Microsoft.Compute/virtualMachines", "location": "japaneast", "tags": tags,
             "identity": {"type": "SystemAssigned", "principalId": principal},

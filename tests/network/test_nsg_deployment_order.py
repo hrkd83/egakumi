@@ -9,7 +9,8 @@ from tests.network.test_nsg_rule_priorities import FixedExpression
 
 MODULES = ('portal-network', 'portal-network-bindings', 'credential-broker-network')
 NSG_NAMES = {name: 'nsg-synthetic-' + name for name in (
-    'agwNsgName', 'apimNsgName', 'pepNsgName', 'managementNsgName', 'portalNsgName', 'brokerNsgName', 'auditNsgName')}
+    'agwNsgName', 'apimNsgName', 'pepNsgName', 'managementNsgName', 'portalNsgName', 'brokerNsgName',
+    'auditNsgName', 'auditIndexNsgName')}
 
 
 def ancestors(resources, name):
@@ -105,8 +106,9 @@ class NsgDeploymentOrderTests(unittest.TestCase):
 
     def test_audit_terminal_rules_follow_the_private_registry_allow(self):
         resources = self.templates['portal-network']['resources']
-        self.assertIn('auditRegistryOut', ancestors(resources, 'auditInboundDeny'))
-        self.assertIn('auditInboundDeny', ancestors(resources, 'auditOutboundDeny'))
+        for scope in ('audit', 'auditIndex'):
+            self.assertIn(scope + 'RegistryOut', ancestors(resources, scope + 'InboundDeny'))
+            self.assertIn(scope + 'InboundDeny', ancestors(resources, scope + 'OutboundDeny'))
 
     def test_bastion_diagnostic_settings_are_scoped_to_their_resources(self):
         network = compile_bicep('infra/modules/network/network.bicep')['resources']
@@ -136,17 +138,17 @@ class NsgDeploymentOrderTests(unittest.TestCase):
         self.assertTrue(same_template(module['properties']['template'], standalone))
         self.assertTrue({'vnet', 'bastionPublicIp'} <= set(module.get('dependsOn', [])))
 
-    def test_standalone_management_bastion_ssh_adds_one_rule_before_terminal_denies(self):
+    def test_standalone_management_rdp_adds_one_rule_before_terminal_denies(self):
         bindings = compile_bicep('infra/modules/network/network-bindings.bicep')['resources']
-        standalone = compile_bicep('infra/modules/network/management-bastion-ssh.bicep')
+        standalone = compile_bicep('infra/modules/network/management-rdp.bicep')
         _, nodes = dependency_graph(standalone)
         rule, = (node for node in nodes.values() if not node.get('existing'))
         self.assertEqual(rule['type'], 'Microsoft.Network/networkSecurityGroups/securityRules')
 
-        module = bindings['managementBastionSsh']
+        module = bindings['managementRdp']
         self.assertTrue(same_template(module['properties']['template'], standalone))
-        self.assertIn('dynamicSecurityRules', ancestors(bindings, 'managementBastionSsh'))
-        self.assertIn('managementBastionSsh', ancestors(bindings, 'terminalSecurityRules'))
+        self.assertIn('dynamicSecurityRules', ancestors(bindings, 'managementRdp'))
+        self.assertIn('managementRdp', ancestors(bindings, 'terminalSecurityRules'))
 
     def test_public_ip_metrics_wait_for_their_addresses_and_use_resource_scope(self):
         network = compile_bicep('infra/modules/network/network.bicep')['resources']

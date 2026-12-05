@@ -198,7 +198,8 @@ class GatewayInfrastructureTests(unittest.TestCase):
         gateway = self.templates["gateway"]
         self.assertTrue(gateway["parameters"]["brokerKey"]["type"].lower().startswith("secure"))
         access = self.module("gateway-access")["properties"]["template"]
-        key, = [item for item in access["resources"] if item["type"] == "Microsoft.KeyVault/vaults/secrets"
+        key, = [item for item in resources(access) if item["type"] == "Microsoft.KeyVault/vaults/secrets"
+                and not item.get("existing")
                 and "core-credential-broker-key" in item["name"]]
         self.assertEqual(key["condition"], "[not(empty(parameters('brokerKey')))]")
         self.assertIn("core-credential-broker-key", key["name"])
@@ -207,8 +208,13 @@ class GatewayInfrastructureTests(unittest.TestCase):
         key_reader, = [grant for grant in grants if "core-credential-broker-key" in grant["scope"]]
         self.assertEqual(key_reader["properties"]["principalId"], "[parameters('runtimeIdentity').principalId]")
         registry_pull, = [grant for grant in grants if "Microsoft.ContainerRegistry/registries" in grant["scope"]]
-        self.assertEqual(registry_pull["properties"]["roleDefinitionId"], "[variables('acrPull')]")
-        self.assertIn("parameters('schemaIdentity')", registry_pull["properties"]["principalId"])
+        props = registry_pull["properties"]
+        self.assertEqual(props["roleDefinitionId"], "[variables('repositoryReader')]")
+        self.assertEqual(access["variables"]["repositoryReaderRole"], "b93aa761-3e63-49ed-ac28-beffa264f7ac")
+        self.assertEqual(props["conditionVersion"], "2.0")
+        self.assertEqual(props["condition"], "[__bicep.repositoryReadCondition(createArray('credential-broker'))]")
+        for identity in ("runtimeIdentity", "schemaIdentity", "reconcileIdentity"):
+            self.assertIn(f"parameters('{identity}')", props["principalId"])
 
 
 if __name__ == "__main__":

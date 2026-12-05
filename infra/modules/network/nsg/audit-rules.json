@@ -1,6 +1,6 @@
 {
   "groups": {
-    "audit": {
+    "relay": {
       "allow-firewall-https-ingress": {
         "designRecordId": "N-AUDIT-IN-FIREWALL",
         "direction": "Inbound",
@@ -12,7 +12,7 @@
           "subnet:firewall"
         ],
         "destination": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destinationPorts": [
           "443",
@@ -30,7 +30,7 @@
           "tag:AzureLoadBalancer"
         ],
         "destination": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destinationPorts": [
           "30000-32767"
@@ -44,10 +44,10 @@
         "protocol": "*",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destinationPorts": [
           "*"
@@ -61,10 +61,10 @@
         "protocol": "*",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destinationPorts": [
           "*"
@@ -78,7 +78,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "ip:apim"
@@ -95,27 +95,10 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "ips:auditEventHub"
-        ],
-        "destinationPorts": [
-          "443"
-        ]
-      },
-      "allow-audit-platform-blob-https-egress": {
-        "designRecordId": "N-AUDIT-OUT-ARCHIVE",
-        "direction": "Outbound",
-        "priority": 122,
-        "access": "Allow",
-        "protocol": "Tcp",
-        "sourcePort": "*",
-        "source": [
-          "subnet:audit"
-        ],
-        "destination": [
-          "ips:auditPlatformBlob"
         ],
         "destinationPorts": [
           "443"
@@ -129,7 +112,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "ips:registry"
@@ -146,7 +129,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "tag:AzureActiveDirectory"
@@ -163,7 +146,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "tag:AzureMonitor"
@@ -180,7 +163,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "tag:MicrosoftContainerRegistry"
@@ -197,7 +180,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "tag:AzureFrontDoor.FirstParty"
@@ -214,7 +197,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "tag:Internet"
@@ -258,8 +241,214 @@
         ]
       }
     },
+    "index": {
+      "allow-azure-load-balancer-ingress": {
+        "designRecordId": "N-AUDIT-INDEX-IN-LOAD-BALANCER",
+        "direction": "Inbound",
+        "priority": 320,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "tag:AzureLoadBalancer"
+        ],
+        "destination": [
+          "subnet:index"
+        ],
+        "destinationPorts": [
+          "30000-32767"
+        ]
+      },
+      "allow-aca-internal-ingress": {
+        "designRecordId": "N-AUDIT-INDEX-IN-ACA-INTERNAL",
+        "direction": "Inbound",
+        "priority": 330,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "subnet:index"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "allow-aca-internal-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-ACA-INTERNAL",
+        "direction": "Outbound",
+        "priority": 330,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "subnet:index"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "allow-audit-platform-blob-https-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-ARCHIVE",
+        "direction": "Outbound",
+        "priority": 122,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "ips:auditPlatformBlob"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-acr-https-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-ACR",
+        "direction": "Outbound",
+        "priority": 123,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "ips:registry"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-entra-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-ENTRA",
+        "direction": "Outbound",
+        "priority": 320,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "tag:AzureActiveDirectory"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-monitor-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-MONITOR",
+        "direction": "Outbound",
+        "priority": 321,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "tag:AzureMonitor"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-mcr-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-MCR",
+        "direction": "Outbound",
+        "priority": 322,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "tag:MicrosoftContainerRegistry"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-afd-first-party-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-AFD",
+        "direction": "Outbound",
+        "priority": 323,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "tag:AzureFrontDoor.FirstParty"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-firewall-routed-public-https-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-HTTPS",
+        "direction": "Outbound",
+        "priority": 340,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:index"
+        ],
+        "destination": [
+          "tag:Internet"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "deny-any-ingress": {
+        "designRecordId": "N-AUDIT-INDEX-IN-TERMINAL",
+        "direction": "Inbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "literal:*"
+        ],
+        "destination": [
+          "literal:*"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "deny-any-egress": {
+        "designRecordId": "N-AUDIT-INDEX-OUT-TERMINAL",
+        "direction": "Outbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "literal:*"
+        ],
+        "destination": [
+          "literal:*"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      }
+    },
     "agw": {
-      "allow-audit-https-egress": {
+      "allow-relay-https-egress": {
         "designRecordId": "N-AGW-OUT-AUDIT",
         "direction": "Outbound",
         "priority": 120,
@@ -270,7 +459,7 @@
           "subnet:agw"
         ],
         "destination": [
-          "ip:audit"
+          "ip:relay"
         ],
         "destinationPorts": [
           "443"
@@ -278,7 +467,7 @@
       }
     },
     "apim": {
-      "allow-audit-https-ingress": {
+      "allow-relay-https-ingress": {
         "designRecordId": "N-APIM-IN-AUDIT",
         "direction": "Inbound",
         "priority": 120,
@@ -286,7 +475,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "subnet:apim"
@@ -297,7 +486,7 @@
       }
     },
     "pep": {
-      "allow-audit-event-hubs-https-ingress": {
+      "allow-relay-event-hubs-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-EVENT-HUBS",
         "direction": "Inbound",
         "priority": 237,
@@ -305,7 +494,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay"
         ],
         "destination": [
           "ips:auditEventHub"
@@ -314,7 +503,7 @@
           "443"
         ]
       },
-      "allow-audit-platform-blob-https-ingress": {
+      "allow-index-audit-platform-blob-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-ARCHIVE",
         "direction": "Inbound",
         "priority": 238,
@@ -322,7 +511,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:index"
         ],
         "destination": [
           "ips:auditPlatformBlob"
@@ -331,7 +520,7 @@
           "443"
         ]
       },
-      "allow-audit-acr-https-ingress": {
+      "allow-relay-index-acr-https-ingress": {
         "designRecordId": "N-PEP-IN-AUDIT-ACR",
         "direction": "Inbound",
         "priority": 239,
@@ -339,7 +528,8 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": [
-          "subnet:audit"
+          "subnet:relay",
+          "subnet:index"
         ],
         "destination": [
           "ips:registry"

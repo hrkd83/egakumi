@@ -13,8 +13,8 @@
     "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd": "Public Azure built-in RBAC role definition; not a deployment identity",
     "2b629674-e913-4c01-ae53-ef4638d8f975": "Azure Event Hubs Data Sender built-in RBAC role definition",
     "a638d3c7-ab3a-418d-83e6-5f17a39d4fde": "Azure Event Hubs Data Receiver built-in RBAC role definition",
-    "ba92f5b4-2d11-453d-a403-e96b0029c9fe": "Storage Blob Data Contributor built-in RBAC role definition",
     "b7e6dc6d-f1e8-4753-8033-0f276bb0955b": "Public Storage Blob Data Owner built-in RBAC role definition documented at https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-owner",
+    "ba92f5b4-2d11-453d-a403-e96b0029c9fe": "Storage Blob Data Contributor built-in RBAC role definition",
     "71522526-b88f-4d52-b57f-d31fc3546d0d": "Public Azure built-in RBAC role definition; not a deployment identity",
     "73c42c96-874c-492b-b04d-ab87d138a893": "Public Azure built-in RBAC role definition; not a deployment identity",
     "7628b7b8-a8b2-4cdc-b46f-e9b35248918e": "Public Azure built-in RBAC role definition; not a deployment identity",
@@ -99,6 +99,57 @@
     "hrkd83"
   ],
   "literal_exceptions": [
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.40.3.160",
+      "reason": "Independently synthesized audit-index subnet in the public VNet example and matching fixtures.",
+      "paths": [
+        "infra/config/configuration.schema.json",
+        "params/params.schema.json",
+        "params/prod.example.json",
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.41.3.160",
+      "reason": "Independently synthesized audit-index subnet in the staging example.",
+      "paths": [
+        "params/stg.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.3.160",
+      "reason": "Independently synthesized audit-index subnet in the development example.",
+      "paths": [
+        "params/dev.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.70.2.224",
+      "reason": "Independent synthetic reserved subnet for the audit index non-overlap test.",
+      "paths": [
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.70.4.64",
+      "reason": "Independent synthetic reserved subnet for the audit index non-overlap test.",
+      "paths": [
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-host",
+      "value": "database.windows.net",
+      "reason": "Official Azure SQL token audience and common private DNS suffix used by the deployment client.",
+      "paths": [
+        "scripts/deployment/helpers/sql_migration.py"
+      ]
+    },
     {
       "rule": "nonpublic-host",
       "value": "cdn.powershellgallery.com",
@@ -285,14 +336,18 @@
     {
       "rule": "nonpublic-ip",
       "value": "10.41.3.192",
-      "reason": "Synthetic address in the public AuditSubnet allocation example.",
-      "paths": ["params/stg.example.json"]
+      "reason": "Synthetic address in the public relay subnet allocation example.",
+      "paths": [
+        "params/stg.example.json"
+      ]
     },
     {
       "rule": "nonpublic-ip",
       "value": "10.42.3.192",
-      "reason": "Synthetic address in the public AuditSubnet allocation example.",
-      "paths": ["params/dev.example.json"]
+      "reason": "Synthetic address in the public relay subnet allocation example.",
+      "paths": [
+        "params/dev.example.json"
+      ]
     },
     {
       "rule": "nonpublic-ip",
@@ -313,13 +368,20 @@
       "rule": "nonpublic-host",
       "value": "management.core.windows.net",
       "reason": "Official Azure Resource Manager access token audience documented at https://learn.microsoft.com/en-us/entra/msal/msal-acquire-cache-tokens",
-      "paths": ["scripts/management_client.py", "scripts/operations/management_client.py"]
+      "paths": [
+        "scripts/management_client.py",
+        "scripts/operations/management_client.py"
+      ]
     },
     {
       "rule": "nonpublic-host",
       "value": "sts.windows.net",
       "reason": "Common Microsoft Entra v1 issuer endpoint used with a runtime tenant or a synthetic value. See https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference",
-      "paths": ["scripts/management_client.py", "scripts/operations/management_client.py", "tests/test_management_client.py"]
+      "paths": [
+        "scripts/management_client.py",
+        "scripts/operations/management_client.py",
+        "tests/test_management_client.py"
+      ]
     },
     {
       "rule": "environment-identifier",
@@ -1283,7 +1345,8 @@
         "tests/certificates/certificate-network-boundary-offline.ps1",
         "tests/test_publish_apis.py",
         "tests/gateway/publication/test_publish_apis.py",
-        "infra/guest/portal-auth-certificate.ps1"
+        "infra/guest/portal-auth-certificate.ps1",
+        "scripts/deployment/helpers/build_worker.py"
       ]
     },
     {
@@ -1974,6 +2037,7 @@
       "value": "privatelink.cognitiveservices.azure.com",
       "reason": "Existing illustrative endpoint, code-generated placeholder or synthetic fixture host; exact path/value only",
       "paths": [
+        "docs/reference/configuration/parameters.md",
         "docs/study/01-network-control.html",
         "docs/study/video-sample/episodes/02/diagrams/portal-dns-zones.svg",
         "docs/study/video-sample/episodes/02/diagrams/settings-private-link-zones-foundry.svg",
@@ -2000,6 +2064,7 @@
       "value": "privatelink.database.windows.net",
       "reason": "Existing illustrative endpoint, code-generated placeholder or synthetic fixture host; exact path/value only",
       "paths": [
+        "docs/reference/configuration/parameters.md",
         "docs/study/01-network-control.html",
         "docs/study/video-sample/episodes/02/content-review-settings.json",
         "docs/study/video-sample/episodes/02/diagrams/portal-dns-zones.svg",
@@ -2030,6 +2095,7 @@
       "value": "privatelink.openai.azure.com",
       "reason": "Existing illustrative endpoint, code-generated placeholder or synthetic fixture host; exact path/value only",
       "paths": [
+        "docs/reference/configuration/parameters.md",
         "docs/study/01-network-control.html",
         "docs/study/video-sample/episodes/02/diagrams/portal-dns-zones.svg",
         "docs/study/video-sample/episodes/02/diagrams/settings-private-link-zones-foundry.svg",
@@ -3139,7 +3205,8 @@
         "tests/certificates/certificate-network-boundary-offline.ps1",
         "tests/test_publish_apis.py",
         "tests/gateway/publication/test_publish_apis.py",
-        "infra/guest/portal-auth-certificate.ps1"
+        "infra/guest/portal-auth-certificate.ps1",
+        "scripts/deployment/helpers/build_worker.py"
       ]
     },
     {
@@ -5106,6 +5173,7 @@
       "value": "privatelink.blob.core.windows.net",
       "reason": "Public Azure Blob Private Endpoint DNS-zone suffix, common platform constant: https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-dns.",
       "paths": [
+        "docs/reference/configuration/parameters.md",
         "scripts/operations/maintenance.py",
         "tests/test_audit_storage_network.py",
         "tests/audit/test_audit_storage_network.py",
@@ -5138,7 +5206,8 @@
       "paths": [
         "scripts/management_client.py",
         "scripts/operations/management_client.py",
-        "scripts/operations/firewall_ca_shared.py"
+        "scripts/operations/firewall_ca_shared.py",
+        "scripts/deployment/helpers/build_worker.py"
       ]
     },
     {
@@ -6325,6 +6394,112 @@
       "reason": "Independent repeated-character UUID or explicitly synthetic subscription label used only in offline audit ownership and failure-classification fixtures; exact value and enumerated source paths only.",
       "paths": [
         "tests/test_phase12_audit_checks.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.40.4.32",
+      "reason": "Independent synthetic public example VNet range; exact file and address.",
+      "paths": [
+        "docs/reference/configuration/parameters.md",
+        "params/params.schema.json",
+        "infra/config/configuration.schema.json",
+        "tests/network/test_parameter_ip_ownership.py",
+        "params/prod.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.41.2.192",
+      "reason": "Independent synthetic public example VNet range; exact file and address.",
+      "paths": [
+        "params/stg.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.41.4.32",
+      "reason": "Independent synthetic public example VNet range; exact file and address.",
+      "paths": [
+        "params/stg.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.2.192",
+      "reason": "Independent synthetic public example VNet range; exact file and address.",
+      "paths": [
+        "params/dev.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.4.32",
+      "reason": "Independent synthetic public example VNet range; exact file and address.",
+      "paths": [
+        "params/dev.example.json"
+      ]
+    },
+    {
+      "rule": "local-user-path",
+      "value": "/home/svcbuild",
+      "reason": "Fixed synthetic guest service account path in the ephemeral worker image.",
+      "paths": [
+        "scripts/deployment/helpers/build_worker.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-host",
+      "value": "azcliprod.blob.core.windows.net",
+      "reason": "Public Microsoft Azure CLI MSI download endpoint.",
+      "paths": [
+        "infra/modules/network/network.bicep",
+        "tests/network/test_nsg_rule_priorities.py",
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-host",
+      "value": "azkms.core.windows.net",
+      "reason": "Public Azure Windows activation endpoint.",
+      "paths": [
+        "infra/modules/network/network.bicep",
+        "tests/network/test_nsg_rule_priorities.py",
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "unknown-uuid",
+      "value": "0CCE9215-69AE-11D9-BED3-505054503030",
+      "reason": "Microsoft Windows Audit_Logon_Logon subcategory constant in Ntsecapi.h.",
+      "paths": [
+        "infra/guest/configure-management-windows.ps1"
+      ]
+    },
+    {
+      "rule": "unknown-uuid",
+      "value": "0CCE9216-69AE-11D9-BED3-505054503030",
+      "reason": "Microsoft Windows Audit_Logon_Logoff subcategory constant in Ntsecapi.h.",
+      "paths": [
+        "infra/guest/configure-management-windows.ps1"
+      ]
+    },
+    {
+      "rule": "unknown-uuid",
+      "value": "2a1e307c-b015-4ebd-883e-5b7698a07328",
+      "reason": "Public Azure Container Registry Repository Writer built-in role.",
+      "paths": [
+        "scripts/deployment/helpers/build_worker.py"
+      ]
+    },
+    {
+      "rule": "unknown-uuid",
+      "value": "b93aa761-3e63-49ed-ac28-beffa264f7ac",
+      "reason": "Public Azure Container Registry Repository Reader built-in role.",
+      "paths": [
+        "infra/modules/container-apps/registry-abac.bicep",
+        "tests/portal/test_portal_authentication_infra.py",
+        "tests/network/test_gateway_infra.py"
       ]
     }
   ],

@@ -18,8 +18,7 @@ ARM_REQUIRED_OBJECTS = {"configuration", "certificateNotificationContact"}
 # infra/main.bicepの省略可能な入力と同じ既定値。bridgeとの一致は合成テストで検査する。
 ARM_PARAMETER_DEFAULTS = {
     "phase": "core",
-    "sshPublicKey": "",
-    "managementInitialSerialGeneration": "",
+    "managementAdminPassword": "",
     "firewallTlsInspection": {},
     "l7IngressSecret": "",
     "realtimeTicketKey": "",
@@ -28,6 +27,7 @@ ARM_PARAMETER_DEFAULTS = {
     "retainedAuditImmutabilityPolicyIds": [],
     "preserveAuditCollection": False,
     "preserveAgentContentExport": False,
+    "appInsightsLocalAuthDisabled": False,
     "existingNetworkSecurityGroupNames": [],
     "existingRouteTableRoutes": {},
     "existingApimHostnameConfigurations": {},

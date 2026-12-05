@@ -52,9 +52,11 @@ param enableAuditCollection bool = false
 param existingWorkspaceDataCollectionRuleResourceId string = ''
 @description('設定済みのエージェント本文テーブルのエクスポートを再配備で保持します。標準構築でエージェントは作りません。')
 param preserveAgentContentExport bool = false
+@description('正式CLIが対象Application Insightsから読み戻したローカル認証の無効化状態。受入後の無効化を再配備で保持する内部入力です。')
+param appInsightsLocalAuthDisabled bool = false
 param payloadAuditEnabled bool = false
 
-// 長期保存へ転送するテーブルを明示。Linux の認証は Syslog、アプリ監視は App* の各テーブルです。
+// 長期保存へ転送するテーブルを明示。Windows 管理VMの監査は Event、アプリ監視は App* の各テーブルです。
 var privacy = loadJsonContent('log-privacy.json')
 var archive = loadJsonContent('audit-archive.json')
 // 移行日数のない旧構成では、従来の長期保護向けの移行条件を保つ。
@@ -151,7 +153,7 @@ resource workspacePrivacy 'Microsoft.Insights/dataCollectionRules@2023-03-11' = 
   dependsOn: [tables]
 }
 
-// アプリと Gateway のテレメトリー送信先。Workspace に接続して横断検索します。
+// App Insights 対応の送信元は着信検証後に接続します。Workspace に接続して横断検索します。
 resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
   name: 'appi-${resourceStem}'
   location: location
@@ -163,7 +165,7 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
     IngestionMode: 'LogAnalytics'
     SamplingPercentage: 100
     DisableIpMasking: false
-    DisableLocalAuth: false
+    DisableLocalAuth: appInsightsLocalAuthDisabled
     publicNetworkAccessForIngestion: 'Enabled'
     publicNetworkAccessForQuery: 'Enabled'
   }
@@ -183,54 +185,37 @@ resource tables 'Microsoft.OperationalInsights/workspaces/tables@2023-09-01' = [
   }
 }]
 
-// Linux の認証系 Syslog と性能カウンターだけを収集。入力全文・コマンド引数の大量収集は行いません。
-resource linuxCollection 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
-  name: 'dcr-${resourceStem}-linux'
+// Windows管理VMでは、対話接続の監査と更新の成否に必要なイベントだけを収集します。
+resource windowsCollection 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
+  name: 'dcr-${resourceStem}-windows'
   location: location
-  kind: 'Linux'
+  kind: 'Windows'
   tags: tags
   properties: {
     dataSources: {
-      syslog: [
-        {
-          name: 'linux-authentication'
-          streams: ['Microsoft-Syslog']
-          facilityNames: ['auth', 'authpriv']
-          logLevels: ['Info', 'Notice', 'Warning', 'Error', 'Critical', 'Alert', 'Emergency']
-        }
-        {
-          name: 'linux-system-warnings'
-          streams: ['Microsoft-Syslog']
-          facilityNames: ['kern', 'daemon', 'syslog']
-          logLevels: ['Warning', 'Error', 'Critical', 'Alert', 'Emergency']
-        }
-      ]
+      windowsEventLogs: [{
+        name: 'windows-management-events'
+        streams: ['Microsoft-Event']
+        xPathQueries: [
+          'Security!*[System[(EventID=4624 or EventID=4625 or EventID=4634 or EventID=4647)]]'
+          'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational!*[System[(EventID=21 or EventID=23 or EventID=24 or EventID=25)]]'
+          'System!*[System[Provider[@Name=\'Microsoft-Windows-WindowsUpdateClient\'] and (EventID=19 or EventID=20)]]'
+        ]
+      }]
       performanceCounters: [{
-        name: 'linux-performance'
+        name: 'windows-performance'
         samplingFrequencyInSeconds: 60
         streams: ['Microsoft-Perf']
         counterSpecifiers: [
-          'Processor(*)\\% Processor Time'
-          'Memory(*)\\Available MBytes Memory'
-          'Logical Disk(*)\\% Free Space'
+          '\\Processor(_Total)\\% Processor Time'
+          '\\Memory\\Available MBytes'
+          '\\LogicalDisk(_Total)\\% Free Space'
         ]
       }]
     }
     destinations: { logAnalytics: [{ name: 'law-core', workspaceResourceId: workspace.id }] }
-    dataFlows: [
-      {
-        streams: ['Microsoft-Syslog']
-        destinations: ['law-core']
-        // Never persist command arguments from privilege escalation or schedulers.
-        // The guest rsyslog rule masks them before forwarding; this is a second guard.
-        transformKql: 'source | extend SyslogMessage = iff((ProcessName =~ "sudo" and SyslogMessage contains "COMMAND=") or ProcessName in~ ("cron", "CRON"), "[Command details redacted at source]", SyslogMessage)'
-        outputStream: 'Microsoft-Syslog'
-      }
-      { streams: ['Microsoft-Perf'], destinations: ['law-core'] }
-    ]
+    dataFlows: [{ streams: ['Microsoft-Event', 'Microsoft-Perf'], destinations: ['law-core'] }]
   }
-  // 収集規則の作成時に、Azureは出力先のSyslog・Perfテーブルを検査します。
-  // Workspaceだけの作成完了では足りないため、テーブル配列の完了も待ちます。
   dependsOn: [tables]
 }
 
@@ -378,8 +363,7 @@ output monitoring object = {
   workspaceCustomerId: workspace.properties.customerId
   appInsightsId: appInsights.id
   appInsightsName: appInsights.name
-  appInsightsConnectionString: appInsights.properties.ConnectionString
-  linuxDataCollectionRuleId: linuxCollection.id
+  windowsDataCollectionRuleId: windowsCollection.id
   workspacePrivacyDataCollectionRuleId: workspacePrivacy.id
   auditExportName: 'export-${resourceStem}-audit'
   auditCollectionEnabled: enableAuditCollection

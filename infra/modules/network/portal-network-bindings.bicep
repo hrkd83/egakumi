@@ -6,6 +6,7 @@ param stem string
 param defaultDomain string
 param staticIp string
 param vnetId string
+param tags object
 param agwRouteTableName string
 param firewallIp string
 param firewallPolicyName string
@@ -24,12 +25,12 @@ var auditEnabled = !empty(auditBackendHost)
 
 module auditDns '../container-apps/container-app-private-dns.bicep' = if (auditEnabled) {
   name: '${stem}-audit-dns'
-  params: { defaultDomain: auditDefaultDomain, staticIp: auditStaticIp, stem: stem, vnetId: vnetId }
+  params: { defaultDomain: auditDefaultDomain, staticIp: auditStaticIp, stem: stem, vnetId: vnetId, tags: tags }
 }
 
 module appDns '../container-apps/container-app-private-dns.bicep' = {
   name: '${stem}-portal-dns'
-  params: { defaultDomain: defaultDomain, staticIp: staticIp, stem: stem, vnetId: vnetId }
+  params: { defaultDomain: defaultDomain, staticIp: staticIp, stem: stem, vnetId: vnetId, tags: tags }
 }
 resource agwRoutes 'Microsoft.Network/routeTables@2025-01-01' existing = { name: agwRouteTableName }
 resource ingressRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = {
@@ -60,9 +61,9 @@ resource ingressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2
       action: { type: 'Allow' }
       rules: map([
         auditEnabled
-          ? { name: 'allow-appgw-audit-https', fqdn: auditBackendHost }
-          : { name: 'allow-appgw-apim-https', fqdn: apimGatewayFqdn }
-        { name: 'allow-appgw-portal-https', fqdn: portalBackendHost }
+          ? { name: 'allow-agw-relay-https', fqdn: auditBackendHost }
+          : { name: 'allow-agw-apim-https', fqdn: apimGatewayFqdn }
+        { name: 'allow-agw-portal-https', fqdn: portalBackendHost }
       ], backend => {
         name: backend.name
         ruleType: 'ApplicationRule'
@@ -82,6 +83,6 @@ var nsgPriorities = loadJsonContent('nsg/core-rules.json')
 resource agwNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' existing = { name: agwNsgName }
 resource appgwPortalOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: agwNsg
-  name: 'allow-aca-https-egress'
-  properties: allowRule('allow-aca-https-egress', nsgPriorities.groups.agw.rules['allow-aca-https-egress'].priority, 'Outbound', 'Tcp', [agwPrefix], ['${staticIp}/32'], ['443']).properties
+  name: 'allow-portal-https-egress'
+  properties: allowRule('allow-portal-https-egress', nsgPriorities.groups.agw.rules['allow-portal-https-egress'].priority, 'Outbound', 'Tcp', [agwPrefix], ['${staticIp}/32'], ['443']).properties
 }

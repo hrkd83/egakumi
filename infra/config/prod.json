@@ -51,9 +51,6 @@
       }
     }
   },
-  "management": {
-    "sshPublicKeyFile": "./secrets/management-ssh.pub"
-  },
   "certificate": {
     "mode": "dnsPlugin",
     "certificateName": "tls-public",

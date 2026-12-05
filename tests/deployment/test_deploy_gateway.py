@@ -44,7 +44,7 @@ def fixture():
         'brokerEnvironmentId': credential_broker_lifecycle.broker_environment_id(config),
         'brokerEnvironmentDomain': 'synthetic-broker.fixture.' + 'azurecontainerapps.io',
         'brokerSubnetId': '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + groups['nw']
-                          + '/providers/Microsoft.Network/virtualNetworks/vnet-' + stem + '/subnets/CredentialBrokerSubnet',
+                          + '/providers/Microsoft.Network/virtualNetworks/vnet-' + stem + '/subnets/broker',
         'registryName': 'acr' + stem.replace('-', ''),
     }
     host = config['gateway']['publicHostName']
@@ -63,6 +63,16 @@ def speech_fixture():
     }.items():
         definition = definition.replace(marker, value)
     return json.loads(definition)
+
+
+def deploy_release(config, state, values, templates, transport, **kwargs):
+    def run_schema(selected, component, arm, identity, prepare, wait, *, image_digest):
+        prepare()
+        job = gateway.group_scope(selected) + '/providers/Microsoft.App/jobs/caj-' + selected['resourceStem'] + '-schema'
+        response = arm.request('POST', job + '/start?api-version=' + gateway.APP_API, None)
+        wait(selected, response['body']['name'], arm)
+
+    return gateway.deploy_release(config, state, values, templates, transport, sql_migrate=run_schema, **kwargs)
 
 
 class GatewayDeploymentTests(unittest.TestCase):
@@ -312,7 +322,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                 raise ValueError('callback WAF failed')
             return {'path': '/auth/connections/browser/identity-callback', 'policyUpdated': True}
         with mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}):
-            result = gateway.deploy_release(config, state, values, {'gateway': {}, 'apis': {}}, transport,
+            result = deploy_release(config, state, values, {'gateway': {}, 'apis': {}}, transport,
                 deploy=deploy, schema_wait=schema, readiness_wait=ready,
                 refresh=lambda *args: events.append('named-values'), publish=publish, callback_waf=callback,
                 data_waf=lambda *args, **kwargs: events.append('data-waf'),
@@ -455,7 +465,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                 self.assertEqual(values['brokerKey'], '')
             return {'credentialBroker': state['outputs']['credentialBroker']}
         with mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}):
-            result = gateway.deploy_release(config, state, values, {'gateway': {}, 'apis': {}}, transport,
+            result = deploy_release(config, state, values, {'gateway': {}, 'apis': {}}, transport,
                 deploy=settings, schema_wait=schema_wait, readiness_wait=readiness_wait,
                 refresh=lambda *args: events.append('named-values'),
                 publish=lambda *args: events.append('apis') or {'status': 'management-plane-published'},
@@ -511,7 +521,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         transport = mock.Mock()
         transport.request.return_value = ok({'name': 'schema-run'})
         with mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}):
-            result = gateway.deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
+            result = deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
                 deploy=lambda *args: {}, refresh=lambda *args: None,
                 publish=lambda *args: events.append('apis') or {}, speech_waf=speech,
                 schema_wait=lambda *args: None, readiness_wait=lambda *args: None,
@@ -529,7 +539,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         transport.request.return_value = ok({'name': 'schema-run'})
         with mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}):
             with self.assertRaisesRegex(ValueError, 'speech WAF failed'):
-                gateway.deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
+                deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
                     deploy=lambda *args: {}, refresh=lambda *args: None, publish=lambda *args: {},
                     speech_waf=mock.Mock(side_effect=ValueError('speech WAF failed')),
                     schema_wait=lambda *args: None, readiness_wait=lambda *args: None,
@@ -557,7 +567,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         transport = mock.Mock()
         transport.request.return_value = ok({'name': 'schema-run'})
         with mock.patch.object(gateway.api_publication,'prepare_plan',return_value={}):
-            result=gateway.deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
+            result=deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
                 deploy=lambda *args:{},refresh=lambda *args:None,publish=lambda *args:events.append('apis') or {},document_waf=document,
                 schema_wait=lambda *args:None,readiness_wait=lambda *args:None,client_prepare=lambda *args,**kwargs:None,
                 data_waf=lambda *args,**kwargs:events.append('data-waf') or {},progress=lambda *args,**kwargs:None)
@@ -565,7 +575,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         self.assertEqual(result['documentWaf']['paths'],['/tools/documents/v1/analyze'])
         with mock.patch.object(gateway.api_publication,'prepare_plan',return_value={}):
             with self.assertRaisesRegex(ValueError,'document WAF failed'):
-                gateway.deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
+                deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
                     deploy=lambda *args:{},refresh=lambda *args:None,publish=lambda *args:{},
                     document_waf=mock.Mock(side_effect=ValueError('document WAF failed')),
                     schema_wait=lambda *args:None,readiness_wait=lambda *args:None,client_prepare=lambda *args,**kwargs:None,

@@ -18,18 +18,34 @@ hooks:
   # 課金設備の作成前: 対象Subscription・利用枠・固定名・RPを確認する。
   # 監視先を準備してから、同じazdの本体配備へ進む。Entraアプリは自動作成しない。
   preprovision:
-    shell: sh
-    run: python3 scripts/deployment/lifecycle.py preprovision
-  # 本体配備後: 公開入口の仕上げと、共用SQLのユーザー準備・一時権限回収を行う。
+    windows:
+      shell: pwsh
+      run: $ErrorActionPreference = 'Stop'; python -B scripts/deployment/lifecycle.py preprovision; exit $LASTEXITCODE
+    posix:
+      shell: sh
+      run: python3 scripts/deployment/lifecycle.py preprovision
+  # 本体配備後: 公開入口と本文監査を仕上げる。
   postprovision:
-    shell: sh
-    run: python3 scripts/deployment/lifecycle.py postprovision
+    windows:
+      shell: pwsh
+      run: $ErrorActionPreference = 'Stop'; python -B scripts/deployment/lifecycle.py postprovision; exit $LASTEXITCODE
+    posix:
+      shell: sh
+      run: python3 scripts/deployment/lifecycle.py postprovision
   # 本体削除前: 保護/保持と対象IDを照合し、モデル・APIM・Gateway/PortalのCA・ジョブ・CAE・管理VMを回収する。
   # 自動管理RGのIDを変更前に保存し、全CA/ジョブ→CAE→ACAサブネットの解放後にRG削除へ進む。
   predown:
-    shell: sh
-    run: python3 scripts/deployment/lifecycle.py predown
+    windows:
+      shell: pwsh
+      run: $ErrorActionPreference = 'Stop'; python -B scripts/deployment/lifecycle.py predown; exit $LASTEXITCODE
+    posix:
+      shell: sh
+      run: python3 scripts/deployment/lifecycle.py predown
   # 本体削除後: 所有5RGと記録したACA管理RGの不存在、論理削除状態を確認し、一時入力を回収する。
   postdown:
-    shell: sh
-    run: python3 scripts/deployment/lifecycle.py postdown
+    windows:
+      shell: pwsh
+      run: $ErrorActionPreference = 'Stop'; python -B scripts/deployment/lifecycle.py postdown; exit $LASTEXITCODE
+    posix:
+      shell: sh
+      run: python3 scripts/deployment/lifecycle.py postdown

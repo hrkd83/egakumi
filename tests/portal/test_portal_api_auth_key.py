@@ -72,3 +72,21 @@ class ApiStorageKeyTests(unittest.TestCase):
                 ensure_initial_key(self.config, workspace, transport, save)
         self.assertEqual([call.args[0] for call in transport.request.call_args_list], ["GET"])
         save.assert_not_called()
+
+    def test_key_creation_records_fixed_provenance_without_custom_tags(self):
+        self.config.update({
+            "subscriptionId": str(UUID(int=111, version=4)),
+            "resourceGroupNames": {"svc": "rg-synthetic-test-svc"},
+            "productName": "example", "environmentName": "test", "tags": {"custom-owner": "example"},
+        })
+        transport = Mock()
+        transport.request.side_effect = [{"statusCode": 404}, {"statusCode": 400}]
+        with TemporaryDirectory() as directory:
+            workspace = SimpleNamespace(checked=lambda path: path, state=Path(directory))
+            with self.assertRaisesRegex(ValueError, "creation did not complete"):
+                ensure_initial_key(self.config, workspace, transport, Mock())
+        tags = transport.request.call_args.kwargs["body"]["tags"]
+        self.assertEqual(tags["egakumi-purpose"], "portal-api-auth")
+        self.assertEqual({key: tags[key] for key in ("azd-product", "azd-env-name", "deployment", "module")},
+                         {"azd-product": "example", "azd-env-name": "test", "deployment": "script", "module": "svc"})
+        self.assertNotIn("custom-owner", tags)

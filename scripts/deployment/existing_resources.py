@@ -25,12 +25,14 @@ def discover_existing_network_security_groups(config: dict, transport: ArmTransp
     """
     prefix = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/"
               f"{config['resourceGroupNames']['nw']}/providers/Microsoft.Network/networkSecurityGroups/")
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     existing = []
-    suffixes = ("agw", "apim", "pep", "vm", "portal", "certificate", "broker")
-    if 'audit' in config.get('network', {}).get('subnetPrefixes', {}):
-        suffixes += ('audit',)
+    suffixes = ("agw", "apim", "pep", "management", "portal", "acme", "broker")
+    prefixes = config.get('network', {}).get('subnetPrefixes', {})
+    if 'relay' in prefixes:
+        suffixes += ('relay', 'index')
+    if 'build' in prefixes:
+        suffixes += ('build',)
     for suffix in suffixes:
         name = f"nsg-{config['resourceStem']}-{suffix}"
         resource_id = prefix + name
@@ -61,13 +63,15 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
     """
     prefix = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/"
               f"{config['resourceGroupNames']['nw']}/providers/Microsoft.Network/routeTables/")
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     route_properties = {"addressPrefix", "nextHopType", "nextHopIpAddress", "hasBgpOverride"}
     existing = {}
-    suffixes = ("agw", "apim", "vm", "portal", "certificate", "broker")
-    if 'audit' in config.get('network', {}).get('subnetPrefixes', {}):
-        suffixes += ('audit',)
+    suffixes = ("agw", "apim", "management", "portal", "acme", "broker")
+    prefixes = config.get('network', {}).get('subnetPrefixes', {})
+    if 'relay' in prefixes:
+        suffixes += ('relay', 'index')
+    if 'build' in prefixes:
+        suffixes += ('build',)
     for suffix in suffixes:
         name = f"rt-{config['resourceStem']}-{suffix}"
         resource_id = prefix + name
@@ -113,11 +117,11 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
             # id/type/etag/進行状態は読取用。既存の全書込可能値だけを複写する。
             sanitized.append({"name": route_name, "properties": {
                 key: copy.deepcopy(value) for key, value in fields.items() if key in route_properties}})
-        if suffix in ("portal", "certificate", "broker", "audit"):
+        if suffix in ("portal", "acme", "broker", "relay", "index", "build"):
             if properties.get("disableBgpRoutePropagation") is not True:
-                raise DeploymentError("ACA public HTTPS requires BGP propagation to be disabled")
-            if suffix in ("certificate", "audit") and any(route["name"] != "default-egress" for route in sanitized):
-                raise DeploymentError("This ACA environment uses only the owned default Firewall route")
+                raise DeploymentError("The isolated subnet requires BGP propagation to be disabled")
+            if suffix in ("acme", "relay", "index", "build") and any(route["name"] != "default-egress" for route in sanitized):
+                raise DeploymentError("The isolated subnet uses only the owned default Firewall route")
             try:
                 subnets = config["network"]["subnetPrefixes"]
                 validate_aca_route_snapshot(sanitized, subnets["firewall"], subnets["agw"])
@@ -141,8 +145,7 @@ def discover_existing_apim_egress_fqdns(config: dict, transport: ArmTransport) -
     policy = require_success(response, "Read existing API egress policy", allowed=(200, 404))
     if response["statusCode"] == 404:
         return []
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     if (not isinstance(policy, dict)
             or str(policy.get("id", "")).casefold() != policy_id.casefold()
             or str(policy.get("name", "")).casefold() != name.casefold()
@@ -251,8 +254,7 @@ def discover_existing_apim_hostnames(config: dict, transport: ArmTransport, *, c
     resource_id = prefix + "/" + name
     response = transport.request("GET", resource_id + "?api-version=2024-05-01")
     body = require_success(response, "Read existing API Management hostname configuration", allowed=(200,))
-    expected_tags = {"product": config["productName"], "environment": config["environmentName"],
-                     "azd-env-name": config["environmentName"]}
+    expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     tags = body.get("tags") if isinstance(body, dict) else None
     if (not isinstance(body, dict) or str(body.get("id", "")).casefold() != resource_id.casefold()
             or str(body.get("name", "")).casefold() != name.casefold()

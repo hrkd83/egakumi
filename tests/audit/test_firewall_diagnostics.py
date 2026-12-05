@@ -5,7 +5,7 @@ from tests.support.bicep_helpers import compile_bicep
 import json
 import unittest
 
-from tests.support.configuration_fixtures import fixture
+from tests.support.configuration_fixtures import fixture, public_parameters
 from deployment.helpers import diagnostics
 from deployment.helpers.configuration import normalize_configuration, build_bicep_configuration
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
@@ -89,32 +89,42 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
         bindings, = [item for item in resources if "-portal-network-bindings" in item.get("name", "")]
         self.assertIn("-firewall-diagnostics", json.dumps(bindings["dependsOn"]))
 
-    def test_apim_azure_monitor_event_hubs_dependency_is_allowed_through_nsg_and_firewall(self):
-        """Monitor 本体と別の Event Hubs 転送先も、APIM 発の必要 TCP だけを許可する。"""
+    def test_apim_regional_platform_dependencies_match_nsg_and_firewall(self):
+        """APIM が使う Storage・SQL・Azure Monitor の基盤経路を検証する。"""
         network = self.templates["network"]
         configuration = build_bicep_configuration(normalize_configuration(fixture(), base_directory=CORE / "infra/config"))
-        parameters = {"config": configuration["network"], "resourcePrefix": configuration["resourceStem"]}
+        parameters = {"config": configuration["network"], "resourcePrefix": configuration["resourceStem"],
+                      "location": configuration["location"]}
         resolver = NetworkArmExpression("[createObject()]", network)
         groups = resolver.resolve(network["variables"]["nsgDefinitions"], parameters)
         apim, = [group for group in groups if group["key"] == "apim"]
-        event_hubs, = [rule["properties"] for rule in apim["rules"] if rule["name"] == "allow-event-hubs-egress"]
-        self.assertEqual(event_hubs["sourceAddressPrefix"], configuration["network"]["subnetPrefixes"]["apim"])
-        self.assertEqual(event_hubs["destinationAddressPrefix"], "EventHub")
-        self.assertEqual(event_hubs["destinationPortRanges"], ["443", "5671", "5672"])
-        self.assertEqual((event_hubs["access"], event_hubs["direction"], event_hubs["protocol"]),
-                         ("Allow", "Outbound", "Tcp"))
-        dependency, = [item for item in network["variables"]["apimPlatformDependencies"]
-                       if item["name"] == "monitor-event-hubs"]
-        self.assertEqual(dependency, {"name": "monitor-event-hubs", "destinations": ["EventHub"],
-                                      "ports": ["443", "5671", "5672"]})
-        # 変数の追加だけで終わらず、FW の実ルールへ同じ宛先・port が配線されることを確認する。
+        source = configuration["network"]["subnetPrefixes"]["apim"]
+        location = configuration["location"]
         collections = network["resources"]["platformRules"]["properties"]["ruleCollections"]
-        rules = next(item["rules"] for item in collections if item["name"] == "allow-apim-platform")
-        self.assertIn("map(variables('apimPlatformDependencies')", rules)
-        self.assertIn("'sourceAddresses', createArray(variables('subnetPrefixes').apim)", rules)
-        self.assertIn("'destinationAddresses', lambdaVariables('dependency').destinations", rules)
-        self.assertIn("'destinationPorts', lambdaVariables('dependency').ports", rules)
-        self.assertIn("'ipProtocols', createArray('TCP')", rules)
+        rules = resolver.resolve(next(item["rules"] for item in collections if item["name"] == "allow-apim-platform"),
+                                 parameters)
+        firewall = {rule["name"]: rule for rule in rules if rule["ipProtocols"] == ["TCP"]}
+        expected = {
+            "storage": (f"Storage.{location}", ["443"]),
+            "sql": (f"Sql.{location}", ["1433"]),
+            "key-vault": ("AzureKeyVault", ["443"]),
+            "monitor": ("AzureMonitor", ["1886", "443"]),
+            "entra": ("AzureActiveDirectory", ["443"]),
+            "credential-manager": ("AzureConnectors", ["443"]),
+        }
+        self.assertEqual(firewall, {
+            f"allow-apim-{name}": {
+                "name": f"allow-apim-{name}", "ruleType": "NetworkRule", "sourceAddresses": [source],
+                "destinationAddresses": [tag], "destinationPorts": ports, "ipProtocols": ["TCP"],
+            }
+            for name, (tag, ports) in expected.items()
+        })
+        outbound = [rule["properties"] for rule in apim["rules"] if rule["properties"]["direction"] == "Outbound"]
+        for tag, ports in expected.values():
+            matching, = [rule for rule in outbound if rule.get("destinationAddressPrefix") == tag]
+            self.assertEqual(matching["sourceAddressPrefix"], source)
+            self.assertEqual(matching.get("destinationPortRanges", [matching.get("destinationPortRange")]), ports)
+            self.assertEqual((matching["access"], matching["protocol"]), ("Allow", "Tcp"))
         # 既存 NSG 本体を空で更新せず、従来どおり子規則だけで追加する。
         self.assertIn("existingNetworkSecurityGroupNames", network["variables"]["newNsgResourceNames"])
         self.assertEqual(network["resources"]["staticSecurityRules"]["properties"],
@@ -124,11 +134,12 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
         """APIMのUDP123境界を保持し、管理VMにはNTP/PTPのネットワーク許可を作らない。"""
         configuration = build_bicep_configuration(normalize_configuration(fixture(), base_directory=CORE / "infra/config"))
         template = self.templates["network"]
-        parameters = {"config": configuration["network"], "resourcePrefix": configuration["resourceStem"]}
+        parameters = {"config": configuration["network"], "resourcePrefix": configuration["resourceStem"],
+                      "location": configuration["location"]}
         expression = NetworkArmExpression("[createObject()]", template)
         collections = template["resources"]["platformRules"]["properties"]["ruleCollections"]
         collection = next(item for item in collections if item["name"] == "allow-apim-platform")
-        vm_collection = next(item for item in collections if item["name"] == "allow-vm-platform")
+        vm_collection = next(item for item in collections if item["name"] == "allow-management-platform")
         self.assertEqual(collection["priority"], 200)
         self.assertEqual(vm_collection["priority"], 210)
         rules = expression.resolve(collection["rules"], parameters)
@@ -140,10 +151,10 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
             "destinationAddresses": ["*"], "destinationPorts": ["123"], "ipProtocols": ["UDP"],
         })
         self.assertFalse(any(rule["name"] == "allow-apim-ntp" for rule in vm_rules))
-        self.assertFalse(any(rule["name"] == "allow-mgmt-vm-ntp" for rule in rules))
+        self.assertFalse(any(rule["name"] == "allow-management-ntp" for rule in rules))
         self.assertFalse(any(rule["name"] == "apim-platform-time" for rule in rules + vm_rules))
         self.assertFalse(any(rule["name"] == "management-time" for rule in rules + vm_rules))
-        self.assertFalse(any(rule["name"] == "allow-mgmt-vm-ntp" for rule in vm_rules))
+        self.assertFalse(any(rule["name"] == "allow-management-ntp" for rule in vm_rules))
         self.assertTrue(all(rule["ipProtocols"] == ["TCP"] for rule in vm_rules))
         nsgs = expression.resolve(template["variables"]["nsgDefinitions"], parameters)
         apim = next(group for group in nsgs if group["key"] == "apim")
@@ -161,9 +172,13 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
         """実ARMのループを展開し、同じNSGの二重宣言と既存本体へのPUTを防ぐ。"""
         template = self.templates["network"]
         resources = template["resources"]
-        configuration = build_bicep_configuration(normalize_configuration(fixture(), base_directory=CORE / "infra/config"))
+        raw = fixture()
+        subnets = public_parameters("prod")["network"]["subnetPrefixes"]
+        raw["network"]["subnetPrefixes"].update({key: subnets[key] for key in ("relay", "index")})
+        raw["monitoring"]["auditImmutabilityMode"] = "Locked"
+        configuration = build_bicep_configuration(normalize_configuration(raw, base_directory=CORE / "infra/config"))
         prefix = configuration["resourceStem"]
-        suffixes = ("agw", "apim", "pep", "vm", "portal", "broker", "certificate")
+        suffixes = ("agw", "apim", "pep", "management", "portal", "broker", "acme", "relay", "index")
         expected = {f"nsg-{prefix}-{suffix}" for suffix in suffixes}
         canonical = diagnostics.canonical_settings(configuration, "core")
         settings = {f"nsg-{suffix}": canonical[f"nsg-{suffix}"]["properties"] for suffix in suffixes}
@@ -173,9 +188,9 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
             self.assertIn("workspaceId", setting)
             self.assertIn("storageAccountId", setting)
 
-        for existing in (set(), expected, {f"nsg-{prefix}-agw", f"nsg-{prefix}-vm"}):
+        for existing in (set(), expected, {f"nsg-{prefix}-agw", f"nsg-{prefix}-management"}):
             with self.subTest(existing=sorted(existing)):
-                parameters = {"resourcePrefix": prefix, "config": configuration["network"],
+                parameters = {"resourcePrefix": prefix, "config": configuration["network"], "location": configuration["location"],
                               "existingNetworkSecurityGroupNames": sorted(existing),
                               "diagnosticSettingProperties": settings}
                 resolver = NetworkArmExpression("[createObject()]", template)
@@ -186,7 +201,7 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
                     return [expression.evaluate(parameters, index) for index in range(count)]
 
                 declarations = [resource for resource in resources.values()
-                                if resource["type"] == "Microsoft.Network/networkSecurityGroups"]
+                                if resource["type"] == "Microsoft.Network/networkSecurityGroups" and "copy" in resource]
                 names = [name for resource in declarations for name in expand(resource)]
                 self.assertEqual(len(names), len(set(names)), "ARM must not declare the same NSG ID twice")
                 self.assertEqual(set(names), expected)
