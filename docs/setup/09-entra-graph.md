@@ -1,8 +1,8 @@
-# 10. egakumi-graphを登録する
+# 09. egakumi-graphを登録する
 
-前：[09. egakumi-portalの登録](09-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[11. APIMのプロバイダー準備](11-apim-providers.md)
+前：[08. egakumi-portalの登録](08-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. APIMのプロバイダー準備](10-apim-providers.md)
 
-`egakumi-graph` は、購読キーで呼ばれたGraph APIが利用するAPIM Credential ManagerのOAuthクライアントです。利用者が自分のMicrosoft Graph接続を作成するときに使います。GatewayのAPI認可は[egakumi-api](07-entra-api.md)、接続を始める利用者の本人確認は[egakumi-credential](08-entra-credential.md)が担当します。
+`egakumi-graph` は、購読キーで呼ばれたGraph APIが利用するAPIM Credential ManagerのOAuthクライアントです。利用者が自分のMicrosoft Graph接続を作成するときに使います。GatewayのAPI認可は[egakumi-api](06-entra-api.md)、接続を始める利用者の本人確認は[egakumi-credential](07-entra-credential.md)が担当します。
 
 ## CMのWeb戻り先を確認する
 
@@ -41,4 +41,4 @@ python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FIL
 
 保存後にparamsを開き直し、Graph用のClient IDを「概要」と照合します。API・Credential・Portal・Graph用アプリのClient IDが互いに異なることを確認し、Web戻り先とGraph委任の管理者同意の結果を記録します。
 
-次：[11. APIMのプロバイダー準備](11-apim-providers.md)
+次：[10. APIMのプロバイダー準備](10-apim-providers.md)

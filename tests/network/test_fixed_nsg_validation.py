@@ -636,6 +636,16 @@ class FixedNsgValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(nsg.FixedNsgError, 'dedicated AzureBastionSubnet'):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
 
+        ssh_rule_name = 'allow-bastion-ssh-ingress'
+        management_nsg = transport.nsg_id('management')
+        management_rules = transport.resources[management_nsg]['properties']['securityRules']
+        ssh_definition = nsg._fixed_catalog(bastion=True)['management']['rules'][ssh_rule_name]
+        ssh_rule = transport.child(management_nsg, ssh_rule_name, nsg._definition(ssh_definition, transport.bindings))
+        management_rules.append(ssh_rule)
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'unknown, manually modified or conflicting'):
+            nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        management_rules.remove(ssh_rule)
+
         subnet_id = transport.vnet_id + '/subnets/AzureBastionSubnet'
         nsg_id = transport.nw + 'networkSecurityGroups/nsg-' + transport.stem + '-bastion'
         pip_id = transport.nw + 'publicIPAddresses/pip-' + transport.stem + '-bastion'
@@ -656,17 +666,33 @@ class FixedNsgValidationTests(unittest.TestCase):
         transport.add(pip_id, 'Microsoft.Network/publicIPAddresses', {'ipAddress': transport.bindings['ips']['firewallPublic'],
                       'publicIPAllocationMethod': 'Static', 'publicIPAddressVersion': 'IPv4'})
         transport.resources[pip_id]['sku'] = {'name': 'Standard', 'tier': 'Regional'}
-        transport.add(bastion_id, 'Microsoft.Network/bastionHosts', {'enableTunneling': True, 'ipConfigurations': [
+        transport.add(bastion_id, 'Microsoft.Network/bastionHosts', {'enableTunneling': False, 'ipConfigurations': [
             {'properties': {'subnet': {'id': subnet_id}, 'publicIPAddress': {'id': pip_id}}},
         ]})
         bastion = transport.resources[bastion_id]
-        bastion['sku'] = {'name': 'Standard'}
+        bastion['sku'] = {'name': 'Basic'}
 
-        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
-        bastion['properties']['enableTunneling'] = False
-        with self.assertRaisesRegex(nsg.FixedNsgError, 'native client connectivity enabled'):
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'complete fixed NSG rule set'):
             nsg.verify_fixed_nsg_after_deployment(self.config, transport)
-        bastion['properties']['enableTunneling'] = True
+        management_rules.append(ssh_rule)
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        for key in ('sourceAddressPrefix', 'destinationAddressPrefix'):
+            original = ssh_rule['properties'][key]
+            with self.subTest(widened=key):
+                ssh_rule['properties'][key] = '*'
+                with self.assertRaisesRegex(nsg.FixedNsgError, 'unknown, manually modified or conflicting'):
+                    nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+                ssh_rule['properties'][key] = original
+        for sku, tunneling in (('Standard', False), ('Basic', True)):
+            with self.subTest(sku=sku, tunneling=tunneling):
+                bastion['sku']['name'] = sku
+                bastion['properties']['enableTunneling'] = tunneling
+                with self.assertRaisesRegex(nsg.FixedNsgError, 'Basic'):
+                    nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        del bastion['properties']['enableTunneling']
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
         subnet['properties']['routeTable'] = {'id': transport.portal_route_table_id}
         with self.assertRaisesRegex(nsg.FixedNsgError, 'network boundary differs'):
             nsg.verify_fixed_nsg_before_deployment(self.config, transport)

@@ -779,6 +779,23 @@
     "management": {
       "suffix": "vm",
       "rules": {
+        "allow-bastion-ssh-ingress": {
+          "designRecordId": "N-MGMT-IN-BASTION-SSH",
+          "direction": "Inbound",
+          "priority": 210,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": [
+            "subnet:bastion"
+          ],
+          "destination": [
+            "ip:management"
+          ],
+          "destinationPorts": [
+            "22"
+          ]
+        },
         "deny-any-ingress": {
           "designRecordId": "B-MGMT-19",
           "direction": "Inbound",

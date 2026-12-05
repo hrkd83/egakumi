@@ -109,14 +109,44 @@ class NsgDeploymentOrderTests(unittest.TestCase):
         self.assertIn('auditInboundDeny', ancestors(resources, 'auditOutboundDeny'))
 
     def test_bastion_diagnostic_settings_are_scoped_to_their_resources(self):
-        resources = compile_bicep('infra/modules/network/network.bicep')['resources']
-        for diagnostic, parent, resource_type in (
-            ('bastionNsgDiagnostics', 'bastionNsg', 'Microsoft.Network/networkSecurityGroups'),
-            ('bastionDiagnostics', 'bastionHost', 'Microsoft.Network/bastionHosts'),
-        ):
-            with self.subTest(diagnostic=diagnostic):
-                self.assertIn(resource_type, resources[diagnostic].get('scope', ''))
-                self.assertIn(parent, resources[diagnostic].get('dependsOn', []))
+        network = compile_bicep('infra/modules/network/network.bicep')['resources']
+        nsg_diagnostics = network['bastionNsgDiagnostics']
+        self.assertIn('Microsoft.Network/networkSecurityGroups', nsg_diagnostics.get('scope', ''))
+        self.assertIn('bastionNsg', nsg_diagnostics.get('dependsOn', []))
+
+        standalone = compile_bicep('infra/modules/network/bastion-host.bicep')
+        graph, resources = dependency_graph(standalone)
+        host = next(name for name, node in resources.items() if node['type'] == 'Microsoft.Network/bastionHosts')
+        diagnostic = next(name for name, node in resources.items() if node['type'] == 'Microsoft.Insights/diagnosticSettings')
+        self.assertIn('Microsoft.Network/bastionHosts', resources[diagnostic].get('scope', ''))
+        self.assertIn(host, graph[diagnostic].get('dependsOn', []))
+
+    def test_standalone_bastion_deploys_only_the_basic_host_and_its_diagnostics(self):
+        standalone = compile_bicep('infra/modules/network/bastion-host.bicep')
+        _, resources = dependency_graph(standalone)
+        self.assertCountEqual([node['type'] for node in resources.values()], [
+            'Microsoft.Network/bastionHosts', 'Microsoft.Insights/diagnosticSettings',
+        ])
+        host = next(node for node in resources.values() if node['type'] == 'Microsoft.Network/bastionHosts')
+        self.assertEqual(host['sku']['name'], 'Basic')
+        self.assertFalse(host['properties'].get('enableTunneling', False))
+
+        network = compile_bicep('infra/modules/network/network.bicep')['resources']
+        module = network['bastion']
+        self.assertTrue(same_template(module['properties']['template'], standalone))
+        self.assertTrue({'vnet', 'bastionPublicIp'} <= set(module.get('dependsOn', [])))
+
+    def test_standalone_management_bastion_ssh_adds_one_rule_before_terminal_denies(self):
+        bindings = compile_bicep('infra/modules/network/network-bindings.bicep')['resources']
+        standalone = compile_bicep('infra/modules/network/management-bastion-ssh.bicep')
+        _, nodes = dependency_graph(standalone)
+        rule, = (node for node in nodes.values() if not node.get('existing'))
+        self.assertEqual(rule['type'], 'Microsoft.Network/networkSecurityGroups/securityRules')
+
+        module = bindings['managementBastionSsh']
+        self.assertTrue(same_template(module['properties']['template'], standalone))
+        self.assertIn('dynamicSecurityRules', ancestors(bindings, 'managementBastionSsh'))
+        self.assertIn('managementBastionSsh', ancestors(bindings, 'terminalSecurityRules'))
 
     def test_public_ip_metrics_wait_for_their_addresses_and_use_resource_scope(self):
         network = compile_bicep('infra/modules/network/network.bicep')['resources']

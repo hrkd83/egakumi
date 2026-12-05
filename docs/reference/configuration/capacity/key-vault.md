@@ -14,4 +14,4 @@
 
 ## Graph OBO
 
-Credential BrokerのGraph OBOは専用ユーザー割り当てマネージドIDのフェデレーション資格情報を使用します。通常100 RPS・ストレス200 RPSの受入では、ACAのレプリカ起動時と定常時のトークン取得、Microsoft EntraのOBO交換、Graphの応答を個別に計測します。429発生率、p95・p99、期限や要求集中時の動作、条件付きアクセスの応答、失敗後の復旧を確認します。 [フェデレーション資格情報の登録](../../../setup/07-entra-api.md) · [Microsoft EntraのOBO](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)
+Credential BrokerのGraph OBOは専用ユーザー割り当てマネージドIDのフェデレーション資格情報を使用します。通常100 RPS・ストレス200 RPSの受入では、ACAのレプリカ起動時と定常時のトークン取得、Microsoft EntraのOBO交換、Graphの応答を個別に計測します。429発生率、p95・p99、期限や要求集中時の動作、条件付きアクセスの応答、失敗後の復旧を確認します。 [フェデレーション資格情報の登録](../../../setup/06-entra-api.md) · [Microsoft EntraのOBO](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-on-behalf-of-flow)

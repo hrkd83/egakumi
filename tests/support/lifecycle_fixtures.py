@@ -101,6 +101,11 @@ class LifecycleFixture:
         process_guard = mock.patch.object(lifecycle.subprocess, "run", side_effect=AssertionError("No CLI process is permitted in lifecycle tests"))
         process_guard.start()
         self.addCleanup(process_guard.stop)
+        # SQL の権限切替・回収は専用の合成 ARM テストで検証する。
+        for name in ('recover', 'complete'):
+            patch = mock.patch('deployment.helpers.sql_bootstrap.' + name)
+            setattr(self, 'sql_bootstrap_' + name, patch.start())
+            self.addCleanup(patch.stop)
         if os.name == "nt":
             acl = mock.patch.object(private_permissions, "_windows_owner_acl")
             acl.start()

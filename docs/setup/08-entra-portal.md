@@ -1,6 +1,6 @@
-# 09. egakumi-portalを新規登録する
+# 08. egakumi-portalを新規登録する
 
-前：[08. egakumi-credentialを登録](08-entra-credential.md) · [README](../../README.md) · 次：[10. egakumi-graphを登録](10-entra-graph.md)
+前：[07. egakumi-credentialを登録](07-entra-credential.md) · [README](../../README.md) · 次：[09. egakumi-graphを登録](09-entra-graph.md)
 
 [第05章](05-build-infra.md#5-5-基盤構築の完了を確認する)で作成したPortal認証専用のユーザー割り当てマネージドID（UAMI）を、`egakumi-portal`でフェデレーション資格情報として登録します。Azure基盤とEntraアプリ登録には、保護paramsの`tenantId`が示すテナントを使います。Portalアプリの構成は全プロファイルで共通です。
 
@@ -35,7 +35,7 @@ PortalログインとBearerによるAPI試用のために、専用のWebアプ�
 | API用Redirect URI | `https://portal.example.com/api/api-auth/callback`。API試用の追加認証からPortalへ戻る固定経路 |
 | フェデレーション資格情報 | Portal認証専用UAMI。発行者 `https://login.microsoftonline.com/<TENANT_ID>/v2.0`、サブジェクトはUAMIのPrincipal ID、オーディエンス `api://AzureADTokenExchange` |
 | GraphのOIDC Delegated権限 | `openid`、`profile`、`email`、`offline_access`。ID tokenとAPI用更新トークン要求に対応する同意を同じ作業で確認 |
-| API Delegated権限 | API用アプリが公開する`Gateway.Invoke`を、新しいPortal用アプリに追加。完全なscopeは`api://<API_APP_CLIENT_ID>/Gateway.Invoke`。ユーザー本人のアクセストークンでGateway APIを呼ぶための許可。API用アプリの構築・scope公開は[APIアプリの準備](07-entra-api.md)の前提 |
+| API Delegated権限 | API用アプリが公開する`Gateway.Invoke`を、新しいPortal用アプリに追加。完全なscopeは`api://<API_APP_CLIENT_ID>/Gateway.Invoke`。ユーザー本人のアクセストークンでGateway APIを呼ぶための許可。API用アプリの構築・scope公開は[APIアプリの準備](06-entra-api.md)の前提 |
 | 管理者同意 | 上記権限を組織の手続きに従って同意 |
 | Implicit grant / Public client flows | 無効 |
 | 利用者割当・条件付きアクセス | 組織のルールを確認し、割当必須の場合は受入利用者の割当も同じ作業で実施 |
@@ -71,4 +71,4 @@ PortalログインとBearerによるAPI試用のために、専用のWebアプ�
 
 保存後にparamsを開き直し、追加したClient IDをPortalアプリの「概要」と照合します。登録内容と同意を確認した結果を同じ環境の保護証跡に保存します。
 
-次：[第10章のGraph用アプリ登録](10-entra-graph.md)
+次：[第09章のGraph用アプリ登録](09-entra-graph.md)

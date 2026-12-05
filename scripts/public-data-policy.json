@@ -6315,6 +6315,7 @@
       "reason": "Public ARM template and deployment parameters contentVersion constant. Exact value and enumerated source files only.",
       "paths": [
         "scripts/deployment/helpers/payload_capture.py",
+        "scripts/deployment/helpers/sql_bootstrap.py",
         "scripts/operations/maintenance.py"
       ]
     },

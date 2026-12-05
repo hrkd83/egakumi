@@ -1,6 +1,6 @@
-# 07. egakumi-apiを登録し、Gateway.Invokeを公開する
+# 06. egakumi-apiを登録し、Gateway.Invokeを公開する
 
-前：[06. SQLユーザーの準備](06-sql-bootstrap.md) · [README](../../README.md#新規クローンから構築する) · 次：[08. egakumi-credentialを登録](08-entra-credential.md)
+前：[05. 共用基盤の構築](05-build-infra.md) · [README](../../README.md#新規クローンから構築する) · 次：[07. egakumi-credentialを登録](07-entra-credential.md)
 
 APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を登録します。`Gateway.Invoke`とGraphの委任アクセス許可を設定し、[基盤構築](05-build-infra.md)で作成したGraph OBO用マネージドIDをフェデレーション資格情報に登録します。
 
@@ -126,4 +126,4 @@ v2のAPI向けアクセストークンでは、`aud`にこのAPIアプリのClie
 
 公式仕様：[Web APIとアクセス許可](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-configure-app-access-web-apis) · [Microsoft Graph形式のアプリマニフェスト](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest) · [アクセストークンのクレーム](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)
 
-次：[08. egakumi-credentialを登録](08-entra-credential.md) · [Entraアプリの役割](../reference/identity/entra-apps.md)
+次：[07. egakumi-credentialを登録](07-entra-credential.md) · [Entraアプリの役割](../reference/identity/entra-apps.md)

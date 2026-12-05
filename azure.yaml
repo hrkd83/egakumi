@@ -20,7 +20,7 @@ hooks:
   preprovision:
     shell: sh
     run: python3 scripts/deployment/lifecycle.py preprovision
-  # 本体配備後: 実配置を記録し、証明書参照・入口設定・Azure公開DNSのAエイリアスを確認する。
+  # 本体配備後: 公開入口の仕上げと、共用SQLのユーザー準備・一時権限回収を行う。
   postprovision:
     shell: sh
     run: python3 scripts/deployment/lifecycle.py postprovision

@@ -1,8 +1,8 @@
-# 12. egakumi-graphのフェデレーション資格情報を登録する
+# 11. egakumi-graphのフェデレーション資格情報を登録する
 
-前：[11. APIMのプロバイダー準備](11-apim-providers.md) · [README](../../README.md#新規クローンから構築する) · 次：[13. Gatewayの配備](13-deploy-gateway.md)
+前：[10. APIMのプロバイダー準備](10-apim-providers.md) · [README](../../README.md#新規クローンから構築する) · 次：[12. Gatewayの配備](12-deploy-gateway.md)
 
-Entra担当が、第11章で受け取った発行者・サブジェクト・オーディエンスを、第10章のGraph用アプリに登録します。
+Entra担当が、第10章で受け取った発行者・サブジェクト・オーディエンスを、第09章のGraph用アプリに登録します。
 
 1. 保護記録 `.local/<environment>/state/credential-provider-federation.json` のClient ID、プロバイダー名と、Azureポータルのアプリ登録を照合します。
 2. 「証明書とシークレット」→「フェデレーション資格情報」→「資格情報の追加」で「その他の発行者」を選び、APIMが返した3値を登録します。APIMが返したサブジェクトの異なるプロバイダーには、それぞれの資格情報を登録します。同じClient IDに対し同じ3値が複数行にある場合は1件だけ登録します。 [プールと資格情報の上限](../reference/identity/entra-apps.md#プールとフェデレーション資格情報の上限)
@@ -14,4 +14,4 @@ python3 -B scripts/deployment/prepare_gateway_federation.py --config "$DEPLOY_PA
 
 終了コード `0`、`status: verified`、保護記録の `entraFederationVerified: true` を確認して、Gatewayの構築担当へ引き継ぎます。
 
-次：[13. Gatewayの配備](13-deploy-gateway.md)
+次：[12. Gatewayの配備](12-deploy-gateway.md)

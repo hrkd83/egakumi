@@ -658,7 +658,7 @@ class ArmTransport:
         self._token_lock = threading.Lock()
         self.opener = build_opener(NoRedirect())
 
-    def request(self, method: str, path: str, body=None, headers=None) -> dict:
+    def request(self, method: str, path: str, body=None, headers=None, *, timeout=120) -> dict:
         """対象ホストとサブスクを検査し、必要時だけトークンを更新してARM要求を送る。
 
         HTTPエラーは状態と構造化した応答として返す。本文のないGETだけは、通信断と
@@ -686,7 +686,7 @@ class ArmTransport:
         attempts = 3 if method == "GET" and body is None else 1
         for attempt in range(attempts):
             try:
-                with self.opener.open(request, timeout=120) as response:
+                with self.opener.open(request, timeout=timeout) as response:
                     content = response.read()
                     response_headers = dict(response.headers)
                     return {"statusCode": response.status, "headers": response_headers,
@@ -1481,8 +1481,10 @@ def _preprovision(config: dict) -> None:
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
     from .helpers.capture_access import recover_capture_access
+    from .helpers.sql_bootstrap import recover as recover_sql_bootstrap
 
     transport = ArmTransport(config)
+    recover_sql_bootstrap(config, transport, local_paths(config, ROOT), protected_json)
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
@@ -1766,8 +1768,9 @@ def finish_certificate_core(config, outputs, transport, serial_password, l7_secr
 
 
 def postprovision(config: dict) -> None:
-    """今回のazdによる基盤配備を確認し、初回発行と公開入口を仕上げる。"""
+    """今回の基盤、SQLユーザー、初回発行と公開入口を仕上げる。"""
     from operations.common import lock_environment
+    from .helpers.sql_bootstrap import complete as complete_sql_bootstrap
 
     workspace = local_paths(config, ROOT)
     try:
@@ -1793,6 +1796,7 @@ def postprovision(config: dict) -> None:
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, initial_password, credential,
                                                        firewall_root_ca, successful_core=response)
         with lock_environment(workspace):
+            complete_sql_bootstrap(config, outputs, transport, workspace, protected_json)
             _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), outputs)
     finally:
         workspace.parameters.unlink(missing_ok=True)
@@ -1822,7 +1826,8 @@ def main(argv=None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("validate", "capacity", "register-providers", "clear-inputs",
-                                            "preprovision", "postprovision", "finish-firewall-ca", "predown", "postdown"))
+                                            "preprovision", "postprovision", "finish-firewall-ca", "recover-sql-bootstrap",
+                                            "predown", "postdown"))
     parser.add_argument("--config", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
@@ -1832,7 +1837,7 @@ def main(argv=None) -> int:
         if args.command in ("validate", "preprovision"):
             validate_parameters = lambda config: _validate_parameter_registrations(config, source)
         foundation_commands = ("capacity", "clear-inputs", "preprovision",
-                               "postprovision", "finish-firewall-ca", "predown", "postdown")
+                               "postprovision", "finish-firewall-ca", "recover-sql-bootstrap", "predown", "postdown")
         config = (provider_registration_scope(source) if args.command == "register-providers"
                   else load_configuration(source, validate_parameters=validate_parameters,
                                           foundation_only=args.command in foundation_commands))
@@ -1872,6 +1877,14 @@ def main(argv=None) -> int:
             postprovision(config)
         elif args.command == "finish-firewall-ca":
             finish_firewall_ca(config)
+        elif args.command == "recover-sql-bootstrap":
+            from operations.common import lock_environment
+            from .helpers.sql_bootstrap import recover as recover_sql_bootstrap
+
+            with lock_environment(workspace):
+                azure_preflight(config)
+                result = recover_sql_bootstrap(config, ArmTransport(config), workspace, protected_json, interrupt=True)
+            print(json.dumps({"sqlBootstrap": result["phase"] if result else "not-started"}))
         else:
             from .helpers.cleanup import CleanupError, pre_down, post_down
             if not (local_paths(config, ROOT).state / "latest.json").exists():

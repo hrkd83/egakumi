@@ -1,6 +1,6 @@
 # 標準configのリファレンス
 
-Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/09-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
+Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/08-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
 
 [初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/04-params.md)
 
@@ -71,7 +71,7 @@ Claudeは手動公開するため、初回構築のモデル配備一覧に含�
 | `network.appGatewayZones` | 全環境：`[]`（Azureの自動配置） | AppGW用Standard公開IPの可用性ゾーン番号。`gateway.zones`と揃える。 |
 | `network.dnsTtl` | `300` | 作成するPrivate DNSレコードのTTL、秒。1〜86400。 |
 
-NSGは全サブネットの通信要件に対応する固定の初期集合をBicepで作成し、送信元・宛先には構築したサブネットCIDRと割当IPを組み込みます。AppGWは公開TCP80／443を別々に許可し、同じVNetのFirewall公開IP `/32`からのHTTPSも独立した規則にします。gRPC専用のTCP8443入口は作成しません。`network.clientAddressPrefixes`・`certificatePublicProbeEnabled`・`dnsServers`・`operatorAddressPrefixes`・`operatorProtocol`・`operatorPorts`・`ntpAddressPrefixes`・`ntpFqdns`・`managementAdditionalSecurityRules`・`apimKeyVaultAccessEnabled`と`network.firewall.dnsServers`は入力項目から削除しました。以前のJSONから取り除いてください。管理VMのSSH許可は初期不作成とし、APIM→Key Vaultの許可は常設します。企業のIP制限・ハブ接続・独自DNSに合わせる変更は構築後にAzureポータルで行い、再構築・再適用時には初期集合との差を再確認します。[AppGWの固定NSG規則](../../operations/network-security-groups.md#appgwagw)
+NSGは全サブネットの通信要件に対応する固定の初期集合をBicepで作成し、送信元・宛先には構築したサブネットCIDRと割当IPを組み込みます。AppGWは公開TCP80／443を別々に許可し、同じVNetのFirewall公開IP `/32`からのHTTPSも独立した規則にします。gRPC専用のTCP8443入口は作成しません。`network.clientAddressPrefixes`・`certificatePublicProbeEnabled`・`dnsServers`・`operatorAddressPrefixes`・`operatorProtocol`・`operatorPorts`・`ntpAddressPrefixes`・`ntpFqdns`・`managementAdditionalSecurityRules`・`apimKeyVaultAccessEnabled`と`network.firewall.dnsServers`は入力項目から削除しました。以前のJSONから取り除いてください。APIM→Key Vault の通信と、独立 VNet の `AzureBastionSubnet` から管理 VM の `/32` への TCP 22 は常時許可します。企業のIP制限・ハブ接続・独自DNSに合わせる変更は構築後にAzureポータルで行い、再構築・再適用時には初期集合との差を再確認します。 [AppGW の固定 NSG 規則](../../operations/network-security-groups.md#appgwagw) · [管理 VM の固定 NSG 規則](../../operations/network-security-groups.md#管理vmmanagement)
 
 ルート伝搬はGateway由来経路だけを対象とし、UDR・ピアリング・デフォルトルート変更とは別です。独立VNetには伝搬元Gatewayがないため、既定trueでもGateway由来の経路はありません。Azureの否定形属性へはBicep内部で反転します。[ルート伝搬](https://learn.microsoft.com/en-us/azure/virtual-network/manage-route-table)
 

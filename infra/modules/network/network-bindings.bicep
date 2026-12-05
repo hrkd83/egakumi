@@ -136,6 +136,16 @@ resource dynamicSecurityRules 'Microsoft.Network/networkSecurityGroups/securityR
   properties: entry.rule.properties
 }]
 
+module managementBastionSsh 'management-bastion-ssh.bicep' = if (contains(subnetPrefixes, 'bastion')) {
+  name: '${resourcePrefix}-management-bastion-ssh'
+  params: {
+    managementNsgName: nsgNames.management
+    bastionSubnetPrefix: subnetPrefixes.bastion
+    managementPrivateIp: managementPrivateIp
+  }
+  dependsOn: [dynamicSecurityRules]
+}
+
 var terminalRules = [
   { nsgIndex: 0, rule: denyRule('Inbound', nsgPriorities.groups.agw.rules['deny-any-ingress'].priority) }
   { nsgIndex: 1, rule: denyRule('Inbound', nsgPriorities.groups.apim.rules['deny-any-ingress'].priority) }
@@ -150,7 +160,7 @@ var terminalRules = [
 resource terminalSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = [for entry in terminalRules: {
   parent: nsgs[entry.nsgIndex]
   name: entry.rule.name
-  dependsOn: [dynamicSecurityRules]
+  dependsOn: [dynamicSecurityRules, managementBastionSsh]
   properties: entry.rule.properties
 }]
 

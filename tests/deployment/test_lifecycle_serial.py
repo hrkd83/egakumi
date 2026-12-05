@@ -36,6 +36,9 @@ class SerialLifecycleTests(unittest.TestCase):
         process = mock.patch.object(lifecycle.subprocess, "run", side_effect=AssertionError("No external process in synthetic lifecycle tests"))
         process.start()
         self.addCleanup(process.stop)
+        sql = mock.patch('deployment.helpers.sql_bootstrap.complete')
+        sql.start()
+        self.addCleanup(sql.stop)
         self.output = io.StringIO()
         self.errors = io.StringIO()
         self.generation = "44444444-4444-4444-8444-444444444444"

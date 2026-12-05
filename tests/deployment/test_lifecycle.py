@@ -124,6 +124,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.assertTrue((self.paths.state / "latest.json").exists())
             self.assertFalse(self.paths.parameters.exists())
             self.assertEqual(json.loads(receipt.read_text(encoding="utf-8")), {"status": "explicit-api-publication"})
+        self.assertEqual(self.sql_bootstrap_complete.call_count, 2)
 
     def test_postprovision_scopes_public_dns_to_its_subscription_and_keeps_azure_tenant(self):
         """DNSを別Subscriptionへ設定し、CMの認証テナントへ接続しない。"""
