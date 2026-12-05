@@ -210,7 +210,7 @@ class ProviderRegistrationTests(unittest.TestCase):
             source.parent.mkdir(parents=True)
             source.write_text(json.dumps({**scope, "configFile": "missing.json", "management": {"encryptionAtHost": True}}))
             with mock.patch.object(lifecycle, "ROOT", root), \
-                 mock.patch.object(lifecycle, "require_serial_storage_permissions") as permissions:
+                 mock.patch.object(lifecycle, "check_private_permissions") as permissions:
                 self.assertEqual(lifecycle.provider_registration_scope(source), scope)
             permissions.assert_called_once_with(source.parent, directory=True)
 
@@ -232,9 +232,11 @@ class ProviderRegistrationTests(unittest.TestCase):
                             return {"registrationState": "Registered"}
                         return next(observations) if arguments[2] == "show" else {"registrationState": "Registering"}
                     with mock.patch.object(lifecycle, "run", side_effect=command) as run, \
+                         mock.patch.object(lifecycle, "ensure_host_encryption") as feature, \
                          mock.patch.object(lifecycle.time, "monotonic", return_value=0), \
                          mock.patch.object(lifecycle.time, "sleep") as sleep:
                         result = lifecycle.register_providers(self.config)
+                    feature.assert_called_once_with(self.config)
                     writes = [c.args[0] for c in run.call_args_list if c.args[0][2] == "register"]
                     self.assertEqual(len(writes), 1)
                     self.assertEqual(writes[0][writes[0].index("--namespace") + 1], namespace)
@@ -255,9 +257,11 @@ class ProviderRegistrationTests(unittest.TestCase):
             counts[namespace] += 1
             return {"registrationState": "NotRegistered" if counts[namespace] == 1 else "Registered"}
         with mock.patch.object(lifecycle, "run", side_effect=command) as run, \
+             mock.patch.object(lifecycle, "ensure_host_encryption") as feature, \
              mock.patch.object(lifecycle.time, "monotonic", return_value=0), \
              mock.patch.object(lifecycle.time, "sleep") as sleep:
             lifecycle.register_providers(self.config)
+        feature.assert_called_once_with(self.config)
         writes = [c.args[0][c.args[0].index("--namespace") + 1] for c in run.call_args_list if c.args[0][2] == "register"]
         self.assertEqual(writes, list(("Microsoft.Network", "Microsoft.Compute")))
         self.assertEqual(set(counts.values()), {2})

@@ -6,7 +6,7 @@ import json
 import unittest
 import uuid
 
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 from tests.support.configuration_fixtures import public_fixture
 from deployment.helpers.configuration import (build_bicep_configuration, entra_app_separation_enabled, load_configuration_source,
                                                normalize_configuration)
@@ -108,14 +108,14 @@ class EntraCoreAppsTests(unittest.TestCase):
 
     def test_compiled_portal_mounts_the_reader_only_in_the_interactive_app(self):
         template = compile_bicep('apps/portal/deploy/main.bicep')
-        role, = [resource for resource in template['resources']
+        role, = [resource for resource in template_resources(template)
                  if resource['type'] == 'Microsoft.Authorization/roleAssignments']
         self.assertIn('core-portal-api-auth-key', role['scope'])
         self.assertIn('apiAuthentication', role['properties']['principalId'])
         app = compile_bicep('apps/portal/deploy/application.bicep')
         self.assertIn('PORTAL_API_AUTH_KEY_CLIENT_ID', str(app['variables']['apiAuthenticationVariables']))
         schema = compile_bicep('apps/portal/deploy/schema-job.bicep')
-        job, = [resource for resource in schema['resources'] if resource['type'] == 'Microsoft.App/jobs']
+        job, = [resource for resource in template_resources(schema) if resource['type'] == 'Microsoft.App/jobs']
         self.assertEqual(job['identity']['userAssignedIdentities'], {
             "[format('{0}', parameters('schemaIdentity').id)]": {},
         })

@@ -110,7 +110,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                 attached = deployed["firewall"]["properties"]["firewallPolicy"]["id"]
                 self.assertEqual(reader.resolve(attached, parameters), f"/synthetic/Microsoft.Network/firewallPolicies/{name}")
                 for symbol, suffix in (("platformRules", "platform"), ("egressRules", "egress"),
-                                       ("auditPlatformRules", "audit-aca")):
+                                       ("auditPlatformRules", "relay-index")):
                     self.assertEqual(reader.resolve(deployed[symbol]["name"], parameters), f"{name}/rcg-{suffix}")
         self.assertIn(parent_symbol, deployed["platformRules"]["dependsOn"])
         self.assertIn("platformRules", deployed["egressRules"]["dependsOn"])

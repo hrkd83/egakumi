@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from tests.support.arm_helpers import ArmExpression
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 from tests.support.configuration_fixtures import fixture
 from tests import REPOSITORY
 
@@ -41,14 +41,16 @@ class ApplicationResourceNameTests(unittest.TestCase):
                 portal = portal_names(config)
                 expected_broker = {broker['application'], broker['schemaJob'], broker['reconcileJob']}
                 actual_broker = {ArmExpression(item['name']).evaluate(parameters, 0)
-                                 for item in self.broker['resources']
+                                 for item in template_resources(self.broker)
                                  if item['type'].lower() in ('microsoft.app/containerapps', 'microsoft.app/jobs')}
                 self.assertEqual(actual_broker, expected_broker)
-                job, = [item for item in self.portal_sql['resources'] if item['type'].lower() == 'microsoft.app/jobs']
+                job, = [item for item in template_resources(self.portal_sql)
+                        if item['type'].lower() == 'microsoft.app/jobs']
                 actual_portal_jobs = [ArmExpression(job['name']).evaluate(parameters, 0)]
                 self.assertEqual(actual_portal_jobs, [portal['schemaJob']])
                 application = ArmExpression(self.portal['variables']['applicationName']).evaluate(parameters, 0)
-                app, = [item for item in self.portal['resources'] if item['type'].lower() == 'microsoft.app/containerapps']
+                app, = [item for item in template_resources(self.portal)
+                        if item['type'].lower() == 'microsoft.app/containerapps']
                 self.assertEqual(ArmExpression(app['name']).evaluate({'__variables': {'applicationName': application}}, 0), application)
                 self.assertEqual(application, 'ca-' + stem + '-portal')
                 for name in {*actual_broker, *actual_portal_jobs, application}:

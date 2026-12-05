@@ -178,7 +178,7 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
         raw["monitoring"]["auditImmutabilityMode"] = "Locked"
         configuration = build_bicep_configuration(normalize_configuration(raw, base_directory=CORE / "infra/config"))
         prefix = configuration["resourceStem"]
-        suffixes = ("agw", "apim", "pep", "management", "portal", "broker", "acme", "relay", "index")
+        suffixes = ("agw", "apim", "pep", "management", "portal", "broker", "acme", "relay", "index", "build")
         expected = {f"nsg-{prefix}-{suffix}" for suffix in suffixes}
         canonical = diagnostics.canonical_settings(configuration, "core")
         settings = {f"nsg-{suffix}": canonical[f"nsg-{suffix}"]["properties"] for suffix in suffixes}
