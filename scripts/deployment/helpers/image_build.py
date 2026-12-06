@@ -59,7 +59,7 @@ def render_private_build_script(root, config, target, data, source_hash, build_t
     return script
 
 
-def render_private_push_script(root, config, target, source_hash, build_tag, image_id, *, marker):
+def render_private_push_script(root, config, target, source_hash, build_tag, image_id, *, marker, identity_id):
     values = {
         "__REGISTRY__": (target["registryServer"], r"[a-z0-9]+\.azurecr\.io"),
         "__TENANT__": (config["tenantId"], r"[0-9a-fA-F-]{36}"),
@@ -68,6 +68,8 @@ def render_private_push_script(root, config, target, source_hash, build_tag, ima
         "__IMAGE_REPOSITORY__": (target["repository"], r"[a-z0-9-]+"),
         "__RESULT_MARKER__": (marker, r"[A-Z_]+="),
         "__LOCAL_IMAGE_ID__": (image_id, r"sha256:[0-9a-f]{64}"),
+        "__WORKER_IDENTITY__": (identity_id, r"/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[a-zA-Z0-9._()-]+"
+                                            r"/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/[a-z0-9-]+"),
     }
     if any(not re.fullmatch(pattern, value) for value, pattern in values.values()):
         raise ValueError("Invalid private image push inputs")

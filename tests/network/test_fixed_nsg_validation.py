@@ -92,20 +92,20 @@ class MemoryTransport:
         self.firewall_id = self.nw + 'azureFirewalls/afw-' + self.stem
         self.firewall_ip = str(ipaddress.ip_network(self.prefixes['firewall'])[4])
         subnet_names = {
-            'agw': 'agw', 'apim': 'apim', 'pep': 'pep',
-            'management': 'management', 'portal': 'portal', 'broker': 'broker',
+            'agw': 'AppGatewaySubnet', 'apim': 'ApiManagementSubnet', 'pep': 'PrivateEndpointSubnet',
+            'management': 'ManagementSubnet', 'portal': 'PortalSubnet', 'broker': 'CredentialBrokerSubnet',
             'firewall': 'AzureFirewallSubnet',
         }
         has_audit = 'relay' in self.prefixes
         has_ca = 'inspection' in self.prefixes
         has_build = 'build' in self.prefixes
         if has_audit:
-            subnet_names['relay'] = 'relay'
-            subnet_names['index'] = 'index'
+            subnet_names['relay'] = 'AuditRelaySubnet'
+            subnet_names['index'] = 'AuditIndexSubnet'
         if has_ca:
-            subnet_names['inspection'] = 'inspection'
+            subnet_names['inspection'] = 'FirewallCaJobSubnet'
         if has_build:
-            subnet_names['build'] = 'build'
+            subnet_names['build'] = 'BuildWorkerSubnet'
         self.subnets = {key: self.vnet_id + '/subnets/' + name for key, name in subnet_names.items()}
         for module, identity in self.groups.items():
             self.resources[identity] = {'id': identity, 'name': identity.rsplit('/', 1)[-1],
@@ -693,10 +693,10 @@ class FixedNsgValidationTests(unittest.TestCase):
         nsg.verify_fixed_nsg_after_deployment(self.config, transport)
         target_rule = next(rule for rule in transport.resources[nsg_id]['properties']['securityRules']
                            if rule['name'] == 'allow-management-egress')
-        target_rule['properties']['destinationAddressPrefix'] = 'VirtualNetwork'
+        target_rule['properties']['destinationAddressPrefix'] = transport.prefixes['management']
         with self.assertRaisesRegex(nsg.FixedNsgError, 'Bastion NSG rule set differs'):
             nsg.verify_fixed_nsg_before_deployment(self.config, transport)
-        target_rule['properties']['destinationAddressPrefix'] = transport.prefixes['management']
+        target_rule['properties']['destinationAddressPrefix'] = 'VirtualNetwork'
         for key in ('sourceAddressPrefix', 'destinationAddressPrefix'):
             original = rdp_rule['properties'][key]
             with self.subTest(widened=key):

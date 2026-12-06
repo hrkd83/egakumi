@@ -58,6 +58,9 @@ class WindowsManagementTemplateTests(unittest.TestCase):
             ("Microsoft.Azure.ActiveDirectory", "AADLoginForWindows"),
             ("Microsoft.Azure.Monitor", "AzureMonitorWindowsAgent"),
         })
+        entra_login, = [item["properties"] for item in extensions
+                        if item["properties"]["type"] == "AADLoginForWindows"]
+        self.assertIsNone(entra_login.get("settings"))
         association, = resources(self.vm, "Microsoft.Insights/dataCollectionRuleAssociations")
         self.assertEqual(association["properties"]["dataCollectionRuleId"],
                          "[parameters('windowsDataCollectionRuleId')]")

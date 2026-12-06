@@ -14,7 +14,6 @@ import re
 from collections import Counter
 from datetime import date, datetime, timezone
 from typing import Callable
-from urllib.parse import urlencode
 
 from .foundry_accounts import (
     FOUNDRY_DEPLOYMENT_LIMIT, FOUNDRY_STANDARD_SKUS, concrete_model_version, foundry_account_names, model_account,
@@ -636,7 +635,14 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
         additional_vcpus = 0 if same_size else vcpus
         vm.update({"additionalVcpus": int(additional_vcpus), "allocationCheck": "unchanged" if same_size else "full-new-size"})
         controller = management["diskControllerType"].lower()
-        if controller not in _tokens(capabilities.get("diskcontrollertypes")):
+        controller_types = capabilities.get("diskcontrollertypes")
+        if ("diskcontrollertypes" not in capabilities and controller == "scsi"
+                and sku["name"].casefold() == "standard_d2s_v5" and family.casefold() == "standarddsv5family"):
+            # Dsv5 は SCSI 対応ですが、SKU API がこの項目を省略する場合があります。
+            # https://learn.microsoft.com/azure/virtual-machines/nvme-overview#supportability
+            controller_types = "SCSI"
+            vm["diskControllerSource"] = "documented-standard-d2s-v5"
+        if controller not in _tokens(controller_types):
             issue("vm", "VM_DISK_CONTROLLER_UNSUPPORTED")
         if controller == "nvme" and "v2" not in _tokens(capabilities.get("hypervgenerations")):
             issue("vm", "VM_GENERATION_UNSUPPORTED")
@@ -671,7 +677,14 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
             versions = _entries(query(["az", "vm", "image", "list", "--all", "--location", location,
                                        "--publisher", image["publisher"], "--offer", image["offer"],
                                        "--sku", image["sku"]]))
-            versions = [entry.get("version", "") for entry in versions]
+            # Azure CLI の SKU 指定は部分一致なので、対象イメージと一致する版だけから選びます。
+            versions = [
+                entry.get("version", "") for entry in versions
+                if isinstance(entry, dict) and all(
+                    isinstance(entry.get(field), str) and entry[field].casefold() == image[field].casefold()
+                    for field in fields
+                )
+            ]
             versions = [version for version in versions if re.fullmatch(r"\d+\.\d+\.\d+", version)]
             if not versions:
                 raise Unverified()
@@ -940,9 +953,14 @@ def verify_capacity(config: dict, run_json: Callable[[list[str]], object], *,
                     key = tuple(deployment["model" + name] for name in ("Format", "Name", "Version"))
                     try:
                         if key not in capacity_cache:
-                            query_string = urlencode({"api-version": "2025-06-01", "modelFormat": key[0], "modelName": key[1], "modelVersion": key[2]})
-                            url = f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.CognitiveServices/modelCapacities?{query_string}"
-                            capacity_cache[key] = _entries(query(["az", "rest", "--method", "get", "--url", url]))
+                            url = (f"https://management.azure.com/subscriptions/{subscription}/providers/"
+                                   "Microsoft.CognitiveServices/modelCapacities?api-version=2025-06-01")
+                            # az.cmd が URL の & をコマンド区切りと解釈しないよう、クエリ値を別に渡します。
+                            capacity_cache[key] = _entries(query([
+                                "az", "rest", "--method", "get", "--url", url,
+                                "--uri-parameters", f"modelFormat={key[0]}",
+                                f"modelName={key[1]}", f"modelVersion={key[2]}",
+                            ]))
                         model["availability"] = _deployment_capacity(capacity_cache[key], deployment, model_location, additional_capacity)
                         if not model["availability"]["sufficient"]:
                             issue(target, "MODEL_DEPLOYMENT_CAPACITY_INSUFFICIENT")

@@ -484,7 +484,7 @@ class FirewallCa:
         host = plan["auditBackendHost"] if trust["auditEnabled"] else plan["apimHostName"]
         ip = plan["auditBackendIp"] if trust["auditEnabled"] else plan["apimPrivateIp"]
         subnets = self.config["network"]["subnetPrefixes"]
-        backend_network = ipaddress.IPv4Network(subnets["audit" if trust["auditEnabled"] else "apim"])
+        backend_network = ipaddress.IPv4Network(subnets["relay" if trust["auditEnabled"] else "apim"])
         if (not isinstance(host, str) or len(host) > 253
                 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", host)
                 or ipaddress.IPv4Address(ip) not in backend_network):

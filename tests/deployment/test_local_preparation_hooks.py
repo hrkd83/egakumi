@@ -98,7 +98,15 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         source.write_text(json.dumps(params))
         with contextlib.redirect_stdout(io.StringIO()) as valid:
             self.assertEqual(lifecycle.main(["validate", "--config", str(source)]), 0)
-        self.assertTrue(json.loads(valid.getvalue())["valid"])
+        result = json.loads(valid.getvalue())
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["subnets"]["agw"], {
+            "name": "AppGatewaySubnet",
+            "addressPrefix": params["network"]["subnetPrefixes"]["agw"],
+        })
+        self.assertNotIn("bastion", result["subnets"])
+        self.assertEqual(result["subnets"]["inspection"]["name"], "FirewallCaJobSubnet")
+        self.assertEqual(result["subnets"]["relay"]["name"], "AuditRelaySubnet")
         credential = auth["credentialLogin"]["identity"]
         distinct_id = credential["clientId"]
         credential["clientId"] = auth["entra"]["audience"]

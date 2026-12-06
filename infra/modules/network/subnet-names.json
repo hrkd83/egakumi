@@ -1,15 +1,15 @@
 {
-  "agw": "agw",
-  "pep": "pep",
+  "agw": "AppGatewaySubnet",
+  "pep": "PrivateEndpointSubnet",
   "firewall": "AzureFirewallSubnet",
-  "apim": "apim",
-  "portal": "portal",
-  "broker": "broker",
-  "acme": "acme",
-  "inspection": "inspection",
-  "management": "management",
-  "build": "build",
+  "apim": "ApiManagementSubnet",
+  "portal": "PortalSubnet",
+  "broker": "CredentialBrokerSubnet",
+  "acme": "CertificateJobSubnet",
+  "inspection": "FirewallCaJobSubnet",
+  "management": "ManagementSubnet",
+  "build": "BuildWorkerSubnet",
   "bastion": "AzureBastionSubnet",
-  "relay": "relay",
-  "index": "index"
+  "relay": "AuditRelaySubnet",
+  "index": "AuditIndexSubnet"
 }

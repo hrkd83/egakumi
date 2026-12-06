@@ -413,7 +413,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                          self.resolve('network', bastion['properties']['securityRules'], parameters)}
         self.assertEqual(bastion_rules['allow-management-egress'], {
             'direction': 'Outbound', 'priority': 100, 'access': 'Allow', 'protocol': 'Tcp',
-            'sourcePort': '*', 'source': ['*'], 'destination': [parameters['subnetPrefixes']['management']],
+            'sourcePort': '*', 'source': ['*'], 'destination': ['VirtualNetwork'],
             'destinationPorts': ['22', '3389'],
         })
         self.assertEqual(bastion_rules['allow-bastion-communication-egress']['destination'], ['VirtualNetwork'])
@@ -527,7 +527,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                                parameters)
         vault_service_subnets = [item['name'] for item in subnets if {'service': 'Microsoft.KeyVault'}
                                  in item['properties'].get('serviceEndpoints', [])]
-        self.assertEqual(vault_service_subnets, ['apim'])
+        self.assertEqual(vault_service_subnets, ['ApiManagementSubnet'])
 
     def test_public_listener_ingress_and_portal_callback_use_distinct_sources(self):
         parameters = self.parameters()

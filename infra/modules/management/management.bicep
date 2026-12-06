@@ -147,7 +147,8 @@ resource entraLogin 'Microsoft.Compute/virtualMachines/extensions@2024-11-01' = 
     type: 'AADLoginForWindows'
     typeHandlerVersion: '1.0'
     autoUpgradeMinorVersion: true
-    settings: {}
+    // 空オブジェクトは拡張機能が MDM 設定として扱うため、Entra サインインのみの場合は null を渡します。
+    settings: null
   }
 }
 

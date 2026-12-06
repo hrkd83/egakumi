@@ -392,10 +392,10 @@ def wait_execution(transport, record, save, *, first_response=None, sleep=time.s
     raise ValueError('The exact certificate job execution remains unconfirmed; the request was not repeated')
 
 
-def _reader_script(storage_url, container, attempt, offset):
+def _reader_script(storage_url, container, attempt, offset, identity_id):
     # ARM's Managed Run Command only exposes the final portion of output.
     # Return bounded, hash-linked chunks from the one fixed immutable receipt.
-    settings = json.dumps([storage_url, container, attempt, offset, IMDS_ORIGIN, STORAGE_AUDIENCE])
+    settings = json.dumps([storage_url, container, attempt, offset, IMDS_ORIGIN, STORAGE_AUDIENCE, identity_id])
     return """#!/bin/bash
 set -euo pipefail
 set +x
@@ -409,13 +409,13 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 opener = build_opener(ProxyHandler({}), NoRedirect())
-storage, container, attempt, offset, imds_origin, storage_audience = """ + settings + """
+storage, container, attempt, offset, imds_origin, storage_audience, identity_id = """ + settings + """
 uri = storage.rstrip('/') + '/' + container + '/receipts/' + attempt + '.json'
 try:
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         metadata = imds_origin + '/metadata/identity/oauth2/token?' + urlencode({
-            'api-version': '2018-02-01', 'resource': storage_audience})
+            'api-version': '2018-02-01', 'resource': storage_audience, 'msi_res_id': identity_id})
         with opener.open(Request(metadata, headers={'Metadata': 'true'}), timeout=10) as result:
             token = json.load(result)['access_token']
         try:
@@ -503,7 +503,7 @@ def read_private_receipt(config, target, transport, record, save, *, sleep=time.
             offset = len(data)
             command_id = worker.vm_id + f'/runCommands/receipt-{offset:04x}'
             command_path = command_id + '?api-version=' + COMPUTE_API
-            script = _reader_script(target['storageUrl'], container, attempt, offset)
+            script = _reader_script(target['storageUrl'], container, attempt, offset, worker.identity_id)
             checked(transport, 'PUT', command_path, {'location': target['location'], 'tags': worker.tags, 'properties': {
                 'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 720,
                 'treatFailureAsDeploymentFailure': True,

@@ -143,7 +143,7 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 | `allow-build-ubuntu-packages` | A・HTTP80、HTTPS443 | `LINUX-PACKAGES` | [Ubuntuと基盤パッケージ](network-communication-requirements.md#flow-build-linux-packages) |
 | `allow-build-image-dependencies` | A・HTTPS443 | `IMAGE-BUILD` | [ビルド依存パッケージ・イメージ](network-communication-requirements.md#flow-build-image-dependencies) |
 
-送信元は一時Linuxワーカーを置く `build` サブネット。ワーカーのNSGで許可した公開通信を専用UDRでFirewallへ送る。
+送信元は一時Linuxワーカーを置く `BuildWorkerSubnet`。ワーカーのNSGで許可した公開通信を専用UDRでFirewallへ送る。
 
 ## FQDN宛先群の定義
 

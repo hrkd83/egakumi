@@ -5,13 +5,13 @@
 ## 空環境から構築する
 
 1. [公開DNS](../setup/02-public-dns.md)で公開ゾーンとACME検証専用ゾーンのNS委任、Gateway・Portalのチャレンジ用CNAMEを準備します。[DNS用IDの設定](../setup/03-dns-identity.md)で検証専用ゾーンのTXTの読取・書込・削除を許可します。
-2. 初回は`azd up`を実行します。`azd provision`でも同じ基盤の構築工程を実行できます。基盤では管理VM、非公開ACRとPrivate Endpoint、Key Vault、証明書用の専用ACA環境、状態保存用Storageを作ります。初回構築前に、VNet内で証明書専用ACA用の`acme`サブネット（/27）を確保します。
-3. 初回作成や検証済みソースの変更時は、専用の`build`サブネットに操作中だけLinux VMを作成します。VMは公開IPと利用者のSSH鍵を持たず、配備処理がRun Commandでビルドを実行します。VMのIDに`certificate-jobs`だけの`Container Registry Repository Writer`を一時付与し、Private Endpoint経由で非公開ACRに登録します。イメージのdigestを確定してから一時権限とVMを回収します。ビルド中はACRの公開アクセス、信頼サービスの例外、管理者アカウントを無効にします。
+2. 初回は`azd up`を実行します。`azd provision`でも同じ基盤の構築工程を実行できます。基盤では管理VM、非公開ACRとPrivate Endpoint、Key Vault、証明書用の専用ACA環境、状態保存用Storageを作ります。初回構築前に、VNet内で証明書専用ACA用の `CertificateJobSubnet`（/27）を確保します。
+3. 初回作成や検証済みソースの変更時は、専用の `BuildWorkerSubnet` に操作中だけLinux VMを作成します。VMは公開IPと利用者のSSH鍵を持たず、配備処理がRun Commandでビルドを実行します。試行専用のユーザー割り当てマネージドIDに`certificate-jobs`だけの`Container Registry Repository Writer`を一時付与し、Private Endpoint経由で非公開ACRに登録します。イメージのdigestを確定してから一時権限、VM、専用IDを回収します。ビルド中はACRの公開アクセス、信頼サービスの例外、管理者アカウントを無効にします。
 4. `postprovision` が固定digestのJobを開始します。公開TLS Jobは検証専用ゾーンのリソースIDとCNAME宛先からTXTを指定し、DNS-01で必要な検証値を追加して検証後に回収します。対象の実行が成功し、両公開ホストをカバーする証明書の登録を確認してからAppGWとWAFを配備します。AppGWの配備結果を確認した後、構築実行者の権限で公開ゾーンのAエイリアスを設定します。
 
 Posh-ACMEの専用TXTアダプターは、ARMで対象のレコードセットを読み取り、ETagを使って条件付きで変更します。並行変更と競合した場合は対象を読み直し、今回の検証値だけの追加・回収を再試行します。
 
-Jobの実行IDは公開TLS用の専用コンテナーへ書き込みます。初回発行や手動実行の結果確認は専用の一時Linux VMで行います。読み取り権限は今回の結果Blobに限定し、一覧取得を禁止する条件とUTCの有効期限をストレージ側に設定します。処理後は権限とVMを回収します。
+Jobの実行IDは公開TLS用の専用コンテナーへ書き込みます。初回発行や手動実行の結果確認は専用の一時Linux VMで行います。試行専用IDの読み取り権限は今回の結果Blobに限定し、一覧取得を禁止する条件とUTCの有効期限をストレージ側に設定します。処理後は権限、VM、専用IDを回収します。
 
 Azure受入では、ビルドVMと証明書用ACAの双方でACRのログイン名とリージョン別データ名がPrivate Endpointへ解決することを確認します。ビルドVMのpush、証明書用ACAの固定digestのpull、結果取得用VMのPrivate Endpoint経由のBlob読み取りをそれぞれ確認します。ACRは`AbacRepositoryPermissions`とACAが要求するARMオーディエンスのトークンを使います。証明書用の取得IDには`certificate-jobs`と`firewall-ca`だけの`Container Registry Repository Reader`を付与します。 [ACRのPrivate Link](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints) [ACRのリポジトリ権限](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 

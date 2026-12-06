@@ -53,7 +53,7 @@
         "protocol": "Tcp",
         "sourcePort": "*",
         "source": ["literal:*"],
-        "destination": ["subnet:management"],
+        "destination": ["tag:VirtualNetwork"],
         "destinationPorts": ["22", "3389"]
       },
       "allow-azure-cloud-egress": {

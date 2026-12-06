@@ -3,6 +3,7 @@
 import base64
 from datetime import datetime, timedelta, timezone
 import unittest
+from unittest.mock import patch
 
 from scripts.deployment.helpers import build_worker
 from tests.deployment.test_credential_broker_initial_deployment import fixture
@@ -44,6 +45,11 @@ class BuildWorkerTests(unittest.TestCase):
                     self.assertNotIn('environment', tags)
                     self.assertNotIn('product', tags)
                 vm = self.transport.resources[worker.vm_id]['properties']
+                identity = self.transport.resources[worker.vm_id]['identity']
+                self.assertEqual(identity['type'], 'UserAssigned')
+                self.assertEqual(set(identity['userAssignedIdentities']), {worker.identity_id})
+                self.assertEqual(self.transport.resources[worker.identity_id]['tags']['module'], 'id')
+                self.assertEqual(role['principalId'], identity['userAssignedIdentities'][worker.identity_id]['principalId'])
                 self.assertEqual(vm['storageProfile']['diskControllerType'], 'NVMe')
                 self.assertTrue(vm['securityProfile']['encryptionAtHost'])
                 self.assertTrue(self.transport.resources[worker.nic_id]['properties']['enableAcceleratedNetworking'])
@@ -51,10 +57,15 @@ class BuildWorkerTests(unittest.TestCase):
                 self.assertIn('mask, --now, ssh.socket, ssh.service', cloud_init)
                 self.assertIn('OnCalendar=' + worker.expiry.strftime('%Y-%m-%d %H:%M:%S UTC'), cloud_init)
                 calls = [(method, path.split('?', 1)[0]) for method, path, _ in self.transport.calls]
+                self.assertLess(calls.index(('PUT', worker.identity_id)), calls.index(('PUT', worker.vm_id)))
                 self.assertLess(calls.index(('GET', worker.vm_id + '/runCommands/verify-isolation')),
                                 calls.index(('PUT', worker.role_id)))
             self.assertEqual(self.transport.present, set())
             self.assertTrue(self.saved[-1]['temporaryResourcesRemoved'])
+            self.assertEqual(self.saved[-1]['workerIdentityId'], worker.identity_id)
+            calls = [(method, path.split('?', 1)[0]) for method, path, _ in self.transport.calls]
+            self.assertLess(calls.index(('DELETE', worker.role_id)), calls.index(('DELETE', worker.vm_id)))
+            self.assertLess(calls.index(('DELETE', worker.vm_id)), calls.index(('DELETE', worker.identity_id)))
         self.assertEqual(len(ids), 5)
 
     def test_receipt_role_can_read_only_one_blob_during_the_worker_window(self):
@@ -112,6 +123,7 @@ class BuildWorkerTests(unittest.TestCase):
                                      datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1))
         for resource_id in (worker.vm_id, worker.nic_id, worker.disk_id):
             self.transport.resources[resource_id]['tags'].update(expired.tags)
+        self.transport.resources[worker.identity_id]['tags'].update(expired.identity_tags)
         self.transport.resources[worker.nic_id]['tags']['egakumi-worker-principal'] = PRINCIPAL
         self.transport.cleanup_failed = False
         self.assertEqual(build_worker.recover_workers(self.config, self.transport, sleep=lambda _: None),
@@ -123,13 +135,58 @@ class BuildWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cleanup did not finish'):
             with self.worker('portal') as worker:
                 pass
-        self.assertEqual(self.transport.present, {worker.disk_id})
+        self.assertEqual(self.transport.present, {worker.disk_id, worker.identity_id})
         unrelated = worker.disk_id + '-other'
         self.transport.resources[unrelated] = {'id': unrelated, 'name': worker.name + '-other'}
         self.transport.disk_cleanup_failed = False
         self.assertEqual(build_worker.recover_workers(self.config, self.transport, stop_active=True, sleep=lambda _: None),
                          {'active': 0, 'removed': 1})
         self.assertEqual(self.transport.present, {unrelated})
+
+    def test_cloud_inventory_recovers_an_expired_identity_without_a_vm(self):
+        expiry = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+        worker = build_worker.Worker(self.config, 'portal', 'a' * 32, expiry)
+        other = worker.identity_id + '-unmarked'
+        self.transport.request('PUT', worker.identity_id + '?api-version=' + build_worker.IDENTITY_API,
+                               {'location': self.config['location'], 'tags': worker.identity_tags})
+        self.transport.resources[other] = {'id': other, 'name': other.rsplit('/', 1)[1]}
+        self.assertEqual(build_worker.recover_workers(self.config, self.transport, sleep=lambda _: None),
+                         {'active': 0, 'removed': 1})
+        self.assertEqual(self.transport.present, {other})
+
+    def test_cleanup_records_operation_and_revocation_failures_without_external_text(self):
+        self.transport.cleanup_failed = True
+        with self.assertRaisesRegex(ValueError, 'revoke-role-assignment.*run-worker-task') as raised:
+            with self.worker('portal') as worker:
+                build_worker.grant_push_role(worker, self.transport, sleep=lambda _: None)
+                raise ValueError('sensitive simulated output')
+        self.assertNotIn('sensitive simulated output', str(raised.exception))
+        self.assertFalse(self.saved[-1]['temporaryResourcesRemoved'])
+        self.assertEqual(self.saved[-1]['workerOperationFailure'],
+                         {'phase': 'run-worker-task', 'code': 'unverified-worker-state'})
+        self.assertEqual(self.saved[-1]['workerCleanupFailure'],
+                         {'phase': 'revoke-role-assignment', 'code': 'azure-operation', 'httpStatus': 403})
+        self.assertIn(worker.identity_id, self.transport.present)
+
+    def test_extra_identity_blocks_both_grants_and_is_never_deleted_by_worker_cleanup(self):
+        extra = '/synthetic/unrelated-identity'
+        self.transport.resources[extra] = {'id': extra}
+        ensure_isolation = build_worker._ready
+
+        def add_extra_identity(worker, transport, *, sleep):
+            ensure_isolation(worker, transport, sleep=sleep)
+            transport.resources[worker.vm_id]['identity']['userAssignedIdentities'][extra] = {}
+
+        with patch.object(build_worker, '_ready', side_effect=add_extra_identity):
+            with self.assertRaisesRegex(ValueError, 'unexpected disks, interfaces, or identity'):
+                with self.worker('portal') as worker:
+                    build_worker.grant_push_role(worker, self.transport, sleep=lambda _: None)
+            with self.assertRaisesRegex(ValueError, 'unexpected disks, interfaces, or identity'):
+                with self.worker(build_worker.RECEIPT, blob_attempt='a' * 32):
+                    self.fail('A VM with a second identity was allowed to read a receipt')
+        self.assertEqual(self.transport.present, {extra})
+        self.assertFalse(any(method == 'PUT' and '/roleAssignments/' in path
+                             for method, path, _ in self.transport.calls))
 
 
 if __name__ == '__main__':

@@ -31,7 +31,8 @@ def fixture():
     config = {'subscriptionId': '12345678-1234-4234-8234-123456789000',
               'tenantId': '12345678-1234-4234-8234-123456789001',
               'resourceStem': 'test-sample', 'productName': 'sample', 'environmentName': 'test', 'location': 'japaneast',
-              'tags': {}, 'resourceGroupNames': {'maint': 'rg-test-sample-maint', 'svc': 'rg-test-sample-svc', 'nw': 'rg-test-sample-nw'}}
+              'tags': {}, 'resourceGroupNames': {'maint': 'rg-test-sample-maint', 'svc': 'rg-test-sample-svc',
+                                                 'nw': 'rg-test-sample-nw', 'id': 'rg-test-sample-id'}}
     base = '/subscriptions/' + config['subscriptionId']
     vm = base + '/resourceGroups/rg-test-sample-maint/providers/Microsoft.Compute/virtualMachines/vm-test-sample-management'
     state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},

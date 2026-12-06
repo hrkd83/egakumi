@@ -44,7 +44,8 @@ class CertificateJobTests(TestCase):
                               '/resourceGroups/rg-fixture-dns/providers/Microsoft.Network/dnszones/acme.example.com')
         self.config = {'subscriptionId': synthetic_id(7), 'tenantId': synthetic_id(8),
                        'location': 'testregion', 'resourceStem': 'fixture', 'productName': 'fixture', 'environmentName': 'test',
-                       'tags': {}, 'resourceGroupNames': {'svc': 'rg-fixture-svc', 'maint': 'rg-fixture-maint', 'nw': 'rg-fixture-nw'},
+                       'tags': {}, 'resourceGroupNames': {'svc': 'rg-fixture-svc', 'maint': 'rg-fixture-maint',
+                                                        'nw': 'rg-fixture-nw', 'id': 'rg-fixture-id'},
                        'certificate': {'certificateName': 'public-tls', 'contactEmail': 'build@example.com',
                                        'azureDnsSubscriptionId': dns_subscription,
                                        'azureDnsValidationZoneResourceId': validation_zone_id,
@@ -273,7 +274,11 @@ class CertificateJobTests(TestCase):
                 resource = path.split('?', 1)[0]
                 if method == 'PUT' and '/runCommands/receipt-' in resource:
                     offset = int(resource.rsplit('-', 1)[1], 16)
-                    self.assertIn(json.dumps(container), body['properties']['source']['script'])
+                    script = body['properties']['source']['script']
+                    self.assertIn(json.dumps(container), script)
+                    identity_id = next(key for key in inner.present if '/userAssignedIdentities/' in key)
+                    self.assertIn(json.dumps(identity_id), script)
+                    self.assertIn("'msi_res_id': identity_id", script)
                     result = jobs.VM_RESULT + json.dumps({'offset': offset, 'length': len(encoded),
                         'chunk': base64.b64encode(encoded[offset:offset + 1800]).decode(),
                         'sha256': hashlib.sha256(encoded).hexdigest()})

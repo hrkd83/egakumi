@@ -5,8 +5,6 @@ import copy
 import ipaddress
 import json
 import re
-import shutil
-import subprocess
 import time
 
 from .paths import REPOSITORY
@@ -76,27 +74,7 @@ def require_appgw_backend_tls_ready(config, transport, *, allow_new=False):
     return {"newGateway": False, "protocol": "Https", "port": 443, "portalProbe": "/api/health"}
 
 
-def _read_backend_health(config, *, timeout):
-    # Azure CLI handles the backend health operation's asynchronous ARM response.
-    executable = shutil.which("az")
-    if executable is None:
-        raise ValueError("Azure CLI is required to read App Gateway backend health")
-    command = [executable, "network", "application-gateway", "show-backend-health",
-               "--subscription", config["subscriptionId"], "--resource-group", config["resourceGroupNames"]["nw"],
-               "--name", "agw-" + config["resourceStem"], "--output", "json", "--only-show-errors"]
-    try:
-        result = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=timeout, check=True)
-        report = json.loads(result.stdout)
-    except subprocess.TimeoutExpired:
-        return {}
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        raise ValueError("App Gateway backend health could not be read") from None
-    if not isinstance(report, dict):
-        raise ValueError("App Gateway backend health response is invalid")
-    return report
-
-
-def require_audit_backend_healthy(config, transport, *, read_health=_read_backend_health,
+def require_audit_backend_healthy(config, transport, *, read_health,
                                   timeout=300, sleep=time.sleep, monotonic=time.monotonic):
     """公開DNSの反映前に、監査用VIPへのApp Gatewayプローブ成功を確認する。"""
     audit_prefix = config.get("network", {}).get("subnetPrefixes", {}).get("relay")

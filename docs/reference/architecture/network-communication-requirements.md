@@ -32,17 +32,17 @@
 
 ```mermaid
 flowchart LR
-    Client[利用端末] -->|HTTPS443| GW["App Gateway<br/>agw"]
+    Client[利用端末] -->|HTTPS443| GW["App Gateway<br/>AppGatewaySubnet"]
     GW -->|HTTPS443| FW["Azure Firewall Premium / TLS検査<br/>AzureFirewallSubnet"]
-    FW -->|HTTPS443| Audit["本文監査中継 / 専用ACA<br/>relay"]
-    Audit -->|HTTPS443・直接| APIM["内部APIM<br/>apim"]
-    FW -->|HTTPS443| Portal["公開Portal / Portal用ACA<br/>portal"]
-    APIM -->|HTTPS443・直接| Foundry["Foundry PE<br/>pep"]
-    APIM -->|HTTPS443・Broker内部VIP| Broker["Broker / 専用ACA<br/>broker"]
-    Admin["Windows管理VM<br/>management"] -->|TCP1433・直接| SQL["SQL PE<br/>pep"]
+    FW -->|HTTPS443| Audit["本文監査中継 / 専用ACA<br/>AuditRelaySubnet"]
+    Audit -->|HTTPS443・直接| APIM["内部APIM<br/>ApiManagementSubnet"]
+    FW -->|HTTPS443| Portal["公開Portal / Portal用ACA<br/>PortalSubnet"]
+    APIM -->|HTTPS443・直接| Foundry["Foundry PE<br/>PrivateEndpointSubnet"]
+    APIM -->|HTTPS443・Broker内部VIP| Broker["Broker / 専用ACA<br/>CredentialBrokerSubnet"]
+    Admin["Windows管理VM<br/>ManagementSubnet"] -->|TCP1433・直接| SQL["SQL PE<br/>PrivateEndpointSubnet"]
     Profile -->|TCP1433・直接| SQL
     Broker -->|TCP1433・直接| SQL
-    Broker -->|HTTPS443・直接| KV["Key Vault PE<br/>pep"]
+    Broker -->|HTTPS443・直接| KV["Key Vault PE<br/>PrivateEndpointSubnet"]
     Portal -->|HTTPS443・公開Gatewayへ| FW
     FW -->|HTTPS443・送信元変換後| GW
 ```
@@ -63,7 +63,7 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-client-https"></a>`FLOW-CLIENT-HTTPS` | 公開クライアント → AppGW | TCP443 / HTTPS、WSS | API、SSE、WebSocket、MCP、Portal | AppGW Inbound NSGとWAF。初期許可元は `0.0.0.0/0` |
 | <a id="flow-firewall-public-appgw"></a>`FLOW-FIREWALL-PUBLIC-APPGW` | 構築Firewallのpublic IP → AppGW | TCP443 / HTTPS | Portalや管理VMから公開Gatewayを呼ぶ際のFirewall送信元変換 | AppGW Inbound NSGでこの基盤自身のFirewall IPを許可する。PortalのサインインとAPI呼出しではそれぞれの認可を適用する |
 | <a id="flow-appgw-apim"></a>`FLOW-APPGW-APIM` | AppGW → Firewall → 本文監査中継 | TCP443 / HTTPS、WSS | API転送と監査中継のhealth probe | 監査ACA VIP宛UDRでFWへ送り、ACA FQDNでTLS検査。監査ACA Inboundの送信元はFirewallサブネット |
-| `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接。APIM業務443の受信元は中継専用の `relay` サブネット |
+| `FLOW-AUDIT-APIM` | 本文監査中継 → APIM内部VIP | TCP443 / HTTPS、WSS | APIMへの固定上流、APIM標準Gateway FQDNを検証 | VNet直接。APIM業務443の受信元は中継専用の `AuditRelaySubnet` |
 | `FLOW-AUDIT-EVENT-HUBS` | 本文監査中継 → 専用Event HubsのPE | TCP443 / AMQP over WebSockets | 本文イベントの送信 | PE直接、中継IDの送信権限 |
 | `FLOW-AUDIT-STORAGE` | 索引Job → プラットフォーム監査BlobのPE | TCP443 / HTTPS | Capture成果物の参照、索引と状態の入出力 | PE直接、索引Job用IDのコンテナーごとの権限 |
 | <a id="flow-appgw-aca"></a>`FLOW-APPGW-ACA` | AppGW → Portal用ACAの内部VIP | TCP443 / HTTPS。ACA NSGは443と31443 | Portal転送と`/api/health`のprobe | VIP宛UDRでFWへ送り、Portal FQDNでTLS検査。PortalのACA Inboundの送信元はFirewallサブネット |

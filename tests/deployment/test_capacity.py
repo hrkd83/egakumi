@@ -35,7 +35,10 @@ def fixtures():
                       "AcceleratedNetworkingEnabled": "True", "CpuArchitectureType": "x64"}.items()]}],
         "vm-usage": [{"name": {"value": "standardDav6Family"}, "currentValue": 0, "limit": 10},
                      {"name": {"value": "cores"}, "currentValue": 0, "limit": 10}],
-        "image-versions": [{"version": "20348.9.9999"}, {"version": "20348.1000.1024"}],
+        "image-versions": [
+            {**config["management"]["imageReference"], "version": version}
+            for version in ("20348.9.9999", "20348.1000.1024")
+        ],
         "image": {"name": "20348.1000.1024", "hyperVGeneration": "V2", "architecture": "x64", "osDiskImage": {"operatingSystem": "Windows"},
                   "features": [{"name": "DiskControllerTypes", "value": "SCSI,NVMe"}, {"name": "IsAcceleratedNetworkSupported", "value": "True"}]},
         "models": [{"kind": "AIServices", "skuName": "S0", "model": {"format": "OpenAI", "name": "gpt-4.1-mini", "version": "2025-04-14",
@@ -123,8 +126,11 @@ class Runner:
             else:
                 key = "model-capacities"
                 assert uri.path.endswith("/providers/Microsoft.CognitiveServices/modelCapacities")
-                assert query["api-version"] == ["2025-06-01"]
-                assert query["modelFormat"] == ["OpenAI"] and len(query["modelVersion"]) == 1
+                assert query == {"api-version": ["2025-06-01"]}
+                offset = arguments.index("--uri-parameters") + 1
+                parameters = dict(value.split("=", 1) for value in arguments[offset:offset + 3])
+                assert parameters["modelFormat"] == "OpenAI"
+                assert parameters["modelName"] and parameters["modelVersion"]
         else:
             raise AssertionError("A non-read-only command was requested")
         assert "--subscription" in arguments and arguments[-2:] == ["-o", "json"]
@@ -424,7 +430,7 @@ class CapacityTests(unittest.TestCase):
         self.assertEqual(evidence["eligibleVersionsBySku"]["DataZoneStandard"], ["2026-01-01", "2026-02-01"])
         calls = [arguments for arguments in runner.calls if arguments[:2] == ["az", "rest"]]
         self.assertEqual(len(calls), 1)
-        self.assertEqual(parse_qs(urlparse(calls[0][5]).query)["modelVersion"], ["2026-02-01"])
+        self.assertIn("modelVersion=2026-02-01", calls[0])
 
     def test_latest_ga_falls_back_a_sku_only_when_higher_sku_has_no_active_ga_offer(self):
         config, responses = fixtures()
@@ -802,6 +808,21 @@ class CapacityTests(unittest.TestCase):
                 report, _ = self.check(config, responses)
                 self.assertEqual(report["status"], "blocked")
 
+    def test_standard_d2s_v5_scsi_is_verified_when_controller_metadata_is_omitted(self):
+        config, responses = fixtures()
+        config["management"].update(vmSize="Standard_D2s_v5", diskControllerType="SCSI")
+        sku = responses["skus"][0]
+        sku.update(name="Standard_D2s_v5", family="standardDSv5Family")
+        responses["vm-usage"][0]["name"]["value"] = sku["family"]
+        sku["capabilities"] = [entry for entry in sku["capabilities"] if entry["name"] != "DiskControllerTypes"]
+        report, _ = self.check(config, responses)
+        self.assertEqual(report["status"], "verified")
+        self.assertEqual(report["vm"]["diskControllerSource"], "documented-standard-d2s-v5")
+
+        config["management"]["diskControllerType"] = "NVMe"
+        report, _ = self.check(config, responses)
+        self.assertIn("VM_AVAILABILITY_UNVERIFIED", self.codes(report))
+
     def test_fixed_image_must_support_nvme_and_same_generation(self):
         for field in ("generation", "controller", "network", "version"):
             config, responses = fixtures()
@@ -866,6 +887,8 @@ class CapacityTests(unittest.TestCase):
         config, responses = fixtures()
         allocated = self.allocated(config)
         config["management"]["imageReference"]["version"] = "latest"
+        image = config["management"]["imageReference"]
+        responses["image-versions"].append({**image, "sku": image["sku"] + "-smalldisk", "version": "20348.9999.9999"})
         report, runner = self.check(config, responses)
         self.assertEqual(report["vm"]["image"]["version"], "20348.1000.1024")
         self.assertTrue(any(call[:4] == ["az", "vm", "image", "list"] for call in runner.calls))

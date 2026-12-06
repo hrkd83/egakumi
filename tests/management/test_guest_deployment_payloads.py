@@ -100,6 +100,57 @@ class GuestDeploymentPayloadTests(unittest.TestCase):
                                 input=script, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_only_the_named_provisioned_local_administrator_is_disabled(self):
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if not powershell:
+            self.skipTest("PowerShell not installed")
+        source = (CORE / "infra/guest/configure-management-windows.ps1").read_text(encoding="utf-8")
+        probe = r"""
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseInput(
+    [Console]::In.ReadToEnd(), [ref] $tokens, [ref] $errors
+)
+if ($errors) { throw 'The guest script did not parse.' }
+$definition = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Disable-BootstrapAdministrator'
+}, $true)
+. ([scriptblock]::Create($definition.Extent.Text))
+function Get-LocalUser { param($Name, $SID) $script:fixture }
+function Disable-LocalUser {
+    param($SID)
+    if ($SID -ne $script:fixture.SID) { throw 'Unexpected disable target.' }
+    $script:fixture.Enabled = $false
+}
+$cases = @(
+    @{ actualName = 'bootstrapuser'; source = 'Local'; rid = 500; allowed = $true },
+    @{ actualName = 'bootstrapuser'; source = 'Local'; rid = 1001; allowed = $true },
+    @{ actualName = 'bootstrapuser'; source = 'Local'; rid = 501; allowed = $false },
+    @{ actualName = 'otheruser'; source = 'Local'; rid = 500; allowed = $false },
+    @{ actualName = 'bootstrapuser'; source = 'ActiveDirectory'; rid = 500; allowed = $false }
+)
+foreach ($case in $cases) {
+    $script:fixture = [pscustomobject]@{
+        Name = $case.actualName
+        PrincipalSource = $case.source
+        SID = [pscustomobject]@{ Value = "S-1-5-21-10-20-30-$($case.rid)" }
+        Enabled = $true
+    }
+    $accepted = $true
+    try { Disable-BootstrapAdministrator -Name 'bootstrapuser' } catch { $accepted = $false }
+    if ($accepted -ne $case.allowed -or $script:fixture.Enabled -eq $case.allowed) {
+        throw "Unexpected bootstrap account result for RID $($case.rid)."
+    }
+}
+"""
+        result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", probe],
+                                input=source, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_portal_firewall_uses_hosts_without_url_separators_in_each_cloud(self):
         template = self.templates[b"\n", "portal-network"]
         resources = template["resources"]

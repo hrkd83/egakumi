@@ -112,6 +112,55 @@ class DeploymentOutputsTests(unittest.TestCase):
         with self.assertRaisesRegex(DeploymentError, "did not match the started attempt"):
             self.ca._run_bootstrap(self.job, self.image, self.nonce)
 
+    def test_renewal_probe_uses_the_relay_or_apim_subnet(self):
+        self.ca.config["network"] = {"subnetPrefixes": {
+            "relay": "192.0.2.0/27",
+            "apim": "198.51.100.0/27",
+        }}
+        plan = {
+            "auditBackendHost": "relay.example.com",
+            "auditBackendIp": "192.0.2.5",
+            "apimHostName": "apim.example.com",
+            "apimPrivateIp": "198.51.100.5",
+        }
+        deployments = {
+            "firewall-ca-bootstrap": {"registryLoginServer": "registry.example.com"},
+            "firewall-ca-initial-reference": {"reference": {}},
+            "firewall-ca-first-job": {"image": self.image},
+        }
+        for enabled, role, host, ip, path, expected_body in (
+            (True, "relay", "relay.example.com", "192.0.2.5", "/__egakumi_audit_health", ""),
+            (False, "apim", "apim.example.com", "198.51.100.5", "/status-0123456789abcdef", None),
+        ):
+            with self.subTest(audit_enabled=enabled):
+                runtime = Mock()
+                with patch.multiple(
+                    self.ca,
+                    _deployment=Mock(side_effect=deployments.get),
+                    _prerequisites=Mock(return_value={
+                        "workerNetworkSecurityGroupResourceId": "fixture-nsg",
+                        "workerRouteTableResourceId": "fixture-route-table",
+                        "workerSubnetPrefix": "203.0.113.0/27",
+                    }),
+                    _verify_shared_services=Mock(),
+                    _seed=Mock(),
+                    _verify_initial=Mock(return_value=({"auditEnabled": enabled}, None)),
+                    _live_pin=Mock(),
+                    _arm=Mock(return_value={
+                        "properties": {"ipConfigurations": [{"properties": {"privateIPAddress": "203.0.113.4"}}]},
+                    }),
+                    _deploy=Mock(),
+                    _runtime=runtime,
+                ):
+                    self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": plan})
+
+                self.assertEqual(runtime.call_args.kwargs["probe"], {
+                    "url": f"https://{host}{path}",
+                    "ip": ip,
+                    "subnetPrefix": self.ca.config["network"]["subnetPrefixes"][role],
+                    "expectedBody": expected_body,
+                })
+
 
 class RehearsalDeploymentTests(unittest.TestCase):
     def test_standard_dev_and_stg_use_fixed_intervals(self):

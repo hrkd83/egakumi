@@ -5,7 +5,7 @@
 ## 事前確認
 
 - 作業票に対象 VM、担当者本人の対象テナント内 Object ID、開始・終了予定、作業内容、回収担当を記録します。実値を含む記録は保護領域で扱います。
-- 標準経路では、承認済み Windows 作業端末の Microsoft Edge または Google Chrome から Azure ポータルを使います。実際の送信元公開 IPv4 が `management.bastionAllowedSourceCidrs` に含まれ、Bastion `bas-<stem>` から `management` の Windows VM `vm-<stem>-management` に TCP 3389 で接続できることを確認します。許可は `AzureBastionSubnet` から対象 VM のプライベート IP `/32` に絞ります。Azure ポータルから Bastion を使う Microsoft Entra ID 認証付きの RDP はパブリックプレビューです。 [Bastion の Entra ID 認証](https://learn.microsoft.com/azure/bastion/bastion-entra-id-authentication)
+- 標準経路では、承認済み Windows 作業端末の Microsoft Edge または Google Chrome から Azure ポータルを使います。実際の送信元公開 IPv4 が `management.bastionAllowedSourceCidrs` に含まれ、Bastion `bas-<stem>` から `ManagementSubnet` の Windows VM `vm-<stem>-management` に TCP 3389 で接続できることを確認します。許可は `AzureBastionSubnet` から対象 VM のプライベート IP `/32` に絞ります。Azure ポータルから Bastion を使う Microsoft Entra ID 認証付きの RDP はパブリックプレビューです。 [Bastion の Entra ID 認証](https://learn.microsoft.com/azure/bastion/bastion-entra-id-authentication)
 - 企業の承認済みプライベート経路では `management.accessMode` を `private` とし、VM 側で見える送信元 CIDR を `management.rdpSourceCidrs` に指定します。踏み台上の Windows RDP クライアントで Web アカウントを使う場合は、Entra に登録された VM のホスト名を使い、踏み台からその名前が対象 VM のプライベート IP に解決されることを確認します。 [Windows VM の Entra RDP](https://learn.microsoft.com/entra/identity/devices/howto-vm-sign-in-azure-ad-windows)
 - 管理 VM のシステム割り当て ID と `AADLoginForWindows` の異常がないことを確認します。Bastion 経由では、担当者が対象 VM、NIC、Bastion を読み取れることを確認します。ピアリング先の Bastion を使う場合は対象 VNet の読み取りも確認します。 [ポータル RDP の前提と障害切り分け](https://learn.microsoft.com/troubleshoot/azure/bastion/troubleshoot-bastion-entra-id-portal-rdp)
 

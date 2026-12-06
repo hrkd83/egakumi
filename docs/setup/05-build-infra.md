@@ -40,6 +40,8 @@ python -B scripts/deployment/lifecycle.py validate
 
 `valid: true` と、出力された5つのリソースグループ名が構築対象の環境名・製品名に対応していることを確認します。続けて、第04章で記入したDNS用サブスクリプション、検証専用ゾーン、UAMIとCNAMEの宛先を控えと照合します。 [DNSの入力項目](04-params.md#証明書検証の公開dns設定)
 
+検証出力の `subnets` には、params の `network.subnetPrefixes` のキーごとに、Azure に作成されるサブネット名 `name` と CIDR `addressPrefix` が表示されます。名称は対応表、CIDR は決定した IP 計画と照合します。 [サブネット名と params のキーの対応表](../reference/configuration/parameters.md#公開例のvnet割り当て)
+
 ## 5-2. Azure CLIとazdの両方へログインする
 
 ```sh
@@ -91,7 +93,7 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 `azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
 
-証明書と本文監査の専用イメージは、専用サブネットの短命LinuxビルドVMから非公開ACRに登録します。GatewayとPortalのイメージもそれぞれの配備時に同じ方式で登録します。Linux上でビルドとローカルイメージIDの照合を済ませてから、登録専用の操作にだけ一時書き込み権限を付与します。配備主体には対象ビルド資源の作成・削除、対象サブネットへの接続、条件付きロールの作成・回収が必要です。Firewall CAイメージの取り込みには対象ACRの `Microsoft.ContainerRegistry/registries/importImage/action` が必要です。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
+証明書と本文監査の専用イメージは、専用サブネットの短命LinuxビルドVMから非公開ACRに登録します。GatewayとPortalのイメージもそれぞれの配備時にこの方式で登録します。Linux上でビルドとローカルイメージIDの照合を済ませてから、その試行専用のマネージドIDにリポジトリを限定した一時書き込み権限を付与します。配備主体には対象ビルド資源の作成・削除、対象サブネットへの接続、`rg-<stem>-id` での試行専用IDの作成・割り当て・削除、条件付きロールの作成・回収が必要です。Firewall CAイメージの取り込みには対象ACRの `Microsoft.ContainerRegistry/registries/importImage/action` が必要です。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 
 基盤構築担当者がDNS用サブスクリプションのゾーン一覧とチャレンジ用CNAMEを読み取れること、公開ゾーンのAエイリアスを設定・読み戻しできること、証明書用のACA Jobに既存のUAMIを割り当てられることを確認します。UAMIの割り当てに使える組み込みロールは `Managed Identity Operator` です。`azd up` はゾーンとCNAMEを読み戻し、不足や不一致があれば構築前に停止します。 [DNSの照合結果](02-public-dns.md) · [UAMIの確認結果](03-dns-identity.md)
 
@@ -143,6 +145,7 @@ Windows管理VMの初回作成に使うランダムな初期パスワードは�
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/05/` に記録します。
+8. Azure ポータルで対象 VNet の **サブネット** を開き、作成された名前と CIDR を 5-1 の `subnets` 出力と照合します。
 
 ### Public IP の診断設定を確認する
 
@@ -164,7 +167,7 @@ Azure ポータルで下表のリソースを開き、**監視** → **診断設
 
 `management.accessMode=private` の場合は、既設の承認済み踏み台から到達でき、`management.rdpSourceCidrs` が実際の送信元と一致することを確認します。
 
-管理VMのNSGで、選択した踏み台の送信元から実プライベートIP `/32` へのTCP 3389が終端拒否より前に評価されることを確認します。承認済み経路からのRDPと、経路外からの拒否をそれぞれ確認します。 [Windows管理VMへの接続](../operations/management-vm-access.md)
+Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可されていることを確認します。管理VMのNSGでは、選択した踏み台の送信元から実プライベートIP `/32` へのTCP 3389が終端拒否より前に評価されることを確認します。承認済み経路からのRDPと、経路外からの拒否をそれぞれ確認します。 [Windows管理VMへの接続](../operations/management-vm-access.md)
 
 管理VMのパッチ診断は、VMが公開する対応カテゴリだけを基盤のLog Analyticsに送ります。パッチの評価・適用履歴はAzure Update Managerで確認できます。 [パッチ履歴の確認](https://learn.microsoft.com/azure/update-manager/query-logs)
 

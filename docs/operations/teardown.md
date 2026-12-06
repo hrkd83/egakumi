@@ -2,7 +2,7 @@
 
 [対象環境と記録](common.md) · [構築手順](../setup/05-build-infra.md) · [撤去処理](../../scripts/deployment/helpers/cleanup.py)
 
-中断で一時LinuxビルドVMが残った場合は、選択環境の構成で `python3 scripts/deployment/lifecycle.py recover-build-workers --config .local/<environment>/params.local.json` を実行します。期限を過ぎた対象を照合し、条件付きロールを先に回収してからVM・NIC・ディスクを除去します。`azd down` の撤去前処理も、所有と保持条件を照合した上で一時ビルド資源を回収します。ACRのロール割り当ては明示的な回収が完了するまで残り得ます。
+中断で一時LinuxビルドVMや専用IDが残った場合は、選択環境の構成で `python3 scripts/deployment/lifecycle.py recover-build-workers --config .local/<environment>/params.local.json` を実行します。期限を過ぎた対象を照合し、条件付きロールを回収してからVM、NIC、ディスク、専用IDを順に除去します。`azd down` の撤去前処理も、所有と保持条件を照合した上で一時ビルド資源を回収します。ACRのロール割り当ては明示的な回収が完了するまで残り得ます。
 
 ## 撤去する
 
