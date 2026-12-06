@@ -414,19 +414,19 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         declared = expression.resolve(properties["subnets"], parameters)
         subnets = {subnet["name"]: subnet["properties"] for subnet in declared}
         expected = (
-            ("agw", "agw", "agw"),
+            ("agw", "AppGatewaySubnet", "agw"),
             ("firewall", "AzureFirewallSubnet", None),
-            ("apim", "apim", "apim"),
-            ("pep", "pep", "pep"),
-            ("management", "management", "management"),
-            ("portal", "portal", "portal"),
-            ("broker", "broker", "broker"),
-            ("acme", "acme", "acme"),
-            ("relay", "relay", "relay"),
-            ("index", "index", "index"),
-            ("inspection", "inspection", "inspection"),
+            ("apim", "ApiManagementSubnet", "apim"),
+            ("pep", "PrivateEndpointSubnet", "pep"),
+            ("management", "ManagementSubnet", "management"),
+            ("portal", "PortalSubnet", "portal"),
+            ("broker", "CredentialBrokerSubnet", "broker"),
+            ("acme", "CertificateJobSubnet", "acme"),
+            ("relay", "AuditRelaySubnet", "relay"),
+            ("index", "AuditIndexSubnet", "index"),
+            ("inspection", "FirewallCaJobSubnet", "inspection"),
             ("bastion", "AzureBastionSubnet", "bastion"),
-            ("build", "build", "build"),
+            ("build", "BuildWorkerSubnet", "build"),
         )
         self.assertEqual(len(declared), len(expected))
         self.assertEqual(set(subnets), {name for _, name, _ in expected})
@@ -455,7 +455,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 if role in ("portal", "broker", "acme", "relay", "index", "inspection"):
                     self.assertEqual(subnet["delegations"][0]["properties"]["serviceName"],
                                      "Microsoft.App/environments")
-        self.assertEqual(subnets["pep"]["privateEndpointNetworkPolicies"],
+        self.assertEqual(subnets["PrivateEndpointSubnet"]["privateEndpointNetworkPolicies"],
                          "NetworkSecurityGroupEnabled")
         reserved_networks = (
             ip_network("10.70.4.64/26"),
@@ -500,7 +500,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         resources = self.templates["network"]["resources"]
         subnets = expression.resolve(resources["vnet"]["properties"]["subnets"], parameters)
         self.assertEqual(len(subnets), len(config["network"]["subnetPrefixes"]))
-        portal = next(item["properties"] for item in subnets if item["name"] == "portal")
+        portal = next(item["properties"] for item in subnets if item["name"] == "PortalSubnet")
         self.assertEqual(portal["addressPrefix"], config["network"]["subnetPrefixes"]["portal"])
         self.assertEqual(portal["delegations"][0]["properties"]["serviceName"], "Microsoft.App/environments")
         self.assertIs(portal["defaultOutboundAccess"], False)

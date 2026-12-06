@@ -71,19 +71,19 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 | 区画 | paramsのキー | CIDRの公開例 | サブネット名 |
 | --- | --- | --- | --- |
-| 1 | `agw` | `10.40.0.0/24` | `agw` |
-| 2 | `pep` | `10.40.1.0/24` | `pep` |
+| 1 | `agw` | `10.40.0.0/24` | `AppGatewaySubnet` |
+| 2 | `pep` | `10.40.1.0/24` | `PrivateEndpointSubnet` |
 | 3 | `firewall` | `10.40.2.0/26` | `AzureFirewallSubnet` |
-| 3 | `apim` | `10.40.2.64/26` | `apim` |
-| 3 | `management` | `10.40.2.128/26` | `management` |
+| 3 | `apim` | `10.40.2.64/26` | `ApiManagementSubnet` |
+| 3 | `management` | `10.40.2.128/26` | `ManagementSubnet` |
 | 3 | `bastion` | `10.40.2.192/26` | `AzureBastionSubnet` |
-| 4 | `portal` | `10.40.3.0/26` | `portal` |
-| 4 | `broker` | `10.40.3.64/26` | `broker` |
-| 4 | `acme` | `10.40.3.128/27` | `acme` |
-| 4 | `index` | `10.40.3.160/27` | `index` |
-| 4 | `relay` | `10.40.3.192/26` | `relay` |
-| 5 | `inspection` | `10.40.4.0/27` | `inspection` |
-| 5 | `build` | `10.40.4.32/27` | `build` |
+| 4 | `portal` | `10.40.3.0/26` | `PortalSubnet` |
+| 4 | `broker` | `10.40.3.64/26` | `CredentialBrokerSubnet` |
+| 4 | `acme` | `10.40.3.128/27` | `CertificateJobSubnet` |
+| 4 | `index` | `10.40.3.160/27` | `AuditIndexSubnet` |
+| 4 | `relay` | `10.40.3.192/26` | `AuditRelaySubnet` |
+| 5 | `inspection` | `10.40.4.0/27` | `FirewallCaJobSubnet` |
+| 5 | `build` | `10.40.4.32/27` | `BuildWorkerSubnet` |
 
 各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
@@ -91,12 +91,12 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 | 用途 | ACA環境名 | サブネット名 |
 | --- | --- | --- |
-| Portal | `cae-<stem>` | `portal` |
-| Credential Broker | `cae-<stem>-broker` | `broker` |
-| 証明書Job | `cae-<stem>-certificate` | `acme` |
-| Firewall CA | `cae-<stem>-firewall-ca` | `inspection` |
-| 本文監査中継 | `cae-<stem>-audit` | `relay` |
-| 監査索引Job | `cae-<stem>-audit-index` | `index` |
+| Portal | `cae-<stem>` | `PortalSubnet` |
+| Credential Broker | `cae-<stem>-broker` | `CredentialBrokerSubnet` |
+| 証明書Job | `cae-<stem>-certificate` | `CertificateJobSubnet` |
+| Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
+| 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
+| 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
@@ -128,12 +128,14 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 | `vm-<stem>-build-<試行ID先頭16桁>` | 新規ビルドが必要なイメージ1件につき作る一時Linux VM | `rg-<stem>-maint` |
 | `vm-<stem>-build-<試行ID先頭16桁>-nic` | 一時ビルドVMのNIC | `rg-<stem>-maint` |
 | `vm-<stem>-build-<試行ID先頭16桁>-os` | 一時ビルドVMのOSディスク | `rg-<stem>-maint` |
+| `id-<stem>-build-<試行ID先頭16桁>` | イメージ登録用の試行専用マネージドID | `rg-<stem>-id` |
 | `verify-isolation` | 一時ビルドVMのネットワークとSSH設定を検査するManaged Run Command | `rg-<stem>-maint` |
 | `work` | 一時ビルドVMでイメージのビルドと自己検査を行うManaged Run Command | `rg-<stem>-maint` |
 | `push` | 一時ビルドVMで検査済みイメージをACRへ登録するManaged Run Command | `rg-<stem>-maint` |
 | `vm-<stem>-receipt-<試行ID先頭16桁>` | 公開TLSの証跡Blobを読む一時Linux VM | `rg-<stem>-maint` |
 | `vm-<stem>-receipt-<試行ID先頭16桁>-nic` | 一時TLS証跡読み取りVMのNIC | `rg-<stem>-maint` |
 | `vm-<stem>-receipt-<試行ID先頭16桁>-os` | 一時TLS証跡読み取りVMのOSディスク | `rg-<stem>-maint` |
+| `id-<stem>-receipt-<試行ID先頭16桁>` | TLS証跡読み取り用の試行専用マネージドID | `rg-<stem>-id` |
 | `verify-isolation` | 一時TLS証跡読み取りVMのネットワークとSSH設定を検査するManaged Run Command | `rg-<stem>-maint` |
 | `work` | 一時TLS証跡読み取りVMで証跡を取得するManaged Run Command | `rg-<stem>-maint` |
 | `vnet-<stem>` | 全サブネットを収容するVNet | `rg-<stem>-nw` |
@@ -282,27 +284,29 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 Firewall検査用CAのJob名が31文字を超える場合は、該当名の `-ca` を省きます。
 データ形式別のWAFポリシーは、配備対象のプロファイルごとに `rg-<stem>-nw` の `wafpol-<プロファイル名>-<apimInstanceId>` として作ります。
 
+### サブネットと配置先
+
 以下のサブネットはすべて `rg-<stem>-nw` の `vnet-<stem>` にあります。Azure FirewallとBastionはサービス指定のサブネット名を使います。Container Appsの各App・Jobは所属する環境を通じて接続します。
 
 | サブネット設定キー | Azure名 | 接続するリソース |
 | --- | --- | --- |
-| `agw` | `agw` | App Gateway |
-| `pep` | `pep` | SQL、Vault、ACR、Storage、Event Hubs、FoundryなどのPrivate Endpoint |
+| `agw` | `AppGatewaySubnet` | App Gateway |
+| `pep` | `PrivateEndpointSubnet` | SQL、Vault、ACR、Storage、Event Hubs、FoundryなどのPrivate Endpoint |
 | `firewall` | `AzureFirewallSubnet` | Azure Firewall |
-| `apim` | `apim` | 内部APIM |
-| `management` | `management` | Windows管理VM |
+| `apim` | `ApiManagementSubnet` | 内部APIM |
+| `management` | `ManagementSubnet` | Windows管理VM |
 | `bastion` | `AzureBastionSubnet` | この環境に配備する場合のAzure Bastion |
-| `portal` | `portal` | PortalのApp・Job用ACA環境 |
-| `broker` | `broker` | Credential BrokerのApp・Job用ACA環境 |
-| `acme` | `acme` | 公開TLS証明書Job用ACA環境 |
-| `index` | `index` | 監査索引Job用ACA環境 |
-| `relay` | `relay` | 本文監査中継用ACA環境 |
-| `inspection` | `inspection` | Firewall検査用CA JobのACA環境 |
-| `build` | `build` | イメージを作る一時Linux VMと、公開TLSの証跡Blobを読む別の一時Linux VM |
+| `portal` | `PortalSubnet` | PortalのApp・Job用ACA環境 |
+| `broker` | `CredentialBrokerSubnet` | Credential BrokerのApp・Job用ACA環境 |
+| `acme` | `CertificateJobSubnet` | 公開TLS証明書Job用ACA環境 |
+| `index` | `AuditIndexSubnet` | 監査索引Job用ACA環境 |
+| `relay` | `AuditRelaySubnet` | 本文監査中継用ACA環境 |
+| `inspection` | `FirewallCaJobSubnet` | Firewall検査用CA JobのACA環境 |
+| `build` | `BuildWorkerSubnet` | イメージを作る一時Linux VMと、公開TLSの証跡Blobを読む別の一時Linux VM |
 
 Windows管理VMへの本人接続と復旧は運用手順を参照してください。 [Windows管理VM](../../operations/management-vm-access.md)
 
-新規ビルドが必要なイメージごとに一時Linux VMを作成し、処理後にVM、NIC、OSディスクを回収します。現在のACRで同じソースから作ったイメージを再利用できる場合、VMの作成を省きます。公開TLSの証跡を読み取るときは別の一時VMを作り、指定Blobの読み取り権限を付けます。VMの操作には Managed Run Command を使い、NSGで受信を拒否します。試行IDは中断後の再試行と残存資源を区別します。強制中断時は80分のゲスト停止タイマーが作動し、期限切れ資源は後続の回収処理で削除します。 [回収と撤去](../../operations/teardown.md)
+新規ビルドが必要なイメージごとに一時Linux VMと試行専用のユーザー割り当てマネージドIDを作成します。処理後は条件付きロールを先に解除し、VM、NIC、OSディスク、専用IDを回収します。現在のACRで同じソースから作ったイメージを再利用できる場合は、一時VMと専用IDの作成を省きます。公開TLSの証跡を読み取るときは別の一時VMと専用IDを作り、指定Blobの読み取り権限を付けます。VMの操作には Managed Run Command を使い、NSGで受信を拒否します。試行IDは中断後の再試行と残存資源を区別します。強制中断時は80分のゲスト停止タイマーが作動し、期限切れ資源は後続の回収処理で削除します。 [回収と撤去](../../operations/teardown.md)
 
 ## Azureタグ
 

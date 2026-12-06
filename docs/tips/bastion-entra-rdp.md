@@ -2,7 +2,7 @@
 
 [ドキュメント一覧](../README.md) · [管理 VM の保守と回収の詳細](../operations/management-vm-access.md)
 
-基盤構築後に Windows 管理 VM を保守する場合は、Azure ポータルから Bastion Basic `bas-<stem>` を経由して RDP で接続します。`management` の管理 VM `vm-<stem>-management` は、`AzureBastionSubnet` から自身のプライベート IP 宛の TCP 3389 を許可します。 [基盤の管理経路を確認する](../setup/05-build-infra.md#管理経路を確認する)
+基盤構築後に Windows 管理 VM を保守する場合は、Azure ポータルから Bastion Basic `bas-<stem>` を経由して RDP で接続します。`ManagementSubnet` の管理 VM `vm-<stem>-management` は、`AzureBastionSubnet` から自身のプライベート IP 宛の TCP 3389 を許可します。 [基盤の管理経路を確認する](../setup/05-build-infra.md#管理経路を確認する)
 
 ## 作業時間だけ VM ログイン権限を付与する
 

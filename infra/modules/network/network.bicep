@@ -259,9 +259,8 @@ resource staticSecurityRules 'Microsoft.Network/networkSecurityGroups/securityRu
 }]
 
 // Bastion 専用 NSG は規則全体を管理し、接続元を変更した際も古い許可を残しません。
-func bastionAddresses(selectors array, clientCidrs array, managementPrefix string) array =>
-  contains(selectors, 'cidrs:bastionClients') ? clientCidrs : map(selectors, selector =>
-    selector == 'subnet:management' ? managementPrefix : split(selector, ':')[1])
+func bastionAddresses(selectors array, clientCidrs array) array =>
+  contains(selectors, 'cidrs:bastionClients') ? clientCidrs : map(selectors, selector => split(selector, ':')[1])
 
 resource bastionNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' = if (bastionEnabled) {
   name: 'nsg-${resourcePrefix}-bastion'
@@ -272,8 +271,8 @@ resource bastionNsg 'Microsoft.Network/networkSecurityGroups@2025-01-01' = if (b
       name: entry.key
       properties: denyProperties(entry.value.direction, entry.value.priority)
     } : allowRule(entry.key, entry.value.priority, entry.value.direction, entry.value.protocol,
-      bastionAddresses(entry.value.source, bastionAllowedSourceCidrs, subnetPrefixes.management),
-      bastionAddresses(entry.value.destination, bastionAllowedSourceCidrs, subnetPrefixes.management),
+      bastionAddresses(entry.value.source, bastionAllowedSourceCidrs),
+      bastionAddresses(entry.value.destination, bastionAllowedSourceCidrs),
       entry.value.destinationPorts))
   }
 }

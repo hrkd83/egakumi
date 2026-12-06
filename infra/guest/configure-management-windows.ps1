@@ -11,9 +11,10 @@ function Disable-BootstrapAdministrator([string] $Name) {
         throw 'A custom bootstrap administrator name is required.'
     }
     $user = Get-LocalUser -Name $Name
+    # Azure can rename the built-in administrator (RID 500) to the provisioned name.
     if ($user.Name -ne $Name -or $user.PrincipalSource -ne 'Local' -or
-        $user.SID.Value -notmatch '^S-1-5-21-\d+-\d+-\d+-(\d+)$' -or [long] $Matches[1] -lt 1000) {
-        throw 'The bootstrap administrator must be a custom local SAM account.'
+        $user.SID.Value -notmatch '^S-1-5-21-\d+-\d+-\d+-(500|[1-9]\d{3,})$') {
+        throw 'The bootstrap administrator must be the provisioned local SAM account.'
     }
     if ($user.Enabled) {
         Disable-LocalUser -SID $user.SID

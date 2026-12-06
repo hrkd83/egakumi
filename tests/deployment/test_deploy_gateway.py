@@ -44,7 +44,7 @@ def fixture():
         'brokerEnvironmentId': credential_broker_lifecycle.broker_environment_id(config),
         'brokerEnvironmentDomain': 'synthetic-broker.fixture.' + 'azurecontainerapps.io',
         'brokerSubnetId': '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + groups['nw']
-                          + '/providers/Microsoft.Network/virtualNetworks/vnet-' + stem + '/subnets/broker',
+                          + '/providers/Microsoft.Network/virtualNetworks/vnet-' + stem + '/subnets/CredentialBrokerSubnet',
         'registryName': 'acr' + stem.replace('-', ''),
     }
     host = config['gateway']['publicHostName']

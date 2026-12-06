@@ -367,7 +367,7 @@ class PublicationTests(unittest.TestCase):
         # 通常の再配備fixtureでは接続初期化済み。初回作成は専用ケースで検証する。
         policy = self.plan["firewall"]["policyId"]
         self.inventory[policy] = ok({"id": policy, "tags": self.tags})
-        subnet = publish._scope(self.config, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-test-fixture/subnets/apim"
+        subnet = publish._scope(self.config, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-test-fixture/subnets/ApiManagementSubnet"
         self.inventory[subnet] = ok({"id": subnet, "properties": {"addressPrefix": "10.40.2.64/26"}})
         self.inventory[self.plan["deploymentId"]] = ok({"fixtureApimId": ids["apim"], "properties": {
             "provisioningState": "Succeeded", "outputs": {"publishedApiResourceIds": {"value": [ids["apim"] + "/apis/model"]}}}})

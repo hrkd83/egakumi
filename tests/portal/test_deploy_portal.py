@@ -179,7 +179,7 @@ class PortalDeploymentTests(unittest.TestCase):
                 environment_id = (portal.group_scope(config) + '/providers/Microsoft.App/managedEnvironments/'
                                   + values['environmentName'])
                 subnet_id = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/rg-test-sample-nw"
-                             '/providers/Microsoft.Network/virtualNetworks/vnet-test-sample/subnets/portal')
+                             '/providers/Microsoft.Network/virtualNetworks/vnet-test-sample/subnets/PortalSubnet')
                 subnet = {'id': subnet_id.upper(), 'properties': {'addressPrefix': values['portalPrefix']}}
                 environment = {'id': environment_id.upper(), 'properties': {'provisioningState': 'Succeeded',
                     'vnetConfiguration': {'internal': True, 'infrastructureSubnetId': subnet_id.upper()}}}

@@ -186,6 +186,7 @@ class InitialDeploymentTests(unittest.TestCase):
         _, pushed = next(item for item in puts if '/runCommands/push?' in item[0])
         push_script = pushed['properties']['source']['script']
         self.assertIn('--password-stdin', push_script)
+        self.assertIn("'msi_res_id': '" + records[-1]['workerIdentityId'] + "'", push_script)
         self.assertNotIn('docker build ', push_script)
         self.assertNotIn('docker run ', push_script)
         self.assertNotIn('entra-client-secret', script)

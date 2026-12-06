@@ -12,7 +12,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         self.environment_id = self.svc_rg + "/providers/Microsoft.App/managedEnvironments/cae-test-egakumi"
         self.subnet_prefix = (cleanup._rg_id(self.configuration, "nw")
                               + "/providers/Microsoft.Network/virtualNetworks/vnet-test-egakumi/subnets/")
-        self.subnet_id = self.subnet_prefix + "portal"
+        self.subnet_id = self.subnet_prefix + "PortalSubnet"
         self.managed_name = "ME-fixture-shared-applications"
         self.managed_group = "/subscriptions/" + self.configuration["subscriptionId"] + "/resourceGroups/" + self.managed_name
         self.inventory = [{"environmentId": self.environment_id, "resourceGroupId": self.managed_group}]
@@ -59,7 +59,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
 
     def test_firewall_ca_jobs_and_environment_release_the_owned_subnet_and_managed_group(self):
         ca_environment_id = self.environment_id + "-firewall-ca"
-        ca_subnet_id = self.subnet_prefix + "inspection"
+        ca_subnet_id = self.subnet_prefix + "FirewallCaJobSubnet"
         ca_managed_group = self.managed_group + "-firewall-ca"
         inventory = [{"environmentId": ca_environment_id, "resourceGroupId": ca_managed_group}]
         tags = {"azd-product": "egakumi", "azd-env-name": "test", "purpose": "firewall-tls-inspection-ca"}
@@ -107,7 +107,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
     def test_broker_app_and_its_dedicated_environment_release_both_owned_subnets(self):
         transport = self.transport()
         broker_environment_id = self.environment_id + "-broker"
-        broker_subnet_id = self.subnet_prefix + "broker"
+        broker_subnet_id = self.subnet_prefix + "CredentialBrokerSubnet"
         broker_managed_group = self.managed_group + "-broker"
         broker_environment = copy.deepcopy(transport.resources[self.environment_id])
         broker_environment.update(id=broker_environment_id, name=broker_environment_id.rsplit("/", 1)[-1])

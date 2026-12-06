@@ -126,6 +126,7 @@ from .helpers.ingress import (
     verify_endpoint as verify_apim_endpoint,
 )
 from .helpers.fixed_nsg import FixedNsgError, verify_fixed_nsg_before_deployment, verify_fixed_nsg_after_deployment
+from .helpers.subnet_names import SUBNET_NAMES
 from .helpers.portal_gateway import gateway_id, require_appgw_backend_tls_ready, require_audit_backend_healthy
 from .helpers.private_permissions import (
     check_private_permissions,
@@ -280,8 +281,10 @@ def _application_insights_failure(arguments: list[str], stdout: str) -> dict | N
     return {"code": "ApplicationInsightsDailyCapFailed", "stage": failure["stage"]}
 
 
-def run(arguments: list[str], *, payload: dict | None = None, environment: dict | None = None) -> dict:
+def run(arguments: list[str], *, payload: dict | None = None, environment: dict | None = None,
+        timeout: float | None = None) -> dict:
     """子プロセスのJSON出力を受け取る。失敗時に資格情報を含み得る生出力を表示しない。"""
+    tool_name = Path(arguments[0]).name
     if os.name == "nt" and arguments[0] == "az":
         compiler = None
         if arguments[1:3] == ["bicep", "build"]:
@@ -301,13 +304,24 @@ def run(arguments: list[str], *, payload: dict | None = None, environment: dict 
             executable = shutil.which("az")
             if not executable:
                 raise DeploymentError("Install Azure CLI on Windows before deployment")
-            arguments = [executable, *arguments[1:]]
+            launcher = Path(executable)
+            msi_python = launcher.parent.parent / "python.exe"
+            if (launcher.name.casefold() == "az.cmd" and launcher.parent.name.casefold() == "wbin"
+                    and msi_python.is_file()):
+                # MSI の az.cmd は Python を隔離モードで起動するため、環境変数で
+                # 指定した UTF-8 を無視します。公式 CLI を同じ Python から UTF-8 で起動します。
+                arguments = [str(msi_python), "-IB", "-X", "utf8", "-m", "azure.cli", *arguments[1:]]
+                environment = {**(environment or {}), "AZ_INSTALLER": "MSI"}
+            else:
+                arguments = [executable, *arguments[1:]]
     if os.name == "nt":
         environment = {**os.environ, **(environment or {}),
                        "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run(arguments, cwd=ROOT, text=True, capture_output=True, env=environment,
                             encoding="utf-8" if os.name == "nt" else None,
-                            input=None if payload is None else json.dumps(payload))
+                            input=None if payload is None else json.dumps(payload), timeout=timeout)
+    if result.stdout is None:
+        raise DeploymentError(f"{tool_name} output could not be read")
     if result.returncode:
         if "-CheckDependencies" in arguments:
             try:
@@ -322,7 +336,7 @@ def run(arguments: list[str], *, payload: dict | None = None, environment: dict 
                 f"Application Insights daily-cap helper failed: {failure['code']} "
                 f"(stage={failure['stage']}); external command output suppressed"
             )
-        raise DeploymentError(f"{Path(arguments[0]).name} operation failed; review the corresponding deployment in Azure (secret output suppressed)")
+        raise DeploymentError(f"{tool_name} operation failed; review the corresponding deployment in Azure (secret output suppressed)")
     try:
         return json.loads(result.stdout) if result.stdout.strip() else {}
     except json.JSONDecodeError as error:
@@ -1626,6 +1640,21 @@ def finish_public_dns(config, outputs, transport):
     return configure_public_dns(config, outputs, transport, dns_transport)
 
 
+def _read_backend_health(config, *, timeout):
+    # Azure CLI handles the asynchronous ARM operation. Use the deployment's
+    # JSON runner so the Windows MSI CLI emits UTF-8 even for localized text.
+    command = ["az", "network", "application-gateway", "show-backend-health",
+               "--subscription", config["subscriptionId"], "--resource-group", config["resourceGroupNames"]["nw"],
+               "--name", "agw-" + config["resourceStem"], "--output", "json", "--only-show-errors"]
+    try:
+        report = run(command, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {}
+    if not isinstance(report, dict):
+        raise DeploymentError("App Gateway backend health response is invalid")
+    return report
+
+
 def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root_ca):
     """基盤の依存先を記録し、初回発行・公開・DNSを同じ順序で完了する。"""
     from .helpers.certificate_jobs import complete_initial_certificates
@@ -1660,7 +1689,7 @@ def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root
             protected_json(pending_path, pending)
             gateway = deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca)
             require_appgw_backend_tls_ready(config, transport)
-            require_audit_backend_healthy(config, transport)
+            require_audit_backend_healthy(config, transport, read_health=_read_backend_health)
             final = {**outputs, "gateway": gateway,
                      "endpoints": {**outputs["endpoints"], "public": gateway["publicUrl"]},
                      "certificateBootstrap": {**outputs["certificateBootstrap"], "imageDigest": issued["imageDigest"]},
@@ -1762,7 +1791,15 @@ def main(argv=None) -> int:
         if args.command not in ("validate", "register-providers"):
             workspace.ensure()
         if args.command == "validate":
-            print(json.dumps({"valid": True, "resourceGroups": config["resourceGroupNames"], "apiPublicationStatus": config["apiPublicationStatus"]}))
+            print(json.dumps({
+                "valid": True,
+                "resourceGroups": config["resourceGroupNames"],
+                "apiPublicationStatus": config["apiPublicationStatus"],
+                "subnets": {
+                    role: {"name": SUBNET_NAMES[role], "addressPrefix": prefix}
+                    for role, prefix in config["network"]["subnetPrefixes"].items()
+                },
+            }))
         elif args.command == "capacity":
             from operations.common import lock_environment
 

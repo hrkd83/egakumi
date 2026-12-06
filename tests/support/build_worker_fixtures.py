@@ -9,6 +9,7 @@ CREATED = '2026-01-01T00:00:00.1234567Z'
 DIGEST = 'sha256:' + 'a' * 64
 LOCAL_IMAGE_ID = 'sha256:' + 'b' * 64
 PRINCIPAL = str(UUID(int=81, version=4))
+CLIENT = str(UUID(int=82, version=4))
 
 
 def reply(body=None, status=200):
@@ -51,6 +52,8 @@ class BuildArm:
                                         if '/virtualMachines/' in key and '/runCommands/' not in key]})
             if target.endswith('/disks'):
                 return reply({'value': [value for key, value in self.resources.items() if '/disks/' in key]})
+            if target.endswith('/userAssignedIdentities'):
+                return reply({'value': [value for key, value in self.resources.items() if '/userAssignedIdentities/' in key]})
             if target in self.resources:
                 return reply(self.resources[target])
             return reply({'error': {'code': 'ResourceNotFound'}}, 404)
@@ -62,10 +65,13 @@ class BuildArm:
         if method == 'PUT':
             value = copy.deepcopy(body)
             value.update(id=target, name=target.rsplit('/', 1)[-1])
-            properties = value['properties']
+            properties = value.setdefault('properties', {})
             properties['provisioningState'] = 'Succeeded'
             if '/roleAssignments/' in target:
                 properties['scope'] = target.split('/providers/Microsoft.Authorization/', 1)[0]
+            elif '/userAssignedIdentities/' in target:
+                value['type'] = 'Microsoft.ManagedIdentity/userAssignedIdentities'
+                value['properties'] = {'principalId': PRINCIPAL, 'clientId': CLIENT, 'tenantId': self.config['tenantId']}
             elif '/runCommands/' in target:
                 value['type'] = 'Microsoft.Compute/virtualMachines/runCommands'
                 isolation = target.endswith('/verify-isolation')
@@ -82,7 +88,10 @@ class BuildArm:
                 properties['instanceView'] = {'executionState': status, 'exitCode': 1 if status == 'Failed' else 0,
                                               'output': self.marker + json.dumps(result)}
             elif '/virtualMachines/' in target:
-                value['identity'].update(principalId=PRINCIPAL, tenantId=self.config['tenantId'])
+                identities = value['identity']['userAssignedIdentities']
+                for identity_id in identities:
+                    linked = self.resources[identity_id]['properties']
+                    identities[identity_id] = {key: linked[key] for key in ('principalId', 'clientId')}
                 disk = properties['storageProfile']['osDisk']
                 disk_id = target.split('/virtualMachines/', 1)[0] + '/disks/' + disk['name']
                 disk['osType'] = 'Linux'

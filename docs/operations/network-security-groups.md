@@ -3,6 +3,7 @@
 [共通確認](common.md) · [基盤設定](platform-settings.md) · [NSG設計・通信対応](../reference/architecture/network-security-design.md) · [非NSG通信](../reference/architecture/platform-communications.md)
 
 AppGW、APIM、Private Endpoint、Windows管理VM、一時Linuxワーカー、Portal用ACA、Broker用ACA、証明書用ACA、監査中継用ACA、監査索引用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
+サブネットの設定キーとAzureポータル上の名前は、対応表で確認できます。 [サブネット名の対応表](../reference/configuration/parameters.md#サブネットと配置先)
 
 - 120から: クライアント要求から発生する通信。
 - 220から: この基盤の設計で追加した内部接続・保守通信。
@@ -177,11 +178,11 @@ metadata返却先・replicaの`logStreamEndpoint`を照合し、TLS、ライブ�
 | 受信 | Azure ポータルを開くブラウザーに承認した公開 IPv4 CIDR | Any | TCP／443 |
 | 受信 | `GatewayManager`、`AzureLoadBalancer` | Any | TCP／443 |
 | 双方向 | `VirtualNetwork` | `VirtualNetwork` | Any／8080、5701 |
-| 送信 | Any | `管理VMサブネットCIDR` | TCP／22、3389 |
+| 送信 | Any | `VirtualNetwork` | TCP／22、3389 |
 | 送信 | Any | `AzureCloud` | TCP／443 |
 | 送信 | Any | `Internet` | TCP／80 |
 
-Bastion側は製品要件に従って管理サブネット宛TCP 22／3389を許可します。管理VM側は `AzureBastionSubnet` から対象VMのプライベートIP `/32` 宛TCP 3389だけを許可し、優先度4096の拒否を適用します。本人のEntraログイン権限は作業時間に限定します。 [Azure BastionのNSG要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [管理VMへの接続手順](management-vm-access.md)
+Bastion側はAzureがサブネットへの関連付け時に検査する `VirtualNetwork` 宛TCP 22／3389を許可します。管理VM側は `AzureBastionSubnet` から対象VMのプライベートIP `/32` 宛TCP 3389だけを許可し、優先度4096の拒否を適用します。本人のEntraログイン権限は作業時間に限定します。 [Azure BastionのNSG要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [管理VMへの接続手順](management-vm-access.md)
 
 ## Portal用ACA（portal）
 
@@ -253,11 +254,11 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ## 監査索引用ACA（`index`）
 
-索引Jobは専用の委任サブネットを使います。送信を監査BlobとACRのPrivate Endpoint、ACAの基盤通信に絞ります。APIM内部VIP、中継、Event Hubsへの通信は終端拒否の対象です。 [中継・索引・対向Private Endpointの規則](../../infra/modules/network/nsg/audit-rules.json)
+索引Jobは専用の委任サブネット `AuditIndexSubnet` を使います。送信を監査BlobとACRのPrivate Endpoint、ACAの基盤通信に絞ります。APIM内部VIP、中継、Event Hubsへの通信は終端拒否の対象です。 [中継・索引・対向Private Endpointの規則](../../infra/modules/network/nsg/audit-rules.json)
 
 ## 本文監査中継用ACA（`relay`）
 
-受信はFirewallで検査したAPI通信とACAの基盤通信を許可する。中継からAPIMへの送信と、監査データ送信・索引作成に使うPrivate Endpointへの送信を許可する。公開HTTPS送信はUDRでFirewallへ転送し、そこで宛先を制御する。 [監査経路](../reference/audit/gateway-payload-audit-design.md#通信経路)
+`AuditRelaySubnet` の受信はFirewallで検査したAPI通信とACAの基盤通信を許可する。中継からAPIMへの送信と、監査データ送信・索引作成に使うPrivate Endpointへの送信を許可する。公開HTTPS送信はUDRでFirewallへ転送し、そこで宛先を制御する。 [監査経路](../reference/audit/gateway-payload-audit-design.md#通信経路)
 
 ### Inbound
 
@@ -293,7 +294,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 送信 | 320 | `allow-internet-egress` | `Internet`タグ | TCP／80、443 |
 | 送信 | 4096 | `deny-any-egress` | Any | Any／Any |
 
-送信元は `build` サブネット。公開宛先は専用UDRでFirewallへ送り、許可したLinuxパッケージとビルド依存先に限定する。既定の送信アクセスとBGP伝搬を無効にする。 [ビルド用NSG定義](../../infra/modules/network/nsg/build-rules.json) · [Firewallのビルド規則](../reference/architecture/firewall-policy-design.md#rcg-egress--allow-build-egress)
+送信元は `BuildWorkerSubnet`。公開宛先は専用UDRでFirewallへ送り、許可したLinuxパッケージとビルド依存先に限定する。既定の送信アクセスとBGP伝搬を無効にする。 [ビルド用NSG定義](../../infra/modules/network/nsg/build-rules.json) · [Firewallのビルド規則](../reference/architecture/firewall-policy-design.md#rcg-egress--allow-build-egress)
 
 ## NSGの診断
 

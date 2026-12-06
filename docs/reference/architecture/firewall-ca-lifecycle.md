@@ -27,7 +27,7 @@ Firewall CA worker を更新する際は、メンテナーが `main` で **Publi
 
 Job 名が31文字を超える場合は該当名の `-ca` を省きます。専用 ACA 環境のインフラは Azure が管理するリソースグループに作成され、撤去時は ACA 環境と関連付けて確認します。 [Azure が管理するリソース](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#managed-resources)
 
-`inspection` は既存 VNet の空き範囲から /27 を選びます。IP 計画で位置を指定する場合は構築時に `network.subnetPrefixes.inspection` に入力します。定期更新はその入力ファイルを参照しません。 [Container Apps の専用サブネット](https://learn.microsoft.com/en-us/azure/container-apps/networking)
+`FirewallCaJobSubnet` は既存 VNet の空き範囲から /27 を選びます。IP 計画で位置を指定する場合は構築時に `network.subnetPrefixes.inspection` に入力します。定期更新はその入力ファイルを参照しません。 [Container Apps の専用サブネット](https://learn.microsoft.com/en-us/azure/container-apps/networking)
 
 | 証明書 | Key Vault 上の名前 | Subject | プロファイル |
 | --- | --- | --- | --- |

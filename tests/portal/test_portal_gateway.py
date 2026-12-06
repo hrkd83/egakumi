@@ -63,7 +63,7 @@ class PortalGatewayTests(unittest.TestCase):
     def test_audit_health_checks_that_the_gateway_target_is_in_audit_subnet(self):
         config, transport, _ = self.audit_backend_fixture(address="203.0.113.4")
         with self.assertRaisesRegex(ValueError, "one VIP in the audit subnet"):
-            require_audit_backend_healthy(config, transport)
+            require_audit_backend_healthy(config, transport, read_health=lambda *args, **kwargs: self.fail("invalid VIP was probed"))
 
     def test_https_settings_are_verified_without_write(self):
         transport = AppGatewayTransport([{"statusCode": 200, "body": app_gateway_fixture()}])

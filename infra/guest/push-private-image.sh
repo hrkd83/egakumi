@@ -34,7 +34,7 @@ verify_image() {
 }
 verify_image
 stage=registry-login
-# VM自身のMIでトークンを取得し、標準ACR交換APIへ渡す。
+# この実行専用の割り当て済みIDを指定してトークンを取得し、標準ACR交換APIへ渡す。
 # プロキシ・HTTPリダイレクト・例外本文の出力は使わず、tokenはstdinだけでDockerへ渡す。
 cat > "$work/registry-login.py" <<'PY'
 import json, os, sys
@@ -46,7 +46,8 @@ class NoRedirect(HTTPRedirectHandler):
 try:
     opener = build_opener(ProxyHandler({}), NoRedirect())
     url = '__IMDS_ORIGIN__/metadata/identity/oauth2/token?' + urlencode({
-        'api-version': '2018-02-01', 'resource': 'https://management.azure.com/'})
+        'api-version': '2018-02-01', 'resource': 'https://management.azure.com/',
+        'msi_res_id': '__WORKER_IDENTITY__'})
     with opener.open(Request(url, headers={'Metadata': 'true'}), timeout=20) as response:
         token = json.load(response)['access_token']
     registry = os.environ['CORE_BUILD_REGISTRY']

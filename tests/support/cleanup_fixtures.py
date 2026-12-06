@@ -377,7 +377,7 @@ class CleanupFixture:
         vm_id = maint + "/providers/Microsoft.Compute/virtualMachines/vm-" + stem + "-management"
         nic_id = maint + "/providers/Microsoft.Network/networkInterfaces/nic-" + stem + "-management"
         disk_id = maint + "/providers/Microsoft.Compute/disks/osdisk-" + stem + "-management"
-        subnet_id = cleanup._rg_id(self.configuration, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/management"
+        subnet_id = cleanup._rg_id(self.configuration, "nw") + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/ManagementSubnet"
         principal = "44444444-4444-4444-8444-444444444444"
         self.state["outputs"]["managementVm"] = {"id": vm_id, "name": vm_id.rsplit("/", 1)[-1],
             "nicId": nic_id, "osDiskId": disk_id, "principalId": principal}

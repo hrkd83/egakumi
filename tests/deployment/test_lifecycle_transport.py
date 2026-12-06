@@ -66,6 +66,52 @@ class CommandJsonTransportTests(unittest.TestCase):
                 self.assertEqual(parent_environment["PYTHONUTF8"], "0")
                 self.assertEqual(parent_environment["PYTHONIOENCODING"], "cp932")
 
+    def test_windows_msi_cli_uses_its_python_in_utf8_mode(self):
+        cli = Path("/fixture/azure-cli/wbin/az.cmd")
+        arguments = ["az", "deployment", "sub", "show", "--name", "example", "--output", "json"]
+        response = {"properties": {"outputs": {"description": {"value": "監視設定の確認"}}}}
+        completed = lifecycle.subprocess.CompletedProcess(arguments, 0, json.dumps(response, ensure_ascii=False), "")
+        with mock.patch.object(lifecycle, "os") as platform, \
+             mock.patch.object(lifecycle.shutil, "which", return_value=str(cli)), \
+             mock.patch.object(lifecycle.Path, "is_file", return_value=True), \
+             mock.patch.object(lifecycle.subprocess, "run", return_value=completed) as process:
+            platform.name = "nt"
+            platform.environ = {}
+            self.assertEqual(lifecycle.run(arguments), response)
+        self.assertEqual(process.call_args.args[0], [
+            str(cli.parent.parent / "python.exe"), "-IB", "-X", "utf8", "-m", "azure.cli", *arguments[1:],
+        ])
+        self.assertEqual(process.call_args.kwargs["encoding"], "utf-8")
+        self.assertEqual(process.call_args.kwargs["env"]["AZ_INSTALLER"], "MSI")
+
+    def test_windows_backend_health_uses_the_utf8_cli_with_the_probe_timeout(self):
+        cli = Path("/fixture/azure-cli/wbin/az.cmd")
+        config = {"subscriptionId": str(UUID(int=1)), "resourceGroupNames": {"nw": "rg-dev-example-nw"},
+                  "resourceStem": "dev-example"}
+        response = {"backendAddressPools": [], "detail": "正常性プローブ"}
+        completed = lifecycle.subprocess.CompletedProcess([], 0, json.dumps(response, ensure_ascii=False), "")
+        with mock.patch.object(lifecycle, "os") as platform, \
+             mock.patch.object(lifecycle.shutil, "which", return_value=str(cli)), \
+             mock.patch.object(lifecycle.Path, "is_file", return_value=True), \
+             mock.patch.object(lifecycle.subprocess, "run", return_value=completed) as process:
+            platform.name = "nt"
+            platform.environ = {}
+            self.assertEqual(lifecycle._read_backend_health(config, timeout=42), response)
+        self.assertEqual(process.call_args.args[0], [
+            str(cli.parent.parent / "python.exe"), "-IB", "-X", "utf8", "-m", "azure.cli",
+            "network", "application-gateway", "show-backend-health", "--subscription", config["subscriptionId"],
+            "--resource-group", "rg-dev-example-nw", "--name", "agw-dev-example", "--output", "json", "--only-show-errors",
+        ])
+        self.assertEqual(process.call_args.kwargs["encoding"], "utf-8")
+        self.assertEqual(process.call_args.kwargs["timeout"], 42)
+
+    def test_unreadable_command_output_is_a_deployment_error(self):
+        arguments = ["example", "show"]
+        completed = lifecycle.subprocess.CompletedProcess(arguments, 0, None, "")
+        with mock.patch.object(lifecycle.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "example output could not be read"):
+                lifecycle.run(arguments)
+
     def test_windows_non_azure_json_child_uses_utf8_without_azure_resolution(self):
         arguments = ["/fixture/pwsh", "-NoProfile", "-File", "/fixture/helper.ps1"]
         completed = lifecycle.subprocess.CompletedProcess(arguments, 0, '{"result":"合成結果"}', "")
@@ -105,7 +151,7 @@ class CommandJsonTransportTests(unittest.TestCase):
                     self.assertEqual(lifecycle.run(arguments, environment=environment), {"description": "通信要件"})
                 self.assertEqual(executable.call_args_list, resolution)
                 self.assertEqual(standard_home.call_count, int(path_compiler is None and not environment and not parent_environment))
-                self.assertEqual(process.call_args.args[0], [expected_compiler, "build",
+                self.assertEqual(process.call_args.args[0], [str(Path(expected_compiler)), "build",
                     "/fixture/infra/main.bicep", "--stdout"])
                 self.assertEqual(process.call_args.kwargs["encoding"], "utf-8")
                 self.assertEqual(process.call_args.kwargs["env"]["PYTHONUTF8"], "1")
@@ -129,7 +175,7 @@ class CommandJsonTransportTests(unittest.TestCase):
                     platform.environ = {"BICEP_CLI": "/fixture/bicep.exe"}
                     self.assertEqual(lifecycle.run(arguments), {})
                 executable.assert_not_called()
-                self.assertEqual(process.call_args.args[0], ["/fixture/bicep.exe", "build", *converted])
+                self.assertEqual(process.call_args.args[0], [str(Path("/fixture/bicep.exe")), "build", *converted])
                 self.assertEqual(arguments, ["az", "bicep", "build", *build_arguments])
 
     def test_windows_bicep_missing_compiler_falls_back_to_azure_cli_without_conversion(self):

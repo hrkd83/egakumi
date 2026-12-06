@@ -178,7 +178,7 @@ def build_image(config, state, transport, *, data, source_hash, record, sleep=ti
             view = _run_image_command(transport, worker.command_id, body, receipt, record, **wait)
             image_id = image_build.parse_local_build_result(view, source_hash, marker=marker, label=component)
             script = image_build.render_private_push_script(
-                repository, config, targets, source_hash, build_tag, image_id, marker=marker)
+                repository, config, targets, source_hash, build_tag, image_id, marker=marker, identity_id=worker.identity_id)
             push = {'location': config['location'], 'tags': worker.tags, 'properties': {
                 'source': {'script': script}, 'asyncExecution': True, 'timeoutInSeconds': 720,
                 'treatFailureAsDeploymentFailure': True,

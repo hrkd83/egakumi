@@ -41,8 +41,8 @@ class ApplicationTeardownTests(CleanupFixture, unittest.TestCase):
         self.child_ids = [self.portal_id, self.broker_id, *self.job_ids]
         subnet_prefix = (cleanup._rg_id(self.configuration, "nw")
                          + "/providers/Microsoft.Network/virtualNetworks/vnet-" + stem + "/subnets/")
-        self.subnet_id = subnet_prefix + "portal"
-        self.broker_subnet_id = subnet_prefix + "broker"
+        self.subnet_id = subnet_prefix + "PortalSubnet"
+        self.broker_subnet_id = subnet_prefix + "CredentialBrokerSubnet"
         self.environment_children = {
             self.environment_id: [self.portal_id, self.job_ids[0]],
             self.broker_environment_id: [self.broker_id, *self.job_ids[1:]],
