@@ -296,7 +296,7 @@
     <!-- 共有Model GatewayのResponsesは、今回の応答を保存しないstore=falseへ変換します。 -->
     <!-- backgroundがあればfalseへ上書きし、streamを維持して通常のJSON／SSE処理を続けます。 -->
     <!-- conversationがあればnullへ上書きし、store=falseとは別に会話へ入出力を保存する指定を解除します。 -->
-    <!-- 受け付けたprevious_response_id・promptと、inputのID・type・内容・順序は変更せず、参照と入力仕様を提供元へ任せます。 -->
+    <!-- 共有資源の受付条件を通過したinputのID・type・内容・順序は変更せず、入力仕様を提供元へ委ねます。 -->
     <!-- SSEと暗号化されたreasoning・functionのItemsを含む応答は、従来どおりそのまま返します。 -->
     <set-variable name="gatewayStatelessResponses" value="@{
       return (string)JObject.Parse((string)context.Variables[&quot;gatewayOperationConstraint&quot;])[&quot;kind&quot;] == &quot;statelessResponses&quot;;

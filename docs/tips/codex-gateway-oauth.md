@@ -4,6 +4,8 @@
 
 公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
+この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/10-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
+
 ## 1. EntraでCodex専用アプリを登録する
 
 ### アプリを作成してWebブラウザーの戻り先を登録する
@@ -99,7 +101,7 @@ CLIにはGateway OAuthのトークンを既定の `Authorization: Bearer` で送
 ```toml
 model = "<RESPONSES_MODEL>"
 model_provider = "egakumi"
-web_search = "disabled"
+web_search = "cached"
 
 [model_providers.egakumi]
 name = "Egakumi"
@@ -115,7 +117,9 @@ scopes = ["api://<API_APP_CLIENT_ID>/Gateway.Invoke", "offline_access"]
 redirect_port = 43127
 ```
 
-認可・トークンURLには認証用テナントIDを使います。`client_id` にはCodex専用アプリのClient ID、`scopes` にはAPI側が公開した完全なスコープ名と、更新トークンの発行を要求する `offline_access` を指定します。`redirect_port` は手順1の登録URIと一致させます。この例ではモデルの組み込みWeb検索を無効にします。 [MicrosoftのOAuthスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc#the-offline_access-scope)
+認可・トークンURLには認証用テナントIDを使います。`client_id` にはCodex専用アプリのClient ID、`scopes` にはAPI側が公開した完全なスコープ名と、更新トークンの発行を要求する `offline_access` を指定します。`redirect_port` は手順1の登録URIと一致させます。 [MicrosoftのOAuthスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc#the-offline_access-scope)
+
+`web_search = "cached"` は組み込みWeb検索を有効にします。Codexは `web_search` ツールをResponses要求に含め、`external_web_access` を `false` にします。Azure OpenAIはこの値を常に `false` として扱い、公開Webの検索にWeb IQを使います。検索に使うデータはAzureのコンプライアンス境界の外で処理される場合があります。 [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 
 既存の `egakumi` 設定をOAuthへ切り替える場合は、そのプロバイダーにある `env_key`、`experimental_bearer_token`、`auth` と、`http_headers`／`env_http_headers` 内の `Authorization` を取り除きます。サインイン後にCodexが `Authorization: Bearer` を付与します。 [OpenAIのGateway OAuth](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#use-native-gateway-oauth)
 
@@ -128,7 +132,8 @@ redirect_port = 43127
 1. CLIを起動するかDesktopを再起動し、Egakumiのプロバイダーと対象モデルを選びます。CLIでは `/status`、Desktopでは選択したモデルとプロバイダーの設定で照合します。 [OpenAIの接続確認](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#verify-the-connection)
 2. Gatewayのサインイン案内からブラウザーで対象テナントのEntraアカウントにサインインし、求められたMFA等を完了してCodexに戻ります。
 3. 新規セッションで機密情報を含まない短い質問を送り、逐次表示と応答完了を確認します。同じセッションで追加の質問を送り、利用予定のローカルツールで呼び出しから最終応答までを確認します。
-4. Gateway管理者は監査ログで今回の利用者・モデル・認証経路を照合します。有効期限後のトークン更新と、更新できない場合の再サインインを利用対象のクライアントで確認します。 [OpenAIのGateway互換性要件](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+4. 選択したモデルに公開情報をWeb検索して出典を示すよう依頼します。Codexの応答で出典を確認し、API側の受入では同じモデルで `web_search` を使った `POST /responses` の応答に `web_search_call` が含まれることを確認します。検索が使えない場合は、対象モデルとAzureサブスクリプションでのWeb検索の設定を照合します。 [Azure OpenAIのWeb検索の検証](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
+5. Gateway管理者は監査ログで今回の利用者・モデル・認証経路を照合します。有効期限後のトークン更新と、更新できない場合の再サインインを利用対象のクライアントで確認します。 [OpenAIのGateway互換性要件](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Entraの `AADSTS50011` が出た場合は、`127.0.0.1`、ポート、`/callback`、対象Client IDを手順1の登録と照合します。Codexへの戻りが成立しない場合は、ブラウザーとCodexが同じ端末のループバックへ到達できることを確認します。Entraで同意を求められる場合は、対象テナントの `egakumi-codex` に `Gateway.Invoke` が付与済みかを確認します。Bearer認可やSSEが成立しない場合は、手順2の接続先・モデルとGateway側の受入結果を照合します。
 

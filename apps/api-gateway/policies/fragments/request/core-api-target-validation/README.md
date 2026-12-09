@@ -26,7 +26,7 @@ HTTP APIで、準備済みの操作設定に従い、モデルと操作固有の
 | --- | --- |
 | パス指定のモデル | 空欄・空白だけ・「.」「..」を拒否し、モデルの利用可否は提供元へ任せる |
 | 本文のモデル、Embedding、Rerank | 共有HTTPテンプレートからこの部品を呼び出さず、入力とモデルの利用可否を提供元へ委ねる |
-| Responses | JSONオブジェクトを読めない場合は400。input配列直下のtype=code_interpreter_callとtools・tool_choiceの既存条件は403。受け付けたprevious_response_id・prompt・conversation_idとinputのID・type・ファイル参照を原値で転送し、inputの必須・型とincludeの一覧・型は提供元へ任せる。後続はstore=falseを強制し、指定時のbackground=false・conversation=nullだけを書き換える。model型とメソッド・操作パスは再確認しない |
+| Responses | JSONオブジェクトを読めない場合は400。保存済み資源を指定する参照と利用者別に分離できないツールは403。受け付けた本文は後続でstore=falseを強制し、指定時だけbackground=false・conversation=nullへ書き換える。モデル・ツール・入力の一般的な形式や対応可否は提供元へ委ねる |
 | Agent Responses（hostedAgentPost） | JSONオブジェクトを読めない場合は400。inputの必須・型・role／content／part・一般IDは提供元へ任せ、配列直下の明示code_interpreter_callだけ403。本文4項目の制限は撤去し、登録済み指示・toolsと固定Agentを使うためinstructions・tools・agent_reference・promptの既存403、状態選択previous_response_id・agent_session_idの既存403を明示して維持。その他の本文項目は原値。後段は全対象にstore:falseを強制し、指定時だけconversation:null／background:falseへ揃える。親要求ID注入はtargetAgent非空時だけ。本文modelは原値で、Agentモデルとの優先順位は実受入へ残す |
 | A2A | JSONオブジェクトの読取り例外・nullは400。読めた本文のJSON-RPCの版・ID・methodと許可method一覧の条件403は維持 |
 | Live／Realtime | メソッド・パスは再確認しない。固有のSDP・所有者チケットは操作ポリシーで確認 |
@@ -115,23 +115,30 @@ Hostedは本文JSON読取り400と残る本文条件403を維持し、他の6種
 
 ## 現在のResponses転送と保存防止
 
-履歴ID・入力種別ごとの本文加工を撤去しました。下記のCode Interpreter呼出しItemの拒否を除き、`previous_response_id`・`prompt`・`conversation_id`、input配列の`item_reference`、type省略／nullの`id`、完全Itemsの`id`・`call_id`・内容・順序を原値で転送します。`file_id`・`file_ids`・`vector_store_ids`の再帰的な独自403も撤去し、引用注釈を含めて本文の値を保持します。
+通常のResponsesは次の指定で共有の上流資源を参照できるため、要求全体を403にします。
+
+- `previous_response_id` または `prompt` がnull以外。`input` 配列直下の `item_reference` と、`type` が未指定かnullで `id` がnull以外のItem。
+- `input_file`、`input_image`、`input_audio`、`input_video` のnull以外の `file_id`。`input` 配列直下のItem、Itemの `content`、function／customツール結果の `output` を対象とします。`image_generation` の `input_image_mask.file_id` も同じ条件です。
+- `code_interpreter`、`file_search`、`mcp`、`environment.type=local` を明示していない `shell` の宣言。本文直下、`namespace`、`tool_search_output`、`additional_tools` のツールが対象です。`tool_choice` の直接指定と `allowed_tools` にも同じ制限を適用し、`shell` の選択にはローカル実行の宣言が必要です。
+- `input` 配列直下の `code_interpreter_call`、MCPの呼出し・一覧・承認Item、ローカル環境を明示していない `shell_call`。
+
+Web検索、インライン画像、通常のクライアント実行ツールを含む通過済みの値は保持します。完全な型付きItemや引用注釈のIDも保持し、任意の拡張データや関数の引数を再帰的に検査しません。`conversation_id` と `include` は原値で転送します。
 
 後続のHTTPテンプレートは`store`を必ずBooleanの`false`へ上書きします。保存済み会話へ今回の入力・出力を追加する`conversation`は指定時だけnullへ、保存を必要とする非同期モードの`background`は指定時だけfalseへ揃えます。この2項目は保存防止のために維持し、通常のItemの履歴ID・typeを加工しません。`store=false`は既存の保存済み資源を削除したり、その参照権限を無効にしたりする設定ではありません。
 
-残るtools・tool_choiceの条件は続く工程1の棚卸対象です。includeの一覧・型検査の撤去はローカル実装・関連検証済みです。Foundryアカウントの設定は変更しておらず、`storedCompletionsDisabled`がResponses／Conversationsにも適用されるかは未確認です。参照透過の変更と、Code Interpreter呼出しItemの拒否も各追加時点のローカル検証済みです。Azureへの反映と実提供元での受付・非保存の確認は未実施です。
+Foundryアカウントの設定は変更しておらず、`storedCompletionsDisabled`の適用には依存しません。Azureへの反映と実提供元での受付・非保存は未確認です。以下の過去の検証記録は、各変更時点の条件に対する結果です。
 
 Code Interpreter呼出しItemの拒否を追加する前の関連113件では、固定ソース再実行で112件が成功し、生成MCPの合成宣言不足による対象1件を修正・再実行して成功しました。当時の未解決の失敗・スキップはありません。実HTTP本文編集式で履歴ID・prompt・input全体・ファイルIDと引用注釈の保持、store=false・指定時conversation=null／background=falseを確認し、残るtools等の403・本文JSON不備400・内部設定500、alias・元本文サイズ・利用枠と生成XMLの対照を維持しました。この過去結果を、追加したCode Interpreter拒否の検証成功へ転用しません。
 
 ## ツールの保存境界と個人MCP接続の方針
 
-続く工程1の判断で、利用者別に隔離できない保存資源は基本的に蓄積させない方針を採用しました。`store=false`は応答履歴の指定で、内蔵Code Interpreterのコンテナ・入力ファイル・生成ファイルの保存や再利用を止める指定ではありません。[Microsoft公式手順](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses)は、コンテナが同じproject内で利用者別に隔離されず、input内の`code_interpreter_call`でも既存コンテナを参照できると説明しています。toolsのfunction限定を維持し、内蔵ツールを一律開放する変更は進めません。
+利用者別に隔離できない保存資源は基本的に蓄積させない方針です。`store=false`は応答履歴の指定で、Code InterpreterやHosted Shellのコンテナ・ファイルの保存とは独立しています。Microsoftは、コンテナが同じプロジェクト内で利用者別に隔離されず、過去の呼出しItemからも既存コンテナを参照できると説明しています。 [Code Interpreter](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#containers) · [Hosted Shell](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/shells#reuse-a-container-across-requests)
 
 カスタムツールは、アプリがfunction呼出しを受けて個人接続付きのMCPへ実行要求を送り、その結果をFoundryへ返す構成で扱えます。追加APIの外部MCPプロキシには既存CM連携を組み込めますが、MCP用のOAuth接続先・scope・固定の本人確認先と、MCP側の本人認証・資源隔離が必要です。購読キーだけでは個人を確定できず、本人専用の接続セッションまたは検証済みの利用者情報を使います。[本人接続の契約](../../../../../../docs/reference/identity/credential-manager-login.md)を参照してください。
 
 Foundryのremote MCPから同じCM個人接続を自動で使う経路は未実装です。また、function限定はinputからの既存コンテナ参照まで無効にする保証ではありません。この方針整理の時点では新しい拒否条件・本文加工・MCP資源を追加せず、続く判断で下記の明示的なCode Interpreter呼出しItemだけを拒否しました。他の既存資源の参照・所有者確認は継続棚卸の対象です。Azure設定は変更していません。
 
-## Code Interpreter呼出しItemの拒否
+## Code Interpreter呼出しItemの拒否を追加した時点の記録
 
 Responsesのinputを配列として取得できた場合だけ、直下のオブジェクトを確認します。`type`が文字列の`code_interpreter_call`と完全一致するItemが一つでもあれば、要求全体を既存の403・`AUTHORIZATION_DENIED`で拒否します。そのItemだけを削除して処理を続ける方式ではありません。
 
@@ -141,7 +148,7 @@ Responsesのinputを配列として取得できた場合だけ、直下のオブ
 
 この拒否条件の追加後、include検査の撤去前に関連71テストが初回ですべて成功し、失敗・スキップはありません。共有21条件（拒否5・通過16）と他kindの3条件を、実C#の判定24対照・alias／直接モデルを含む親フロー45対照で確認しました。拒否時の元本文不変、受け付けたItems・ID・引用注釈の保持、本文読取り回数、既存監査・403・要求ID・no-storeと処理順序を確認しています。内部設定500・本文JSON不備400・本文サイズ413、既存ツール条件とstore=false等の回帰対照、実BicepとPythonのXML生成一致、正本の所有先と実ポリシーのRazor構文も確認しました。過去の113件をこの追加条件の検証結果へ転用していません。
 
-## includeの一覧・型検査を提供元へ任せる
+## includeの一覧・型検査を撤去した時点の記録
 
 includeを2種類の文字列配列へ限定する独自の403を撤去しました。応答へ追加情報を含める指定であり、この部品ではincludeをツール実行や保存資源の選択に使いません。未指定・既存値・新しい値・null・別型を変更せず提供元へ渡し、入力仕様と返却情報の適否は提供元が判断します。
 
@@ -153,7 +160,7 @@ include検査の撤去後、関連73テストが初回ですべて成功し、�
 
 includeの整理時点では、tool_choiceのオブジェクトをfunction指定へ限定する既存条件を維持し、保存資源を持つ内蔵ツールの明示選択を止める目的コメントを整えました。続くallowed_toolsの整理で、現在の受付を以下へ広げています。toolsのfunction限定だけで未宣言ツールや過去のツールを選べないという保証には依存しません。
 
-## functionだけを選ぶallowed_toolsの受付
+## functionだけを選ぶallowed_toolsを追加した時点の記録
 
 tool_choiceのオブジェクトは従来のtype=functionに加え、type=allowed_toolsでtoolsが配列、各要素がオブジェクトかつ文字列type=functionの場合も受け付けます。選択対象の名前・mode・追加項目と空配列の適否は提供元へ任せ、本文の値を変更せず転送します。未指定・null・配列でない選択対象や、function以外・type不明・別型の要素を含むallowed_toolsは403です。
 
