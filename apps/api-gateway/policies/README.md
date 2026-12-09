@@ -328,7 +328,7 @@ CM有無は生成時に選び、CMなしの空代入と実行時の重複分岐�
 
 ## ResponsesとHosted Agentの入力
 
-[core-api-target-validation](fragments/request/core-api-target-validation/README.md)が、要求本文と操作固有の機能境界を確認する。Responsesの通常の履歴ID・Item・type・ファイル参照、`previous_response_id`・`prompt`・`include`は原値を保持し、提供元に適否を任せる。本文`tools`はfunctionに限定し、functionだけを選ぶ`allowed_tools`を受け付ける。内蔵ツールを選ぶ指定と、input配列直下の明示的な`code_interpreter_call`は403で拒否する。
+[core-api-target-validation](fragments/request/core-api-target-validation/README.md)が、要求本文と操作固有の機能境界を確認する。通常のResponsesでは保存済み応答・プロンプト・Item・ファイルの参照と、利用者別に分離できないツールの宣言・選択・履歴を403で拒否する。Web検索、クライアント実行ツール、通常の履歴Itemや引用を含む通過済み本文は値を保持し、形式やモデル対応の判定を提供元に委ねる。
 
 Hostedは登録済みAgentの指示・ツールを使う。サンプル由来の本文4項目、user／input_text、件数・非空・stream型・metadataの制限を持たず、通常オプションと完全な入力Itemを原値で保持する。`instructions`・`tools`・`agent_reference`・`prompt`、本文直下の`previous_response_id`・`agent_session_id`と、input配列直下の明示的なCode Interpreter Itemは403で拒否する。A2AはJSON-RPC形式と宣言済みRPCメソッドの条件を維持する。
 

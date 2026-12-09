@@ -42,32 +42,73 @@ try {
       // 本文をJSONオブジェクトとして読めない場合だけ、機能の受付条件による403から分けます。
       return invalidBody;
     }
-    // モデル値は再確認せず、コンテナ参照と残るツール条件のために本文を読みます。
     if (body == null) { return invalidBody; }
-    // 内蔵Code Interpreterのコンテナは利用者別に隔離されず、inputからも参照できます。
-    // 配列直下の明示的な呼出しItemだけを拒否し、深い位置や一般のIDを走査しません。
-    var inputItems = body["input"] as JArray;
-    if (inputItems != null && inputItems.Any(item => item.Type == JTokenType.Object
-      && item["type"]?.Type == JTokenType.String && (string)item["type"] == "code_interpreter_call")) { return rejected; }
-    // 受け付けたinputのID・type・ファイルIDやprevious_response_id・promptの参照は、原値で提供元へ渡します。
-    // 本文の参照要素を削除せず、保存済み資源のIDを理由に独自の403へしません。
-    // 後続の保存防止変換だけがstore=false・指定時background=false・conversation=nullへ揃えます。
-    // conversationはResponseのstoreとは別に会話へ入出力を保存するため、指定を解除します。
-    if (body["tools"] != null) {
-      var tools = body["tools"] as JArray;
-      if (tools == null || tools.Any(t => t.Type != JTokenType.Object || (string)t["type"] != "function")) { return rejected; }
+
+    // 共有の上流資格情報では、既存資源の参照を利用者に結び付けて検証できません。
+    if (body.Properties().Any(p => (p.Name == "previous_response_id" || p.Name == "prompt") && p.Value.Type != JTokenType.Null)) { return rejected; }
+
+    var sharedTools = new [] { "code_interpreter", "file_search", "mcp" };
+    var sharedToolItems = new [] { "code_interpreter_call", "mcp_call", "mcp_list_tools", "mcp_approval_request", "mcp_approval_response" };
+    var fileInputs = new [] { "input_file", "input_image", "input_audio", "input_video" };
+    var tools = (body["tools"] as JArray ?? new JArray()).OfType<JObject>().ToList();
+    var inputParts = new List<JObject>();
+    foreach (var item in (body["input"] as JArray ?? new JArray()).OfType<JObject>()) {
+      var itemType = item["type"];
+      var type = itemType?.Type == JTokenType.String ? (string)itemType : null;
+      if (type == "item_reference" || sharedToolItems.Contains(type)
+        || ((itemType == null || itemType.Type == JTokenType.Null) && item["id"] != null && item["id"].Type != JTokenType.Null)) { return rejected; }
+      if (type == "shell_call") {
+        var environmentType = (item["environment"] as JObject)?["type"];
+        if (environmentType?.Type != JTokenType.String || (string)environmentType != "local") { return rejected; }
+      }
+      inputParts.Add(item);
+      if (item["content"] is JArray) { inputParts.AddRange(((JArray)item["content"]).OfType<JObject>()); }
+      if ((type == "function_call_output" || type == "custom_tool_call_output") && item["output"] is JArray) {
+        inputParts.AddRange(((JArray)item["output"]).OfType<JObject>());
+      }
+      if ((type == "tool_search_output" || type == "additional_tools") && item["tools"] is JArray) {
+        tools.AddRange(((JArray)item["tools"]).OfType<JObject>());
+      }
     }
-    // 保存資源を持つ内蔵ツールの明示選択を止め、function指定とfunctionだけのallowed_toolsを受け付けます。
-    // toolsの限定だけで未宣言ツールや過去のツールを選べない保証には依存しません。
+    foreach (var part in inputParts) {
+      var fileId = part["file_id"];
+      if (fileId != null && fileId.Type != JTokenType.Null && part["type"]?.Type == JTokenType.String
+        && fileInputs.Contains((string)part["type"])) { return rejected; }
+    }
+
+    // 受付・選択経路で同じ共有資源制限を使います。型や名前、その他の引数の適否は提供元に委ねます。
+    var namespaceTools = tools.Where(tool => tool["type"]?.Type == JTokenType.String && (string)tool["type"] == "namespace")
+      .SelectMany(tool => (tool["tools"] as JArray ?? new JArray()).OfType<JObject>());
+    var hasLocalShell = false;
+    foreach (var tool in tools.Concat(namespaceTools)) {
+      var type = tool["type"]?.Type == JTokenType.String ? (string)tool["type"] : null;
+      if (sharedTools.Contains(type)) { return rejected; }
+      if (type == "image_generation") {
+        var fileId = (tool["input_image_mask"] as JObject)?["file_id"];
+        if (fileId != null && fileId.Type != JTokenType.Null) { return rejected; }
+      }
+      if (type == "shell") {
+        var environmentType = (tool["environment"] as JObject)?["type"];
+        if (environmentType?.Type != JTokenType.String || (string)environmentType != "local") { return rejected; }
+        hasLocalShell = true;
+      }
+    }
     var choice = body["tool_choice"] as JObject;
-    if (choice != null && (string)choice["type"] != "function") {
-      // 選択対象の種類だけを確認し、名前・modeや空配列の適否は原値を受け取る提供元へ任せます。
-      var selectedTools = choice["tools"] as JArray;
-      if ((string)choice["type"] != "allowed_tools" || selectedTools == null
-        || selectedTools.Any(t => t.Type != JTokenType.Object || t["type"]?.Type != JTokenType.String
-          || (string)t["type"] != "function")) { return rejected; }
+    if (choice != null) {
+      var selectedTools = choice["type"]?.Type == JTokenType.String && (string)choice["type"] == "allowed_tools"
+        ? (choice["tools"] as JArray ?? new JArray()).OfType<JObject>() : new [] { choice };
+      foreach (var tool in selectedTools) {
+        var type = tool["type"]?.Type == JTokenType.String ? (string)tool["type"] : null;
+        if (sharedTools.Contains(type)) { return rejected; }
+        if (type == "shell") {
+          var environment = tool["environment"];
+          var environmentType = (environment as JObject)?["type"];
+          if (!hasLocalShell || (environment != null && environment.Type != JTokenType.Null
+            && (environmentType?.Type != JTokenType.String || (string)environmentType != "local"))) { return rejected; }
+        }
+      }
     }
-    // includeは応答の追加情報を選ぶ指定です。一覧・型は提供元へ任せ、値を保持します。
+    // 通過した本文はここで加工せず、後続の非保存の上書きだけを適用します。
     return accepted;
   }
   if (kind == "hostedAgentPost") {

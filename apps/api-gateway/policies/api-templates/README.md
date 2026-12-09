@@ -73,13 +73,13 @@ Chat Completionsの保存防止はローカル実装・合成検証済みです�
 
 対象Chatは元の本文サイズ・alias・利用枠の処理後、下流へ送る前に[core-chat-store-disabled](../fragments/request/core-chat-store-disabled/core-chat-store-disabled.xml)を呼びます。本文を一度だけJSONオブジェクトとして消費して読み、`store`だけをBooleanのfalseへ揃え、準備した文字列をそのまま`set-body`へ渡します。未指定なら追加し、true・null・別型もfalseへ上書きします。model・messages・stream・その他の値は保持します。オブジェクトを読めない、非オブジェクト・null・本文なしの場合は400・`INVALID_REQUEST_BODY`、`rejected`監査、本文なし・要求ID・`Cache-Control: no-store`で終了します。Responsesの保存防止処理は維持し、Foundry側の設定は変更しません。ChatとResponsesを合わせた関連113件の確認を完了しました（112件成功後、合成宣言不足の対象1件を修正・再実行して成功）。Azure反映・実受入は未確認です。
 
-HTTPの`core-api-target-validation`は、登録モデル一覧とmodelの入力型を提供元に委ねます。共有HTTPテンプレートは`bodyModel`・`textEmbeddings`・`rerank`について、本文サイズ確認後のこの部品の呼び出しを省きます。Responsesはmodelを再確認せず、tools・tool_choice条件とMOD-32のinput条件のために本文を読みます。input内のfile_id・file_ids・vector_store_idsを再帰的に調べる403は撤去します。ResponsesのJSON読取り失敗・非オブジェクト本文・nullは400・`INVALID_REQUEST_BODY`とし、監査`rejected`・応答理由`Invalid request body`、本文なしと要求IDを維持します。Hosted（MOD-37）とA2A（MOD-45）の本文読取り例外・nullも400へ分けます。読めた本文の残る受付条件403と、内部操作JSON不備500は別に扱います。同じ固定接続先・同じAPI形式の未登録モデルは、操作の基本設定、共通認証・利用回数制限・本文サイズ枠を使います。モデル別の差分がないことだけで停止せず、必要な先行モデル設定準備のJSON・model不備400、設定不備500・サイズ超過413、aliasと異なる接続パスの固定URI選択は維持します。
+HTTPの`core-api-target-validation`は、登録モデル一覧とmodelの入力型を提供元に委ねます。共有HTTPテンプレートは`bodyModel`・`textEmbeddings`・`rerank`について、本文サイズ確認後のこの部品の呼び出しを省きます。Responsesは本文を読み、保存済み資源を選ぶ指定と利用者別に分離できないツールの宣言・選択・履歴を確認します。ResponsesのJSON読取り失敗・非オブジェクト本文・nullは400・`INVALID_REQUEST_BODY`とし、監査`rejected`・応答理由`Invalid request body`、本文なしと要求IDを維持します。Hosted（MOD-37）とA2A（MOD-45）の本文読取り例外・nullも400へ分けます。読めた本文の受付条件403と内部操作JSON不備500は別に扱います。同じ固定接続先・同じAPI形式の未登録モデルは、操作の基本設定、共通認証・利用回数制限・本文サイズ枠を使います。先行するモデル設定準備のJSON・model不備400、設定不備500・サイズ超過413、aliasと異なる接続パスの固定URI選択は維持します。
 
 Responsesのメソッド・パスの再確認も撤去し、正式な設定検査とAPIMの操作照合へ任せます。正式登録は引き続き`statelessResponses`・POST `/responses`だけです。部品の直接評価でGETや別URLが残る本文条件に従うことは、Gatewayでその経路を公開する意味ではありません。
 
 現行のResponses処理は、`store:false`を必ず設定し、指定された`conversation`だけをnullへ、`background`だけをfalseへ上書きする方針でローカル実装・合成検証済みです。Conversationへの入出力追加はResponseのstoreとは別の保存なので、conversationの無効化は維持します。backgroundは通常のJSON／SSE方式へ揃え、streamは保持します。未指定のconversation・backgroundは追加しません。
 
-MOD-32の拒否条件に該当せず受け付けた要求では、`previous_response_id`・`prompt`・`conversation_id`は値を変更せず提供元へ渡します。inputの明示item_reference、type未指定／nullのIDだけの要素、内容のある要素のidも加工しません。inputの欠落・型、要素の順序・内容・id・type・call_id・暗号化されたreasoningは保持します。file_id・file_ids・vector_store_idsの存在・値による再帰的な403も撤去し、入力ファイルの指定と引用注釈をそのまま渡します。引用注釈の個別例外は不要になります。これらのID参照や各入力の受付は提供元へ委ねます。toolsのfunction限定を維持し、tool_choiceはMOD-34のfunction選択条件を使います。includeはMOD-33に従い原値で渡します。
+Responsesで通過した要求は、`conversation_id`・`include`・ツール定義・完全な型付きItemのIDや内容・引用注釈を原値で渡します。`previous_response_id`、`prompt`、保存済みItemや入力ファイルへの参照、共有資源を使うツールの拒否条件は[現在のResponses転送と保存防止](../fragments/request/core-api-target-validation/README.md#現在のresponses転送と保存防止)に記載しています。Web検索などの対応可否、ツールの一般的な形式と引数は提供元に委ねます。以下は各変更時点の検証記録です。
 
 Code Interpreter呼出しItemの拒否（MOD-32）はローカル実装・合成検証済みです。Responsesのinput配列直下に、文字列の`type: "code_interpreter_call"`を持つオブジェクトがあれば要求全体を403にします。共有コンテナ・ファイルの参照を、この種類のItemで渡さないための条件です。該当要素を削除して続行する処理ではなく、監査`rejected`／`AUTHORIZATION_DENIED`／403、本文なし、要求IDと`Cache-Control: no-store`で拒否します。深い位置の同名type、typeの欠落・null・別型・大小文字の違いはこの条件では拒否せず、通常のmessage・reasoning・function、一般のid・call_idや引用注釈の保持を維持します。MOD-32時点の関連71件が初回からすべて成功し、失敗・スキップはありません。追加の実C#24対照と親フロー45対照で、共有21条件の403が5条件・200が16条件と他kind3条件を確認し、本文保持・既存の応答／監査・生成XMLの一致も確認しました。続くincludeの透過はMOD-33に従い、この71件を新しいinclude条件の検証成功へ転用しません。Azure未反映、実Foundryでの新条件の受入は未確認です。
 
@@ -89,7 +89,7 @@ Responsesのtool_choiceでallowed_toolsによるfunction選択（MOD-34）はロ
 
 ChatとResponsesのstore=falseは、Gateway経由の今回の応答を保存しない要求指定です。Foundry側の一括保存禁止設定を有効にしたものではなく、Foundry全体の保存禁止を達成したとは扱いません。Responses簡素化と当時の合成検証はMOD-29、Code Interpreter呼出しItemの拒否はMOD-32、includeの透過はMOD-33、続くallowed_toolsのfunction選択はMOD-34に記録しています。MOD-29の113件・MOD-32の71件・MOD-33の73件を、その後の新しい条件の検証結果には転用しません。Azure反映・実受入は別に確認します。
 
-旧MOD-17～25では、参照のnull化・Itemやidの削除・file_idによる403を段階的に検証しました。file_id:null整理時の98件、type未指定／null整理時の97件、明示item_reference整理時の96件は、それぞれ当時の契約に対する結果です。現在はこれらの参照加工・file ID拒否を撤去するため、その成功結果を新契約の成功へ転用しません。旧条件と結果はポリシー一覧と統合試験書の履歴として保持します。
+旧MOD-17～25では、参照のnull化・Itemやidの削除・file_idによる403を段階的に検証しました。file_id:null整理時の98件、type未指定／null整理時の97件、明示item_reference整理時の96件は、それぞれ当時の契約に対する結果です。旧条件と結果はポリシー一覧と統合試験書の履歴として保持します。
 
 `ws/ws.cs`の動的WebSocketモデル選択は、指定modelまたは既存のdefaultModelを使い、登録一覧の内容で拒否しません。defaultModelを持たない固定接続先用の操作では、従来の固定query契約を使います。query単一値・固定queryとの照合、認証と転送先は維持します。Portal・配備前検査用のモデル一覧データを残し、要求の利用可否や監査モデル名の採否には使いません。この一覧拒否の撤去はローカル実装・実C#とBicep生成の関連検証を完了し、Azure反映・実接続は別途確認します。
 

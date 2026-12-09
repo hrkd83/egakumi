@@ -19,7 +19,8 @@ from tests.gateway.publication.test_api_protocols import (
     CSHARP as EXISTING_CSHARP, actual_expression, bound_coverage, configuration,
     a2a_json_rpc_target_cases, dedicated_target_route_cases, hosted_agent_target_cases, json_object_body_failure_cases,
     responses_code_interpreter_input_cases, responses_file_id_null_cases, responses_include_cases,
-    responses_item_reference_cases, responses_tool_choice_cases, responses_untyped_item_reference_cases,
+    responses_item_reference_cases, responses_shared_resource_tool_cases, responses_tool_choice_cases,
+    responses_untyped_item_reference_cases,
 )
 from tests.support.policy_expressions import LIMIT_EXPRESSION, single_expression
 from deployment.helpers.apim_input_contract import input_contracts, render_input_validation_fragment
@@ -579,11 +580,11 @@ class ProfilePolicyTests(unittest.TestCase):
         cases.append(case("alias-chat", config=inference, api="openai-inference-v1", path="/chat/completions",
             headers={"Content-Type": "application/json"}, body={"model": "codex-auto-review", "messages": []}))
         cases.append(case("alias-no-key", **{**alias_base, "key": None}))
-        cases.append(case("alias-saved-file-preserved", **{**alias_base, "body": {**alias_body,
+        cases.append(case("alias-reject-saved-file", **{**alias_base, "body": {**alias_body,
                           "input": [{"type": "input_file", "file_id": "synthetic-file"}]},
                           "applyStatelessNormalization": True}))
         cases.append(case("alias-reject-forbidden-tools", **{**alias_base, "body": {**alias_body,
-                          "tools": [{"type": "web_search"}]}}))
+                          "tools": [{"type": "code_interpreter"}]}}))
         cls.stateless_reference_cases = {}
         reference_variants = (
             ("absent", False, None, {}), ("string", True, "synthetic-reference", {"store": True}),
@@ -611,14 +612,15 @@ class ProfilePolicyTests(unittest.TestCase):
                 expected = {**copy.deepcopy(body), "model": effective, "store": False}
                 if 'conversation' in fields:
                     expected['conversation'] = None
-                cls.stateless_reference_cases[identifier] = (body, expected)
+                status = 403 if fields.get('previous_response_id') is not None else 200
+                cls.stateless_reference_cases[identifier] = (body, expected, status)
                 cases.append(case(identifier, **{**alias_base, "body": body, "applyStatelessNormalization": True}))
         cls.conversation_id_cases = {}
         for label, present, value, store_patch in reference_variants:
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), "model": requested, **store_patch,
-                        "previous_response_id": "synthetic-response", "conversation": {"id": "synthetic-conversation"}}
+                        "previous_response_id": None, "conversation": {"id": "synthetic-conversation"}}
                 if present:
                     body['conversation_id'] = value
                 expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
@@ -630,12 +632,10 @@ class ProfilePolicyTests(unittest.TestCase):
         template = {'id': 'synthetic-template', 'version': '1', 'variables': {
             'document': {'type': 'input_file', 'file_id': 'synthetic-file'}, 'label': 'synthetic'}}
         prompt_inputs = []
-        all_references = {'previous_response_id': 'synthetic-response',
-                          'conversation': {'id': 'synthetic-conversation'},
-                          'conversation_id': {'id': 'synthetic-legacy-conversation'}}
+        conversation_patch = {'conversation': {'id': 'synthetic-conversation'}}
         for label, present, value, store_patch in reference_variants:
-            prompt_inputs.append((label, present, value, all_references, store_patch))
-        prompt_inputs.append(('saved-file-variables', True, template, all_references, {'store': True}))
+            prompt_inputs.append((label, present, value, conversation_patch, store_patch))
+        prompt_inputs.append(('saved-file-variables', True, template, conversation_patch, {'store': True}))
         for label, other_fields in (
             ('prompt-only', {}), ('prompt-previous', {'previous_response_id': 'synthetic-response'}),
             ('prompt-conversation', {'conversation': 'synthetic-conversation'}),
@@ -652,7 +652,8 @@ class ProfilePolicyTests(unittest.TestCase):
                 if 'conversation' in expected:
                     expected['conversation'] = None
                 identifier = 'responses-prompt-normalization-' + model_label + '-' + label
-                cls.prompt_normalization_cases[identifier] = (body, expected)
+                status = 403 if value is not None or other_fields.get('previous_response_id') is not None else 200
+                cls.prompt_normalization_cases[identifier] = (body, expected, status)
                 cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.background_normalization_cases = {}
         for label, present, value in (('absent', False, None), ('true', True, True), ('false', True, False),
@@ -662,7 +663,7 @@ class ProfilePolicyTests(unittest.TestCase):
                 for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                           ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                     body = {**copy.deepcopy(alias_body), 'model': requested, 'stream': stream, 'store': True,
-                            **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template)}
+                            **copy.deepcopy(conversation_patch)}
                     if present:
                         body['background'] = value
                     expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
@@ -684,7 +685,7 @@ class ProfilePolicyTests(unittest.TestCase):
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
-                        **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template)}
+                        **copy.deepcopy(conversation_patch)}
                 if present:
                     body['input'] = copy.deepcopy(value)
                 else:
@@ -695,26 +696,26 @@ class ProfilePolicyTests(unittest.TestCase):
                 cls.responses_input_preservation_cases[identifier] = (body, expected)
                 cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.item_reference_normalization_cases = {}
-        for label, original_input, expected_input in responses_item_reference_cases():
+        for label, original_input, status in responses_item_reference_cases():
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'input': original_input,
-                        'store': True, 'background': True, **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template)}
-                expected = {**copy.deepcopy(body), 'model': effective, 'input': expected_input, 'store': False,
+                        'store': True, 'background': True, **copy.deepcopy(conversation_patch)}
+                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-item-reference-normalization-' + model_label + '-' + label
-                cls.item_reference_normalization_cases[identifier] = (body, expected)
+                cls.item_reference_normalization_cases[identifier] = (body, expected, status)
                 cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.untyped_item_reference_cases = {}
-        for label, original_input, expected_input in responses_untyped_item_reference_cases():
+        for label, original_input, status in responses_untyped_item_reference_cases():
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'input': original_input,
-                        'store': True, 'background': True, **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template)}
-                expected = {**copy.deepcopy(body), 'model': effective, 'input': expected_input, 'store': False,
+                        'store': True, 'background': True, **copy.deepcopy(conversation_patch)}
+                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-untyped-item-reference-' + model_label + '-' + label
-                cls.untyped_item_reference_cases[identifier] = (body, expected)
+                cls.untyped_item_reference_cases[identifier] = (body, expected, status)
                 cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.responses_file_id_cases = {}
         cls.responses_include_cases = {}
@@ -722,7 +723,7 @@ class ProfilePolicyTests(unittest.TestCase):
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
-                        **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template), **fields}
+                        **copy.deepcopy(conversation_patch), **fields}
                 expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-include-' + model_label + '-' + label
@@ -744,7 +745,7 @@ class ProfilePolicyTests(unittest.TestCase):
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
-                        **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template),
+                        **copy.deepcopy(conversation_patch),
                         'include': ['synthetic.include'], **fields}
                 expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
                             'background': False, 'conversation': None}
@@ -763,16 +764,16 @@ class ProfilePolicyTests(unittest.TestCase):
             cases.append(case(identifier, config=configured, api='openai-inference-v1', operation='chat-completions',
                               path='/chat/completions', headers={'Content-Type': 'application/json'}, body=body,
                               applyStatelessNormalization=True))
-        cls.responses_code_interpreter_cases = {}
-        for label, fields, status in responses_code_interpreter_input_cases():
+        cls.responses_shared_resource_cases = {}
+        for label, fields, status in (*responses_code_interpreter_input_cases(), *responses_shared_resource_tool_cases()):
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
-                        **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template), **fields}
+                        **copy.deepcopy(conversation_patch), **fields}
                 expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
                             'background': False, 'conversation': None}
-                identifier = 'responses-code-interpreter-' + model_label + '-' + label
-                cls.responses_code_interpreter_cases[identifier] = (body, expected, status == 200, 1)
+                identifier = 'responses-shared-resource-' + model_label + '-' + label
+                cls.responses_shared_resource_cases[identifier] = (body, expected, status == 200, 1)
                 cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             configured = copy.deepcopy(inference)
@@ -782,7 +783,7 @@ class ProfilePolicyTests(unittest.TestCase):
                                'container_id': 'synthetic-container'}], 'store': True}
             identifier = 'other-kind-code-interpreter-scope-' + kind
             expected = {**body, 'store': False} if kind == 'bodyModel' else body
-            cls.responses_code_interpreter_cases[identifier] = (body, expected, True, 0)
+            cls.responses_shared_resource_cases[identifier] = (body, expected, True, 0)
             cases.append(case(identifier, config=configured, api='openai-inference-v1', operation='chat-completions',
                               path='/chat/completions', headers={'Content-Type': 'application/json'}, body=body,
                               applyStatelessNormalization=True))
@@ -790,7 +791,7 @@ class ProfilePolicyTests(unittest.TestCase):
             for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
                                                       ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
                 body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
-                        **copy.deepcopy(all_references), 'prompt': copy.deepcopy(template), **fields}
+                        **copy.deepcopy(conversation_patch), **fields}
                 expected = {**copy.deepcopy(body), 'model': effective, **expected_fields, 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-file-id-null-' + model_label + '-' + label
@@ -1496,29 +1497,33 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             self.assertTrue(self.results[name]["targetAllowed"], name)
             self.assertEqual(json.loads(self.results[name]["bodyAfter"])["model"], "unknown-alias" if name == "alias-unknown" else "codex-auto-review")
 
-    def test_previous_response_id_is_preserved_and_conversation_is_cleared_in_the_body_rewrite(self):
-        for identifier, (original, expected) in self.stateless_reference_cases.items():
-            with self.subTest(case=identifier):
-                result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
-                    self.assertTrue(result[stage]['allowed'], stage)
-                self.assertTrue(result['targetAllowed'])
-                self.assertEqual(result['targetBodyReads'], 1)
-                self.assertEqual(result['statelessBodyReads'], 1)
-                self.assertEqual(result['statelessConsumingReads'], 1)
-                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
-                actual = json.loads(result['bodyAfter'])
-                self.assertEqual(actual, expected)
-                if 'previous_response_id' in original:
-                    self.assertEqual(actual['previous_response_id'], original['previous_response_id'])
-                else:
-                    self.assertNotIn('previous_response_id', actual)
-                if 'conversation' in original:
-                    self.assertIsNone(actual['conversation'])
-                else:
-                    self.assertNotIn('conversation', actual)
+    def assert_stateless_target_result(self, result, original, expected, status):
+        for stage in ('profile', 'decision', 'limits'):
+            self.assertTrue(result[stage]['allowed'], stage)
+        allowed = status == 200
+        code = 'TARGET_ALLOWED' if allowed else 'AUTHORIZATION_DENIED'
+        self.assertEqual(result['targetDecision'], {'allowed': allowed, 'status': status, 'code': code})
+        self.assertEqual(result['targetBodyReads'], 1)
+        self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
+        if allowed:
+            self.assertNotIn('targetRejection', result)
+            self.assertEqual(result['statelessBodyReads'], 1)
+            self.assertEqual(result['statelessConsumingReads'], 1)
+            self.assertEqual(json.loads(result['bodyAfter']), expected)
+        else:
+            self.assertEqual(result['targetRejection'], {'phase': 'rejected', 'code': code,
+                'auditStatus': 403, 'status': 403, 'reason': 'API target is not authorized',
+                'requestIdHeader': 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'})
+            self.assertNotIn('statelessBodyReads', result)
+            self.assertNotIn('chatBodyReads', result)
+            self.assertEqual(result['bodyAfter'], result['bodyBeforeNormalization'])
 
-    def test_conversation_id_and_previous_response_id_are_preserved_while_conversation_is_cleared(self):
+    def test_previous_response_selection_is_rejected_and_conversation_is_cleared_on_accepted_requests(self):
+        for identifier, (original, expected, status) in self.stateless_reference_cases.items():
+            with self.subTest(case=identifier):
+                self.assert_stateless_target_result(self.results[identifier], original, expected, status)
+
+    def test_conversation_id_passes_while_conversation_is_cleared(self):
         for identifier, (original, expected) in self.conversation_id_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
@@ -1531,25 +1536,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
                 self.assertEqual(json.loads(result['bodyAfter']), expected)
 
-    def test_prompt_and_all_its_variables_are_preserved_without_changing_other_fields(self):
-        for identifier, (original, expected) in self.prompt_normalization_cases.items():
+    def test_saved_prompt_selection_is_rejected_and_null_prompt_passes(self):
+        for identifier, (original, expected, status) in self.prompt_normalization_cases.items():
             with self.subTest(case=identifier):
-                result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
-                    self.assertTrue(result[stage]['allowed'], stage)
-                self.assertTrue(result['targetAllowed'])
-                self.assertEqual(result['targetBodyReads'], 1)
-                self.assertEqual(result['statelessBodyReads'], 1)
-                self.assertEqual(result['statelessConsumingReads'], 1)
-                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
-                actual = json.loads(result['bodyAfter'])
-                self.assertEqual(actual, expected)
-                if 'prompt' in original:
-                    self.assertEqual(actual['prompt'], original['prompt'])
-                    if isinstance(original['prompt'], dict) and 'variables' in original['prompt']:
-                        self.assertEqual(actual['prompt']['variables'], original['prompt']['variables'])
-                else:
-                    self.assertNotIn('prompt', actual)
+                self.assert_stateless_target_result(self.results[identifier], original, expected, status)
 
     def test_background_is_false_when_present_and_stream_is_preserved(self):
         for identifier, (original, expected) in self.background_normalization_cases.items():
@@ -1588,35 +1578,15 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 else:
                     self.assertNotIn('input', actual)
 
-    def test_direct_reference_items_and_complete_items_are_preserved(self):
-        for identifier, (original, expected) in self.item_reference_normalization_cases.items():
+    def test_direct_references_are_rejected_while_complete_items_pass(self):
+        for identifier, (original, expected, status) in self.item_reference_normalization_cases.items():
             with self.subTest(case=identifier):
-                result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
-                    self.assertTrue(result[stage]['allowed'], stage)
-                self.assertTrue(result['targetAllowed'])
-                self.assertEqual(result['targetBodyReads'], 1)
-                self.assertEqual(result['statelessBodyReads'], 1)
-                self.assertEqual(result['statelessConsumingReads'], 1)
-                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
-                actual = json.loads(result['bodyAfter'])
-                self.assertEqual(actual, expected)
-                self.assertEqual(actual['input'], original['input'])
+                self.assert_stateless_target_result(self.results[identifier], original, expected, status)
 
-    def test_untyped_id_only_items_and_content_items_keep_id_type_and_content(self):
-        for identifier, (original, expected) in self.untyped_item_reference_cases.items():
+    def test_untyped_item_ids_are_rejected_while_typed_complete_items_pass(self):
+        for identifier, (original, expected, status) in self.untyped_item_reference_cases.items():
             with self.subTest(case=identifier):
-                result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
-                    self.assertTrue(result[stage]['allowed'], stage)
-                self.assertTrue(result['targetAllowed'])
-                self.assertEqual(result['targetBodyReads'], 1)
-                self.assertEqual(result['statelessBodyReads'], 1)
-                self.assertEqual(result['statelessConsumingReads'], 1)
-                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
-                actual = json.loads(result['bodyAfter'])
-                self.assertEqual(actual, expected)
-                self.assertEqual(actual['input'], original['input'])
+                self.assert_stateless_target_result(self.results[identifier], original, expected, status)
 
     def test_chat_store_is_false_after_alias_with_one_consuming_read_and_other_fields_preserved(self):
         for identifier,(original,expected) in self.chat_store_cases.items():
@@ -1682,7 +1652,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         self.assertEqual(failure.find('return-response/set-status').attrib,{'code':'400','reason':'Invalid request body'})
         self.assertEqual(chat.find('when/set-body').text.strip(),'@((string)context.Variables["gatewayChatRequestBody"])')
 
-    def test_file_references_and_include_are_preserved_with_existing_tool_rejections_and_scope(self):
+    def test_saved_file_references_are_rejected_while_other_fields_and_operations_keep_their_behavior(self):
         for identifier, (original, expected, allowed, target_reads) in self.responses_file_id_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
@@ -1734,26 +1704,19 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                     self.assertNotIn('statelessBodyReads', result)
                     self.assertEqual(json.loads(result['bodyAfter']), expected)
 
-    def test_code_interpreter_rejection_preserves_wire_body_and_skips_alias_and_storage_rewrites(self):
-        for identifier, (original, expected, allowed, target_reads) in self.responses_code_interpreter_cases.items():
+    def test_shared_tool_rejections_preserve_wire_body_and_skip_alias_and_storage_rewrites(self):
+        for identifier, (original, expected, allowed, target_reads) in self.responses_shared_resource_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
-                    self.assertTrue(result[stage]['allowed'], stage)
-                self.assertEqual(result['targetAllowed'], allowed)
-                self.assertEqual(result['targetBodyReads'], target_reads)
-                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
-                if allowed and target_reads:
-                    self.assertEqual(result['statelessBodyReads'], 1)
-                    self.assertEqual(result['statelessConsumingReads'], 1)
-                    self.assertEqual(json.loads(result['bodyAfter']), expected)
-                elif not allowed:
-                    self.assertNotIn('statelessBodyReads', result)
-                    self.assertNotIn('chatBodyReads', result)
-                    self.assertEqual(json.loads(result['bodyAfter']), original)
-                    self.assertEqual(result['bodyAfter'], result['bodyBeforeNormalization'])
+                if target_reads:
+                    self.assert_stateless_target_result(result, original, expected, 200 if allowed else 403)
                 else:
+                    for stage in ('profile', 'decision', 'limits'):
+                        self.assertTrue(result[stage]['allowed'], stage)
+                    self.assertTrue(result['targetAllowed'])
+                    self.assertEqual(result['targetBodyReads'], 0)
+                    self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
                     self.assertNotIn('statelessBodyReads', result)
                     self.assertEqual(json.loads(result['bodyAfter']), expected)
         inbound = ET.parse(CORE / 'apps/api-gateway/policies/api-templates/rest/rest.xml').find('inbound')
@@ -2084,10 +2047,9 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(result['bodyAfter'], original)
         for name in ('alias-default', 'responses-tool-schema', 'future-gpt-responses-create'):
             self.assertEqual(self.results[name]['targetBodyReads'], 1, name)
-        self.assertTrue(self.results['alias-saved-file-preserved']['targetAllowed'])
-        self.assertEqual(json.loads(self.results['alias-saved-file-preserved']['bodyAfter']),
-                         {**self.alias_body, 'model':'gpt-5.6-luna', 'store':False,
-                          'input':[{'type':'input_file','file_id':'synthetic-file'}]})
+        self.assertFalse(self.results['alias-reject-saved-file']['targetAllowed'])
+        self.assertEqual(self.results['alias-reject-saved-file']['bodyAfter'],
+                         self.results['alias-reject-saved-file']['bodyBeforeNormalization'])
         self.assertFalse(self.results['alias-reject-forbidden-tools']['targetAllowed'])
         self.assertEqual(self.results['alias-wire-overflow']['profile']['status'], 413)
         self.assertEqual(self.results['alias-profile-overflow']['limits']['status'], 413)

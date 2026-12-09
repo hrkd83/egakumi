@@ -441,17 +441,17 @@ def responses_code_interpreter_input_cases():
         ('mixed-non-object', [None, 1, 'synthetic', [call], call], 403),
         ('ordinary-items', [message, {'type': 'reasoning', 'id': 'synthetic-reasoning',
                                     'encrypted_content': 'synthetic-encrypted', 'summary': []},
-                            function, output, {'type': 'item_reference', 'id': 'synthetic-reference'},
-                            {'id': 'synthetic-client-id', 'content': 'synthetic'},
-                            {'type': 'input_file', 'file_id': 'synthetic-file'}], 200),
+                            function, output,
+                            {'type': 'message', 'id': 'synthetic-client-id', 'role': 'user', 'content': 'synthetic'},
+                            {'type': 'input_file', 'filename': 'synthetic.txt', 'file_data': 'c3ludGhldGlj'}], 200),
         ('empty-array', [], 200),
         ('nested-extension', [{**message, 'provider_extension': call}], 200),
         ('nested-content', [{**message, 'content': [call]}], 200),
         ('nested-array', [[call]], 200),
         ('function-output', [{**output, 'output': call}], 200),
         ('non-array-object', call, 200),
-        ('type-missing', [{'id': 'synthetic-code-call', 'container_id': 'synthetic-container'}], 200),
-        ('type-null', [{**call, 'type': None}], 200),
+        ('type-missing', [{'container_id': 'synthetic-container'}], 200),
+        ('type-null', [{'type': None, 'container_id': 'synthetic-container'}], 200),
         ('type-boolean', [{**call, 'type': True}], 200),
         ('type-number', [{**call, 'type': 1}], 200),
         ('type-array', [{**call, 'type': ['code_interpreter_call']}], 200),
@@ -483,7 +483,8 @@ def responses_include_cases():
                                              'reasoning.encrypted_content', 'message.output_text.logprobs']}, 200),
         ('allowed-tools', {'include': ['synthetic.include'], 'tools': [{'type': 'function', 'name': 'synthetic_tool'}],
                            'tool_choice': {'type': 'function', 'name': 'synthetic_tool'}}, 200),
-        ('forbidden-tools', {'include': ['file_search_call.results'], 'tools': [{'type': 'web_search'}]}, 403),
+        ('web-search', {'include': ['web_search_call.action.sources'], 'tools': [{'type': 'web_search'}]}, 200),
+        ('shared-file-search', {'include': ['file_search_call.results'], 'tools': [{'type': 'file_search'}]}, 403),
         ('forbidden-tool-choice', {'include': None, 'tool_choice': {'type': 'code_interpreter'}}, 403),
         ('code-interpreter-input', {'include': {'selection': ['synthetic.include']},
                                     'input': [{'type': 'code_interpreter_call', 'container_id': 'synthetic-container'}]}, 403),
@@ -492,7 +493,7 @@ def responses_include_cases():
 
 
 def responses_tool_choice_cases():
-    """allowed_tools内のfunctionだけを許可し、名前・mode・原値保持を実式で対照する。"""
+    """共有資源を参照する明示選択と、提供元へ原値で渡す選択を対照する。"""
     function = {'type': 'function', 'name': 'synthetic_tool'}
     choice = {'type': 'allowed_tools', 'mode': 'auto', 'tools': [function]}
     cases = [('absent', {}, 200)]
@@ -508,14 +509,16 @@ def responses_tool_choice_cases():
         ('function-raw-fields', {'tool_choice': {'type': 'function', 'name': None, 'mode': 1,
             'tools': [{'type': 'mcp'}], 'provider_extension': {'type': 'code_interpreter'}}}, 200),
     ])
-    for label, fields in (
-        ('missing', {}), ('null', {'type': None}), ('number', {'type': 1}),
-        ('boolean', {'type': True}), ('array', {'type': ['function']}),
-        ('object', {'type': {'name': 'function'}}), ('empty', {'type': ''}),
-        ('different-case', {'type': 'Allowed_Tools'}), ('builtin', {'type': 'code_interpreter'}),
-        ('mcp', {'type': 'mcp'}), ('unknown', {'type': 'synthetic_choice'}),
+    for label, fields, status in (
+        ('missing', {}, 200), ('null', {'type': None}, 200), ('number', {'type': 1}, 200),
+        ('boolean', {'type': True}, 200), ('array', {'type': ['function']}, 200),
+        ('object', {'type': {'name': 'function'}}, 200), ('empty', {'type': ''}, 200),
+        ('different-case', {'type': 'Allowed_Tools'}, 200),
+        ('unknown', {'type': 'synthetic_choice'}, 200), ('web-search', {'type': 'web_search'}, 200),
+        ('code-interpreter', {'type': 'code_interpreter'}, 403),
+        ('file-search', {'type': 'file_search'}, 403), ('mcp', {'type': 'mcp'}, 403),
     ):
-        cases.append(('object-type-' + label, {'tool_choice': fields}, 403))
+        cases.append(('object-type-' + label, {'tool_choice': fields}, status))
     cases.extend([
         ('allowed-one', {'tool_choice': choice}, 200),
         ('allowed-empty', {'tool_choice': {**choice, 'tools': []}}, 200),
@@ -535,25 +538,25 @@ def responses_tool_choice_cases():
         ('allowed-raw-fields', {'tool_choice': {**choice, 'provider_extension': {'type': 'mcp'},
             'tools': [{'type': 'function', 'name': {'synthetic': ['tool']}, 'mode': None,
                        'provider_extension': {'type': 'code_interpreter'}}]}}, 200),
-        ('allowed-tools-missing', {'tool_choice': {'type': 'allowed_tools', 'mode': 'auto'}}, 403),
+        ('allowed-tools-missing', {'tool_choice': {'type': 'allowed_tools', 'mode': 'auto'}}, 200),
     ])
     for label, value in (('null', None), ('string', 'synthetic'), ('number', 1),
                          ('boolean', False), ('object', function)):
-        cases.append(('allowed-tools-' + label, {'tool_choice': {**choice, 'tools': value}}, 403))
+        cases.append(('allowed-tools-' + label, {'tool_choice': {**choice, 'tools': value}}, 200))
     for label, value in (('null', None), ('string', 'synthetic'), ('number', 1),
                          ('boolean', False), ('array', [function])):
-        cases.append(('allowed-item-' + label, {'tool_choice': {**choice, 'tools': [function, value]}}, 403))
+        cases.append(('allowed-item-' + label, {'tool_choice': {**choice, 'tools': [function, value]}}, 200))
     cases.append(('allowed-item-type-missing', {'tool_choice': {**choice,
-                  'tools': [function, {'name': 'synthetic_tool'}]}}, 403))
-    for label, value in (
-        ('null', None), ('number', 1), ('boolean', True), ('array', ['function']),
-        ('object', {'name': 'function'}), ('different-case', 'Function'),
-        ('whitespace', ' function '), ('unknown', 'synthetic_tool_type'),
-        ('code-interpreter', 'code_interpreter'), ('web-search', 'web_search'),
-        ('file-search', 'file_search'), ('mcp', 'mcp'),
+                  'tools': [function, {'name': 'synthetic_tool'}]}}, 200))
+    for label, value, status in (
+        ('null', None, 200), ('number', 1, 200), ('boolean', True, 200), ('array', ['function'], 200),
+        ('object', {'name': 'function'}, 200), ('different-case', 'Function', 200),
+        ('whitespace', ' function ', 200), ('unknown', 'synthetic_tool_type', 200),
+        ('web-search', 'web_search', 200), ('code-interpreter', 'code_interpreter', 403),
+        ('file-search', 'file_search', 403), ('mcp', 'mcp', 403),
     ):
         cases.append(('allowed-item-type-' + label, {'tool_choice': {**choice,
-                      'tools': [function, {'type': value, 'name': 'synthetic_tool'}]}}, 403))
+                      'tools': [function, {'type': value, 'name': 'synthetic_tool'}]}}, status))
     cases.extend([
         ('allowed-mixed-builtin-first', {'tool_choice': {**choice,
             'tools': [{'type': 'code_interpreter'}, function]}}, 403),
@@ -563,13 +566,65 @@ def responses_tool_choice_cases():
             'tools': [{'type': 'function', 'name': 'synthetic_undeclared_tool'}]}, 'tools': [function]}, 200),
         ('declared-mcp', {'tool_choice': choice, 'tools': [function,
             {'type': 'mcp', 'server_label': 'synthetic_server'}]}, 403),
-        ('declared-null', {'tool_choice': choice, 'tools': None}, 403),
+        ('declared-null', {'tool_choice': choice, 'tools': None}, 200),
         ('code-interpreter-input', {'tool_choice': choice,
             'input': [{'type': 'code_interpreter_call', 'container_id': 'synthetic-container'}]}, 403),
         ('nested-code-interpreter', {'tool_choice': choice, 'input': [{'type': 'function_call_output',
             'call_id': 'synthetic-call', 'output': {'type': 'code_interpreter_call',
                                                   'container_id': 'synthetic-container'}}]}, 200),
     ])
+    return [(label, copy.deepcopy(fields), status) for label, fields, status in cases]
+
+
+def responses_shared_resource_tool_cases():
+    """公開ツールと、宣言・選択・履歴に含まれる共有資源の条件を対照する。"""
+    web_search = {'type': 'web_search', 'external_web_access': False}
+    local_shell = {'type': 'shell', 'environment': {'type': 'local'}}
+    saved_file_mask = {'type': 'image_generation', 'input_image_mask': {'file_id': 'synthetic-file'}}
+    namespace = {'type': 'namespace', 'name': 'synthetic_namespace'}
+    tool_cases = [
+        ('web-search', web_search, 200),
+        ('web-search-preview', {'type': 'web_search_preview'}, 200),
+        ('unknown', {'type': 'synthetic_provider_tool', 'file_id': 'synthetic-extension'}, 200),
+        ('local-shell', local_shell, 200),
+        ('shell-without-environment', {'type': 'shell'}, 403),
+        ('shell-with-container', {'type': 'shell', 'environment': {'type': 'container_auto'}}, 403),
+        ('code-interpreter', {'type': 'code_interpreter'}, 403),
+        ('file-search', {'type': 'file_search'}, 403),
+        ('mcp', {'type': 'mcp'}, 403),
+        ('image-mask-id', saved_file_mask, 403),
+        ('image-mask-url', {'type': 'image_generation', 'input_image_mask': {
+            'file_id': None, 'image_url': 'https://example.com/synthetic-mask.png'}}, 200),
+        ('namespace-local', {**namespace, 'tools': [local_shell]}, 200),
+        ('namespace-shared', {**namespace, 'tools': [web_search, {'type': 'file_search'}]}, 403),
+    ]
+    cases = []
+    for label, tool, status in tool_cases:
+        cases.append(('declared-' + label, {'tools': [tool]}, status))
+        for item_type in ('tool_search_output', 'additional_tools'):
+            cases.append((item_type + '-' + label, {'input': [{'type': item_type, 'tools': [tool]}]}, status))
+    cases.extend([
+        ('malformed-tools', {'tools': {'type': 'code_interpreter'}}, 200),
+        ('malformed-tool-items', {'tools': [None, 'synthetic', {'type': ['mcp']}]}, 200),
+        # namespaceの要素にさらにnamespaceを入れた未対応形式は提供元へ渡す。
+        ('nested-namespace', {'tools': [{**namespace, 'tools': [{**namespace,
+            'tools': [{'type': 'mcp'}]}]}]}, 200),
+        ('shell-choice-without-local', {'tool_choice': {'type': 'shell'}}, 403),
+        ('shell-choice-with-local', {'tool_choice': {'type': 'shell'}, 'tools': [local_shell]}, 200),
+        ('allowed-shell-choice-without-local', {'tool_choice': {'type': 'allowed_tools',
+            'mode': 'required', 'tools': [{'type': 'shell'}]}}, 403),
+        ('allowed-shell-choice-with-local', {'tool_choice': {'type': 'allowed_tools',
+            'mode': 'required', 'tools': [{'type': 'shell'}]},
+            'input': [{'type': 'additional_tools', 'tools': [local_shell]}]}, 200),
+        ('local-shell-call', {'input': [{'type': 'shell_call', 'environment': {'type': 'local'}}]}, 200),
+        ('hosted-shell-call', {'input': [{'type': 'shell_call',
+            'environment': {'type': 'container_reference'}}]}, 403),
+        ('shell-call-without-environment', {'input': [{'type': 'shell_call'}]}, 403),
+        ('function-output-extension', {'input': [{'type': 'function_call_output',
+            'output': {'type': 'mcp_call', 'tools': [{'type': 'file_search'}]}}]}, 200),
+    ])
+    for item_type in ('mcp_call', 'mcp_list_tools', 'mcp_approval_request', 'mcp_approval_response'):
+        cases.append((item_type, {'input': [{'type': item_type}]}, 403))
     return [(label, copy.deepcopy(fields), status) for label, fields, status in cases]
 
 
@@ -928,7 +983,7 @@ def dedicated_target_route_cases():
 
 
 def responses_item_reference_cases():
-    """明示参照・完全Items・深いデータを、すべて元の順序と値で渡す合成例。"""
+    """保存済みItemの明示参照と、完全な入力Itemを対照する。"""
     reference = {'type': 'item_reference', 'id': 'synthetic-reference'}
     message = {'type': 'message', 'id': 'synthetic-message', 'role': 'assistant', 'phase': 'commentary',
                'content': [{'type': 'output_text', 'text': 'synthetic text'}]}
@@ -941,34 +996,36 @@ def responses_item_reference_cases():
               'output': 'synthetic output'}
     nested = {**message, 'provider_extension': {'type': 'item_reference', 'id': 'synthetic-nested-reference'}}
     omitted = {'id': 'synthetic-type-omitted'}
-    other_types = [{'type': None, 'id': 'synthetic-null-type'}, {'type': 1, 'id': 'synthetic-number-type'},
+    other_types = [{'type': 1, 'id': 'synthetic-number-type'},
                    {'type': ['item_reference'], 'id': 'synthetic-array-type'}]
     different_case = {'type': 'Item_Reference', 'id': 'synthetic-different-case'}
     cases = [
-        ('mixed', [reference, message, reference, reasoning, call, output, reference, final_message]),
-        ('first', [reference, message]), ('middle', [message, reference, reasoning]),
-        ('last', [message, reference]), ('consecutive', [message, reference, reference, reasoning]),
-        ('all', [reference, reference]), ('empty', []), ('nested', [reference, nested]),
-        ('type-omitted', [reference, omitted]), ('other-types', [reference, *other_types]),
-        ('different-case', [reference, different_case]),
-        ('non-object-items', [reference, None, 1, 'synthetic']),
-        ('non-array-object', reference), ('non-array-string', 'synthetic'),
-        ('non-array-null', None), ('non-array-number', 1),
+        ('mixed', [reference, message, reference, reasoning, call, output, reference, final_message], 403),
+        ('first', [reference, message], 403), ('middle', [message, reference, reasoning], 403),
+        ('last', [message, reference], 403), ('consecutive', [message, reference, reference, reasoning], 403),
+        ('all', [reference, reference], 403), ('empty', [], 200), ('nested', [nested], 200),
+        ('type-omitted', [omitted], 403), ('other-types', other_types, 200),
+        ('different-case', [different_case], 200),
+        ('non-object-items', [None, 1, 'synthetic'], 200),
+        ('complete-items', [message, reasoning, call, output, final_message], 200),
+        ('non-array-object', reference, 200), ('non-array-string', 'synthetic', 200),
+        ('non-array-null', None, 200), ('non-array-number', 1, 200),
     ]
-    return [(label, copy.deepcopy(original), copy.deepcopy(original)) for label, original in cases]
+    return [(label, copy.deepcopy(original), status) for label, original, status in cases]
 
 
 def responses_untyped_item_reference_cases():
-    """type欠落/nullを含むid・本文・call_id・深い同名項目の原値保持を対照する。"""
+    """type欠落・nullの非null IDを拒否し、完全な型付きItemを保持する。"""
     cases = []
     id_values = [('string', 'synthetic-id'), ('empty', ''), ('whitespace', ' \t'), ('null', None),
                  ('number', 1), ('boolean', True), ('array', ['synthetic-id']), ('object', {'id': 'synthetic-id'})]
     for type_label, type_fields in (('missing', {}), ('null', {'type': None})):
         for id_label, id_value in id_values:
             item = {'id': id_value, **type_fields}
-            cases.append((type_label + '-id-only-' + id_label, [item]))
+            cases.append((type_label + '-id-only-' + id_label, [item], 200 if id_value is None else 403))
             content = {'content': 'synthetic body', 'vendor_extension': {'id': 'synthetic-deep-id', 'type': 'item_reference'}}
-            cases.append((type_label + '-with-content-' + id_label, [{**item, **content}]))
+            cases.append((type_label + '-with-content-' + id_label, [{**item, **content}],
+                          200 if id_value is None else 403))
     untyped_items = [
         {'id': 'synthetic-message', 'role': 'assistant', 'phase': 'final_answer',
          'content': [{'type': 'output_text', 'text': 'synthetic'}]},
@@ -987,25 +1044,26 @@ def responses_untyped_item_reference_cases():
                    {'id': 'synthetic-object-type', 'type': {'vendor': 'item_reference'}}]
     no_id = [{'content': 'synthetic'}, {'type': None, 'content': 'synthetic'}]
     cases.extend([
-        ('untyped-content-items', untyped_items),
-        ('null-type-content-items', [{'type': None, **item} for item in untyped_items]),
-        ('unknown-property', [{'id': 'synthetic-outer', 'vendor': {'id': 'synthetic-deep', 'type': None}}]),
+        ('untyped-content-items', untyped_items, 403),
+        ('null-type-content-items', [{'type': None, **item} for item in untyped_items], 403),
+        ('unknown-property', [{'id': 'synthetic-outer', 'vendor': {'id': 'synthetic-deep', 'type': None}}], 403),
         ('null-other-properties', [{'id': 'synthetic-id', 'content': None},
                                    {'id': 'synthetic-id', 'type': None, 'content': None},
                                    {'id': 'synthetic-id', 'vendor': None},
-                                   {'id': 'synthetic-id', 'type': None, 'vendor': None}]),
-        ('case-sensitive-id', [{'ID': 'synthetic-upper'}, {'id': 'synthetic-lower', 'ID': 'synthetic-upper'}]),
-        ('no-id', no_id),
-        ('adjacent-mixed', [explicit, reference, null_reference, typed_message, untyped_items[0], null_reference, deep]),
-        ('all-references', [explicit, reference, null_reference]),
-        ('other-typed', other_types), ('non-array-untyped', reference),
-        ('non-array-null-type', {'id': 'synthetic-id', 'type': None, 'content': 'synthetic'}),
+                                   {'id': 'synthetic-id', 'type': None, 'vendor': None}], 403),
+        ('case-sensitive-id', [{'ID': 'synthetic-upper'}], 200),
+        ('no-id', no_id, 200),
+        ('adjacent-mixed', [explicit, reference, null_reference, typed_message, untyped_items[0], null_reference, deep], 403),
+        ('all-references', [explicit, reference, null_reference], 403),
+        ('typed-with-extension', [deep], 200),
+        ('other-typed', other_types, 200), ('non-array-untyped', reference, 200),
+        ('non-array-null-type', {'id': 'synthetic-id', 'type': None, 'content': 'synthetic'}, 200),
     ])
-    return [(label, copy.deepcopy(original), copy.deepcopy(original)) for label, original in cases]
+    return [(label, copy.deepcopy(original), status) for label, original, status in cases]
 
 
 def responses_file_id_null_cases():
-    """ファイル参照・引用・深い拡張とincludeを保持し、toolsの別条件と対照する。"""
+    """入力のファイル参照と、引用・拡張・インラインデータを対照する。"""
     document = {'type': 'input_file', 'file_id': None, 'filename': 'synthetic.txt', 'file_data': 'c3ludGhldGlj'}
     image = {'type': 'input_image', 'file_id': None, 'image_url': 'data:image/png;base64,AA=='}
     message = {'type': 'message', 'id': 'synthetic-message', 'role': 'user', 'content': 'synthetic'}
@@ -1033,12 +1091,19 @@ def responses_file_id_null_cases():
         ('other-body-object', {'input': [message], 'metadata': {'file_id': 'synthetic-file'}}, 200),
         ('other-body-array', {'input': [message], 'provider_extension': [{'file_id': 'synthetic-file'}]}, 200),
         ('null-with-item-references', {'input': [document, {'type': 'item_reference', 'id': 'synthetic-reference'},
-                                               {'id': 'synthetic-reference'}, {'id': 'synthetic-content', 'content': 'synthetic'}]}, 200),
+                                               {'id': 'synthetic-reference'}, {'id': 'synthetic-content', 'content': 'synthetic'}]}, 403),
     ]
     for label, value in (('string', 'synthetic-file'), ('empty', ''), ('whitespace', ' \t'), ('number', 0),
                          ('boolean', False), ('empty-array', []), ('empty-object', {}),
                          ('null-array', [None]), ('null-object', {'child': None})):
-        cases.append(('nonnull-' + label, {'input': [{**document, 'file_id': value}]}, 200))
+        cases.append(('nonnull-' + label, {'input': [{**document, 'file_id': value}]}, 403))
+    for part_type in ('input_file', 'input_image', 'input_video', 'input_audio'):
+        part = {'type': part_type, 'file_id': 'synthetic-file'}
+        cases.extend([
+            (part_type + '-content', {'input': [{**message, 'content': [part]}]}, 403),
+            (part_type + '-function-output', {'input': [{**call, 'output': [part]}]}, 403),
+            (part_type + '-custom-output', {'input': [{**call, 'type': 'custom_tool_call_output', 'output': [part]}]}, 403),
+        ])
     cases.extend([
         ('mixed-nonnull-sibling', {'input': [document, image, {'file_id': 'synthetic-file'}]}, 200),
         ('mixed-nonnull-deep', {'input': [document, {**unknown, 'extra': [{'nested': {'file_id': False}}]}]}, 200),
@@ -1049,7 +1114,8 @@ def responses_file_id_null_cases():
     cases.extend([
         ('deep-file-ids-null', {'input': [{**unknown, 'extra': [{'file_ids': None}]}]}, 200),
         ('deep-vector-store-ids-empty', {'input': [{**unknown, 'extra': {'vector_store_ids': []}}]}, 200),
-        ('null-with-forbidden-tools', {'input': [document], 'tools': [{'type': 'web_search'}]}, 403),
+        ('null-with-web-search', {'input': [document], 'tools': [{'type': 'web_search'}]}, 200),
+        ('null-with-shared-tool', {'input': [document], 'tools': [{'type': 'file_search'}]}, 403),
         ('null-with-additional-include', {'input': [document], 'include': ['file_search_call.results']}, 200),
         ('null-with-allowed-tools', {'input': [document], 'tools': [{'type': 'function', 'name': 'synthetic_tool'}],
                                     'tool_choice': {'type': 'function', 'name': 'synthetic_tool'},
@@ -1230,10 +1296,12 @@ class ExpandedPolicyTests(unittest.TestCase):
                 cases.append({"id": identifier, "mode": "target-decision",
                               "config": {"operationConstraints": {"agent-responses": configured}},
                               "body": {"model": "unregistered-synthetic-model", "input": "synthetic"}})
-        identifier = "target-http-statelessResponses-unregistered-forbidden-tools"
-        cls.http_model_cases[identifier] = (403, 1)
-        cases.append({"id": identifier, "mode": "target-decision", "config": responses,
-                      "body": {"model": "unregistered-synthetic-model", "input": "synthetic", "tools": [{"type": "web_search"}]}})
+        for tool_type, status in (('web_search', 200), ('file_search', 403)):
+            identifier = 'target-http-statelessResponses-unregistered-' + tool_type
+            cls.http_model_cases[identifier] = (status, 1)
+            cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
+                          'body': {'model': 'unregistered-synthetic-model', 'input': 'synthetic',
+                                   'tools': [{'type': tool_type}]}})
         for field in ('previous_response_id', 'conversation', 'conversation_id', 'prompt'):
             for label, present, value in (("absent", False, None), ("string", True, "synthetic-reference"),
                                          ("empty-string", True, ""), ("null", True, None),
@@ -1241,11 +1309,12 @@ class ExpandedPolicyTests(unittest.TestCase):
                                          ("array", True, ["synthetic-reference"]),
                                          ("object", True, {"id": "synthetic-reference"})):
                 identifier = "target-http-statelessResponses-" + field + "-" + label
-                cls.http_model_cases[identifier] = (200, 1)
+                denied = field in ('previous_response_id', 'prompt') and value is not None
+                cls.http_model_cases[identifier] = (403 if denied else 200, 1)
                 body = {'input': 'synthetic', **({field: value} if present else {})}
                 cases.append({"id": identifier, "mode": "target-decision", "config": responses, "body": body})
         identifier = 'target-http-statelessResponses-prompt-saved-file-variables'
-        cls.http_model_cases[identifier] = (200, 1)
+        cls.http_model_cases[identifier] = (403, 1)
         cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
                       'body': {'input': 'synthetic', 'prompt': {'id': 'synthetic-template', 'version': '1',
                                'variables': {'document': {'type': 'input_file', 'file_id': 'synthetic-file'},
@@ -1269,22 +1338,25 @@ class ExpandedPolicyTests(unittest.TestCase):
             cls.http_model_cases[identifier] = (200, 1)
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
                           'body': {'model': 'approved', **({'input': value} if present else {})}})
-        for label, item in (('nested-file-id', {'content': [{'type': 'input_file', 'file_id': 'synthetic-file'}]}),
-                            ('file-id', {'type': 'input_file', 'file_id': 'synthetic-file'}),
-                            ('file-ids', {'file_ids': ['synthetic-file']}),
-                            ('vector-store-ids', {'vector_store_ids': ['synthetic-vector-store']})):
-            identifier = 'target-http-statelessResponses-input-file-preserved-' + label
-            cls.http_model_cases[identifier] = (200, 1)
+        for label, item, status in (
+            ('nested-file-id', {'content': [{'type': 'input_file', 'file_id': 'synthetic-file'}]}, 403),
+            ('file-id', {'type': 'input_file', 'file_id': 'synthetic-file'}, 403),
+            ('file-ids', {'file_ids': ['synthetic-file']}, 200),
+            ('vector-store-ids', {'vector_store_ids': ['synthetic-vector-store']}, 200),
+        ):
+            identifier = 'target-http-statelessResponses-input-file-' + label
+            cls.http_model_cases[identifier] = (status, 1)
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
                           'body': {'model': 'approved', 'input': [item]}})
-        for label, original, _expected in responses_item_reference_cases():
+        for label, original, status in responses_item_reference_cases():
             identifier = 'target-http-statelessResponses-item-reference-' + label
-            cls.http_model_cases[identifier] = (200, 1)
+            cls.http_model_cases[identifier] = (status, 1)
+            cls.target_preserved_bodies[identifier] = {'model': 'approved', 'input': original}
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
-                          'body': {'model': 'approved', 'input': original}})
-        for label, original, _expected in responses_untyped_item_reference_cases():
+                          'body': cls.target_preserved_bodies[identifier]})
+        for label, original, status in responses_untyped_item_reference_cases():
             identifier = 'target-http-statelessResponses-untyped-item-reference-' + label
-            cls.http_model_cases[identifier] = (200, 1)
+            cls.http_model_cases[identifier] = (status, 1)
             cls.target_preserved_bodies[identifier] = {'model': 'approved', 'input': original}
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses,
                           'body': cls.target_preserved_bodies[identifier]})
@@ -1297,8 +1369,7 @@ class ExpandedPolicyTests(unittest.TestCase):
         cls.responses_code_interpreter_cases = {}
         for label, fields, status in responses_code_interpreter_input_cases():
             identifier = 'target-http-statelessResponses-code-interpreter-' + label
-            body = {'model': 'approved', 'previous_response_id': 'synthetic-response',
-                    'prompt': {'id': 'synthetic-template'}, **fields}
+            body = {'model': 'approved', **fields}
             cls.responses_code_interpreter_cases[identifier] = (body, status, 1)
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses, 'body': body})
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
@@ -1311,8 +1382,7 @@ class ExpandedPolicyTests(unittest.TestCase):
         cls.responses_include_cases = {}
         for label, fields, status in responses_include_cases():
             identifier = 'target-http-statelessResponses-include-' + label
-            body = {'model': 'approved', 'input': 'synthetic', 'previous_response_id': 'synthetic-response',
-                    'prompt': {'id': 'synthetic-template'}, **fields}
+            body = {'model': 'approved', 'input': 'synthetic', **fields}
             cls.responses_include_cases[identifier] = (body, status, 1)
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses, 'body': body})
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
@@ -1322,10 +1392,9 @@ class ExpandedPolicyTests(unittest.TestCase):
             cases.append({'id': identifier, 'mode': 'target-decision',
                           'config': {'operationConstraints': {'agent-responses': {'kind': kind}}}, 'body': body})
         cls.responses_tool_choice_cases = {}
-        for label, fields, status in responses_tool_choice_cases():
+        for label, fields, status in responses_tool_choice_cases() + responses_shared_resource_tool_cases():
             identifier = 'target-http-statelessResponses-tool-choice-' + label
-            body = {'model': 'approved', 'input': 'synthetic', 'include': ['synthetic.include'],
-                    'previous_response_id': 'synthetic-response', 'prompt': {'id': 'synthetic-template'}, **fields}
+            body = {'model': 'approved', 'input': 'synthetic', 'include': ['synthetic.include'], **fields}
             cls.responses_tool_choice_cases[identifier] = (body, status, 1)
             cases.append({'id': identifier, 'mode': 'target-decision', 'config': responses, 'body': body})
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
@@ -1350,7 +1419,7 @@ class ExpandedPolicyTests(unittest.TestCase):
             for body_label, status, body_patch in (
                 ("valid", 200, {}),
                 ("invalid-json", 400, {"rawBody": "{"}),
-                ("saved-file-reference", 200, {"body": {"input": [{"type": "input_file", "file_id": "synthetic-file"}]}}),
+                ("saved-file-reference", 403, {"body": {"input": [{"type": "input_file", "file_id": "synthetic-file"}]}}),
             ):
                 identifier = "target-http-statelessResponses-" + route_label + "-" + body_label
                 cls.http_model_cases[identifier] = (status, 1)
@@ -1449,10 +1518,13 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(observation['bodyAfter'], original)
                 self.assertNotIn('rejection', observation)
 
-    def test_responses_accepts_native_extensions_and_preserves_shared_state_boundaries(self):
-        for name in ("optional", "previous", "conversation", "conversation-id", "prompt", "background", "file-reference"):
+    def test_responses_preserves_extensions_and_rejects_shared_state_references(self):
+        for name in ("optional", "conversation", "conversation-id", "background"):
             self.assertTrue(self.results["responses-" + name]["result"]["allowed"])
             self.assertNotIn("rejection", self.results["responses-" + name])
+        for name in ("previous", "prompt", "file-reference"):
+            self.assertEqual(self.results["responses-" + name]["result"],
+                             {"allowed": False, "status": 403, "code": "AUTHORIZATION_DENIED"})
 
     def test_target_internal_settings_failures_are_distinct_from_body_free_success_and_path_rejections(self):
         nodes = list(self.target_rejection)
@@ -1544,7 +1616,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 else:
                     self.assertNotIn('rejection', observation)
 
-    def test_allowed_tool_choices_require_only_function_items_and_preserve_raw_fields(self):
+    def test_responses_tools_reject_shared_resources_and_preserve_raw_fields(self):
         for identifier, (original, status, reads) in self.responses_tool_choice_cases.items():
             with self.subTest(case=identifier):
                 observation = self.results[identifier]

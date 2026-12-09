@@ -103,7 +103,7 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 | OpenAI Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_completion_tokens`、各モデル128,000。出力指定の適否は提供元が判定 |
 | DeepSeek・Mistral・Grok Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_tokens`。DeepSeek 384,000／Grok 500,000。Mistralは未確認値を作らず自動値 |
 | Model Router | 本文のモデル名からRouter配備を呼ぶ | 振り分け先で変わるため、固定最大値を設定せず自動値 |
-| Responses | モデル別の操作設定を選び`store=false`へ設定 | Portalの出力設定は各モデル128,000。クライアントが会話入力を送る |
+| Responses | モデル別の操作設定を選び、共有資源を扱うツールと参照を検査。`store=false`を設定し、指定時は`conversation=null`と`background=false`に変更 | Portalの出力設定は各モデル128,000。クライアントが会話入力を送る |
 | FLUX 2 flex／pro | モデルから内部flex／pro設定を選び、その固定`backendUrlTemplate`へ書換え | クライアントはモデル名を指定する。`n`・`num_images`の1は設定・Portal用途へ残し、APIMの汎用整数拒否は撤去。受付件数は提供元が判定 |
 | GPT Image | 本文またはURL配備名を照合しAzure用URIへ書換え | 生成3モデル、`n`の1〜10はPortal表示・要求生成用の設定。APIMの汎用整数拒否は撤去。Portalの件数・寸法・品質・形式の入力検査は維持 |
 | Embedding・Rerank | 本文サイズと後段のmodel形式確認を検査 | Embeddingの入力形式・非空・次元と、Rerankの検索文・文書の入力形式・非空・任意の取得件数`top_n`の判定は提供元へ委ね、専用JSON解析も撤去する。Portal・配備前検査を維持し、検索側のモデル・次元・版を合わせる |
@@ -125,6 +125,16 @@ APIMの`forward-request`は引き続き`timeout="240"`・`buffer-response="false
 Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HTTPサーバーのヘッダー受信60秒・本文受信300秒は低速送信への通信保護として維持する。後者はアップロード完了までの期限であり、受信後のモデル処理やSSEの総時間には適用しない。
 
 購読キーとBearerの認可、明示された回数・トークン枠、本人接続の有効期限と更新リースは維持する。容量の緩和で、停止キー・無効なトークン・無権限の操作・失効済み接続を許可しない。
+
+### Responsesのツールと保存指定
+
+標準の `POST /models/openai/v1/responses` では、以下の条件に該当する要求をGatewayが403で拒否する。Code Interpreterのコンテナは同じFoundryプロジェクトの利用者間で共有され得る。 [Azure OpenAIのコンテナ](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#containers)
+
+- `tools`、`namespace` 内のツール、`tool_choice` のオブジェクト指定、`input` の `tool_search_output` と `additional_tools` を検査する。`code_interpreter`、`file_search`、`mcp` と、`environment.type` が `local` でない `shell` の定義を拒否する。`tool_choice` による `shell` の選択にはローカル実行の宣言が必要で、選択時に実行環境を指定する場合も `local` に限る。
+- `input` の `code_interpreter_call`、MCPの呼び出し・一覧・承認の項目、ローカル実行以外の `shell_call` を拒否する。入力ファイル・画像・音声・動画の項目、メッセージ内容、function／customの結果、画像生成マスクにある `file_id` 参照も対象とする。
+- `previous_response_id` と `prompt` の非null値、`item_reference`、および非nullの `id` を持ち `type` が未指定かnullの入力項目を拒否する。検査を通過した明示型の項目は内容と順序を保持する。引用注釈と `conversation_id` も保持する。
+
+`web_search`、クライアントで実行する `function`・`custom`・`shell`、`namespace`・`tool_search`、インライン画像の入力と画像生成は、これらの条件を満たす場合に転送する。モデルでの利用可否、残る項目や型の適否はFoundryが判定する。Gatewayは `store=false` と、指定時の `conversation=null`・`background=false` を転送する。 [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search) · [Azure OpenAIのTool search](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/tool-search)
 
 ### Live・Realtime・文字起こしWSS
 
