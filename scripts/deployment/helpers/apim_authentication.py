@@ -58,7 +58,7 @@ def common_authentication_settings(config: dict) -> dict[str, str]:
             or header.casefold().startswith("x-core-connection-")
             or header.casefold() in ("authorization", "host", "content-type", "cookie", "x-core-l7-ingress",
                                      "x-ms-client-request-id", "x-appgw-trace-id", "x-gateway-audit-id",
-                                     "x-core-caller-id", "x-core-subscription-id")):
+                                     "x-core-caller-id", "x-core-subscription-id", "x-pii-masking")):
         raise ValueError("The foundation subscription-key header must be a dedicated HTTP header")
     return {"core-subscription-key-header": header}
 

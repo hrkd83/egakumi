@@ -15,6 +15,7 @@
       "method": "POST",
       "urlTemplate": "/chat/completions",
       "templateParameters": [],
+      "piiMasking": "chat",
       "inputContract": {}
     },
     {
@@ -23,6 +24,7 @@
       "method": "POST",
       "urlTemplate": "/responses",
       "templateParameters": [],
+      "piiMasking": "responses",
       "inputContract": {}
     }
   ],

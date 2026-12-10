@@ -32,6 +32,7 @@ def policy_expressions():
                             *(POLICIES / "credential-login").glob("*.xml"), SERVICE_POLICY,
                             POLICIES / "fragments/request/core-query-observation/core-query-observation.xml",
                             POLICIES / "fragments/request/core-api-input-validation/core-api-input-validation.xml",
+                            POLICIES / "fragments/request/core-pii-masking/core-pii-masking.xml",
                             policy_fixture_path(POLICIES, "core-api-target-validation.xml"),
                             policy_fixture_path(POLICIES, "core-entra-user-profile.xml"),
                             policy_fixture_path(POLICIES, "core-credential-connection.xml"),

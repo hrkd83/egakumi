@@ -15,6 +15,7 @@
       "method": "POST",
       "urlTemplate": "/generations",
       "templateParameters": [],
+      "piiMasking": "prompt",
       "backendUrlTemplate": "/openai/v1/images/generations?api-version=preview",
       "inputContract": {}
     },

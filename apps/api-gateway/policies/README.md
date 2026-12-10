@@ -124,6 +124,10 @@ policies/
 │   │   │   ├── README.md
 │   │   │   ├── core-model-limits.cs
 │   │   │   └── core-model-limits.xml
+│   │   ├── core-pii-masking/
+│   │   │   ├── README.md
+│   │   │   ├── core-pii-masking.cs
+│   │   │   └── core-pii-masking.xml
 │   │   ├── core-query-observation/
 │   │   │   ├── README.md
 │   │   │   ├── core-query-observation.cs
@@ -333,6 +337,10 @@ CM有無は生成時に選び、CMなしの空代入と実行時の重複分岐�
 Hostedは登録済みAgentの指示・ツールを使う。サンプル由来の本文4項目、user／input_text、件数・非空・stream型・metadataの制限を持たず、通常オプションと完全な入力Itemを原値で保持する。`instructions`・`tools`・`agent_reference`・`prompt`、本文直下の`previous_response_id`・`agent_session_id`と、input配列直下の明示的なCode Interpreter Itemは403で拒否する。A2AはJSON-RPC形式と宣言済みRPCメソッドの条件を維持する。
 
 [HTTPテンプレート](api-templates/README.md)は、操作の実効接続先から選んだFoundry OpenAI向けChatと、`kind=statelessResponses`／`hostedAgentPost`の対象要求へBooleanの`store:false`を強制する。Responses・Hostedは、指定がある場合だけ`conversation:null`・`background:false`へ変更する。Hostedの親要求ID付与は固定Agentを指定した対象で継続する。Gatewayが保証するのは転送する保存指定であり、Hosted／A2Aサーバー・カスタムツールによる保存と参照先の所有者確認は、それぞれの契約で確認する。
+
+## 生成AIの入力をマスキングする
+
+[core-pii-masking](fragments/request/core-pii-masking/README.md)は、HTTP操作で指定した入力テキストをAzure Languageで検出し、APIMの保持カテゴリ一覧にない検出範囲を置換する。RESTテンプレートは、保存指定を反映した後、下流認証と転送の前にフラグメントを呼ぶ。
 
 ## 本文サイズと項目条件を確認する
 

@@ -15,6 +15,7 @@
       "method": "POST",
       "urlTemplate": "/flux-2/generations",
       "templateParameters": [],
+      "piiMasking": "prompt",
       "inputContract": {}
     },
     {

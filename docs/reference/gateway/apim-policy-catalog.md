@@ -126,6 +126,22 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 購読キーとBearerの認可、明示された回数・トークン枠、本人接続の有効期限と更新リースは維持する。容量の緩和で、停止キー・無効なトークン・無権限の操作・失効済み接続を許可しない。
 
+### 生成AIの入力に対するPIIマスキング
+
+標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2/generations` が対象。操作の `piiMasking` 設定に従い、Gatewayが対象の入力テキストを既存の `foundryLanguage` の Azure Language Text PII に送る。検出されたカテゴリと位置に基づいて、該当箇所をマスキングしてモデルへ転送する。画像の生成ではテキストの `prompt` が対象。
+
+| `X-PII-Masking` | 対象操作の動作 |
+| --- | --- |
+| `true` またはヘッダーなし | マスキング処理を行う。処理に失敗した場合は要求を終了する。 |
+| `false` | 通常のGateway認証・認可を通過した要求では、マスキングを省略する。購読キーとEntra Bearerのどちらでも指定できる。 |
+| 空、不正値、複数値 | 400を返す。 |
+
+APIMは保持する14カテゴリを許可リストで管理し、残りのカテゴリの検出範囲をマスキングする。範囲が重なる場合は、重なった部分もマスキングする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
+
+マスキングモードはJSONを扱う。会話本文、指示、ツール結果や引数のテキスト、定義の説明を検査し、モデル名・呼び出しID・暗号化された推論などのプロトコル項目は保持する。本文1 MiBまたは検出用に分割したテキスト250件を超えた要求は413、画像・ファイル・音声など検査対象外のメディアをモデル入力に含む要求は415を返す。検出には、かな・漢字を含むテキストでは日本語、それ以外では英語を指定する。Language の処理を完了できなかった場合や、マスク後の関数引数をJSONとして読めなくなった場合は転送を止める。共通RESTポリシーを使う画像編集などの対象外操作に `X-PII-Masking` を送ると400を返す。Gatewayは `X-PII-Masking` を除去して下流へ転送する。 [Azure Languageの入力上限](https://learn.microsoft.com/en-us/azure/ai-services/language-service/concepts/data-limits)
+
+Azure Languageでの検出には原文を送り、`loggingOptOut=true` でサポート・デバッグ用の入力データの一時保存を抑止する。Gatewayより前にある監査中継は原文を扱う。 [Azure Languageのデータ処理](https://learn.microsoft.com/en-us/legal/cognitive-services/language-service/data-privacy) · [本文監査の経路](../audit/gateway-payload-audit-design.md)
+
 ### Responsesのツールと保存指定
 
 標準の `POST /models/openai/v1/responses` では、以下の条件に該当する要求をGatewayが403で拒否する。Code Interpreterのコンテナは同じFoundryプロジェクトの利用者間で共有され得る。 [Azure OpenAIのコンテナ](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#containers)

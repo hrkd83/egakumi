@@ -1015,6 +1015,9 @@
                 },
                 "inputContract": {
                   "$ref": "#/$defs/inputContract"
+                },
+                "piiMasking": {
+                  "$ref": "#/$defs/piiMasking"
                 }
               },
               "not": {
@@ -2107,6 +2110,10 @@
       "additionalProperties": false,
       "properties": {},
       "description": "空のオブジェクトを明示したHTTP操作を、本文読取り前のContent-Type宣言の確認対象にします。欠落・複数値・空欄を拒否し、MIMEの許可一覧は使いません。メソッドとURLはAPIMの操作登録が照合します。省略した操作へ検査を自動追加しません。"
+    },
+    "piiMasking": {
+      "enum": ["chat", "responses", "prompt"],
+      "description": "対象JSON操作が生成サービスへ送るテキストの抽出方式です。対象外の操作では省略します。"
     },
     "entraAuthentication": {
       "type": "object",

@@ -43,7 +43,7 @@ JSON本文に`model`を持つFoundry OpenAIのChat／Responsesでは、操作直
 
 対応先は、同じ操作の`allowedModels`にある構築済みモデルに限る。既存モデル名の上書き、別名の連鎖・循環、ワイルドカード、別操作への引継ぎは許可しない。別名を`allowedModels`やFoundryのモデル配備一覧へ追加しない。
 
-処理順は共通のキー／Bearer認証、操作・モデル設定の自動選択と別名解決、認証結果の引き渡し、選択後の本文サイズと操作の対象検査、`model`の変換、監査・利用枠・native token制限、保存指定の変換、下流認証と転送とする。モデル選択に本文JSONを読む場合は、その解析前にも元の受信byte数を確認する。有効なモデル設定は操作の基本設定に、モデル名に対応する`modelSettings`の差分を適用して得る。モデル別の出力項目・上限・固定URIの設定は維持する。標準Responsesでのツールと参照の条件、`store=false`などの保存指定は[Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定)を参照する。別名への認証・権限・利用上限も同じ条件で適用する。SSE応答はそのまま返す。
+処理順は共通のキー／Bearer認証、操作・モデル設定の自動選択と別名解決、認証結果の引き渡し、選択後の本文サイズと操作の対象検査、`model`の変換、監査・利用枠・native token制限、保存指定の変換、対象操作のPIIマスキング、下流認証と転送とする。モデル選択に本文JSONを読む場合は、その解析前にも元の受信byte数を確認する。有効なモデル設定は操作の基本設定に、モデル名に対応する`modelSettings`の差分を適用して得る。モデル別の出力項目・上限・固定URIの設定は維持する。標準Responsesでのツールと参照の条件、`store=false`などの保存指定は[Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定)を参照する。対象操作とヘッダーの受付条件は[PIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)を参照する。別名への認証・権限・利用上限も同じ条件で適用する。SSE応答はそのまま返す。
 
 監査の`targetModel`は転送先の実配備名とし、設定済み別名を変換した場合だけ`requestedModel`と`modelAliasApplied:true`も記録する。任意の未許可モデル名・本文・資格情報は記録しない。別名の対応表はJSONから生成して配備する。
 

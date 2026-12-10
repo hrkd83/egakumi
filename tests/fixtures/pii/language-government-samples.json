@@ -1,0 +1,921 @@
+{
+  "JPBankAccountNumber": {
+    "text": "合成の申請記録です。振込先の銀行口座番号は 0000000 と入力されています。",
+    "language": "ja",
+    "target": "0000000",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "JPDriversLicenseNumber": {
+    "text": "合成の申請記録です。日本の運転免許証番号は 000000000000 と入力されています。",
+    "language": "ja",
+    "target": "000000000000",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "JPMyNumberCorporate": {
+    "text": "合成の申請記録です。日本の法人番号は 0000000000000 と入力されています。",
+    "language": "ja",
+    "target": "0000000000000",
+    "note": "All-zero synthetic value, with no number assigned to a corporation used in the fixture."
+  },
+  "JPMyNumberPersonal": {
+    "text": "合成の申請記録です。個人番号（マイナンバー）は 000000000000 と入力されています。",
+    "language": "ja",
+    "target": "000000000000",
+    "note": "All-zero synthetic value, with no number assigned to a person used in the fixture."
+  },
+  "JPPassportNumber": {
+    "text": "合成の申請記録です。日本の旅券番号は ZZ0000000 と入力されています。",
+    "language": "ja",
+    "target": "ZZ0000000",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "JPResidenceCardNumber": {
+    "text": "合成の申請記録です。日本の在留カード番号は ZZ00000000ZZ と入力されています。",
+    "language": "ja",
+    "target": "ZZ00000000ZZ",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "JPResidentRegistrationNumber": {
+    "text": "合成の申請記録です。日本の住民票コードは 00000000000 と入力されています。",
+    "language": "ja",
+    "target": "00000000000",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "JPSocialInsuranceNumber": {
+    "text": "合成の申請記録です。日本の社会保険・基礎年金番号は 0000-000000 と入力されています。",
+    "language": "ja",
+    "target": "0000-000000",
+    "note": "発行済みの番号に由来しない合成ゼロ値。実際の書式や検査数字が必須の場合は検出されない場合があります。"
+  },
+  "ARNationalIdentityNumber": {
+    "text": "Synthetic application record. The Argentina DNI national identity number is 00.000.000.",
+    "language": "en",
+    "target": "00.000.000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUBankAccountNumber": {
+    "text": "Synthetic application record. The Australian bank account number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUBusinessNumber": {
+    "text": "Synthetic application record. The Australian Business Number (ABN) is 00 000 000 000.",
+    "language": "en",
+    "target": "00 000 000 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUCompanyNumber": {
+    "text": "Synthetic application record. The Australian Company Number (ACN) is 000 000 000.",
+    "language": "en",
+    "target": "000 000 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUDriversLicenseNumber": {
+    "text": "Synthetic application record. The Australian driver licence number is 00000000.",
+    "language": "en",
+    "target": "00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUMedicalAccountNumber": {
+    "text": "Synthetic application record. The Australian Medicare number is 0000 00000 0.",
+    "language": "en",
+    "target": "0000 00000 0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUPassportNumber": {
+    "text": "Synthetic application record. The Australian passport number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "AUTaxFileNumber": {
+    "text": "Synthetic application record. The Australian tax file number (TFN) is 000 000 000.",
+    "language": "en",
+    "target": "000 000 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ATIdentityCard": {
+    "text": "Synthetic application record. The Austria identity card number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ATTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Austrian tax identification number is 00 000/0000.",
+    "language": "en",
+    "target": "00 000/0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ATValueAddedTaxNumber": {
+    "text": "Synthetic application record. The Austria VAT identification number is ATU00000000.",
+    "language": "en",
+    "target": "ATU00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BENationalNumber": {
+    "text": "Synthetic application record. The Belgian national registry number (NISS) is 00.00.00-000.00.",
+    "language": "en",
+    "target": "00.00.00-000.00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BENationalNumberV2": {
+    "text": "Synthetic application record. The Belgian national registry number (NISS) is 00.00.00-000.00.",
+    "language": "en",
+    "target": "00.00.00-000.00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BEValueAddedTaxNumber": {
+    "text": "Synthetic application record. The Belgian VAT registration number is BE 0000.000.000.",
+    "language": "en",
+    "target": "BE 0000.000.000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BRCPFNumber": {
+    "text": "Synthetic application record. The Brazil CPF individual taxpayer number is 000.000.000-00.",
+    "language": "en",
+    "target": "000.000.000-00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BRLegalEntityNumber": {
+    "text": "Synthetic application record. The Brazil CNPJ company registration number is 00.000.000/0000-00.",
+    "language": "en",
+    "target": "00.000.000/0000-00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BRNationalIDRG": {
+    "text": "Synthetic application record. The Brazil RG identity card number is 00.000.000-0.",
+    "language": "en",
+    "target": "00.000.000-0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "BGUniformCivilNumber": {
+    "text": "Synthetic application record. The Bulgarian EGN uniform civil number is 0000000000.",
+    "language": "en",
+    "target": "0000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CABankAccountNumber": {
+    "text": "Synthetic application record. The Canadian bank account number is 000000000000.",
+    "language": "en",
+    "target": "000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CADriversLicenseNumber": {
+    "text": "Synthetic application record. The Ontario driver licence number is Z0000-00000-00000.",
+    "language": "en",
+    "target": "Z0000-00000-00000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CAHealthServiceNumber": {
+    "text": "Synthetic application record. The Canadian provincial health service number is 0000-000-000.",
+    "language": "en",
+    "target": "0000-000-000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CAPassportNumber": {
+    "text": "Synthetic application record. The Canadian passport number is ZZ000000.",
+    "language": "en",
+    "target": "ZZ000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CAPersonalHealthIdentification": {
+    "text": "Synthetic application record. The Canadian personal health identification number is 0000-000-000.",
+    "language": "en",
+    "target": "0000-000-000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CASocialIdentificationNumber": {
+    "text": "Synthetic application record. The Canadian social insurance number (SIN) is 000 000 000.",
+    "language": "en",
+    "target": "000 000 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CASocialInsuranceNumber": {
+    "text": "Synthetic application record. The Canadian social insurance number (SIN) is 000 000 000.",
+    "language": "en",
+    "target": "000 000 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CLIdentityCardNumber": {
+    "text": "Synthetic application record. The Chilean national identity number (RUN) is 0.000.000-0.",
+    "language": "en",
+    "target": "0.000.000-0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CNResidentIdentityCardNumber": {
+    "text": "Synthetic application record. The China resident identity card number is 000000190000000000.",
+    "language": "en",
+    "target": "000000190000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HRIdentityCardNumber": {
+    "text": "Synthetic application record. The Croatian identity card number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HRNationalIDNumber": {
+    "text": "Synthetic application record. The Croatian national identification number is 0000000000000.",
+    "language": "en",
+    "target": "0000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HRPersonalIdentificationNumber": {
+    "text": "Synthetic application record. The Croatian personal identification number (OIB) is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HRPersonalIdentificationOIBNumberV2": {
+    "text": "Synthetic application record. The Croatian personal identification number (OIB) is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CYIdentityCard": {
+    "text": "Synthetic application record. The Cyprus identity card number is 00000000.",
+    "language": "en",
+    "target": "00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CYTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Cyprus tax identification code (TIC) is 00000000Z.",
+    "language": "en",
+    "target": "00000000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CZPersonalIdentityNumber": {
+    "text": "Synthetic application record. The Czech personal identity number (birth number) is 000000/0000.",
+    "language": "en",
+    "target": "000000/0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CZPersonalIdentityV2": {
+    "text": "Synthetic application record. The Czech personal identity number (birth number) is 000000/0000.",
+    "language": "en",
+    "target": "000000/0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DKPersonalIdentificationNumber": {
+    "text": "Synthetic application record. The Denmark civil registration number (CPR) is 000000-0000.",
+    "language": "en",
+    "target": "000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DKPersonalIdentificationV2": {
+    "text": "Synthetic application record. The Denmark civil registration number (CPR) is 000000-0000.",
+    "language": "en",
+    "target": "000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "EEPersonalIdentificationCode": {
+    "text": "Synthetic application record. The Estonia personal identification code is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "EUDebitCardNumber": {
+    "text": "Synthetic application record. The European Union debit card number is 0000 0000 0000 0001.",
+    "language": "en",
+    "target": "0000 0000 0000 0001",
+    "note": "Uses an all-zero issuer prefix and an intentionally invalid Luhn checksum. It is not a usable card number."
+  },
+  "EUDriversLicenseNumber": {
+    "text": "Synthetic application record. The European Union driver licence number (Italy) is ZZ0000000Z.",
+    "language": "en",
+    "target": "ZZ0000000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "EUGPSCoordinates": {
+    "text": "Synthetic application record. The independently selected synthetic North Sea GPS coordinate near Europe is 55.500000, 1.500000.",
+    "language": "en",
+    "target": "55.500000, 1.500000",
+    "note": "Independently chosen open-water coordinate, with no person, organization, asset, or private location associated with the fixture."
+  },
+  "EUNationalIdentificationNumber": {
+    "text": "Synthetic application record. The European Union national identification number (Spain DNI) is 00000000Z.",
+    "language": "en",
+    "target": "00000000Z",
+    "note": "Uses an all-zero serial with a deliberately invalid check letter for the Spanish DNI example."
+  },
+  "EUPassportNumber": {
+    "text": "Synthetic application record. The European Union passport number (France) is 00ZZ00000.",
+    "language": "en",
+    "target": "00ZZ00000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "EUSocialSecurityNumber": {
+    "text": "Synthetic application record. The European Union social security number (France) is 0 00 00 00 000 000 00.",
+    "language": "en",
+    "target": "0 00 00 00 000 000 00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "EUTaxIdentificationNumber": {
+    "text": "Synthetic application record. The European Union tax identification number (Portugal) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FIEuropeanHealthNumber": {
+    "text": "Synthetic application record. The Finnish European Health Insurance Card identification number is 00000000000000000000.",
+    "language": "en",
+    "target": "00000000000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FINationalID": {
+    "text": "Synthetic application record. The Finnish personal identity code is 000000A0000.",
+    "language": "en",
+    "target": "000000A0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FINationalIDV2": {
+    "text": "Synthetic application record. The Finnish personal identity code is 000000A0000.",
+    "language": "en",
+    "target": "000000A0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FIPassportNumber": {
+    "text": "Synthetic application record. The Finnish passport number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRDriversLicenseNumber": {
+    "text": "Synthetic application record. The French driving licence number is 000000000000.",
+    "language": "en",
+    "target": "000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRHealthInsuranceNumber": {
+    "text": "Synthetic application record. The French health insurance number is 0 00 00 00 000 000 00.",
+    "language": "en",
+    "target": "0 00 00 00 000 000 00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRNationalID": {
+    "text": "Synthetic application record. The French national identity card number is 000000000000.",
+    "language": "en",
+    "target": "000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRPassportNumber": {
+    "text": "Synthetic application record. The French passport number is 00ZZ00000.",
+    "language": "en",
+    "target": "00ZZ00000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRSocialSecurityNumber": {
+    "text": "Synthetic application record. The French social security number (NIR) is 0 00 00 00 000 000 00.",
+    "language": "en",
+    "target": "0 00 00 00 000 000 00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRTaxIdentificationNumber": {
+    "text": "Synthetic application record. The French tax identification number (numéro fiscal) is 0000000000000.",
+    "language": "en",
+    "target": "0000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "FRValueAddedTaxNumber": {
+    "text": "Synthetic application record. The French VAT identification number is FR00000000000.",
+    "language": "en",
+    "target": "FR00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DEDriversLicenseNumber": {
+    "text": "Synthetic application record. The German driving licence number is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DEIdentityCardNumber": {
+    "text": "Synthetic application record. The German national identity card number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DEPassportNumber": {
+    "text": "Synthetic application record. The German passport number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DETaxIdentificationNumber": {
+    "text": "Synthetic application record. The German tax identification number (Steuer-ID) is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DEValueAddedNumber": {
+    "text": "Synthetic application record. The German VAT identification number (USt-IdNr) is DE000000000.",
+    "language": "en",
+    "target": "DE000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "GRNationalIDCard": {
+    "text": "Synthetic application record. The Greek national identity card number is ZZ 000000.",
+    "language": "en",
+    "target": "ZZ 000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "GRNationalIDV2": {
+    "text": "Synthetic application record. The Greek national identity card number is ZZ 000000.",
+    "language": "en",
+    "target": "ZZ 000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "GRTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Greek tax identification number (AFM) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HKIdentityCardNumber": {
+    "text": "Synthetic application record. The Hong Kong identity card number is ZZ000000(0).",
+    "language": "en",
+    "target": "ZZ000000(0)",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HUPersonalIdentificationNumber": {
+    "text": "Synthetic application record. The Hungary personal identification number is 0-000000-0000.",
+    "language": "en",
+    "target": "0-000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HUTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Hungary tax identification number is 0000000000.",
+    "language": "en",
+    "target": "0000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "HUValueAddedNumber": {
+    "text": "Synthetic application record. The Hungary VAT registration number is 00000000-0-00.",
+    "language": "en",
+    "target": "00000000-0-00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "INPermanentAccount": {
+    "text": "Synthetic application record. The Indian Permanent Account Number (PAN) is ZZZZZ0000Z.",
+    "language": "en",
+    "target": "ZZZZZ0000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "INUniqueIdentificationNumber": {
+    "text": "Synthetic application record. The India Aadhaar unique identification number is 0000 0000 0000.",
+    "language": "en",
+    "target": "0000 0000 0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "IDIdentityCardNumber": {
+    "text": "Synthetic application record. The Indonesia national identity number (NIK) is 0000000000000000.",
+    "language": "en",
+    "target": "0000000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "IEPersonalPublicServiceNumber": {
+    "text": "Synthetic application record. The Irish Personal Public Service number (PPS) is 0000000ZZ.",
+    "language": "en",
+    "target": "0000000ZZ",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "IEPersonalPublicServiceNumberV2": {
+    "text": "Synthetic application record. The Irish Personal Public Service number (PPS) is 0000000ZZ.",
+    "language": "en",
+    "target": "0000000ZZ",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ILBankAccountNumber": {
+    "text": "Synthetic application record. The Israeli bank account number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ILNationalID": {
+    "text": "Synthetic application record. The Israeli national identity number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ITDriversLicenseNumber": {
+    "text": "Synthetic application record. The Italian driver licence number is ZZ0000000Z.",
+    "language": "en",
+    "target": "ZZ0000000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ITFiscalCode": {
+    "text": "Synthetic application record. The Italian fiscal code (codice fiscale) is ZZZZZZ00Z00Z000Z.",
+    "language": "en",
+    "target": "ZZZZZZ00Z00Z000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ITValueAddedTaxNumber": {
+    "text": "Synthetic application record. The Italian VAT number (partita IVA) is IT00000000000.",
+    "language": "en",
+    "target": "IT00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "LVPersonalCode": {
+    "text": "Synthetic application record. The Latvia personal code is 000000-00000.",
+    "language": "en",
+    "target": "000000-00000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "LTPersonalCode": {
+    "text": "Synthetic application record. The Lithuanian personal code is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "LUNationalIdentificationNumberNatural": {
+    "text": "Synthetic application record. The Luxembourg natural person identification number is 0000 00 00 000 00.",
+    "language": "en",
+    "target": "0000 00 00 000 00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "LUNationalIdentificationNumberNonNatural": {
+    "text": "Synthetic application record. The Luxembourg legal entity identification number is 0000 00 00 000.",
+    "language": "en",
+    "target": "0000 00 00 000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "MYIdentityCardNumber": {
+    "text": "Synthetic application record. The Malaysia MyKad identity card number is 000000-00-0000.",
+    "language": "en",
+    "target": "000000-00-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "MTIdentityCardNumber": {
+    "text": "Synthetic application record. The Malta identity card number is 0000000L.",
+    "language": "en",
+    "target": "0000000L",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "MTTaxIDNumber": {
+    "text": "Synthetic application record. The Malta tax identification number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NLCitizensServiceNumber": {
+    "text": "Synthetic application record. The Netherlands citizen service number (BSN) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NLCitizensServiceNumberV2": {
+    "text": "Synthetic application record. The Netherlands citizen service number (BSN) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NLTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Netherlands tax identification number (RSIN) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NLValueAddedTaxNumber": {
+    "text": "Synthetic application record. The Netherlands VAT identification number is NL000000000B00.",
+    "language": "en",
+    "target": "NL000000000B00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NZBankAccountNumber": {
+    "text": "Synthetic application record. The New Zealand bank account number is 00-0000-0000000-000.",
+    "language": "en",
+    "target": "00-0000-0000000-000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NZDriversLicenseNumber": {
+    "text": "Synthetic application record. The New Zealand driver licence number is ZZ000000.",
+    "language": "en",
+    "target": "ZZ000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NZInlandRevenueNumber": {
+    "text": "Synthetic application record. The New Zealand Inland Revenue number (IRD) is 000-000-000.",
+    "language": "en",
+    "target": "000-000-000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NZMinistryOfHealthNumber": {
+    "text": "Synthetic application record. The New Zealand National Health Index (NHI) number is ZZZ0000.",
+    "language": "en",
+    "target": "ZZZ0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NZSocialWelfareNumber": {
+    "text": "Synthetic application record. The New Zealand social welfare client number is 000-000-000.",
+    "language": "en",
+    "target": "000-000-000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "NOIdentityNumber": {
+    "text": "Synthetic application record. The Norwegian national identity number is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PHUnifiedMultiPurposeIDNumber": {
+    "text": "Synthetic application record. The Philippines UMID common reference number is 0000-0000000-0.",
+    "language": "en",
+    "target": "0000-0000000-0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLIdentityCard": {
+    "text": "Synthetic application record. The Polish identity card number is ZZZ000000.",
+    "language": "en",
+    "target": "ZZZ000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLNationalID": {
+    "text": "Synthetic application record. The Polish PESEL national identification number is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLNationalIDV2": {
+    "text": "Synthetic application record. The Polish PESEL national identification number is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLPassportNumber": {
+    "text": "Synthetic application record. The Polish passport number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLREGONNumber": {
+    "text": "Synthetic application record. The Polish REGON statistical registration number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PLTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Polish NIP tax identification number is 000-000-00-00.",
+    "language": "en",
+    "target": "000-000-00-00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PTCitizenCardNumber": {
+    "text": "Synthetic application record. The Portuguese citizen card number is 00000000 0 ZZ0.",
+    "language": "en",
+    "target": "00000000 0 ZZ0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PTCitizenCardNumberV2": {
+    "text": "Synthetic application record. The Portuguese citizen card number is 00000000 0 ZZ0.",
+    "language": "en",
+    "target": "00000000 0 ZZ0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "PTTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Portuguese tax identification number (NIF) is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ROPersonalNumericalCode": {
+    "text": "Synthetic application record. The Romanian personal numerical code (CNP) is 0000000000000.",
+    "language": "en",
+    "target": "0000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "RUPassportNumberDomestic": {
+    "text": "Synthetic application record. The Russian domestic passport number is 00 00 000000.",
+    "language": "en",
+    "target": "00 00 000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "RUPassportNumberInternational": {
+    "text": "Synthetic application record. The Russian international passport number is 00 0000000.",
+    "language": "en",
+    "target": "00 0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SANationalID": {
+    "text": "Synthetic application record. The Saudi national identity number is 0000000000.",
+    "language": "en",
+    "target": "0000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SGNationalRegistrationIdentityCardNumber": {
+    "text": "Synthetic application record. The Singapore National Registration Identity Card (NRIC) number is S0000000Z.",
+    "language": "en",
+    "target": "S0000000Z",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SKPersonalNumber": {
+    "text": "Synthetic application record. The Slovak personal identification number (birth number) is 000000/0000.",
+    "language": "en",
+    "target": "000000/0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SITaxIdentificationNumber": {
+    "text": "Synthetic application record. The Slovenian tax identification number is 00000000.",
+    "language": "en",
+    "target": "00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SIUniqueMasterCitizenNumber": {
+    "text": "Synthetic application record. The Slovenian unique master citizen number (EMŠO) is 0000000000000.",
+    "language": "en",
+    "target": "0000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ZAIdentificationNumber": {
+    "text": "Synthetic application record. The South African identity number is 0000000000000.",
+    "language": "en",
+    "target": "0000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "KRDriversLicenseNumber": {
+    "text": "Synthetic application record. The Republic of Korea driver licence number is 00-00-000000-00.",
+    "language": "en",
+    "target": "00-00-000000-00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "KRPassportNumber": {
+    "text": "Synthetic application record. The Republic of Korea passport number is M00000000.",
+    "language": "en",
+    "target": "M00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "KRSocialSecurityNumber": {
+    "text": "Synthetic application record. The Republic of Korea social security number is 000000-0000000.",
+    "language": "en",
+    "target": "000000-0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "KRResidentRegistrationNumber": {
+    "text": "Synthetic application record. The Republic of Korea resident registration number is 000000-0000000.",
+    "language": "en",
+    "target": "000000-0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ESDNI": {
+    "text": "Synthetic application record. The Spanish DNI national identity number is 00000000Z.",
+    "language": "en",
+    "target": "00000000Z",
+    "note": "Uses an all-zero serial with a deliberately invalid check letter."
+  },
+  "ESSocialSecurityNumber": {
+    "text": "Synthetic application record. The Spanish social security number is 00/00000000/00.",
+    "language": "en",
+    "target": "00/00000000/00",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "ESTaxIdentificationNumber": {
+    "text": "Synthetic application record. The Spanish tax identification number (NIF) is 00000000Z.",
+    "language": "en",
+    "target": "00000000Z",
+    "note": "Uses a natural-person NIF-shaped value with an all-zero serial and a deliberately invalid check letter."
+  },
+  "SENationalID": {
+    "text": "Synthetic application record. The Swedish personal identity number (personnummer) is 000000-0000.",
+    "language": "en",
+    "target": "000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SENationalIDV2": {
+    "text": "Synthetic application record. The Swedish personal identity number (personnummer) is 000000-0000.",
+    "language": "en",
+    "target": "000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SEPassportNumber": {
+    "text": "Synthetic application record. The Swedish passport number is 00000000.",
+    "language": "en",
+    "target": "00000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "SETaxIdentificationNumber": {
+    "text": "Synthetic application record. The Swedish personal tax identification number is 000000-0000.",
+    "language": "en",
+    "target": "000000-0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "CHSocialSecurityNumber": {
+    "text": "Synthetic application record. The Swiss AHV/AVS social security number is 756.0000.0000.0.",
+    "language": "en",
+    "target": "756.0000.0000.0",
+    "note": "Uses the public Swiss country prefix and a synthetic zero serial with an invalid check digit."
+  },
+  "TWNationalID": {
+    "text": "Synthetic application record. The Taiwan national identity number is A000000000.",
+    "language": "en",
+    "target": "A000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "TWPassportNumber": {
+    "text": "Synthetic application record. The Taiwan passport number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "TWResidentCertificate": {
+    "text": "Synthetic application record. The Taiwan resident certificate number is A000000000.",
+    "language": "en",
+    "target": "A000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "THPopulationIdentificationCode": {
+    "text": "Synthetic application record. The Thailand population identification number is 0-0000-00000-00-0.",
+    "language": "en",
+    "target": "0-0000-00000-00-0",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "TRNationalIdentificationNumber": {
+    "text": "Synthetic application record. The Turkish national identity number is 00000000000.",
+    "language": "en",
+    "target": "00000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "UAPassportNumberDomestic": {
+    "text": "Synthetic application record. The Ukrainian domestic passport number is ZZ 000000.",
+    "language": "en",
+    "target": "ZZ 000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "UAPassportNumberInternational": {
+    "text": "Synthetic application record. The Ukrainian international passport number is ZZ000000.",
+    "language": "en",
+    "target": "ZZ000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "UKDriversLicenseNumber": {
+    "text": "Synthetic application record. The UK driving licence number is ZZZZZ000000ZZ0ZZ.",
+    "language": "en",
+    "target": "ZZZZZ000000ZZ0ZZ",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "UKElectoralRollNumber": {
+    "text": "Synthetic application record. The UK electoral register elector number is <SYNTHETIC_ELECTOR_NUMBER>.",
+    "language": "en",
+    "target": "<SYNTHETIC_ELECTOR_NUMBER>",
+    "note": "No safe representative number format was verified. A synthetic placeholder records the untested case without using an issued elector number.",
+    "status": "no_safe_fixture"
+  },
+  "UKNationalHealthNumber": {
+    "text": "Synthetic application record. The UK NHS number is 000 000 0000.",
+    "language": "en",
+    "target": "000 000 0000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "UKNationalInsuranceNumber": {
+    "text": "Synthetic application record. The UK National Insurance number (NINO) is ZZ 00 00 00 A.",
+    "language": "en",
+    "target": "ZZ 00 00 00 A",
+    "note": "Uses the unissued ZZ prefix documented in HMRC National Insurance Manual NIM39110, combined with a synthetic zero serial."
+  },
+  "UKUniqueTaxpayerNumber": {
+    "text": "Synthetic application record. The UK Unique Taxpayer Reference (UTR) is 00000 00000.",
+    "language": "en",
+    "target": "00000 00000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "USBankAccountNumber": {
+    "text": "Synthetic application record. The US bank account number is 000000000000.",
+    "language": "en",
+    "target": "000000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "USDriversLicenseNumber": {
+    "text": "Synthetic application record. The US driver license number (California) is Z0000000.",
+    "language": "en",
+    "target": "Z0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "DrugEnforcementAgencyNumber": {
+    "text": "Synthetic application record. The US DEA registration number is ZZ0000000.",
+    "language": "en",
+    "target": "ZZ0000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  },
+  "USIndividualTaxpayerIdentification": {
+    "text": "Synthetic application record. The US Individual Taxpayer Identification Number (ITIN) is 900-00-0000.",
+    "language": "en",
+    "target": "900-00-0000",
+    "note": "Uses a synthetic middle group of 00, outside the ITIN assignment ranges."
+  },
+  "USMedicareBeneficiaryId": {
+    "text": "Synthetic application record. The US Medicare Beneficiary Identifier (MBI) is 0AA0-AA0-AA00.",
+    "language": "en",
+    "target": "0AA0-AA0-AA00",
+    "note": "Uses an initial zero and synthetic zero serial elements to avoid a valid beneficiary identifier."
+  },
+  "USSocialSecurityNumber": {
+    "text": "Synthetic application record. The US Social Security Number (SSN) is 000-00-0000.",
+    "language": "en",
+    "target": "000-00-0000",
+    "note": "Uses the never-issued all-zero SSN groups."
+  },
+  "USUKPassportNumber": {
+    "text": "Synthetic application record. The US passport number is 000000000.",
+    "language": "en",
+    "target": "000000000",
+    "note": "Independently generated zero-heavy or impossible serial; recognition may require field validity."
+  }
+}

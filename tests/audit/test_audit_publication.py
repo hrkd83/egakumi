@@ -125,6 +125,21 @@ class AuditPublicationTests(unittest.TestCase):
    with self.subTest(api=api['name'],source='protected-source'):
     self.assertEqual(len(matches),1)
     check(matches[0]['value'])
+ def test_compiled_pii_masking_fragment_matches_reviewable_and_protected_source(self):
+  policy_path=CORE/'apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml'
+  url='https://'+self.parameters['names']['foundryLanguage']+'.cognitiveservices.azure.com/language/:analyze-text?api-version=2025-11-01'
+  expected=render_audit_policy(policy_path.read_text(encoding='utf-8')).replace('__PII_MASKING_LANGUAGE_URL__',url)
+  fragment=self.template['resources']['piiMaskingFragment']
+  self.assertTrue(self.evaluate(fragment['condition']))
+  actual=self.evaluate(fragment['properties']['value'])
+  self.assertEqual(actual,expected)
+  self.assertLessEqual(len(actual.encode('utf-8')),32*1024)
+  self.assertNotRegex(actual,r'__[A-Z][A-Z0-9_]*__')
+  params={**{name: value['defaultValue'] for name,value in self.template['parameters'].items()
+              if 'defaultValue' in value}, **self.parameters}
+  reader=DiscoveryExpression('[true()]',self.template['variables'],functions=self.template['functions'])
+  policies=reader.resolve(self.template['outputs']['entraPublicationSource']['value']['policies'],params)
+  self.assertEqual([policy['value'] for policy in policies if policy['suffix']=='/policyFragments/core-pii-masking'],[actual])
  def test_every_compiled_policy_has_expanded_audit_settings_and_backend_capture_before_base(self):
   for index,api in enumerate(self.parameters['apiDefinitions']):
    value=compiled_policy_value(self.template,self.parameters,index)
@@ -141,11 +156,15 @@ class AuditPublicationTests(unittest.TestCase):
       operation['name']:{'backendService':operation['backendOverride']['backendService'],
         'backendAuthentication':operation['backendOverride']['backendAuthentication']['mode']}
       for operation in api['operations'] if 'backendOverride' in operation})
-    self.assertEqual(set(controls),{'operationId','operationConstraints','tokenLimitOperationIds','speechSsmlOperationIds','chatStoreDisabledOperationIds','queryObservations','mcpQueryObservations','inputContracts'})
+    self.assertEqual(set(controls),{'operationId','operationConstraints','tokenLimitOperationIds','speechSsmlOperationIds','chatStoreDisabledOperationIds','piiMaskingOperations','queryObservations','mcpQueryObservations','inputContracts'})
     self.assertEqual(controls['operationId'],'')
     self.assertEqual(controls['operationConstraints'],api['authorization']['operationConstraints'])
     self.assertEqual(controls['inputContracts'],input_contracts(api))
     self.assertEqual(controls['chatStoreDisabledOperationIds'],chat_store_disabled_operations(api))
+    self.assertEqual(controls['piiMaskingOperations'],
+      {operation['name']: operation['piiMasking'] for operation in api['operations'] if 'piiMasking' in operation})
+    masking=root.find("./inbound/include-fragment[@fragment-id='core-pii-masking']")
+    self.assertEqual(masking is not None,bool(controls['piiMaskingOperations']))
     self.assertEqual(controls['speechSsmlOperationIds'],['tts'] if api['name']=='azure-speech-v1' else [])
     for contract in controls['inputContracts'].values():
      self.assertEqual(contract,{})
@@ -166,7 +185,7 @@ class AuditPublicationTests(unittest.TestCase):
   self.assertEqual(settings['measurementRole'],'facade'); self.assertEqual(settings['llmOperationIds'],[])
   api=next(api for api in self.parameters['apiDefinitions'] if 'mcp' in api)
   self.assertEqual(controls,{'operationId':api['mcp']['operationNames'][0],
-    'operationConstraints':api['authorization']['operationConstraints'],'tokenLimitOperationIds':[], 'speechSsmlOperationIds':[], 'chatStoreDisabledOperationIds':[],
+    'operationConstraints':api['authorization']['operationConstraints'],'tokenLimitOperationIds':[], 'speechSsmlOperationIds':[], 'chatStoreDisabledOperationIds':[], 'piiMaskingOperations':{},
     'queryObservations':{},'mcpQueryObservations':{method+' /mcp':api['mcp']['queryObservation'] for method in ('POST','GET','DELETE')} if 'queryObservation' in api['mcp'] else {},
     'inputContracts':{}})
  def test_hosted_store_rewrite_reaches_additional_and_mixed_http_apis(self):
@@ -687,7 +706,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
     parameters={name:definition['defaultValue'] for name,definition in self.template['parameters'].items()
                 if 'defaultValue' in definition}
     parameters.update(self.parameters)
-    parameters['names']={'apim':'apim-test-fixture'}
+    parameters['names']={**parameters['names'],'apim':'apim-test-fixture'}
     reader=SizeExpression('[true()]',self.template['variables'],functions=self.template['functions'])
     source=reader.resolve(self.template['outputs']['entraPublicationSource']['value'],parameters)
     browser=reader.resolve(self.template['outputs']['credentialBrowserPublicationSource']['value'],parameters)

@@ -33,6 +33,7 @@
 | `O.templateParameters[].required` | 記入例はtrue | URL変数を必須とする。 |
 | `O.templateParameters[].description` | 説明文 | URL変数の説明。 |
 | `O.request` | 省略→{} | APIMの要求定義。Azure形式。 |
+| `O.piiMasking` | 対象のJSON操作に `chat`／`responses`／`prompt` を指定 | 共有RESTポリシーが検出する入力テキストの形式。未指定の操作では本文にPIIマスキングを適用しない。[PIIマスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)を参照。 |
 | `O.backendUrlTemplate` | 必要な例だけ指定 | 下流の相対パス/queryへの変換。動的authorityや秘密を含めない。 |
 | `O.staticResponse.body` | 通常未使用 | 固定JSON応答。GETのみ。 |
 | `O.staticResponse.contentType` | 使用時application/json | 固定応答形式。 |

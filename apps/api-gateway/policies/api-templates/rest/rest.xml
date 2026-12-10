@@ -308,6 +308,32 @@
     }</set-body>
       </when>
     </choose>
+    <!-- 保存設定を反映した本文から、対象操作でPIIを検出・マスキングします。失敗時は転送を止めます。 -->
+    __PII_MASKING_XML__
+    <!-- 未対応のREST操作でマスキング指定があれば、原文の転送前に拒否します。 -->
+    <choose id="core-pii-masking-result">
+      <when condition="@(context.Variables.GetValueOrDefault&lt;int&gt;(&quot;gatewayPiiMaskStatus&quot;, context.Request.Headers.ContainsKey(&quot;X-PII-Masking&quot;) ? 400 : 204) &gt;= 400)">
+        <set-variable name="gatewayAuditStatus" value="@(context.Variables.GetValueOrDefault&lt;int&gt;(&quot;gatewayPiiMaskStatus&quot;, 400))" />
+        <set-variable name="gatewayAuditPhase" value="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] &lt; 500 ? &quot;rejected&quot; : &quot;policy-error&quot;)" />
+        <set-variable name="gatewayAuditCode" value="@{
+          switch ((int)context.Variables[&quot;gatewayAuditStatus&quot;]) {
+            case 400: return &quot;PII_MASKING_INVALID_REQUEST&quot;;
+            case 413: return &quot;PII_MASKING_INPUT_TOO_LARGE&quot;;
+            case 415: return &quot;PII_MASKING_UNSUPPORTED_INPUT&quot;;
+            case 422: return &quot;PII_MASKING_DOCUMENT_REJECTED&quot;;
+            default: return &quot;PII_MASKING_UNAVAILABLE&quot;;
+          }
+        }" />
+        <include-fragment fragment-id="core-gateway-telemetry" />
+        <return-response>
+          <set-status code="@((int)context.Variables[&quot;gatewayAuditStatus&quot;])" reason="PII masking request failed" />
+          <set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+          <set-header name="Cache-Control" exists-action="override"><value>no-store</value></set-header>
+          <set-body>@(new JObject(new JProperty("error", new JObject(new JProperty("code", (string)context.Variables["gatewayAuditCode"]))), new JProperty("requestId", context.RequestId.ToString())).ToString(Newtonsoft.Json.Formatting.None))</set-body>
+        </return-response>
+      </when>
+    </choose>
     __GRAPH_OBO_ASSERTION_XML__
     <!-- 下流へ転送する前に、入口の資格情報をヘッダーから取り除きます。 -->
     <set-header name="Authorization" exists-action="delete" />
