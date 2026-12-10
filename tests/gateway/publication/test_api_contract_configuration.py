@@ -28,6 +28,16 @@ class ApiContractConfigurationTests(unittest.TestCase):
         return _apis([api],{'text-model','vision-model'},'https://gateway.example.com',
             {'subscriptionKeyHeader':'api-key'})[0]
 
+    def test_pii_masking_profile_matches_a_json_post_operation(self):
+        api = contract()
+        api["operations"][0]["piiMasking"] = "chat"
+        self.assertEqual(self.normalize(api)["operations"][0]["piiMasking"], "chat")
+        for fields in ({"piiMasking": "responses"}, {"piiMasking": True}, {"method": "GET"}):
+            invalid = copy.deepcopy(api)
+            invalid["operations"][0].update(fields)
+            with self.subTest(fields=fields), self.assertRaisesRegex(ConfigurationError, "piiMasking"):
+                self.normalize(invalid)
+
     def test_request_body_size_check_preserves_explicit_modes_and_existing_default(self):
         base = self.normalize(contract())
         self.assertNotIn('requestBodySizeCheck', base['authorization']['operationConstraints']['chat-completions'])

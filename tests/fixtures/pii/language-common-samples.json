@@ -1,0 +1,234 @@
+{
+  "Airport": {
+    "text": "The flight departs from Quillhaven International Airport.",
+    "language": "en",
+    "target": "Quillhaven International Airport"
+  },
+  "City": {
+    "text": "The fictional city of Vellumbridge hosted the conference.",
+    "language": "en",
+    "target": "Vellumbridge"
+  },
+  "GPE": {
+    "text": "The fictional country of Ruritania signed the agreement.",
+    "language": "en",
+    "target": "Ruritania"
+  },
+  "Location": {
+    "text": "The expedition crossed Lake Inkwillow at sunrise.",
+    "language": "en",
+    "target": "Lake Inkwillow"
+  },
+  "State": {
+    "text": "The project is in the fictional state of Larkshore.",
+    "language": "en",
+    "target": "Larkshore"
+  },
+  "Address": {
+    "text": "The synthetic mailing address is 123 Example Street, Sampletown, ZZ 00000.",
+    "language": "en",
+    "target": "123 Example Street, Sampletown, ZZ 00000"
+  },
+  "Age": {
+    "text": "The fictional character is 42 years old.",
+    "language": "en",
+    "target": "42 years old"
+  },
+  "DateOfBirth": {
+    "text": "The fictional character's date of birth is May 14, 1984.",
+    "language": "en",
+    "target": "May 14, 1984"
+  },
+  "DriversLicenseNumber": {
+    "text": "The synthetic California driver's license number is Z0000000.",
+    "language": "en",
+    "target": "Z0000000",
+    "note": "Format-only example. It was generated for this fixture and does not represent a license."
+  },
+  "Email": {
+    "text": "Send the fictional notice to pii-check@example.com.",
+    "language": "en",
+    "target": "pii-check@example.com"
+  },
+  "IPAddress": {
+    "text": "The test network's IP address is 192.0.2.42.",
+    "language": "en",
+    "target": "192.0.2.42",
+    "note": "IETF TEST-NET-1 documentation range."
+  },
+  "LicensePlate": {
+    "text": "The fictional UK vehicle registration number is ZZ00 ZZZ.",
+    "language": "en",
+    "target": "ZZ00 ZZZ",
+    "note": "Format-only example with an unassigned local memory tag."
+  },
+  "PassportNumber": {
+    "text": "The synthetic United States passport number is 000000000.",
+    "language": "en",
+    "target": "000000000"
+  },
+  "Password": {
+    "text": "The fictional account password is SyntheticPassphrase42!",
+    "language": "en",
+    "target": "SyntheticPassphrase42!",
+    "note": "Text created for the fixture. It does not unlock an account."
+  },
+  "Person": {
+    "text": "The fictional researcher Mira Quillfern signed the draft.",
+    "language": "en",
+    "target": "Mira Quillfern"
+  },
+  "PhoneNumber": {
+    "text": "The fictional callback phone number is +1 202-555-0142.",
+    "language": "en",
+    "target": "+1 202-555-0142",
+    "note": "NANP reserved fictional line number."
+  },
+  "URL": {
+    "text": "The example link is https://example.com/pii-check.",
+    "language": "en",
+    "target": "https://example.com/pii-check"
+  },
+  "VehicleIdentificationNumber": {
+    "text": "The vehicle identification number for the fictional test vehicle is 1ZZAAA4A8PA000001.",
+    "language": "en",
+    "target": "1ZZAAA4A8PA000001",
+    "note": "Checksum-valid format with a synthetic manufacturer and production sequence."
+  },
+  "ABARoutingNumber": {
+    "text": "The sandbox bank ABA routing number is 110000000.",
+    "language": "en",
+    "target": "110000000",
+    "note": "Dedicated payment-sandbox test routing number. No associated bank credentials are supplied."
+  },
+  "BankAccountNumber": {
+    "text": "The sandbox bank account number is 000123456789.",
+    "language": "en",
+    "target": "000123456789",
+    "note": "Dedicated payment-sandbox test account number. No account credentials are supplied."
+  },
+  "CreditCardNumber": {
+    "text": "The sandbox credit card number is 4242 4242 4242 4242.",
+    "language": "en",
+    "target": "4242 4242 4242 4242",
+    "note": "Stripe test card number. It cannot make a live payment."
+  },
+  "InternationalBankingAccountNumber": {
+    "text": "The synthetic IBAN is GB23 TSTB 0000 0000 0000 01.",
+    "language": "en",
+    "target": "GB23 TSTB 0000 0000 0000 01",
+    "note": "Checksum-valid format with a fictional bank code and a synthetic account."
+  },
+  "SortCode": {
+    "text": "The synthetic UK bank sort code is 00-00-00.",
+    "language": "en",
+    "target": "00-00-00"
+  },
+  "SWIFTCode": {
+    "text": "The fictional bank's SWIFT BIC is TSTBGB20XXX.",
+    "language": "en",
+    "target": "TSTBGB20XXX",
+    "note": "Format-only example with a synthetic bank code."
+  },
+  "Organization": {
+    "text": "The fictional nonprofit Quillfern Research Foundation published its annual report.",
+    "language": "en",
+    "target": "Quillfern Research Foundation"
+  },
+  "Date": {
+    "text": "The fictional article was published on March 18, 2042.",
+    "language": "en",
+    "target": "March 18, 2042"
+  },
+  "ExpirationDate": {
+    "text": "The synthetic payment card expiration date is 12/2099.",
+    "language": "en",
+    "target": "12/2099"
+  },
+  "CVV": {
+    "text": "The synthetic credit card security code (CVV) is 000.",
+    "language": "en",
+    "target": "000"
+  },
+  "PIN": {
+    "text": "The fictional test debit card PIN is 0000.",
+    "language": "en",
+    "target": "0000"
+  },
+  "GovernmentIssuedId": {
+    "text": "The synthetic government-issued identity card identifier is GOV00000000.",
+    "language": "en",
+    "target": "GOV00000000"
+  },
+  "NationalId": {
+    "text": "The fictional national identification number is 000000000000.",
+    "language": "en",
+    "target": "000000000000"
+  },
+  "ZipCode": {
+    "text": "Use the synthetic US ZIP Code 00000 for this test mailing.",
+    "language": "en",
+    "target": "00000",
+    "note": "Format-only example. This ZIP Code is unassigned."
+  },
+  "AzureDocumentDBAuthKey": {
+    "text": "The synthetic Azure DocumentDB connection string is AccountEndpoint=https://synthetic.documentdb.example.com:443/;AccountKey=c3ludGhldGljLXBpaS1maXh0dXJlLW9ubHktbm8tYWNjZXNzLW9yLXJlc291cmNlLXh4eHh4eHh4eHh4eHh4eA==;",
+    "language": "en",
+    "target": "c3ludGhldGljLXBpaS1maXh0dXJlLW9ubHktbm8tYWNjZXNzLW9yLXJlc291cmNlLXh4eHh4eHh4eHh4eHh4eA==",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureIAASDatabaseConnectionAndSQLString": {
+    "text": "The synthetic Azure IaaS SQL connection string is Server=tcp:synthetic.sql.example.com,1433;Initial Catalog=synthetic;User ID=synthetic;Password=SyntheticSqlExample42!;Encrypt=True;",
+    "language": "en",
+    "target": "Server=tcp:synthetic.sql.example.com,1433;Initial Catalog=synthetic;User ID=synthetic;Password=SyntheticSqlExample42!;Encrypt=True;",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureIoTConnectionString": {
+    "text": "The synthetic Azure IoT Hub device connection string is HostName=synthetic.azure-devices.example.com;DeviceId=synthetic-device;SharedAccessKey=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "language": "en",
+    "target": "HostName=synthetic.azure-devices.example.com;DeviceId=synthetic-device;SharedAccessKey=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzurePublishSettingPassword": {
+    "text": "The synthetic Azure publish profile is <publishProfile publishUrl=\"deploy.example.com:443\" userName=\"synthetic\" userPWD=\"SyntheticPublishExample42!\" />",
+    "language": "en",
+    "target": "SyntheticPublishExample42!",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureRedisCacheString": {
+    "text": "The synthetic Azure Redis Cache connection string is synthetic.redis.example.com:6380,password=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=,ssl=True,abortConnect=False",
+    "language": "en",
+    "target": "synthetic.redis.example.com:6380,password=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=,ssl=True,abortConnect=False",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureSAS": {
+    "text": "The synthetic Azure Storage shared access signature (SAS) query is sv=2024-11-04&ss=b&srt=sco&sp=r&se=2099-12-31T00:00:00Z&st=2000-01-01T00:00:00Z&spr=https&sig=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "language": "en",
+    "target": "sv=2024-11-04&ss=b&srt=sco&sp=r&se=2099-12-31T00:00:00Z&st=2000-01-01T00:00:00Z&spr=https&sig=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "note": "Query-shaped test string with a fake signature that decodes to a synthetic test label. There is no resource URL or access."
+  },
+  "AzureServiceBusString": {
+    "text": "The synthetic Azure Service Bus connection string is Endpoint=sb://synthetic.servicebus.example.com/;SharedAccessKeyName=SyntheticAccess;SharedAccessKey=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "language": "en",
+    "target": "Endpoint=sb://synthetic.servicebus.example.com/;SharedAccessKeyName=SyntheticAccess;SharedAccessKey=c3ludGhldGljLXBpaS1maXh0dXJlLW5vLWFjY2Vzcy0=",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureStorageAccountGeneric": {
+    "text": "The synthetic Azure Storage account configuration is DefaultEndpointsProtocol=https;AccountName=egakumisyntheticprobe;BlobEndpoint=https://storage.example.com/",
+    "language": "en",
+    "target": "egakumisyntheticprobe",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  },
+  "AzureStorageAccountKey": {
+    "text": "The synthetic Azure Storage account connection string is DefaultEndpointsProtocol=https;AccountName=egakumisyntheticprobe;AccountKey=NOT-A-REAL-STORAGE-KEY;BlobEndpoint=https://storage.example.com/",
+    "language": "en",
+    "target": "NOT-A-REAL-STORAGE-KEY",
+    "note": "The public fixture uses an explicitly invalid key placeholder and a reserved hostname."
+  },
+  "SQLServerConnectionString": {
+    "text": "The synthetic SQL Server connection string is Server=tcp:sql.example.com,1433;Database=synthetic;User Id=synthetic;Password=SyntheticSqlExample42!;Encrypt=True;",
+    "language": "en",
+    "target": "Server=tcp:sql.example.com,1433;Database=synthetic;User Id=synthetic;Password=SyntheticSqlExample42!;Encrypt=True;",
+    "note": "The endpoint and credential-shaped text are inert synthetic fixtures."
+  }
+}

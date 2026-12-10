@@ -20,6 +20,7 @@ def rate_publication_fixture():
     parameters = {
         "apiDefinitions": api_definitions,
         "credentialLogin": {},
+        "names": {"foundryLanguage": "language-configuration-fixture"},
         "subscriptionKeyHeader": config["gateway"]["authentication"]["subscriptionKeyHeader"],
         "publicHostName": config["gateway"]["publicHostName"],
         "tenantId": config["tenantId"],

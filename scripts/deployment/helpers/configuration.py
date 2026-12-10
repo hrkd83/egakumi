@@ -850,7 +850,7 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
         op_names, op_routes = set(), set()
         for j, operation in enumerate(operations):
             q = f"{p}.operations[{j}]"
-            _object(operation, q, {"name", "displayName", "method", "urlTemplate", "templateParameters", "request", "backendUrlTemplate", "staticResponse", "backendOverride", "queryObservation", "inputContract"})
+            _object(operation, q, {"name", "displayName", "method", "urlTemplate", "templateParameters", "request", "backendUrlTemplate", "staticResponse", "backendOverride", "queryObservation", "inputContract", "piiMasking"})
             if "queryObservation" in operation:
                 if api_type != "http":
                     _fail(q + ".queryObservation", "belongs to an HTTP operation; native MCP uses its endpoint setting")
@@ -914,6 +914,15 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
             effective_api = dict(api, **operation.get("backendOverride", {}))
             _normalize_operation_constraint(constraint, effective_api, operation, deployed_models,
                                             p + ".authorization.operationConstraints." + op_name)
+            if "piiMasking" in operation:
+                masking_path = p + ".operations." + op_name + ".piiMasking"
+                masking_profile = _choice(operation["piiMasking"], masking_path, ("chat", "responses", "prompt"))
+                if api_type != "http" or operation["method"] != "POST" or constraint["bodyFormat"] != "json":
+                    _fail(masking_path, "requires a JSON HTTP POST operation")
+                expected_kind = "statelessResponses" if masking_profile == "responses" else "bodyModel"
+                if (constraint["kind"] != expected_kind
+                        or (masking_profile == "chat" and not operation["urlTemplate"].endswith("/chat/completions"))):
+                    _fail(masking_path, "must match the operation request contract")
             try:
                 validate_input_contract(operation, api_type)
             except ValueError as error:
@@ -1232,7 +1241,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
             or key_header.casefold().startswith("x-core-connection-")
             or key_header.casefold() in ("authorization", "host", "content-type", "cookie", "x-core-l7-ingress",
                                         "x-ms-client-request-id", "x-appgw-trace-id", "x-gateway-audit-id",
-                                        "x-core-caller-id", "x-core-subscription-id")):
+                                        "x-core-caller-id", "x-core-subscription-id", "x-pii-masking")):
         _fail("gateway.authentication.subscriptionKeyHeader", "must be a dedicated HTTP header name")
     if "entra" in authentication:
         authentication["entra"] = _entra_authentication(authentication["entra"])

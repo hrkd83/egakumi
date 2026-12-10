@@ -189,7 +189,7 @@ class ApiPublicationSizeTests(unittest.TestCase):
                     operation["backendOverride"].setdefault("backendUrl", "https://aif-test-fixture.services.ai.azure.com")
         cls.parameters = {
             "apiDefinitions": definitions,
-            "names": {"apim": "apim-test-fixture"},
+            "names": {"apim": "apim-test-fixture", "foundryLanguage": "language-configuration-fixture"},
             "publishApis": True,
             "l7IngressSecretIdentifier": "https://kv-test-fixture.vault.azure.net/secrets/core-l7-ingress-secret",
             "realtimeTicketSecretIdentifier": "https://kv-test-fixture.vault.azure.net/secrets/core-realtime-ticket-key",

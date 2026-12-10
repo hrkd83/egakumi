@@ -95,7 +95,7 @@ class McpOAuthDiscoveryTests(unittest.TestCase):
                 self.assertEqual(json.loads(lines[2]), {
                     "operationId": api["mcp"]["operationNames"][0],
                     "operationConstraints": api["authorization"]["operationConstraints"],
-                    "tokenLimitOperationIds": [], "chatStoreDisabledOperationIds": [], "speechSsmlOperationIds": [],
+                    "tokenLimitOperationIds": [], "chatStoreDisabledOperationIds": [], "speechSsmlOperationIds": [], "piiMaskingOperations": {},
                     "queryObservations": {}, "inputContracts": {},
                     "mcpQueryObservations": {method+" /mcp": api["mcp"]["queryObservation"] for method in ("POST","GET","DELETE")} if "queryObservation" in api["mcp"] else {}})
                 inbound = list(root.find("inbound"))
