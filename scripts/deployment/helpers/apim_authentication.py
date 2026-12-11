@@ -35,6 +35,7 @@ MANAGED_BLOCKS = {"inbound": (REQUEST_CONTEXT_ID, TRUSTED_INGRESS_ID, BROWSER_EX
                   "outbound": ("core-response-request-id",),
                   "on-error": ("core-error-request-id",)}
 POLICY_SECTIONS = ("inbound", "backend", "outbound", "on-error")
+DEFAULT_INITIAL_POLICY = "<policies><inbound /><backend><forward-request /></backend><outbound /></policies>"
 CLOSED_INITIAL_POLICY = """<policies>
   <inbound>
     <return-response>
@@ -292,6 +293,15 @@ def _document(policy: str) -> ET.Element:
 def is_closed_initial_policy(policy: str) -> bool:
     """未配備の部品に依存しない初回ステージ専用Globalを照合する。"""
     return _structure(_document(policy)) == _structure(_document(CLOSED_INITIAL_POLICY))
+
+
+def is_default_initial_policy(policy: str) -> bool:
+    """認証設定の入っていない Azure 既定のグローバルポリシーを照合する。"""
+    root = _document(policy)
+    on_error = root.find("on-error")
+    if on_error is not None and _structure(on_error) == ("on-error", (), "", ()) and not (on_error.tail or "").strip():
+        root.remove(on_error)
+    return _structure(root) == _structure(_document(DEFAULT_INITIAL_POLICY))
 
 
 def merge_common_authentication_policy(policy: str | None, login: dict | None = None,

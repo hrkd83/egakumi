@@ -308,6 +308,67 @@ class BootstrapControllerTests(unittest.TestCase):
                 publication.read_fresh_publication(plan, transport)
             self.assertTrue(all(call[0] == "GET" for call in transport.calls))
 
+    def test_fresh_stock_global_policy_is_closed_with_etag_before_publishing(self):
+        from deployment.helpers.apim_authentication import DEFAULT_INITIAL_POLICY, is_default_initial_policy
+        from tests.gateway.publication.test_entra_named_value_publication import configured
+
+        _, actual_plan, inventory = configured()
+        actual_id = actual_plan["apimId"] + "/policies/policy"
+        inventory[actual_id] = response(actual_id, {"format": "rawxml", "value": DEFAULT_INITIAL_POLICY})
+        checked = publish.verify_common_authentication(actual_plan, legacy.Transport(inventory))
+        self.assertTrue(checked["defaultInitialPolicy"])
+        self.assertEqual(checked["previousValue"], DEFAULT_INITIAL_POLICY)
+        self.assertEqual(checked["headers"], {"If-Match": inventory[actual_id]["body"]["etag"]})
+        self.assertTrue(is_default_initial_policy(DEFAULT_INITIAL_POLICY.replace("</policies>", "<on-error /></policies>")))
+        self.assertFalse(is_default_initial_policy(DEFAULT_INITIAL_POLICY.replace("<forward-request />", '<forward-request timeout="120" />')))
+
+        for other_api in (False, True):
+            with self.subTest(other_api=other_api):
+                base, plan, auth, transport = controller_fixture()
+                transport.inventory[transport.global_id] = response(transport.global_id,
+                    {"format": "rawxml", "value": DEFAULT_INITIAL_POLICY})
+                etag = transport.inventory[transport.global_id]["body"]["etag"]
+                auth.update(previousValue=DEFAULT_INITIAL_POLICY, defaultInitialPolicy=True, headers={"If-Match": etag})
+                if other_api:
+                    apis = transport.inventory[plan["apimId"] + "/apis"]["body"]["value"]
+                    apis.append({"id": plan["apimId"] + "/apis/existing-business-api"})
+                    with self.assertRaises(ValueError):
+                        self.execute(base, plan, auth, transport, [])
+                    self.assertTrue(all(call[0] == "GET" for call in transport.calls))
+                    continue
+                self.execute(base, plan, auth, transport, [])
+                writes = [call for call in transport.calls if call[0] == "PUT"]
+                close = next(call for call in writes if call[1] == transport.global_id)
+                self.assertEqual(close[3], {"If-Match": etag})
+                self.assertEqual(close[2]["properties"]["value"], publish.CLOSED_INITIAL_POLICY)
+                self.assertLess(writes.index(close), next(i for i, call in enumerate(writes) if call[1] == plan["deploymentId"]))
+
+    def test_fresh_inventory_checks_the_existing_default_azure_monitor_pair(self):
+        _, plan, _, transport = controller_fixture()
+        apim = plan["apimId"]
+        transport.inventory[transport.global_id] = response(transport.global_id,
+            {"format": "rawxml", "value": publish.CLOSED_INITIAL_POLICY})
+        logger = apim + "/loggers/azuremonitor"
+        diagnostic = apim + "/diagnostics/azuremonitor"
+        transport.inventory[apim + "/loggers"]["body"]["value"] = [{"id": logger}]
+        transport.inventory[apim + "/diagnostics"]["body"]["value"] = [{"id": diagnostic}]
+        transport.inventory[logger] = response(logger, {"loggerType": "azureMonitor", "isBuffered": True, "resourceId": None})
+        masking = {"request": {"dataMasking": {"queryParams": [{"value": "*", "mode": "Hide"}]}}}
+        transport.inventory[diagnostic] = response(diagnostic, {"loggerId": logger, "logClientIp": True,
+            "sampling": {"samplingType": "fixed", "percentage": 100}, "alwaysLog": None,
+            "frontend": masking, "backend": copy.deepcopy(masking)})
+
+        snapshot = publication.read_fresh_publication(plan, transport)
+        self.assertIn(logger, snapshot)
+        self.assertIn(diagnostic, snapshot)
+        settings = transport.inventory[diagnostic]["body"]["properties"]
+        settings["backend"]["request"]["headers"] = ["X-Custom"]
+        with self.assertRaises(ValueError):
+            publication.verify_snapshot(snapshot, transport)
+        with self.assertRaisesRegex(ValueError, "Azure Monitor diagnostics require review"):
+            publication.read_fresh_publication(plan, transport)
+        self.assertTrue(all(call[0] == "GET" for call in transport.calls))
+
     def test_default_echo_exception_rejects_conflicts_and_non_default_readback(self):
         _, plan, _, initial = controller_fixture()
         apim = plan["apimId"]

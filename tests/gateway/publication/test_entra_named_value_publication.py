@@ -284,8 +284,11 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
             calls.append(('gateway', values['deployApplication']))
             return {}
 
-        with mock.patch.object(deploy_gateway, 'checked', return_value={'name': 'execution'}), \
-                mock.patch.object(deploy_gateway, 'configure_gateway_waf', return_value={}):
+        def sql_migrate(_config, _component, _transport, _identity, prepare, wait, *, image_digest):
+            prepare()
+            wait(_config, 'execution', _transport)
+
+        with mock.patch.object(deploy_gateway, 'configure_gateway_waf', return_value={}):
             deploy_gateway.deploy_release(
                 base.config, base.state, {'deployApplication': False, 'imageDigest': ''},
                 {'gateway': gateway, 'apis': {}}, object(), deploy=deploy,
@@ -294,6 +297,7 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
                 refresh=lambda *_: calls.append('apim-settings-ready'),
                 publish=lambda *_: calls.append('publish'),
                 client_prepare=lambda *_, **_options: None, progress=lambda *_, **_options: None,
+                sql_migrate=sql_migrate,
             )
         self.assertEqual(calls, [('gateway', False), 'schema-ready', ('gateway', True),
                                  'broker-ready', 'apim-settings-ready', 'publish'])

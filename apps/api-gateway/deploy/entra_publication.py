@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from deployment.lifecycle import DeploymentError, require_success
 from deployment.helpers.apim_authentication import (
-    ENTRA_OPEN_PRODUCT_ID, ENTRA_NAMED_VALUES, is_closed_initial_policy,
+    ENTRA_OPEN_PRODUCT_ID, ENTRA_NAMED_VALUES, is_closed_initial_policy, is_default_initial_policy,
     validate_entra_named_values, validate_entra_named_value,
 )
 from deployment.helpers.apim_audit import AUDIT_FRAGMENT_FILES
@@ -999,6 +999,42 @@ def read_failed_closed_stage(current, attempted, transport, *, scope_manifest, p
     return mixed, snapshot
 
 
+def _without_null_properties(value):
+    if isinstance(value, dict):
+        return {key: _without_null_properties(item) for key, item in value.items() if item is not None}
+    return value
+
+
+def _read_initial_azure_monitor(apim, inventories, transport, snapshot, *, initial_global):
+    logger = apim + "/loggers/azuremonitor"
+    diagnostic = apim + "/diagnostics/azuremonitor"
+    logger_exists = any(item["id"].casefold() == logger.casefold() for item in inventories["loggers"])
+    diagnostic_exists = any(item["id"].casefold() == diagnostic.casefold() for item in inventories["diagnostics"])
+    if not logger_exists and not diagnostic_exists:
+        return
+    if not initial_global:
+        raise ValueError("Existing APIM Azure Monitor diagnostics require review before initial publication")
+    if not logger_exists or not diagnostic_exists:
+        raise ValueError("An incomplete APIM Azure Monitor configuration requires review before initial publication")
+
+    logger_body = _read(transport, logger, snapshot)
+    diagnostic_body = _read(transport, diagnostic, snapshot)
+    if (str(logger_body.get("id", "")).casefold() != logger.casefold()
+            or str(diagnostic_body.get("id", "")).casefold() != diagnostic.casefold()):
+        raise ValueError("APIM Azure Monitor readback returned a different resource")
+    logger_properties = _without_null_properties(logger_body.get("properties"))
+    diagnostic_properties = _without_null_properties(diagnostic_body.get("properties"))
+    masking = {"request": {"dataMasking": {"queryParams": [{"value": "*", "mode": "Hide"}]}}}
+    expected = {"loggerId": logger, "logClientIp": True, "sampling": {"samplingType": "fixed", "percentage": 100},
+                "frontend": masking, "backend": masking}
+    if not isinstance(diagnostic_properties, dict) or not isinstance(diagnostic_properties.get("loggerId"), str):
+        raise ValueError("Existing APIM Azure Monitor diagnostics require review before initial publication")
+    diagnostic_properties["loggerId"] = diagnostic_properties["loggerId"].casefold()
+    expected["loggerId"] = logger.casefold()
+    if logger_properties != {"loggerType": "azureMonitor", "isBuffered": True} or diagnostic_properties != expected:
+        raise ValueError("Existing APIM Azure Monitor diagnostics require review before initial publication")
+
+
 def read_fresh_publication(plan, transport):
     """初回sourceがない場合だけ、閉じた新規stageの衝突と全体policyを読む。
 
@@ -1038,8 +1074,7 @@ def read_fresh_publication(plan, transport):
         _read(transport, allowed_backend, snapshot)
     product_names = {api["productId"] for api in definitions} | {ENTRA_OPEN_PRODUCT_ID, "released-apis"}
     named_names = {api["name"] + suffix for api in definitions for suffix in ("-backend-audience", "-backend-secret")}
-    for kind, names in (("products", product_names),
-                        ("namedValues", named_names), ("loggers", {"azuremonitor"}), ("diagnostics", {"azuremonitor"})):
+    for kind, names in (("products", product_names), ("namedValues", named_names)):
         names = {name.casefold() for name in names}
         for item in inventories[kind]:
             resource_id = item["id"]
@@ -1050,7 +1085,9 @@ def read_fresh_publication(plan, transport):
     global_id = apim + "/policies/policy"
     global_policy = _read(transport, global_id, snapshot, raw=True, missing=True)
     value = global_policy.get("properties", {}).get("value") if global_policy is not None else None
-    if global_policy is None or is_closed_initial_policy(value):
+    initial_global = global_policy is None or is_closed_initial_policy(value) or is_default_initial_policy(value)
+    _read_initial_azure_monitor(apim, inventories, transport, snapshot, initial_global=initial_global)
+    if initial_global:
         if inventories["apis"]:
             echo_id = apim + "/apis/" + SAMPLE_API
             if [item["id"].casefold() for item in inventories["apis"]] != [echo_id.casefold()]:

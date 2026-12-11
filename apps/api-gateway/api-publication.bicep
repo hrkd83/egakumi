@@ -45,6 +45,16 @@ var diagnosticResponse = {
   }
 }
 
+// Azure 既定のグローバル診断が伏せていた全クエリ項目を引き続き保護します。
+var globalDiagnosticRequest = {
+  headers: diagnosticRequest.headers
+  body: diagnosticRequest.body
+  dataMasking: {
+    headers: diagnosticRequest.dataMasking.headers
+    queryParams: [{ value: '*', mode: 'Hide' }]
+  }
+}
+
 // XML 属性・本文へ入れる公開文字列を escape します。URL やヘッダー値を XML の別要素として解釈させません。
 func xmlText(value string) string => replace(replace(replace(replace(value, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
 // C#へ埋め込む公開文字列をJSONの文字列リテラルにし、引用符・改行等をコードへ混入させません。
@@ -1269,8 +1279,11 @@ resource globalDiagnostic 'Microsoft.ApiManagement/service/diagnostics@2025-09-0
     verbosity: 'information'
     largeLanguageModel: { logs: 'disabled' }
     sampling: { samplingType: 'fixed', percentage: 100 }
-    frontend: { request: diagnosticRequest, response: diagnosticResponse }
-    backend: { request: { headers: [], body: { bytes: 0 } }, response: { headers: [], body: { bytes: 0 } } }
+    frontend: { request: globalDiagnosticRequest, response: diagnosticResponse }
+    backend: {
+      request: { headers: [], body: { bytes: 0 }, dataMasking: { queryParams: [{ value: '*', mode: 'Hide' }] } }
+      response: { headers: [], body: { bytes: 0 } }
+    }
   }
 }
 // API ごとに監査設定をそろえ、本文の取得を無効にします。

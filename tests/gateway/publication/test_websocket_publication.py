@@ -160,7 +160,12 @@ class WebSocketPublicationTests(unittest.TestCase):
         for stage in ("frontend", "backend"):
             for direction in ("request", "response"):
                 pipeline=resources["globalDiagnostic"]["properties"][stage][direction]
-                if isinstance(pipeline,str): pipeline=self.template["variables"]["diagnosticRequest"]
+                if isinstance(pipeline,str):
+                    variable = pipeline.split("'")[1]
+                    pipeline = self.template["variables"][variable]
+                    if variable == "globalDiagnosticRequest":
+                        self.assertEqual(pipeline["body"], "[variables('diagnosticRequest').body]")
+                        pipeline = self.template["variables"]["diagnosticRequest"]
                 self.assertEqual(pipeline["body"]["bytes"],0)
 
 

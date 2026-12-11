@@ -52,11 +52,17 @@ class ApiPublicationPrerequisiteTests(unittest.TestCase):
                         pipeline = props[side][direction]
                         if pipeline == "[variables('diagnosticRequest')]":
                             pipeline = self.template["variables"]["diagnosticRequest"]
+                        if pipeline == "[variables('globalDiagnosticRequest')]":
+                            pipeline = self.template["variables"]["globalDiagnosticRequest"]
                         if pipeline == "[variables('diagnosticResponse')]":
                             pipeline = self.template["variables"]["diagnosticResponse"]
-                        self.assertEqual(pipeline["body"], {"bytes": 0})
                         expected = ["x-ms-client-request-id", "x-appgw-trace-id"] if (side, direction) == ("frontend", "request") else []
-                        self.assertEqual(pipeline["headers"], expected)
+                        if name == "globalDiagnostic" and (side, direction) == ("frontend", "request"):
+                            self.assertEqual(pipeline["headers"], "[variables('diagnosticRequest').headers]")
+                            self.assertEqual(pipeline["body"], "[variables('diagnosticRequest').body]")
+                        else:
+                            self.assertEqual(pipeline["headers"], expected)
+                            self.assertEqual(pipeline["body"], {"bytes": 0})
 
     def test_compiled_header_masking_uses_provider_supported_mask_mode(self):
         """共用enumではコンパイルできるHideも、APIMのheader登録では拒否される。"""
@@ -76,14 +82,21 @@ class ApiPublicationPrerequisiteTests(unittest.TestCase):
             "headers": expected_header_masking,
             "queryParams": expected_query_masking,
         })
-        # 全体、通常API、生成MCP、CM補助APIのすべてに修正済みの設定が届くことを検査する。
-        for resource_name in ("globalDiagnostic", "apiDiagnostics", "mcpDiagnostics", "credentialLoginDiagnostics"):
+        for resource_name in ("apiDiagnostics", "mcpDiagnostics", "credentialLoginDiagnostics"):
             with self.subTest(diagnostic=resource_name):
                 self.assertEqual(
                     self.resources[resource_name]["properties"]["frontend"]["request"],
                     "[variables('diagnosticRequest')]",
                 )
                 self.assertEqual(self.resources[resource_name]["properties"]["frontend"]["response"], "[variables('diagnosticResponse')]")
+        service = self.resources["globalDiagnostic"]["properties"]
+        self.assertEqual(service["frontend"]["request"], "[variables('globalDiagnosticRequest')]")
+        global_request = self.template["variables"]["globalDiagnosticRequest"]
+        self.assertEqual(global_request["dataMasking"]["headers"], "[variables('diagnosticRequest').dataMasking.headers]")
+        all_query_parameters = [{"value": "*", "mode": "Hide"}]
+        self.assertEqual(global_request["dataMasking"]["queryParams"], all_query_parameters)
+        self.assertEqual(service["backend"]["request"]["dataMasking"]["queryParams"], all_query_parameters)
+        self.assertEqual(service["frontend"]["response"], "[variables('diagnosticResponse')]")
         response = self.template['variables']['diagnosticResponse']
         self.assertEqual(response['headers'], [])
         self.assertEqual(response['body'], {'bytes': 0})
