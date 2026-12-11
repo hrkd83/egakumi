@@ -119,7 +119,11 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                      if 'credentialBrokerUrl' in item.get('properties', {}).get('parameters', {})]
         self.assertEqual(settings['condition'], '[parameters(\'deployApplication\')]')
         broker = compile_bicep('apps/credential-broker/deploy/broker.bicep')
+        broker_module, = [item for item in template_resources(gateway) if "-gateway-broker'" in item['name']]
+        self.assertEqual(gateway['parameters']['brokerCpu']['type'], 'string')
+        self.assertEqual(broker_module['properties']['parameters']['cpu']['value'], "[parameters('brokerCpu')]")
         app, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/containerapps']
+        self.assertEqual(app['properties']['template']['containers'][0]['resources']['cpu'], "[json(parameters('cpu'))]")
         self.assertEqual(app['condition'], '[parameters(\'deployApplication\')]')
         migration, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/jobs'
                       and item['properties']['configuration']['triggerType'] == 'Manual']

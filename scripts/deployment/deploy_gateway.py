@@ -360,7 +360,7 @@ def run_gateway(args, source, workspace):
     transport = ArmTransport(config) if args.execute else None
     digest = args.image_digest or reusable_image(config, image_state, source_hash, build_record, transport=transport)
     values = {'configuration': build_bicep_configuration(config), 'foundation': foundation,
-              'imageDigest': digest or '', 'deployApplication': False}
+              'imageDigest': digest or '', 'brokerCpu': str(config['credentialBroker']['cpu']), 'deployApplication': False}
     from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
     graph_obo = gateway_obo_settings(config, state)
     if graph_obo:
