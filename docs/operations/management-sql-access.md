@@ -6,7 +6,7 @@ SQLの保守では、管理VMに接続する担当者のMicrosoft Entra IDを使
 
 ## 初回構築時のSQLユーザー
 
-共用SQLサーバーのEntra管理者は構築時に指定するDBAグループです。GatewayとPortalの配備では、承認済み経路から接続するDBAが対象DBの移行用IDに作業中だけ権限を付与します。通常保守では、DBA が作業者本人に必要な操作だけを許可します。 [Gateway配備](../setup/10-deploy-gateway.md) · [Portal配備](../setup/11-deploy-portal.md)
+共用SQLサーバーのEntra管理者は構築時に指定するDBAグループです。GatewayとPortalの配備では、承認済み経路から接続するDBAが対象DBの移行用IDに作業中だけ権限を付与します。通常保守では、DBA が作業者本人に必要な操作だけを許可します。 [Gateway配備](../setup/11-deploy-gateway.md) · [Portal配備](../setup/12-deploy-portal.md)
 
 ## 必要なテーブル権限を付与する
 

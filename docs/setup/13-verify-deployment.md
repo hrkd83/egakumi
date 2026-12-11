@@ -1,8 +1,10 @@
-# 12. 初回構築の受入を確認する
+# 13. 初回構築の受入を確認する
 
-前：[11. Portalを配備](11-deploy-portal.md) · [README](../../README.md)
+前：[12. Portalを配備](12-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Gateway配備](10-deploy-gateway.md)、[Portal配備](11-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Gateway配備](11-deploy-gateway.md)、[Portal配備](12-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+
+公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](10-prepare-management-vm.md)
 
 ## 配備結果・公開DNS・TLS
 

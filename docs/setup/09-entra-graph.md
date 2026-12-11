@@ -1,6 +1,6 @@
 # 09. Graph用アプリとAPIMの本人接続を準備する
 
-前：[08. egakumi-portalの登録](08-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. Gatewayの個別配備](10-deploy-gateway.md)
+前：[08. egakumi-portalの登録](08-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. 管理VMでアプリ配備を準備](10-prepare-management-vm.md)
 
 `egakumi-graph` は、購読キーで呼ばれたGraph APIが利用するAPIM Credential ManagerのOAuthクライアントです。利用者が自分のMicrosoft Graph接続を作成するときに使います。GatewayのAPI認可は[egakumi-api](06-entra-api.md)、接続を始める利用者の本人確認は[egakumi-credential](07-entra-credential.md)が担当します。
 
@@ -128,6 +128,6 @@ python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_
 
 `--verify` はAPI・Credential・Portal用アプリの資格情報を第05章のUAMI出力と照合し、Graph用アプリの資格情報をAPIMのプロバイダー出力と照合します。各アプリが対象テナントのシングルテナントアプリであること、クライアントシークレットと証明書が登録されていないこと、資格情報の不足・余分な登録・重複がないことも確認します。
 
-今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。これらが揃ったら第10章へ進みます。
+今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。管理VMへの接続とツールの準備は、9-5の完了前から進められます。第11章のGateway配備は、9-5の照合と第10章の配備準備が両方完了してから実行します。
 
-次：[10. Gatewayの個別配備](10-deploy-gateway.md)
+次：[10. 管理VMでアプリ配備を準備](10-prepare-management-vm.md)

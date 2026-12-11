@@ -86,7 +86,7 @@ def publication_fixture():
             authorization={"mode": "subscriptionKey",
                 "operationConstraints": {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 32768}}})
     names = {"apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture-app", "apimVault": "kv-test-fixture-api",
-        **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"}
+        **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture-language"}
     svc = publish._scope(config, "svc")
     ids = {key: svc + "/providers/" + value + "/" + names[key] for key, value in {
         "apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",
@@ -408,10 +408,21 @@ class PublicationTests(unittest.TestCase):
     def test_standard_service_names_share_the_environment_product_stem(self):
         self.assertEqual(self.plan["parameters"]["names"]["value"], {
             "apim": "apim-test-fixture-abc123", "keyVault": "kv-test-fixture-app", "apimVault": "kv-test-fixture-api",
-            **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture"})
+            **FIXTURE_AI_ACCOUNT_NAMES, "project": "proj-test-fixture-language"})
         state = copy.deepcopy(self.state)
         state["outputs"]["names"]["additionalService"] = "fixture-extra"
         self.assertEqual(publish.prepare_plan(self.config, state), self.plan)
+
+    def test_plan_requires_selected_language_foundry_project_name(self):
+        for name in (None, "proj-test-fixture", "proj-test-fixture-audio", "proj-test-other-language"):
+            with self.subTest(name=name):
+                state = copy.deepcopy(self.state)
+                if name is None:
+                    del state["outputs"]["names"]["project"]
+                else:
+                    state["outputs"]["names"]["project"] = name
+                with self.assertRaisesRegex(ValueError, "Infrastructure service names differ"):
+                    publish.prepare_plan(self.config, state)
 
     def test_other_or_missing_instance_state_and_same_environment_old_apim_are_rejected(self):
         for value in (None, 'def456'):

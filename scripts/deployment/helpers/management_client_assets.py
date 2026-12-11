@@ -78,7 +78,19 @@ def management_client_inventory(config, state):
     if not isinstance(value, dict) or not value:
         raise ValueError('The management client inventory is required. Complete infrastructure deployment')
     try:
-        value = deepcopy(validate_inventory(value))
+        candidate = deepcopy(value)
+        sql_databases = candidate.get('sqlDatabases')
+        cli_groups = []
+        if isinstance(sql_databases, list):
+            for database in sql_databases:
+                if isinstance(database, dict) and 'resourceGroup' in database:
+                    cli_groups.append((database, database.pop('resourceGroup')))
+        value = validate_inventory(candidate)
+        # Azure CLI can annotate nested ARM IDs. Compare its extra field only after validating the ID.
+        for database, resource_group in cli_groups:
+            id_group = database['id'].split('/', 5)[4]
+            if not isinstance(resource_group, str) or resource_group.casefold() != id_group.casefold():
+                raise ValueError('The Azure CLI SQL resource group differs from its resource ID')
     except (ValueError, RuntimeError, TypeError, KeyError):
         raise ValueError('The provisioned management client inventory is invalid') from None
     vm = ('/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['maint']

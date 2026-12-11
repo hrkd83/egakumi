@@ -1,6 +1,6 @@
 # 構築後にハブ＆スポークへ切り替える
 
-[README](../../README.md) · [初回構築の受入](../setup/12-verify-deployment.md) · [通信要件](../reference/architecture/network-communication-requirements.md)
+[README](../../README.md) · [初回構築の受入](../setup/13-verify-deployment.md) · [通信要件](../reference/architecture/network-communication-requirements.md)
 
 独立 VNet で基盤、Gateway、Portal の構築と受入を完了してから、企業ハブへの接続が必要な環境で実施します。既存 VNet をスポークとして接続し、必要なルート、DNS、通信許可を保守時間内に変更します。企業ハブ側の設定は、そのネットワークの担当者と一緒に変更します。初回配備時点からハブ経由の通信が必須の環境では、構築方式を先に設計します。 [Azure のハブ＆スポーク構成](https://learn.microsoft.com/azure/architecture/networking/architecture/hub-spoke)
 
@@ -108,6 +108,6 @@ ACA の切替を単体で確かめる場合は、隔離した VNet に同じワ�
 
 ## 変更後の受入と保守
 
-- 公開 TLS と公開 DNS を確認し、外部から新しいセッションで Gateway API を実行し、Portal のヘルスとサインインを確認します。App Gateway の各バックエンド正常性、基盤 Firewall の TLS 検査、監査中継から APIM と Event Hubs への通信、Capture と監査データの到着を照合します。APIM 内部 VIP に対する未許可元からの直接 HTTPS も確認します。 [初回構築の受入項目](../setup/12-verify-deployment.md) · [通信検証](../testing/network-security-validation.md)
+- 公開 TLS と公開 DNS を確認し、外部から新しいセッションで Gateway API を実行し、Portal のヘルスとサインインを確認します。App Gateway の各バックエンド正常性、基盤 Firewall の TLS 検査、監査中継から APIM と Event Hubs への通信、Capture と監査データの到着を照合します。APIM 内部 VIP に対する未許可元からの直接 HTTPS も確認します。 [初回構築の受入項目](../setup/13-verify-deployment.md) · [通信検証](../testing/network-security-validation.md)
 - 管理 VM から ACR と SQL、APIM から各バックエンドと専用 Key Vault、Broker の本人接続、公開 TLS と Firewall CA の各 Job の名前解決・実行結果を確認します。切替時の確認結果、担当、変更した設定、戻す値と戻し方を記録します。
 - 次の基盤再配備・撤去を計画する際は、先に企業側の変更を確認します。現行 `azd up` の標準検査では、VNet と Firewall Policy のカスタム DNS や、追加した NSG ルールで配備が止まることがあります。また、基盤再配備は `default-egress` や DNS ゾーングループを資材の定義で設定します。企業側の値を先に保全し、保守時間内に標準構成への切戻し、必要な再配備、企業設定の再適用と受入を計画します。APIM の外向き通信を集約した環境では、後から Gateway に API や外部バックエンドを加える際の宛先許可も、ハブ Firewall の担当者と更新します。 [基盤の更新手順](../operations/deployment.md#同じ環境を更新する) · [Firewall Policy の設計](../reference/architecture/firewall-policy-design.md)

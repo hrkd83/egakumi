@@ -30,8 +30,8 @@ from deployment.helpers.key_vault_naming import apim_vault_name, application_vau
 from deployment.helpers.apim_egress import APIM_EGRESS_RULE_NAME, validate_apim_egress_rule
 from deployment.helpers.firewall_destinations import generated_apim_service_fqdns
 from deployment.helpers.foundry_accounts import (
-    AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, LANGUAGE_ACCOUNT_KEY, ai_account_endpoint,
-    ai_account_ids, ai_account_names, foundry_service_endpoint, model_account,
+    AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_ACCOUNT_SUFFIXES,
+    LANGUAGE_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, foundry_service_endpoint, model_account,
 )
 from deployment.helpers.catalog_descriptions import with_catalog_descriptions
 from deployment.helpers.apim_authentication import (
@@ -167,8 +167,9 @@ def prepare_plan(config: dict, state: dict) -> dict:
     # 公開処理が使う資源名を現在の設定から導出し、基盤の配備出力と照合する。
     stem = config["resourceStem"]
     ai_names = ai_account_names(stem)
+    language_project = f"proj-{stem}{FOUNDRY_ACCOUNT_SUFFIXES[LANGUAGE_ACCOUNT_KEY]}"
     names = {"apim": apim_name(config), "keyVault": application_vault_name(stem), "apimVault": apim_vault_name(stem),
-        "project": "proj-" + stem, **ai_names}
+        "project": language_project, **ai_names}
     if not isinstance(output_names, dict) or any(output_names.get(key) != name for key, name in names.items()):
         raise ValueError("Infrastructure service names differ from the selected naming policy")
     service_types = {"apim": "Microsoft.ApiManagement/service", "keyVault": "Microsoft.KeyVault/vaults",

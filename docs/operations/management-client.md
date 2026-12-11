@@ -67,4 +67,4 @@ SSMS ではサーバーに Azure SQL の元の FQDN を指定し、認証に **M
 
 ### Portal の公開経路とバックエンドを確認する
 
-公開 Portal の `/api/health` とブラウザーのサインインは、環境が許可する接続元で公開 FQDN にアクセスして確認します。Azure ポータルでは対象 Application Gateway の「バックエンド正常性」を照合します。専用ロールで確認する場合は、対象 Application Gateway の読み取りと `Microsoft.Network/applicationGateways/backendhealth/action` が必要です。 [初回構築の受入](../setup/12-verify-deployment.md) · [Application Gateway のバックエンド正常性](https://learn.microsoft.com/azure/application-gateway/application-gateway-backend-health)
+公開 Portal の `/api/health` とブラウザーのサインインは、環境が許可する接続元で公開 FQDN にアクセスして確認します。Azure ポータルでは対象 Application Gateway の「バックエンド正常性」を照合します。専用ロールで確認する場合は、対象 Application Gateway の読み取りと `Microsoft.Network/applicationGateways/backendhealth/action` が必要です。 [初回構築の受入](../setup/13-verify-deployment.md) · [Application Gateway のバックエンド正常性](https://learn.microsoft.com/azure/application-gateway/application-gateway-backend-health)
