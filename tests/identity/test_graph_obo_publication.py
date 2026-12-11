@@ -63,6 +63,12 @@ class GraphOboPublicationTests(unittest.TestCase):
         self.assertIn('["verifiedPrincipalId"]', outbound.find("when/set-variable[@name='gatewayGraphOboResult']").get("value"))
         self.assertIsNotNone(outbound.find("otherwise/include-fragment[@fragment-id='core-credential-connection-outbound']"))
 
+    def test_compiled_graph_registration_inserts_csharp_boolean_literals(self):
+        members = self.template["functions"][0]["members"]
+        render = members["selectGraphOboPolicy"]["output"]["value"]
+        self.assertIn("__GRAPH_OBO_REGISTRATION_VALID__', if(", render)
+        self.assertIn("graphOboRegistrationMatches(parameters('api')), 'true', 'false')", render)
+
     def test_graph_registration_without_obo_keeps_the_cm_key_route(self):
         self.parameters["graphOboEnabled"] = False
         root = self.policy()

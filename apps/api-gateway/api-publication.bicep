@@ -648,7 +648,7 @@ func wrapGraphOboBranch(policy string, section string, graphBranch string) strin
   '<choose><when condition="@((bool)context.Variables[&quot;gatewayGraphObo&quot;])">${graphBranch}</when><otherwise>${split(split(policy, '<!-- core-http-credential-${section}-start -->')[1], '<!-- core-http-credential-${section}-end -->')[0]}</otherwise></choose>')
 func selectGraphOboPolicy(api object, policy string, enabled bool) string => enabled && graphOboApi(api) ? replace(
   wrapGraphOboBranch(wrapGraphOboBranch(policy, 'inbound',
-    replace(replace(graphOboSection('inbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error')), '__GRAPH_OBO_REGISTRATION_VALID__', string(graphOboRegistrationMatches(api)))),
+    replace(replace(graphOboSection('inbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error')), '__GRAPH_OBO_REGISTRATION_VALID__', graphOboRegistrationMatches(api) ? 'true' : 'false')),
     'outbound', replace(graphOboSection('outbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error'))),
   '__GRAPH_OBO_ASSERTION_XML__', graphOboSection('assertion')) : replace(policy, '__GRAPH_OBO_ASSERTION_XML__', '')
 func selectHttpCredentialPolicy(api object, policy string, graphOboEnabled bool) string => api.apiType != 'http' || contains(api, 'credentialConnection') || (graphOboEnabled && graphOboApi(api)) ? policy
