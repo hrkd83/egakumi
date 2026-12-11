@@ -1,12 +1,12 @@
 # TIPS: CodexをAIゲートウェイにOAuthで接続する
 
-基盤の初回構築と受入が済んだ環境で、CodexをGateway OAuthで接続する任意手順です。EntraでCodex用のアプリを登録し、Azureポータルで接続先を確認してから、利用端末に設定します。各操作に必要な権限があれば、同じ担当者が記載順に進められます。 [初回構築の受入](../setup/12-verify-deployment.md)
+基盤の初回構築と受入が済んだ環境で、CodexをGateway OAuthで接続する任意手順です。EntraでCodex用のアプリを登録し、Azureポータルで接続先を確認してから、利用端末に設定します。各操作に必要な権限があれば、同じ担当者が記載順に進められます。 [初回構築の受入](../setup/13-verify-deployment.md)
 
 公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
 入力のPIIマスキングを使うには、対応するポリシーを対象Gatewayに配備し、GatewayからAzure Language Text PIIを呼び出せることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
-この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/10-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
+この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/11-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 
 ## 1. EntraでCodex専用アプリを登録する
 

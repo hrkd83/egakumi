@@ -119,7 +119,7 @@ Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルー�
 
 ### SQLの基盤を準備する
 
-共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。DBAが承認済みのPrivate Endpoint経路で本人認証できることを確認してから、[Gateway配備](10-deploy-gateway.md)と[Portal配備](11-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
+共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。[配備端末の準備](10-prepare-management-vm.md)でDBAが承認済みのPrivate Endpoint経路から本人認証できることを確認してから、[Gateway配備](11-deploy-gateway.md)と[Portal配備](12-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
 
 ```sh
 azd up --environment "$DEPLOY_ENVIRONMENT"
@@ -141,7 +141,7 @@ Windows管理VMの初回作成に使うランダムな初期パスワードは�
 1. 基盤構築コマンドの終了コードが `0` であることと、今回の `postprovision` の成功を確認します。
 2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
-4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](12-verify-deployment.md#gatewayとportalの実接続)で確認します。
+4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](13-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/05/` に記録します。

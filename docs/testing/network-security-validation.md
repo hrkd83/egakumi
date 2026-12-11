@@ -88,7 +88,7 @@ Azureの設定確認では実行結果と資源の設定を読み戻す。通信
 
 ### PortalとAPIMの管理境界
 
-Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用でき、APIM購読の作成、キー取得・再生成、停止、ポリシーの更新が拒否されることを確認する。APIMからPortal内部のACAに直接接続できず、PortalからGatewayへは公開HTTPS経路で到達することを確認する。例外発行のキーはAPIMで停止し、停止後の要求が拒否されることを確認する。[Portalの配備](../setup/11-deploy-portal.md) · [購読キーの運用](../operations/access-and-keys.md)
+Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用でき、APIM購読の作成、キー取得・再生成、停止、ポリシーの更新が拒否されることを確認する。APIMからPortal内部のACAに直接接続できず、PortalからGatewayへは公開HTTPS経路で到達することを確認する。例外発行のキーはAPIMで停止し、停止後の要求が拒否されることを確認する。[Portalの配備](../setup/12-deploy-portal.md) · [購読キーの運用](../operations/access-and-keys.md)
 
 ### Credential Broker環境の分離
 
@@ -100,7 +100,7 @@ Portalの実行IDがログイン・試用に必要なSQLとKey Vaultを利用で
 | API・資格情報 | 通常のGateway APIとプロファイル照会、購読キーのCM接続・継続利用、Credentialの公開コールバック、本人BearerのGraph OBOを試す。異なる本人、期限切れ、依存先障害、誤ったscopeで停止する。トークンやsecretを監査に残さない |
 | 更新・保守・撤去 | Gateway配備とBroker単体更新で、環境IDとFQDN、App／Job、期待imageと正常revisionを照合する。保存ログは対象Workspaceから照会し、ライブ保守だけを当該App・Jobの時限権限で行う。撤去時は所有する子資源、両環境・サブネット・各Azure管理RGの消失を順に確認する |
 
-[Gateway配備](../setup/10-deploy-gateway.md) · [保守範囲](../operations/management-vm-access.md)
+[Gateway配備](../setup/11-deploy-gateway.md) · [保守範囲](../operations/management-vm-access.md)
 
 ### 公開TLS用Key Vaultの分離
 

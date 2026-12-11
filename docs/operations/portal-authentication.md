@@ -21,7 +21,7 @@ GraphのCM接続は、[フェデレーション資格情報の照合](../setup/0
 
 同じ名前でUAMIを作り直すとPrincipal IDとClient IDが変わります。IDの交換は、対象環境の基盤とその配備記録を更新し、対応するアプリに新しいPrincipal IDのフェデレーション資格情報を登録してから行います。PortalとBrokerには各用途のUAMIを割り当てます。同じEntraアプリで切り替える場合は、受入が終わるまで旧UAMIとその資格情報を保持できる構成かを確認します。
 
-変更後は [配備後の確認](../setup/12-verify-deployment.md) に沿って、Portalへの新規ログイン、Gateway APIの試用、Graph `/me` の本人照合を実施します。復旧の要否を確認できた時点で、不要になったフェデレーション資格情報と旧UAMIの割当を回収します。対象アプリと使用中のPrincipal IDを照合してから個別に操作します。
+変更後は [配備後の確認](../setup/13-verify-deployment.md) に沿って、Portalへの新規ログイン、Gateway APIの試用、Graph `/me` の本人照合を実施します。復旧の要否を確認できた時点で、不要になったフェデレーション資格情報と旧UAMIの割当を回収します。対象アプリと使用中のPrincipal IDを照合してから個別に操作します。
 
 ## 侵害が疑われる場合
 

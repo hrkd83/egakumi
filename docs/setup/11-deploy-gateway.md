@@ -1,6 +1,6 @@
-# 10. Gatewayを個別配備する
+# 11. Gatewayを個別配備する
 
-前：[09. Graph用アプリとAPIMの本人接続を準備](09-entra-graph.md) · [README](../../README.md) · 次：[11. Portalの個別配備](11-deploy-portal.md)
+前：[10. 管理VMでアプリ配備を準備](10-prepare-management-vm.md) · [README](../../README.md) · 次：[12. Portalの個別配備](12-deploy-portal.md)
 
 基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
@@ -37,7 +37,7 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`�
 
 共有SQLの接続ポリシーはProxy固定、Private Endpointへの通信はTCP1433とする。[Proxyを採用する理由](../reference/architecture/sql-connectivity.md)に、ネットワークの制限、Portalが同じSQL接続を保持する理由、ライブラリの対応範囲と性能上のトレードオフを記載する。
 
-初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。承認済みの経路でSQL Private Endpointに到達できる実行端末を使い、Azure CLIに本人でサインインする。同じ本人に対象リソースへの配備権限を付与し、端末に `pyodbc` と Microsoft ODBC Driver 18 for SQL Server を用意する。Azure CLIの本人認証、Private DNS、暗号化されたSQL接続が成立することを確認してから反映する。
+初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。[第10章の配備準備](10-prepare-management-vm.md)で確認した管理VMまたは承認済みの配備端末を使う。DBA本人のAzure CLIセッション、対象リソースへの配備権限、`pyodbc`、Microsoft ODBC Driver 18 for SQL Serverを確認する。同じ端末からPrivate DNSで対象SQL Private Endpointを解決し、暗号化されたSQL接続が成立することを確認してから反映する。
 
 ## 4. Gatewayを配備する
 
@@ -52,7 +52,7 @@ python3 scripts/deployment/deploy_gateway.py \
   --execute
 ```
 
-Windows管理VMのPowerShellから実行する場合は、承認済みのチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
+WindowsのPowerShellから実行する場合は、第10章で準備したチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
 
 ```powershell
 python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE"

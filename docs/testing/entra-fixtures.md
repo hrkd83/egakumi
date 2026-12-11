@@ -1,6 +1,6 @@
 # Entraテストデータの準備
 
-対象環境の認証テナントで、サインイン・Bearer試用・Graph OBOを確認するテスト利用者を準備します。[PortalのEntra登録](../setup/08-entra-portal.md) · [構築後の受入](../setup/12-verify-deployment.md)
+対象環境の認証テナントで、サインイン・Bearer試用・Graph OBOを確認するテスト利用者を準備します。[PortalのEntra登録](../setup/08-entra-portal.md) · [構築後の受入](../setup/13-verify-deployment.md)
 
 | 参照名 | 架空のUPN例 | 用途 |
 | --- | --- | --- |

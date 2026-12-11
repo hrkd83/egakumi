@@ -62,6 +62,46 @@ class ManagementClientAssetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             assets.management_client_inventory(config, state)
 
+    def test_constructed_inventory_normalizes_azure_cli_sql_resource_groups(self):
+        config, state, _ = fixture()
+        inventory = state['outputs']['managementClientInventory']
+        targets = assets._expected_targets(config)
+        databases = [
+            {'alias': 'credentials', 'id': targets['gateway']['sqlDatabaseIds'][0]},
+            {'alias': 'portal', 'id': targets['portal']['sqlDatabaseIds'][0]},
+        ]
+        inventory['sqlDatabases'] = [
+            {**database, 'resourceGroup': config['resourceGroupNames']['svc'].upper()}
+            for database in databases
+        ]
+        original = copy.deepcopy(state)
+
+        self.assertEqual(assets.management_client_inventory(config, state)['sqlDatabases'], databases)
+        self.assertEqual(state, original)
+        with self.assertRaisesRegex(ValueError, 'Use only the two constructed SQL database aliases'):
+            validate_inventory(inventory)
+
+    def test_azure_cli_sql_resource_group_cannot_override_inventory_scope(self):
+        config, state, _ = fixture()
+        inventory = state['outputs']['managementClientInventory']
+        service_group = config['resourceGroupNames']['svc']
+        database_id = assets._expected_targets(config)['gateway']['sqlDatabaseIds'][0]
+        expected = {'alias': 'credentials', 'id': database_id, 'resourceGroup': service_group}
+        other_group = 'rg-other-fixture'
+        other_subscription_id = database_id.replace(config['subscriptionId'], config['tenantId'])
+        other_group_id = database_id.replace(service_group, other_group)
+        cases = {
+            'misleading group': {**expected, 'resourceGroup': other_group},
+            'invalid group type': {**expected, 'resourceGroup': 123},
+            'unknown field': {**expected, 'unexpected': 'synthetic'},
+            'different subscription': {**expected, 'id': other_subscription_id},
+            'different group in both fields': {**expected, 'resourceGroup': other_group, 'id': other_group_id},
+        }
+        for case, entry in cases.items():
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                inventory['sqlDatabases'] = [entry]
+                assets.management_client_inventory(config, state)
+
     def test_other_app_scope_is_rejected_before_any_azure_calls(self):
         config, state, outputs = fixture()
         outputs['managementMaintenance']['jobIds'] = ['/another/job']

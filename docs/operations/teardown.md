@@ -50,7 +50,7 @@ Gateway／Portalの配備成功記録がなくても、固定IDと実資源の�
    ```
 
 3. 同じparams・azd環境で[基盤構築](../setup/05-build-infra.md)を実行し、新しいマネージドIDとAPIMの配備結果を照合する。
-4. 第05章の基盤の完了を確認したら、第06〜09章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#9-1-構築担当が登録に使う値を確認する)へ置き換える。SQLユーザーとスキーマは[第10章のGateway配備](../setup/10-deploy-gateway.md)と[第11章のPortal配備](../setup/11-deploy-portal.md)でそれぞれ初期化する。
+4. 第05章の基盤の完了を確認したら、第06〜09章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#9-1-構築担当が登録に使う値を確認する)へ置き換える。[第10章](../setup/10-prepare-management-vm.md)で配備端末を確認し、[第11章のGateway配備](../setup/11-deploy-gateway.md)と[第12章のPortal配備](../setup/12-deploy-portal.md)でSQLユーザーとスキーマをそれぞれ初期化する。
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 

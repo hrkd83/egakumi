@@ -30,7 +30,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundry、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。基盤構築後にAPI・Credential・Portal・Graph用の4アプリをEntraに登録し、フェデレーション資格情報を設定してからGateway・Portal本体を配備します。 [FoundryとDocument Intelligenceの配置](docs/reference/configuration/capacity/foundry.md)
+**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundry、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。基盤構築後にAPI・Credential・Portal・Graph用の4アプリをEntraに登録します。フェデレーション資格情報の照合と配備端末の準備が完了してから、Gateway・Portal本体を配備します。 [FoundryとDocument Intelligenceの配置](docs/reference/configuration/capacity/foundry.md)
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -43,13 +43,14 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 07 | [egakumi-credentialを登録](docs/setup/07-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 08 | [egakumi-portalを新規登録](docs/setup/08-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
 | 09 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/09-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
-| 10 | [Gatewayを個別配備する](docs/setup/10-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 11 | [Portalを個別配備する](docs/setup/11-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 12 | [初回構築を受け入れる](docs/setup/12-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 10 | [管理VMでアプリ配備を準備する](docs/setup/10-prepare-management-vm.md) | DBA本人の接続、配備ツール、保護ファイルの引継ぎとSQL Private Endpointへの経路を確認 |
+| 11 | [Gatewayを個別配備する](docs/setup/11-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
+| 12 | [Portalを個別配備する](docs/setup/12-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
+| 13 | [初回構築を受け入れる](docs/setup/13-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第11章の配備後に確認します。
+基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第12章の配備後に確認します。
 
 Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` を使います。基盤の監査ログはAzure Monitorへ集約します。 [テナントの設定](docs/setup/04-params.md#azureとentraのテナント指定)
 
@@ -78,7 +79,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/11-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/12-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 
