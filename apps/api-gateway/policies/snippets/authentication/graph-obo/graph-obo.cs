@@ -53,10 +53,15 @@ try {
         if (headers.Length > 8192 || !headers.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
             return result.ToString();
         }
-        var error = System.Text.RegularExpressions.Regex.Matches(headers, "(?:^Bearer |, *)error=\"insufficient_claims\"(?=,|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        var challenge = System.Text.RegularExpressions.Regex.Matches(headers, "(?:^Bearer |, *)claims=\"([A-Za-z0-9+/]{1,4096}={0,2})\"(?=,|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (error.Count == 1 && challenge.Count == 1) {
-            var decoded = Convert.FromBase64String(challenge[0].Groups[1].Value);
+        // APIMの式ではMatchCollectionを使わず、最初と次の一致で重複を検査します。
+        var errorPattern = new System.Text.RegularExpressions.Regex("(?:^Bearer |, *)error=\"insufficient_claims\"(?=,|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var claimsPattern = new System.Text.RegularExpressions.Regex("(?:^Bearer |, *)claims=\"([A-Za-z0-9+/]{1,4096}={0,2})\"(?=,|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var error = errorPattern.Match(headers);
+        var challenge = claimsPattern.Match(headers);
+        if (error.Success && challenge.Success
+            && !errorPattern.Match(headers, error.Index + error.Length).Success
+            && !claimsPattern.Match(headers, challenge.Index + challenge.Length).Success) {
+            var decoded = Convert.FromBase64String(challenge.Groups[1].Value);
             if (decoded.Length <= 3072) {
                 var claims = JObject.Parse(System.Text.Encoding.UTF8.GetString(decoded));
                 var access = claims["access_token"] as JObject;
