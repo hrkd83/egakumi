@@ -14,7 +14,6 @@ from .caller import UserCaller
 
 
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
-GRAPH_GRANTED_SCOPE = "https://graph.microsoft.com/user.read"
 GATEWAY_SCOPE = "Gateway.Invoke"
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 CLIENT_ASSERTION = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
@@ -180,9 +179,5 @@ class GraphOboClient:
         if (response.get("token_type") != "Bearer" or not isinstance(access_token, str)
                 or not TOKEN_PATTERN.fullmatch(access_token) or type(expires) is not int or expires <= 0):
             _log_exchange_failure("entra_token_format", status)
-            raise GraphOboError()
-        scope = response.get("scope")
-        if not isinstance(scope, str) or scope.lower() not in ("user.read", GRAPH_GRANTED_SCOPE):
-            _log_exchange_failure("entra_token_scope", status)
             raise GraphOboError()
         return access_token

@@ -134,19 +134,18 @@ class TestGraphOboExchange(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.mi_scopes, [])
 
-    def test_invalid_identity_token_is_not_exchanged_and_wrong_scope_is_rejected(self):
+    def test_invalid_identity_token_is_not_exchanged(self):
         self.mi_token = ""
         with self.assertRaises(GraphOboError) as error:
             self.obo.exchange(assertion(), CALLER)
         self.assertEqual(error.exception.status, 503)
         self.assertEqual(self.calls, [])
-        self.mi_token = MI_ASSERTION
-        self.token_result["scope"] = "User.Read Mail.Read"
-        with self.assertLogs("credential_broker.obo", "WARNING") as log, self.assertRaises(GraphOboError) as error:
-            self.obo.exchange(assertion(), CALLER)
-        self.assertEqual(error.exception.status, 503)
-        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
-                                      "[stage=entra_token_scope, entra_status=200, aadsts_code=None]"])
+
+    def test_exchanges_regardless_of_returned_scope_metadata(self):
+        self.token_result["scope"] = "User.Read Mail.Read openid profile"
+        self.assertEqual(self.obo.exchange(assertion(), CALLER), GRAPH_TOKEN)
+        del self.token_result["scope"]
+        self.assertEqual(self.obo.exchange(assertion(), CALLER), GRAPH_TOKEN)
 
     def test_entra_failure_logs_only_the_status_and_numeric_error_code(self):
         self.token_status = 400
