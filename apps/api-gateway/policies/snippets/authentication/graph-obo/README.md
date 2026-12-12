@@ -2,7 +2,7 @@
 
 `api-publication.bicep`は`graph-profile-v1`のAPIポリシーへ同名XMLとC#を展開します。登録済み`graph_profile_self`のGETは、共通認証・API認可が確定した本人BearerでBrokerの`POST /v1/graph/obo`を呼びます。購読キー経路は現在のCredential Manager本人セッションを確認します。
 
-Brokerの入力は`Gateway.Invoke`を持つ元の委任トークンと、APIMが確定した本人のtenant ID／object IDです。BrokerはGraph OBO専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得し、同じテナントの`egakumi-api`のクライアントアサーションとして提示します。EntraにはGraphの`.default`を要求し、返された委任scopeが`User.Read`だけであることを確認します。APIアプリには、この処理に使うGraph委任`User.Read`を同意します。
+Brokerの入力は`Gateway.Invoke`を持つ元の委任トークンと、APIMが確定した本人のtenant ID／object IDです。BrokerはGraph OBO専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得し、同じテナントの`egakumi-api`のクライアントアサーションとして提示します。BrokerはGraphの`.default`を要求し、Entraが発行したGraph向けのBearerをAPIMへ渡します。EntraがAPIアプリへの委任同意に基づいてトークンを発行し、Graphが各要求を認可します。`/me`を利用するAPIアプリにはGraph委任`User.Read`を同意します。同じAPIアプリへの追加の委任同意は、そのアプリのGraph向け`.default`の交換にも適用されます。
 
 APIMは元のBearer・接続セッションをGraphへ渡す前に除去します。交換済みトークンをGraphに提示し、`/me`の`id`と認証済みの本人を照合します。アクセストークン・署名済みassertion・claims要求を監査レコードへ含めず、Bearer経路の固定の監査項目`backendAuthentication`に`entraObo`を記録します。交換済みトークンを保存せず、1回の要求で1回交換します。BrokerはMicrosoft Graphへ追加認証を要求できるように、固定のクライアント機能`cp1`を交換時に指定します。
 
