@@ -470,6 +470,36 @@ class NsgRulePriorityTests(unittest.TestCase):
         self.assertEqual(installer['sourceAddresses'], [management])
         self.assertEqual(updates['sourceAddresses'], [management])
 
+    def test_management_tooling_egress_is_limited_to_vm_ip_and_exact_https_hosts(self):
+        group = self.templates['network-bindings']['resources']['managementToolingRules']
+        for prefix in ('10.40', '10.70'):
+            with self.subTest(prefix=prefix):
+                parameters = self.parameters(prefix=prefix)
+                parameters['firewallPolicyName'] = 'afwp-test-fixture'
+                self.assertEqual(self.resolve('network-bindings', group['name'], parameters),
+                                 'afwp-test-fixture/rcg-management-tooling')
+                self.assertEqual(self.resolve('network-bindings', group['properties'], parameters), {
+                    'priority': 410,
+                    'ruleCollections': [{
+                        'name': 'allow-management-tooling',
+                        'priority': 100,
+                        'ruleCollectionType': 'FirewallPolicyFilterRuleCollection',
+                        'action': {'type': 'Allow'},
+                        'rules': [{
+                            'name': 'allow-management-tooling-https',
+                            'ruleType': 'ApplicationRule',
+                            'sourceAddresses': [parameters['managementPrivateIp'] + '/32'],
+                            'protocols': [{'protocolType': 'Https', 'port': 443}],
+                            'targetFqdns': [
+                                'github.com', 'release-assets.githubusercontent.com',
+                                'www.python.org', 'files.pythonhosted.org',
+                                'download.visualstudio.microsoft.com', 'download.microsoft.com',
+                            ],
+                            'terminateTLS': False,
+                        }],
+                    }],
+                })
+
     def test_apim_load_balancer_health_probes_use_documented_tcp_ports(self):
         rules = self.compiled_rules(self.parameters())['apim']
         probe = canonical(rules['allow-azure-load-balancer-ingress'])

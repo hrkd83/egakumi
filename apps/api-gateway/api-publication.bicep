@@ -45,6 +45,16 @@ var diagnosticResponse = {
   }
 }
 
+// Azure 既定のグローバル診断が伏せていた全クエリ項目を引き続き保護します。
+var globalDiagnosticRequest = {
+  headers: diagnosticRequest.headers
+  body: diagnosticRequest.body
+  dataMasking: {
+    headers: diagnosticRequest.dataMasking.headers
+    queryParams: [{ value: '*', mode: 'Hide' }]
+  }
+}
+
 // XML 属性・本文へ入れる公開文字列を escape します。URL やヘッダー値を XML の別要素として解釈させません。
 func xmlText(value string) string => replace(replace(replace(replace(value, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
 // C#へ埋め込む公開文字列をJSONの文字列リテラルにし、引用符・改行等をコードへ混入させません。
@@ -638,7 +648,7 @@ func wrapGraphOboBranch(policy string, section string, graphBranch string) strin
   '<choose><when condition="@((bool)context.Variables[&quot;gatewayGraphObo&quot;])">${graphBranch}</when><otherwise>${split(split(policy, '<!-- core-http-credential-${section}-start -->')[1], '<!-- core-http-credential-${section}-end -->')[0]}</otherwise></choose>')
 func selectGraphOboPolicy(api object, policy string, enabled bool) string => enabled && graphOboApi(api) ? replace(
   wrapGraphOboBranch(wrapGraphOboBranch(policy, 'inbound',
-    replace(replace(graphOboSection('inbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error')), '__GRAPH_OBO_REGISTRATION_VALID__', string(graphOboRegistrationMatches(api)))),
+    replace(replace(graphOboSection('inbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error')), '__GRAPH_OBO_REGISTRATION_VALID__', graphOboRegistrationMatches(api) ? 'true' : 'false')),
     'outbound', replace(graphOboSection('outbound'), '__GRAPH_OBO_ERROR_XML__', graphOboSection('error'))),
   '__GRAPH_OBO_ASSERTION_XML__', graphOboSection('assertion')) : replace(policy, '__GRAPH_OBO_ASSERTION_XML__', '')
 func selectHttpCredentialPolicy(api object, policy string, graphOboEnabled bool) string => api.apiType != 'http' || contains(api, 'credentialConnection') || (graphOboEnabled && graphOboApi(api)) ? policy
@@ -1269,8 +1279,11 @@ resource globalDiagnostic 'Microsoft.ApiManagement/service/diagnostics@2025-09-0
     verbosity: 'information'
     largeLanguageModel: { logs: 'disabled' }
     sampling: { samplingType: 'fixed', percentage: 100 }
-    frontend: { request: diagnosticRequest, response: diagnosticResponse }
-    backend: { request: { headers: [], body: { bytes: 0 } }, response: { headers: [], body: { bytes: 0 } } }
+    frontend: { request: globalDiagnosticRequest, response: diagnosticResponse }
+    backend: {
+      request: { headers: [], body: { bytes: 0 }, dataMasking: { queryParams: [{ value: '*', mode: 'Hide' }] } }
+      response: { headers: [], body: { bytes: 0 } }
+    }
   }
 }
 // API ごとに監査設定をそろえ、本文の取得を無効にします。

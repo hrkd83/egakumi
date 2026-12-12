@@ -145,7 +145,7 @@ Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 
 | <a id="flow-mgmt-entra"></a>`FLOW-MGMT-ENTRA` | 管理VM → AzureActiveDirectoryタグ | TCP443 / HTTPS | Entraの本人認証とAzure CLI認証。FW経由 |
 | <a id="flow-mgmt-monitor"></a>`FLOW-MGMT-MONITOR` | 管理VM → AzureMonitorタグ | TCP443 / HTTPS | AMA送信・保存ログ照会。FW経由。監査Blob PE閲覧とは別 |
 | <a id="flow-mgmt-windows-activation"></a>`FLOW-MGMT-WINDOWS-ACTIVATION` | 管理VM → Azure Windows KMS | TCP1688 | Windowsライセンス認証。NSGはAzureCloudタグ、FWは公式KMSの名前を指定 |
-| <a id="flow-mgmt-internet"></a>`FLOW-MGMT-INTERNET` | 管理VM → Internetタグ | TCP80、443 | NSG側の外向き許可枠。FWはWindows Update、EntraのWindows参加、CLI配布、CA検証、ACA Dev等に限定 |
+| <a id="flow-mgmt-internet"></a>`FLOW-MGMT-INTERNET` | 管理VM → Internetタグ | TCP80、443 | NSG側の外向き許可枠。FWはWindows Update、EntraのWindows参加、配備ツールとソースの配布、CA検証、ACA Dev等に限定 |
 
 APIM のレート制限カウンター同期（UDP 4290）と内部キャッシュ（TCP 6381–6383）は APIM サブネット内に限定する。Microsoft の通信要件には暗号化の有無が記載されていない。業務クライアントから APIM への HTTPS や APIM のバックエンド TLS は、それぞれ別の接続で確認する。 [Classic APIM のポート要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports)
 
@@ -168,6 +168,7 @@ APIM のレート制限カウンター同期（UDP 4290）と内部キャッシ�
 | <a id="flow-mgmt-windows-update"></a>`FLOW-MGMT-WINDOWS-UPDATE` | 管理VM | `WindowsUpdate` FQDNタグ | 管理VM Internet TCP443 |
 | <a id="flow-mgmt-windows-entra"></a>`FLOW-MGMT-WINDOWS-ENTRA` | 管理VM | WindowsのEntra参加、本人ログイン、認証画面の配布先 | 管理VM Internet TCP443 |
 | <a id="flow-mgmt-azure-cli-installer"></a>`FLOW-MGMT-AZURE-CLI-INSTALLER` | 管理VM | Azure CLIの公式MSI配布先 | 管理VM Internet TCP443 |
+| <a id="flow-mgmt-deployment-tooling"></a>`FLOW-MGMT-DEPLOYMENT-TOOLING` | 管理 VM のプライベート IPv4 `/32` | `github.com`、`release-assets.githubusercontent.com`、`www.python.org`、`files.pythonhosted.org`、`download.visualstudio.microsoft.com`、`download.microsoft.com` | HTTPS 443。Git のクローンと更新、Git for Windows、PowerShell、Bicep、Python、承認済み `pyodbc` wheel、Visual C++ ランタイム、ODBC Driver 18 の取得 |
 | <a id="flow-build-linux-packages"></a>`FLOW-BUILD-LINUX-PACKAGES` | 一時Linuxワーカー | Ubuntuと基盤パッケージ取得 | build Internet TCP80/443 |
 | <a id="flow-build-image-dependencies"></a>`FLOW-BUILD-IMAGE-DEPENDENCIES` | 一時Linuxワーカー | GitHub、Node/npm、MCR、Docker、Debian、PyPIなどの配布先 | build Internet TCP443 |
 | <a id="flow-mgmt-approved-services"></a>`FLOW-MGMT-APPROVED-SERVICES` | 管理VM | 構築公開Hostと資材に定義した保守・配布先のFQDN | 管理VM Internet TCP443 |

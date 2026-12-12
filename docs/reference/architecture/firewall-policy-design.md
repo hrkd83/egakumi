@@ -31,6 +31,7 @@ NSGの `allow-internet-egress` がTCP80／443を許可していても、Firewall
 | `rcg-portal-gateway` | 370 | `portal-gateway`（100） | 1 | [gateway-egress.bicep](../../../apps/portal/deploy/gateway-egress.bicep) |
 | `rcg-acme` | 370 | `acme-controls`（100）、`acme-runtime`（200） | 3 | [certificate-network.bicep](../../../infra/modules/certificates/certificate-network.bicep) |
 | `rcg-egress` | 400 | `allow-apim-egress`（200）、`allow-management-egress`（210）、`allow-build-egress`（220） | 15 | [network.bicep](../../../infra/modules/network/network.bicep) |
+| `rcg-management-tooling` | 410 | `allow-management-tooling`（100） | 1 | [network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep) |
 
 同じFirewall Policyへは、各工程が所有するRCGだけを配備する。`rcg-portal-gateway`と`rcg-acme`はともに370で、対象とする送信元サブネットが異なる。受入では両グループの設定を読み戻し、実際の接続を確認する。
 
@@ -135,6 +136,10 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 | `allow-management-approved-services` | A・HTTPS443 | `MGMT-SERVICES` | [`FLOW-MGMT-APPROVED-SERVICES`](network-communication-requirements.md#flow-mgmt-approved-services)。配布、ARM、構築した公開Hostの保守確認 | `allow-internet-egress`、該当するARMタグ許可。共通配布先と構築Hostから生成 |
 
 送信元は全件管理VMサブネット。ACA Dev gatewayはリージョン共用であり、当Firewall規則だけで接続対象のApp／Jobを限定しない。ログ閲覧、exec、環境token、Jobログ等の本人認証とAzure RBACの条件は[通信要件](network-communication-requirements.md)で別に管理する。
+
+### rcg-management-tooling / allow-management-tooling
+
+`allow-management-tooling-https` は管理 VM の確定済みプライベート IPv4 `/32` から [配備ツールとソースの配布先](network-communication-requirements.md#flow-mgmt-deployment-tooling) への HTTPS 443 を許可する。宛先は `network-bindings.bicep` に定義した完全一致の FQDN。TLS 検査は無効で、許可の単位は各ホスト全体となる。ツールは承認済みの版と署名または公開ハッシュを照合し、使用するソースのリビジョンを確認する。
 
 ### rcg-egress / allow-build-egress
 

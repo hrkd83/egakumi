@@ -8,7 +8,9 @@
 
 手元の端末で第05章の `state/latest.json` と Azure ポータルを照合し、対象環境の管理 VM、稼働状態、VM Agent と Entra ログイン拡張を確認します。セットアップ担当者は VM に対する Managed Run Command の実行権限を、配備担当者は Entra RDP、対象環境の配備権限、Entra DBA グループへの所属を確認します。管理 VM の構成と SQL の非公開経路は第05章の配備結果を使います。 [管理経路の確認](05-build-infra.md#管理経路を確認する) · [担当者本人の接続](../operations/management-vm-access.md#付与と接続)
 
-配備する版と必要なオフライン資材を確定します。管理 VM の標準 Firewall ルールには Azure CLI の MSI 配布先が含まれます。その他のツールやソースは、到達可能な承認済み配布元か承認済みのオフライン搬入経路を用意します。保護ファイルは [10-3](#10-3-配備入力と記録を引き継ぐ) の Managed Run Command を使って引き継げます。この方式では Bastion Basic の RDP で受取人がログインし、Azure の管理 API で暗号文を送ります。 [Firewall の管理 VM 向けルール](../../infra/modules/network/network.bicep) · [Bastion のファイル転送要件](https://learn.microsoft.com/azure/bastion/vm-upload-download-native)
+配備する版と必要なオフライン資材を確定します。第05章の標準 Firewall ルールでは、Azure CLI の MSI 配布先に加え、管理 VM のプライベート IP から GitHub、Microsoft、Python の所定の配布ホストへ HTTPS で接続できます。GitHub からのクローンや `fetch` もこの経路を使います。接続先の異なる承認済み資材は、到達可能な配布元か承認済みのオフライン搬入経路を用意します。 [管理 VM の配備ツール用 Firewall ルール](../reference/architecture/firewall-policy-design.md#rcg-management-tooling--allow-management-tooling)
+
+保護ファイルは [10-3](#10-3-配備入力と記録を引き継ぐ) の Managed Run Command を使って引き継げます。この方式では Bastion Basic の RDP で受取人がログインし、Azure の管理 API で暗号文を送ります。 [Bastion のファイル転送要件](https://learn.microsoft.com/azure/bastion/vm-upload-download-native)
 
 ## 10-2. 管理 VM に配備ツールを導入する
 

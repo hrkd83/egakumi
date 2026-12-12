@@ -36,7 +36,7 @@ from deployment.helpers.foundry_accounts import (
 from deployment.helpers.catalog_descriptions import with_catalog_descriptions
 from deployment.helpers.apim_authentication import (
     CLOSED_INITIAL_POLICY, COMMON_NAMED_VALUES, ENTRA_NAMED_VALUES, MIGRATION_REQUIRED,
-    common_authentication_settings, entra_authentication_settings, is_closed_initial_policy,
+    common_authentication_settings, entra_authentication_settings, is_closed_initial_policy, is_default_initial_policy,
     entra_named_value_settings, entra_authentication_named_values, validate_entra_named_values, validate_entra_named_value,
     validate_common_authentication_policy, validate_common_named_value, merge_common_authentication_policy,
     read_managed_entra_authentication, transition_common_authentication_policy, ENTRA_OPEN_PRODUCT_ID,
@@ -1024,9 +1024,9 @@ def verify_common_authentication(plan, transport):
         entra_publication._same_xml(current_xml, plan["previousGlobalPolicy"])
     prior_entra = None
     fragments = _read_authentication_fragments(current_xml, plan["apimId"], transport) if current_xml is not None else {}
-    closed_initial = (not missing and plan.get("entraAuthentication", {}).get("enabled")
-                      and is_closed_initial_policy(current_xml))
-    if missing or closed_initial:
+    initial_entra_policy = not missing and plan.get("entraAuthentication", {}).get("enabled")
+    default_initial = initial_entra_policy and is_default_initial_policy(current_xml)
+    if missing or default_initial or (initial_entra_policy and is_closed_initial_policy(current_xml)):
         merged, changed = merge_common_authentication_policy(None, plan.get("credentialLogin"),
                                                             entra=plan.get("entraAuthentication"))
     else:
@@ -1054,6 +1054,7 @@ def verify_common_authentication(plan, transport):
         validate_entra_named_value(named, name, expected)
     return {"path": path, "value": merged, "changed": changed, "headers": headers,
             "previousEntra": prior_entra, "previousValue": current_xml,
+            "defaultInitialPolicy": bool(default_initial),
             "previousFragments": copy.deepcopy(fragments),
             "credentialLogin": plan.get("credentialLogin"), "entraAuthentication": plan.get("entraAuthentication"),
             "entraNamedValues": copy.deepcopy(entra_values)}
@@ -1527,13 +1528,14 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         if prior_source is None and prior_response.get("statusCode") == 404 and not checkpoint_present and not authentication_policy["previousEntra"]:
             fresh_snapshot = entra_publication.read_fresh_publication(plan, transport)
             global_id = plan["apimId"] + "/policies/policy"
-            # Existing global content is preserved. A missing global is created
-            # conditionally as the closed key baseline before any API stage.
+            # Recheck the global policy with the complete initial inventory.
             if authentication_policy["previousValue"] is not None:
                 observed_global = fresh_snapshot[global_id][2].get("body", {}).get("properties", {}).get("value")
                 if observed_global != authentication_policy["previousValue"]:
                     raise ValueError("The global policy changed during fresh publication preflight")
         else:
+            if authentication_policy.get("defaultInitialPolicy"):
+                raise ValueError(MIGRATION_REQUIRED)
             entries = prior_source.get("apis", []) if isinstance(prior_source, dict) else []
             represented_names = {entry["name"] for entry in entries
                                  if isinstance(entry, dict) and isinstance(entry.get("name"), str)} if isinstance(entries, list) else set()
@@ -1638,6 +1640,16 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         expected = plan["publishedApiIds"]
         if not isinstance(published, list) or {value.lower() for value in published} != {value.lower() for value in expected}:
             raise ValueError("API publication output did not confirm the reviewed API set")
+        global_diagnostics_id = plan["apimId"] + "/diagnostics/azuremonitor"
+        if fresh_snapshot is not None and global_diagnostics_id in fresh_snapshot:
+            diagnostics = require_success(stage_transport.request("GET", global_diagnostics_id + "?api-version=2025-09-01-preview"),
+                                          "Confirm APIM global query masking")
+            _assert_same(diagnostics.get("id"), global_diagnostics_id, "APIM global diagnostics")
+            for side in ("frontend", "backend"):
+                request = ((diagnostics.get("properties") or {}).get(side) or {}).get("request") or {}
+                params = (request.get("dataMasking") or {}).get("queryParams") or []
+                if {"value": "*", "mode": "Hide"} not in params:
+                    raise ValueError("APIM global diagnostics must preserve masking for all query parameters")
         outputs = observed.get("properties", {}).get("outputs", {})
         if generation_id is not None:
             binding = outputs.get(SOURCE_GENERATION_OUTPUT) if isinstance(outputs, dict) else None
@@ -1696,15 +1708,17 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         if fresh_snapshot is not None:
             entra_publication.verify_snapshot(fresh_snapshot, transport)
             global_id = plan["apimId"] + "/policies/policy"
-            if authentication_policy["previousValue"] is None:
+            if authentication_policy["previousValue"] is None or authentication_policy.get("defaultInitialPolicy"):
                 closed_xml = CLOSED_INITIAL_POLICY
+                initial_headers = (authentication_policy["headers"] if authentication_policy.get("defaultInitialPolicy")
+                                   else {"If-None-Match": "*"})
                 response = transport.request("PUT", authentication_policy["path"],
-                    {"properties": {"format": "rawxml", "value": closed_xml}}, headers={"If-None-Match": "*"})
-                require_success(response, "Create the closed initial global policy", allowed=(200, 201, 202))
+                    {"properties": {"format": "rawxml", "value": closed_xml}}, headers=initial_headers)
+                require_success(response, "Install the closed initial global policy", allowed=(200, 201, 202))
                 observed = entra_publication._wait(transport, global_id, sleep=sleep, deadline=deadline, raw=True)
                 entra_publication._same_xml(observed.get("body", {}).get("properties", {}).get("value"), closed_xml)
                 authentication_policy["previousValue"] = closed_xml
-                # Refresh only this conditional creation; all other absence and
+                # Refresh only this conditional write; all other absence and
                 # dependency witnesses must still match immediately before stage.
                 fresh_snapshot[global_id] = (global_id + "?api-version=" + entra_publication.APIM_API + "&format=rawxml",
                                              {"Accept": "application/json"}, observed)

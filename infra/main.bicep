@@ -396,6 +396,7 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     subnetPrefixes: network!.outputs.subnetPrefixes
     nsgNames: network!.outputs.nsgNames
     routeTableNames: network!.outputs.routeTableNames
+    firewallPolicyName: network!.outputs.firewallPolicyName
     firewallPrivateIp: network!.outputs.firewallPrivateIp
     firewallPublicIpAddress: network!.outputs.firewallPublicIpAddress
     appGatewayPublicIpAddress: network!.outputs.appGatewayPublicIpAddress

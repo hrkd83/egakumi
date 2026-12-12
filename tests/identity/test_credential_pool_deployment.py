@@ -1,5 +1,5 @@
 """SQLプールの命名、設定移行と配備の停止条件を確認する。"""
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 
 import copy
 import json
@@ -119,7 +119,11 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                      if 'credentialBrokerUrl' in item.get('properties', {}).get('parameters', {})]
         self.assertEqual(settings['condition'], '[parameters(\'deployApplication\')]')
         broker = compile_bicep('apps/credential-broker/deploy/broker.bicep')
+        broker_module, = [item for item in template_resources(gateway) if "-gateway-broker'" in item['name']]
+        self.assertEqual(gateway['parameters']['brokerCpu']['type'], 'string')
+        self.assertEqual(broker_module['properties']['parameters']['cpu']['value'], "[parameters('brokerCpu')]")
         app, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/containerapps']
+        self.assertEqual(app['properties']['template']['containers'][0]['resources']['cpu'], "[json(parameters('cpu'))]")
         self.assertEqual(app['condition'], '[parameters(\'deployApplication\')]')
         migration, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/jobs'
                       and item['properties']['configuration']['triggerType'] == 'Manual']
@@ -133,6 +137,20 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                 self.assertNotIn('condition', resource)
         for parameter in ('credentialBrokerUrl', 'credentialBrokerSecretIdentifier'):
             self.assertNotIn('defaultValue', apim['parameters'][parameter])
+
+    def test_gateway_access_declares_one_secret_and_keeps_rbac_for_existing_keys(self):
+        gateway = compile_bicep('apps/api-gateway/deploy/main.bicep')
+        access, = [item for item in template_resources(gateway) if '-gateway-access' in item['name']]
+        resources = list(template_resources(access['properties']['template']))
+        secret, = [item for item in resources if item['type'] == 'Microsoft.KeyVault/vaults/secrets']
+        self.assertIn('core-credential-broker-key', secret['name'])
+        self.assertEqual(secret['condition'], "[not(empty(parameters('brokerKey')))]")
+        role, = [item for item in resources if item['type'] == 'Microsoft.Authorization/roleAssignments'
+                 and 'core-credential-broker-key' in item.get('scope', '')]
+        self.assertEqual(role['scope'],
+                         "[resourceId('Microsoft.KeyVault/vaults/secrets', parameters('apimVaultName'), 'core-credential-broker-key')]")
+        self.assertEqual(role['dependsOn'], ['key'])
+        self.assertNotIn('condition', role)
 
     def test_pool_limit_and_physical_name_collision_are_rejected(self):
         raw = raw_fixture()

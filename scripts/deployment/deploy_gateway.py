@@ -50,7 +50,7 @@ import api_publication
 from broker_deployment import wait_for_application, wait_for_schema
 from gateway_ingress import (
     configure_gateway_identity_callback_waf, configure_gateway_speech_waf, speech_content_type_paths,
-    configure_gateway_document_waf, document_upload_limit,
+    configure_gateway_document_waf, document_upload_limit, gateway_audit_backend,
 )
 
 APP_API = '2025-01-01'
@@ -240,7 +240,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
 
         options['record_stage'] = save_stage
     publication = publish(config, current, plan, templates['apis'], transport, **options)
-    waf = configure_gateway_waf(config, transport, callback_waf=callback_waf, speech_waf=speech_waf,
+    waf = configure_gateway_waf(config, transport, state=current, callback_waf=callback_waf, speech_waf=speech_waf,
                                 document_waf=document_waf, data_waf=data_waf, progress=progress)
     return {**deployment, 'status': 'deployed', 'apiPublication': publication, **waf, 'runtimeVerified': False}
 
@@ -250,21 +250,23 @@ def publication_scope(config, plan):
             'apimId': plan['apimId'], 'deploymentId': plan['deploymentId']}
 
 
-def configure_gateway_waf(config, transport, *, callback_waf=configure_gateway_identity_callback_waf,
+def configure_gateway_waf(config, transport, *, state, callback_waf=configure_gateway_identity_callback_waf,
                           speech_waf=configure_gateway_speech_waf, document_waf=configure_gateway_document_waf,
                           data_waf=configure_data_waf, progress=print):
+    audit_backend = gateway_audit_backend(config, state)
+    backend_options = {} if audit_backend is None else {'audit_backend': audit_backend}
     callback = None
     if credential_login_enabled(config):
         progress('Gateway: 本人認証callback用WAFを設定します。', flush=True)
-        callback = callback_waf(config, transport)
+        callback = callback_waf(config, transport, **backend_options)
     speech = None
     if speech_content_type_paths(config):
         progress('Gateway: 音声APIのSSML/WAV用WAFを設定します。', flush=True)
-        speech = speech_waf(config, transport)
+        speech = speech_waf(config, transport, **backend_options)
     document = None
     if document_upload_limit(config) is not None:
         progress('Gateway: 文書解析APIのファイル受付用WAFを設定します。', flush=True)
-        document = document_waf(config, transport)
+        document = document_waf(config, transport, **backend_options)
     data = None
     if data_waf_profiles(config, ('gateway',)):
         progress('Gateway: 公開APIのデータ欄だけへ実測済みWAF除外を設定します。', flush=True)
@@ -349,7 +351,7 @@ def run_gateway(args, source, workspace):
         template = run_json(['az', 'bicep', 'build', '--file', str(api_publication.MODULE), '--stdout'])
         publication = api_publication.execute_plan(config, state, publication_plan, template, transport,
             stage_record=stage['publication'], checkpoint=lambda value: protected_json(publication_record, value))
-        waf = configure_gateway_waf(config, transport)
+        waf = configure_gateway_waf(config, transport, state=state)
         result = {**deployment, **waf, 'status': 'deployed', 'publicationResumed': True,
                   'apiPublication': publication, 'runtimeVerified': False}
         protected_json(workspace.state / 'gateway-deployment.json', result)
@@ -360,7 +362,7 @@ def run_gateway(args, source, workspace):
     transport = ArmTransport(config) if args.execute else None
     digest = args.image_digest or reusable_image(config, image_state, source_hash, build_record, transport=transport)
     values = {'configuration': build_bicep_configuration(config), 'foundation': foundation,
-              'imageDigest': digest or '', 'deployApplication': False}
+              'imageDigest': digest or '', 'brokerCpu': str(config['credentialBroker']['cpu']), 'deployApplication': False}
     from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
     graph_obo = gateway_obo_settings(config, state)
     if graph_obo:

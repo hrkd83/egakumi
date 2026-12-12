@@ -510,6 +510,7 @@ class GatewayDeploymentTests(unittest.TestCase):
             plan = json.loads(output.read_text(encoding='utf-8'))
             self.assertEqual(plan['azureWrites'], 0)
             self.assertFalse(plan['azdUpRequired'])
+            self.assertEqual(plan['parameters']['brokerCpu'], '0.5')
             self.assertNotIn('brokerKey', plan['parameters'])
 
     def test_speech_waf_follows_api_publication_without_business_login(self):

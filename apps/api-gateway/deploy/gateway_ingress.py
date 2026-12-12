@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import fnmatch
+import ipaddress
 import re
 import time
 
@@ -108,7 +109,28 @@ def speech_content_type_paths(config):
     return sorted(paths)
 
 
-def _path_gateway(config, source, expected, policy_id, *, paths, rule_name, policy_key):
+def gateway_audit_backend(config, state):
+    """基盤の構成と記録が一致する本文監査中継だけをWAF更新の転送先として扱う。"""
+    prefix = config.get('network', {}).get('subnetPrefixes', {}).get('relay')
+    if prefix is None:
+        return None
+    outputs = (state or {}).get('outputs', {})
+    gateway_plan = outputs.get('gatewayPlan', {})
+    audit_plan = outputs.get('payloadAuditBootstrap', {}).get('plan', {})
+    host, address = gateway_plan.get('auditBackendHost'), gateway_plan.get('auditBackendIp')
+    if (not isinstance(host, str) or not host or not isinstance(address, str)
+            or host != audit_plan.get('backendHost') or address != audit_plan.get('staticIp')):
+        raise ValueError('Gateway WAF requires the matching deployed audit backend outputs')
+    try:
+        within_subnet = ipaddress.IPv4Address(address) in ipaddress.IPv4Network(prefix)
+    except ValueError:
+        raise ValueError('Gateway audit backend requires a valid IPv4 address and subnet') from None
+    if not within_subnet:
+        raise ValueError('Gateway audit backend must use the configured private subnet')
+    return host, address
+
+
+def _path_gateway(config, source, expected, policy_id, *, paths, rule_name, policy_key, audit_backend=None):
     """APIの転送先・他のパス・L7入口証明を保持し、指定した完全パスだけを追加する。"""
     if (str(source.get('id', '')).casefold() != expected.casefold()
             or source.get('name') != expected.rsplit('/', 1)[-1]
@@ -131,9 +153,13 @@ def _path_gateway(config, source, expected, policy_id, *, paths, rule_name, poli
         raise ValueError('Gateway callback API route has another listener')
     pool = expected + '/backendAddressPools/bepool-apim'
     backend = expected + '/backendHttpSettingsCollection/behttp-apim'
-    _one(properties.get('backendAddressPools', []), 'bepool-apim', 'APIM backend pool')
+    pool_properties = _one(properties.get('backendAddressPools', []), 'bepool-apim', 'APIM backend pool')['properties']
     settings = _one(properties.get('backendHttpSettingsCollection', []), 'behttp-apim', 'APIM HTTP settings')['properties']
-    if settings.get('hostName') != apim_name(config) + '.azure-api.net':
+    if audit_backend is not None:
+        host, address = audit_backend
+        if settings.get('hostName') != host or pool_properties.get('backendAddresses') != [{'ipAddress': address}]:
+            raise ValueError('Gateway WAF route differs from the deployed audit backend')
+    elif settings.get('hostName') != apim_name(config) + '.azure-api.net':
         raise ValueError('Gateway callback backend host identifies another APIM')
     mapping_id = expected + '/urlPathMaps/pathmap-protocols'
     if route.get('ruleType') == 'Basic':
@@ -213,7 +239,8 @@ def _callback_gateway(config, source, expected, policy_id):
 
 
 def _configure_gateway_path_waf(config, transport, *, paths, rule_name, policy_key, policy_builder,
-                                timeout=1200, sleep=time.sleep, monotonic=time.monotonic, progress=print):
+                                audit_backend=None, timeout=1200, sleep=time.sleep,
+                                monotonic=time.monotonic, progress=print):
     """ETagで並行変更を検出し、専用WAFと完全パスの関連付けが反映されるまで待つ。"""
     if config.get('gateway', {}).get('existingWafPolicyId'):
         raise ValueError('Gateway WAF must not replace an external WAF policy')
@@ -234,7 +261,7 @@ def _configure_gateway_path_waf(config, transport, *, paths, rule_name, policy_k
     base_id = waf_policy_id(config, 'g-base')
     policy_id = waf_policy_id(config, policy_key)
     desired_gateway = _path_gateway(config, source, expected, policy_id, paths=paths,
-                                    rule_name=rule_name, policy_key=policy_key)
+                                    rule_name=rule_name, policy_key=policy_key, audit_backend=audit_backend)
     base = _ok(transport.request('GET', base_id + '?api-version=' + NETWORK_API), 'read common WAF policy')
     if str(base.get('id', '')).casefold() != base_id.casefold():
         raise ValueError('Gateway common WAF response identifies another policy')
@@ -273,7 +300,7 @@ def _configure_gateway_path_waf(config, transport, *, paths, rule_name, policy_k
             current = _ok(transport.request('GET', path), 'read routing update')
             status = current.get('properties', {}).get('provisioningState')
             if status == 'Succeeded' and _path_gateway(config, current, expected, policy_id, paths=paths,
-                    rule_name=rule_name, policy_key=policy_key) == _writable(current):
+                    rule_name=rule_name, policy_key=policy_key, audit_backend=audit_backend) == _writable(current):
                 break
             if status in ('Failed', 'Canceled', 'Deleting'):
                 raise ValueError('Gateway callback routing update did not succeed')

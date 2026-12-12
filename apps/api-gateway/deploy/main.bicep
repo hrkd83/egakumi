@@ -10,6 +10,8 @@ param brokerKey string = ''
 param graphObo object = {}
 param credentialOidcIdentity object = {}
 param imageDigest string = ''
+@description('Container Apps に渡す CPU 数の JSON 表記。ARM の string() は小数を変換できません。')
+param brokerCpu string
 @description('SQL初期化成功後の2回目の配備でBroker本体・定期照合・APIM設定を反映します。')
 param deployApplication bool = false
 
@@ -85,7 +87,7 @@ module broker '../../credential-broker/deploy/broker.bicep' = {
     loginCallsPerMinute: session.loginCallsPerMinute
     minReplicas: configuration.credentialBroker.minReplicas
     maxReplicas: configuration.credentialBroker.maxReplicas
-    cpu: string(configuration.credentialBroker.?cpu ?? json('0.5'))
+    cpu: brokerCpu
     memory: configuration.credentialBroker.?memory ?? '1Gi'
     deployApplication: deployApplication
   }

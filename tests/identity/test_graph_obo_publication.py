@@ -60,8 +60,16 @@ class GraphOboPublicationTests(unittest.TestCase):
         self.assertIn('["accessToken"]', dispatch.findtext("when/set-header[@name='Authorization']/value"))
         outbound = root.find("outbound/choose")
         self.assertIsNotNone(root.find("outbound/set-header[@name='Set-Cookie'][@exists-action='delete']"))
-        self.assertIn('["verifiedPrincipalId"]', outbound.find("when/set-variable[@name='gatewayGraphOboResult']").get("value"))
+        backend_result = outbound.find("when/set-variable[@name='gatewayGraphOboResult']").get("value")
+        self.assertIn('["verifiedPrincipalId"]', backend_result)
+        self.assertNotIn(".Matches(", backend_result)
         self.assertIsNotNone(outbound.find("otherwise/include-fragment[@fragment-id='core-credential-connection-outbound']"))
+
+    def test_compiled_graph_registration_inserts_csharp_boolean_literals(self):
+        members = self.template["functions"][0]["members"]
+        render = members["selectGraphOboPolicy"]["output"]["value"]
+        self.assertIn("__GRAPH_OBO_REGISTRATION_VALID__', if(", render)
+        self.assertIn("graphOboRegistrationMatches(parameters('api')), 'true', 'false')", render)
 
     def test_graph_registration_without_obo_keeps_the_cm_key_route(self):
         self.parameters["graphOboEnabled"] = False
@@ -158,6 +166,10 @@ public static class PolicyFixture {
             {"source": "Graph", "status": 200, "decision": decision, "response": {"id": another_owner}},
             {"source": "Graph", "status": 403, "decision": decision, "response": {}, "challenge": challenge},
             {"source": "Graph", "status": 403, "decision": decision, "response": {}, "challenge": challenge.replace(claims, "broken")},
+            {"source": "Graph", "status": 403, "decision": decision, "response": {},
+             "challenge": challenge + ', error="insufficient_claims"'},
+            {"source": "Graph", "status": 403, "decision": decision, "response": {},
+             "challenge": challenge + f', claims="{claims}"'},
             {"source": "Graph", "status": 429, "decision": decision, "response": {}, "retryAfter": "30"},
             {"source": "Graph", "status": 429, "decision": decision, "response": {}, "retryAfter": "30, 40"},
         ]
@@ -178,5 +190,5 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             {"status": 200, "accessToken": graph_token}, {"status": 503},
             {"status": 401, "claims": claims}, {"status": 200}, {"status": 403},
             {"status": 401, "claims": claims}, {"status": 403},
-            {"status": 429, "retryAfter": "30"}, {"status": 429},
+            {"status": 403}, {"status": 403}, {"status": 429, "retryAfter": "30"}, {"status": 429},
         ])
