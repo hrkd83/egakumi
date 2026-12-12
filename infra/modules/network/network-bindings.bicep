@@ -20,6 +20,8 @@ param subnetPrefixes object
 param nsgNames object
 @description('network.bicep で作成したルートテーブル名。監査中継の VIP 向け UDR の追加先です。')
 param routeTableNames object
+@description('管理 VM の配備ツール用ルールを追加する既存 Firewall Policy の名前。')
+param firewallPolicyName string
 @description('Firewall の確定済みプライベート IP。UDR の next hop として使います。')
 param firewallPrivateIp string
 @description('同じ VNet の Firewall の公開 IP。AppGW の公開入口 443 へ入る通信の送信元 IP に使います。')
@@ -72,6 +74,40 @@ var auditEnabled = contains(subnetPrefixes, 'relay')
 var nsgKeys = concat(['agw', 'apim', 'pep', 'management', 'portal', 'broker'], auditEnabled ? ['relay', 'index'] : [])
 var eventHubAddresses = map(eventHubPrivateIps, ip => '${ip}/32')
 var auditArchiveAddresses = map(auditPlatformBlobPrivateIps, ip => '${ip}/32')
+
+resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = {
+  name: firewallPolicyName
+}
+
+// 管理 VM の NIC に割り当てられた IP だけに、配備ツールの公式配布先を許可します。
+resource managementToolingRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
+  parent: firewallPolicy
+  name: 'rcg-management-tooling'
+  properties: {
+    priority: 410
+    ruleCollections: [{
+      name: 'allow-management-tooling'
+      priority: 100
+      ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
+      action: { type: 'Allow' }
+      rules: [{
+        name: 'allow-management-tooling-https'
+        ruleType: 'ApplicationRule'
+        sourceAddresses: ['${managementPrivateIp}/32']
+        protocols: [{ protocolType: 'Https', port: 443 }]
+        targetFqdns: [
+          'github.com'
+          'release-assets.githubusercontent.com'
+          'www.python.org'
+          'files.pythonhosted.org'
+          'download.visualstudio.microsoft.com'
+          'download.microsoft.com'
+        ]
+        terminateTLS: false
+      }]
+    }]
+  }
+}
 
 // 動的なアドレスは構築資材の出力だけを参照します。
 var rulesByNsg = [
