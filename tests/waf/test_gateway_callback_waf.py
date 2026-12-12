@@ -8,7 +8,7 @@ ROOT = REPOSITORY
 sys.path.insert(0, str(ROOT / 'apps/api-gateway/deploy'))
 from gateway_ingress import (
     CALLBACK_PATH, CALLBACK_RULE_NAME, configure_gateway_identity_callback_waf,
-    gateway_id, _callback_gateway, _callback_policy, _writable, _writable_policy,
+    gateway_audit_backend, gateway_id, _callback_gateway, _callback_policy, _writable, _writable_policy,
 )
 from tests.support.app_gateway_fixtures import AppGatewayTransport
 from deployment.helpers.apim_naming import apim_name
@@ -185,6 +185,41 @@ class GatewayCallbackWafTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 configure_gateway_identity_callback_waf(CONFIG, transport)
             self.assertEqual([call['method'] for call in transport.calls], ['GET'])
+
+    def test_deployed_audit_backend_is_preserved_and_drift_is_rejected(self):
+        config = {**CONFIG, 'network': {'subnetPrefixes': {'relay': '192.0.2.0/24'}}}
+        host, address = 'audit.example.test', '192.0.2.4'
+        state = {'outputs': {
+            'gatewayPlan': {'auditBackendHost': host, 'auditBackendIp': address},
+            'payloadAuditBootstrap': {'plan': {'backendHost': host, 'staticIp': address}},
+        }}
+        backend = gateway_audit_backend(config, state)
+        original = gateway(path_based=True)
+        props = original['properties']
+        props['backendHttpSettingsCollection'][0]['properties']['hostName'] = host
+        props['backendAddressPools'][0]['properties']['backendAddresses'] = [{'ipAddress': address}]
+        desired = copy.deepcopy(original)
+        api_mapping(desired)['pathRules'].insert(0, {'name': CALLBACK_RULE_NAME, 'properties': {
+            'paths': [CALLBACK_PATH], 'firewallPolicy': {'id': POLICY_ID},
+            'backendAddressPool': POOL, 'backendHttpSettings': BACKEND, 'rewriteRuleSet': REWRITE,
+        }})
+        desired_policy = ready_policy(_callback_policy(policy()))
+        transport = AppGatewayTransport([{'statusCode': 200, 'body': original},
+            {'statusCode': 200, 'body': policy()}, {'statusCode': 200, 'body': desired_policy},
+            {'statusCode': 202}, {'statusCode': 200, 'body': desired}])
+        result = configure_gateway_identity_callback_waf(config, transport, audit_backend=backend)
+        self.assertTrue(result['gatewayUpdated'])
+        write = next(call for call in transport.calls if call['method'] == 'PUT')
+        for key in ('backendHttpSettingsCollection', 'backendAddressPools'):
+            self.assertEqual(write['body']['properties'][key], props[key])
+        props['backendAddressPools'][0]['properties']['backendAddresses'] = [{'ipAddress': '192.0.2.5'}]
+        transport = AppGatewayTransport([{'statusCode': 200, 'body': original}])
+        with self.assertRaisesRegex(ValueError, 'differs from the deployed audit backend'):
+            configure_gateway_identity_callback_waf(config, transport, audit_backend=backend)
+        self.assertEqual([call['method'] for call in transport.calls], ['GET'])
+        state['outputs']['payloadAuditBootstrap']['plan']['staticIp'] = '192.0.2.5'
+        with self.assertRaisesRegex(ValueError, 'matching deployed audit backend'):
+            gateway_audit_backend(config, state)
 
     def test_missing_etag_and_concurrent_update_stop_before_routing_write(self):
         current = gateway()
