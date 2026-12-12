@@ -2,6 +2,7 @@
 import base64
 import json
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs
@@ -112,10 +113,12 @@ class TestGraphOboExchange(unittest.TestCase):
         user_assertion = assertion()
         self.assertEqual(self.obo.exchange(user_assertion, CALLER), GRAPH_TOKEN)
         self.mi_error = RuntimeError("synthetic-private-identity-error")
-        with self.assertRaises(GraphOboError) as error:
+        with self.assertLogs("credential_broker.obo", "WARNING") as log, self.assertRaises(GraphOboError) as error:
             self.obo.exchange(user_assertion, CALLER)
         self.assertEqual(error.exception.status, 503)
         self.assertNotIn("synthetic-private-identity-error", str(error.exception))
+        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
+                                      "[stage=managed_identity, entra_status=None, aadsts_code=None]"])
         self.assertEqual(len(self.calls), 1)
         self.mi_error = None
         self.assertEqual(self.obo.exchange(user_assertion, CALLER), GRAPH_TOKEN)
@@ -139,15 +142,44 @@ class TestGraphOboExchange(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.mi_token = MI_ASSERTION
         self.token_result["scope"] = "User.Read Mail.Read"
-        with self.assertRaises(GraphOboError) as error:
+        with self.assertLogs("credential_broker.obo", "WARNING") as log, self.assertRaises(GraphOboError) as error:
             self.obo.exchange(assertion(), CALLER)
         self.assertEqual(error.exception.status, 503)
+        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
+                                      "[stage=entra_token_scope, entra_status=200, aadsts_code=None]"])
+
+    def test_entra_failure_logs_only_the_status_and_numeric_error_code(self):
+        self.token_status = 400
+        self.token_result = {"error": "invalid_client", "error_codes": [70021],
+                             "error_description": "synthetic-private-detail", "claims": "synthetic-private-claims",
+                             "access_token": GRAPH_TOKEN, "trace_id": "synthetic-private-trace"}
+        with self.assertLogs("credential_broker.obo", "WARNING") as log, self.assertRaises(GraphOboError) as error:
+            self.obo.exchange(assertion(), CALLER)
+        self.assertEqual((error.exception.status, error.exception.claims), (503, ""))
+        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
+                                      "[stage=entra_http, entra_status=400, aadsts_code=70021]"])
+        self.token_result["error_codes"] = ["synthetic-private-detail"]
+        with self.assertLogs("credential_broker.obo", "WARNING") as log, self.assertRaises(GraphOboError):
+            self.obo.exchange(assertion(), CALLER)
+        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
+                                      "[stage=entra_http, entra_status=400, aadsts_code=None]"])
+
+    def test_malformed_entra_response_logs_no_response_content(self):
+        response = httpx.Response(200, content=b"synthetic-private-response")
+        with (patch.object(self.obo.client, "stream", return_value=nullcontext(response)),
+              self.assertLogs("credential_broker.obo", "WARNING") as log,
+              self.assertRaises(GraphOboError) as error):
+            self.obo.exchange(assertion(), CALLER)
+        self.assertEqual(error.exception.status, 503)
+        self.assertEqual(log.output, ["WARNING:credential_broker.obo:Graph OBO exchange failed "
+                                      "[stage=entra_response_format, entra_status=200, aadsts_code=None]"])
 
     def test_interactive_claims_are_bounded_and_other_oauth_details_stay_internal(self):
         self.token_status = 400
         valid = '{"access_token":{"acrs":{"essential":true,"values":["synthetic-step-up"]}}}'
         for raw in (valid, '{"access_token":{"bad":{"value":"\\r\\nInjected"}}}', '{"id_token":{"acrs":null}}'):
-            with self.subTest(raw=raw), self.assertRaises(GraphOboError) as error:
+            with (self.subTest(raw=raw), self.assertNoLogs("credential_broker.obo", "WARNING"),
+                  self.assertRaises(GraphOboError) as error):
                 self.token_result = {"error": "interaction_required", "claims": raw, "error_description": "synthetic-private-detail"}
                 self.obo.exchange(assertion(), CALLER)
             self.assertEqual(error.exception.status, 401)
