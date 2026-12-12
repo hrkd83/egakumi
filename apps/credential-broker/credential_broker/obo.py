@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 
 import httpx
@@ -21,12 +22,18 @@ CLIENT_CAPABILITIES = '{"access_token":{"xms_cc":{"values":["cp1"]}}}'
 TOKEN_EXCHANGE_SCOPE = "api://AzureADTokenExchange/.default"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.~+/=-]{1,24000}")
 CLAIM_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
+logger = logging.getLogger(__name__)
 
 
 class GraphOboError(RuntimeError):
     def __init__(self, status=503, claims=""):
         self.status, self.claims = status, claims
         super().__init__("Graph OBO request failed")
+
+
+def _log_exchange_failure(stage, status=None, error_code=None):
+    # 呼出元で決めた処理段階と、検査済みの数値だけを記録します。
+    logger.warning("Graph OBO exchange failed [stage=%s, entra_status=%s, aadsts_code=%s]", stage, status, error_code)
 
 
 def unique_json_items(pairs):
@@ -110,17 +117,25 @@ class GraphOboClient:
 
     def _post(self, url, **kwargs):
         with self.client.stream("POST", url, **kwargs) as response:
-            if response.status_code not in (200, 400, 401, 403):
+            status = response.status_code
+            if status not in (200, 400, 401, 403):
+                _log_exchange_failure("entra_http", status)
                 raise GraphOboError()
             body = bytearray()
             for chunk in response.iter_bytes():
                 body.extend(chunk)
                 if len(body) > 65536:
+                    _log_exchange_failure("entra_response_size", status)
                     raise GraphOboError()
-            payload = json.loads(body, object_pairs_hook=unique_json_items)
+            try:
+                payload = json.loads(body, object_pairs_hook=unique_json_items)
+            except (ValueError, RecursionError):
+                _log_exchange_failure("entra_response_format", status)
+                raise GraphOboError() from None
             if not isinstance(payload, dict):
+                _log_exchange_failure("entra_response_format", status)
                 raise GraphOboError()
-            return response.status_code, payload
+            return status, payload
 
     def _client_assertion(self):
         # 利用者の assertion と区別し、クライアント認証には専用 ID のトークンを使う。
@@ -133,28 +148,41 @@ class GraphOboClient:
         if not self._assertion_matches_caller(assertion, caller):
             raise GraphOboError(403)
         try:
+            client_assertion = self._client_assertion()
+        except Exception:
+            _log_exchange_failure("managed_identity")
+            raise GraphOboError() from None
+        try:
             status, response = self._post(self.token_url, data={
                 "grant_type": JWT_BEARER, "requested_token_use": "on_behalf_of",
                 "client_id": self.settings.client_id, "client_assertion_type": CLIENT_ASSERTION,
-                "client_assertion": self._client_assertion(), "assertion": assertion, "scope": GRAPH_SCOPE,
+                "client_assertion": client_assertion, "assertion": assertion, "scope": GRAPH_SCOPE,
                 "claims": CLIENT_CAPABILITIES,
             })
+        except GraphOboError:
+            raise
+        except Exception:
+            _log_exchange_failure("entra_request")
+            raise GraphOboError() from None
+        if status != 200:
             if status == 400 and response.get("error") in (
                 "interaction_required", "login_required", "consent_required", "invalid_grant"
             ):
                 raise GraphOboError(401, claims_challenge(response.get("claims")))
             if status in (400, 403) and response.get("error") == "access_denied":
                 raise GraphOboError(403)
-            access_token = response.get("access_token")
-            scope = response.get("scope")
-            expires = response.get("expires_in")
-            if (status != 200 or response.get("token_type") != "Bearer" or not isinstance(access_token, str)
-                    or not TOKEN_PATTERN.fullmatch(access_token) or not isinstance(scope, str)
-                    or scope.lower() not in ("user.read", GRAPH_GRANTED_SCOPE) or type(expires) is not int or expires <= 0):
-                raise GraphOboError()
-            return access_token
-        except GraphOboError:
-            raise
-        except Exception:
-            # HTTP／MI／Entra例外には認証情報や元のエラー本文が含まれる可能性がある。
-            raise GraphOboError() from None
+            codes = response.get("error_codes")
+            code = codes[0] if isinstance(codes, list) and codes else None
+            _log_exchange_failure("entra_http", status, code if type(code) is int and 1000 <= code < 10000000 else None)
+            raise GraphOboError()
+        access_token = response.get("access_token")
+        expires = response.get("expires_in")
+        if (response.get("token_type") != "Bearer" or not isinstance(access_token, str)
+                or not TOKEN_PATTERN.fullmatch(access_token) or type(expires) is not int or expires <= 0):
+            _log_exchange_failure("entra_token_format", status)
+            raise GraphOboError()
+        scope = response.get("scope")
+        if not isinstance(scope, str) or scope.lower() not in ("user.read", GRAPH_GRANTED_SCOPE):
+            _log_exchange_failure("entra_token_scope", status)
+            raise GraphOboError()
+        return access_token
