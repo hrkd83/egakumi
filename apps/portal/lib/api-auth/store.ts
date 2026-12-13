@@ -81,6 +81,26 @@ export class ApiAuthStore {
     return rows[0];
   }
 
+  /** 本人の有効なSQLセッションに、初回認可の保存枠を一度だけ確保します。 */
+  async reserveInitialAuthorization(binding: ApiAuthBinding, attempt: string, accessExpiresAt: Date): Promise<
+    Pick<ApiAuthContext, "now" | "sessionExpiresAt" | "generation" | "revision"> | undefined
+  > {
+    return this.database.transaction().execute(async (transaction) => {
+      // 通常の認可開始と同じ順序で、セッションの行から接続の行をロックします。
+      const session = await sql<Pick<ApiAuthContext, "now" | "sessionExpiresAt">>`
+        SELECT SYSUTCDATETIME() AS now, expiresAt AS sessionExpiresAt FROM dbo.portalSession WITH (UPDLOCK,HOLDLOCK)
+        WHERE id=${dbId(binding.sessionId)} AND ${accessExpiresAt}>SYSUTCDATETIME() AND EXISTS(${activeSession(binding)})`
+        .execute(transaction);
+      if (!session.rows[0]) return undefined;
+      const reserved = await sql`INSERT dbo.portalApiAuthContext(sessionId,bindingHash,latestAttempt) OUTPUT inserted.sessionId
+        SELECT ${dbId(binding.sessionId)},${dbHash(binding.hash)},${dbGuid(attempt)}
+        WHERE NOT EXISTS(SELECT 1 FROM dbo.portalApiAuthContext WITH (UPDLOCK,HOLDLOCK)
+          WHERE sessionId=${dbId(binding.sessionId)})`.execute(transaction);
+      if (reserved.rows.length !== 1) return undefined;
+      return { ...session.rows[0], generation: 0, revision: 0 };
+    });
+  }
+
   /** 現在の資格情報を保ったまま、最新の認証試行を直列に記録します。 */
   async begin(binding: ApiAuthBinding, attempt: string): Promise<number> {
     return this.database.transaction().execute(async (transaction) => {
@@ -163,7 +183,7 @@ export class ApiAuthStore {
   }
 
   /** 最新のOAuth交換だけを、読み取った世代・版に対して保存します。 */
-  async saveAuthorization(binding: ApiAuthBinding, context: ApiAuthContext, attempt: string, ciphertext: Uint8Array,
+  async saveAuthorization(binding: ApiAuthBinding, context: Pick<ApiAuthContext, "generation" | "revision">, attempt: string, ciphertext: Uint8Array,
     nonceHash: string, accessExpiresAt: Date, connectionExpiresAt: Date): Promise<boolean> {
     const { rows } = await sql`UPDATE dbo.portalApiAuthContext SET revision=revision+1,latestAttempt=NULL,
       tokenCiphertext=${ciphertext},nonceHash=${dbHash(nonceHash)},accessExpiresAt=${accessExpiresAt},

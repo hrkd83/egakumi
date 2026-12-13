@@ -126,11 +126,17 @@ def _run_image_command(transport, command_id, requested, receipt, record, *, dea
                        or properties.get('source') != requested['properties']['source']):
             raise ValueError('Image command status does not match the requested worker and script')
         view = properties.get('instanceView') or {}
-        if view.get('executionState') in build_worker.TERMINAL:
-            if view['executionState'] == 'Succeeded' and properties.get('provisioningState') != 'Succeeded':
+        execution_state = view.get('executionState')
+        provisioning_state = properties.get('provisioningState')
+        if execution_state == 'Succeeded':
+            if provisioning_state == 'Succeeded':
+                return view
+            if provisioning_state not in ('Creating', 'Updating'):
                 raise ValueError('Image Run Command provisioning did not reach Succeeded')
+            # ゲストの完了が先に見えた場合は、同じ命令の ARM 状態が確定するまで読み戻します。
+        elif execution_state in build_worker.TERMINAL:
             return view
-        if properties.get('provisioningState') == 'Failed':
+        elif provisioning_state == 'Failed':
             raise ValueError('Image Run Command provisioning failed')
         if monotonic() >= notice:
             progress('専用Linux VMでのイメージ処理を継続中です。', flush=True)

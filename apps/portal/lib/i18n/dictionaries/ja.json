@@ -13,7 +13,7 @@
   },
   "auth": {
     "title": "Microsoftアカウントで\nサインイン",
-    "description": "組織のアカウントでサインインして、AIゲートウェイのカタログを利用できます。",
+    "description": "組織のアカウントでAIゲートウェイのカタログを利用できます。API試用が有効な場合は、サインイン後そのまま試せます。",
     "signIn": "Microsoftでサインイン",
     "signingIn": "Microsoftへ移動しています…",
     "notice": "認証はMicrosoftの画面で行います。ポータルがパスワードを受け取ることはありません。",
@@ -140,7 +140,7 @@
       "RequestNotAllowed": "この画面からリクエストを送信できません。ページを再読み込みしてください。",
       "ModelUnavailable": "このモデルは現在利用できません。別のモデルを選択してください。",
       "GatewayNotConfigured": "モデルへの接続準備が完了していません。管理者にお問い合わせください。",
-      "ApiAuthenticationRequired": "API接続を確認できません。アクセストークンの認証をやり直してください。",
+      "ApiAuthenticationRequired": "API試用に接続してください。再認証を求められた場合は、Portalと同じMicrosoftアカウントを使ってください。",
       "ApiAuthenticationBusy": "API認証を更新中です。完了後にもう一度実行してください。",
       "ApiAuthenticationUnavailable": "API認証を利用できません。接続設定を確認してください。",
       "GatewayUnauthorized": "ゲートウェイで認可されませんでした。管理者にお問い合わせください。",

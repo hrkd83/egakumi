@@ -13,7 +13,7 @@
   },
   "auth": {
     "title": "Sign in with Microsoft",
-    "description": "Use your organization account to explore the AI Gateway catalog.",
+    "description": "Use your organization account to explore the AI Gateway catalog. If API trials are enabled, you can try an API after signing in.",
     "signIn": "Sign in with Microsoft",
     "signingIn": "Opening Microsoft…",
     "notice": "You sign in on Microsoft's page. The portal never receives your password.",
@@ -140,7 +140,7 @@
       "RequestNotAllowed": "The request couldn't be sent from this page. Please reload it.",
       "ModelUnavailable": "This model is currently unavailable. Choose another model.",
       "GatewayNotConfigured": "The model connection isn't ready yet. Please contact your administrator.",
-      "ApiAuthenticationRequired": "The API connection needs reauthentication. Reconnect to the API and try again.",
+      "ApiAuthenticationRequired": "Connect to try the API. If asked to sign in again, use the Microsoft account you used for the Portal.",
       "ApiAuthenticationBusy": "API authentication is refreshing. Try again when it finishes.",
       "ApiAuthenticationUnavailable": "API authentication is unavailable. Check the API connection.",
       "GatewayUnauthorized": "The gateway denied this request. Please contact your administrator.",

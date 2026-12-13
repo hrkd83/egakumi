@@ -1,6 +1,7 @@
 import { getAuth } from "@/lib/auth";
 import { getAuthEnvironment } from "@/lib/auth-environment";
 import { handlePortalAuth } from "@/lib/auth-http";
+import { withPortalLoginCallback } from "@/lib/auth-initial-api";
 
 /**
  * 認証のリクエストを、サーバー上のBetter Authへ受け渡します。
@@ -10,7 +11,7 @@ import { handlePortalAuth } from "@/lib/auth-http";
 async function handleAuth(request: Request) {
   return handlePortalAuth(request, {
     readOrigin: () => getAuthEnvironment().baseURL,
-    handle: (validated) => getAuth().handler(validated),
+    handle: (validated) => withPortalLoginCallback(validated, () => getAuth().handler(validated)),
   });
 }
 

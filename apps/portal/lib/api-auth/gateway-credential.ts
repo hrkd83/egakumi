@@ -1,5 +1,6 @@
 import "server-only";
 
+import { apiTokenSchema } from "./oauth.ts";
 import { ApiAuthenticationError } from "./settings.ts";
 import { getPortalApiAuthentication, type PortalBearer } from "./service.ts";
 
@@ -31,7 +32,7 @@ export async function resolveGatewayCredential(request: Request, actor: GatewayA
     if (error instanceof ApiAuthenticationError) throw error;
     throw new ApiAuthenticationError("ApiAuthenticationUnavailable", 503);
   }
-  if (!/^[A-Za-z0-9._~+\/-]{16,16384}={0,2}$/.test(bearer.value) ||
+  if (!apiTokenSchema.shape.access.safeParse(bearer.value).success ||
       bearer.binding.objectId !== actor.objectId || bearer.binding.tenantId !== actor.tenantId) {
     throw new ApiAuthenticationError("ApiAuthenticationRequired", 401);
   }

@@ -39,6 +39,8 @@ class Start503Tests(unittest.TestCase):
                     self.expanded += 1
                     if start_status != 503:
                         result['body']['properties']['instanceView']['output'] = image.MARKER + json.dumps({'status':'local-image','sourceSha256':SOURCE_HASH,'imageId':LOCAL_IMAGE_ID})
+                        if scenario == 'provisioning-lags' and self.expanded == 1:
+                            result['body']['properties']['provisioningState'] = 'Updating'
                         return result
                     if scenario == 'read-exception': raise TimeoutError('Synthetic read unknown')
                     if scenario in ('missing', 'forbidden'): return {'statusCode': 404 if scenario == 'missing' else 403, 'body': None}
@@ -138,6 +140,16 @@ class Start503Tests(unittest.TestCase):
                 self.assertEqual(transport.expanded,1)
                 self.assertNotIn('startHttpStatus',records[-1])
                 self.assertEqual([method for method, path, _ in transport.calls if '/runCommands/work?' in path], ['PUT', 'GET'])
+
+    def test_completed_guest_waits_for_arm_provisioning_without_resending_the_command(self):
+        for family in ('broker', 'portal'):
+            with self.subTest(family=family):
+                result, error, records, transport = self.execute(family, 'provisioning-lags', start_status=201)
+                self.assertIsNone(error)
+                self.assertEqual(result, DIGEST)
+                self.assertEqual(records[-1]['status'], 'built')
+                self.assertEqual([method for method, path, _ in transport.calls if '/runCommands/work?' in path],
+                                 ['PUT', 'GET', 'GET'])
 
     def test_other_status_and_start_exception_do_not_enter_503_readback(self):
         for family in ('broker','portal'):

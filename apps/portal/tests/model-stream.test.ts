@@ -111,6 +111,23 @@ test("Responsesの複数イベントとcompletedをそのまま返し、incomple
   }
 });
 
+test("OAuthが受理する長いBearerでResponsesを中継し、分割された反射は遮断する", async () => {
+  const bearer = ["syntheticHeader", "syntheticClaim".repeat(150), "syntheticSignature"].join(".");
+  const options = { modelId: responsesModel.id, resolveBearer: async () => trialBearer(bearer, actor) };
+  const terminal = responseEvent("response.completed", { response: { model: responsesModel.id, status: "completed", output: [] } });
+  const normal = responseEvent("response.output_text.delta", { delta: "接続確認" }) + terminal;
+  assert.equal(await (await generate(fragment(normal), options)).text(), normal);
+
+  const first = bearer.slice(0, 900);
+  const second = bearer.slice(900);
+  const reflected = responseEvent("response.output_text.delta", { delta: first })
+    + responseEvent("response.output_text.delta", { delta: second }) + terminal;
+  const safe = await (await generate(fragment(reflected), options)).text();
+  assert.match(safe, /GenerationFailed/);
+  assert.equal(safe.includes(first), false);
+  assert.equal(safe.includes(second), false);
+});
+
 test("同じモデルIDのResponsesを明示選択してから中継・ブラウザー終端まで一貫して処理する", async () => {
   const selected = { ...responsesModel, id: chatModel.id };
   const raw = responseEvent("response.created", { response: { status: "in_progress" } })

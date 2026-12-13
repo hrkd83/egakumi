@@ -155,6 +155,10 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(actual["network"]["firewall"]["idpsMode"], "Deny")
 
     def test_network_defaults_match_current_firewall_and_monitoring_parameters(self):
+        expected_signature_overrides = [
+            {"id": "2867361", "mode": "Alert"},
+            {"id": "2867435", "mode": "Alert"},
+        ]
         for name in ("prod", "stg", "dev"):
             with self.subTest(environment=name):
                 parameters, options, actual = self.sample(name)
@@ -163,7 +167,8 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(actual["network"]["dnsTtl"], 300)
                 self.assertEqual(actual["network"]["firewall"]["snatPrivateRanges"],
                                  ["IANAPrivateRanges", *addresses["addressSpaces"]])
-                self.assertEqual(options["network"]["firewall"]["signatureOverrides"], [])
+                self.assertEqual(options["network"]["firewall"]["signatureOverrides"], expected_signature_overrides)
+                self.assertEqual(actual["network"]["firewall"]["signatureOverrides"], expected_signature_overrides)
                 self.assertEqual(actual["monitoring"]["auditAllowedIpAddresses"], [])
 
     def test_gateway_defaults_apply_waf_body_limits_and_realtime_control(self):

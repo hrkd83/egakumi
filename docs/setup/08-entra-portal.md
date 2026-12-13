@@ -36,7 +36,7 @@ Azureポータルで、選択中のディレクトリが保護paramsの `tenantI
 
    [![Portalアプリの概要でディレクトリ、クライアント、オブジェクトの各IDを確認する位置](../images/08-entra-portal/02-overview.png)](../images/08-entra-portal/02-overview.png)
 
-3. 「認証」（`Authentication (Preview)` と表示される場合があります）→「リダイレクト URI の構成」→「リダイレクト URI の追加」→「Web」で、API試用の戻り先 `https://<PORTAL_HOST>/api/api-auth/callback` を入力して「構成」を選びます。Webの一覧で、同じ公開HTTPSホストの2件が保存されていることを確認します。
+3. 「認証」（`Authentication (Preview)` と表示される場合があります）→「リダイレクト URI の構成」→「リダイレクト URI の追加」→「Web」で、API試用の接続と再認証の戻り先 `https://<PORTAL_HOST>/api/api-auth/callback` を入力して「構成」を選びます。この戻り先は、試用の接続情報がない既存セッションや、Microsoft Graphからの追加認証にも使います。Webの一覧で、同じ公開HTTPSホストの2件が保存されていることを確認します。
 
    [![API試用のWeb戻り先を追加する入力欄と構成ボタン](../images/08-entra-portal/03-add-second-web-redirect.png)](../images/08-entra-portal/03-add-second-web-redirect.png)
 
@@ -51,8 +51,8 @@ Azureポータルで、選択中のディレクトリが保護paramsの `tenantI
 | 対象API | 委任アクセス許可 | 用途 |
 | --- | --- | --- |
 | Microsoft Graph | `openid`、`profile`、`email` | Portalへのサインイン |
-| Microsoft Graph | `offline_access` | API試用で更新トークンを取得 |
-| 第06章の `egakumi-api` | `Gateway.Invoke` | Gatewayを利用者本人のアクセストークンで呼び出す |
+| Microsoft Graph | `offline_access` | 試用のアクセストークンを更新できるようにする |
+| 第06章の `egakumi-api` | `Gateway.Invoke` | Portalのサインイン時や試用の再認証時に、Gatewayを利用者本人として呼び出す権限を要求する |
 
 1. 「APIのアクセス許可」に既定のMicrosoft Graph `User.Read` が表示されていれば、該当行のメニューから削除します。
 2. 「アクセス許可の追加」→「Microsoft Graph」→「委任されたアクセス許可」で、表の4つの許可を選び、「アクセス許可の追加」を実行します。
