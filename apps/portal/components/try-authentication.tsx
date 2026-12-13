@@ -15,14 +15,16 @@ type ConnectionState = { status: ConnectionStatus; error: boolean; submitting: b
 
 const messages = {
   ja: {
-    label: "API試用の接続", start: "APIに接続", renew: "再認証",
-    disconnect: "API接続を解除", connected: "APIに接続済み", busy: "認証を更新しています",
-    disabled: "API試用は構成されていません", unavailable: "API接続状態を確認できません", failed: "API接続を完了できませんでした",
+    label: "API試用", start: "Microsoftで接続", renew: "再認証",
+    disconnect: "接続を解除", connected: "APIを試用できます", busy: "認証を更新しています",
+    disabled: "API試用は構成されていません", unavailable: "API接続状態を確認できません",
+    failed: "API試用に接続できませんでした。Portalと同じMicrosoftアカウントでもう一度お試しください。",
   },
   en: {
-    label: "API trial connection", start: "Connect to API", renew: "Reauthenticate",
-    disconnect: "Disconnect API", connected: "Connected to API", busy: "Refreshing authentication",
-    disabled: "API trials are unavailable", unavailable: "Couldn't check the API connection", failed: "Couldn't complete the API connection",
+    label: "API trial", start: "Connect with Microsoft", renew: "Reauthenticate",
+    disconnect: "Disconnect", connected: "Ready to try the API", busy: "Refreshing authentication",
+    disabled: "API trials are unavailable", unavailable: "Couldn't check the API connection",
+    failed: "Couldn't connect to try the API. Try again with the Microsoft account you used to sign in to the Portal.",
   },
 } as const;
 

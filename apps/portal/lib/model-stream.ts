@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { apiTokenSchema } from "./api-auth/oauth.ts";
 import type { ModelGatewayErrorCode, TextGenerationFailure } from "./model-request.ts";
 import type { TextGenerationModel } from "./model-types.ts";
 import { MODEL_MAX_EVENT_CHARACTERS } from "./model-request.ts";
@@ -133,7 +134,7 @@ class StreamCredentialGuard {
   private pendingCharacters = 0;
 
   constructor(credential: string) {
-    if (!/^[\x21-\x7e]{16,512}$/.test(credential)) throw new Error("Invalid stream credential");
+    if (!apiTokenSchema.shape.access.safeParse(credential).success) throw new Error("Invalid stream credential");
     this.credential = credential;
     this.prefix = Array(credential.length).fill(0);
     for (let index = 1, matched = 0; index < credential.length; index++) {
@@ -222,15 +223,15 @@ export function relayModelStream(options: {
     async start(controller) {
       const frames = new EventFrames();
       const validation = new StreamValidation();
-      const credentials = new StreamCredentialGuard(options.credential);
       let terminal = false;
       let abortListener: (() => void) | undefined;
-      const aborted = new Promise<never>((_resolve, reject) => {
-        abortListener = () => reject(new Error("Model stream aborted"));
-        if (options.signal.aborted) abortListener();
-        else options.signal.addEventListener("abort", abortListener, { once: true });
-      });
       try {
+        const credentials = new StreamCredentialGuard(options.credential);
+        const aborted = new Promise<never>((_resolve, reject) => {
+          abortListener = () => reject(new Error("Model stream aborted"));
+          if (options.signal.aborted) abortListener();
+          else options.signal.addEventListener("abort", abortListener, { once: true });
+        });
         while (!terminal) {
           const part = await Promise.race([reader.read(), aborted]);
           for (const frame of frames.push(part.done ? undefined : part.value)) {

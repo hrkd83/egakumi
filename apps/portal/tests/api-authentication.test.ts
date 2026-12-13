@@ -3,7 +3,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import { decodeApiClaims, PortalApiOAuth } from "../lib/api-auth/oauth.ts";
-import { ApiAuthenticationError, readApiAuthenticationSettings, type ApiAuthenticationSettings } from "../lib/api-auth/settings.ts";
+import { ApiAuthCryptography, ApiAuthenticationError, readApiAuthenticationSettings, sha256, type ApiAuthenticationSettings } from "../lib/api-auth/settings.ts";
+import { PortalApiAuthentication } from "../lib/api-auth/service.ts";
+import { bindApiAuthSession, type ApiAuthStore } from "../lib/api-auth/store.ts";
 import { resolveGatewayCredential } from "../lib/api-auth/gateway-credential.ts";
 import { tryCredentialSchema } from "../lib/api-auth/try-credential.ts";
 import { handleTextGeneration } from "../lib/model-gateway.ts";
@@ -33,6 +35,56 @@ const verifier = randomBytes(32).toString("base64url");
 const assertion = "test-only-client-assertion";
 const state = randomBytes(32).toString("base64url");
 const request = { nonce, verifier, returnTo: "/ja/models" };
+
+test("初回接続は新しい本人セッションへだけ封印し、SQL時刻から接続期限を決める", async (testContext) => {
+  const now = new Date("2030-01-01T00:00:00Z");
+  const expiry = new Date(now.getTime() + 3_600_000);
+  const nonceHash = sha256(nonce);
+  const grant = { access, refresh, accessExpiresAt: expiry, nonceHash };
+  const binding = bindApiAuthSession(user, settings);
+  const encrypted = randomBytes(75);
+  const seal = testContext.mock.method(ApiAuthCryptography.prototype, "seal", async (value: unknown, aad: unknown[]) => {
+    assert.deepEqual(value, { access, refresh });
+    assert.deepEqual(aad, [binding.hash, "token", 0, 1]);
+    return encrypted;
+  });
+
+  for (const sessionHours of [1, 12]) {
+    const context = { now, sessionExpiresAt: new Date(now.getTime() + sessionHours * 3_600_000), generation: 0, revision: 0 };
+    let attempt: string | undefined;
+    let saved = 0;
+    const store = {
+      async reserveInitialAuthorization(actualBinding, selected, accessExpiresAt) {
+        assert.deepEqual(actualBinding, binding);
+        assert.deepEqual(accessExpiresAt, expiry);
+        if (attempt) return undefined;
+        attempt = selected;
+        return context;
+      },
+      async saveAuthorization(actualBinding, current, selected, ciphertext, hash, accessExpiresAt, connectionExpiresAt) {
+        assert.deepEqual(actualBinding, binding);
+        assert.equal(current, context);
+        assert.equal(selected, attempt);
+        assert.equal(ciphertext, encrypted);
+        assert.equal(hash, nonceHash);
+        assert.deepEqual(accessExpiresAt, expiry);
+        assert.equal(connectionExpiresAt.getTime(), now.getTime() + Math.min(sessionHours, 8) * 3_600_000);
+        saved++;
+        return true;
+      },
+    } satisfies Pick<ApiAuthStore, "reserveInitialAuthorization" | "saveAuthorization">;
+    const service = new PortalApiAuthentication(settings, store as ApiAuthStore);
+    assert.equal(await service.connectInitialSession({ ...user, tenantId: randomUUID() }, grant), false);
+    assert.equal(await service.connectInitialSession({ ...user, sessionId: `${user.sessionId}x` }, grant), false);
+    assert.equal(await service.connectInitialSession(user, { ...grant, accessExpiresAt: new Date(NaN) }), false);
+    assert.equal(await service.connectInitialSession(user, { ...grant, nonceHash: "invalid" }), false);
+    assert.equal(attempt, undefined);
+    assert.equal(await service.connectInitialSession(user, grant), true);
+    assert.equal(await service.connectInitialSession(user, grant), false);
+    assert.equal(saved, 1);
+  }
+  assert.equal(seal.mock.callCount(), 2);
+});
 
 test("API用の固定scopeとform_post、S256を使い、同じ本人のコードを一度交換する", async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");

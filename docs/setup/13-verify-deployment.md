@@ -29,7 +29,7 @@
 | Gateway認証 | 正規の購読キーと、`Gateway.Invoke`を持つ利用者のBearerで、対象APIの実応答を確認する。無効な認証が拒否されることも確認する |
 | Gateway経由のGraph | キー経路でCredential本人確認とGraphのCM接続を確認し、Bearer経路ではAPIアプリを使うOBOで実際に利用者のGraph情報を取得する |
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
-| PortalでのAPI試用 | サインインした本人のBearerで、公開されている JSON・SSE・音声・MCP の各方式から代表的な API を呼ぶ。Graphで本人プロフィールを確認する。追加認証を求められた場合は同じアカウントで再試行する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
+| PortalでのAPI試用 | API試用が有効な環境で、新しいPortalセッションの初回サインインからそのまま「試す」を実行する。本人のBearerで公開されている JSON・SSE・音声・MCP の代表APIを呼び、Graphで本人プロフィールを確認する。試用の接続情報がない既存セッションや追加認証では、同じアカウントで接続できることを確認する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)

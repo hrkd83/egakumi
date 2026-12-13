@@ -46,15 +46,17 @@ export function createIdentityGate(tenantId: string): IdentityGate {
  * @param configuration - 許可する単一テナントと、このアプリのクライアントID。
  * @param verificationKey - 通常はEntraの公開鍵。テストでは固定鍵を注入できます。
  * @returns Better AuthのMicrosoftプロバイダーへ渡すプロフィール取得処理。
- * @remarks OAuthのstateとPKCEはBetter Authが検証し、ここでは署名・発行者・宛先・有効期限を検証します。
+ * @param requireNonce - 初回ログインでGatewayの認可も得る場合は、認可要求に紐付いたnonceが必要です。
+ * @remarks OAuthのstateとPKCEはBetter Authが検証し、ここでは署名・発行者・宛先・有効期限と必要なnonceを検証します。
  */
 export function createMicrosoftProfileResolver(
   configuration: MicrosoftIdentityConfiguration,
   verificationKey: JWTVerifyGetKey = createRemoteJWKSet(
     new URL(`https://login.microsoftonline.com/${configuration.tenantId}/discovery/v2.0/keys`),
   ),
+  requireNonce = false,
 ) {
-  return async (tokens: { idToken?: string }) => {
+  return async (tokens: { idToken?: string; expectedIdTokenNonce?: string }) => {
     if (!tokens.idToken) throw new Error("ENTRA_ID_TOKEN_REQUIRED");
     const { payload } = await jwtVerify(tokens.idToken, verificationKey, {
       algorithms: ["RS256"],
@@ -64,6 +66,9 @@ export function createMicrosoftProfileResolver(
       maxTokenAge: "1h",
     });
     const claims = identityClaims.parse(payload);
+    if (requireNonce && (!tokens.expectedIdTokenNonce || payload.nonce !== tokens.expectedIdTokenNonce)) {
+      throw new Error("ENTRA_SIGN_IN_NONCE_MISMATCH");
+    }
     if (claims.tid.toLowerCase() !== configuration.tenantId.toLowerCase()) {
       throw new Error("ENTRA_TENANT_NOT_ALLOWED");
     }
@@ -85,7 +90,7 @@ export function createMicrosoftProfileResolver(
 }
 
 /**
- * ポータルは本人確認にだけトークンを使い、OAuth資格情報をSQLへ保存しません。
+ * Better Authのアカウント表にはOAuth資格情報を保存しません。
  * @param account - Better Authが保存しようとするアカウントの情報。
  * @returns アカウントの対応関係を残し、トークン値を除いた情報。
  */

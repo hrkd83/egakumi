@@ -8,7 +8,10 @@
         "idpsMode": "Deny",
         "threatIntelMode": "Alert",
         "zones": [],
-        "signatureOverrides": []
+        "signatureOverrides": [
+          { "id": "2867361", "mode": "Alert" },
+          { "id": "2867435", "mode": "Alert" }
+        ]
       }
     }
   },

@@ -89,10 +89,10 @@ APIMの承認済み証明書到達性と正規API宛先、管理VMの構築先�
 | `network.firewall.sku` | 全環境：`"Premium"` | TLS検査とIDPSを有効にするためPremiumを使う。 |
 | `network.firewall.threatIntelMode` | `"Alert"` | 脅威情報のAlert=検知、Deny=遮断、Off=無効。 |
 | `network.firewall.idpsMode` | 全環境：`"Deny"` | PortalではAlert and Deny。検知した通信を遮断する。 |
+| `network.firewall.signatureOverrides` | 全環境：`2867361`、`2867435` を `"Alert"` | 正常なAI API通信で誤検知を確認した2署名は、検知を記録して通信を継続する。他の署名には全体の `"Deny"` を適用する。 |
 | `network.firewall.zones` | 全環境：`[]` | Firewallとその公開IPのゾーン指定を省略し、Azureに割り当てを任せる。明示指定する場合は両方に同じゾーンを渡す。 |
 
 Firewallのゾーン対応と新規配備の容量条件は構築するリージョンで確認します。 [Firewallの容量制約](https://learn.microsoft.com/en-us/troubleshoot/azure/firewall/firewall-known-issues#current-capacity-constraints) · [可用性ゾーンの設定](https://learn.microsoft.com/en-us/azure/firewall/deploy-availability-zone-powershell)
-| `network.firewall.signatureOverrides` | `[]` | Premium IDPSの署名ごとの設定。 |
 
 #### サービス（services）
 

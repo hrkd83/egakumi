@@ -19,9 +19,15 @@ export type PortalBearer = {
 /** UIに公開できる接続状態です。 */
 export type ApiAuthStatus = "disconnected" | "connected" | "busy" | "reauthentication_required";
 
+/** 初回Portal認証で検証済みの、Gateway専用の資格情報です。 */
+export type InitialPortalApiAuthorization = { access: string; refresh: string; accessExpiresAt: Date; nonceHash: string };
+
 const codeSchema = z.string().min(1).max(8192).regex(/^[\x21-\x7E]+$/);
+const initialAuthorizationSchema = apiTokenSchema.extend({ accessExpiresAt: z.date(), nonceHash: z.string().regex(/^[a-f0-9]{64}$/) });
 const accessLifetime = (context: ApiAuthContext) => Math.min(context.accessExpiresAt?.getTime() ?? 0,
   context.connectionExpiresAt?.getTime() ?? 0, context.sessionExpiresAt.getTime());
+const connectionExpiry = (context: Pick<ApiAuthContext, "now" | "sessionExpiresAt">) =>
+  new Date(Math.min(context.now.getTime() + 8 * 3_600_000, context.sessionExpiresAt.getTime()));
 const availableContext = (context: ApiAuthContext | undefined): context is ApiAuthContext & {
   tokenCiphertext: Uint8Array; nonceHash: string; connectionExpiresAt: Date; accessExpiresAt: Date;
 } => Boolean(context?.tokenCiphertext && context.nonceHash && context.accessExpiresAt && context.connectionExpiresAt &&
@@ -55,6 +61,22 @@ export class PortalApiAuthentication {
   /** 期限切れの暗号文と取引を件数を区切って回収します。 */
   async collectExpired(): Promise<void> {
     await this.store.collectExpired();
+  }
+
+  /** 新規ログインの本人セッションだけに、検証済みのGateway認可を封印します。 */
+  async connectInitialSession(session: ApiAuthSession, grant: InitialPortalApiAuthorization): Promise<boolean> {
+    const parsed = initialAuthorizationSchema.safeParse(grant);
+    if (!parsed.success || session.tenantId !== this.settings.auth.microsoftTenantId ||
+      !z.uuid().safeParse(session.sessionId).success || !z.uuid().safeParse(session.objectId).success) return false;
+
+    const { access, refresh, nonceHash } = parsed.data;
+    const accessExpiresAt = new Date(parsed.data.accessExpiresAt.getTime());
+    const binding = bindApiAuthSession(session, this.settings);
+    const attempt = randomUUID();
+    const context = await this.store.reserveInitialAuthorization(binding, attempt, accessExpiresAt);
+    if (!context) return false;
+    const ciphertext = await this.crypto.seal({ access, refresh }, tokenAad(binding.hash, context.generation, context.revision + 1));
+    return this.store.saveAuthorization(binding, context, attempt, ciphertext, nonceHash, accessExpiresAt, connectionExpiry(context));
   }
 
   /** ログインとは独立の一回限り取引を作り、認証URLを返します。 */
@@ -105,11 +127,10 @@ export class PortalApiAuthentication {
     }
     try {
       const tokens = await this.oauth.exchange(code, request, binding);
-      const connectionExpiry = new Date(Math.min(context.now.getTime() + 8 * 3_600_000, context.sessionExpiresAt.getTime()));
       const expiry = new Date(context.now.getTime() + tokens.expiresSeconds * 1000);
       const value = await this.crypto.seal({ access: tokens.access, refresh: tokens.refresh },
         tokenAad(binding.hash, context.generation, context.revision + 1));
-      const connected = await this.store.saveAuthorization(binding, context, attempt.attemptId, value, sha256(request.nonce), expiry, connectionExpiry);
+      const connected = await this.store.saveAuthorization(binding, context, attempt.attemptId, value, sha256(request.nonce), expiry, connectionExpiry(context));
       return { returnTo: request.returnTo, connected };
     } catch { return { returnTo: request.returnTo, connected: false }; }
   }

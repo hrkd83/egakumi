@@ -47,7 +47,7 @@ python3 -B scripts/deployment/lifecycle.py recover-sql-migration \
 
 公開URLは、`portal.publicHostName` を使ったHTTPS URLです。独立した例示は `https://portal.example.com` です。App GatewayでTLSを終端し、WAFで検査してからFirewallを経由してACAへHTTPSで転送します。ブラウザー向けの戻り先、Secure Cookie、Origin検査は公開URLを基準にします。
 
-PortalのサインインはOIDCを使います。Gateway向けのアクセストークンは本人の同意済み `Gateway.Invoke` を使って別に取得します。Portalは専用マネージドIDで取得したトークンを、Entraへ提示するクライアントアサーションとして使います。専用DBに利用者とログインセッションを保存し、試用資格情報は専用のKey Vault鍵で暗号化してサーバー内に保持します。文書・音声などの業務本文はPortal DBへ保存しません。[基盤の本文監査](../reference/audit/request-body-audit.md)を参照してください。
+PortalのサインインはOIDCを使います。API試用が有効な環境では、初回サインインで同意済みの `Gateway.Invoke` も要求し、Gateway向けの試用資格情報を同じ本人のログインセッションに結び付けます。試用の接続情報がない既存セッションや、追加認証が求められた場合は試用画面から接続します。Portalは専用マネージドIDで取得したトークンを、Entraへ提示するクライアントアサーションとして使います。専用DBに利用者とログインセッションを保存し、試用資格情報は専用のKey Vault鍵で暗号化してサーバー内に保持します。文書・音声などの業務本文はPortal DBへ保存しません。 [基盤の本文監査](../reference/audit/request-body-audit.md)
 
 ## GitHub Actions
 
