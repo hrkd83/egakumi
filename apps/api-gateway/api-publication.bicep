@@ -498,12 +498,12 @@ var chatStoreDisabledFragmentSlots = [
 var piiMaskingFragmentSlots = [
   { marker: '__CORE_PII_MASKING_CONTROL_CSHARP__', section: 'control', body: false, trimmed: true, indent: '      ' }
   { marker: '__CORE_PII_MASKING_PREPARE_CSHARP__', section: 'prepare', body: false, trimmed: true, indent: '      ' }
-  { marker: '__CORE_PII_MASKING_REQUEST_CSHARP__', section: 'request', body: true, trimmed: true, indent: '      ' }
+  { marker: '__CORE_PII_MASKING_REQUEST_CSHARP__', section: 'request', body: false, trimmed: true, indent: '      ' }
   { marker: '__CORE_PII_MASKING_APPLY_CSHARP__', section: 'apply', body: false, trimmed: true, indent: '      ' }
   { marker: '__CORE_PII_MASKING_OUTPUT_CSHARP__', section: 'output', body: false, trimmed: true, indent: '      ' }
 ]
 var piiMaskingApis = filter(apiDefinitions, api => !empty(piiMaskingOperations(api)))
-var piiMaskingFragmentXml = empty(piiMaskingApis) ? '' : replace(renderPolicyTemplate(piiMaskingTemplate, piiMaskingSource, piiMaskingFragmentSlots), '__PII_MASKING_LANGUAGE_URL__', xmlText('https://${names.foundryLanguage}.cognitiveservices.azure.com/language/:analyze-text?api-version=2025-11-01'))
+var piiMaskingFragmentXml = empty(piiMaskingApis) ? '' : renderPolicyTemplate(piiMaskingTemplate, piiMaskingSource, piiMaskingFragmentSlots)
 // 本文サイズの確認部品を、同名XMLとC#から説明コメント付きで展開します。
 var modelLimitsFragmentSlots = [
   { marker: '__CORE_MODEL_LIMITS_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
@@ -896,7 +896,7 @@ resource chatStoreDisabledFragment 'Microsoft.ApiManagement/service/policyFragme
 resource piiMaskingFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = if (!empty(piiMaskingApis)) {
   parent: apim
   name: 'core-pii-masking'
-  properties: { format: 'rawxml', description: '対象REST操作の入力テキストをLanguageで検出し、保持カテゴリ以外の検出範囲を転送前にマスキングする。', value: piiMaskingFragmentXml }
+  properties: { format: 'rawxml', description: '内部Brokerの検査済み範囲を対象REST操作の入力テキストに適用する。', value: piiMaskingFragmentXml }
 }
 // 操作・受付が明示したラベルでクエリの概要を観測します。要求の許可・拒否は変更しません。
 resource queryObservationFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = {

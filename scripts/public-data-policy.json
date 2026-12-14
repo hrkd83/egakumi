@@ -6184,6 +6184,8 @@
       "value": "cognitiveservices.azure.com",
       "reason": "Public Cognitive Services token audience documented by Microsoft and used in synthetic deployment fixtures; exact host and enumerated source paths only.",
       "paths": [
+        "apps/credential-broker/credential_broker/pii_language.py",
+        "scripts/validation/pii/policy.py",
         "apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml",
         "apps/audit-relay/audit_relay/settings.py",
         "apps/apim/apis/azure-speech-v1.json",

@@ -558,6 +558,33 @@ class PublicationTests(unittest.TestCase):
                 for purpose, principal in (('broker', broker_principal), ('reconcile', reconcile['principalId']))]})
         return config,plan,apim,inventory,plan["apimId"]+"/authorizationProviders/graph-delegated-a/providers/Microsoft.Authorization/roleAssignments"
 
+    def test_masking_publication_requires_broker_startup_in_the_active_ready_revision(self):
+        config, plan, apim, inventory, _ = self.credential_role_fixture()
+        plan["parameters"]["apiDefinitions"] = {"value": [{"operations": [{"piiMasking": "responses"}]}]}
+        app_path = next(path for path in inventory if "/containerApps/" in path and "/revisions/" not in path)
+        targets = (app_path, app_path + "/revisions/ready-001")
+        for login in (None, plan["credentialLogin"]):
+            plan["credentialLogin"] = login
+            for omitted in (*targets, "mixed-traffic", None):
+                with self.subTest(credential_login=bool(login), omitted=omitted):
+                    current = copy.deepcopy(inventory)
+                    current[app_path]["body"]["properties"]["configuration"]["activeRevisionsMode"] = (
+                        "Multiple" if omitted == "mixed-traffic" else "Single")
+                    for path in targets:
+                        props = current[path]["body"]["properties"]
+                        probes = list(props["template"]["containers"][0]["probes"])
+                        props["template"] = copy.deepcopy(props["template"])
+                        if path != omitted:
+                            probes.append({"type": "Startup", "httpGet": {"path": "/health/pii-masking-v1", "port": 8000, "scheme": "HTTP"}})
+                        props["template"]["containers"][0]["probes"] = probes
+                    transport = Transport(current)
+                    if omitted is None:
+                        publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "PII masking startup"):
+                            publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
+                    self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+
     def test_personal_cm_access_uses_connection_policy_for_apim_and_provider_role_for_broker(self):
         config, plan, apim, inventory, assignment_path = self.credential_role_fixture()
         for case_insensitive_ids in (False, True):

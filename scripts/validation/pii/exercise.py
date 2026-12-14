@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from deployment.lifecycle import protected_json
 from deployment.helpers.paths import private_parent
 from deployment.helpers.private_permissions import protect_new_path
-from validation.pii.policy import masking_policy, probe_policy
+from validation.pii.policy import masking_api_policy, masking_policy, probe_policy
 from validation.pii_verification import APIM_API, REPO, VerificationError, arm_ok, group_id
 
 
@@ -102,16 +102,19 @@ def deploy_api(arm, state, evidence):
     api = apim + "/apis/" + TEST_API
     put(api, {"properties": {"displayName": "PII verification", "path": TEST_API, "protocols": ["https"],
                              "subscriptionRequired": True}}, "Create isolated test API")
+    put(api + "/policies/policy", {"properties": {"format": "rawxml", "value": masking_api_policy()}},
+        "Install shared PII verification preparation policy")
     subscription = apim + "/subscriptions/" + USERNAME
     put(subscription, {"properties": {"displayName": "PII verification client", "scope": "/apis/" + TEST_API,
                                       "state": "active"}}, "Create dedicated API subscription")
+    keep = {tag for tag, case in fixture_rows().items() if not case["mask"]}
     for operation, version in OPERATIONS.items():
         operation_path = api + "/operations/" + operation
         put(operation_path, {"properties": {"displayName": operation, "method": "POST", "urlTemplate": "/" + operation,
                                             "templateParameters": [], "responses": []}},
             f"Create test operation {operation}")
         policy = (probe_policy(language_name, version) if operation.startswith("language-")
-                  else masking_policy(language_name, api_version=version, operation_id=operation))
+                  else masking_policy(language_name, keep=keep, api_version=version, operation_id=operation))
         put(operation_path + "/policies/policy", {"properties": {"format": "rawxml", "value": policy}},
             f"Install test policy {operation}")
     return connect_gateway(arm, apim, base)

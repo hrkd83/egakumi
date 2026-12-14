@@ -6,6 +6,8 @@
 
 ## 撤去する
 
+PII 検査記録の Cosmos DB とそのデータ権限はサービス用リソースグループに、Private Endpoint と専用 DNS ゾーンはネットワーク用リソースグループに含まれます。環境を撤去すると、その環境で再利用していた検査記録も削除されます。
+
 対象環境の利用を終了するときに実行します。実行中の音声セッション等を停止し、構築時のparams・config・`.azure/`・`.local/<environment>/state/latest.json`、監査保持とDB／必要データの保管を確認します。
 
 `azd down`では、azd本体のRG削除確認より前に`predown` hookがモデル・APIM・アプリ・管理VMの削除を開始します。対象Tenant／Subscription・環境名・所有5RGは、コマンド実行前に照合します。

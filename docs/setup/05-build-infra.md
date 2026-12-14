@@ -91,6 +91,10 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 ## 5-4. azd upを実行する
 
+この章で PII 入力マスキングの検査記録を保持する Cosmos DB と Private Endpoint を作成します。Broker の実行 ID が検査記録を読み書きし、Azure Language でテキストを検査できる権限も基盤で準備します。既存環境へ初めてこの方式を適用する場合は、同じ環境の基盤をこの章で更新し、更新後の配備記録を使って第12章の Broker、APIM ポリシーの順に反映します。 [第12章の Gateway 配備](12-deploy-gateway.md) · [検査記録の内容](../../apps/credential-broker/README.md#piiの検査記録)
+
+Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを `cosno-<stem>-pii`、そのデータベースを `cosmos-<stem>-masking` と命名します。検査記録を保存するコンテナー名は `receipts` です。 [Azure リソース名の推奨される省略形](https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations#databases)
+
 `azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
 
 証明書と本文監査の専用イメージは、専用サブネットの短命LinuxビルドVMから非公開ACRに登録します。GatewayとPortalのイメージもそれぞれの配備時にこの方式で登録します。Linux上でビルドとローカルイメージIDの照合を済ませてから、その試行専用のマネージドIDにリポジトリを限定した一時書き込み権限を付与します。配備主体には対象ビルド資源の作成・削除、対象サブネットへの接続、`rg-<stem>-id` での試行専用IDの作成・割り当て・削除、条件付きロールの作成・回収が必要です。Firewall CAイメージの取り込みには対象ACRの `Microsoft.ContainerRegistry/registries/importImage/action` が必要です。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)

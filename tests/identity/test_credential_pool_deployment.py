@@ -197,8 +197,12 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                     name = f'id-{stem}-{purpose}'
                     identities[field] = {'id': id_base + name, 'name': name,
                         'clientId': str(UUID(int=index, version=4)), 'principalId': str(UUID(int=index + 10, version=4))}
+                cosmos, language = f'cosno-{stem}-pii', f'aif-{stem}-language'
                 foundation = {
                     'resourceGroup': config['resourceGroupNames']['svc'],
+                    'piiMasking': {'cosmosEndpoint': f'https://{cosmos}.documents.azure.com',
+                                   'languageEndpoint': f'https://{language}.cognitiveservices.azure.com',
+                                   'database': f'cosmos-{stem}-masking', 'container': 'receipts'},
                     'identityResourceGroup': config['resourceGroupNames']['id'],
                     'apimName': apim_name(config),
                     'vaultName': f'kv-{stem}-app',
@@ -277,9 +281,10 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
         container, = app['properties']['template']['containers']
         probe, = [item for item in container['copy']
                   if item['name'] == 'probes']
-        self.assertEqual(probe['input']['httpGet'], {
-            'path': '/health/gateway-caller-v1', 'port': 8000,
-            'scheme': 'HTTP'})
+        http = probe['input']['httpGet']
+        self.assertEqual((http['port'], http['scheme']), (8000, 'HTTP'))
+        self.assertEqual(http['path'], "[if(equals(createArray('Startup', 'Readiness', 'Liveness')[copyIndex('probes')], "
+                         "'Startup'), '/health/pii-masking-v1', '/health/gateway-caller-v1')]")
 
     def test_broker_application_and_apim_url_match_with_the_longest_supported_stem(self):
         """有効な最大長入力を短縮せず、ACA作成・出力・参照先・Pythonの名前を照合する。"""

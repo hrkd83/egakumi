@@ -28,6 +28,11 @@ var secretsUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefi
 var openAiUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
 var foundryUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '53ca6127-db72-4b80-b1b0-d745d6d5456d')
 var languageReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7628b7b8-a8b2-4cdc-b46f-e9b35248918e')
+resource brokerPiiCaller 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: foundryLanguage
+  name: guid(foundryLanguage.id, principalIds.piiBroker, languageReaderRoleId)
+  properties: { roleDefinitionId: languageReaderRoleId, principalId: principalIds.piiBroker, principalType: 'ServicePrincipal' }
+}
 // Official built-in role: includes SpeechServices/voicelive/realtime/*.
 // https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/ai-machine-learning#cognitive-services-speech-user
 var speechUserRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f2dc8367-1007-4938-bd23-fe263f013447')

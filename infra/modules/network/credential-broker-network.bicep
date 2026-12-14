@@ -12,6 +12,10 @@ param pepNsgName string
 param portalPrefix string
 param brokerPrefix string
 param brokerNsgName string
+@minLength(1)
+param piiReceiptPrivateIps array
+@minLength(1)
+param languagePrivateIps array
 param apimPrefix string
 param apimNsgName string
 param brokerPrivateIp string
@@ -89,6 +93,19 @@ resource managementSqlOut 'Microsoft.Network/networkSecurityGroups/securityRules
   name: 'allow-sql-1433-egress'
   properties: allowRule('allow-sql-1433-egress', nsgPriorities.groups.management.rules['allow-sql-1433-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(ips, ip => '${ip}/32'), ['1433']).properties
 }
+var piiDestinations = map(union(languagePrivateIps, piiReceiptPrivateIps), ip => '${ip}/32')
+resource piiIn 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
+  parent: pepNsg
+  name: 'allow-broker-pii-https-ingress'
+  properties: allowRule('allow-broker-pii-https-ingress', nsgPriorities.groups.pep.rules['allow-broker-pii-https-ingress'].priority, 'Inbound', 'Tcp', [brokerPrefix], piiDestinations, ['443']).properties
+  dependsOn: [managementSqlIn]
+}
+resource piiOut 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
+  parent: brokerNsg
+  name: 'allow-pii-https-egress'
+  properties: allowRule('allow-pii-https-egress', nsgPriorities.groups.broker.rules['allow-pii-https-egress'].priority, 'Outbound', 'Tcp', [brokerPrefix], piiDestinations, ['443']).properties
+  dependsOn: [brokerSqlOut]
+}
 resource firewall 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
 resource rules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   parent: firewall
@@ -124,7 +141,7 @@ resource brokerIngressDeny 'Microsoft.Network/networkSecurityGroups/securityRule
   parent: brokerNsg
   name: 'deny-any-ingress'
   properties: denyProperties('Inbound', nsgPriorities.groups.broker.rules['deny-any-ingress'].priority)
-  dependsOn: [brokerSqlOut, sqlIn, rules, portalEgressDeny]
+  dependsOn: [piiOut, piiIn, rules, portalEgressDeny]
 }
 resource brokerEgressDeny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = {
   parent: brokerNsg

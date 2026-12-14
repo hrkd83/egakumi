@@ -12,10 +12,25 @@ Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に�
 
 Graph OBOでは、Broker本体に割り当てた専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得します。同じテナントの`egakumi-api`に登録したフェデレーション資格情報を使い、このトークンをクライアント認証に渡します。利用者トークンの照合とGraphへの交換は要求ごとに行います。 [Microsoft EntraのマネージドIDフェデレーション](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
+## PIIの検査記録
+
+Entra Bearer ではテナントとユーザーの組、購読キーでは APIM の購読を照合範囲に使います。同じ購読を使うクライアントは同じ範囲に属します。メモリに保持する検出範囲はプロセス全体で最大 65,536 個です。上限から外れた検査記録は Cosmos DB から再取得します。
+
+Broker は APIM が認証した呼び出し元と、モデル入力から抽出されたテキスト断片を受け取り、マスクする文字の開始位置と長さを UTF-16 単位で返します。専用の Cosmos DB コンテナーには、主体と検査条件に結び付いた鍵付き照合値、断片長、検出範囲、改変検知用の認証コードを保存します。検出ゼロ件も有効な検査結果です。会話の原文、マスク後の本文、スレッド ID はこの記録に保存しません。本文監査は別の機能です。 [Gateway の受付契約](../../docs/reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [本文監査の仕様](../../docs/reference/audit/request-body-audit.md)
+
+同じ要求内では重複を除き、同じプロセスでは最大 4,096 件をメモリに保持します。プロセス再起動後は Cosmos DB からまとめて読み戻します。入力の言語、検出モデル、カテゴリ設定、分割条件が異なる場合は再検査します。照合用の鍵は `BROKER_SHARED_KEY` から専用の用途名で導出します。この秘密をローテーションすると以前の鍵で保存した記録は照合できなくなり、入力は順次再検査されます。
+
+Broker 内部の検査要求は JSON で最大 8 MiB。DB の読み取りに失敗した場合や記録の認証コード・検出範囲が不正な場合は、未検査分の上限内で Azure Language に照会します。DB の書き込み失敗後も、今回すべて検査できた要求には結果を返します。Language の失敗や不完全な検出結果では成功を返しません。 [再利用の合成試験](tests/test_pii_reuse.py)
+
+同じ Broker プロセスに再接続が重なった場合は、同一主体・同一条件の断片ごとに進行中の検査を共有します。異なる断片の処理は並行して進みます。先行する検査が失敗した場合は待機側にも失敗を返し、次の要求で再検査できます。異なるレプリカが、まだ Cosmos DB に記録のない断片を同時に受け取った場合は、それぞれが新規検査を行うことがあります。
+
+受入では、対象 Broker の Container App でコンソールログのストリームを開き、合成要求を送って `PII reuse` の行を確認します。成功時の `total` は全断片数、`unique` は要求内の重複を除いた数です。`l1_hits` と `db_hits` はメモリと Cosmos DB で照合した数、`in_flight_hits` は同時に進んでいた検査を待って使った数、`new_documents` はこの要求から Language に渡した新規断片数です。この4項目の合計が `unique` と一致します。同じ履歴の再送は `new_documents=0`、新規断片を1件加えた場合は `new_documents=1` が目安です。サービス側の再送で同じ断片を分析し直しても、新規断片数には重ねて数えません。この集計ログには、本文、利用者や断片の識別子、照合値を含めません。
+
 ## 起動に必要な設定
 
 - `BROKER_PUBLIC_ORIGIN`: GatewayのHTTPS origin。
 - `BROKER_SHARED_KEY`: APIMと共有する32バイト以上の専用秘密。Key Vaultの参照から設定します。
+- `PII_COSMOS_ENDPOINT`、`PII_COSMOS_DATABASE`、`PII_COSMOS_CONTAINER`、`PII_LANGUAGE_ENDPOINT` は第05章の基盤出力から第12章の配備で設定します。データへの接続には Broker の実行 ID を使います。
 - `BROKER_PROFILES_JSON`: 論理プロファイルごとのtenantId、CredentialアプリのclientId、identityEndpoint、identityIdProperty、poolsのJSON。未設定の本人接続には空オブジェクトを渡します。
 - `BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID`: Credentialの認可コード交換に使う専用UAMIのClient ID。Credentialアプリのフェデレーション資格情報には同じUAMIのPrincipal IDを登録します。
 - `AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`APIM_NAME`、`APIM_PRINCIPAL_ID`、`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`: 接続先APIMとbrokerのマネージドID。
@@ -64,7 +79,7 @@ SQLスキーマとpool行は、配備用IDで事前に初期化します。ア�
 
 これらは`X-Core-Broker-Key`を定数時間で照合し、その後にAPIMから渡された主体を検証します。既存のキー経路は`X-Core-Subscription-Id`とJSONの`subscriptionId`を維持します。Bearer経路はAPIMが`X-Core-Caller-Id: user:<TENANT_ID>:<OBJECT_ID>`を設定し、セッション操作のJSONでは`callerId`を使います。両ヘッダーの混在・重複、ヘッダーとJSONの主体不一致を拒否します。SQLではユーザー主体を`CallerId`へ保存し、`SubscriptionId`へユーザーIDを入れません。
 
-Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。既存の`/health`に加え、ユーザー主体対応を示す`/health/gateway-caller-v1`を用意します。後者はSQL版4と必要列を毎回確認し、準備不足や到達不能時は503を返します。Startup・Readiness・Liveness probeはこの能力確認用pathを使います。
+Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。Startup probe は `/health/pii-masking-v1` で専用 Cosmos DB コンテナーのメタデータを取得し、パーティションキー `/pk` を照合します。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を確認し、準備不足や到達不能時は503を返します。
 
 APIだけの公開処理も、対応するReadiness probe、最新Ready revisionのactive・health・稼働状態、実imageの一致をAzureから確認します。旧runtimeや旧SQLでは、APIMとFirewallへの書込み前に停止します。
 

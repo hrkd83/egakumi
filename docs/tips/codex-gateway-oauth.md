@@ -4,7 +4,7 @@
 
 公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
-入力のPIIマスキングを使うには、対応するポリシーを対象Gatewayに配備し、GatewayからAzure Language Text PIIを呼び出せることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+入力のPIIマスキングを使うには、第05章の検査記録用 Cosmos DB と第12章の Broker・APIM ポリシーを配備し、Broker が検査記録を照合でき、新しい文章を Azure Language Text PII で検査できることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
 この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/12-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 
@@ -124,7 +124,9 @@ redirect_port = 43127
 
 認可・トークンURLには認証用テナントIDを使います。`client_id` にはCodex専用アプリのClient ID、`scopes` にはAPI側が公開した完全なスコープ名と、更新トークンの発行を要求する `offline_access` を指定します。`redirect_port` は手順1の登録URIと一致させます。 [MicrosoftのOAuthスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc#the-offline_access-scope)
 
-`http_headers` の `X-PII-Masking` は、Codexがこのプロバイダーへ送る要求に付ける固定ヘッダーです。`"true"` はGatewayのカテゴリ別マスキングを有効にし、`"false"` はマスキングを省略します。対象のResponsesでは、ヘッダーを省略した場合もマスキングが有効です。既に同名の設定テーブルがある場合は、そのテーブルに1行だけ追加します。 [Gatewayのマスキング対象カテゴリ](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
+`http_headers` の `X-PII-Masking` は、Codex がこのプロバイダーに送る固定ヘッダーです。対象の Responses では `"true"` またはヘッダー未指定で、Gateway が LLM 入力をマスクします。同じ利用者が会話を再開すると、変更のない文章には保存済みの検査結果を適用します。`"false"` では、Gateway は LLM に渡す会話入力の PII 検査とマスクを省略します。既に同名の設定テーブルがある場合は、そのテーブルに1行だけ追加します。 [Gatewayのマスキング対象カテゴリ](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+組み込み Web 検索では、マスキングを有効にすると、モデルはマスク済みの会話から検索語を作ります。モデルが生成した最終クエリそのものは Gateway の追加検査対象外です。
 
 `web_search = "cached"` は組み込みWeb検索を有効にします。Codexは `web_search` ツールをResponses要求に含め、`external_web_access` を `false` にします。Azure OpenAIはこの値を常に `false` として扱い、公開Webの検索にWeb IQを使います。検索に使うデータはAzureのコンプライアンス境界の外で処理される場合があります。 [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 

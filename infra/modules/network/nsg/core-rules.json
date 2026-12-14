@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "groups": {
     "agw": {
       "suffix": "agw",
@@ -631,6 +631,17 @@
             "1433"
           ]
         },
+        "allow-broker-pii-https-ingress": {
+          "designRecordId": "N-PEP-BROKER-PII-HTTPS",
+          "direction": "Inbound",
+          "priority": 241,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": ["subnet:broker"],
+          "destination": ["ips:piiLanguage", "ips:piiReceipts"],
+          "destinationPorts": ["443"]
+        },
         "allow-portal-broker-sql-1433-ingress": {
           "designRecordId": "B-PE-07",
           "direction": "Inbound",
@@ -1249,6 +1260,17 @@
     "broker": {
       "suffix": "broker",
       "rules": {
+        "allow-pii-https-egress": {
+          "designRecordId": "N-BROKER-PII-HTTPS",
+          "direction": "Outbound",
+          "priority": 226,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": ["subnet:broker"],
+          "destination": ["ips:piiLanguage", "ips:piiReceipts"],
+          "destinationPorts": ["443"]
+        },
         "allow-apim-https-ingress": {
           "designRecordId": "N-BROKER-APIM-HTTPS-INGRESS",
           "direction": "Inbound",

@@ -187,6 +187,7 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 | `pe-<stem>-kv-rca` | Firewall検査用ルートCA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pe-<stem>-kv-ica` | Firewall検査用中間CA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pe-<stem>-sql` | 共有SQLサーバーへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pe-<stem>-pii-receipts` | PII 検査記録用 Cosmos DB for NoSQL への Private Endpoint | `rg-<stem>-nw` |
 | `pe-<stem>-audit-event-hub` | 監査Event HubsへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pe-<stem>-audit-platform-blob` | プラットフォーム監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pe-<stem>-audit-foundry-blob` | Foundry監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
@@ -198,6 +199,7 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 | `privatelink.azurecr.io` | ACR用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.blob.core.windows.net` | Storage Blob用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.database.windows.net` | SQL用Private DNS Zone | `rg-<stem>-nw` |
+| `privatelink.documents.azure.com` | Cosmos DB for NoSQL 用 Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.vaultcore.azure.net` | Key Vault用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.servicebus.windows.net` | Event Hubs用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.cognitiveservices.azure.com` | Foundry・Document IntelligenceのCognitive Services用Private DNS Zone | `rg-<stem>-nw` |
@@ -226,6 +228,9 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 | `sql-<stem>` | Gateway・Portalの共有SQLサーバー | `rg-<stem>-svc` |
 | `sqldb-<stem>-credentials` | Credential BrokerのDB | `rg-<stem>-svc` |
 | `sqldb-<stem>-portal` | PortalのDB | `rg-<stem>-svc` |
+| `cosno-<stem>-pii` | PII 検査記録用の Azure Cosmos DB for NoSQL アカウント | `rg-<stem>-svc` |
+| `cosmos-<stem>-masking` | PII 検査記録用の Cosmos DB データベース | `rg-<stem>-svc` |
+| `receipts` | PII 検査記録を保存する Cosmos DB コンテナー | `rg-<stem>-svc` |
 | `cae-<stem>-broker` | Credential BrokerのContainer Apps環境 | `rg-<stem>-svc` |
 | `ca-<stem>-credentials` | Credential BrokerのApp | `rg-<stem>-svc` |
 | `caj-<stem>-schema` | Credential Brokerのスキーマ移行Job | `rg-<stem>-svc` |

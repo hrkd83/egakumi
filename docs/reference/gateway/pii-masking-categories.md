@@ -1,6 +1,6 @@
 # Azure Language Text PII の検出タグと APIM のマスキング
 
-`●` は、`X-PII-Masking` が `true` または未指定のときに、APIM がそのタグの検出範囲をマスクすることを示します。マスキング欄が空の14カテゴリは保持します。保持する範囲とマスク対象の範囲が重なる場合は、重なった部分をマスクします。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+`●` は、`X-PII-Masking` が `true` または未指定のときに、Gateway がモデル入力内の該当範囲をマスクすることを示します。Broker がカテゴリと範囲を判定し、APIM が今回の入力に適用します。マスキング欄が空の14カテゴリは保持します。保持範囲とマスク対象の範囲が重なった箇所はマスクします。組み込み Web 検索の最終クエリは追加検査の対象外です。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
 公式 REST の `PiiCategory`（API `2026-05-01`）に載る195の個別カテゴリを掲載しています。`†` を付けた18カテゴリは、現行 Gateway が呼び出す API `2025-11-01` の列挙には含まれていません。`（プレビュー）` は公式ガイドの表記です。実際に検出されるタグは入力の言語や検出モデルに応じます。 [現行 API のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01#piicategory) · [2026-05-01 のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piicategory) · [公式の Text PII カテゴリガイド](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/concepts/entity-categories#supported-pii-entity-list)
 
@@ -218,5 +218,5 @@
 
 ## 試験で確認する範囲
 
-- APIM の単体試験では、Azure Language の応答を合成し、各タグに対して表どおりの保持・マスクが行われるかを確認できます。既存テストでは保持する14カテゴリ、代表的なマスク対象、未知のタグ、重複範囲、`false` での省略を確認しています。 [APIM の単体試験](../../../tests/gateway/policies/test_inference_pii_masking.py)
+- Broker では合成した Azure Language の応答から保持タグとマスク対象を判定し、検出範囲の再利用を試験します。APIM ではヘッダーによる切り替えと、テキスト断片から元の入力に検出範囲を戻した結果を確認します。 [Broker の検出処理](../../../apps/credential-broker/credential_broker/pii_language.py) · [検査結果の再利用試験](../../../apps/credential-broker/tests/test_pii_reuse.py) · [APIM の単体試験](../../../tests/gateway/policies/test_inference_pii_masking.py)
 - Azure Language の検出は、現行の API・モデルに合成テキストを送る結合試験で確認します。電話番号、カード番号、マイナンバーなどの入力に対して、返るタグと検出範囲を確認し、APIM 経由では Foundry への送信内容も確認します。

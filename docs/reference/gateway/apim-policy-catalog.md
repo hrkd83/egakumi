@@ -128,17 +128,21 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 ### 生成AIの入力に対するPIIマスキング
 
-標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2/generations` が対象。操作の `piiMasking` 設定に従い、Gatewayが対象の入力テキストを既存の `foundryLanguage` の Azure Language Text PII に送る。検出されたカテゴリと位置に基づいて、該当箇所をマスキングしてモデルへ転送する。画像の生成ではテキストの `prompt` が対象。
+標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2/generations` が対象。APIM が操作の `piiMasking` に従って入力のテキストを抽出し、内部の Broker がマスクすべき文字位置を返す。APIM は今回の入力にその位置を適用してから、モデルに転送する。画像の生成ではテキストの `prompt` が対象。
 
 | `X-PII-Masking` | 対象操作の動作 |
 | --- | --- |
-| `true` またはヘッダーなし | マスキング処理を行う。処理に失敗した場合は要求を終了する。 |
-| `false` | 通常のGateway認証・認可を通過した要求では、マスキングを省略する。購読キーとEntra Bearerのどちらでも指定できる。 |
+| `true` またはヘッダーなし | モデルへ渡す前に入力をマスクする。組み込み Web 検索を使う場合も、モデルはマスク済みの入力から検索語を生成する。生成後の最終検索クエリは追加検査の対象外。 |
+| `false` | 通常の認証・認可を通過した後、モデル入力と Web 検索の双方でマスキングを省略する。PII 用の検査記録も作らない。購読キーと Entra Bearer のどちらでも指定できる。 |
 | 空、不正値、複数値 | 400を返す。 |
 
-APIMは保持する14カテゴリを許可リストで管理し、残りのカテゴリの検出範囲をマスキングする。範囲が重なる場合は、重なった部分もマスキングする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
+Broker は保持する14カテゴリを判定し、それ以外の検出範囲を返す。範囲が重なる場合は、重なった部分もマスクする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
 
-マスキングモードはJSONを扱う。会話本文、指示、ツール結果や引数のテキスト、定義の説明を検査し、モデル名・呼び出しID・暗号化された推論などのプロトコル項目は保持する。本文1 MiBまたは検出用に分割したテキスト250件を超えた要求は413、画像・ファイル・音声など検査対象外のメディアをモデル入力に含む要求は415を返す。検出には、かな・漢字を含むテキストでは日本語、それ以外では英語を指定する。Language の処理を完了できなかった場合や、マスク後の関数引数をJSONとして読めなくなった場合は転送を止める。共通RESTポリシーを使う画像編集などの対象外操作に `X-PII-Masking` を送ると400を返す。Gatewayは `X-PII-Masking` を除去して下流へ転送する。 [Azure Languageの入力上限](https://learn.microsoft.com/en-us/azure/ai-services/language-service/concepts/data-limits)
+マスキングモードでは JSON の会話本文、指示、ツール結果や引数のテキスト、定義の説明を検査する。モデル名・呼び出し ID などのプロトコル項目は保持する。対象の本文は UTF-8 で最大 4 MiB、抽出したテキストは分割後で最大 4,096 断片。1断片は最大 4,800 UTF-16 単位で、長文は境界付近を重ねて分割する。かな・漢字を含む入力には日本語、それ以外には英語を指定する。画像・ファイル・音声など検査できない入力は 415、サイズや断片数の上限超過は 413 を返す。マスク後の関数引数を JSON として読めない場合も転送を止める。共通 REST ポリシーを使う対象外操作に `X-PII-Masking` を送ると 400 を返す。Gateway はこのヘッダーを除去して下流へ転送する。 [Azure Language の入力上限](https://learn.microsoft.com/en-us/azure/ai-services/language-service/concepts/data-limits)
+
+Broker は、APIM が検証した主体、検査ルールの版、言語、断片の正確な本文から鍵付きハッシュを計算する。Entra Bearer は利用者単位、購読キーは購読単位で照合する。メモリまたは Cosmos DB に同じ条件の検査記録があれば、検出ゼロ件を含めて再利用する。本文を編集した断片やルール更新後の断片は改めて Azure Language Text PII に送る。1要求で新たに検査できるのは、重複を除いた最大 1,024 断片。Codex のスレッド ID やメッセージ ID は不要。 [Broker の検査記録](../../../apps/credential-broker/README.md#piiの検査記録)
+
+Cosmos DB の読取り失敗や記録の破損時は、新規検査の上限内で Language に照会する。DB への保存だけが失敗した場合は、検査済みの結果でその要求を処理する。必要な全断片の検査を完了できない場合は、モデルへ本文を送る前にエラーを返す。
 
 Azure Languageでの検出には原文を送り、`loggingOptOut=true` でサポート・デバッグ用の入力データの一時保存を抑止する。Gatewayより前にある監査中継は原文を扱う。 [Azure Languageのデータ処理](https://learn.microsoft.com/en-us/legal/cognitive-services/language-service/data-privacy) · [本文監査の経路](../audit/gateway-payload-audit-design.md)
 

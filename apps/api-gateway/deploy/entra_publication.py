@@ -11,6 +11,7 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+import hashlib
 import json
 import re
 import time
@@ -282,6 +283,39 @@ def _same_xml(actual, expected, *, fragment=False, inherited=False):
     if _structure(_xml(actual, fragment=fragment, inherited=inherited, previous_prm_guard=inherited)) != _structure(
             _xml(expected, fragment=fragment, inherited=inherited, previous_prm_guard=inherited)):
         raise ValueError("Raw policy readback differs from the generated source; markers are not proof")
+
+
+# SHA-256 of the generated public XML structure at each release. The original
+# template marker occupies the single set-url node when computing these values.
+PII_INLINE_SOURCE_SHA256 = "630f6ef954368b1ff199cc9868b1a03b7fd134abcc9688f011a129ea6b444b21"  # a898529 (#127)
+PII_INLINE_RETRY_SHA256 = "88786decfc922d28cbac8d8cf4bfa6495ba14c16f87776e34a345c1d52e51c85"  # 8d2b2a4 (#133)
+
+
+def _inline_pii_template_digest(value, language_url):
+    root = _xml(value, fragment=True)
+    urls = list(root.iter("set-url"))
+    if len(urls) != 1 or urls[0].text != language_url:
+        return None
+    urls[0].text = "__PII_MASKING_LANGUAGE_URL__"
+    structure = json.dumps(_structure(root), ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(structure.encode("utf-8")).hexdigest()
+
+
+def verified_pii_retry_manifest(manifest, language_account, transport):
+    """Recognize the released inline retry patch applied between Gateway publications."""
+    resource_id = manifest.apim_id + "/policyFragments/core-pii-masking"
+    source = manifest.policies.get(resource_id)
+    url = f"https://{language_account}.cognitiveservices.azure.com/language/:analyze-text?api-version=2025-11-01"
+    if source is None or _inline_pii_template_digest(source, url) != PII_INLINE_SOURCE_SHA256:
+        return manifest
+
+    observed = _read(transport, resource_id, {}, raw=True)
+    actual = observed.get("properties", {}).get("value")
+    if _inline_pii_template_digest(actual, url) != PII_INLINE_RETRY_SHA256:
+        return manifest
+    # Later shared-resource, full-graph and ETag checks reread this exact XML.
+    # The protected checkpoint and every other expectation retain their source.
+    return replace(manifest, policies={**manifest.policies, resource_id: actual})
 
 
 def _operation_entra_error_sites(policies, apim_id, *, api_properties=None):
