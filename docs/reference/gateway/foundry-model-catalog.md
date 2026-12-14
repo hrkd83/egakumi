@@ -1,14 +1,14 @@
 # Foundryの初期配備モデル
 
-初期配備の候補はサービス別 config の `modelDeployments` で管理します。構築時に対象リージョンで提供される SKU を優先順に確認し、選んだ SKU の最新 GA 版と最小容量で配備します。 [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) · [SKU と版の選定](../configuration/capacity/foundry.md)
+初期配備の候補は Foundry の `common.services.modelDeployments` で管理します。新規配備には対象リージョンで提供される `GlobalStandard` の最新 GA 版を使い、容量はクォータ残量と配備可能量から決めます。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [SKU・版・容量の選定](../configuration/capacity/foundry.md)
 
-## 初回配備する28モデル
+## 初回配備する33モデル
 
-`prod`・`stg`・`dev` は次の28モデルを共通の初回配備候補とする。対象リージョンで標準 SKU の GA 版があるモデルを配備する。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
+`prod`・`stg`・`dev` は次の33モデルを共通の初回配備候補とする。対象リージョンで標準 SKU の GA 版があるモデルを配備する。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
 
 | 分類 | プロバイダー | 初回配備候補 | 件数 |
 |---|---|---|---:|
-| チャット・推論 | OpenAI | `gpt-6.1-sol`、`gpt-6-luna`、`gpt-6-sol`、`gpt-6-astra`、`gpt-5.6-luna`、`gpt-5.6-sol`、`gpt-5.6-terra` | 7 |
+| チャット・推論 | OpenAI | `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-sol`、`gpt-6.1-terra`、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`、`gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.5` | 12 |
 | チャット・推論 | DeepSeek | `DeepSeek-V4-Flash`、`DeepSeek-V4-Pro` | 2 |
 | チャット・推論 | Mistral AI | `Mistral-Large-3` | 1 |
 | チャット・推論 | xAI | `grok-4.7` | 1 |
@@ -21,13 +21,15 @@
 | 埋め込み | Cohere | `embed-v-4-0` | 1 |
 | 検索結果の再ランキング | Cohere | `Cohere-rerank-v4.0-fast`、`Cohere-rerank-v4.0-pro` | 2 |
 | モデルルーティング | Microsoft | `model-router` | 1 |
-| **合計** | | | **28** |
+| **合計** | | | **33** |
+
+OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。この12件は版の降順、同じ版はAstra、Sol、Terra、Lunaの順で並べる。候補への追加はAzureでの提供確認を意味しない。GA版・クォータ・配備可能量を確認できない候補は見送り、検証済みの配備だけをGatewayとPortalで公開する。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 ### モデル配備後のAPI公開
 
-`azd up` で提供が確認できた候補を4つの Foundry に配備し、共通基盤を準備する。Entra 登録後の Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `di-<stem>` が提供する事前構築済みモデルを呼ぶ。 [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
+`azd up` で4つの Foundry アカウントを準備する。第11章で、提供が確認できたモデルを各アカウントに配備する。Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `di-<stem>` が提供する事前構築済みモデルを呼ぶ。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md) · [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
 次のモデルは、それぞれ異なる公開契約で扱う。実環境への公開時は、モデル別の要求・応答と上流到達を受入する。
 
 | 対象 | API登録時に確認する内容 |
@@ -38,9 +40,9 @@
 | `FLUX.2-pro` | pro用のprovider routeと生成・編集の要求形式 |
 | `model-router` | RouterのChat API設定とルーティング先の候補・選択方針 |
 
-[API・Operation対応表](api-contracts.md#初期28モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
+[API・Operation対応表](api-contracts.md#初期33モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
 
-Routerの選択先はAzure側のRouter定義で管理される。上記28モデルの配備配列とは別に確認する。
+Routerの選択先はAzure側のRouter定義で管理される。上記33モデルの配備配列とは別に確認する。
 
 ### テキスト生成の出力トークン入力範囲
 
@@ -49,7 +51,7 @@ Gatewayの出力トークン項目は省略でき、指定時はモデル別の�
 テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFは対象AIパスだけ先頭2000 KiBを検査し、超過部分は検査せず受け付けます。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
 
 画像・音声・文書の入力と出力は、各バックエンドの契約とGatewayの公開条件を確認する。 [APIMの制御](apim-policy-catalog.md) · [文書解析の非同期契約](document-analysis.md)
-API例が扱うパス・要求形式は[初期モデルと公開API](api-contracts.md#初期28モデルとapioperationの対応)を参照する。
+API例が扱うパス・要求形式は[初期モデルと公開API](api-contracts.md#初期33モデルとapioperationの対応)を参照する。
 
 ## モデル配備とAzureの専用サービス
 

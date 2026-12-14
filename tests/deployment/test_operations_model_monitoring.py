@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from operations import model, monitoring
 from operations.common import OperationError
+from deployment.helpers.foundry_accounts import foundry_account_ids
 
 
 class Clock:
@@ -80,6 +81,7 @@ class Context:
         self.lock_count = 0
         self.readback_sequence = []
         self.mutation_headers = {}
+        self.workspace = None
 
     def scope(self, layer):
         """架空環境の所有RGを返す。"""
@@ -165,6 +167,7 @@ class ModelTests(unittest.TestCase):
     def setUp(self):
         """試験ごとに独立した架空資源を用意する。"""
         self.context = Context()
+        self.enterContext(patch.object(model, "read_foundry_receipt", return_value=None))
 
     def test_plan_is_read_only_and_reports_current_and_expected_capacity(self):
         """既定計画は現在値と差分を記録し、変更要求を送らない。"""
@@ -186,6 +189,50 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(result["expected"]["sku"]["name"], selected["skuName"])
         self.assertEqual(result["expected"]["model"]["version"], selected_version)
         self.assertFalse(self.context.mutations())
+
+    def test_standard_model_uses_the_separate_foundry_receipt_when_present(self):
+        context = self.context
+        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev", foundryLocation="japaneast")
+        candidate = context.config["services"]["modelDeployments"][0]
+        selected = {**candidate, "quotaUsageName": "Fixture.Usage"}
+        candidate.pop("skuName")
+        candidate.pop("modelVersion")
+        accounts = foundry_account_ids(context.config)
+        identity = {key: context.config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile")}
+        context.state.update(**identity, serviceResourceIds=accounts, serviceLocations={key: "japaneast" for key in accounts},
+                             foundryModels=[{**selected, "skuName": "DataZoneStandard"}])
+        receipt = {**identity, "status": "deployed", "foundryLocation": "japaneast", "serviceResourceIds": accounts,
+                   "foundryModels": [selected], "skippedFoundryModels": []}
+        with patch.object(model, "read_foundry_receipt", return_value=receipt) as read_receipt:
+            result = model.operate(context, "fixture-model", "update")
+        read_receipt.assert_called_once_with(context.workspace)
+        self.assertEqual(result["expected"]["sku"], {"name": "GlobalStandard", "capacity": 1})
+        self.assertFalse(context.mutations())
+
+    def test_explicit_ga_version_recovers_an_existing_model_omitted_from_publication(self):
+        context = self.context
+        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev", foundryLocation="japaneast")
+        candidate = context.config["services"]["modelDeployments"][0]
+        candidate.pop("skuName")
+        candidate.pop("modelVersion")
+        accounts = foundry_account_ids(context.config)
+        identity = {key: context.config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile")}
+        context.state.update(**identity, serviceResourceIds=accounts, serviceLocations={key: "japaneast" for key in accounts})
+        receipt = {**identity, "status": "deployed", "foundryLocation": "japaneast", "serviceResourceIds": accounts,
+                   "foundryModels": [], "skippedFoundryModels": [{"name": "fixture-model", "reason": "no-ga-version"}]}
+        offer = {"kind": "AIServices", "skuName": "S0", "model": {
+            "format": "OpenAI", "name": "fixture-base", "version": "2", "lifecycleStatus": "GenerallyAvailable",
+            "skus": [{"name": "GlobalStandard"}],
+        }}
+        with patch.object(model, "read_foundry_receipt", return_value=receipt), patch.object(
+                context, "run_cli", return_value=json.dumps([offer]), create=True):
+            with self.assertRaisesRegex(OperationError, "no verified Foundry SKU"):
+                model.operate(context, "fixture-model", "update")
+            result = model.operate(context, "fixture-model", "update", model_version="2",
+                                   allow_version_change=True, execute=True)
+        self.assertEqual(result["status"], "applied")
+        self.assertEqual(result["after"]["sku"], {"name": "GlobalStandard", "capacity": 1})
+        self.assertEqual(result["after"]["model"]["version"], "2")
 
     def test_explicit_version_change_requires_a_ga_offer_on_the_recorded_sku(self):
         context = self.context

@@ -9,6 +9,54 @@
         "chat-completions",
         "responses-create"
       ],
+      "modelId": "gpt-6.3-astra",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
+      "modelId": "gpt-6.2-astra",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
+      "modelId": "gpt-6.2-sol",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
       "modelId": "gpt-6.1-sol",
       "maxOutputTokens": 128000,
       "limitKind": "documented",
@@ -25,7 +73,23 @@
         "chat-completions",
         "responses-create"
       ],
-      "modelId": "gpt-6-luna",
+      "modelId": "gpt-6.1-terra",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-12-14"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
+      "modelId": "gpt-6-astra",
       "maxOutputTokens": 128000,
       "limitKind": "documented",
       "sourceUrls": [
@@ -57,23 +121,7 @@
         "chat-completions",
         "responses-create"
       ],
-      "modelId": "gpt-6-astra",
-      "maxOutputTokens": 128000,
-      "limitKind": "documented",
-      "sourceUrls": [
-        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
-      ],
-      "checkedAt": "2026-10-31"
-    },
-    {
-      "apiIds": [
-        "openai-inference-v1"
-      ],
-      "operationIds": [
-        "chat-completions",
-        "responses-create"
-      ],
-      "modelId": "gpt-5.6-luna",
+      "modelId": "gpt-6-luna",
       "maxOutputTokens": 128000,
       "limitKind": "documented",
       "sourceUrls": [
@@ -112,6 +160,38 @@
         "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
       ],
       "checkedAt": "2026-10-31"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
+      "modelId": "gpt-5.6-luna",
+      "maxOutputTokens": 128000,
+      "limitKind": "documented",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-10-31"
+    },
+    {
+      "apiIds": [
+        "openai-inference-v1"
+      ],
+      "operationIds": [
+        "chat-completions",
+        "responses-create"
+      ],
+      "modelId": "gpt-5.5",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
+      "sourceUrls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+      ],
+      "checkedAt": "2026-12-14"
     },
     {
       "apiIds": [

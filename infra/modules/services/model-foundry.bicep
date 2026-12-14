@@ -1,4 +1,4 @@
-// モデル API に使う Foundry アカウント、プロジェクト、配備・監査設定を作成します。
+// モデル API に使う Foundry アカウント、プロジェクト、監査設定を作成します。
 targetScope = 'resourceGroup'
 
 param accountName string
@@ -8,7 +8,6 @@ param projectDescription string
 param location string
 param tags object
 param accountProperties object
-param modelDeployments array
 param auditProperties object
 param usageProperties object
 param projectAuditProperties object
@@ -31,19 +30,6 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   identity: { type: 'SystemAssigned' }
   properties: { displayName: projectDisplayName, description: projectDescription }
 }
-
-// 同じアカウントのモデル配備は、プロジェクトの作成が完了してから始めます。
-@batchSize(1)
-resource models 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in modelDeployments: {
-  parent: account
-  name: model.name
-  sku: { name: model.skuName, capacity: model.capacity }
-  properties: {
-    model: { format: model.modelFormat, name: model.modelName, version: model.modelVersion }
-    versionUpgradeOption: model.versionUpgradeOption
-  }
-  dependsOn: [project]
-}]
 
 resource audit 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
   name: 'core-audit'

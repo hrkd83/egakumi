@@ -1,6 +1,6 @@
 # prod・stg・devの容量設計
 
-[Gatewayの性能目標](../../testing/gateway-capacity.md)に沿った新規構築の標準値。App Gateway・APIM・Broker・Broker SQLの標準容量は公開paramsに記入してある。Foundryのモデルは全環境で新規配備ごとに最小容量を使い、構築後に各サブスクリプションのクォータと必要な処理量に合わせて割当を調整する。処理能力は本番相当のAzure経路で検証する。 [必須の容量設定と公開例](parameters.md#環境ごとに確定する容量) · [Foundryの容量とクォータ](capacity/foundry.md) · [本番の概算月額](production-running-cost.md)
+[Gatewayの性能目標](../../testing/gateway-capacity.md)に沿った新規構築の標準値。App Gateway・APIM・Broker・Broker SQLの標準容量は公開paramsに記入してある。Foundryのモデルは全環境で新規配備に `GlobalStandard` を使い、個別配備の計画で確認したクォータ残量と配備可能量の範囲で容量を割り当てる。処理能力は本番相当のAzure経路で検証する。 [必須の容量設定と公開例](parameters.md#環境ごとに確定する容量) · [Foundryの容量とクォータ](capacity/foundry.md) · [本番の概算月額](production-running-cost.md)
 
 ## 環境ごとの役割
 
@@ -41,12 +41,12 @@
 | 短命LinuxビルドVM | 作業時のみ `Standard_D2as_v6` | 同左 | 同左 |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/13-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/14-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 
 - `params/{prod,stg,dev}.example.json` と `infra/config/{prod,stg,dev}.json` を使う。準備コマンドで `--profile prod|stg|dev` を必須にし、サンプルと正本の組を選択する。`environmentName` は従来どおり最大4文字のリソース識別子とし、SKUは名前から推測しない。保護されたparamsの `configFile` は、選択した標準configを指す生成項目とする。初回、再開、個別配備、更新、撤去で同じプロファイルを使う。配備出力とチェックポイントにもプロファイルを記録し、操作前に照合する。
-- paramsは導入先の容量、リージョン、VNet・サブネット、公開名、ID等の環境入力を持つ。paramsの容量は各公開例から引き継ぎ、必須値が欠落していれば設定検証で停止する。config で SKU・ゾーン・冗長化・保持・共通機能と Foundry のモデル候補を管理する。Foundry モデルの版・SKU は構築前に Azure のカタログから選ぶ。3環境の公開DNS、Entraアプリ、マネージドID、秘密、運用状態を分ける。ハブに接続するVNetのアドレスは重複させない。
+- paramsは導入先の容量、リージョン、VNet・サブネット、公開名、ID等の環境入力を持つ。paramsの容量は各公開例から引き継ぎ、必須値が欠落していれば設定検証で停止する。config で SKU・ゾーン・冗長化・保持・共通機能を管理し、Foundry のモデル候補は `apps/foundry/models.json` で管理する。Foundry モデルの新規配備では、`GlobalStandard` の最新 GA 版を Azure のカタログで確認する。3環境の公開DNS、Entraアプリ、マネージドID、秘密、運用状態を分ける。ハブに接続するVNetのアドレスは重複させない。
 - App GatewayサブネットのHTTP/HTTPSの初期許可元は全プロファイルで `0.0.0.0/0`。環境の要件に応じて、構築後にAzureポータルで接続元を絞る。 [公開入口の制限](../../operations/network-security-groups.md#構築後に公開入口を絞る)
 - 各環境のPortalサインインとGatewayのBearer認証には、それぞれの環境用のEntraアプリを使う。トークンの認証テナントと宛先を検証し、Gatewayでは `Gateway.Invoke` も確認する。購読キーは対象環境で必要な場合に発行する。ネットワーク制限、本人認証、RBACは別々に受入確認する。
 

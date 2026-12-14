@@ -184,7 +184,7 @@ Pythonのdocstring、PowerShellのhelp、Bicepの入力説明、policy XMLとshe
 
 APIM全体ポリシーは[service.xml](apps/api-gateway/policies/service.xml)、各APIのXMLは`apps/api-gateway/policies/`、標準APIのJSONは[apps/api-gateway/apis/](apps/api-gateway/apis/)にあります。API定義は`<API名>.json`の1 API 1ファイルで管理し、公開パス・操作・認可・下流接続の変更を対象APIのファイル内で確認できる構成です。標準GraphのClient ID・秘密参照と環境固有値はparams、Graphの表示名とscopeは環境のconfig、poolは`infra/config/capacity/credential-manager.json`で管理します。追加providerは双方の`additional[]`を論理名で照合します。`apps/api-gateway/api-publication.bicep`と`apps/api-gateway/deploy/api_publication.py`が登録を担当し、`apps/credential-broker/deploy/broker_deployment.py`がアプリ配備を担当します。この2つは統合コマンドから利用する内部実装です。
 
-モデルの配備名・版・SKUは`infra/config/capacity/foundry.json`の`modelDeployments`で管理します。新規配備に使う最小容量は構築前検査で決定し、構築後の容量はMicrosoft Foundryポータルで調整します。 [Foundryの容量とクォータ](docs/reference/configuration/capacity/foundry.md) · [配備容量の変更手順](docs/operations/foundry.md#容量だけを変更する)
+モデルの配備名・モデル名・形式・配備先は `apps/foundry/models.json` の `common.services.modelDeployments` で管理します。実際の版・SKU・容量は Foundry の個別配備で決め、Azure から読み戻した結果を環境の `state/foundry-deployment.json` に保存します。 [Foundryモデルの個別配備](docs/tips/foundry-model-deployment.md) · [Foundryの容量とクォータ](docs/reference/configuration/capacity/foundry.md)
 
 購読キーによる共通認可は全体ポリシーに集約し、資材固定の購読キーヘッダー`api-key`とAPIM標準の購読検証を使います。公開ヘッダー入力と`requiredScope`は廃止し、社員委任scopeは`Gateway.Invoke`へ固定します。API側は`<base />`で継承し、モデル・入力・出力等の操作制約と下流認証を設定します。API登録は子資源の配備成功を確認した後、ETag付きで共通ポリシーを統合・読戻し確認します。
 

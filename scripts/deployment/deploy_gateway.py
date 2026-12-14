@@ -26,6 +26,7 @@ from deployment.helpers.configuration import build_bicep_configuration, load_con
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
+from deployment.helpers.foundry_receipt import read_foundry_receipt
 from deployment.helpers.subnet_names import subnet_resource_id
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.key_vault_naming import apim_vault_name, application_vault_name
@@ -322,7 +323,8 @@ def run_gateway(args, source, workspace):
         state = state_from_outputs(initial, {key: value['value'] for key, value in deployed['properties']['outputs'].items()})
     else:
         state = json.loads(args.state_file.read_text(encoding='utf-8'))
-    config = resolve_publication_configuration(source, state)
+    foundry_receipt = read_foundry_receipt(workspace) if source.get('apiDefinitions') == [] else None
+    config = resolve_publication_configuration(source, state, foundry_receipt=foundry_receipt)
     if args.execute and publication_record.is_file():
         # A checkpoint supplies expected source only. Fresh raw policy/ETag/
         # membership readback is still mandatory and detects partial drift.

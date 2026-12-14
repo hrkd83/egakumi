@@ -1,6 +1,7 @@
 """標準APIの自動展開と、環境設定・明示APIを保持する境界を確認する。"""
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +10,10 @@ from unittest import mock
 from tests.support.configuration_fixtures import credential_login_fixture, profile_options
 from tests.support.configuration_fixtures import CORE, api_fixture, fixture
 from deployment.helpers import configuration
-from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, foundry_account_ids
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
+from deployment.helpers.paths import local_paths
+from deployment.helpers.private_permissions import protect_new_path
 from catalog import standard_apis
 
 
@@ -69,6 +73,72 @@ class StandardApiTests(unittest.TestCase):
             self.assertEqual(result[key], expected[key], key)
         self.assertFalse(result["publishApis"])
 
+    def test_separate_foundry_receipt_takes_precedence_and_preserves_legacy_fallback(self):
+        config = configuration.normalize_configuration(self.raw)
+        accounts = foundry_account_ids(config)
+        self.state.update(capacityProfile=config["capacityProfile"],
+                          serviceLocations={name: config["foundryLocation"] for name in accounts})
+        admitted = "gpt-6.1-sol"
+        reasons = {"text-embedding-3-small": "quota-unverified", "gpt-realtime-2.1-mini": "insufficient-deployment-capacity"}
+        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocation")},
+                   "status": "deployed", "serviceResourceIds": accounts,
+                   "foundryModels": [model for model in self.state["foundryModels"] if model["name"] == admitted],
+                   "skippedFoundryModels": [
+                       {"name": model["name"], "reason": reasons.get(model["name"], "configured-sku-not-listed")}
+                       for model in self.state["foundryModels"] if model["name"] != admitted
+                   ]}
+        original = copy.deepcopy(self.state)
+        with tempfile.TemporaryDirectory() as directory, mock.patch("deployment.helpers.private_permissions._windows_owner_acl"):
+            runtime = local_paths(config, Path(directory).resolve())
+            runtime.ensure()
+            path = runtime.state / "foundry-deployment.json"
+            self.assertIsNone(read_foundry_receipt(runtime))
+            legacy = standard_apis.resolve_publication_configuration(self.raw, self.state, foundry_receipt=None)
+            self.assertEqual(legacy["services"]["modelDeployments"], original["foundryModels"])
+
+            path.touch()
+            protect_new_path(path)
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+            resolved = standard_apis.resolve_publication_configuration(
+                self.raw, self.state, foundry_receipt=read_foundry_receipt(runtime))
+            self.assertEqual(resolved["services"]["modelDeployments"], receipt["foundryModels"])
+            apis = {api["name"]: api for api in resolved["apiDefinitions"]}
+            responses = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["responses-create"]
+            self.assertEqual(responses["allowedModels"], [admitted])
+            self.assertNotIn("openai-embeddings-v1", apis)
+            self.assertNotIn("openai-realtime-ws-v1", apis)
+            self.assertIn("graph-profile-v1", apis)
+            self.assertEqual(self.state, original)
+
+            path.write_text("null", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "malformed"):
+                read_foundry_receipt(runtime)
+            if os.name != "nt":
+                path.chmod(0o644)
+                with self.assertRaisesRegex(ValueError, "could not be read"):
+                    read_foundry_receipt(runtime)
+
+    def test_separate_foundry_receipt_rejects_unverified_inventory(self):
+        config = configuration.normalize_configuration(self.raw)
+        accounts = foundry_account_ids(config)
+        self.state.update(capacityProfile=config["capacityProfile"],
+                          serviceLocations={name: config["foundryLocation"] for name in accounts})
+        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocation")},
+                   "status": "deployed", "serviceResourceIds": accounts,
+                   "foundryModels": self.state["foundryModels"], "skippedFoundryModels": []}
+        changes = (
+            {"status": "planned"}, {"capacityProfile": "prod"}, {"foundryLocation": "westus"},
+            {"subscriptionId": "dummy"}, {"tenantId": "dummy"}, {"resourceStem": "dummy"},
+            {"serviceResourceIds": {**accounts, "unexpected": accounts["foundryLanguage"]}},
+            {"serviceResourceIds": {**accounts, "foundryLanguage": accounts["foundryWorkflow"]}},
+            {"foundryModels": receipt["foundryModels"][1:]}, {"skippedFoundryModels": None},
+        )
+        for change in changes:
+            with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
+                publication_inventory(config, self.state, {**receipt, **change})
+        with self.assertRaisesRegex(ValueError, "foundation accounts"):
+            publication_inventory(config, {**self.state, "serviceResourceIds": {}}, receipt)
+
     def retain_deployments(self, *names):
         self.state["skippedFoundryModels"] = [
             {"name": model["name"], "reason": "configured-sku-not-listed"}
@@ -97,6 +167,24 @@ class StandardApiTests(unittest.TestCase):
         cohere = apis["cohere-inference-v1"]
         self.assertEqual([operation["name"] for operation in cohere["operations"]], ["rerank"])
         self.assertEqual(set(cohere["authorization"]["operationConstraints"]), {"rerank"})
+
+    def test_codex_models_publish_only_confirmed_deployments_and_keep_unknown_limits(self):
+        self.retain_deployments("gpt-6.2-astra", "gpt-6.2-sol")
+        skipped = next(model for model in self.state["skippedFoundryModels"] if model["name"] == "gpt-6.3-astra")
+        skipped["reason"] = "insufficient-quota"
+        result = standard_apis.resolve_publication_configuration(self.raw, self.state)
+        apis = {api["name"]: api for api in result["apiDefinitions"]}
+        self.assertIn("graph-profile-v1", apis)
+        text = apis["openai-inference-v1"]["authorization"]["operationConstraints"]
+        models = ["gpt-6.2-astra", "gpt-6.2-sol"]
+        for operation, setting in (("chat-completions", "chat"), ("responses-create", "response")):
+            with self.subTest(operation=operation):
+                constraint = text[operation]
+                self.assertEqual(constraint["allowedModels"], models)
+                self.assertEqual(constraint["maxOutputTokensByModel"], dict.fromkeys(models))
+                self.assertEqual(constraint["outputTokenLimitKinds"], dict.fromkeys(models, "unverified"))
+                self.assertIsNone(constraint["maxOutputTokens"])
+                self.assertEqual(constraint["modelSettings"], {name: {"settingId": setting} for name in models})
 
     def test_no_deployments_keeps_independent_apis_in_gateway_and_ingress(self):
         self.retain_deployments()

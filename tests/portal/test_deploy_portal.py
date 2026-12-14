@@ -13,6 +13,7 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment import deploy_portal as portal
+from deployment.helpers.foundry_accounts import foundry_account_ids
 from deployment.helpers.paths import local_paths
 from tests.support.management_fixtures import client_core_outputs
 
@@ -149,7 +150,7 @@ class PortalDeploymentTests(unittest.TestCase):
 
     def test_portal_deployment_uses_the_resolved_foundry_inventory(self):
         config, state = fixture()
-        candidates = json.loads((ROOT / 'infra/config/capacity/foundry.json').read_text(encoding='utf-8'))
+        candidates = json.loads((ROOT / 'apps/foundry/models.json').read_text(encoding='utf-8'))
         models = candidates['common']['services']['modelDeployments']
         text = next(model for model in models if model['name'] == 'gpt-6.1-sol')
         realtime = next(model for model in models if model['name'] == 'gpt-realtime-2.1-mini')
@@ -165,10 +166,18 @@ class PortalDeploymentTests(unittest.TestCase):
             'azure-voice-live-ws-v1': {'invoke': ['gpt-6.1-sol']},
             'openai-realtime-ws-v1': {'invoke': ['gpt-realtime-2.1-mini']},
         }})
-        state['foundryModels'] = []
-        state['skippedFoundryModels'].append({'name': realtime['name'], 'reason': 'no-ga-version'})
+        config.update(capacityProfile='dev', foundryLocation='eastus2')
+        accounts = foundry_account_ids(config)
+        state.update(capacityProfile='dev', serviceResourceIds=accounts,
+                     serviceLocations={key: config['foundryLocation'] for key in accounts})
+        receipt = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'capacityProfile', 'foundryLocation')}
+        receipt.update(status='deployed', serviceResourceIds=accounts, foundryModels=[], skippedFoundryModels=[
+            *state['skippedFoundryModels'], {'name': realtime['name'], 'reason': 'no-ga-version'},
+        ])
         manifest['apis'].pop('openai-realtime-ws-v1')
-        self.assertEqual(json.loads(portal.deployment_inputs(config, state)['modelAvailability']), manifest)
+        values = portal.deployment_inputs(config, state, foundry_receipt=receipt)
+        self.assertEqual(json.loads(values['modelAvailability']), manifest)
+        self.assertIn('openai-realtime-ws-v1', json.loads(portal.deployment_inputs(config, state)['modelAvailability'])['apis'])
 
     def test_portal_firewall_source_must_match_the_live_environment_and_subnet(self):
         for mismatch in (None, 'cae-subnet', 'cidr', 'subnet-id'):

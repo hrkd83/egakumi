@@ -8,7 +8,7 @@
 | API・操作・ポリシーの変更 | [APIMのAPI定義とポリシー](apim.md) |
 | AzureポータルからClaudeモデルを公開 | [Claude Messages APIの追加](claude-messages.md) |
 | Portalの画面・ガイド・コードの修正 | [Portalの改修と切戻し](portal.md) |
-| Foundryのモデル・容量・版の変更 | [Foundryモデル管理](foundry.md) |
+| Foundryのモデル・容量・版の変更 | [Foundryモデルの個別配備](../tips/foundry-model-deployment.md) · [Foundryモデル管理](foundry.md) |
 | 例外の購読キー発行・上限設定、CMプールの増設 | [購読キーと本人接続プール](access-and-keys.md) |
 | 本人接続の定期処理、SQL台帳と障害復旧 | [Credential Brokerの運用](credential-broker.md) |
 | 公開TLS・DNS用IDの更新 | [認証情報と公開TLSの更新](secrets-and-certificates.md) |

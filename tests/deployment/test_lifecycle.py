@@ -57,7 +57,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     _real_dns_preflight = staticmethod(lifecycle._verify_acme_dns)
 
-    def test_foundry_plan_keeps_preserved_models_out_of_the_arm_write(self):
+    def test_foundation_routing_and_legacy_foundry_inventory(self):
         candidates = profile_options()["services"]["modelDeployments"]
         retained = next(model for model in candidates if model["name"] == "gpt-6.1-sol")
         skipped = next(model for model in candidates if model["name"] == "gpt-realtime-2.1-mini")
@@ -66,12 +66,13 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         plan = {"location": self.config["foundryLocation"], "models": [selected], "skipped": [
             {"name": skipped["name"], "reason": "configured-sku-not-listed"},
         ]}
-        config = lifecycle.parameters(self.config, "core", model_deployments_to_create=[], foundry_plan=plan)["parameters"]["configuration"]["value"]
-        self.assertEqual(config["foundryDeploymentPlan"], plan)
-        self.assertEqual(config["services"]["modelDeployments"], [])
+        config = lifecycle.parameters(self.config, "core")["parameters"]["configuration"]["value"]
+        self.assertNotIn("foundryDeploymentPlan", config)
+        self.assertNotIn("modelDeployments", config["services"])
+        self.assertNotIn("foundryModels", lifecycle.state_from_outputs(self.config, self.outputs()))
         api_names = {api["name"] for api in config["infrastructureApiDefinitions"]}
         self.assertIn("openai-inference-v1", api_names)
-        self.assertNotIn("openai-realtime-ws-v1", api_names)
+        self.assertIn("openai-realtime-ws-v1", api_names)
 
         outputs = {**self.outputs(), "foundryDeploymentPlan": plan}
         state = lifecycle.state_from_outputs(self.config, outputs)
@@ -86,31 +87,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         retained_state = lifecycle._save_deployment_state(self.config, self.outputs())
         self.assertEqual(retained_state["foundryModels"], [selected])
         self.assertEqual(retained_state["skippedFoundryModels"], plan["skipped"])
-
-    def test_foundry_readback_requires_the_selected_account_sku_and_capacity(self):
-        candidate = next(model for model in profile_options()["services"]["modelDeployments"]
-                         if model["foundry"] == "foundryLanguage")
-        self.config["services"]["modelDeployments"] = [candidate]
-        selected = {**candidate, "modelVersion": "2025-01-01", "skuName": "Standard", "capacity": 3, "quotaUsageName": "Fixture.Usage"}
-        outputs = self.outputs()
-        outputs["foundryDeploymentPlan"] = {"location": self.config["foundryLocation"], "models": [selected], "skipped": []}
-        parent = outputs["cleanup"]["serviceResourceIds"]["foundryLanguage"]
-        target = parent + "/deployments/" + selected["name"]
-        body = {"id": target, "sku": {"name": "Standard", "capacity": 3}, "properties": {
-            "provisioningState": "Succeeded", "versionUpgradeOption": "NoAutoUpgrade",
-            "model": {key: selected["model" + key.title()] for key in ("name", "format", "version")},
-        }}
-        transport = mock.Mock()
-        transport.request.return_value = {"statusCode": 200, "body": body}
-        lifecycle._verify_foundry_deployments(self.config, outputs, transport)
-        transport.request.assert_called_once_with("GET", target + "?api-version=2025-06-01")
-        for change in ({"sku": {"name": "GlobalStandard", "capacity": 3}},
-                       {"sku": {"name": "Standard", "capacity": 5}},
-                       {"properties": {**body["properties"], "model": {**body["properties"]["model"], "version": "2025-02-01"}}},
-                       {"properties": {**body["properties"], "provisioningState": "Failed"}}):
-            transport.request.return_value["body"] = {**body, **change}
-            with self.assertRaisesRegex(lifecycle.DeploymentError, "needs reconciliation"):
-                lifecycle._verify_foundry_deployments(self.config, outputs, transport)
 
     def test_foundation_postprovision_preserves_api_configuration_and_cleans_inputs(self):
         """基盤の再配置は API の説明や公開設定を書き換えず、入口だけを仕上げる。"""
@@ -255,7 +231,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(events, ["apim-name", "monitoring", "cap"])
         self.assertEqual(json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]["phase"]["value"], "core")
 
-    def test_standard_preprovision_writes_only_new_models_with_their_verified_capacity(self):
+    def test_standard_preprovision_leaves_deployments_to_foundry(self):
         self.config["capacityProfile"] = "dev"
         deployments = [
             {"name": name, "modelName": name, "modelVersion": "2025-04-14",
@@ -275,7 +251,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
              mock.patch.object(lifecycle, "configure_app_insights_cap"), contextlib.redirect_stdout(io.StringIO()):
             lifecycle.preprovision(self.config)
         generated = json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]["configuration"]["value"]
-        self.assertEqual(generated["services"]["modelDeployments"], new_deployments)
+        self.assertNotIn("modelDeployments", generated["services"])
         self.assertEqual([(row["name"], row["capacity"]) for row in self.config["services"]["modelDeployments"]],
                          [("existing-model", 1), ("new-model", 1)])
 
@@ -557,8 +533,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": {"error": {"code": "NotFound"}}}])
         report = {"status": "verified", "issues": []}
         with mock.patch.object(lifecycle, "verify_capacity", return_value=report) as verify:
-            self.assertEqual(lifecycle.capacity_preflight(self.config, transport, {}), report)
-        self.assertEqual(verify.call_args.kwargs["existing_resources"], {"vm": None, "modelDeployments": []})
+            self.assertEqual(lifecycle.capacity_preflight(self.config, transport), report)
+        self.assertEqual(verify.call_args.kwargs["existing_resources"], {"vm": None})
+        self.assertFalse(verify.call_args.kwargs["check_models"])
         self.assertFalse(transport.mutations())
 
     def test_sql_zone_denial_is_saved_with_quota_request_guidance(self):
@@ -566,7 +543,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         report = {"status": "blocked", "issues": [{"target": "sqlZoneRedundancy", "code": "SQL_ZONE_REDUNDANCY_UNAVAILABLE"}]}
         with mock.patch.object(lifecycle, "verify_capacity", return_value=report):
             with self.assertRaisesRegex(lifecycle.DeploymentError, r"Request Zone Redundant Access \(Availability Zones\)"):
-                lifecycle.capacity_preflight(self.config, transport, {})
+                lifecycle.capacity_preflight(self.config, transport)
         self.assertEqual(json.loads((self.paths.state / "capacity.json").read_text()), report)
         self.assertFalse(transport.mutations())
 
@@ -593,111 +570,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         transport = ScriptedTransport([{"statusCode": 404, "body": {}}])
         self.assertIsNone(lifecycle._existing_broker_sql_zone_mode(self.config, transport))
         self.assertFalse(transport.mutations())
-
-    def test_capacity_reads_all_model_pages_only_from_exact_recorded_account(self):
-        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        account = self.outputs()["cleanup"]["serviceResourceIds"]["foundryLanguage"]
-        next_link = "https://management.azure.com" + account + "/deployments?api-version=2025-06-01&$skiptoken=fixture"
-        items = [{"name": "first"}, {"name": "second"}]
-        transport = ScriptedTransport([
-            {"statusCode": 404, "body": {}},
-            {"statusCode": 200, "body": {"value": items[:1], "nextLink": next_link}},
-            {"statusCode": 200, "body": {"value": items[1:]}},
-        ])
-        with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
-            lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": self.outputs()["cleanup"]}})
-        self.assertEqual(verify.call_args.kwargs["existing_resources"]["modelDeployments"], items)
-        self.assertFalse(transport.mutations())
-
-    def test_capacity_reads_each_recorded_account_for_the_split_catalog(self):
-        self.config["capacityProfile"] = "stg"
-        accounts = lifecycle.foundry_account_ids(self.config)
-        self.config["services"]["modelDeployments"] = [
-            {"name": f"fixture-{index}", "foundry": key}
-            for index, key in enumerate(accounts)
-        ]
-        cleanup = self.outputs()["cleanup"]
-        cleanup["serviceResourceIds"].update(ai_account_ids(self.config))
-        items = [{"id": f"{accounts[model['foundry']]}/deployments/{model['name']}", "name": model["name"]}
-                 for model in self.config["services"]["modelDeployments"]]
-        transport = ScriptedTransport([{"statusCode": 404, "body": {}}] + [
-            {"statusCode": 200, "body": {"value": [item]}} for item in items
-        ])
-        with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
-            lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": cleanup}})
-        self.assertEqual(verify.call_args.kwargs["existing_resources"]["modelDeployments"], items)
-        self.assertFalse(transport.mutations())
-
-    def test_standard_capacity_checks_for_existing_models_even_if_the_prior_output_is_missing(self):
-        self.config["capacityProfile"] = "stg"
-        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        for status, body in ((404, {}), (200, {"value": [{"name": "existing-fixture"}]})):
-            with self.subTest(status=status):
-                transport = ScriptedTransport([{"statusCode": 404, "body": {}}, {"statusCode": status, "body": body}])
-                with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
-                    if status == 404:
-                        lifecycle.capacity_preflight(self.config, transport, {})
-                        self.assertTrue(verify.call_args.kwargs["initialize_models"])
-                    else:
-                        with self.assertRaisesRegex(lifecycle.DeploymentError, "Recover the prior Foundry deployment outputs"):
-                            lifecycle.capacity_preflight(self.config, transport, {})
-                        verify.assert_not_called()
-                self.assertFalse(transport.mutations())
-
-    def test_manually_added_models_are_read_without_deletion_during_capacity_preparation(self):
-        self.config["services"]["modelDeployments"] = [{"name": "another-model", "modelFormat": "OpenAI"}]
-        transport = ScriptedTransport([
-            {"statusCode": 404, "body": {}},
-            {"statusCode": 200, "body": {"value": [{"properties": {"model": {"format": "Anthropic", "name": "claude-existing"}}}]}},
-        ])
-        with mock.patch.object(lifecycle, "verify_capacity", return_value={"status": "verified"}) as verify:
-            lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": self.outputs()["cleanup"]}})
-        self.assertFalse(transport.mutations())
-        verify.assert_called_once()
-
-    def test_capacity_rejects_allocations_recorded_in_a_different_foundry_region(self):
-        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        cleanup = {**self.outputs()["cleanup"], "foundryLocation": "westus"}
-        transport = ScriptedTransport([{"statusCode": 404, "body": {}},
-                                       {"statusCode": 200, "body": {"value": [{"name": "existing-fixture"}]}}])
-        with mock.patch.object(lifecycle, "verify_capacity") as verify:
-            with self.assertRaisesRegex(lifecycle.DeploymentError, "recorded in a different region"):
-                lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": cleanup}})
-        verify.assert_not_called()
-        self.assertFalse(transport.mutations())
-
-    def test_capacity_rejects_foreign_account_output_and_continuation(self):
-        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        cleanup = self.outputs()["cleanup"]
-        for foreign_output in (True, False):
-            with self.subTest(foreign_output=foreign_output):
-                current = copy.deepcopy(cleanup)
-                if foreign_output:
-                    current["serviceResourceIds"]["foundryLanguage"] = current["serviceResourceIds"]["foundryLanguage"].replace("rg-test-egakumi-svc", "rg-unrelated-prod-svc")
-                transport = ScriptedTransport([
-                    {"statusCode": 404, "body": {}},
-                    {"statusCode": 200, "body": {"value": [], "nextLink": "https://management.azure.com/subscriptions/another/resourceGroups/other/providers/Microsoft.CognitiveServices/accounts/other/deployments"}},
-                ])
-                with mock.patch.object(lifecycle, "verify_capacity") as verify:
-                    with self.assertRaises(lifecycle.DeploymentError):
-                        lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": current}})
-                verify.assert_not_called()
-                self.assertFalse(transport.mutations())
-
-    def test_capacity_rejects_missing_inventory_or_missing_continuation_page(self):
-        self.config["services"]["modelDeployments"] = [{"name": "fixture"}]
-        cleanup = self.outputs()["cleanup"]
-        continuation = cleanup["serviceResourceIds"]["foundryLanguage"] + "/deployments?api-version=2025-06-01&$skiptoken=fixture"
-        for pages in (
-            [{"statusCode": 200, "body": {}}],
-            [{"statusCode": 200, "body": {"value": [{"name": "first"}], "nextLink": continuation}}, {"statusCode": 404, "body": {}}],
-        ):
-            transport = ScriptedTransport([{"statusCode": 404, "body": {}}] + pages)
-            with mock.patch.object(lifecycle, "verify_capacity") as verify:
-                with self.assertRaises(lifecycle.DeploymentError):
-                    lifecycle.capacity_preflight(self.config, transport, {"cleanup": {"value": cleanup}})
-            verify.assert_not_called()
-            self.assertFalse(transport.mutations())
 
     def test_early_local_preflight_failure_also_clears_existing_secret_file(self):
         path = self.paths.parameters

@@ -83,7 +83,7 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 | `C.requestBodySizeCheck` | 未指定／`actual`、非JSONの指定操作は`declared` | 共有部品のサイズ確認方法。`actual`は申告・実サイズ、`declared`は申告サイズだけを確認する。`declared`はbinary／multipart／textに限定する。標準のSTT・転記・画像編集・TTSが指定し、TTSは専用SSML部品で実サイズも確認する。 |
 | `C.maxRequestBytes` | 通常AIは524288000 | APIM Classicの500 MiBバッファー枠。文書は500000000、PIIは1000000。提供元の制約が先に適用される場合がある。管理対象AI以外は既定WAFの容量とも整合させる。 |
 | `C.contentTypes` | 必要な操作だけ設定 | 許可するmedia type。binary/multipart/textで必須。 |
-| `C.allowedModels` | モデル例ごとに指定 | 設定対象のモデル一覧。配備時は基盤モデルを配備定義と照合する。実行時のモデル検査の範囲は操作のポリシーで確認する。 |
+| `C.allowedModels` | モデル例ごとに指定 | 設定対象のモデル一覧。Gateway配備時にFoundryの検証済み配備記録と照合する。実行時のモデル検査の範囲は操作のポリシーで確認する。 |
 | `C.parameter` | pathModel例だけ指定 | モデル名を持つURL変数。 |
 | `C.maxOutputTokens` | 操作・モデルごとに指定 | モデル別上限の外側の最大値。標準APIは`model-capabilities.json`から生成し、不定値だけの場合はnull。 |
 | `C.maxOutputTokensByModel` | 標準APIは生成 | モデル名ごとの出力上限。不定・未対応・未確認はnullとして区別。 |

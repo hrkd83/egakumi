@@ -34,13 +34,18 @@
       "chat-completions": {
         "kind": "bodyModel",
         "allowedModels": [
+          "gpt-6.3-astra",
+          "gpt-6.2-astra",
+          "gpt-6.2-sol",
           "gpt-6.1-sol",
-          "gpt-6-luna",
-          "gpt-6-sol",
+          "gpt-6.1-terra",
           "gpt-6-astra",
-          "gpt-5.6-luna",
+          "gpt-6-sol",
+          "gpt-6-luna",
           "gpt-5.6-sol",
           "gpt-5.6-terra",
+          "gpt-5.6-luna",
+          "gpt-5.5",
           "DeepSeek-V4-Flash",
           "DeepSeek-V4-Pro",
           "Mistral-Large-3",
@@ -50,25 +55,40 @@
         "maxRequestBytes": 524288000,
         "outputTokenParameter": "max_completion_tokens",
         "modelSettings": {
+          "gpt-6.3-astra": {
+            "settingId": "chat"
+          },
+          "gpt-6.2-astra": {
+            "settingId": "chat"
+          },
+          "gpt-6.2-sol": {
+            "settingId": "chat"
+          },
           "gpt-6.1-sol": {
             "settingId": "chat"
           },
-          "gpt-6-luna": {
-            "settingId": "chat"
-          },
-          "gpt-6-sol": {
+          "gpt-6.1-terra": {
             "settingId": "chat"
           },
           "gpt-6-astra": {
             "settingId": "chat"
           },
-          "gpt-5.6-luna": {
+          "gpt-6-sol": {
+            "settingId": "chat"
+          },
+          "gpt-6-luna": {
             "settingId": "chat"
           },
           "gpt-5.6-sol": {
             "settingId": "chat"
           },
           "gpt-5.6-terra": {
+            "settingId": "chat"
+          },
+          "gpt-5.6-luna": {
+            "settingId": "chat"
+          },
+          "gpt-5.5": {
             "settingId": "chat"
           },
           "DeepSeek-V4-Flash": {
@@ -95,13 +115,18 @@
       "responses-create": {
         "kind": "statelessResponses",
         "allowedModels": [
+          "gpt-6.3-astra",
+          "gpt-6.2-astra",
+          "gpt-6.2-sol",
           "gpt-6.1-sol",
-          "gpt-6-luna",
-          "gpt-6-sol",
+          "gpt-6.1-terra",
           "gpt-6-astra",
-          "gpt-5.6-luna",
+          "gpt-6-sol",
+          "gpt-6-luna",
           "gpt-5.6-sol",
-          "gpt-5.6-terra"
+          "gpt-5.6-terra",
+          "gpt-5.6-luna",
+          "gpt-5.5"
         ],
         "maxRequestBytes": 524288000,
         "outputTokenParameter": "max_output_tokens",
@@ -109,25 +134,40 @@
           "codex-auto-review": "gpt-5.6-luna"
         },
         "modelSettings": {
+          "gpt-6.3-astra": {
+            "settingId": "response"
+          },
+          "gpt-6.2-astra": {
+            "settingId": "response"
+          },
+          "gpt-6.2-sol": {
+            "settingId": "response"
+          },
           "gpt-6.1-sol": {
             "settingId": "response"
           },
-          "gpt-6-luna": {
-            "settingId": "response"
-          },
-          "gpt-6-sol": {
+          "gpt-6.1-terra": {
             "settingId": "response"
           },
           "gpt-6-astra": {
             "settingId": "response"
           },
-          "gpt-5.6-luna": {
+          "gpt-6-sol": {
+            "settingId": "response"
+          },
+          "gpt-6-luna": {
             "settingId": "response"
           },
           "gpt-5.6-sol": {
             "settingId": "response"
           },
           "gpt-5.6-terra": {
+            "settingId": "response"
+          },
+          "gpt-5.6-luna": {
+            "settingId": "response"
+          },
+          "gpt-5.5": {
             "settingId": "response"
           }
         }

@@ -1,9 +1,30 @@
 {
-  "$schema": "./capacity.schema.json",
-  "$comment": "Foundryの初期配備候補。3環境とも配備時にGA版とSKUを選び、必要な最小容量で開始します。",
+  "$schema": "../../infra/config/capacity/capacity.schema.json",
+  "$comment": "3環境共通のFoundryモデル候補。配備時にGlobalStandardで提供されるGA版と容量を解決します。",
   "common": {
     "services": {
       "modelDeployments": [
+        {
+          "name": "gpt-6.3-astra",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-6.3-astra",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-6.2-astra",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-6.2-astra",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-6.2-sol",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-6.2-sol",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
         {
           "name": "gpt-6.1-sol",
           "foundry": "foundryLanguage",
@@ -12,16 +33,9 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
-          "name": "gpt-6-luna",
+          "name": "gpt-6.1-terra",
           "foundry": "foundryLanguage",
-          "modelName": "gpt-6-luna",
-          "modelFormat": "OpenAI",
-          "versionUpgradeOption": "NoAutoUpgrade"
-        },
-        {
-          "name": "gpt-6-sol",
-          "foundry": "foundryLanguage",
-          "modelName": "gpt-6-sol",
+          "modelName": "gpt-6.1-terra",
           "modelFormat": "OpenAI",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
@@ -33,9 +47,16 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
-          "name": "gpt-5.6-luna",
+          "name": "gpt-6-sol",
           "foundry": "foundryLanguage",
-          "modelName": "gpt-5.6-luna",
+          "modelName": "gpt-6-sol",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-6-luna",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-6-luna",
           "modelFormat": "OpenAI",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
@@ -50,6 +71,20 @@
           "name": "gpt-5.6-terra",
           "foundry": "foundryLanguage",
           "modelName": "gpt-5.6-terra",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-5.6-luna",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-5.6-luna",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-5.5",
+          "foundry": "foundryLanguage",
+          "modelName": "gpt-5.5",
           "modelFormat": "OpenAI",
           "versionUpgradeOption": "NoAutoUpgrade"
         },

@@ -28,6 +28,7 @@ from deployment.helpers.portal_authentication import prepare_secret
 from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt, model_catalog_availability
 from deployment.helpers.foundry_accounts import published_foundry_models
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.portal_gateway import configure_portal_callback_waf, require_appgw_backend_tls_ready
 from deployment.helpers.public_health_http import read_public_json
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
@@ -59,7 +60,7 @@ def group_scope(config):
     return f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
 
 
-def deployment_inputs(config, state, image_digest=None, *, workspace=None):
+def deployment_inputs(config, state, image_digest=None, *, workspace=None, foundry_receipt=None):
     """現在のinfraが保存した基盤出力から、今回の環境だけを参照する。"""
     if image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', image_digest):
         raise ValueError('Use an immutable sha256 image digest')
@@ -117,7 +118,8 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None):
         'clientId': authentication['clientId'], 'tenantId': tenant_id,
         'authIdentity': auth_identity,
         'apiAuthentication': api_authentication,
-        'modelAvailability': model_catalog_availability(published_foundry_models(config, state)),
+        'modelAvailability': model_catalog_availability(
+            published_foundry_models(config, publication_inventory(config, state, foundry_receipt))),
         'publicOrigin': 'https://' + config['portal']['publicHostName'],
         # 基盤の配備出力との一致を確認した公開ドメインを使い、共通購読キーは配備しません。
         'gatewayOrigin': gateway_origin,
@@ -374,7 +376,8 @@ def run_portal(args, config, workspace):
             {key: value['value'] for key, value in result.get('properties', {}).get('outputs', {}).items()})
     else:
         state = json.loads(Path(args.state_file).read_text(encoding='utf-8'))
-    values = deployment_inputs(config, state, args.image_digest, workspace=workspace)
+    values = deployment_inputs(config, state, args.image_digest, workspace=workspace,
+                               foundry_receipt=read_foundry_receipt(workspace))
     data, source_hash = (None, None) if args.image_digest else source_bundle()
     build_record = workspace.state / 'portal-build.json'
     transport = ArmTransport(config) if args.execute else None

@@ -28,6 +28,7 @@ from operations.common import OperationError, lock_environment
 ARTIFACTS = {
     "params": Path("params.local.json"),
     "foundation": Path("state/latest.json"),
+    "foundry": Path("state/foundry-deployment.json"),
     "federation": Path("state/credential-provider-federation.json"),
     "public-dns": Path("state/public-dns.json"),
 }

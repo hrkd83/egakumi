@@ -10,7 +10,7 @@ infra:
   path: infra
   module: main
 # upとprovisionは、どちらも共通基盤と公開証明書を準備します。
-# Entra登録後にGatewayとPortalをそれぞれの専用コマンドで配備します。
+# Foundryモデル・Gateway・Portalは、それぞれの専用コマンドで配備します。
 workflows:
   up:
     - azd: provision

@@ -50,7 +50,7 @@ Gateway／Portalの配備成功記録がなくても、固定IDと実資源の�
    ```
 
 3. 同じparams・azd環境で[基盤構築](../setup/05-build-infra.md)を実行し、新しいマネージドIDとAPIMの配備結果を照合する。
-4. 第05章の基盤の完了を確認したら、第06〜09章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#9-1-構築担当が登録に使う値を確認する)へ置き換える。[第10章](../setup/10-prepare-management-vm.md)で配備端末を確認し、[第11章のGateway配備](../setup/11-deploy-gateway.md)と[第12章のPortal配備](../setup/12-deploy-portal.md)でSQLユーザーとスキーマをそれぞれ初期化する。
+4. 第06〜09章に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/09-entra-graph.md#9-1-構築担当が登録に使う値を確認する)へ置き換える。[第10章](../setup/10-prepare-management-vm.md)で配備端末を確認する。新しい基盤の配備記録を使って[第11章でFoundryモデルを配備](../setup/11-deploy-foundry.md)し、Gateway と Portal の順にアプリを配備する。アプリごとの配備でSQLユーザーとスキーマを初期化する。 [Gateway配備](../setup/12-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/13-deploy-portal.md)
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 
@@ -72,7 +72,7 @@ providerのDELETE成功・一覧不在・親APIMの404・削除履歴の404だ�
 - ACA管理RGだけが残る場合はAzureの削除完了を確認し、同じparamsで`python3 scripts/deployment/lifecycle.py postdown --config "$DEPLOY_PARAMS_FILE"`を再実行する。
 - Key Vaultの完全削除が非同期で受け付けられた場合は、Azureが返す待機間隔に従って操作状態を読み、最後に対象の削除履歴の404も確認する。既定の待機枠は15分で、要求をその場で再送しない。上限・失敗で止まったら同じ入力と記録を保持し、操作と削除履歴の現在状態を確認してから再開する。
 - Log Analyticsのforce完全削除は通常処理に含めない。
-- モデル消失と利用枠・費用の反映は別に確認する。利用枠は次の`capacity`で再確認し、他環境の割当まで0にしない。
+- モデル消失と利用枠・費用の反映は別に確認する。利用枠は Microsoft Foundry の **Manage** → **Quota** で、他環境と共有する枠の残量を確認する。
 
 ### 一部の所有RGが残る、またはResourceGroupNotFoundで止まる場合
 

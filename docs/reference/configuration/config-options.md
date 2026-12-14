@@ -22,7 +22,7 @@ Portal認証とGateway OBOは基盤で作成した用途別マネージドIDの�
 ## 標準設定を調整する場合
 
 1. FirewallのSKU・IDPS、AppGW／APIM／VM等のSKUとゾーンを確認する。Firewallの全環境はPremiumで、IDPSはDeny（Alert and Deny）から開始する。
-2. [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) でモデル候補を確認し、API 正本の許可モデルと対応させる。版と SKU は [容量の事前確認](../../operations/deployment.md#容量の事前確認) の結果で確認する。
+2. [Foundryのモデル設定](../../../apps/foundry/models.json) で候補を確認し、API 正本の許可モデルと対応させる。版・SKU・容量は [Foundryの個別配備](../../tips/foundry-model-deployment.md#計画と配備) で確認する。
 3. 音声等の利用機能、WAF上限、回数制限、監査保持、削除保護、証明書更新の動作を確認する。通常HTTP／HTTPSの入口保護と、初期NSGの固定集合を確認する。
 4. 同じparamsでローカル検査し、整合を確認する。
 
@@ -107,9 +107,9 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
 | `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
-| `services.modelDeployments` | [初期候補28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応) | `foundry` で指定したアカウントへ、対象リージョンで選んだ SKU とその最新 GA 版を配備。実カタログ、配備数、利用枠を配備前に照合。 |
+| `services.modelDeployments` | [初期候補33モデル](../gateway/api-contracts.md#初期33モデルとapioperationの対応) | Foundry の個別配備で `foundry` のアカウントを選び、そのリージョンで提供される `GlobalStandard` の最新 GA 版を新規配備。実カタログ、配備数、利用枠を配備前に照合。 |
 
-初回はlanguageに12件、audioに5件、creativeに5件、workflowに6件を配備します。各Foundryの上限は32件です。手動配備を含めて配備先の残枠を確認します。
+初回候補はlanguageに17件、audioに5件、creativeに5件、workflowに6件です。各Foundryの上限は32件です。手動配備を含めて配備先の残枠を確認します。
 テキストPIIはlanguageのAzure Language API、TTSはaudioのAzure Speech API、文書OCRはdocumentのDocument Intelligence APIを使います。
 文書解析Gatewayは提供元のモデルIDを受け取り、モデルの利用可否を提供元へ任せます。Portal画面の標準選択肢は`prebuilt-read`・`prebuilt-layout`の2種類を維持し、Gatewayの受付とは分けて扱います。これらはDocument Intelligenceのサービスモデルであり、Foundryモデルの追加配備ではありません。Speech・Language・モデル配備の区分は
 [モデルと専用サービスの整理](../gateway/foundry-model-catalog.md#モデル配備とazureの専用サービス)を参照してください。
@@ -222,20 +222,20 @@ Foundryの本文トレースを使う場合は、本文の保存先と閲覧権�
 
 #### モデル配列の要素（services.modelDeployments[]）
 
-この表の短い名前は基盤で解決される `services.modelDeployments[]` 配下です。[初期候補28モデル](../gateway/api-contracts.md#初期28モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのサービス別config](../../../infra/config/capacity/foundry.json) で管理します。SKU・版・容量・利用枠名は基盤構築時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は配備結果で絞り込みます。
+この表の短い名前は実行時に解決される `services.modelDeployments[]` 配下です。[初期候補33モデル](../gateway/api-contracts.md#初期33モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのモデル設定](../../../apps/foundry/models.json) で管理します。版・容量・利用枠名は Foundry の個別配備時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は検証済みの配備結果で絞り込みます。
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
 | `name` | モデルごとの正式名。Decisionのみ`decision-1` | 実配備名。原則modelNameと一致させ、Microsoft形式だけ予約語回避の別名を許す。英数字開始、英数字・`_`・`.`・`-`の1〜64文字。 |
 | `foundry` | `foundryLanguage` | `foundryLanguage`はlanguage、`foundryAudio`はaudio、`foundryCreative`はcreative、`foundryWorkflow`はworkflow。モデルを呼ぶAPI定義の接続先も同じ値に揃える。 |
 | `modelName` | モデルごとの正式名 | カタログ上の正式モデル名。 |
-| `modelFormat` | OpenAI／Cohere／Black Forest Labs／Microsoft | 提供元の正式な大文字小文字。Claudeはazdの構築対象外。 |
-| `modelVersion` | 選定 SKU で提供される最新 GA 版 | 配備前に推論と SKU の提供終了日を照合し、選定した具体的な版を設定。 |
-| `skuName` | `DataZoneStandard` → `GlobalStandard` → `Standard` | 選択したリージョンで GA 版を提供している上位の PAYG 配備 SKU を構築時に設定。 |
+| `modelFormat` | OpenAI／Cohere／Black Forest Labs／Microsoft | 提供元の正式な大文字小文字。Claude の配備は[手動手順](../../operations/claude-messages.md)を使う。 |
+| `modelVersion` | `GlobalStandard` で提供される最新 GA 版 | 新規配備前に推論と SKU の提供終了日を照合し、選定した具体的な版を設定。 |
+| `skuName` | `GlobalStandard` | 標準の新規配備はこの SKU で使える GA 版がある候補を対象にする。 |
 | `versionUpgradeOption` | NoAutoUpgrade | 自動版更新を行わない。 |
 | `quotaUsageName` | 選んだ SKU の Azure カタログに記載された利用枠の識別子 | 同じ利用枠プールの配備は合算して検査。 |
 
-`azd up` は3環境共通で、新規配備の `capacity` をモデル・SKUごとの最小値から決定します。初期構築後は、承認済みクォータに合わせてMicrosoft Foundryポータルで配備容量を調整します。 [初期容量とクォータ](capacity/foundry.md) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+Foundry の個別配備は、クォータの空きと Azure の配備可能量の両方から `capacity` を決めます。既存配備では容量の増加を扱います。個別の明示的な容量変更は Microsoft Foundry ポータルで行います。 [初期容量とクォータ](capacity/foundry.md) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 ## 監査ログの設定
 

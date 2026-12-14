@@ -11,7 +11,7 @@ param(
     [string] $Environment,
 
     [Parameter(Mandatory)]
-    [ValidateSet('probe', 'params', 'foundation', 'federation', 'public-dns', IgnoreCase = $false)]
+    [ValidateSet('probe', 'params', 'foundation', 'foundry', 'federation', 'public-dns', IgnoreCase = $false)]
     [string] $Artifact,
 
     [ValidateNotNullOrEmpty()]

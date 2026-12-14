@@ -366,7 +366,7 @@ def _model_page_path(value: Any, collection_id: str) -> str:
         _error("model-list-unverified", "対象Foundryのモデル一覧の継続先を検証できません。", collection_id)
 
 
-def _model_inventory(transport: Transport, account_id: str) -> list[str]:
+def owned_model_deployments(transport: Transport, account_id: str) -> list[dict]:
     """Foundryの全ページからモデル配備を読み、対象外IDや循環する継続URLを拒否する。"""
     collection_id = account_id + "/deployments"
     next_page = collection_id + "?api-version=" + AI_ACCOUNT_API
@@ -386,13 +386,17 @@ def _model_inventory(transport: Transport, account_id: str) -> list[str]:
                 or parts[8].lower() != "deployments" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", parts[9])
                 or not _same(model.get("name"), parts[9])
                 or str(model.get("type", "")).lower() != "microsoft.cognitiveservices/accounts/deployments"
-                or resource_id.lower() in {value.lower() for value in deployments}):
+                or resource_id.lower() in {value["id"].lower() for value in deployments}):
                 _error("model-owner-mismatch", "モデル一覧に対象Foundry以外または不明な資源が含まれるため削除しません。", collection_id)
-            deployments.append(resource_id)
+            deployments.append(model)
         next_page = page.get("nextLink")
         if next_page is not None and not isinstance(next_page, str):
             _error("model-list-unverified", "モデル一覧の継続先を確認できません。", collection_id)
     return deployments
+
+
+def _model_inventory(transport: Transport, account_id: str) -> list[str]:
+    return [model["id"] for model in owned_model_deployments(transport, account_id)]
 
 
 def _delete_models_first(configuration: dict, current: dict, transport: Transport, *,

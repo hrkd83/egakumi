@@ -14,37 +14,80 @@
         <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200)">
           <set-variable name="gatewayPiiMaskDocuments" value="@(((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;documents&quot;]).Count)" />
           <set-variable name="gatewayPiiMaskProgress" value="{&quot;status&quot;:200,&quot;next&quot;:0,&quot;spans&quot;:[]}" />
-          <set-variable name="gatewayPiiMaskDeadline" value="@(DateTime.UtcNow.AddSeconds(60))" />
+          <set-variable name="gatewayPiiMaskDeadline" value="@(DateTime.UtcNow.AddSeconds(150))" />
+          <set-variable name="gatewayPiiMaskRetryUsed" value="@(false)" />
           <choose>
             <when condition="@((int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;] &gt; 0)">
-              <!-- 初回を含めて最大50バッチ。正常時だけ次のバッチへ進み、失敗した呼出しは再送しません。 -->
-              <retry count="49" interval="1" first-fast-retry="true" condition="@{
-                var progress = JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;]);
-                return (int)progress[&quot;status&quot;] == 200 &amp;&amp; (int)progress[&quot;next&quot;] &lt; (int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;]
-                  &amp;&amp; DateTime.UtcNow &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;];
-              }">
-                <send-request mode="new" response-variable-name="gatewayPiiMaskLanguageResponse" timeout="5" ignore-error="true">
-                  <set-url>__PII_MASKING_LANGUAGE_URL__</set-url>
-                  <set-method>POST</set-method>
-                  <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
-                  <set-body id="core-pii-masking-request">@{
+              <!-- 1組2バッチを連続処理し、最大25組で250文書まで検査します。成功時だけ次のバッチへ進みます。 -->
+              <retry count="24" interval="1" first-fast-retry="true" condition="@((bool)context.Variables[&quot;gatewayPiiMaskPending&quot;])">
+                <retry count="1" interval="1" first-fast-retry="true" condition="@((bool)context.Variables[&quot;gatewayPiiMaskPending&quot;])">
+                  <set-variable name="gatewayPiiMaskBatchSent" value="@(false)" />
+                  <!-- 一過性のタイムアウトだけ、要求全体で1回まで同じバッチを再検査します。 -->
+                  <retry id="core-pii-masking-language-retry" count="1" interval="1" first-fast-retry="false" condition="@{
+                    var response = context.Variables.GetValueOrDefault&lt;IResponse&gt;(&quot;gatewayPiiMaskLanguageResponse&quot;);
+                    return (bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;] &amp;&amp; !(bool)context.Variables[&quot;gatewayPiiMaskRetryUsed&quot;]
+                      &amp;&amp; DateTime.UtcNow.AddSeconds(1) &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;]
+                      &amp;&amp; (response == null || response.StatusCode == 408 || response.StatusCode == 504);
+                  }">
+                    <choose>
+                      <when condition="@(DateTime.UtcNow &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;])">
+                        <choose>
+                          <when condition="@((bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;])">
+                            <set-variable name="gatewayPiiMaskRetryUsed" value="@(true)" />
+                            <trace source="core-pii-masking" severity="information"><message>language-batch-retry</message></trace>
+                          </when>
+                        </choose>
+                        <set-variable name="gatewayPiiMaskBatchSent" value="@(true)" />
+                        <send-request mode="new" response-variable-name="gatewayPiiMaskLanguageResponse"
+                          timeout="@(Math.Max(1, Math.Min(15, (int)Math.Ceiling(((DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;] - DateTime.UtcNow).TotalSeconds))))" ignore-error="true">
+                          <set-url>__PII_MASKING_LANGUAGE_URL__</set-url>
+                          <set-method>POST</set-method>
+                          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                          <set-body id="core-pii-masking-request">@{
       __CORE_PII_MASKING_REQUEST_CSHARP__
-                  }</set-body>
-                  <authentication-managed-identity resource="https://cognitiveservices.azure.com" />
-                </send-request>
-                <!-- 成功した検出結果からマスク対象の範囲を集約し、全バッチの完了後に本文へ反映します。 -->
-                <set-variable id="core-pii-masking-apply" name="gatewayPiiMaskProgress" value="@{
+                          }</set-body>
+                          <authentication-managed-identity resource="https://cognitiveservices.azure.com" />
+                        </send-request>
+                      </when>
+                    </choose>
+                  </retry>
+                  <choose>
+                    <when condition="@((bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;])">
+                      <set-variable id="core-pii-masking-apply" name="gatewayPiiMaskProgress" value="@{
       __CORE_PII_MASKING_APPLY_CSHARP__
-                }" />
+                      }" />
+                    </when>
+                  </choose>
+                  <set-variable id="core-pii-masking-pending" name="gatewayPiiMaskPending" value="@{
+                    var progress = JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;]);
+                    return (int)progress[&quot;status&quot;] == 200 &amp;&amp; (int)progress[&quot;next&quot;] &lt; (int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;]
+                      &amp;&amp; DateTime.UtcNow &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;];
+                  }" />
+                </retry>
               </retry>
             </when>
           </choose>
-          <set-variable name="gatewayPiiMaskStatus" value="@{
+          <set-variable id="core-pii-masking-status" name="gatewayPiiMaskStatus" value="@{
             var progress = JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;]);
             var status = (int)progress[&quot;status&quot;];
             return status == 200 &amp;&amp; (int)progress[&quot;next&quot;] != (int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;] ? 503 : status;
           }" />
           <choose>
+            <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 503)">
+              <trace source="core-pii-masking" severity="error">
+                <message>@{
+                  var progress = JObject.Parse((string)context.Variables["gatewayPiiMaskProgress"]);
+                  var response = context.Variables.GetValueOrDefault&lt;IResponse&gt;("gatewayPiiMaskLanguageResponse");
+                  var deadline = (int)progress["status"] == 200;
+                  var reason = deadline ? "deadline" : (response == null ? "language-no-response" : "language-http-error");
+                  var summary = new JObject(new JProperty("reason", reason), new JProperty("completedDocuments", (int)progress["next"]),
+                    new JProperty("totalDocuments", (int)context.Variables["gatewayPiiMaskDocuments"]),
+                    new JProperty("languageRetryUsed", (bool)context.Variables["gatewayPiiMaskRetryUsed"]));
+                  if (!deadline &amp;&amp; response != null) { summary["languageStatus"] = response.StatusCode; }
+                  return summary.ToString(Newtonsoft.Json.Formatting.None);
+                }</message>
+              </trace>
+            </when>
             <!-- 検出0件や保持カテゴリだけの場合は、既存処理が準備した本文をそのまま使います。 -->
             <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200
               &amp;&amp; ((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;])[&quot;spans&quot;]).Count &gt; 0)">

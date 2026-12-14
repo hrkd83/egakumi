@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 
 from clients.entra_signin import read_protected_text
 from deployment.helpers.foundry_accounts import published_foundry_models
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.lifecycle import protected_json
 from operations.common import OperationContext
 
@@ -386,7 +387,8 @@ def main() -> int:
 
     models = (COMPLETION_MODEL,)
     if args.phase in ("corpus", "workflows", "tools"):
-        published = {item.get("name") for item in published_foundry_models(ctx.config, ctx.state)}
+        inventory = publication_inventory(ctx.config, ctx.state, read_foundry_receipt(ctx.workspace))
+        published = {item.get("name") for item in published_foundry_models(ctx.config, inventory)}
         candidates = (COMPLETION_MODEL, "gpt-6-sol", "gpt-5.6-sol", "gpt-6-luna", "gpt-6-astra")
         models = tuple(name for name in candidates if name in published)
         if not models:

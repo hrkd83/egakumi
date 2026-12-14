@@ -75,13 +75,9 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(sibling["name"], "[format('{0}/{1}', parameters('accountName'), parameters('projectName'))]")
         self.assertEqual(sibling["identity"], {"type": "SystemAssigned"})
         self.assertEqual(sibling["dependsOn"], ["[resourceId('Microsoft.CognitiveServices/accounts', parameters('accountName'))]"])
-        models, = [item for item in sibling_template["resources"] if item["type"] == "Microsoft.CognitiveServices/accounts/deployments"]
-        self.assertIn("[resourceId('Microsoft.CognitiveServices/accounts/projects', parameters('accountName'), parameters('projectName'))]",
-                      models["dependsOn"])
-        self.assertEqual(models["copy"]["mode"], "serial")
-        self.assertEqual(models["copy"]["batchSize"], 1)
-        count = NetworkArmExpression(models["copy"]["count"], sibling_template)
-        self.assertEqual(count.evaluate({"modelDeployments": []}), 0)
+        for foundation_template in (template, sibling_template):
+            self.assertFalse(any(item["type"] == "Microsoft.CognitiveServices/accounts/deployments"
+                                 for item in foundation_template["resources"]))
         audit, = [item for item in sibling_template["resources"] if item["properties"] == "[parameters('projectAuditProperties')]"]
         self.assertEqual(audit["scope"], "[resourceId('Microsoft.CognitiveServices/accounts/projects', parameters('accountName'), parameters('projectName'))]")
         projects = template["outputs"]["foundryProjects"]["value"]

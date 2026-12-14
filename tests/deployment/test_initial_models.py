@@ -6,6 +6,11 @@ from tests.support.configuration_fixtures import CORE, configuration, profile_op
 
 
 PROFILES = ("prod", "stg", "dev")
+CODEX_TEXT_MODELS = (
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-5.6-luna", "gpt-5.5",
+)
 
 
 class InitialModelTests(unittest.TestCase):
@@ -25,7 +30,7 @@ class InitialModelTests(unittest.TestCase):
                 self.assertEqual(len({model["name"].casefold() for model in models}), len(models))
 
     def test_model_version_sku_and_capacity_are_resolved_at_deployment(self):
-        catalog = json.loads((CORE / "infra/config/capacity/foundry.json").read_text(encoding="utf-8"))
+        catalog = json.loads((CORE / "apps/foundry/models.json").read_text(encoding="utf-8"))
         deployments = catalog["common"]["services"]["modelDeployments"]
         self.assertTrue(all(not {"capacity", "modelVersion", "skuName", "quotaUsageName"} & model.keys() for model in deployments))
         for model in self.models["prod"]:
@@ -42,6 +47,8 @@ class InitialModelTests(unittest.TestCase):
         capabilities = json.loads((CORE / "apps/api-gateway/model-capabilities.json").read_text(encoding="utf-8"))
         api_models = set()
         for operation in definition["authorization"]["operationConstraints"].values():
+            self.assertEqual(operation["allowedModels"][:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
+            self.assertEqual(list(operation["modelSettings"])[:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
             for constraint in (operation, *operation.get("profiles", [])):
                 api_models.update(constraint["allowedModels"])
         capability_models = {
@@ -49,8 +56,13 @@ class InitialModelTests(unittest.TestCase):
             if definition["name"] in entry["apiIds"]
         }
         self.assertEqual(capability_models, api_models)
+        self.assertEqual([
+            entry["modelId"] for entry in capabilities["entries"]
+            if definition["name"] in entry["apiIds"]
+        ][:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
         for name, models in self.models.items():
             with self.subTest(file=name):
+                self.assertEqual([model["name"] for model in models[:len(CODEX_TEXT_MODELS)]], list(CODEX_TEXT_MODELS))
                 deployment_names = {model["name"] for model in models}
                 self.assertTrue(api_models <= deployment_names)
 

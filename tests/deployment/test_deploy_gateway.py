@@ -513,6 +513,21 @@ class GatewayDeploymentTests(unittest.TestCase):
             self.assertEqual(plan['parameters']['brokerCpu'], '0.5')
             self.assertNotIn('brokerKey', plan['parameters'])
 
+    def test_gateway_reads_selected_foundry_receipt_with_named_foundation_deployment(self):
+        config, state = fixture()
+        with self.isolated_cli(config, state) as (arguments, observed):
+            workspace = local_paths(config, gateway.REPOSITORY)
+            receipt = {'status': 'deployed', 'foundryModels': [], 'skippedFoundryModels': []}
+            protected_json(workspace.state / 'foundry-deployment.json', receipt)
+            observed['run_json'].return_value = {'properties': {'provisioningState': 'Succeeded', 'outputs': {}}}
+            arguments.remove('--execute')
+            arguments.extend(('--deployment-name', 'synthetic-foundation'))
+            with mock.patch('deployment.helpers.configuration.load_configuration', return_value=config), \
+                 mock.patch.object(gateway, 'state_from_outputs', return_value=state):
+                self.assertEqual(gateway.main(arguments), 0)
+            self.assertEqual(observed['resolve_publication_configuration'].call_args.kwargs['foundry_receipt'], receipt)
+            observed['transport'].assert_not_called()
+
     def test_speech_waf_follows_api_publication_without_business_login(self):
         config, state = fixture()
         config['gateway']['authentication'].pop('credentialLogin')

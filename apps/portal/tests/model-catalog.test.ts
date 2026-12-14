@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { getDecisionModels, getEmbeddingModels, getImageGenerationModels, getModelCatalog, getRealtimeModels, getRerankModels, getSpeechModels, getTextGenerationModels } from "../lib/model-catalog.ts";
+import { buildTextGenerationRequest } from "../lib/model-integration.ts";
+import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
 
 const definitionDirectory = new URL("../../api-gateway/apis/", import.meta.url);
 
@@ -63,9 +65,62 @@ test("テキスト一覧は正本の許可モデルを網羅し、各モデル�
     ["gpt-6.1-sol", "responses-create", "max_output_tokens"],
   ]) assert.equal(models.find((model) => model.id === id && model.operationId === operationId)?.outputTokenParameter, parameter);
   assert.ok(models.every((model) => !Object.hasOwn(model, "profileId") && !Object.hasOwn(model, "settingId")));
-  assert.ok(models.every((model) => !/^gpt-5\.(?:4|5)(?:-|$)/.test(model.id)));
-  assert.ok(getModelCatalog().find((category) => category.id === "text")?.operations
-    .every((operation) => operation.models.every((model) => !/^gpt-5\.(?:4|5)(?:-|$)/.test(model))));
+});
+
+test("Codexの選択対象を掲載し、モデルを選んだResponsesの比較入力を保持する", () => {
+  const models = getTextGenerationModels();
+  const codexModels = [
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+  ];
+  for (const operationId of ["chat-completions", "responses-create"]) {
+    assert.deepEqual(models.filter((model) => model.operationId === operationId && codexModels.includes(model.id)).map(({ id }) => id),
+      codexModels);
+  }
+  for (const id of codexModels) {
+    assert.deepEqual(models.filter((model) => model.id === id).map((model) => model.operationId).sort(),
+      ["chat-completions", "responses-create"]);
+    const published = models.find((model) => model.id === id && model.operationId === "responses-create");
+    assert.ok(published);
+    for (const stream of [false, true]) {
+      const shared = { message: "合成の比較入力を処理してください。", stream };
+      const input = resolveTextPanelInput(models, {
+        modelId: id, operationId: "responses-create", maxOutputTokens: published.maxOutputTokens ?? undefined,
+      }, shared);
+      const selected = resolveTextModelVariant(models, input);
+      assert.ok(selected);
+      assert.equal(selected.id, id);
+      assert.equal(selected.operationId, "responses-create");
+      assert.equal(selected.providerId, "openai");
+      const body = buildTextGenerationRequest(selected, input);
+      assert.equal(body.model, id);
+      assert.equal(body.input, shared.message);
+      assert.equal(body.stream, stream);
+      assert.equal(body.store, false);
+      assert.equal("messages" in body, false);
+      assert.equal("max_output_tokens" in body, selected.maxOutputTokens !== null);
+    }
+  }
+});
+
+test("新しいCodexモデルも配備記録にある操作だけを表示し、見送りモデルを選択肢に残さない", async () => {
+  const original = process.env.PORTAL_MODEL_AVAILABILITY;
+  const deployed = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-5.5"];
+  process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+    "openai-inference-v1": { "responses-create": deployed },
+  } });
+  try {
+    const catalog = await import(new URL("../lib/model-catalog.ts?codex-deployed-models", import.meta.url).href) as typeof import("../lib/model-catalog.ts");
+    const models = catalog.getTextGenerationModels();
+    assert.deepEqual(models.map(({ id }) => id), deployed);
+    assert.ok(models.every(({ operationId }) => operationId === "responses-create"));
+    assert.deepEqual(catalog.getModelCatalog().flatMap(({ operations }) => operations.map(({ models }) => models)), [deployed]);
+    assert.ok(models.every(({ id }) => id !== "gpt-6.3-astra" && id !== "gpt-6.2-astra"));
+    assert.equal(resolveTextModelVariant(models, { modelId: "gpt-6.3-astra" })?.id, models[0].id);
+  } finally {
+    if (original === undefined) delete process.env.PORTAL_MODEL_AVAILABILITY;
+    else process.env.PORTAL_MODEL_AVAILABILITY = original;
+  }
 });
 
 test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、配列上限と入力用途を引き継ぐ", () => {

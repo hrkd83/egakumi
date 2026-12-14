@@ -85,7 +85,9 @@ with contextlib.redirect_stdout(messages), contextlib.redirect_stderr(messages):
     if configuration.main(["render", "--config", str(source), "--output", str(rendered)]) != 0:
         raise AssertionError("Fresh-clone public rendering failed: " + messages.getvalue())
 arm = lifecycle.parameters(normalized, "core")
-if arm["parameters"]["configuration"]["value"] != json.loads(rendered.read_text()):
+expected_arm = json.loads(rendered.read_text())
+expected_arm["services"].pop("modelDeployments")
+if arm["parameters"]["configuration"]["value"] != expected_arm:
     raise AssertionError("Rendered public configuration differs from the actual ARM arguments")
 arguments.write_text(json.dumps(arm), encoding="utf-8")
 print(json.dumps({"valid": True, "resourceStem": normalized["resourceStem"],
@@ -110,7 +112,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
                     "infra/modules/network/nsg/core-rules.json", "infra/modules/network/subnet-names.json",
                     "apps/api-gateway/waf-input-contracts.json", "apps/api-gateway/waf-data-exclusions.json",
                     "apps/api-gateway/apis/*.json", "apps/api-gateway/schemas/*.json", "apps/api-gateway/model-capabilities.json",
-                    "apps/api-gateway/public-bindings.json")
+                    "apps/api-gateway/public-bindings.json", "apps/foundry/models.json")
         for pattern in patterns:
             for source in CORE.glob(pattern):
                 target = self.root / source.relative_to(CORE)
@@ -121,8 +123,9 @@ class FreshCloneReadinessTests(unittest.TestCase):
 
     def standard_config_checksums(self):
         directory = self.root / "infra/config"
-        return {path.relative_to(directory): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in directory.rglob("*.json")}
+        catalog = self.root / "apps/foundry/models.json"
+        return {path.relative_to(self.root): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in (*directory.rglob("*.json"), catalog)}
 
     def assert_no_private_inputs(self):
         """既存端末の入力を持ち込まず、検査だけで秘密や状態を生成させない。"""
@@ -180,7 +183,9 @@ class FreshCloneReadinessTests(unittest.TestCase):
         public = json.loads(rendered.read_text())
         arm = json.loads(arguments.read_text())
         self.assertTrue(report["valid"])
-        self.assertEqual(arm["parameters"]["configuration"]["value"], public)
+        expected_arm = copy.deepcopy(public)
+        expected_arm["services"].pop("modelDeployments")
+        self.assertEqual(arm["parameters"]["configuration"]["value"], expected_arm)
         self.assertEqual(public["subscriptionId"], SUBSCRIPTION)
         self.assertEqual(public["tenantId"], TENANT)
         self.assertEqual(public["tenantId"], TENANT)

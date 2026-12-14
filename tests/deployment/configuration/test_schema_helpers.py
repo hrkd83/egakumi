@@ -46,10 +46,13 @@ class LocalSchemaHelperTests(unittest.TestCase):
                 options.validate(profile_options(profile, root))
         capacity_schema = schema_helpers.schema_path('capacity')
         capacity = schema_helpers.local_schema_validator({'$ref': capacity_schema.resolve().as_uri()})
-        for source in capacity_schema.parent.glob('*.json'):
+        catalog = root / 'apps/foundry/models.json'
+        for source in (*capacity_schema.parent.glob('*.json'), catalog):
             if source != capacity_schema:
                 with self.subTest(resource=source.stem):
-                    capacity.validate(json.loads(source.read_text(encoding='utf-8')))
+                    document = json.loads(source.read_text(encoding='utf-8'))
+                    self.assertEqual((source.parent / document['$schema']).resolve(), capacity_schema.resolve())
+                    capacity.validate(document)
 
     def test_unknown_http_https_file_and_relative_references_are_rejected_without_value_echo(self):
         references = (

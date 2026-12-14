@@ -5,13 +5,14 @@ import copy
 import json
 from pathlib import Path
 
-from .paths import STANDARD_CONFIG_DIRECTORY, STANDARD_CONFIG_PROFILES
+from .paths import REPOSITORY, STANDARD_CONFIG_DIRECTORY, STANDARD_CONFIG_PROFILES
 
 
 CAPACITY_FILES = (
-    "application-gateway", "apim", "firewall", "foundry", "azure-sql", "key-vault",
+    "application-gateway", "apim", "firewall", "azure-sql", "key-vault",
     "container-apps", "storage", "azure-monitor", "management-vm", "credential-manager",
 )
+FOUNDRY_CATALOG = Path("apps/foundry/models.json")
 # General Purpose provisioned, standard-series (Gen5).
 # https://learn.microsoft.com/azure/azure-sql/database/resource-limits-vcore-single-databases
 BROKER_SQL_MAX_DATA_GIB = {
@@ -116,19 +117,19 @@ def _apply_foundry_initial_capacity(common: dict) -> None:
     services = common.get("services")
     deployments = services.get("modelDeployments") if isinstance(services, dict) else None
     if not isinstance(deployments, list) or not deployments:
-        raise ValueError("foundry.json must supply services.modelDeployments")
+        raise ValueError("Foundry models.json must supply services.modelDeployments")
     for index, model in enumerate(deployments):
         if not isinstance(model, dict) or {"capacity", "modelVersion", "skuName", "quotaUsageName"} & model.keys():
-            raise ValueError(f"foundry.json services.modelDeployments[{index}] must define an unresolved model candidate")
-        # 内部の設定検査用の仮値。配備前に選んだSKUの最小容量へ置換します。
+            raise ValueError(f"Foundry models.json services.modelDeployments[{index}] must define an unresolved model candidate")
+        # 内部の設定検査用の仮値。実配備容量はFoundry配備時に解決します。
         model["capacity"] = 1
 
 
 def compose_capacity_options(source: Path, standard: dict, *, requested_capacity: object = None) -> dict:
     """標準プロファイルのサービス設定に、必須のparams容量を合成する。"""
+    standard_directory = source.parent.parts[-2:] == STANDARD_CONFIG_DIRECTORY.parts
     if "capacityProfile" not in standard:
-        if (source.parent.parts[-2:] == STANDARD_CONFIG_DIRECTORY.parts
-                and source.stem in STANDARD_CONFIG_PROFILES):
+        if standard_directory and source.stem in STANDARD_CONFIG_PROFILES:
             raise ValueError(f"Standard config {source.name} must declare its capacityProfile")
         return standard
     profile = standard["capacityProfile"]
@@ -140,9 +141,12 @@ def compose_capacity_options(source: Path, standard: dict, *, requested_capacity
     for name in CAPACITY_FILES:
         path = source.parent / "capacity" / f"{name}.json"
         fragment = _read_fragment(path)
-        if name == "foundry":
-            _apply_foundry_initial_capacity(fragment["common"])
         _merge(settings, fragment["common"], path.name)
         _merge(settings, fragment["profiles"][profile], path.name)
+    repository = source.parents[2] if standard_directory else REPOSITORY
+    catalog = _read_fragment(repository / FOUNDRY_CATALOG)
+    _apply_foundry_initial_capacity(catalog["common"])
+    _merge(settings, catalog["common"], FOUNDRY_CATALOG.as_posix())
+    _merge(settings, catalog["profiles"][profile], FOUNDRY_CATALOG.as_posix())
     _apply_requested_capacity(settings, requested_capacity, profile)
     return settings

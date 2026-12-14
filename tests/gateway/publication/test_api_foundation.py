@@ -88,7 +88,7 @@ class ApiFoundationBicepTests(unittest.TestCase):
         cls.main = compile_bicep('infra/main.bicep')
         cls.gateway = cls.main['variables']['gatewayPlan']
         cls.services = next(item for item in cls.main['resources']
-                            if 'modelDeployments' in item.get('properties', {}).get('parameters', {}))
+                            if 'apimSkuName' in item.get('properties', {}).get('parameters', {}))
 
     def value(self, expression, config):
         return DiscoveryExpression(expression, self.main['variables']).evaluate({'configuration': config})
