@@ -8,7 +8,7 @@ import { createPortalStore } from "../lib/portal-store.ts";
 test("初回は公開カタログ順でモデルを選び、対応する既定の方式を使う", () => {
   const text = getTextGenerationModels().filter((model) => model.providerId === "openai");
   const initial = resolveTextModelVariant(text, resolveTextPanelInput(text, undefined, createPortalStore().getState().textInput));
-  assert.equal(initial?.id, "gpt-6.1-sol");
+  assert.equal(initial?.id, "gpt-6.3-astra");
   assert.equal(initial?.operationId, "responses-create");
   assert.equal(resolveInitialModel([{ id: "z-latest" }, { id: "a-earlier" }])?.id, "z-latest");
 });

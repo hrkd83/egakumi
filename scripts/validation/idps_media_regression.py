@@ -36,6 +36,7 @@ import zlib
 
 from clients.integration_client import auth_headers, correlations, json_shape, synthetic_body
 from deployment.helpers.foundry_accounts import published_foundry_models
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.lifecycle import protected_json
 from operations.common import OperationContext, OperationError
 
@@ -438,7 +439,10 @@ def main() -> int:
         headers = auth_headers(bearer_file=ctx.workspace.checked(args.token_file))
         origin, subject = target_identity(ctx.config, headers, args.timeout)
         phases = PHASES if args.phase == "all" else (args.phase,)
-        models = {item["name"] for item in published_foundry_models(ctx.config, ctx.state)} if set(phases) & {"speech", "images"} else set()
+        models = set()
+        if set(phases) & {"speech", "images"}:
+            inventory = publication_inventory(ctx.config, ctx.state, read_foundry_receipt(ctx.workspace))
+            models = {item["name"] for item in published_foundry_models(ctx.config, inventory)}
         evidence = ctx.workspace.checked(ctx.workspace.root / "evidence" / f"chapter-13-idps-media-{args.phase}-{args.label}.json")
         probe = Probe(origin, headers, args.timeout)
         handlers = {"document": document_cases, "speech": lambda current: speech_cases(current, models),

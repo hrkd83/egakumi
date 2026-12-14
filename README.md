@@ -30,7 +30,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundry、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。基盤構築後にAPI・Credential・Portal・Graph用の4アプリをEntraに登録します。フェデレーション資格情報の照合と配備端末の準備が完了してから、Gateway・Portal本体を配備します。 [FoundryとDocument Intelligenceの配置](docs/reference/configuration/capacity/foundry.md)
+**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。第06〜09章でEntraアプリを登録し、第10章で管理VMを準備します。第11章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/11-deploy-foundry.md)
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -38,19 +38,20 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
-| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤、両アプリのDB、Private Endpoint、用途別マネージドIDを準備 |
+| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
 | 06 | [egakumi-apiを登録](docs/setup/06-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
 | 07 | [egakumi-credentialを登録](docs/setup/07-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 08 | [egakumi-portalを新規登録](docs/setup/08-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
 | 09 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/09-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
 | 10 | [管理VMでアプリ配備を準備する](docs/setup/10-prepare-management-vm.md) | DBA本人の接続、配備ツール、保護ファイルの引継ぎとSQL Private Endpointへの経路を確認 |
-| 11 | [Gatewayを個別配備する](docs/setup/11-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 12 | [Portalを個別配備する](docs/setup/12-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 13 | [初回構築を受け入れる](docs/setup/13-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 11 | [Foundryモデルを個別配備する](docs/setup/11-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
+| 12 | [Gatewayを個別配備する](docs/setup/12-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
+| 13 | [Portalを個別配備する](docs/setup/13-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
+| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第12章の配備後に確認します。
+基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第13章の配備後に確認します。
 
 Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` を使います。基盤の監査ログはAzure Monitorへ集約します。 [テナントの設定](docs/setup/04-params.md#azureとentraのテナント指定)
 
@@ -79,7 +80,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
 | `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
 
-RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/12-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/13-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 
@@ -96,7 +97,7 @@ RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します
 | 永続化・運用 | 共用SQLサーバー内のPortal／credentials DB、管理VMとディスク、Key Vault、LAW／App Insights、ログexport、監査Storageと保持・複製、アラート・通知 |
 | 基盤外の共有資源 | 公開DNS・ドメイン、企業ハブ・ExpressRoute／VPN・中央DNS等、採用する共有資源 |
 
-App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.example.json)・[stg](params/stg.example.json)・[dev](params/dev.example.json)の公開paramsに標準値を記入しています。全環境でFoundryモデルを最小容量で新規配備し、構築後の容量は承認済みクォータに合わせてMicrosoft Foundryポータルで調整します。 [モデル設定](infra/config/capacity/foundry.json) · [SKU・保護設定](infra/config/) · [配備容量の変更手順](docs/operations/foundry.md#容量だけを変更する)
+App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.example.json)・[stg](params/stg.example.json)・[dev](params/dev.example.json)の公開paramsに標準値を記入しています。Foundryモデルは、対象サブスクリプションのクォータ残量と Azure の配備可能量を個別配備時に照合して容量を決めます。 [モデル設定](apps/foundry/models.json) · [SKU・保護設定](infra/config/) · [Foundryの容量とクォータ](docs/reference/configuration/capacity/foundry.md)
 
 [本番の概算月額](docs/reference/configuration/production-running-cost.md)を基に、導入・変更時には対象リージョンの単価と利用量で見積もり、稼働後は対象Subscriptionの利用額と照合します。撤去後も保護・保持により残るデータや共有資源の費用を確認します。
 
@@ -107,6 +108,7 @@ App Gateway・APIM・Broker・Broker SQLの容量は、[prod](params/prod.exampl
 - [API・認証・モデル・音声・証明書の仕様](docs/reference/architecture/platform.md)：公開APIの契約と運用上の動作を確認します。
 - [通信要件とネットワーク設計](docs/reference/architecture/network-communication-requirements.md)：業務・保守・Azure基盤通信、[NSGの全規則と判断](docs/reference/architecture/network-security-design.md)、[Firewallの全規則と判断](docs/reference/architecture/firewall-policy-design.md)、[検証と実証結果の管理](docs/testing/network-security-validation.md)を対応付けます。
 - [Foundryモデルカタログ](docs/reference/gateway/foundry-model-catalog.md)：初回に配備するモデルと選定時の確認先を参照します。
+- [TIPS: Foundryモデルを配備・更新する](docs/tips/foundry-model-deployment.md) — 初回配備、増枠、稼働中のモデルの版変更と終了を確認します。
 - 独立VNetで初回構築と受入を終えた後、必要な場合はハブ側の出口FW、DNS、Private DNSゾーン、経路伝搬を変更します。 [構築後に企業ハブへ接続する（任意）](docs/tips/hub-spoke.md)
 - 会社の踏み台を使う場合は、管理VMのプライベートIPへの到達性に応じて接続方法を選びます。 [企業の踏み台への切替](docs/tips/management-jump-host.md)
 - Windows管理VMの保守は、承認済み踏み台から作業担当者のEntra IDでRDP接続します。 [BastionからWindows管理VMに接続する手順](docs/tips/bastion-entra-rdp.md)

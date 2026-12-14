@@ -11,8 +11,15 @@ FOUNDRY_ACCOUNT_SUFFIXES = {
 }
 FOUNDRY_ACCOUNT_KEYS = tuple(FOUNDRY_ACCOUNT_SUFFIXES)
 FOUNDRY_DEPLOYMENT_LIMIT = 32
-FOUNDRY_STANDARD_SKUS = ("DataZoneStandard", "GlobalStandard", "Standard")
-FOUNDRY_SKIP_REASONS = ("model-not-listed", "no-ga-version", "configured-sku-not-listed")
+MAX_MODEL_CAPACITY = 2_147_483_647
+FOUNDRY_INITIAL_SKU = "GlobalStandard"
+# 既存の配備記録と明示的な運用で扱う SKU。標準初期配備には FOUNDRY_INITIAL_SKU を使う。
+FOUNDRY_STANDARD_SKUS = ("DataZoneStandard", FOUNDRY_INITIAL_SKU, "Standard")
+FOUNDRY_SKIP_REASONS = (
+    "model-not-listed", "no-ga-version", "configured-sku-not-listed", "configured-version-not-listed", "ga-unverified",
+    "quota-unverified", "insufficient-quota", "deployment-capacity-unverified",
+    "insufficient-deployment-capacity", "deployment-limit-reached",
+)
 DOCUMENT_ACCOUNT_KEY = "documentIntelligence"
 # The Private Endpoint suffixes are independent of the account name prefixes.
 AI_ACCOUNT_SUFFIXES = {**FOUNDRY_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY: "-document"}
@@ -50,9 +57,10 @@ def published_foundry_models(config: dict, state: dict) -> list[dict]:
                 or ("modelVersion" in candidate and model["modelVersion"] != candidate["modelVersion"])
                 or model.get("skuName") not in FOUNDRY_STANDARD_SKUS
                 or ("skuName" in candidate and model["skuName"] != candidate["skuName"])
-                or type(model.get("capacity")) is not int or not 1 <= model["capacity"] <= 100000
-                or not isinstance(model.get("quotaUsageName"), str)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", model["quotaUsageName"])):
+                or type(model.get("capacity")) is not int or not 1 <= model["capacity"] <= MAX_MODEL_CAPACITY
+                or ("quotaUsageName" in model and (
+                    not isinstance(model["quotaUsageName"], str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", model["quotaUsageName"])))):
             raise ValueError("A resolved Foundry deployment does not match the configured model catalog")
     for item in skipped:
         if (not isinstance(item, dict) or set(item) != {"name", "reason"}

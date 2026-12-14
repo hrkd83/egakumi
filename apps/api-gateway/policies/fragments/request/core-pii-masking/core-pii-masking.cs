@@ -115,12 +115,14 @@ return new JObject(new JProperty("kind", "PiiEntityRecognition"),
 // BEGIN apply
 var invalid = "{\"status\":502}";
 var response = context.Variables.GetValueOrDefault<IResponse>("gatewayPiiMaskLanguageResponse");
-if (response == null || response.StatusCode == 429 || response.StatusCode == 504) { return "{\"status\":503}"; }
+var progress = JObject.Parse((string)context.Variables["gatewayPiiMaskProgress"]);
+if (response == null || response.StatusCode == 408 || response.StatusCode == 429 || response.StatusCode == 504) {
+  return new JObject(new JProperty("status", 503), new JProperty("next", (int)progress["next"])).ToString(Newtonsoft.Json.Formatting.None);
+}
 if (response.StatusCode == 413) { return "{\"status\":413}"; }
 if (response.StatusCode != 200) { return invalid; }
 try {
   var prepared = JObject.Parse((string)context.Variables["gatewayPiiMaskPrepared"]);
-  var progress = JObject.Parse((string)context.Variables["gatewayPiiMaskProgress"]);
   var batch = ((JArray)prepared["documents"]).Skip((int)progress["next"]).Take(5).ToArray();
   var reply = response.Body.As<JObject>();
   var results = reply?["results"] as JObject;

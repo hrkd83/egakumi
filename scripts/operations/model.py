@@ -21,7 +21,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deployment.helpers import capacity
-from deployment.helpers.foundry_accounts import concrete_model_version, model_account, published_foundry_models
+from deployment.helpers.foundry_accounts import FOUNDRY_INITIAL_SKU, concrete_model_version, model_account, published_foundry_models
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.paths import STANDARD_CONFIG_PROFILES
 from operations.common import OperationContext, OperationError, poll_delay
 
@@ -165,18 +166,23 @@ def operate(context, name: str, intent: str, *, model_version: str | None = None
     row = rows[0]
     automatic = "skuName" not in row
     if automatic:
-        inventory = context.state.get("foundryModels")
+        foundry_receipt = read_foundry_receipt(context.workspace)
+        inventory_state = publication_inventory(context.config, context.state, foundry_receipt)
+        inventory = inventory_state.get("foundryModels")
         if not isinstance(inventory, list):
             raise OperationError("The verified Foundry deployment inventory is missing or malformed")
-        recorded = [item for item in inventory
-                    if isinstance(item, dict) and item.get("name") == name]
-        if len(recorded) != 1:
-            raise OperationError("This model has no verified Foundry SKU; use the foundation capacity check and deployment first")
-        try:
-            selected, = published_foundry_models({"services": {"modelDeployments": [row]}}, {"foundryModels": recorded})
-        except ValueError as error:
-            raise OperationError(str(error)) from None
-        row = selected
+        recorded = [item for item in inventory if isinstance(item, dict) and item.get("name") == name]
+        if len(recorded) == 1:
+            try:
+                row, = published_foundry_models({"services": {"modelDeployments": [row]}}, {"foundryModels": recorded})
+            except ValueError as error:
+                raise OperationError(str(error)) from None
+        elif (not recorded and foundry_receipt is not None and model_version is not None
+              and any(item["name"] == name for item in inventory_state["skippedFoundryModels"])):
+            # Explicit version recovery still verifies the live identity, policy, and target GA version.
+            row = {**row, "skuName": FOUNDRY_INITIAL_SKU}
+        else:
+            raise OperationError("This model has no verified Foundry SKU; run the Foundry deployment first")
     if model_version is not None:
         row = {**row, "modelVersion": model_version}
     account = context.service_id(model_account(row))
@@ -222,7 +228,7 @@ def operate(context, name: str, intent: str, *, model_version: str | None = None
                 raise OperationError("The requested model version could not be verified as GA on the current SKU") from None
         desired = _writable(current)
         if context.config.get("capacityProfile") in STANDARD_CONFIG_PROFILES:
-            # 標準環境は配備後の割当をポータルで管理する。版を変える場合も実配備の値を引き継ぐ。
+            # 標準環境の版変更は、個別配備で確定した現在の容量を引き継ぐ。
             actual_capacity = desired["sku"].get("capacity")
             if type(actual_capacity) is not int or actual_capacity < 1:
                 raise OperationError("The existing model capacity could not be verified")
@@ -235,6 +241,15 @@ def operate(context, name: str, intent: str, *, model_version: str | None = None
             # 仕様上書込可能な値はPUTでも保持する。読戻しでは稼働容量と設定上限を分ける。
             body["properties"]["currentCapacity"] = properties["currentCapacity"]
     changed = current is None or _writable(current) != desired
+    return submit_model_change(context, target, intent, observed, desired, method, body,
+                               changed=changed, execute=execute, sleep=sleep, monotonic=monotonic, timeout=timeout)
+
+
+def submit_model_change(context, target: str, intent: str, observed: dict, desired: dict, method: str, body: dict,
+                        *, changed: bool, execute: bool, sleep=time.sleep, monotonic=time.monotonic,
+                        timeout: float = 900) -> dict:
+    """Submit one checked change, never replay its request, and verify the final settings."""
+    current = observed.get("body") if observed["statusCode"] == 200 else None
     etag = _etag(observed)
     receipt = {"status": "planned", "resourceId": target, "intent": intent,
                "method": method, "changed": changed, "before": _summary(current),

@@ -87,6 +87,9 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         source.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
         (self.root / "infra/config/dev.json").write_bytes((core / "infra/config/dev.json").read_bytes())
         shutil.copytree(core / "infra/config/capacity", self.root / "infra/config/capacity")
+        catalog = self.root / "apps/foundry/models.json"
+        catalog.parent.mkdir(parents=True)
+        shutil.copyfile(core / "apps/foundry/models.json", catalog)
         return source
 
     def test_validate_rejects_reused_ids_and_incomplete_app_registrations(self):

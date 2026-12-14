@@ -2,19 +2,19 @@
 
 [3環境の初期配備値](../environment-capacity.md)
 
-初期配備の候補28件は、サービス別 config の `modelDeployments` で配備名・モデル名・形式・配備先を管理する。`prod`・`stg`・`dev` は、対象サブスクリプションと `foundryLocation` の `AIServices`／`S0` カタログを照会する。新規配備では、一般提供（GA）版のある SKU を `DataZoneStandard`、`GlobalStandard`、`Standard` の順で選ぶ。その SKU 内で最新の GA 版を選び、Azure が許可する最小の正の容量で配備する。処理場所の範囲は選ばれた配備種別に従う。 [Foundryのサービス別config](../../../../infra/config/capacity/foundry.json) · [Microsoftの配備種別](https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/deployment-types)
+初期配備の候補33件は、`apps/foundry/models.json` の `common.services.modelDeployments` で配備名・モデル名・形式・配備先を管理する。Foundry の個別配備は `prod`・`stg`・`dev` 共通で、対象サブスクリプションと `foundryLocation` の `AIServices`／`S0` カタログを照会する。標準の新規配備には `GlobalStandard` の最新 GA 版と `NoAutoUpgrade` を使う。処理場所の範囲は Global Standard の仕様に従う。 [Foundryのモデル設定](../../../../apps/foundry/models.json) · [Microsoftの配備種別](https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/deployment-types)
 
-新規配備の対象は、カタログで `GenerallyAvailable` と確認でき、モデルの推論・SKU の提供が終了していない版。選んだ SKU に該当する版が1つならその版を採用し、複数なら日付形式は日付順、整数形式は数値順で選ぶ。複数の版を比較できない場合は、候補を記録して構築を止める。 [Foundryのライフサイクル](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements#programmatic-methods-to-check-model-lifecycle-and-deprecation) · [Azureのモデル一覧](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#accountmodel)
+新規配備の対象は、カタログで `GenerallyAvailable` と確認でき、モデルの推論・`GlobalStandard` の提供が終了していない版。対象の版が1つならその版を採用し、複数なら日付形式は日付順、整数形式は数値順で選ぶ。採用できる版を確認できない新規候補は理由を記録して見送る。 [Foundryのライフサイクル](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements#programmatic-methods-to-check-model-lifecycle-and-deprecation) · [Azureのモデル一覧](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#accountmodel)
 
-カタログを最後まで取得し、対象のモデルが一覧にないか、対象 SKU で使える GA 版がないと確認できた場合は、その候補だけをスキップする。カタログを取得できない場合、必要な情報が欠けている場合、選んだ版・SKU の最小容量やクォータ・配備可能量を確保できない場合は、構築を止める。手動配備を含む既存配備と新規配備をアカウントごとに数え、32件の上限と照合する。同じ利用枠の消費量はアカウントをまたいで合算する。 [容量の事前確認](../../../operations/deployment.md#容量の事前確認) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region) · [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list)
+取得したカタログで新規モデルの有効な GA 版が見つからない場合、クォータと配備可能量から最小容量を確認できない場合、アカウントの配備数が上限の32件に達した場合は、該当する新規候補をスキップし、確認できた候補の処理を続ける。アカウントごとの配備数とクォータ使用量には、手動配備と標準候補から外して Azure に残っている配備も含める。Foundry アカウントの所有や既存配備の識別情報を照合できない場合は、個別配備を止める。 [Foundryモデルの配備計画](../../../tips/foundry-model-deployment.md#計画と配備) · [Foundryの配備数上限](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#resource-limits-per-azure-subscription-per-region)
 
-構築後は、モデルを使う環境に割り当てられたクォータと必要な処理量を見て、Microsoft Foundryポータルで配備ごとの容量を設定する。この運用上の割当でGatewayの上流を検証する。 [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
+容量の配分では、Azure が報告するクォータ残量と対象モデル・版・SKU の配備可能量の両方を使う。アカウント間で共有する利用枠は合算し、新規候補に配備名順で最小容量を割り当てる。残りは配備名順に利用可能な上限まで配分する。TPM や RPM など、各 SKU が使う割当単位に従う。反映中に残量が減った場合は、当初の計画を上限として容量を引き下げる。 [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list) · [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
 
-基盤を再実行すると、正常な既存配備の版・SKU・容量を Azure から読み戻して維持する。配備時に具体的な版と `NoAutoUpgrade` を指定する。Gateway と Portal は基盤で確認した配備記録からモデルを参照する。表の件数は初期候補数で、実際の配備件数は提供状況によって決まる。 [Foundryのモデル版管理](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/model-versions)
+Foundry の個別配備では、正常な同名の `GlobalStandard` 配備を照合し、増枠の根拠を確認できた既存配備は残量の範囲で増枠する。追加容量を確認できないときや、既存の廃止予定版で安全に増枠できないときは稼働中の版・容量を維持する。同じアカウントに別 SKU の同名配備がある場合は、利用先を確認して明示的に置き換える。Gateway と Portal は `state/foundry-deployment.json` にある検証済みの配備を参照する。表の件数は初期候補数で、実際の配備件数は提供状況によって決まる。 [既存配備の手動置換](../../../operations/foundry.md#既存の標準候補をglobalstandardへ置き換える) · [Foundryのモデル版管理](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/model-versions)
 
 | 用途 | 論理キー | Azureリソース名 | 初期候補とAPI |
 | --- | --- | --- | --- |
-| 言語 | `foundryLanguage` | `aif-<stem>-language` | 12件。Chat Completions、Responses、組み込みのテキストPII。Claude Messagesは手動追加 |
+| 言語 | `foundryLanguage` | `aif-<stem>-language` | 17件。Chat Completions、Responses、組み込みのテキストPII。Claude Messagesは手動追加 |
 | 音声 | `foundryAudio` | `aif-<stem>-audio` | 5件。Live、Realtime、文字起こし。SpeechとVoice LiveのサービスAPIも接続 |
 | クリエイティブ | `foundryCreative` | `aif-<stem>-creative` | 5件。GPT Image・FLUXによる画像の生成・編集 |
 | 検索・判定 | `foundryWorkflow` | `aif-<stem>-workflow` | 6件。Embedding 3件、Rerank 2件、Decision 1件 |

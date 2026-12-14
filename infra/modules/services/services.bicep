@@ -45,8 +45,6 @@ param vaultSkuName string = 'standard'
 param vaultRetentionDays int = 90
 @description('Key Vault の完全削除保護を有効にするか。一度有効にすると保持期間中は無効化できません。')
 param vaultPurgeProtection bool = true
-@description('新規配備するモデル名・版・SKU・容量。正式な初回構築では配備前に確認した最小値を使います。')
-param modelDeployments array = []
 @description('用途別 Foundry プロジェクトの表示名の共通部分。')
 param projectDisplayName string = 'egakumi'
 @description('用途別 Foundry プロジェクトの共通の説明。')
@@ -126,21 +124,6 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   properties: { displayName: '${projectDisplayName} (language)', description: projectDescription }
 }
 
-// 新規モデルを順番に配備。正式手順の再実行では、事前検査で照合した既存配備を入力から除きます。
-// 版は明示して、設定外の自動版上げを防ぎます。
-@batchSize(1)
-resource models 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for model in filter(modelDeployments, item => (item.?foundry ?? 'foundryLanguage') == 'foundryLanguage'): {
-  parent: foundryLanguage
-  name: model.name
-  sku: { name: model.skuName, capacity: model.capacity }
-  properties: {
-    model: { format: model.modelFormat, name: model.modelName, version: model.modelVersion }
-    versionUpgradeOption: model.versionUpgradeOption
-  }
-  dependsOn: [project]
-}]
-
-// 音声・クリエイティブ・検索と判定のモデルを、それぞれのアカウント内で順番に配備します。
 var additionalFoundries = [
   { key: 'foundryAudio', suffix: 'audio' }
   { key: 'foundryCreative', suffix: 'creative' }
@@ -156,7 +139,6 @@ module modelFoundries './model-foundry.bicep' = [for account in additionalFoundr
     location: foundryLocation
     tags: tags
     accountProperties: foundryAccountProperties
-    modelDeployments: filter(modelDeployments, model => (model.?foundry ?? 'foundryLanguage') == account.key)
     auditProperties: diagnosticSettingProperties['foundry-${account.suffix}-logs']
     usageProperties: diagnosticSettingProperties['foundry-${account.suffix}-usage']
     projectAuditProperties: diagnosticSettingProperties['foundry-${account.suffix}-project-logs']

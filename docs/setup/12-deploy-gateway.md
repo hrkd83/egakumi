@@ -1,8 +1,8 @@
-# 11. Gatewayを個別配備する
+# 12. Gatewayを個別配備する
 
-前：[10. 管理VMでアプリ配備を準備](10-prepare-management-vm.md) · [README](../../README.md) · 次：[12. Portalの個別配備](12-deploy-portal.md)
+前：[11. Foundryモデルを個別配備](11-deploy-foundry.md) · [README](../../README.md) · 次：[13. Portalの個別配備](13-deploy-portal.md)
 
-基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
+第11章で確認した Foundry の配備結果を使って Gateway の公開対象を決める。基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
 | `apps` 配下の資材 | Gateway個別配備での役割 |
 | --- | --- |
@@ -30,6 +30,8 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 ## 3. 基盤とDBAの配備経路を確認する
 
 [基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、対象SQLサーバー・`credentials` DB・Private Endpoint・マネージドIDが揃っていることを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
+
+Gateway の実行端末に、第11章で確認した `state/foundry-deployment.json` が揃っていることを確認する。 [Foundryの配備記録と引き継ぎ](11-deploy-foundry.md#11-3-配備記録を確認して引き継ぐ)
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
@@ -73,7 +75,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 
 初回配備とステージ開始前の再試行では、APIMが作成した既定のEcho APIを読み取りで確認する。対象APIMの初期リビジョンだけを許容し、業務APIの配備が確認できてから既存のサンプル整理処理を実行する。[Microsoft Learnの既定Echo APIの例](https://learn.microsoft.com/en-us/azure/api-management/how-to-deploy-self-hosted-gateway-kubernetes-opentelemetry#generate-and-consume-the-opentelemetry-metrics)
 
-標準 API の正本から、基盤の `foundryModels` で確認したモデルに対応する操作を選ぶ。モデルが未提供の操作は計画から外れ、Graph・Speech・文書解析など独立したサービスの操作は残る。実行時は、公開前にモデルの配備先・版・SKU を Azure から読み戻す。計画と反映は個別コマンドの `--execute` で区別する。
+標準 API の正本から、`state/foundry-deployment.json` で確認したモデルに対応する操作を選ぶ。新規モデルの配備を見送った場合、そのモデルの配備を必要とする操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。実行時は、公開前にモデルの配備先・版・SKU を Azure から読み戻す。計画と反映は個別コマンドの `--execute` で区別する。
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 

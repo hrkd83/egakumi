@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog.standard_apis import infrastructure_api_definitions
 from deployment.helpers.foundry_accounts import published_foundry_models
+from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from operations import waf_policy
 from operations.common import OperationContext, OperationError
 
@@ -27,7 +28,8 @@ def run(context: OperationContext, *, scope: str = "all",
         raise OperationError("Select a Gateway or Portal WAF scope")
     config = context.config
     if "gateway" in scopes and config.get("apiDefinitions") == []:
-        models = published_foundry_models(config, context.state)
+        inventory = publication_inventory(config, context.state, read_foundry_receipt(context.workspace))
+        models = published_foundry_models(config, inventory)
         config = {**config, "infrastructureApiDefinitions": infrastructure_api_definitions([], foundry_models=models)}
     data = waf_policy.load_manifest(manifest or waf_policy.MANIFEST)
     if execute:

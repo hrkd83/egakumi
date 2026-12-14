@@ -69,11 +69,53 @@ public static class InferenceMaskingFixture {
     public static string Prepare(Context context) { __PREPARE__ }
     public static string RequestBody(Context context) { __REQUEST__ }
     public static string Apply(Context context) { __APPLY__ }
+    public static bool Pending(Context context) { __PENDING__ }
+    public static bool RetryLanguage(Context context) { __RETRY_LANGUAGE__ }
+    public static bool CanSend(Context context) { __CAN_SEND__ }
+    public static int Status(Context context) { __STATUS__ }
+    public static int Timeout(Context context) { __TIMEOUT__ }
+    public static string FailureSummary(Context context) { __FAILURE_SUMMARY__ }
     public static bool RewriteBody(Context context) { __REWRITE_BODY__ }
     public static string Output(Context context) { __OUTPUT__ }
 
     static JObject PlainObject(string raw) {
         return JsonConvert.DeserializeObject<JObject>(raw, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None });
+    }
+
+    static void SendLanguage(Context context, JObject sample, JArray languageRequests) {
+        var mode = languageRequests.Count >= ((int?)sample["successfulBatches"] ?? 0)
+            ? ((string)sample["languageResult"] ?? "normal") : "no-entities";
+        var planned = sample["languageResults"] as JArray;
+        if (planned != null && languageRequests.Count < planned.Count) { mode = (string)planned[languageRequests.Count]; }
+        var request = PlainObject(RequestBody(context));
+        languageRequests.Add(request);
+        var documents = new JArray(((JArray)request["analysisInput"]["documents"]).OfType<JObject>().Select(document => {
+            var offset = mode == "argument-value" ? ((string)document["text"]).IndexOf("Name", StringComparison.Ordinal) : 0;
+            var entities = sample["entities"]?.DeepClone() ?? new JArray(new JObject(
+                new JProperty("category", "Email"), new JProperty("offset", offset), new JProperty("length", 4)));
+            return new JObject(new JProperty("id", document["id"]), new JProperty("warnings", new JArray()),
+                new JProperty("entities", entities));
+        }));
+        var errors = new JArray();
+        if (mode == "wrong-document-id") { documents[0]["id"] = "other-document"; }
+        if (mode == "missing-document") { documents.RemoveAt(0); }
+        if (mode == "malformed-entity") { documents[0]["entities"][0]["offset"] = -1; }
+        if (mode == "document-truncated") { ((JArray)documents[0]["warnings"]).Add(new JObject(new JProperty("code", "DocumentTruncated"))); }
+        if (mode == "document-error") { errors.Add(new JObject(new JProperty("id", documents[0]["id"]))); }
+        if (mode == "no-entities") {
+            foreach (var document in documents.OfType<JObject>()) { document["entities"] = new JArray(); }
+        }
+        var version = mode == "wrong-version" ? "unknown-version" : "2026-05-01";
+        var body = new JObject(new JProperty("kind", "PiiEntityRecognitionResults"),
+            new JProperty("results", new JObject(new JProperty("modelVersion", version),
+                new JProperty("errors", errors), new JProperty("documents", documents))));
+        if (mode == "no-response") { context.Variables.Remove("gatewayPiiMaskLanguageResponse"); }
+        else {
+            context.Variables["gatewayPiiMaskLanguageResponse"] = new Response {
+                StatusCode = mode == "throttled" ? 429 : (Int32.TryParse(mode, out var code) ? code : 200),
+                Body = new Body { Data = body.ToString(Formatting.None) }
+            };
+        }
     }
 
     static void ProcessBody(Context context, JObject sample, JObject result) {
@@ -86,46 +128,34 @@ public static class InferenceMaskingFixture {
         var languageRequests = new JArray();
         result["languageRequests"] = languageRequests;
         var count = ((JArray)prepared["documents"]).Count;
-        var mode = (string)sample["languageResult"] ?? "normal";
-        while ((int)progress["next"] < count) {
-            context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
-            var request = PlainObject(RequestBody(context));
-            languageRequests.Add(request);
-            var documents = new JArray(((JArray)request["analysisInput"]["documents"]).OfType<JObject>().Select(document => {
-                var offset = mode == "argument-value" ? ((string)document["text"]).IndexOf("Name", StringComparison.Ordinal) : 0;
-                var entities = sample["entities"]?.DeepClone() ?? new JArray(new JObject(
-                    new JProperty("category", "Email"), new JProperty("offset", offset), new JProperty("length", 4)));
-                return new JObject(new JProperty("id", document["id"]), new JProperty("warnings", new JArray()),
-                    new JProperty("entities", entities));
-            }));
-            var errors = new JArray();
-            if (mode == "wrong-document-id") { documents[0]["id"] = "other-document"; }
-            if (mode == "missing-document") { documents.RemoveAt(0); }
-            if (mode == "malformed-entity") { documents[0]["entities"][0]["offset"] = -1; }
-            if (mode == "document-truncated") { ((JArray)documents[0]["warnings"]).Add(new JObject(new JProperty("code", "DocumentTruncated"))); }
-            if (mode == "document-error") { errors.Add(new JObject(new JProperty("id", documents[0]["id"]))); }
-            if (mode == "no-entities") {
-                foreach (var document in documents.OfType<JObject>()) { document["entities"] = new JArray(); }
-            }
-            var version = mode == "wrong-version" ? "unknown-version" : "2026-05-01";
-            var body = new JObject(new JProperty("kind", "PiiEntityRecognitionResults"),
-                new JProperty("results", new JObject(new JProperty("modelVersion", version),
-                    new JProperty("errors", errors), new JProperty("documents", documents))));
-            if (mode != "no-response") {
-                context.Variables["gatewayPiiMaskLanguageResponse"] = new Response {
-                    StatusCode = mode == "throttled" ? 429 : 200,
-                    Body = new Body { Data = body.ToString(Formatting.None) }
-                };
+        context.Variables["gatewayPiiMaskDocuments"] = count;
+        context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds((int?)sample["remainingSeconds"] ?? 150);
+        context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
+        context.Variables["gatewayPiiMaskRetryUsed"] = false;
+        result["firstTimeout"] = Timeout(context);
+        while (Pending(context)) {
+            context.Variables["gatewayPiiMaskBatchSent"] = true;
+            SendLanguage(context, sample, languageRequests);
+            if (RetryLanguage(context)) {
+                if ((bool?)sample["expireDuringBackoff"] == true) { context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds(-1); }
+                if (CanSend(context)) {
+                    context.Variables["gatewayPiiMaskRetryUsed"] = true;
+                    SendLanguage(context, sample, languageRequests);
+                }
             }
             var previous = (int)progress["next"];
             progress = PlainObject(Apply(context));
-            status = (int)progress["status"];
-            result["status"] = status;
-            if (status != 200) { return; }
-            if ((int)progress["next"] <= previous) { throw new InvalidOperationException("Language response did not advance the masking progress"); }
+            context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
+            if ((int)progress["status"] == 200 && (int)progress["next"] <= previous) { throw new InvalidOperationException("Language response did not advance the masking progress"); }
+            if ((int?)sample["expireAfterBatches"] == languageRequests.Count) {
+                context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds(-1);
+            }
         }
-        context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
-        context.Variables["gatewayPiiMaskStatus"] = (int)result["status"];
+        status = Status(context);
+        result["status"] = status;
+        if (status == 503) { result["failureSummary"] = PlainObject(FailureSummary(context)); }
+        if (status != 200) { return; }
+        context.Variables["gatewayPiiMaskStatus"] = status;
         result["bodyRewritten"] = RewriteBody(context);
         if (!(bool)result["bodyRewritten"]) {
             result["output"] = PlainObject(context.Request.Body.Data);
@@ -201,13 +231,18 @@ def read_expressions():
                 snippets[prefix.removeprefix("core-pii-masking-")] = raw[2:-1]
     rewrite = next(when for when in root.iter("when") if when.find("./set-variable[@id='core-pii-masking-output']") is not None)
     snippets["rewrite_body"] = "return " + single_expression(rewrite.get("condition")) + ";"
+    snippets["timeout"] = "return " + single_expression(root.find(".//send-request").get("timeout")) + ";"
+    recovery = root.find(".//retry[@id='core-pii-masking-language-retry']")
+    snippets["retry_language"] = recovery.get("condition").strip()[2:-1]
+    snippets["can_send"] = "return " + single_expression(recovery.find("./choose/when").get("condition")) + ";"
+    snippets["failure_summary"] = root.findtext(".//trace[@source='core-pii-masking'][@severity='error']/message").strip()[2:-1]
     return snippets
 
 
 def run_masking(cases):
     source = CSHARP
     expressions = read_expressions()
-    for name in ("control", "prepare", "request", "apply", "rewrite_body", "output"):
+    for name in expressions:
         source = source.replace("__" + name.upper() + "__", expressions[name])
     return run_fixture(source, cases)
 
@@ -260,6 +295,98 @@ class InferencePiiMaskingTests(unittest.TestCase):
     def test_masking_output_avoids_linq_grouping_type_rejected_by_apim(self):
         # Azure rejected the IGrouping returned from GroupBy during policy publication.
         self.assertNotRegex(read_expressions()["output"], r"\b(?:GroupBy|IGrouping)\b")
+
+    def test_batch_schedule_fits_the_document_limit_and_checks_deadline_before_each_send(self):
+        fragment = ET.fromstring(render_audit_policy(MASKING.read_text(encoding="utf-8")))
+        group = fragment.find(".//retry")
+        pair = group.find("./retry")
+        self.assertEqual((int(group.get("count")) + 1, int(pair.get("count")) + 1), (25, 2))
+        for loop in (group, pair):
+            self.assertEqual(loop.get("condition"), '@((bool)context.Variables["gatewayPiiMaskPending"])')
+            self.assertEqual((loop.get("first-fast-retry"), loop.get("interval")), ("true", "1"))
+        self.assertEqual([item.tag for item in pair], ["set-variable", "retry", "choose", "set-variable"])
+        self.assertEqual((pair[0].get("name"), pair[0].get("value")), ("gatewayPiiMaskBatchSent", "@(false)"))
+        self.assertEqual(pair[-1].get("name"), "gatewayPiiMaskPending")
+        recovery = pair.find("./retry")
+        self.assertEqual((recovery.get("count"), recovery.get("first-fast-retry"), recovery.get("interval")), ("1", "false", "1"))
+        guard = recovery.find("./choose/when")
+        self.assertIn("DateTime.UtcNow <", guard.get("condition"))
+        consume = guard.find("./choose/when")
+        self.assertEqual(consume.get("condition"), '@((bool)context.Variables["gatewayPiiMaskBatchSent"])')
+        self.assertEqual(consume.find("./set-variable").get("name"), "gatewayPiiMaskRetryUsed")
+        self.assertEqual([item.tag for item in guard], ["choose", "set-variable", "send-request"])
+        self.assertEqual(guard[1].get("name"), "gatewayPiiMaskBatchSent")
+        self.assertEqual(fragment.findall(".//send-request"), [guard[-1]])
+        apply_guard = pair.find("./choose/when")
+        self.assertEqual(apply_guard.get("condition"), consume.get("condition"))
+        self.assertEqual(apply_guard.find("./set-variable").get("name"), "gatewayPiiMaskProgress")
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_many_batches_advance_once_and_stop_before_forwarding_on_failure(self):
+        def body(count):
+            return json.dumps({"input": [{"type": "message", "content": f"synthetic field {index}"} for index in range(count)]})
+
+        request = {"profile": "responses", "body": body(250), "languageResult": "no-entities"}
+        cases = [
+            {"name": "maximum", **request},
+            {"name": "overflow", **request, "body": body(251)},
+            {"name": "deadline", **request, "expireAfterBatches": 2, "remainingSeconds": 7},
+            {"name": "unavailable", **request, "successfulBatches": 2, "languageResult": "no-response"},
+            {"name": "throttled", **request, "successfulBatches": 2, "languageResult": "throttled"},
+        ]
+        seen = run_masking(cases)
+        accepted = seen["maximum"]
+        self.assertEqual(accepted["status"], 200)
+        self.assertEqual(accepted["output"], json.loads(request["body"]))
+        self.assertEqual(accepted["firstTimeout"], 15)
+        batches = [batch["analysisInput"]["documents"] for batch in accepted["languageRequests"]]
+        self.assertEqual([len(batch) for batch in batches], [5] * 50)
+        self.assertEqual([doc["id"] for batch in batches for doc in batch], list(map(str, range(250))))
+        self.assertEqual(seen["overflow"]["status"], 413)
+        self.assertNotIn("languageRequests", seen["overflow"])
+        self.assertEqual(seen["deadline"]["firstTimeout"], 7)
+        for name, attempts, reason in (("deadline", 2, "deadline"), ("unavailable", 4, "language-no-response"),
+                                       ("throttled", 3, "language-http-error")):
+            with self.subTest(case=name):
+                self.assertEqual(seen[name]["status"], 503)
+                self.assertEqual(len(seen[name]["languageRequests"]), attempts)
+                self.assertNotIn("output", seen[name])
+                expected = {"reason": reason, "completedDocuments": 10, "totalDocuments": 250, "languageRetryUsed": name == "unavailable"}
+                if name == "throttled":
+                    expected["languageStatus"] = 429
+                self.assertEqual(seen[name]["failureSummary"], expected)
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_transient_language_timeout_retries_the_same_batch_once_for_the_whole_request(self):
+        body = {"input": [{"type": "message", "content": f"Name synthetic field {index}"} for index in range(250)]}
+        request = {"profile": "responses", "body": json.dumps(body)}
+        cases = [
+            {"name": "last-batch", **request, "languageResults": ["normal"] * 49 + ["408", "normal"]},
+            {"name": "another-timeout", **request, "languageResults": ["no-response", "normal", "504"]},
+            {"name": "backoff-expired", **request, "languageResults": ["504"], "expireDuringBackoff": True},
+            {"name": "repeated-timeout", **request, "languageResults": ["504", "408"]},
+        ]
+        seen = run_masking(cases)
+        accepted = seen["last-batch"]
+        self.assertEqual(accepted["status"], 200)
+        self.assertTrue(all(item["content"] == f"**** synthetic field {index}" for index, item in enumerate(accepted["output"]["input"])))
+        calls = accepted["languageRequests"]
+        self.assertEqual(len(calls), 51)
+        self.assertEqual(calls[49], calls[50])
+        self.assertEqual([document["id"] for call in calls[:50] for document in call["analysisInput"]["documents"]],
+                         list(map(str, range(250))))
+        for name, attempts, completed, code, retried in (("another-timeout", 3, 5, 504, True),
+                                                         ("backoff-expired", 1, 0, 504, False),
+                                                         ("repeated-timeout", 2, 0, 408, True)):
+            with self.subTest(case=name):
+                result = seen[name]
+                self.assertEqual(result["status"], 503)
+                self.assertNotIn("output", result)
+                self.assertEqual(len(result["languageRequests"]), attempts)
+                if retried:
+                    self.assertEqual(result["languageRequests"][0], result["languageRequests"][1])
+                self.assertEqual(result["failureSummary"], {"reason": "language-http-error", "languageStatus": code,
+                                                           "languageRetryUsed": retried, "completedDocuments": completed, "totalDocuments": 250})
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_masked_text_is_inserted_at_the_same_paths_before_forwarding(self):
@@ -320,6 +447,8 @@ class InferencePiiMaskingTests(unittest.TestCase):
                 self.assertEqual(observed[name]["status"], status)
                 self.assertNotIn("output", observed[name])
                 self.assertEqual(bool(observed[name].get("languageRequests")), name in language_failures)
+                if name in language_failures:
+                    self.assertEqual(len(observed[name]["languageRequests"]), 2 if name == "no-response" else 1)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_serialized_tool_arguments_remain_valid_or_stop_before_forwarding(self):

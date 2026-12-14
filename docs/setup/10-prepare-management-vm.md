@@ -1,8 +1,8 @@
 # 10. 管理 VM を配備端末として準備する
 
-前：[09. Graph 用アプリと APIM の本人接続](09-entra-graph.md) · [README](../../README.md#新規クローンから構築する) · 次：[11. Gateway の個別配備](11-deploy-gateway.md)
+前：[09. Graph 用アプリと APIM の本人接続](09-entra-graph.md) · [README](../../README.md#新規クローンから構築する) · 次：[11. Foundry モデルの個別配備](11-deploy-foundry.md)
 
-第05章で配備した Windows 管理 VM を、Gateway と Portal の初回配備に使います。第09章の Entra 作業を待つ間にツール導入と SQL 接続の確認を進められます。第11章の反映前に、第09章の照合結果を含む引き継ぎを完了します。既に承認済みの端末から対象の SQL Private Endpoint に到達できる構成では、その端末で同じ配備前確認を実施できます。 [Windows 管理 VM への接続](../operations/management-vm-access.md)
+第05章で配備した Windows 管理 VM を、Gateway と Portal の初回配備に使います。第09章の Entra 作業を待つ間にツール導入と SQL 接続の確認を進められます。第12章のGateway反映前に、第09章の照合結果を含む引き継ぎを完了します。既に承認済みの端末から対象の SQL Private Endpoint に到達できる構成では、その端末で同じ配備前確認を実施できます。 [Windows 管理 VM への接続](../operations/management-vm-access.md)
 
 ## 10-1. 管理 VM と資材の搬入経路を確認する
 
@@ -100,8 +100,9 @@ python -B -c "import pyodbc; raise SystemExit(0 if 'ODBC Driver 18 for SQL Serve
 | --- | --- | --- |
 | `params` | `params.local.json` | 第06〜09章までの Client ID と対象環境を照合済みの入力 |
 | `foundation` | `state/latest.json` | 第05章の後処理まで完了した基盤の配備記録 |
+| `foundry` | `state/foundry-deployment.json` | [第11章の配備記録確認](11-deploy-foundry.md#11-3-配備記録を確認して引き継ぐ)で照合した `status: deployed` の記録。手元で配備した場合は、この手順で管理 VM へ引き継ぐ |
 | `federation` | `state/credential-provider-federation.json` | 第09章 9-5 の実行出力で `status: verified` を確認し、ファイル内で `entraFederationVerified: true` を確認したもの。準備を先行する場合は 9-5 の完了時に引き継ぐ |
-| `public-dns` | `state/public-dns.json` | 第13章の公開 DNS の照合も VM で行う場合。公開 TLS の証跡は別途照合する |
+| `public-dns` | `state/public-dns.json` | 第14章の公開 DNS の照合も VM で行う場合。公開 TLS の証跡は別途照合する |
 
 初回配備を再試行する場合は、その工程の再開に使う既存の配備・回復記録を確認します。例えば既存の Portal API 認証キーを再利用する構成では `state/portal-api-auth-key.json` も引き継ぎます。
 
@@ -178,6 +179,6 @@ for component in ('gateway', 'portal'):
 '@ | python -I -B -
 ```
 
-両方の接続確認に成功したら、第11・12章の計画コマンド（`--execute` を付けない方）でローカル計画を確認します。VM の配備ツール、保護入力と配備記録、SQL 接続、ローカル計画の確認が揃えば準備完了です。Gateway の反映は、第09章 9-5 の照合済み記録の引き継ぎ後に行います。 [Gateway の配備](11-deploy-gateway.md) · [Portal の配備](12-deploy-portal.md)
+VM の配備ツール、保護入力と基盤の配備記録、および両方の SQL 接続を確認したら、[第11章のFoundryモデル個別配備](11-deploy-foundry.md)に進みます。Foundry の配備記録を引き継いでから、第12・13章でそれぞれの計画を確認します。Gateway の反映には、第09章 9-5 の照合済み記録も必要です。
 
-第13章の受入後、VM で新たに作成・更新した配備記録と必要な回復記録を、転送元と同じ保護領域へ照合して戻します。戻した記録を確認してから VM の一時ファイルと今回の一時権限を回収します。 [管理アクセスの回収](../operations/management-vm-access.md#回収と実環境での確認)
+第14章の受入後、VM で新たに作成・更新した配備記録と必要な回復記録を、転送元と同じ保護領域へ照合して戻します。戻した記録を確認してから VM の一時ファイルと今回の一時権限を回収します。 [管理アクセスの回収](../operations/management-vm-access.md#回収と実環境での確認)

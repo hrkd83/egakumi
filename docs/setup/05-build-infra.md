@@ -2,7 +2,7 @@
 
 前：[04. 構築パラメーター](04-params.md) · [README](../../README.md) · 次：[06. egakumi-apiを登録](06-entra-api.md)
 
-第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。ネットワーク、APIM、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDとWindows管理VMを配備します。`azd provision` でも同じ工程を実行できます。
+第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。ネットワーク、APIM、Foundryのアカウントとプロジェクト、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDとWindows管理VMを配備します。`azd provision` でも同じ工程を実行できます。
 
 この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
@@ -99,7 +99,7 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 監視通知先にAzureから確認メールが届いたら、構築中でも送信から30分以内にリンクとOTPで確認します。異常通知の `ag-<stem>-ops` と証明書の正常通知の `ag-<stem>-cert` が対象です。期限切れの場合はAzureポータルの対象Action Groupの「概要」→「通知」→「再送信」を使います。 [証明書Jobの正常通知](../operations/secrets-and-certificates.md#証明書-job-の正常通知を確認する)
 
-`azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、Windows管理VMと一時LinuxワーカーのSKU・OSイメージ・追加vCPU枠、およびモデルの提供状況と利用枠を確認します。ワーカーのためにホスト暗号化の登録状態も確認します。
+`azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、Windows管理VMと一時LinuxワーカーのSKU・OSイメージ・追加vCPU枠を確認します。ワーカーのためにホスト暗号化の登録状態も確認します。
 
 標準プロファイルは、Broker DB を初回に作成する際、対象サブスクリプション・リージョンと選択した SKU の両方で利用可能な場合にゾーン冗長を有効にします。Azure が利用不可と明示した場合は無効で作成し、可否を判定できない場合は配備を停止します。再配備では既存 DB のゾーン冗長設定を確認して維持します。判定は `capacity.json` の `sqlZoneRedundancy` に記録します。ゾーン冗長が要件の環境では、必要に応じて SQL Database の「ゾーン冗長アクセス（Availability Zones）」を申請してください。 [Azure SQL Database のクォータ申請](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/quota-increase-request?view=azuresql#ゾーン冗長アクセス)
 
@@ -119,7 +119,7 @@ Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルー�
 
 ### SQLの基盤を準備する
 
-共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。[配備端末の準備](10-prepare-management-vm.md)でDBAが承認済みのPrivate Endpoint経路から本人認証できることを確認してから、[Gateway配備](11-deploy-gateway.md)と[Portal配備](12-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
+共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。[配備端末の準備](10-prepare-management-vm.md)でDBAが承認済みのPrivate Endpoint経路から本人認証できることを確認してから、[Gateway配備](12-deploy-gateway.md)と[Portal配備](13-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
 
 ```sh
 azd up --environment "$DEPLOY_ENVIRONMENT"
@@ -141,7 +141,7 @@ Windows管理VMの初回作成に使うランダムな初期パスワードは�
 1. 基盤構築コマンドの終了コードが `0` であることと、今回の `postprovision` の成功を確認します。
 2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
-4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](13-verify-deployment.md#gatewayとportalの実接続)で確認します。
+4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](14-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
 6. Azureポータルで監視通知先の確認状態を確認してテスト通知を送り、受信箱への到達を確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/05/` に記録します。
@@ -171,8 +171,6 @@ Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可さ�
 
 管理VMのパッチ診断は、VMが公開する対応カテゴリだけを基盤のLog Analyticsに送ります。パッチの評価・適用履歴はAzure Update Managerで確認できます。 [パッチ履歴の確認](https://learn.microsoft.com/azure/update-manager/query-logs)
 
-`state/latest.json` の `foundryModels` で、配備後に読み戻して確認したモデルの配備名・版・SKU を確認します。`skippedFoundryModels` には未提供のモデルと理由が入ります。`capacity.json` は事前検査時点の計画です。
-
 ### 本文監査と配備用ロールの回収を確認する
 
 1. `state/latest.json` の `outputs.payloadAuditBootstrap` に中継と索引Jobの配備結果があることと、App Gatewayが監査中継の実プローブを `Healthy` と確認してから公開DNSを登録したことを確認します。
@@ -181,7 +179,7 @@ Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可さ�
 
 ## 失敗した場合
 
-エラーが出た段階・配備名・エラーコード・correlation IDを控え、秘密値を含めず原因を確認します。失敗した配備やAzure側の利用制限は、同じコマンドを繰り返す前に対象工程の配備状態を確認します。既存モデルの更新失敗では、旧モデルが稼働している可能性もあるため、状態だけで自動削除しません。
+エラーが出た段階・配備名・エラーコード・correlation IDを控え、秘密値を含めず原因を確認します。失敗した配備やAzure側の利用制限は、同じコマンドを繰り返す前に対象工程の配備状態を確認します。
 
 失敗した工程の終了コードと配備記録を保護領域に保存します。対象の Azure 操作が完了したことを確認し、資材または入力を修正してから再開します。
 
@@ -205,5 +203,9 @@ Firewall CA の初回 Job で停止した場合は、対象の Job の実行履�
 ```sh
 python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_PARAMS_FILE"
 ```
+
+## Foundryモデルの配備へ引き継ぐ
+
+`azd up` の初回実行と再実行では、Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権などの共用基盤を管理します。第10章の配備端末準備に続く第11章で、ここで作成した `state/latest.json` を使ってモデルを個別配備します。 [第11章のFoundryモデル配備](11-deploy-foundry.md)
 
 第05章の完了項目を確認したら、独立VNetのまま[第06章のAPIアプリ登録](06-entra-api.md)へ進みます。

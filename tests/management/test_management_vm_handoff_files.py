@@ -61,6 +61,21 @@ class HandoffFilesTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertFalse(self.workspace.root.exists())
 
+    def test_foundry_receipt_is_transferred_separately_through_the_protected_pipe(self):
+        foundation = self.importer("foundation")
+        self.assertEqual(subprocess.run(foundation, input=base64.b64encode(DOCUMENT),
+                                        capture_output=True, check=False).returncode, 0)
+        destination = self.workspace.state / "foundry-deployment.json"
+        self.assertFalse(destination.exists())
+
+        receipt = b'{"status":"deployed","foundryModels":[],"skippedFoundryModels":[]}'
+        transfer = subprocess.run(self.importer("foundry"), input=base64.b64encode(receipt),
+                                  capture_output=True, check=False)
+        self.assertEqual((transfer.returncode, transfer.stdout, transfer.stderr), (0, b"", b""))
+        self.assertEqual(handoff.read_artifact(self.workspace, "foundry"), receipt)
+        self.assertEqual(destination.read_bytes(), receipt)
+        self.assertEqual(handoff.read_artifact(self.workspace, "foundation"), DOCUMENT)
+
     def test_rejects_unsupported_paths_without_echoing_the_argument(self):
         rejected = "../synthetic-foreign-file.json"
         result = subprocess.run(self.importer(rejected), input=b"", capture_output=True, check=False)

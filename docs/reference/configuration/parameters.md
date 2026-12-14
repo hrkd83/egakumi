@@ -61,7 +61,7 @@
 | `capacity.credentialBroker.minReplicas`・`maxReplicas` | 5・10 | 1・2 | 1・2 |
 | `capacity.brokerSql.vCores`・`maxDataGiB` | 4・32 | 2・32 | 2・32 |
 
-Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` から配備SKU名を決めます。Foundry のモデル候補はサービス別 config の `modelDeployments` で確認できます。配備 SKU・最新 GA 版・初期容量は構築時に対象リージョンの Azure カタログから決まります。運用上の容量は構築後に Microsoft Foundry ポータルで調整します。 [SQLのvCore上限](https://learn.microsoft.com/en-us/azure/azure-sql/database/resource-limits-vcore-single-databases#general-purpose-standard-series-gen5-part-1-of-3) · [Foundryの容量とクォータ](capacity/foundry.md)
+Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` から配備SKU名を決めます。Foundry のモデル候補は `apps/foundry/models.json` で確認できます。標準の新規配備は `GlobalStandard` を使い、個別配備で最新 GA 版と割り当てられる容量を Azure から確認します。 [SQLのvCore上限](https://learn.microsoft.com/en-us/azure/azure-sql/database/resource-limits-vcore-single-databases#general-purpose-standard-series-gen5-part-1-of-3) · [Foundryの容量とクォータ](capacity/foundry.md)
 
 ## ネットワーク・監査の接続設定
 

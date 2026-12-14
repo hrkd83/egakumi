@@ -1,17 +1,17 @@
-# 13. 初回構築の受入を確認する
+# 14. 初回構築の受入を確認する
 
-前：[12. Portalを配備](12-deploy-portal.md) · [README](../../README.md)
+前：[13. Portalを配備](13-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Gateway配備](11-deploy-gateway.md)、[Portal配備](12-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](11-deploy-foundry.md)、[Gateway配備](12-deploy-gateway.md)、[Portal配備](13-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](10-prepare-management-vm.md)
 
 ## 配備結果・公開DNS・TLS
 
-1. `azd up`による共用基盤の構築、Gateway個別配備、Portal個別配備の終了コードがそれぞれ`0`であることを確認します。今回更新された`.local/<environment>/state/`の`latest.json`、`gateway-deployment.json`、`portal-deployment.json`を、対象Subscriptionとリソースグループに照合します。アプリの記録では`status: deployed`、Portalでは`publicHealthVerified: true`も確認します。
+1. 共用基盤の構築、Foundryモデル・Gateway・Portalの個別配備の終了コードがそれぞれ `0` であることを確認します。今回の `.local/<environment>/state/` の `latest.json`、`foundry-deployment.json`、`gateway-deployment.json`、`portal-deployment.json` を、対象サブスクリプションとリソースグループに照合します。個別配備の記録では `status: deployed`、Portal では `publicHealthVerified: true` も確認します。
 2. `state/public-dns.json`でGateway・Portal用Aエイリアスの接続先が、`latest.json`の`outputs.gateway.publicIpId`と一致することを確認します。公開TLS Jobの発行結果と、チャレンジ用CNAME 2件が検証専用ゾーン内の予定した宛先を指すことも照合します。公開HTTPSは「GatewayとPortalの実接続」の操作で確認します。 [公開DNSとACME検証](02-public-dns.md)
 3. Azure Portalで対象の5つのリソースグループ、APIM・Foundry・Document Intelligence・App Gateway、選択したモデル、Portal・Brokerの状態を確認します。Portal本体への切替後に、許可された接続元から公開`/api/health`がHTTP 200を返すことと、App GatewayのPortalバックエンドが正常であることを確認します。管理VMからPortal内部VIPのTCP 443・31443への接続は拒否されます。 [FoundryとDocument Intelligenceの配置](../reference/configuration/capacity/foundry.md)・[Portalの保守確認](../operations/management-client.md#portal-の公開経路とバックエンドを確認する)
-4. `latest.json` の `outputs.foundryProjects` から、対象環境の language・audio・creative・workflow のプロジェクトを特定します。各プロジェクトの権限を持つ利用者が、親 Foundry の Private Endpoint に到達できる経路から新しい Foundry ポータルを開き、該当プロジェクトの概要を表示できることを確認します。**Build** → **Models** の一覧を `foundryModels` に記録された対象アカウントの配備と照合します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [Foundryでモデルを確認する手順](https://learn.microsoft.com/en-us/azure/foundry/tutorials/quickstart-create-foundry-resources#verify-team-member-access)
+4. `latest.json` の `outputs.foundryProjects` から、対象環境の language・audio・creative・workflow のプロジェクトを特定します。各プロジェクトの権限を持つ利用者が、親 Foundry の Private Endpoint に到達できる経路から新しい Foundry ポータルを開き、該当プロジェクトの概要を表示できることを確認します。**Build** → **Models** の一覧を `state/foundry-deployment.json` に記録された対象アカウントの配備と照合します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [Foundryでモデルを確認する手順](https://learn.microsoft.com/en-us/azure/foundry/tutorials/quickstart-create-foundry-resources#verify-team-member-access)
 
 ## 管理経路と一時権限を確認する
 
@@ -21,7 +21,7 @@
 
 ## GatewayとPortalの実接続
 
-基盤の `state/latest.json` にある `foundryModels` と、Gateway の配備結果で実際に公開された操作を照合します。利用予定のモデルは配備名・版・SKU を受入記録に控え、公開操作の要求形式・応答・利用する上限を実際の呼び出しで確認します。`skippedFoundryModels` に対応し、公開対象に含まれない操作や通信方式は、対象外と理由を記録します。Graph、Speech、文書解析など独立した API は、各サービスの公開操作で確認します。
+Foundry の `state/foundry-deployment.json` と、Gateway の配備結果で実際に公開された操作を照合します。利用予定のモデルは配備名・版・SKU を受入記録に控え、公開操作の要求形式・応答・利用する上限を実際の呼び出しで確認します。モデルの配備見送りに伴って公開されない操作や通信方式は、対象外と理由を記録します。Graph、Speech、文書解析など独立した API は、各サービスの公開操作で確認します。
 
 | 確認範囲 | 合格を判断する操作 |
 | --- | --- |

@@ -128,6 +128,6 @@ python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_
 
 `--verify` はAPI・Credential・Portal用アプリの資格情報を第05章のUAMI出力と照合し、Graph用アプリの資格情報をAPIMのプロバイダー出力と照合します。各アプリが対象テナントのシングルテナントアプリであること、クライアントシークレットと証明書が登録されていないこと、資格情報の不足・余分な登録・重複がないことも確認します。
 
-今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。管理VMへの接続とツールの準備は、9-5の完了前から進められます。第11章のGateway配備は、9-5の照合と第10章の配備準備が両方完了してから実行します。
+今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。管理VMの準備と[Foundryモデルの個別配備](11-deploy-foundry.md)は、9-5の完了前から進められます。第12章のGateway配備は、9-5の照合、第10章の配備準備、第11章のFoundry配備記録が揃ってから行います。
 
 次：[10. 管理VMでアプリ配備を準備](10-prepare-management-vm.md)

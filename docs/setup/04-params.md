@@ -9,7 +9,8 @@
 | 場所 | 管理するもの |
 | --- | --- |
 | `.local/<environment>/params.local.json` | この章で編集する、導入先の容量・ID・公開名・IP計画・連絡先 |
-| `infra/config/{prod,stg,dev}.json` と `infra/config/capacity/` | 環境別のSKU・ゾーン・冗長化、監査保持、Foundryモデルの定義などの標準設定 |
+| `infra/config/{prod,stg,dev}.json` と `infra/config/capacity/` | 環境別のSKU・ゾーン・冗長化、監査保持などの標準設定 |
+| `apps/foundry/models.json` | Foundryの個別配備に使う標準モデル候補 |
 
 第01章で選んだ標準configの参照先は `configFile` に設定済みです。実環境の値は環境別の `params.local.json` に記入し、所有者専用の権限で保護します。エディターで各項目の型や制約を確認できます。 [params schema](../../params/params.schema.json)
 

@@ -121,6 +121,9 @@ class LocalPreparationTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[3]
         shutil.copytree(source / "params", self.root / "params")
         shutil.copytree(source / "infra/config", self.root / "infra/config")
+        catalog = self.root / "apps/foundry/models.json"
+        catalog.parent.mkdir(parents=True)
+        shutil.copyfile(source / "apps/foundry/models.json", catalog)
 
     def test_prepare_rebases_references_and_preserves_subsequent_user_edits(self):
         before = {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}

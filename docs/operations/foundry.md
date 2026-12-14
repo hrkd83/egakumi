@@ -2,7 +2,7 @@
 
 [共通確認](common.md) · [モデル設定](../reference/configuration/config-options.md)
 
-`prod`・`stg`・`dev` の初回構築では、提供されている候補を選定した SKU の最小容量で配備する。実際の配備名・版・SKU は環境の `state/latest.json` の `foundryModels` で確認する。構築後は、承認されたクォータと用途を確認し、Microsoft Foundry の画面で配備ごとに容量を調整する。 [初期容量とクォータ](../reference/configuration/capacity/foundry.md)
+`prod`・`stg`・`dev` の初回配備、候補追加、既存配備の増枠は Foundry 専用の入口で計画・反映する。Azure から読み戻した配備名・版・SKU・容量は環境の `state/foundry-deployment.json` で確認する。容量や版を一配備ずつ変更する場合は以下の手順を使う。 [Foundryモデルの個別配備](../tips/foundry-model-deployment.md) · [初期容量とクォータ](../reference/configuration/capacity/foundry.md)
 
 ## Foundryとプロジェクトの配置
 
@@ -13,7 +13,7 @@ rg-<stem>-svc
 ├─ aif-<stem>-language                    Foundryアカウント
 │  ├─ proj-<stem>-language                Foundryプロジェクト
 │  │  └─ appi-<プロジェクトの識別子>       Application Insights 接続
-│  ├─ モデル候補 12件                     Chat Completions・Responses
+│  ├─ モデル候補 17件                     Chat Completions・Responses
 │  └─ Azure Language                     テキストPII検出・マスキング
 ├─ aif-<stem>-audio                       Foundryアカウント
 │  ├─ proj-<stem>-audio                   Foundryプロジェクト
@@ -40,9 +40,11 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 ## 容量だけを変更する
 
 1. `modelDeployments[].foundry` で配備先を特定し、Azure Portal で対象アカウントのサブスクリプションとリソースグループを照合する。Microsoft Foundry ポータルでは、対応する `proj-<stem>-<用途>` を選ぶ。 [Microsoft Foundryポータル](https://ai.azure.com/)
-2. **Manage** → **Quota** を開く。標準配備のTPM割当は **Token per minute** で、対象モデル・版・SKUの割当、残り枠と **Scope** を確認する。共有枠の場合は、他の配備や環境の利用分も含めて変更値を決める。現在値と変更値は環境別の保護記録に控える。 [クォータの共有範囲](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#check-quota-management-scope)
+2. **Manage** → **Quota** を開く。対象モデル・版・SKUに適用される割当単位、残り枠と **Scope** を確認する。トークン単位のモデルは TPM、リクエスト単位のモデルは RPM など、表示される単位で扱う。共有枠の場合は、他の配備や環境の利用分も含めて変更値を決める。現在値と変更値は環境別の保護記録に控える。 [クォータの共有範囲](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/quotas-limits#check-quota-management-scope)
 3. 対象の詳細を開き、**Affiliated deployments using shared quota** で変更する配備名を照合する。**Actions** の鉛筆アイコンから容量を入力して保存する。モデル・SKUごとに、画面が示す単位と許容範囲に従う。 [Microsoftの割当変更手順](https://learn.microsoft.com/en-us/azure/foundry/how-to/quota#view-and-request-quotas-in-foundry-portal)
 4. クォータ画面を更新し、配備の割当が指定した値になったことを確認する。Azure OpenAIの割当変更は反映に最大15分かかることがある。公開済みのAPIは同じ配備名で小さい合成要求を送り、応答を確認する。設定値、API疎通、負荷試験の結果は別々に記録する。 [反映時間とレート制限](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota#view-and-request-quotas-in-foundry-portal)
+
+容量を手動で下げる場合は、次回の Foundry 個別配備の増枠計画に含まれ得ることを確認する。配備を維持したまま容量だけを変更した場合は、Azure の読み戻しと業務動作を確認する。
 
 ## 版変更・新規配備を明示する
 
@@ -52,16 +54,25 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 | 作業 | 対象と入力 | CLIの指定 |
 | --- | --- | --- |
 | 既存モデルの版変更 | 同じモデル名・形式・SKU で提供される GA 版を指定。運用中の容量と更新方針を保持 | `--intent update --model-version '<MODEL_VERSION>' --allow-version-change` |
-| 異なるモデルを追加 | Foundry の候補に正式モデル名と配備先・形式を追加。標準の配備名は正式モデル名を使い、Microsoft 形式には予約語を避けるための別名を指定できる | `lifecycle.py capacity` で計画を確認してから `azd up` で配備 |
+| 異なるモデルを追加 | Foundry の候補に正式モデル名と配備先・形式を追加。標準の配備名は正式モデル名を使い、Microsoft 形式には予約語を避けるための別名を指定できる | [Foundryモデルの個別配備](../tips/foundry-model-deployment.md#計画と配備)で計画を確認してから反映 |
 
-版変更・作成は一対象への PUT で行う。`create` は既存名の上書きを拒否する。SKU を変更する場合は、Azure で別配備に切り替える方法と Gateway への反映手順を個別に確認する。
+版変更・作成は一対象への PUT で行う。`create` は既存名の上書きを拒否する。標準候補で別 SKU の既存配備を置き換える場合は、次の手順を使う。
 非既定のdynamic throttling等、版PUTで安全な保持を表現できない設定がある場合は停止する。
-版変更の計画では、基盤で確認した SKU と運用中の容量が引き継がれることを確認する。標準プロファイルで追加した候補や以前スキップした候補は、基盤を再実行したときに提供状況を判定する。単独の `--intent create` は検証済みの配備記録にある版・SKU が構築先で引き続き GA と確認できる場合に使う。新規配備容量には、Azure が返す対象 SKU の最小値を使う。
+版変更の計画では、稼働中の SKU と容量が引き継がれることを確認する。標準プロファイルで追加した候補や以前スキップした候補は、Foundry の個別配備で提供状況を判定する。公開対象から見送られた既存配備は、同じモデルと `GlobalStandard` の GA 版を明示して版を変更し、個別配備を再実行して公開対象を更新する。単独の `--intent create` は検証済みの配備記録にある版・SKU が構築先で引き続き GA と確認できる場合に使う。単独作成の容量には、Azure が返す対象 SKU の最小値を使う。
 
-計画・要求受付・読戻し結果は、環境別`state/operations/`へ保護保存する。期限内の`Succeeded`と設定一致を確認する。同じ配備へのポータル操作とスクリプトの反映は時間を分ける。標準プロファイルで版を変更した場合は、基盤を再実行して `state/latest.json` に更新後の版を記録してから、Gateway と Portal を再配備する。
+計画・要求受付・読戻し結果は、環境別 `state/operations/` に保護保存する。期限内の `Succeeded` と設定一致を確認する。同じ配備へのポータル操作とスクリプトの反映は時間を分ける。標準プロファイルで版を変更した場合は、Foundry の個別配備の計画で新しい版が採用されることを確認する。計画の対象と増枠の予定を確認してから反映し、検証済みの `state/foundry-deployment.json` を更新する。
 
-モデルの実配備だけでAPIの許可やPortal掲載が増えるわけではない。追加・版変更の採用時は
-次の正本も確認し、必要な変更をローカル検査後のG→Pで反映する。
+## モデル変更後に反映する範囲
+
+| 変更 | 実行する工程 |
+| --- | --- |
+| 既存配備の容量変更 | Foundry で反映・読戻しを行い、同じ配備名で代表 API の応答を確認する |
+| 同じ配備名・配備先での互換性のある版変更 | Foundry の版と配備記録を更新し、公開中の API 契約と Portal の試用が引き続き成立することを確認する |
+| 公開モデルの追加・公開終了、API 契約やモデル別上限の変更 | Foundry の配備記録を更新し、第12章の Gateway 個別配備で API の公開設定に反映する。Portal の掲載・試用が変わる場合は、第13章の Portal 個別配備も続けて行う |
+
+公開設定を変更する場合、現行の Gateway 個別配備コマンドは Broker・SQL の工程と API 公開をまとめて実行する。配備対象の選び方と Portal を更新する入口は運用手順を参照する。 [Gateway配備](../setup/12-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/13-deploy-portal.md) · [構築後の更新](deployment.md#同じ環境を更新する)
+
+公開するモデルを更新するときは、次の正本を照合する。
 
 | 確認するもの | 正本・確認先 |
 | --- | --- |
@@ -69,10 +80,16 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 | モデル別上限・契約の根拠 | `apps/api-gateway/model-capabilities.json` |
 | Portalの表示・ガイド・試用 | API定義からの生成カタログと`apps/portal/lib/model-catalog.ts`等 |
 
-新しいAPI方式や表示実装が必要なモデルは、その改修の検証を先に行う。モデル全種・全版を
-追加する試験へ広げず、現在のAPI・Portalで扱える対象を選ぶ。
-Gはモデル設定と実物を照合するが、その前にBroker・SQL等も処理するため、
-不一致の負例を作るためにGを実行しない。
+新しい API 方式や表示実装が必要なモデルは、その改修を検証してから公開する。
+
+## 既存の標準候補をGlobalStandardへ置き換える
+
+Foundry の計画で同名の別 SKU 配備が検出された場合は、対象と現行 SKU を Microsoft Foundry で照合する。既存の `DataZoneStandard` または `Standard` 配備を `GlobalStandard` に移す場合は、稼働先を確認してから明示的に置き換える。
+
+1. 対象の Foundry アカウント、配備名、モデル名・形式・版・SKU、容量、版更新方針を保護記録に保存する。対象リージョンの `GlobalStandard` で現在提供されている GA 版、最小容量、対象 SKU の空きクォータと配備可能量を確認する。 [モデル版と容量の選定](../reference/configuration/capacity/foundry.md)
+2. APIM の公開操作と許可モデル、Portal のカタログ、対象配備を直接呼ぶアプリやエージェントを確認する。参照を調整できる利用先は確認済みの代替配備へ切り替え、同じ名前を使い続ける利用先には削除から再作成までの停止時間を見込む。旧配備を削除する前に対象と影響範囲を確認する。
+3. Microsoft Foundry で対象モデルの旧配備を削除し、配備一覧から消えたことを確認する。**Manage** → **Quota** で旧 SKU の使用量に削除が反映されるまで待つ。新しい SKU の空き枠を確認し、[Foundryモデルの個別配備](../tips/foundry-model-deployment.md#計画と配備)で同じ Foundry アカウント・配備名・モデル名・形式に対する新規配備を計画する。他の対象を含む計画全体を確認してから反映する。
+4. Azure で新しい配備が `Succeeded` となり、SKU・版・容量が一致することを確認する。更新済みの `state/foundry-deployment.json` を使って Gateway と Portal を順に反映し、代表 API 呼び出しで公開・試用を確認する。
 
 ## 失敗・再開・元への復旧
 
@@ -84,7 +101,12 @@ Gはモデル設定と実物を照合するが、その前にBroker・SQL等も�
 旧版へ戻す場合は、記録した版が現在の SKU で引き続き GA として提供されていること、利用枠と API の互換性を確認する。`--intent update --model-version '<記録した版>' --allow-version-change` で計画を確認してから反映する。
 成功状態・旧値・代表要求まで確認し、戻せない場合は現在値と残件を記録する。
 
-手動で管理しているモデルを削除するときは、API の許可と Portal 掲載を先に止め、参照がなくなってから対象配備を Foundry の管理画面で削除する。標準候補を終了するときは、基盤の配備記録と Gateway・Portal の参照を合わせて見直す。既存配備を Azure で削除すると、基盤の再実行時に新規配備候補になることがある。
+## モデル配備を終了する
+
+1. 対象の配備を利用する Gateway の API・別名、Portal の掲載と試用、直接接続するアプリ・エージェントを確認し、代替先や終了時期を決める。
+2. 標準候補を終了する場合は、`apps/foundry/models.json` と参照している API・Portal の定義から対象を外す。Foundry の個別配備で検証済み一覧を更新し、Gateway の計画を確認する。この段階では対象の配備は Azure に残り、配備数とクォータ使用量に含まれる。
+3. 最後の許可モデルを外して API や操作が計画から外れる場合は、APIM の現行 API・操作・リビジョンを照合し、旧経路の公開停止も別途行う。APIM の増分配備で既存の API や操作が残ると廃止が完了せず、反映後の照合で停止する場合がある。 [APIMの公開設定](apim.md)
+4. Gateway の設定と Portal の掲載を順に反映する。Bearer と購読キーの両経路および直接利用先を確認し、旧モデルへの参照が解消してから、Microsoft Foundry ポータルで対象配備を手動で削除する。配備一覧と利用枠への反映を確認する。環境全体を終了する場合は[環境の撤去](teardown.md)に従う。
 
 [Microsoftのモデル配備API](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/create-or-update?view=rest-microsoftfoundry-accountmanagement-2025-06-01)
 と[容量更新API](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/update?view=rest-microsoftfoundry-accountmanagement-2025-06-01)も参照する。

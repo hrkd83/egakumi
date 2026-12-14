@@ -7,14 +7,16 @@
 | 変更対象 | 実行する入口 |
 | --- | --- |
 | 共通基盤の設定 | [WAF・外向き通信・監視・容量](platform-settings.md)から対象を選び、変更後に現物と構築入力を合わせます |
-| Foundryのモデル | 容量は[Microsoft Foundryポータル](foundry.md#容量だけを変更する)で変更する。[配備や版の変更](foundry.md#版変更新規配備を明示する)は対象モデルごとに行う |
+| Foundryのモデル | 標準候補の作成と増枠は[Foundryモデルの個別配備](../tips/foundry-model-deployment.md)。[手動の容量変更](foundry.md#容量だけを変更する)・[版の変更](foundry.md#版変更新規配備を明示する)は配備ごとに行う |
 | Gatewayのみ | `python3 -B scripts/operations/release.py --component gateway --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | Portalのみ | `python3 -B scripts/operations/release.py --component portal --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | 両アプリを順に更新 | `python3 -B scripts/operations/release.py --component all --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`でGateway→Portalを実行 |
 
-Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/11-deploy-gateway.md) · [Portal配備](../setup/12-deploy-portal.md)
+Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/12-deploy-gateway.md) · [Portal配備](../setup/13-deploy-portal.md)
 
-初回配備と基盤構築途中の再試行は[構築手順](../setup/05-build-infra.md)に従ってください。構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
+初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進め、[第11章のFoundry配備](../setup/11-deploy-foundry.md)でモデルを配備します。構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
+
+従来の基盤でモデルも配備した環境では、Foundry の個別配備記録を作るまで従来の `state/latest.json` にあるモデル一覧を参照できます。個別配備へ移行するときは、Foundry の計画で既存配備の扱いと増枠を確認して反映し、その記録で Gateway と Portal を更新します。
 
 アプリ配備の入口 `deploy_gateway.py` と `deploy_portal.py` で `--deployment-name` を明示すると、計画時も指定した成功済み基盤配備の出力をAzureから読み取ります。この指定はアプリ配備に使います。
 
@@ -42,13 +44,13 @@ python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PAR
 
 ### 容量の事前確認
 
-必要なプロバイダーの登録後に、VMイメージ・モデルの提供状況と利用枠を読み取ります。
+必要なプロバイダーの登録後に、VMのSKU・イメージ・利用枠とBroker SQLのゾーン冗長の可否を読み取ります。
 
 ```sh
 python3 scripts/deployment/lifecycle.py capacity --config "$DEPLOY_PARAMS_FILE"
 ```
 
-結果は `.local/<environment>/state/capacity.json` に保存されます。`status: verified` は確認時点の条件を満たしたことを示します。モデルをスキップした理由は `models` の `action: skip`、検査を止めた理由は `issues` で確認できます。 [Foundryの容量とクォータ](../reference/configuration/capacity/foundry.md)
+結果は `.local/<environment>/state/capacity.json` に保存されます。`status: verified` は確認時点の条件を満たしたことを示します。検査を止めた理由は `issues` で確認できます。Foundry のモデルと利用枠は[個別配備の計画](../tips/foundry-model-deployment.md#計画と配備)で確認します。
 
 ## アプリ配備の途中で失敗した場合
 

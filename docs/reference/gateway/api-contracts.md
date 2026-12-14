@@ -1,12 +1,12 @@
 # GatewayのAPI・Operation定義
 
-初期配備28モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は [API別JSON](../../../apps/api-gateway/apis/)と[モデル設定](../../../infra/config/capacity/foundry.json)。初回は`azd up`で共通基盤を構築し、Entra登録後にGatewayとPortalを個別に配備する。登録後の実通信・受入判定は2つのテスト仕様書で別途記録する。ポリシーの適用順は[APIMポリシー一覧](apim-policy-catalog.md)を参照する。
+初期候補33モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON と Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。現行の標準19 APIでは、共通入口の購読キー検証と、個人向けAPIの本人OAuth接続を分けて設計する。
 
 ## 現在の公開定義
 
-標準構成は19 APIを定義し、初期候補28モデルのうち基盤で配備したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
+標準構成は19 APIを定義し、初期候補33モデルのうち Foundry の個別配備で確認したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
 
 | 数える対象 | 定義数 |
 |---|---:|
@@ -14,7 +14,7 @@
 | HTTP Operation（method＋route） | 20 |
 | WebSocket API | 6 |
 | API登録定義の合計 | **19** |
-| 操作定義で扱う初期配備モデル | **28** |
+| 操作定義で扱う初期配備モデル | **33** |
 
 上表はリポジトリの標準API定義の件数である。Azureに登録済みの件数とは区別する。WebSocketの`invoke`／`onHandshake`は接続時の代表操作として扱い、HTTP Operationの件数には含めない。PII生成MCPと、採用時のCM補助API2個は別計上する。
 
@@ -91,40 +91,45 @@ flowchart TD
 | `openai-live-ws-v1` | WebSocket | `wss://gateway.example.com/models/openai-live/v1/ws` |
 | `openai-transcription-ws-v1` | WebSocket | `wss://gateway.example.com/models/openai-transcription/v1/ws` |
 
-## 初期28モデルとAPI・Operationの対応
+## 初期33モデルとAPI・Operationの対応
 
-表のモデル名は候補の配備名を表す。実際に選んだ版・SKU は環境の `state/latest.json` の `foundryModels` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する28モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+表のモデル名は候補の配備名を表す。実際の版・SKU・容量は、環境の `state/foundry-deployment.json` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する33モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 | # | 配備名 | API識別子 | 操作・選択方法 |
 |---|---|---|---|
-| 1 | `gpt-6.1-sol` | `openai-inference-v1` | Chat／Responses。既存のvision／pdfも使用 |
-| 2 | `gpt-6-luna` | `openai-inference-v1` | Chat／Responses |
-| 3 | `gpt-6-sol` | `openai-inference-v1` | Chat／Responses |
-| 4 | `gpt-6-astra` | `openai-inference-v1` | Chat／Responses |
-| 5 | `gpt-5.6-luna` | `openai-inference-v1` | Chat／Responses |
-| 6 | `gpt-5.6-sol` | `openai-inference-v1` | Chat／Responses |
-| 7 | `gpt-5.6-terra` | `openai-inference-v1` | Chat／Responses |
-| 8 | `DeepSeek-V4-Flash` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
-| 9 | `DeepSeek-V4-Pro` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
-| 10 | `Mistral-Large-3` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
-| 11 | `grok-4.7` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
-| 12 | `gpt-live-1` | `openai-live-control-v1`・`openai-live-ws-v1` | Liveセッション作成／接続 |
-| 13 | `gpt-realtime-2.1` | `openai-realtime-control-v1`・`openai-realtime-ws-v1`・`openai-realtime-observer-v1` | WebRTC制御／WSS／sideband |
-| 14 | `gpt-realtime-2.1-mini` | `openai-realtime-ws-v1` | WSSのmodelクエリー選択 |
-| 15 | `gpt-live-transcribe` | `openai-transcription-ws-v1` | 認識途中／確定テキスト |
-| 16 | `gpt-transcribe` | `openai-audio-v1` | ファイル文字起こし |
-| 17 | `gpt-image-2.5-flare` | `openai-images-v1` | 画像生成／編集 |
-| 18 | `gpt-image-2.5-sunburst` | `openai-images-v1` | 画像生成／編集 |
-| 19 | `gpt-image-2` | `openai-images-v1` | 画像生成／編集 |
-| 20 | `FLUX.2-flex` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のflex上流URI |
-| 21 | `FLUX.2-pro` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のpro上流URI |
-| 22 | `text-embedding-3-large` | `openai-embeddings-v1` | embeddings |
-| 23 | `text-embedding-3-small` | `openai-embeddings-v1` | embeddings |
-| 24 | `embed-v-4-0` | `cohere-inference-v1` | cohere-embeddings |
-| 25 | `Cohere-rerank-v4.0-fast` | `cohere-inference-v1` | rerankのモデル選択 |
-| 26 | `Cohere-rerank-v4.0-pro` | `cohere-inference-v1` | rerankのモデル選択 |
-| 27 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
-| 28 | `decision-1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1` |
+| 1 | `gpt-6.3-astra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 2 | `gpt-6.2-astra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 3 | `gpt-6.2-sol` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 4 | `gpt-6.1-sol` | `openai-inference-v1` | Chat／Responses。既存のvision／pdfも使用 |
+| 5 | `gpt-6.1-terra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 6 | `gpt-6-astra` | `openai-inference-v1` | Chat／Responses |
+| 7 | `gpt-6-sol` | `openai-inference-v1` | Chat／Responses |
+| 8 | `gpt-6-luna` | `openai-inference-v1` | Chat／Responses |
+| 9 | `gpt-5.6-sol` | `openai-inference-v1` | Chat／Responses |
+| 10 | `gpt-5.6-terra` | `openai-inference-v1` | Chat／Responses |
+| 11 | `gpt-5.6-luna` | `openai-inference-v1` | Chat／Responses |
+| 12 | `gpt-5.5` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 13 | `DeepSeek-V4-Flash` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
+| 14 | `DeepSeek-V4-Pro` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
+| 15 | `Mistral-Large-3` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
+| 16 | `grok-4.7` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
+| 17 | `gpt-live-1` | `openai-live-control-v1`・`openai-live-ws-v1` | Liveセッション作成／接続 |
+| 18 | `gpt-realtime-2.1` | `openai-realtime-control-v1`・`openai-realtime-ws-v1`・`openai-realtime-observer-v1` | WebRTC制御／WSS／sideband |
+| 19 | `gpt-realtime-2.1-mini` | `openai-realtime-ws-v1` | WSSのmodelクエリー選択 |
+| 20 | `gpt-live-transcribe` | `openai-transcription-ws-v1` | 認識途中／確定テキスト |
+| 21 | `gpt-transcribe` | `openai-audio-v1` | ファイル文字起こし |
+| 22 | `gpt-image-2.5-flare` | `openai-images-v1` | 画像生成／編集 |
+| 23 | `gpt-image-2.5-sunburst` | `openai-images-v1` | 画像生成／編集 |
+| 24 | `gpt-image-2` | `openai-images-v1` | 画像生成／編集 |
+| 25 | `FLUX.2-flex` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のflex上流URI |
+| 26 | `FLUX.2-pro` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のpro上流URI |
+| 27 | `text-embedding-3-large` | `openai-embeddings-v1` | embeddings |
+| 28 | `text-embedding-3-small` | `openai-embeddings-v1` | embeddings |
+| 29 | `embed-v-4-0` | `cohere-inference-v1` | cohere-embeddings |
+| 30 | `Cohere-rerank-v4.0-fast` | `cohere-inference-v1` | rerankのモデル選択 |
+| 31 | `Cohere-rerank-v4.0-pro` | `cohere-inference-v1` | rerankのモデル選択 |
+| 32 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
+| 33 | `decision-1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1` |
 
 モデル対応はOperationの許可モデル・モデル別設定・固定上流、および音声セッションの接続契約で定義する。
 
@@ -244,7 +249,7 @@ APIMのnative REST-backed MCPは、REST側の上流エラーを`content[].text`�
 | 6 | 接続クライアントの確認 | profileヘッダーなしのモデル選択と新しい音声イベントを扱うクライアントから受入 |
 | 7 | ローカル試験・Azureでの受入 | 件数・モデル対応・権限・通常／SSE／音声の正常終端を確認し、APIMへ公開 |
 
-`azd up`で共通基盤とFoundryモデルを準備する。Entra登録後のGateway個別配備でDB・Brokerを準備し、API・Operation・バックエンド・Product・ポリシーを登録する。個別更新も同じ`deploy_gateway.py`を使う。
+`azd up`で共通基盤を準備し、第11章でFoundryモデルを配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でDB・Brokerを準備し、API・Operation・バックエンド・Product・ポリシーを登録する。個別更新も同じ`deploy_gateway.py`を使う。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md)
 
 ## 受入条件
 
@@ -256,9 +261,9 @@ PII MCPは`pii-v1`の`pii_redact_text` から生成し、同じREST操作へ接�
 
 ## 現行資材の参照先
 
-- 初期配備28モデルとその容量の確認先は[Foundryのサービス別config](../../../infra/config/capacity/foundry.json)、[モデル一覧](foundry-model-catalog.md)、[Foundryの容量とクォータ](../configuration/capacity/foundry.md)。
+- 初期候補33モデルの構成と、容量の決め方を確認する。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [モデル一覧](foundry-model-catalog.md) · [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
 - 標準19 APIの配備定義：[apps/api-gateway/apis/](../../../apps/api-gateway/apis/)。1 API 1ファイルで、APIの名前とファイル名を一致させる。
 - 現行の登録は `scripts/deployment/deploy_gateway.py`、設定検査は `scripts/deployment/helpers/configuration.py` を使用する。
 - 公開の実装：`apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/`。
-- 本文の19 API一覧と28モデル対応表：登録内容の確認と受入試験に使用する。
+- 本文の19 API一覧と33モデル対応表：登録内容の確認と受入試験に使用する。
 - ポリシーの適用順・検査内容：[APIMポリシー一覧](apim-policy-catalog.md)。
