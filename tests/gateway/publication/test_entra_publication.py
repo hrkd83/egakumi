@@ -4,6 +4,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[3] / "scripts"),
                str(Path(__file__).resolve().parents[3] / "apps/api-gateway/deploy")]
@@ -122,6 +123,38 @@ def source_fixture(current):
 
 
 class SourceTests(unittest.TestCase):
+    def test_known_inline_pii_retry_patch_preserves_scope_and_full_graph_checks(self):
+        current, transport = fixture()
+        account = "fixture-language"
+        url = f"https://{account}.cognitiveservices.azure.com/language/:analyze-text?api-version=2025-11-01"
+        fragment = APIM + "/policyFragments/core-pii-masking"
+        old = f"<fragment><send-request><set-url>{url}</set-url></send-request></fragment>"
+        retry = old.replace("<send-request>", '<retry count="1"><send-request>').replace("</send-request>", "</send-request></retry>")
+        current.policies[fragment] = old
+        transport.refresh(fragment, {"value": retry})
+        api_policy = APIM + "/apis/model-a/policies/policy"
+        current.policies[api_policy] = current.policies[api_policy].replace("</inbound>", '<include-fragment fragment-id="core-pii-masking" /></inbound>')
+        transport.refresh(api_policy, {"value": current.policies[api_policy]})
+        with mock.patch.multiple(publication, PII_INLINE_SOURCE_SHA256=publication._inline_pii_template_digest(old, url),
+                                 PII_INLINE_RETRY_SHA256=publication._inline_pii_template_digest(retry, url)):
+            effective = publication.verified_pii_retry_manifest(current, account, transport)
+            self.assertEqual(current.policies[fragment], old)
+            self.assertEqual(effective.policies, {**current.policies, fragment: retry})
+            publication.read_policy_graph(effective, transport)
+            for changed in (retry.replace('count="1"', 'count="2"'), retry.replace(account, "another-account")):
+                with self.subTest(changed=changed):
+                    transport.refresh(fragment, {"value": changed})
+                    self.assertIs(publication.verified_pii_retry_manifest(current, account, transport), current)
+                    with self.assertRaises(ValueError):
+                        publication.read_policy_graph(effective, transport)
+            current.policies[fragment] = old.replace(account, "another-account")
+            transport.refresh(fragment, {"value": retry})
+            self.assertIs(publication.verified_pii_retry_manifest(current, account, transport), current)
+            transport.refresh(GLOBAL, {"value": xml("other")})
+            with self.assertRaises(ValueError):
+                publication.read_policy_graph(effective, transport)
+            self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+
     def test_protected_source_restores_complete_graph_and_rejects_wrong_resource_scopes(self):
         current, transport = fixture()
         source = source_fixture(current)

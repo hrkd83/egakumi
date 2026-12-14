@@ -69,12 +69,7 @@ public static class InferenceMaskingFixture {
     public static string Prepare(Context context) { __PREPARE__ }
     public static string RequestBody(Context context) { __REQUEST__ }
     public static string Apply(Context context) { __APPLY__ }
-    public static bool Pending(Context context) { __PENDING__ }
-    public static bool RetryLanguage(Context context) { __RETRY_LANGUAGE__ }
-    public static bool CanSend(Context context) { __CAN_SEND__ }
-    public static int Status(Context context) { __STATUS__ }
-    public static int Timeout(Context context) { __TIMEOUT__ }
-    public static string FailureSummary(Context context) { __FAILURE_SUMMARY__ }
+    public static int ServiceStatus(Context context) { __SERVICE_STATUS__ }
     public static bool RewriteBody(Context context) { __REWRITE_BODY__ }
     public static string Output(Context context) { __OUTPUT__ }
 
@@ -82,79 +77,57 @@ public static class InferenceMaskingFixture {
         return JsonConvert.DeserializeObject<JObject>(raw, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None });
     }
 
-    static void SendLanguage(Context context, JObject sample, JArray languageRequests) {
-        var mode = languageRequests.Count >= ((int?)sample["successfulBatches"] ?? 0)
-            ? ((string)sample["languageResult"] ?? "normal") : "no-entities";
-        var planned = sample["languageResults"] as JArray;
-        if (planned != null && languageRequests.Count < planned.Count) { mode = (string)planned[languageRequests.Count]; }
-        var request = PlainObject(RequestBody(context));
-        languageRequests.Add(request);
-        var documents = new JArray(((JArray)request["analysisInput"]["documents"]).OfType<JObject>().Select(document => {
-            var offset = mode == "argument-value" ? ((string)document["text"]).IndexOf("Name", StringComparison.Ordinal) : 0;
-            var entities = sample["entities"]?.DeepClone() ?? new JArray(new JObject(
-                new JProperty("category", "Email"), new JProperty("offset", offset), new JProperty("length", 4)));
-            return new JObject(new JProperty("id", document["id"]), new JProperty("warnings", new JArray()),
-                new JProperty("entities", entities));
-        }));
-        var errors = new JArray();
-        if (mode == "wrong-document-id") { documents[0]["id"] = "other-document"; }
-        if (mode == "missing-document") { documents.RemoveAt(0); }
-        if (mode == "malformed-entity") { documents[0]["entities"][0]["offset"] = -1; }
-        if (mode == "document-truncated") { ((JArray)documents[0]["warnings"]).Add(new JObject(new JProperty("code", "DocumentTruncated"))); }
-        if (mode == "document-error") { errors.Add(new JObject(new JProperty("id", documents[0]["id"]))); }
-        if (mode == "no-entities") {
-            foreach (var document in documents.OfType<JObject>()) { document["entities"] = new JArray(); }
-        }
-        var version = mode == "wrong-version" ? "unknown-version" : "2026-05-01";
-        var body = new JObject(new JProperty("kind", "PiiEntityRecognitionResults"),
-            new JProperty("results", new JObject(new JProperty("modelVersion", version),
-                new JProperty("errors", errors), new JProperty("documents", documents))));
-        if (mode == "no-response") { context.Variables.Remove("gatewayPiiMaskLanguageResponse"); }
-        else {
-            context.Variables["gatewayPiiMaskLanguageResponse"] = new Response {
-                StatusCode = mode == "throttled" ? 429 : (Int32.TryParse(mode, out var code) ? code : 200),
-                Body = new Body { Data = body.ToString(Formatting.None) }
-            };
-        }
-    }
-
     static void ProcessBody(Context context, JObject sample, JObject result) {
         var prepared = PlainObject(Prepare(context));
-        var status = (int)prepared["status"];
+        int status = (int)prepared["status"];
         result["status"] = status;
         if (status != 200) { return; }
         context.Variables["gatewayPiiMaskPrepared"] = prepared.ToString(Formatting.None);
-        var progress = new JObject(new JProperty("status", 200), new JProperty("next", 0), new JProperty("spans", new JArray()));
-        var languageRequests = new JArray();
-        result["languageRequests"] = languageRequests;
-        var count = ((JArray)prepared["documents"]).Count;
-        context.Variables["gatewayPiiMaskDocuments"] = count;
-        context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds((int?)sample["remainingSeconds"] ?? 150);
+        var progress = new JObject(new JProperty("status", 200), new JProperty("spans", new JArray()));
         context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
-        context.Variables["gatewayPiiMaskRetryUsed"] = false;
-        result["firstTimeout"] = Timeout(context);
-        while (Pending(context)) {
-            context.Variables["gatewayPiiMaskBatchSent"] = true;
-            SendLanguage(context, sample, languageRequests);
-            if (RetryLanguage(context)) {
-                if ((bool?)sample["expireDuringBackoff"] == true) { context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds(-1); }
-                if (CanSend(context)) {
-                    context.Variables["gatewayPiiMaskRetryUsed"] = true;
-                    SendLanguage(context, sample, languageRequests);
+        if (((JArray)prepared["documents"]).Count > 0) {
+            string payload = RequestBody(context);
+            if (payload == "") { result["status"] = 500; return; }
+            JObject request = PlainObject(payload);
+            result["brokerRequest"] = request;
+            var rows = new JArray();
+            var mode = (string)sample["reply"] ?? "normal";
+            foreach (var item in (JArray)request["documents"]) {
+                string text = (string)item["text"];
+                int offset = mode == "argument-value" ? text.IndexOf("Name", StringComparison.Ordinal) : 0;
+                var spans = sample["spans"]?.DeepClone() ?? new JArray(new JObject(
+                    new JProperty("offset", offset), new JProperty("length", 4)));
+                if (mode == "no-spans") { spans = new JArray(); }
+                if (mode == "marker-only") {
+                    int marker = text.IndexOf("Name", StringComparison.Ordinal);
+                    spans = marker < 0 ? new JArray() : new JArray(new JObject(
+                        new JProperty("offset", marker), new JProperty("length", 4)));
                 }
+                rows.Add(new JObject(new JProperty("id", item["id"]), new JProperty("spans", spans)));
             }
-            var previous = (int)progress["next"];
-            progress = PlainObject(Apply(context));
-            context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
-            if ((int)progress["status"] == 200 && (int)progress["next"] <= previous) { throw new InvalidOperationException("Language response did not advance the masking progress"); }
-            if ((int?)sample["expireAfterBatches"] == languageRequests.Count) {
-                context.Variables["gatewayPiiMaskDeadline"] = DateTime.UtcNow.AddSeconds(-1);
+            var version = mode == "wrong-version" ? 2 : 1;
+            if (mode == "wrong-document-id") { rows[0]["id"] = "other"; }
+            if (mode == "missing-document") { rows.RemoveAt(0); }
+            if (mode == "duplicate-id") { rows[1]["id"] = rows[0]["id"]; }
+            if (mode == "not-spans") { rows[0]["spans"] = null; }
+            if (mode == "malformed-span") { rows[0]["spans"][0]["offset"] = -1; }
+            if (mode == "reverse") { rows = new JArray(rows.Reverse()); }
+            if (mode != "no-response") {
+                context.Variables["gatewayPiiMaskSpanResponse"] = new Response {
+                    StatusCode = Int32.TryParse(mode, out var code) ? code : 200
+                };
             }
+            status = ServiceStatus(context);
+            if (status == 200) {
+                context.Variables["gatewayPiiMaskSpanReply"] = mode == "invalid-json" ? "{" : new JObject(
+                    new JProperty("schemaVersion",version), new JProperty("documents",rows)).ToString(Formatting.None);
+                progress = PlainObject(Apply(context));
+                context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
+                status = (int)progress["status"];
+            }
+            result["status"] = status;
+            if (status != 200) { return; }
         }
-        status = Status(context);
-        result["status"] = status;
-        if (status == 503) { result["failureSummary"] = PlainObject(FailureSummary(context)); }
-        if (status != 200) { return; }
         context.Variables["gatewayPiiMaskStatus"] = status;
         result["bodyRewritten"] = RewriteBody(context);
         if (!(bool)result["bodyRewritten"]) {
@@ -184,8 +157,9 @@ public static class InferenceMaskingFixture {
             }
             context.Variables["gatewayControlSettings"] = new JObject(
                 new JProperty("piiMaskingOperations", operationModes)).ToString(Formatting.None);
+            context.Variables["gatewayPiiVocabulary"] = __VOCABULARY_JSON__;
             context.Variables["gatewayDecision"] = new JObject(
-                new JProperty("allowed", true), new JProperty("method", (string)sample["method"] ?? "user")).ToString(Formatting.None);
+                new JProperty("allowed", true), new JProperty("callerId", (string)sample["caller"] ?? "subscription:synthetic"), new JProperty("method", (string)sample["method"] ?? "user")).ToString(Formatting.None);
             var result = new JObject(new JProperty("status", Control(context)));
             if ((int)result["status"] == 200 && sample["body"] != null) { ProcessBody(context, sample, result); }
             result["bodyReads"] = context.Request.Body.Reads;
@@ -228,19 +202,15 @@ def read_expressions():
         if prefix.startswith("core-pii-masking-"):
             raw = (element.get("value") or element.text or "").strip()
             if raw.startswith("@{") and raw.endswith("}"):
-                snippets[prefix.removeprefix("core-pii-masking-")] = raw[2:-1]
+                snippets[prefix.removeprefix("core-pii-masking-").replace("-", "_")] = raw[2:-1]
     rewrite = next(when for when in root.iter("when") if when.find("./set-variable[@id='core-pii-masking-output']") is not None)
     snippets["rewrite_body"] = "return " + single_expression(rewrite.get("condition")) + ";"
-    snippets["timeout"] = "return " + single_expression(root.find(".//send-request").get("timeout")) + ";"
-    recovery = root.find(".//retry[@id='core-pii-masking-language-retry']")
-    snippets["retry_language"] = recovery.get("condition").strip()[2:-1]
-    snippets["can_send"] = "return " + single_expression(recovery.find("./choose/when").get("condition")) + ";"
-    snippets["failure_summary"] = root.findtext(".//trace[@source='core-pii-masking'][@severity='error']/message").strip()[2:-1]
     return snippets
 
 
 def run_masking(cases):
-    source = CSHARP
+    vocabulary = ET.parse(MASKING).find(".//set-variable[@name='gatewayPiiVocabulary']").get("value")
+    source = CSHARP.replace("__VOCABULARY_JSON__", json.dumps(vocabulary))
     expressions = read_expressions()
     for name in expressions:
         source = source.replace("__" + name.upper() + "__", expressions[name])
@@ -275,118 +245,92 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertIn(MODE, rejection.get("condition"))
         self.assertIsNotNone(rejection.find("./return-response/set-status"))
 
-    def test_masking_fragment_strips_the_header_and_uses_only_a_configured_language_endpoint(self):
+    def test_masking_fragment_strips_the_header_and_uses_only_the_authenticated_broker(self):
         fragment = ET.fromstring(render_audit_policy(MASKING.read_text(encoding="utf-8")))
         self.assertIsNone(fragment.find(".//include-fragment"))
+        vocabulary = fragment.find(".//set-variable[@name='gatewayPiiVocabulary']").get("value")
+        self.assertEqual(vocabulary, json.dumps(json.loads(vocabulary), separators=(",", ":")))
         header = fragment.find("./set-header[@name='X-PII-Masking']")
         self.assertEqual(header.get("exists-action"), "delete")
         request = fragment.find(".//send-request")
         self.assertEqual(request.get("mode"), "new")
-        self.assertEqual(request.get("response-variable-name"), "gatewayPiiMaskLanguageResponse")
-        self.assertEqual(request.findtext("./set-url"), "__PII_MASKING_LANGUAGE_URL__")
+        self.assertEqual(request.get("response-variable-name"), "gatewayPiiMaskSpanResponse")
+        self.assertEqual(request.findtext("./set-url"), "{{core-credential-broker-url}}/internal/pii/mask-spans")
         self.assertEqual(request.findtext("./set-method"), "POST")
-        self.assertEqual(request.find("./authentication-managed-identity").get("resource"),
-                         "https://cognitiveservices.azure.com")
+        headers = {header.get("name"): header.findtext("./value") for header in request.findall("./set-header")}
+        self.assertEqual(headers, {"X-Core-Broker-Key": "{{core-credential-broker-secret}}", "Content-Type": "application/json"})
+        self.assertEqual(len(fragment.findall(".//send-request")), 1)
         output = fragment.find(".//set-variable[@id='core-pii-masking-output']")
         self.assertEqual(output.get("name"), "gatewayPiiMaskBody")
         invalid_output = fragment.find(".//when/set-variable[@name='gatewayPiiMaskStatus'][@value='@(422)']")
         self.assertIsNotNone(invalid_output)
 
+    def test_isolated_validation_exercises_production_extraction_and_receipts_at_separate_scopes(self):
+        from validation.pii.exercise import fixture_rows
+        from validation.pii.policy import CONSUMPTION_POLICY_BYTES, LANGUAGE_AUDIENCE, masking_api_policy, masking_policy
+        keep = {tag for tag, case in fixture_rows().items() if not case["mask"]}
+        api = masking_api_policy()
+        operation = masking_policy("fixture-language", keep=keep)
+        for source in (api, operation):
+            self.assertLessEqual(len(source.encode()), CONSUMPTION_POLICY_BYTES)
+        extraction = ET.fromstring(api)
+        request = ET.fromstring(operation)
+        self.assertIsNotNone(extraction.find(".//set-variable[@id='core-pii-masking-prepare']"))
+        self.assertIsNotNone(request.find(".//set-variable[@id='core-pii-masking-apply']"))
+        self.assertIsNotNone(request.find(".//set-variable[@id='core-pii-masking-output']"))
+        self.assertNotIn("core-credential-broker-secret", operation)
+        send = request.find(".//send-request")
+        self.assertEqual(send.find("./authentication-managed-identity").get("resource"), LANGUAGE_AUDIENCE)
+        self.assertTrue(send.findtext("./set-url").endswith("/language/:analyze-text?api-version=2025-11-01"))
+
     def test_masking_output_avoids_linq_grouping_type_rejected_by_apim(self):
         # Azure rejected the IGrouping returned from GroupBy during policy publication.
         self.assertNotRegex(read_expressions()["output"], r"\b(?:GroupBy|IGrouping)\b")
 
-    def test_batch_schedule_fits_the_document_limit_and_checks_deadline_before_each_send(self):
-        fragment = ET.fromstring(render_audit_policy(MASKING.read_text(encoding="utf-8")))
-        group = fragment.find(".//retry")
-        pair = group.find("./retry")
-        self.assertEqual((int(group.get("count")) + 1, int(pair.get("count")) + 1), (25, 2))
-        for loop in (group, pair):
-            self.assertEqual(loop.get("condition"), '@((bool)context.Variables["gatewayPiiMaskPending"])')
-            self.assertEqual((loop.get("first-fast-retry"), loop.get("interval")), ("true", "1"))
-        self.assertEqual([item.tag for item in pair], ["set-variable", "retry", "choose", "set-variable"])
-        self.assertEqual((pair[0].get("name"), pair[0].get("value")), ("gatewayPiiMaskBatchSent", "@(false)"))
-        self.assertEqual(pair[-1].get("name"), "gatewayPiiMaskPending")
-        recovery = pair.find("./retry")
-        self.assertEqual((recovery.get("count"), recovery.get("first-fast-retry"), recovery.get("interval")), ("1", "false", "1"))
-        guard = recovery.find("./choose/when")
-        self.assertIn("DateTime.UtcNow <", guard.get("condition"))
-        consume = guard.find("./choose/when")
-        self.assertEqual(consume.get("condition"), '@((bool)context.Variables["gatewayPiiMaskBatchSent"])')
-        self.assertEqual(consume.find("./set-variable").get("name"), "gatewayPiiMaskRetryUsed")
-        self.assertEqual([item.tag for item in guard], ["choose", "set-variable", "send-request"])
-        self.assertEqual(guard[1].get("name"), "gatewayPiiMaskBatchSent")
-        self.assertEqual(fragment.findall(".//send-request"), [guard[-1]])
-        apply_guard = pair.find("./choose/when")
-        self.assertEqual(apply_guard.get("condition"), consume.get("condition"))
-        self.assertEqual(apply_guard.find("./set-variable").get("name"), "gatewayPiiMaskProgress")
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_model_visible_schema_values_and_chat_search_location(self):
+        def case(name, profile, body):
+            return {"name": name, "profile": profile, "body": json.dumps(body), "reply": "marker-only"}
+
+        field = {"type": "string", "examples": ["Name example"], "default": "one", "enum": ["one", "two"]}
+        def response(keywords):
+            schema = {"type": "object", "properties": {"choice": keywords}, "required": ["choice"]}
+            return {"input": "test", "text": {"format": {"type": "json_schema", "name": "fixture", "schema": schema}}}
+
+        chat = {"messages": [{"role": "user", "content": "hello"}], "web_search_options": {
+            "search_context_size": "low", "user_location": {"type": "approximate", "approximate": {"city": "Name city"}}}}
+        cases = [case("schema", "responses", response(field)), case("search", "chat", chat)]
+        for key, value in {"enum": ["Name value"], "const": "Name fixed", "default": {"nested": "Name default"},
+                           "x-fixture": {"argument": "Name data"}}.items():
+            cases.append(case(key, "responses", response({**field, key: value})))
+        observed = run_masking(cases)
+        self.assertEqual(observed["schema"]["status"], 200)
+        modified = observed["schema"]["output"]["text"]["format"]["schema"]
+        self.assertEqual(modified["required"], ["choice"])
+        self.assertEqual(modified["properties"]["choice"], {**field, "examples": ["**** example"]})
+        self.assertEqual(observed["search"]["status"], 200)
+        self.assertEqual(observed["search"]["output"]["web_search_options"]["user_location"]["approximate"]["city"], "**** city")
+        for key in ("enum", "const", "default", "x-fixture"):
+            self.assertEqual(observed[key]["status"], 422, key)
+            self.assertNotIn("output", observed[key])
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
-    def test_many_batches_advance_once_and_stop_before_forwarding_on_failure(self):
-        def body(count):
-            return json.dumps({"input": [{"type": "message", "content": f"synthetic field {index}"} for index in range(count)]})
-
-        request = {"profile": "responses", "body": body(250), "languageResult": "no-entities"}
-        cases = [
-            {"name": "maximum", **request},
-            {"name": "overflow", **request, "body": body(251)},
-            {"name": "deadline", **request, "expireAfterBatches": 2, "remainingSeconds": 7},
-            {"name": "unavailable", **request, "successfulBatches": 2, "languageResult": "no-response"},
-            {"name": "throttled", **request, "successfulBatches": 2, "languageResult": "throttled"},
-        ]
-        seen = run_masking(cases)
-        accepted = seen["maximum"]
-        self.assertEqual(accepted["status"], 200)
-        self.assertEqual(accepted["output"], json.loads(request["body"]))
-        self.assertEqual(accepted["firstTimeout"], 15)
-        batches = [batch["analysisInput"]["documents"] for batch in accepted["languageRequests"]]
-        self.assertEqual([len(batch) for batch in batches], [5] * 50)
-        self.assertEqual([doc["id"] for batch in batches for doc in batch], list(map(str, range(250))))
-        self.assertEqual(seen["overflow"]["status"], 413)
-        self.assertNotIn("languageRequests", seen["overflow"])
-        self.assertEqual(seen["deadline"]["firstTimeout"], 7)
-        for name, attempts, reason in (("deadline", 2, "deadline"), ("unavailable", 4, "language-no-response"),
-                                       ("throttled", 3, "language-http-error")):
-            with self.subTest(case=name):
-                self.assertEqual(seen[name]["status"], 503)
-                self.assertEqual(len(seen[name]["languageRequests"]), attempts)
-                self.assertNotIn("output", seen[name])
-                expected = {"reason": reason, "completedDocuments": 10, "totalDocuments": 250, "languageRetryUsed": name == "unavailable"}
-                if name == "throttled":
-                    expected["languageStatus"] = 429
-                self.assertEqual(seen[name]["failureSummary"], expected)
-
-    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
-    def test_transient_language_timeout_retries_the_same_batch_once_for_the_whole_request(self):
-        body = {"input": [{"type": "message", "content": f"Name synthetic field {index}"} for index in range(250)]}
-        request = {"profile": "responses", "body": json.dumps(body)}
-        cases = [
-            {"name": "last-batch", **request, "languageResults": ["normal"] * 49 + ["408", "normal"]},
-            {"name": "another-timeout", **request, "languageResults": ["no-response", "normal", "504"]},
-            {"name": "backoff-expired", **request, "languageResults": ["504"], "expireDuringBackoff": True},
-            {"name": "repeated-timeout", **request, "languageResults": ["504", "408"]},
-        ]
-        seen = run_masking(cases)
-        accepted = seen["last-batch"]
-        self.assertEqual(accepted["status"], 200)
-        self.assertTrue(all(item["content"] == f"**** synthetic field {index}" for index, item in enumerate(accepted["output"]["input"])))
-        calls = accepted["languageRequests"]
-        self.assertEqual(len(calls), 51)
-        self.assertEqual(calls[49], calls[50])
-        self.assertEqual([document["id"] for call in calls[:50] for document in call["analysisInput"]["documents"]],
-                         list(map(str, range(250))))
-        for name, attempts, completed, code, retried in (("another-timeout", 3, 5, 504, True),
-                                                         ("backoff-expired", 1, 0, 504, False),
-                                                         ("repeated-timeout", 2, 0, 408, True)):
-            with self.subTest(case=name):
-                result = seen[name]
-                self.assertEqual(result["status"], 503)
-                self.assertNotIn("output", result)
-                self.assertEqual(len(result["languageRequests"]), attempts)
-                if retried:
-                    self.assertEqual(result["languageRequests"][0], result["languageRequests"][1])
-                self.assertEqual(result["failureSummary"], {"reason": "language-http-error", "languageStatus": code,
-                                                           "languageRetryUsed": retried, "completedDocuments": completed, "totalDocuments": 250})
+    def test_complete_history_uses_one_broker_call_and_maps_results_by_id(self):
+        data = {"input": [{"type": "message", "content": f"Name field {index}"} for index in range(832)]}
+        tests = [{"name": "long", "profile": "responses", "body": json.dumps(data), "reply": "reverse"},
+                 {"name": "dup", "profile": "responses", "body": json.dumps(data), "reply": "duplicate-id"},
+                 {"name": "limit", "profile": "responses", "body": json.dumps({"input": data["input"] * 5})}]
+        observed = run_masking(tests)
+        self.assertEqual(observed["long"]["status"], 200)
+        request = observed["long"]["brokerRequest"]
+        self.assertEqual(set(request), {"schemaVersion", "callerId", "documents"})
+        self.assertEqual(request["callerId"], "subscription:synthetic")
+        self.assertEqual(len(request["documents"]), 832)
+        self.assertTrue(all(set(item) == {"id", "language", "text"} for item in request["documents"]))
+        self.assertEqual(observed["long"]["output"]["input"][-1]["content"], "**** field 831")
+        self.assertEqual(observed["dup"]["status"], 502)
+        self.assertEqual(observed["limit"]["status"], 413)
+        self.assertNotIn("brokerRequest", observed["limit"])
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_masked_text_is_inserted_at_the_same_paths_before_forwarding(self):
@@ -407,13 +351,9 @@ class InferencePiiMaskingTests(unittest.TestCase):
                 self.assertEqual(observed[name]["status"], 200)
                 self.assertTrue(observed[name]["bodyRewritten"])
                 self.assertEqual(observed[name]["bodyReads"], 1)
-                requests = observed[name]["languageRequests"]
-                self.assertEqual([len(item["analysisInput"]["documents"]) for item in requests],
-                                 {"chat": [5, 1], "responses": [2], "prompt": [1]}[name])
-                for request in requests:
-                    self.assertEqual(request["kind"], "PiiEntityRecognition")
-                    self.assertEqual(request["parameters"], {"loggingOptOut": True, "modelVersion": "2026-05-01",
-                                                              "stringIndexType": "Utf16CodeUnit"})
+                request = observed[name]["brokerRequest"]
+                self.assertEqual(len(request["documents"]), {"chat": 6, "responses": 2, "prompt": 1}[name])
+                self.assertEqual(request["schemaVersion"], 1)
                 output = observed[name]["output"]
                 self.assertEqual(output["model"], body["model"])
                 self.assertNotIn("Name", json.dumps(output))
@@ -426,11 +366,11 @@ class InferencePiiMaskingTests(unittest.TestCase):
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_unprocessed_input_never_produces_a_model_request(self):
         sample = {"profile": "responses", "body": json.dumps({"input": "Name synthetic request"})}
-        language_failures = {"wrong-document-id": 502, "missing-document": 502, "wrong-version": 502,
-                             "malformed-entity": 502, "no-response": 503, "throttled": 503,
-                             "document-truncated": 413, "document-error": 422}
+        broker_failures = {"wrong-document-id": 502, "missing-document": 502, "wrong-version": 502,
+                           "malformed-span": 502, "not-spans": 502, "invalid-json": 502, "no-response": 503,
+                           "429": 503, "503": 503, "401": 502, "413": 413, "422": 422}
         unsupported = {
-            "invalid-json": (400, {**sample, "body": "{"}),
+            "invalid-request-json": (400, {**sample, "body": "{"}),
             "compressed": (415, {**sample, "contentEncoding": "gzip"}),
             "attached-image": (415, {**sample, "body": json.dumps({"input": [{"role": "user", "content": [
                 {"type": "input_image", "image_url": "https://example.com/image.png"}
@@ -439,23 +379,21 @@ class InferencePiiMaskingTests(unittest.TestCase):
                 "prompt": "Name synthetic picture", "input_image": "https://example.com/image.png"
             })}),
         }
-        cases = ({name: (status, {**sample, "languageResult": name}) for name, status in language_failures.items()}
+        cases = ({name: (status, {**sample, "reply": name}) for name, status in broker_failures.items()}
                  | unsupported)
         observed = run_masking([{"name": name, **case} for name, (_, case) in cases.items()])
         for name, (status, _) in cases.items():
             with self.subTest(case=name):
                 self.assertEqual(observed[name]["status"], status)
                 self.assertNotIn("output", observed[name])
-                self.assertEqual(bool(observed[name].get("languageRequests")), name in language_failures)
-                if name in language_failures:
-                    self.assertEqual(len(observed[name]["languageRequests"]), 2 if name == "no-response" else 1)
+                self.assertEqual("brokerRequest" in observed[name], name in broker_failures)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_serialized_tool_arguments_remain_valid_or_stop_before_forwarding(self):
         call = {"type": "function_call", "id": "synthetic-item", "call_id": "synthetic-call",
                 "name": "synthetic_tool", "arguments": json.dumps({"value": "Name synthetic value"})}
         body = json.dumps({"model": "synthetic-deployment", "input": [call]})
-        observed = run_masking([{"name": name, "profile": "responses", "body": body, "languageResult": mode}
+        observed = run_masking([{"name": name, "profile": "responses", "body": body, "reply": mode}
                                 for name, mode in [("valid", "argument-value"), ("invalid", "normal")]])
         self.assertEqual(observed["valid"]["status"], 200)
         output = observed["valid"]["output"]["input"][0]
@@ -470,49 +408,86 @@ class InferencePiiMaskingTests(unittest.TestCase):
         first = "2000-01-02 " + "a" * 4788
         body = {"input": first + "😀" + "b" * 200}
         observed = run_masking([{"name": "long", "profile": "responses", "body": json.dumps(body),
-                                 "languageResult": "no-entities"}])["long"]
+                                 "reply": "no-spans"}])["long"]
         self.assertEqual(observed["status"], 200)
         self.assertFalse(observed["bodyRewritten"])
         self.assertEqual(observed["output"], body)
-        documents = observed["languageRequests"][0]["analysisInput"]["documents"]
+        documents = observed["brokerRequest"]["documents"]
         self.assertEqual(len(documents), 2)
         self.assertEqual(documents[0]["text"], first)
         self.assertEqual(documents[1]["text"], first[-256:] + "😀" + "b" * 200)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
-    def test_non_masked_categories_require_an_exact_category_match(self):
-        visible = ("Person", "Organization", "JPMyNumberCorporate", "Date", "Age", "City", "State", "GPE", "Location",
-                   "Airport", "URL", "SWIFTCode", "ABARoutingNumber", "SortCode")
-        masked = ("Email", "PhoneNumber", "Address", "DateOfBirth", "person", "PersonType", "JPMyNumberPersonal",
-                  "SyntheticUnknownCategory", None)
-        body = {"input": "Name synthetic value"}
-        samples = [{"name": f"case-{index}", "profile": "responses", "body": json.dumps(body),
-                    "entities": [{"category": category, "offset": 0, "length": 4}]}
-                   for index, category in enumerate(visible + masked)]
-        samples.append({"name": "missing-category", "profile": "responses", "body": json.dumps(body),
-                        "entities": [{"offset": 0, "length": 4}]})
-        observed = run_masking(samples)
-        for index, category in enumerate(visible + masked):
-            with self.subTest(category=category):
-                self.assertEqual(observed[f"case-{index}"]["status"], 200)
-                self.assertEqual(observed[f"case-{index}"]["bodyRewritten"], category not in visible)
-                expected = body if category in visible else {"input": "**** synthetic value"}
-                self.assertEqual(observed[f"case-{index}"]["output"], expected)
-        self.assertEqual(observed["missing-category"]["status"], 200)
-        self.assertEqual(observed["missing-category"]["output"], {"input": "**** synthetic value"})
+    def test_unsupported_content_and_misaligned_spans_stop_the_request(self):
+        bodies = {"unknown": {"input": [{"type": "future_tool_call", "payload": "Name"}]},
+                  "unknown-envelope": {"input": "Name", "new_text_field": "Name"},
+                  "unknown-tool": {"input": "Name", "tools": [{"type": "future_search", "data": "Name"}]},
+                  "unknown-part": {"input": [{"type": "message", "content": [{"type": "new_media", "text": "Name"}]}]},
+                  "unknown-field": {"input": [{"type": "message", "content": [{"type": "input_text", "extra": "Name"}]}]},
+                  "split-surrogate": {"input": "ab😀def"}}
+        result = run_masking([{"name": name, "profile": "responses", "body": json.dumps(body),
+                               "spans": [{"offset": 3, "length": 1}]} for name, body in bodies.items()])
+        for name in bodies:
+            self.assertEqual(result[name]["status"], 502 if name == "split-surrogate" else 415)
+            self.assertNotIn("output", result[name])
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
-    def test_masked_entity_hides_an_overlapping_span_in_either_order(self):
-        body = json.dumps({"input": "ABCDEFGH"})
-        visible = {"category": "URL", "offset": 1, "length": 6}
-        masked = {"category": "Email", "offset": 3, "length": 3}
-        observed = run_masking([{"name": name, "profile": "responses", "body": body, "entities": entities}
-                                for name, entities in (("retained-first", [visible, masked]),
-                                                       ("masked-first", [masked, visible]))])
-        for name in observed:
-            with self.subTest(case=name):
-                self.assertEqual(observed[name]["status"], 200)
-                self.assertEqual(observed[name]["output"], {"input": "ABC***GH"})
+    def test_native_tool_discovery_and_search_history_inspect_text_and_preserve_structure(self):
+        schema = {"type": "object", "properties": {"fixture": {"type": "string", "description": "Name detail"}},
+                  "required": ["fixture"]}
+        namespace = {"type": "namespace", "name": "fixture", "tools": [
+            {"type": "function", "name": "tool", "parameters": schema}
+        ]}
+        body = {"client_metadata": {"fixture": "Name metadata"}, "prompt_cache_options": {"ttl": "24h"},
+                "tools": [{"type": "web_search", "external_web_access": False}], "input": [
+            {"type": "tool_search_call", "call_id": "call_test", "execution": "client", "arguments": {"query": "Name search"}},
+            {"type": "tool_search_output", "call_id": "call_test", "execution": "client", "tools": [namespace]},
+            {"type": "web_search_call", "action": {"type": "search", "queries": ["Name prior search"]}},
+            {"type": "agent_message", "author": "fixture", "recipient": "all",
+             "internal_chat_message_metadata_passthrough": {"turn_id": "synthetic-turn", "create_time": 100.5},
+             "content": [{"type": "input_text", "text": "Name answer"}]},
+        ]}
+        sample = lambda name, body: {"name": name, "profile": "responses", "body": json.dumps(body)}
+        bad = [
+            {"input": [{"type": "message", "parameters": {"title": "Name field"}}]},
+            {"input": [{"type": "message", "content": "Name", "data": {"role": "user"}}]},
+            {"input": [{"role": "user", "content": "Name", "internal_chat_message_metadata_passthrough": {"payload": "Name"}}]},
+            {"input": [{"type": "agent_message", "content": [{"type": "encrypted_content", "encrypted_content": "opaque"}]}]},
+            {"input": [{"type": "compaction", "encrypted_content": "opaque"}]},
+            {"input": [{"type": "tool_search_output", "execution": "other", "tools": []}]},
+            {"input": "Name", "tools": [{"type": "web_search", "future_input": "Name"}]},
+            {"input": "Name", "text": {"format": {"type": "text", "detail": "Name"}}},
+            {"input": "Name", "response_format": {"type": "text", "future_input": "Name"}},
+            {"input": "Name", "functions": [{"name": "ok", "future_input": "Name"}]},
+            {"input": "Name", "tools": [{"type": "namespace", "name": "test", "tools": [{"type": "unknown"}]}]},
+        ]
+        result = run_masking([sample("valid", body)] + [sample(str(i), row) for i, row in enumerate(bad)])
+        valid = result["valid"]
+        self.assertEqual(valid["status"], 200)
+        self.assertEqual(valid["output"]["client_metadata"]["fixture"], "**** metadata")
+        self.assertEqual(valid["output"]["tools"], body["tools"])
+        history = valid["output"]["input"]
+        self.assertEqual(history[0]["arguments"], {"query": "**** search"})
+        self.assertEqual(history[0]["execution"], "client")
+        self.assertEqual(history[1]["tools"][0]["tools"][0]["parameters"]["required"], ["fixture"])
+        self.assertEqual(history[1]["tools"][0]["tools"][0]["parameters"]["properties"]["fixture"]["description"], "**** detail")
+        self.assertEqual(history[2]["action"]["queries"], ["**** prior search"])
+        self.assertEqual(history[3]["content"][0]["text"], "**** answer")
+        self.assertEqual(history[3]["internal_chat_message_metadata_passthrough"]["turn_id"], "synthetic-turn")
+        for i in range(len(bad)):
+            self.assertEqual(result[str(i)]["status"], 415, i)
+            self.assertNotIn("brokerRequest", result[str(i)])
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_exact_simple_iso_text_and_trusted_principal_are_sent(self):
+        value = "2030-04-02T11:07:00Z"
+        data = {"input": value, "metadata": {"callerId": "forged"}}
+        cases = [{"name": "date", "profile": "responses", "body": json.dumps(data), "reply": "no-spans"},
+                 {"name": "no-owner", "profile": "responses", "body": json.dumps(data), "caller": ""}]
+        result = run_masking(cases)
+        self.assertEqual(result["date"]["brokerRequest"]["documents"][0]["text"], value)
+        self.assertEqual(result["date"]["brokerRequest"]["callerId"], "subscription:synthetic")
+        self.assertEqual(result["no-owner"]["status"], 500)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_header_selection_after_authentication_does_not_read_the_body(self):

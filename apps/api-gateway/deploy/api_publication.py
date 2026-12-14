@@ -1060,8 +1060,8 @@ def verify_common_authentication(plan, transport):
             "entraNamedValues": copy.deepcopy(entra_values)}
 
 
-def _has_gateway_caller_probe(containers):
-    """対応版BrokerのReadiness probeがSQL能力確認を要求しているか調べる。"""
+def _has_broker_probe(containers, probe_type, path):
+    """配備された Broker リビジョンが必要な能力を HTTP probe で確認するか照合する。"""
     if not isinstance(containers, list) or len(containers) != 1:
         return False
     container = containers[0]
@@ -1072,12 +1072,12 @@ def _has_gateway_caller_probe(containers):
         return False
     readiness = [probe for probe in probes
                  if isinstance(probe, dict)
-                 and probe.get("type") == "Readiness"]
+                 and probe.get("type") == probe_type]
     if len(readiness) != 1:
         return False
     http = readiness[0].get("httpGet")
     return (isinstance(http, dict)
-            and http.get("path") == "/health/gateway-caller-v1"
+            and http.get("path") == path
             and http.get("port") == 8000
             and http.get("scheme") == "HTTP")
 
@@ -1085,7 +1085,9 @@ def _has_gateway_caller_probe(containers):
 def verify_credential_login(config, plan, apim, transport, *, state):
     """本人接続brokerと全CMプールを読み合わせ、準備不足のままAPIを公開しない。"""
     login = plan.get("credentialLogin")
-    if not login:
+    definitions = plan.get("parameters", {}).get("apiDefinitions", {}).get("value", [])
+    masking = any(op.get("piiMasking") for api in definitions for op in api.get("operations", []))
+    if not login and not masking:
         return
     names = resource_names(config)
     broker_identity_id = _scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/" + names["runtimeIdentity"]
@@ -1094,20 +1096,6 @@ def verify_credential_login(config, plan, apim, transport, *, state):
     broker_principal = identity.get("properties", {}).get("principalId")
     if not isinstance(broker_principal, str) or not broker_principal:
         raise ValueError("Credential broker identity is not provisioned")
-    from deployment.helpers.credential_manager_roles import verify_role_definitions
-    from deployment.helpers.sql_foundation import identity_binding
-    foundation = state.get('outputs', {}).get('gatewayFoundation', {})
-    reconcile = identity_binding(config, foundation.get('reconcileIdentity'), 'credential-reconcile')
-    reconcile_current = require_success(transport.request('GET', reconcile['id'] + '?api-version=2023-01-31'),
-                                        'Read Broker reconciliation identity')
-    _assert_same(reconcile_current.get('id'), reconcile['id'], 'Broker reconciliation identity')
-    for field, expected in (('tenantId', config['tenantId']), ('clientId', reconcile['clientId']),
-                            ('principalId', reconcile['principalId'])):
-        _assert_same(reconcile_current.get('properties', {}).get(field), expected, 'Broker reconciliation identity')
-    role_ids = verify_role_definitions(config, foundation, lambda path: require_success(
-        transport.request('GET', path), 'Read Core Credential Manager role definition'))
-    provider_roles = {broker_principal.casefold(): role_ids['broker'].casefold(),
-                      reconcile['principalId'].casefold(): role_ids['reconcile'].casefold()}
     app_id = _scope(config, "svc") + "/providers/Microsoft.App/containerApps/" + names["application"]
     app = require_success(transport.request("GET", app_id + "?api-version=2025-01-01"), "Read credential broker application")
     _assert_same(app.get("id"), app_id, "Credential broker application")
@@ -1122,7 +1110,7 @@ def verify_credential_login(config, plan, apim, transport, *, state):
             or not isinstance(revision_name, str)
             or not re.fullmatch(r"[A-Za-z0-9-]+", revision_name)
             or app_properties.get("latestReadyRevisionName") != revision_name
-            or not _has_gateway_caller_probe(containers)
+            or not _has_broker_probe(containers, "Readiness", "/health/gateway-caller-v1")
             or not re.fullmatch(r"[a-z0-9]+\.azurecr\.io/credential-broker@sha256:[a-f0-9]{64}", containers[0].get("image", ""))
             or not any(_same(identity_id, broker_identity_id)
                        for identity_id in app.get("identity", {}).get("userAssignedIdentities", {}))):
@@ -1146,40 +1134,59 @@ def verify_credential_login(config, plan, apim, transport, *, state):
             or ready.get("healthState") != "Healthy"
             or ready.get("provisioningState") != "Provisioned"
             or ready.get("runningState") != "Running"
-            or not _has_gateway_caller_probe(ready_containers)
+            or not _has_broker_probe(ready_containers, "Readiness", "/health/gateway-caller-v1")
             or ready_containers[0].get("image") != containers[0]["image"]):
         raise ValueError(
             "Credential broker caller capability is not healthy; "
             "complete the matching SQL and broker deployment before "
             "publishing APIs"
         )
-    # Brokerが作る接続ポリシーは、現在のAPIMシステム割り当てIDだけに利用を許可する。
-    acl_binding = {"APIM_PRINCIPAL_ID": apim.get("identity", {}).get("principalId"),
-                   "AZURE_TENANT_ID": config["tenantId"]}
-    oidc_identity = credential_oidc_identity.deployment_settings(config, state)
-    credential_oidc_identity.verify_identity(oidc_identity, transport)
-    if oidc_identity and not any(_same(identity_id, oidc_identity["id"])
-                                 for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
-        raise ValueError("Attach the dedicated Credential OIDC identity to the Broker before publishing")
-    acl_binding.update(credential_oidc_identity.runtime_environment(oidc_identity))
-    for container in (containers[0], ready_containers[0]):
-        binding = [row for row in container.get("env", []) if row.get("name") in acl_binding]
-        values = {row["name"]: row.get("value") for row in binding}
-        if (len(binding) != len(acl_binding) or any(row.get("secretRef") for row in binding)
-                or any(not _same(values.get(name), expected) for name, expected in acl_binding.items())):
-            raise ValueError("Deploy the current APIM connection access policy binding to the ready Broker revision before publishing")
-    if plan.get("parameters", {}).get("graphOboEnabled", {}).get("value") is True:
-        from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
-        obo_settings = deployment_settings(config, state)
-        if not obo_settings or not any(_same(identity_id, obo_settings["managedIdentityResourceId"])
-                                       for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
-            raise ValueError("Attach the dedicated Graph OBO identity to the Broker before publishing the Graph API")
-        obo_environment = runtime_environment(obo_settings)
+    if masking and (app_properties.get("configuration", {}).get("activeRevisionsMode") != "Single"
+                    or not all(_has_broker_probe(specs, "Startup", "/health/pii-masking-v1")
+                               for specs in (containers, ready_containers))):
+        raise ValueError("Deploy the Broker with a healthy PII masking startup probe before publishing masking operations")
+    if login:
+        from deployment.helpers.credential_manager_roles import verify_role_definitions
+        from deployment.helpers.sql_foundation import identity_binding
+        foundation = state.get('outputs', {}).get('gatewayFoundation', {})
+        reconcile = identity_binding(config, foundation.get('reconcileIdentity'), 'credential-reconcile')
+        reconcile_current = require_success(transport.request('GET', reconcile['id'] + '?api-version=2023-01-31'),
+                                            'Read Broker reconciliation identity')
+        _assert_same(reconcile_current.get('id'), reconcile['id'], 'Broker reconciliation identity')
+        for field, expected in (('tenantId', config['tenantId']), ('clientId', reconcile['clientId']),
+                                ('principalId', reconcile['principalId'])):
+            _assert_same(reconcile_current.get('properties', {}).get(field), expected, 'Broker reconciliation identity')
+        role_ids = verify_role_definitions(config, foundation, lambda path: require_success(
+            transport.request('GET', path), 'Read Core Credential Manager role definition'))
+        provider_roles = {broker_principal.casefold(): role_ids['broker'].casefold(),
+                          reconcile['principalId'].casefold(): role_ids['reconcile'].casefold()}
+        # Brokerが作る接続ポリシーは、現在のAPIMシステム割り当てIDだけに利用を許可する。
+        acl_binding = {"APIM_PRINCIPAL_ID": apim.get("identity", {}).get("principalId"),
+                       "AZURE_TENANT_ID": config["tenantId"]}
+        oidc_identity = credential_oidc_identity.deployment_settings(config, state)
+        credential_oidc_identity.verify_identity(oidc_identity, transport)
+        if oidc_identity and not any(_same(identity_id, oidc_identity["id"])
+                                     for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
+            raise ValueError("Attach the dedicated Credential OIDC identity to the Broker before publishing")
+        acl_binding.update(credential_oidc_identity.runtime_environment(oidc_identity))
         for container in (containers[0], ready_containers[0]):
-            rows = [row for row in container.get("env", []) if row.get("name", "").startswith("BROKER_OBO_")]
-            if len(rows) != len(obo_environment) or any(row.get("secretRef") for row in rows) or {
-                    row["name"]: row.get("value") for row in rows} != obo_environment:
-                raise ValueError("Deploy the exact Graph OBO identity binding to the ready Broker revision before publishing")
+            binding = [row for row in container.get("env", []) if row.get("name") in acl_binding]
+            values = {row["name"]: row.get("value") for row in binding}
+            if (len(binding) != len(acl_binding) or any(row.get("secretRef") for row in binding)
+                    or any(not _same(values.get(name), expected) for name, expected in acl_binding.items())):
+                raise ValueError("Deploy the current APIM connection access policy binding to the ready Broker revision before publishing")
+        if plan.get("parameters", {}).get("graphOboEnabled", {}).get("value") is True:
+            from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
+            obo_settings = deployment_settings(config, state)
+            if not obo_settings or not any(_same(identity_id, obo_settings["managedIdentityResourceId"])
+                                           for identity_id in app.get("identity", {}).get("userAssignedIdentities", {})):
+                raise ValueError("Attach the dedicated Graph OBO identity to the Broker before publishing the Graph API")
+            obo_environment = runtime_environment(obo_settings)
+            for container in (containers[0], ready_containers[0]):
+                rows = [row for row in container.get("env", []) if row.get("name", "").startswith("BROKER_OBO_")]
+                if len(rows) != len(obo_environment) or any(row.get("secretRef") for row in rows) or {
+                        row["name"]: row.get("value") for row in rows} != obo_environment:
+                    raise ValueError("Deploy the exact Graph OBO identity binding to the ready Broker revision before publishing")
     broker_url = "https://" + host
     backend = require_success(transport.request("GET", plan["apimId"] + "/backends/credential-broker?api-version=" + APIM_API), "Read credential broker backend")
     if backend.get("properties", {}).get("url") != broker_url:
@@ -1192,6 +1199,8 @@ def verify_credential_login(config, plan, apim, transport, *, state):
     if (properties.get("secret") is not True or properties.get("value")
             or reference.get("secretIdentifier") != expected_secret or reference.get("identityClientId") is not None):
         raise ValueError("Credential broker must use the provisioned Key Vault secret reference")
+    if not login:
+        return
     for expected in physical_providers(config):
         if expected["sourceName"] not in login["providerNames"]:
             continue
@@ -1548,6 +1557,8 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             current_manifest = entra_publication.source_manifest(
                 prior_source, plan["apimId"], old_names | (new_names & represented_names),
                 authentication_policy["previousValue"])
+            current_manifest = entra_publication.verified_pii_retry_manifest(
+                current_manifest, ai_account_names(config["resourceStem"])[LANGUAGE_ACCOUNT_KEY], transport)
             current_manifest = entra_publication.complete_named_value_expectations(current_manifest, plan, transport)
             if stage_record is None:
                 stage_prerequisites = entra_publication.read_stage_shared_resources(current_manifest, plan, template, transport)

@@ -67,7 +67,8 @@ class NsgRulePriorityTests(unittest.TestCase):
             subnets['bastion'] = prefix+'.4.0/26'
         sets = {k: [prefix+'.1.'+str(i), prefix+'.1.'+str(i+1)] for k, i in
                 (('foundry', 4), ('keyVault', 6), ('registry', 8), ('sql', 10),
-                 ('auditPlatformBlob', 12), ('auditFoundryBlob', 14), ('apimKeyVault', 16))}
+                 ('auditPlatformBlob', 12), ('auditFoundryBlob', 14), ('apimKeyVault', 16),
+                 ('piiLanguage', 4), ('piiReceipts', 18))}
         if not multiple: sets = {k: v[:1] for k, v in sets.items()}
         ips = {'apim': prefix+'.2.68', 'portal': prefix+'.2.196', 'management': prefix+'.2.132', 'broker': prefix+'.3.4',
                'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'}
@@ -76,6 +77,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                 'gatewayPublicHostName': 'api.example.com', 'portalPublicHostName': 'portal.example.com',
                 'nsgNames': {'management': 'nsg-test-fixture-management'},
                 'foundryPrivateIps': sets['foundry'], 'keyVaultPrivateIps': sets['keyVault'],
+                'languagePrivateIps': sets['piiLanguage'], 'piiReceiptPrivateIps': sets['piiReceipts'],
                 'apimKeyVaultPrivateIps': sets['apimKeyVault'],
                 'auditPlatformBlobPrivateIps': sets['auditPlatformBlob'],
                 'auditFoundryBlobPrivateIps': sets['auditFoundryBlob'],
@@ -306,6 +308,8 @@ class NsgRulePriorityTests(unittest.TestCase):
             ('portal-network', 'brokerRegistryOut', 'broker', 'allow-acr-https-egress'),
             ('portal-network-bindings', 'appgwPortalOut', 'agw', 'allow-portal-https-egress'),
             ('credential-broker-network', 'sqlIn', 'pep', 'allow-portal-broker-sql-1433-ingress'),
+            ('credential-broker-network', 'piiIn', 'pep', 'allow-broker-pii-https-ingress'),
+            ('credential-broker-network', 'piiOut', 'broker', 'allow-pii-https-egress'),
             ('credential-broker-network', 'managementSqlIn', 'pep', 'allow-management-sql-1433-ingress'),
             ('credential-broker-network', 'brokerOut', 'apim', 'allow-broker-https-egress'),
             ('credential-broker-network', 'portalSqlOut', 'portal', 'allow-sql-1433-egress'),

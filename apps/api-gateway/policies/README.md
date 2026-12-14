@@ -340,7 +340,7 @@ Hostedは登録済みAgentの指示・ツールを使う。サンプル由来の
 
 ## 生成AIの入力をマスキングする
 
-[core-pii-masking](fragments/request/core-pii-masking/README.md)は、HTTP操作で指定した入力テキストをAzure Languageで検出し、APIMの保持カテゴリ一覧にない検出範囲を置換する。RESTテンプレートは、保存指定を反映した後、下流認証と転送の前にフラグメントを呼ぶ。
+[core-pii-masking](fragments/request/core-pii-masking/README.md)は、HTTP 操作で指定した入力テキストを内部 Broker に照会し、検査済みの範囲を元の本文へ反映する。RESTテンプレートは、保存指定を反映した後、下流認証と転送の前にフラグメントを呼ぶ。
 
 ## 本文サイズと項目条件を確認する
 

@@ -5,7 +5,7 @@ param location string
 param tags object
 param subnetId string
 param serviceId string
-@allowed(['registry', 'blob', 'vault'])
+@allowed(['registry', 'blob', 'vault', 'Sql'])
 param groupId string
 param zoneId string
 

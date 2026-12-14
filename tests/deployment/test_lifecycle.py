@@ -530,7 +530,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_capacity_404_receives_no_existing_allocation_credit(self):
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": {"error": {"code": "NotFound"}}}])
+        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": {"error": {"code": "NotFound"}}}] * 2)
         report = {"status": "verified", "issues": []}
         with mock.patch.object(lifecycle, "verify_capacity", return_value=report) as verify:
             self.assertEqual(lifecycle.capacity_preflight(self.config, transport), report)
@@ -539,7 +539,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_sql_zone_denial_is_saved_with_quota_request_guidance(self):
-        transport = ScriptedTransport([{"statusCode": 404, "body": {}}])
+        transport = ScriptedTransport([{"statusCode": 404, "body": {}}] * 2)
         report = {"status": "blocked", "issues": [{"target": "sqlZoneRedundancy", "code": "SQL_ZONE_REDUNDANCY_UNAVAILABLE"}]}
         with mock.patch.object(lifecycle, "verify_capacity", return_value=report):
             with self.assertRaisesRegex(lifecycle.DeploymentError, r"Request Zone Redundant Access \(Availability Zones\)"):

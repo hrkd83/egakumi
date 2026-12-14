@@ -17,7 +17,7 @@ Azure仕様上の通信として300番台へ置く。300番台の名前にはポ
 
 ## 正本とアドレス参照
 
-基本構成の正本は[infra/modules/network/nsg/core-rules.json](../../infra/modules/network/nsg/core-rules.json)のversion 5で、
+基本構成の正本は[infra/modules/network/nsg/core-rules.json](../../infra/modules/network/nsg/core-rules.json)のversion 6で、
 名称・方向・優先度・Allow/Deny・両ポート・プロトコル・アドレス参照・設計IDを定義する。本文監査の追加規則は[監査用NSGの正本](../../infra/modules/network/nsg/audit-rules.json)に定義する。
 以下の表は固定集合の用途を示す。送信元ポートは全件Any。
 
@@ -121,6 +121,7 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 238 | `allow-index-audit-platform-blob-https-ingress` | 監査索引用ACAサブネットCIDR | 基盤監査StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ARCHIVE` |
 | 239 | `allow-relay-index-acr-https-ingress` | 監査中継・索引用ACAのサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ACR` |
 | 240 | `allow-broker-apim-key-vault-https-ingress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
+| 241 | `allow-broker-pii-https-ingress` | BrokerサブネットCIDR | Language と PII 検査記録用 Cosmos DB の PE 全IP /32 | TCP／443 | `N-PEP-BROKER-PII-HTTPS` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `B-PE-14` |
 
 ### Outbound
@@ -242,6 +243,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `N-BROKER-KEY-VAULT-HTTPS-EGRESS` |
 | 225 | `allow-apim-key-vault-https-egress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
+| 226 | `allow-pii-https-egress` | BrokerサブネットCIDR | Language と PII 検査記録用 Cosmos DB の PE 全IP /32 | TCP／443 | `N-BROKER-PII-HTTPS` |
 | 221 | `allow-sql-1433-egress` | BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `N-BROKER-SQL-1433-EGRESS` |
 | 222 | `allow-acr-https-egress` | BrokerサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-BROKER-ACR-HTTPS-EGRESS` |
 | 223 | `allow-arm-https-egress` | BrokerサブネットCIDR | `AzureResourceManager`タグ | TCP／443 | `N-BROKER-ARM-HTTPS-EGRESS` |

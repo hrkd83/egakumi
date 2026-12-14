@@ -15,6 +15,7 @@ from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAG
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
                                public_tls_vault_name, root_ca_vault_name)
+from .pii_foundation import receipt_account_name
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
@@ -426,7 +427,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     nsg_groups = _active_groups(config)
     allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'relay', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
-                            ('foundry', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
+                            ('foundry', 'piiLanguage', 'piiReceipts', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
                              'certificateVault', 'certificateBlob', 'auditEventHub'))
     allowed_bindings |= CA_VAULT_BINDINGS
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
@@ -590,6 +591,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                          ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
         'registry': shared_targets['registry'],
         'sql': ('sql', service_prefix+'Microsoft.Sql/servers/sql-'+stem, ['sqlServer'], 'Microsoft.Sql/servers', '2023-08-01'),
+        'piiReceipts': ('pii-receipts', service_prefix + 'Microsoft.DocumentDB/databaseAccounts/' + receipt_account_name(stem),
+                        ['Sql'], 'Microsoft.DocumentDB/databaseAccounts', '2024-11-15'),
     }
     if 'relay' in subnet_groups:
         targets['auditEventHub'] = ('audit-event-hub', groups['monitor']
@@ -612,7 +615,11 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     sets = _read_private_endpoint_sets(config, transport, nw, stem, subnet_ids['pep'], prefixes['pep'], targets,
         required=required, permit_pending_bindings=permit_pending_bindings and _required_bindings is None)
     if LANGUAGE_ACCOUNT_KEY in sets:
-        sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
+        sets['piiLanguage'] = sets[LANGUAGE_ACCOUNT_KEY]
+        if all(key in sets for key in AI_ACCOUNT_SUFFIXES):
+            sets['foundry'] = sorted(ip for key in AI_ACCOUNT_SUFFIXES for ip in sets.pop(key))
+        else:
+            del sets[LANGUAGE_ACCOUNT_KEY]
     bindings = {'subnets': prefixes, 'ips': ips, 'ipSets': sets, 'location': config['location']}
     sources = _rdp_sources(config, prefixes)
     if sources:
@@ -625,9 +632,11 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():
         is_ai_account = key in AI_ACCOUNT_SUFFIXES
-        if not required('ipSets', 'foundry' if is_ai_account else key): continue
+        if not (required('ipSets', 'foundry' if is_ai_account else key)
+                or key == LANGUAGE_ACCOUNT_KEY and required('ipSets', 'piiLanguage')):
+            continue
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
-        pending_other = key in ('auditPlatformBlob', 'auditFoundryBlob', 'certificateVault', 'certificateBlob', 'auditEventHub')
+        pending_other = key in ('auditPlatformBlob', 'auditFoundryBlob', 'certificateVault', 'certificateBlob', 'auditEventHub', 'piiReceipts')
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (permit_pending_bindings and pending_other))
         if pe is None:
@@ -642,6 +651,9 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
         if key == 'auditEventHub' and (target['properties'].get('publicNetworkAccess') != 'Disabled'
                                       or target['properties'].get('disableLocalAuth') is not True):
             raise FixedNsgError('The audit Event Hubs namespace must require Private Link and Entra authentication')
+        if key == 'piiReceipts' and (target['properties'].get('publicNetworkAccess') != 'Disabled'
+                                     or target['properties'].get('disableLocalAuth') is not True):
+            raise FixedNsgError('The PII receipt account must require Private Link and Entra authentication')
         p = pe['properties']; connections = p.get('privateLinkServiceConnections')
         if (p.get('manualPrivateLinkServiceConnections', []) not in ([], None)
                 or _ref(p.get('subnet')) != pep_id.casefold()

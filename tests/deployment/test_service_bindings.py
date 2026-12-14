@@ -39,12 +39,34 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         resources = list(resources.values()) if isinstance(resources, dict) else resources
         self.assertIn(LANGUAGE_READER, template["variables"]["languageReaderRoleId"])
         grants = [resource for resource in resources if resource.get("properties", {}).get("roleDefinitionId") == "[variables('languageReaderRoleId')]"]
-        self.assertEqual(len(grants), 1)
-        grant = grants[0]
-        self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
-        self.assertEqual(grant["scope"], "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').foundryLanguage)]")
-        self.assertEqual(grant["properties"]["principalId"], "[parameters('principalIds').apim]")
-        self.assertEqual(grant["properties"]["principalType"], "ServicePrincipal")
+        self.assertCountEqual([g['properties']['principalId'] for g in grants],
+                              ["[parameters('principalIds').apim]", "[parameters('principalIds').piiBroker]"])
+        for grant in grants:
+            self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
+            self.assertEqual(grant["scope"], "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').foundryLanguage)]")
+            self.assertEqual(grant["properties"]["principalType"], "ServicePrincipal")
+
+    def test_receipt_database_is_private_and_grants_only_receipt_operations(self):
+        template = compile_bicep('infra/modules/services/pii-receipts.bicep')
+        rows = {resource['type'].rsplit('/', 1)[-1]: resource for resource in template['resources']}
+        self.assertEqual(rows['databaseAccounts']['name'], "[format('cosno-{0}-pii', parameters('stem'))]")
+        self.assertEqual(template['variables']['databaseName'], "[format('cosmos-{0}-masking', parameters('stem'))]")
+        self.assertEqual(rows['sqlDatabases']['properties']['resource']['id'], "[variables('databaseName')]")
+        account = rows['databaseAccounts']['properties']
+        self.assertEqual(account['publicNetworkAccess'], 'Disabled')
+        self.assertTrue(account['disableLocalAuth'])
+        data = rows['containers']['properties']['resource']
+        self.assertEqual(data['partitionKey'], {'paths': ['/pk'], 'kind': 'Hash', 'version': 2})
+        self.assertNotIn('defaultTtl', data)
+        role = rows['sqlRoleDefinitions']['properties']['permissions'][0]['dataActions']
+        prefix = 'Microsoft.DocumentDB/databaseAccounts/'
+        self.assertEqual(set(role), {prefix + item for item in (
+            'readMetadata', 'sqlDatabases/containers/executeQuery', 'sqlDatabases/containers/readChangeFeed',
+            'sqlDatabases/containers/items/read', 'sqlDatabases/containers/items/upsert')})
+        grant = rows['sqlRoleAssignments']['properties']
+        self.assertEqual(grant['principalId'], "[parameters('runtimePrincipalId')]")
+        self.assertIn('/dbs/{1}/colls/{2}', grant['scope'])
+        self.assertIn("variables('databaseName'), 'receipts'", grant['scope'])
 
     def test_each_foundry_has_its_own_project_and_the_language_alias(self):
         main = self.templates["main"]

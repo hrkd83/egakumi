@@ -6,88 +6,53 @@
   <set-header name="X-PII-Masking" exists-action="delete" />
   <choose>
     <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200)">
+      <!-- APIM の読み戻しと一致するよう、語彙は空白・改行を含まない JSON 定数で渡します。 -->
+      <set-variable name="gatewayPiiVocabulary" value='{"common":["model","stream","stream_options","user","metadata","service_tier","store","n","temperature","top_p","presence_penalty","frequency_penalty","logprobs","top_logprobs","seed","max_tokens","max_completion_tokens","max_output_tokens","tools","tool_choice","parallel_tool_calls","response_format","safety_identifier","prompt_cache_key","prompt_cache_retention"],"responses":["input","instructions","text","reasoning","include","truncation","conversation","previous_response_id","background","max_tool_calls","context_management","client_metadata","prompt_cache_options","access_programs","request_country"],"chat":["messages","functions","function_call","reasoning_effort","verbosity","stop","logit_bias","web_search_options","modalities","audio","prediction"],"prompt":["prompt","quality","size","output_format","output_compression","moderation","background","style","partial_images","width","height","steps","guidance","safety_tolerance","prompt_upsampling","image","images","image_url","input_image","input_image_2","input_images","mask"],"textFields":["text","content","input","output","arguments","instructions","summary","reasoning_content","reasoning","refusal","stdout","stderr","command","commands","diff","query","queries","description","title","url","domain","domains","pattern","path","workdir","working_directory","filename","quote","title_text"],"itemTypes":["message","agent_message","reasoning","function_call","function_call_output","custom_tool_call","custom_tool_call_output","local_shell_call","local_shell_call_output","shell_call","shell_call_output","apply_patch_call","apply_patch_call_output","web_search_call","tool_search_call","tool_search_output","additional_tools"],"partTypes":["text","input_text","output_text","summary_text","reasoning_text","refusal","function","custom","namespace","tool_search","shell","local","exec","search","open_page","find_in_page","url","url_citation","create_file","update_file","delete_file","exit","timeout"],"metadata":["type","role","id","call_id","tool_call_id","name","namespace","status","phase","encrypted_content"],"structure":["annotations","action","sources","container","tools","tool_calls","function","function_call","operation","execution","outcome","timeout_ms","max_output_length","exit_code","index","start_index","end_index","environment","arguments","logprobs","top_logprobs","token","bytes","logprob","tool_name","channel"],"knownTools":["function","custom","web_search","web_search_preview","namespace","tool_search","shell","local_shell","apply_patch","image_generation"],"toolOptions":["type","name","strict","description","parameters","function","format","tools","execution","external_web_access","search_context_size","user_location","filters","environment","size","quality","background","output_format","output_compression","moderation","partial_images","input_image_mask"],"schemaMaps":["properties","patternProperties","$defs","definitions","dependentSchemas"],"schemaLists":["allOf","anyOf","oneOf","prefixItems","items"],"schemaChildren":["items","contains","not","if","then","else","additionalProperties","additionalItems","unevaluatedItems","unevaluatedProperties","propertyNames","contentSchema"]}' />
       <set-variable id="core-pii-masking-prepare" name="gatewayPiiMaskPrepared" value="@{
       __CORE_PII_MASKING_PREPARE_CSHARP__
       }" />
       <set-variable name="gatewayPiiMaskStatus" value="@((int)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;status&quot;])" />
       <choose>
         <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200)">
-          <set-variable name="gatewayPiiMaskDocuments" value="@(((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;documents&quot;]).Count)" />
-          <set-variable name="gatewayPiiMaskProgress" value="{&quot;status&quot;:200,&quot;next&quot;:0,&quot;spans&quot;:[]}" />
-          <set-variable name="gatewayPiiMaskDeadline" value="@(DateTime.UtcNow.AddSeconds(150))" />
-          <set-variable name="gatewayPiiMaskRetryUsed" value="@(false)" />
+          <set-variable name="gatewayPiiMaskProgress" value="{&quot;status&quot;:200,&quot;spans&quot;:[]}" />
           <choose>
-            <when condition="@((int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;] &gt; 0)">
-              <!-- 1組2バッチを連続処理し、最大25組で250文書まで検査します。成功時だけ次のバッチへ進みます。 -->
-              <retry count="24" interval="1" first-fast-retry="true" condition="@((bool)context.Variables[&quot;gatewayPiiMaskPending&quot;])">
-                <retry count="1" interval="1" first-fast-retry="true" condition="@((bool)context.Variables[&quot;gatewayPiiMaskPending&quot;])">
-                  <set-variable name="gatewayPiiMaskBatchSent" value="@(false)" />
-                  <!-- 一過性のタイムアウトだけ、要求全体で1回まで同じバッチを再検査します。 -->
-                  <retry id="core-pii-masking-language-retry" count="1" interval="1" first-fast-retry="false" condition="@{
-                    var response = context.Variables.GetValueOrDefault&lt;IResponse&gt;(&quot;gatewayPiiMaskLanguageResponse&quot;);
-                    return (bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;] &amp;&amp; !(bool)context.Variables[&quot;gatewayPiiMaskRetryUsed&quot;]
-                      &amp;&amp; DateTime.UtcNow.AddSeconds(1) &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;]
-                      &amp;&amp; (response == null || response.StatusCode == 408 || response.StatusCode == 504);
-                  }">
-                    <choose>
-                      <when condition="@(DateTime.UtcNow &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;])">
-                        <choose>
-                          <when condition="@((bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;])">
-                            <set-variable name="gatewayPiiMaskRetryUsed" value="@(true)" />
-                            <trace source="core-pii-masking" severity="information"><message>language-batch-retry</message></trace>
-                          </when>
-                        </choose>
-                        <set-variable name="gatewayPiiMaskBatchSent" value="@(true)" />
-                        <send-request mode="new" response-variable-name="gatewayPiiMaskLanguageResponse"
-                          timeout="@(Math.Max(1, Math.Min(15, (int)Math.Ceiling(((DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;] - DateTime.UtcNow).TotalSeconds))))" ignore-error="true">
-                          <set-url>__PII_MASKING_LANGUAGE_URL__</set-url>
-                          <set-method>POST</set-method>
-                          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
-                          <set-body id="core-pii-masking-request">@{
+            <when condition="@(((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;documents&quot;]).Count &gt; 0)">
+              <set-variable id="core-pii-masking-request" name="gatewayPiiMaskSpanRequest" value="@{
       __CORE_PII_MASKING_REQUEST_CSHARP__
-                          }</set-body>
-                          <authentication-managed-identity resource="https://cognitiveservices.azure.com" />
-                        </send-request>
-                      </when>
-                    </choose>
-                  </retry>
+              }" />
+              <choose>
+                <when condition="@(String.IsNullOrEmpty((string)context.Variables[&quot;gatewayPiiMaskSpanRequest&quot;]))">
+                  <set-variable name="gatewayPiiMaskStatus" value="@(500)" />
+                </when>
+                <otherwise>
+                  <send-request mode="new" response-variable-name="gatewayPiiMaskSpanResponse" timeout="150" ignore-error="true">
+                    <set-url>{{core-credential-broker-url}}/internal/pii/mask-spans</set-url>
+                    <set-method>POST</set-method>
+                    <set-header name="X-Core-Broker-Key" exists-action="override"><value>{{core-credential-broker-secret}}</value></set-header>
+                    <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                    <set-body>@((string)context.Variables["gatewayPiiMaskSpanRequest"])</set-body>
+                  </send-request>
+                  <set-variable id="core-pii-masking-service-status" name="gatewayPiiMaskStatus" value="@{
+                    var response = context.Variables.GetValueOrDefault&lt;IResponse&gt;(&quot;gatewayPiiMaskSpanResponse&quot;);
+                    if (response == null) { return 503; }
+                    var status = response.StatusCode;
+                    if (status == 200 || status == 413 || status == 422 || status == 503) { return status; }
+                    return status == 408 || status == 429 || status == 504 ? 503 : 502;
+                  }" />
                   <choose>
-                    <when condition="@((bool)context.Variables[&quot;gatewayPiiMaskBatchSent&quot;])">
+                    <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200)">
+                      <set-variable name="gatewayPiiMaskSpanReply" value="@((context.Variables.GetValueOrDefault&lt;IResponse&gt;(&quot;gatewayPiiMaskSpanResponse&quot;)).Body.As&lt;string&gt;())" />
                       <set-variable id="core-pii-masking-apply" name="gatewayPiiMaskProgress" value="@{
       __CORE_PII_MASKING_APPLY_CSHARP__
                       }" />
+                      <set-variable name="gatewayPiiMaskStatus" value="@((int)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;])[&quot;status&quot;])" />
                     </when>
                   </choose>
-                  <set-variable id="core-pii-masking-pending" name="gatewayPiiMaskPending" value="@{
-                    var progress = JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;]);
-                    return (int)progress[&quot;status&quot;] == 200 &amp;&amp; (int)progress[&quot;next&quot;] &lt; (int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;]
-                      &amp;&amp; DateTime.UtcNow &lt; (DateTime)context.Variables[&quot;gatewayPiiMaskDeadline&quot;];
-                  }" />
-                </retry>
-              </retry>
+                </otherwise>
+              </choose>
             </when>
           </choose>
-          <set-variable id="core-pii-masking-status" name="gatewayPiiMaskStatus" value="@{
-            var progress = JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;]);
-            var status = (int)progress[&quot;status&quot;];
-            return status == 200 &amp;&amp; (int)progress[&quot;next&quot;] != (int)context.Variables[&quot;gatewayPiiMaskDocuments&quot;] ? 503 : status;
-          }" />
           <choose>
-            <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 503)">
-              <trace source="core-pii-masking" severity="error">
-                <message>@{
-                  var progress = JObject.Parse((string)context.Variables["gatewayPiiMaskProgress"]);
-                  var response = context.Variables.GetValueOrDefault&lt;IResponse&gt;("gatewayPiiMaskLanguageResponse");
-                  var deadline = (int)progress["status"] == 200;
-                  var reason = deadline ? "deadline" : (response == null ? "language-no-response" : "language-http-error");
-                  var summary = new JObject(new JProperty("reason", reason), new JProperty("completedDocuments", (int)progress["next"]),
-                    new JProperty("totalDocuments", (int)context.Variables["gatewayPiiMaskDocuments"]),
-                    new JProperty("languageRetryUsed", (bool)context.Variables["gatewayPiiMaskRetryUsed"]));
-                  if (!deadline &amp;&amp; response != null) { summary["languageStatus"] = response.StatusCode; }
-                  return summary.ToString(Newtonsoft.Json.Formatting.None);
-                }</message>
-              </trace>
-            </when>
             <!-- 検出0件や保持カテゴリだけの場合は、既存処理が準備した本文をそのまま使います。 -->
             <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200
               &amp;&amp; ((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskProgress&quot;])[&quot;spans&quot;]).Count &gt; 0)">

@@ -75,6 +75,7 @@ module broker '../../credential-broker/deploy/broker.bicep' = {
     apimPrincipalId: foundation.apimPrincipalId
     apimName: foundation.apimName
     brokerKeySecretUri: access.outputs.keySecretUri
+    piiMasking: foundation.piiMasking
     credentialOidcIdentity: credentialOidcIdentity
     graphObo: graphObo
     idleTimeoutSeconds: session.idleTimeoutSeconds

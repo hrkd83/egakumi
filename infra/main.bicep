@@ -457,7 +457,7 @@ module serviceBindings 'modules/services/service-bindings.bicep' = if (deployCor
   scope: svcGroup
   params: {
     names: serviceNames
-    principalIds: services!.outputs.principalIds
+    principalIds: union(services!.outputs.principalIds, { piiBroker: credentialRuntimeIdentity!.outputs.identity.principalId })
     speechEnabled: servicesConfig.?speechEnabled ?? false
     grantApimFoundryModelsAccess: servicesConfig.?grantApimFoundryModelsAccess ?? false
   }
@@ -713,6 +713,30 @@ module certificateEnvironment 'modules/certificates/certificate-environment.bice
   dependsOn: [certificateNetwork]
 }
 
+module piiReceipts 'modules/services/pii-receipts.bicep' = if (deployCore) {
+  name: '${stem}-pii-receipts'
+  scope: svcGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.svc
+    runtimePrincipalId: credentialRuntimeIdentity!.outputs.identity.principalId
+    languageAccountName: serviceNames.foundryLanguage
+  }
+  dependsOn: [services]
+}
+module piiEndpoint 'modules/network/pii-receipts-endpoint.bicep' = if (deployCore) {
+  name: '${stem}-pii-endpoint'
+  scope: nwGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.nw
+    accountId: piiReceipts!.outputs.id
+    vnetId: network!.outputs.vnetId
+    subnetId: network!.outputs.subnetIds.pep
+  }
+}
 module credentialNetwork 'modules/network/credential-broker-network.bicep' = if (deployCore) {
   name: '${stem}-credential-network'
   scope: nwGroup
@@ -728,6 +752,8 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
     apimPrefix: network!.outputs.subnetPrefixes.apim
     apimNsgName: network!.outputs.nsgNames.apim
     brokerPrivateIp: brokerEnvironment!.outputs.platform.privateIp
+    piiReceiptPrivateIps: piiEndpoint!.outputs.privateIps
+    languagePrivateIps: endpoints!.outputs.languagePrivateIps
     firewallPolicyName: network!.outputs.firewallPolicyName
     portalNsgName: network!.outputs.nsgNames.portal
     brokerNsgName: network!.outputs.nsgNames.broker
@@ -1045,6 +1071,7 @@ output brokerPlatform object = deployCore ? brokerEnvironment!.outputs.platform 
 
 // Gateway配備が参照する共通基盤の公開メタデータ。アプリ固有リソースや秘密値は含めません。
 output gatewayFoundation object = deployCore ? {
+  piiMasking: piiReceipts!.outputs.settings
   resourceGroup: svcGroup.name
   identityResourceGroup: idGroup.name
   apimName: serviceNames.apim

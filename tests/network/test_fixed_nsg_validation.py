@@ -43,6 +43,8 @@ def fixture_bindings(config):
                        'auditFoundryBlob': ['10.70.1.14', '10.70.1.15'],
                        'apimKeyVault': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
                                         for offset in (20, 21)]}}
+    bindings['ipSets']['piiLanguage'] = bindings['ipSets']['foundry'].copy()
+    bindings['ipSets']['piiReceipts'] = [str(ip_network(bindings['subnets']['pep'])[36])]
     for key in AI_ACCOUNT_SUFFIXES:
         if key != 'foundryLanguage':
             bindings['ipSets']['foundry'].extend(fixture_foundry_ips(config, key))
@@ -181,6 +183,8 @@ class MemoryTransport:
         foundry_targets = tuple((key, 'foundry' + suffix, svc + foundry_type + '/' + ai_account_name(self.stem, key),
                                  foundry_type, ['account']) for key, suffix in AI_ACCOUNT_SUFFIXES.items())
         targets = (*foundry_targets,
+                   ('piiReceipts', 'pii-receipts', svc+'Microsoft.DocumentDB/databaseAccounts/cosno-'+self.stem+'-pii',
+                    'Microsoft.DocumentDB/databaseAccounts', ['Sql']),
                    ('keyVault', 'kv', svc + f'Microsoft.KeyVault/vaults/kv-{self.stem}-app', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
@@ -197,7 +201,7 @@ class MemoryTransport:
                         ('firewallIntermediateVault', 'kv-ica', vault_prefix + '-ica', 'Microsoft.KeyVault/vaults', ['vault']),
                         ('certificateBlob', 'certificate-blob', cert_storage, 'Microsoft.Storage/storageAccounts', ['blob']))
         for key, suffix, target_id, kind, group_ids in targets:
-            security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key in ('auditEventHub', DOCUMENT_ACCOUNT_KEY) else {}
+            security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key in ('auditEventHub', DOCUMENT_ACCOUNT_KEY, 'piiReceipts') else {}
             self.add(target_id, kind, security,
                      location='eastus2' if key in AI_ACCOUNT_SUFFIXES or key == 'auditFoundryBlob' else 'japaneast')
             if key == DOCUMENT_ACCOUNT_KEY:

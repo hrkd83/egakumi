@@ -42,6 +42,7 @@ flowchart LR
     Admin["Windows管理VM<br/>ManagementSubnet"] -->|TCP1433・直接| SQL["SQL PE<br/>PrivateEndpointSubnet"]
     Profile -->|TCP1433・直接| SQL
     Broker -->|TCP1433・直接| SQL
+    Broker -->|HTTPS443・PE| PII["Language・PII 検査記録用 Cosmos DB"]
     Broker -->|HTTPS443・直接| KV["Key Vault PE<br/>PrivateEndpointSubnet"]
     Portal -->|HTTPS443・公開Gatewayへ| FW
     FW -->|HTTPS443・送信元変換後| GW
@@ -73,6 +74,7 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-apim-kv"></a>`FLOW-APIM-KV` | APIM → APIM専用Key Vault PE | TCP443 / HTTPS | Named Valueに対応する入口、Brokerと所有者チケットの秘密を参照 | PE直接。APIM Outbound、PE Inbound、専用VaultのRBAC。Brokerから同じVaultへは共有鍵のSecretだけを読める。APIMのサーバー証明書はAzure管理の標準証明書 |
 | <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別の秘密と暗号化鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
 | <a id="flow-aca-sql"></a>`FLOW-ACA-SQL` | ACA App/Job → SQL PE群 | TCP1433、SQL接続時のTLS | 本人接続、Portal認証と試用、schema初期化・更新 | PE直接。ACA Outbound、PE Inbound。SQL権限は用途別の実行IDへ割り当てる |
+| <a id="flow-broker-pii"></a>`FLOW-BROKER-PII` | Broker → Language と Cosmos DB の PE | TCP443 / HTTPS | 入力断片の検査、検査済み範囲の読み書き | VNet 直接。Broker の実行 ID を使い、Cosmos DB は HTTPS の Gateway モードで接続する |
 | <a id="flow-aca-acr"></a>`FLOW-ACA-ACR` | ACA → 構築ACR PEの全IP | TCP443 / HTTPS | App/Jobイメージ取得 | PE直接。login/dataのPE全IPを両NSGへ設定 |
 | <a id="flow-aca-appgw"></a>`FLOW-ACA-APPGW` | Portal用ACA → 構築AppGW public IP | TCP443 / HTTPS、WSS | Portalサーバーから公開Gateway APIを呼ぶ | FW経由。Portal用ACA Outbound、AppGW Inbound |
 

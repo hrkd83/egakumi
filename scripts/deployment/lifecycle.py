@@ -128,6 +128,7 @@ from .helpers.ingress import (
     verify_endpoint as verify_apim_endpoint,
 )
 from .helpers.fixed_nsg import FixedNsgError, verify_fixed_nsg_before_deployment, verify_fixed_nsg_after_deployment
+from .helpers.pii_foundation import verify_receipt_store
 from .helpers.subnet_names import SUBNET_NAMES
 from .helpers.portal_gateway import gateway_id, require_appgw_backend_tls_ready, require_audit_backend_healthy
 from .helpers.private_permissions import (
@@ -142,7 +143,7 @@ PROVIDERS = (
     "Microsoft.CognitiveServices", "Microsoft.ApiManagement",
     "Microsoft.OperationalInsights", "Microsoft.Insights", "Microsoft.Storage",
     "Microsoft.Compute", "Microsoft.AlertsManagement",
-    "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql", "Microsoft.EventHub",
+    "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql", "Microsoft.EventHub", "Microsoft.DocumentDB",
     "Microsoft.Authorization", "Microsoft.Resources",
 )
 PROVIDER_STATES = {"Registered", "Registering", "NotRegistered", "Unregistered", "Unregistering"}
@@ -733,6 +734,7 @@ def capacity_preflight(config: dict, transport: ArmTransport) -> dict:
     vm_response = transport.request("GET", vm_id + "?api-version=2024-07-01")
     vm_body = require_success(vm_response, "Read current management VM allocation", allowed=(200, 404))
     vm = vm_body if vm_response["statusCode"] == 200 else None
+    verify_receipt_store(config, transport, require_ready=False)
     broker_zone_mode = (_existing_broker_sql_zone_mode(config, transport)
                         if config.get("credentialBroker", {}).get("zoneRedundant") == "auto" else None)
     report = verify_capacity(config, run, existing_resources={"vm": vm}, check_models=False,

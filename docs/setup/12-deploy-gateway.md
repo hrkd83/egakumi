@@ -7,7 +7,7 @@
 | `apps` 配下の資材 | Gateway個別配備での役割 |
 | --- | --- |
 | [api-gateway](../../apps/api-gateway/README.md) | 統合配備のBicep、Credential Manager設定、API定義、APIMポリシー、Gateway入口のWAF設定 |
-| [credential-broker](../../apps/credential-broker/README.md) | Broker本体、credentials DB、SQL初期化、定期照合ジョブ |
+| [credential-broker](../../apps/credential-broker/README.md) | Broker本体、credentials DB、SQL初期化、定期照合ジョブ、モデル入力のPII検査記録照合 |
 
 対応表をAzure SQLで管理し、同じ本人には同じCM接続を再利用する。クライアントは論理名`graph-delegated`を指定し、基盤が設定されたプールから割当先を選ぶ。共通configの初期`pool.count=12`・`pool.capacity=8000`を使い、内部の物理名`graph-delegated-a`〜`graph-delegated-l`を保持する。UPNは表示と初期命名に使い、本人確認にはEntraのテナントID・オブジェクトIDを使う。
 
@@ -34,6 +34,10 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 Gateway の実行端末に、第11章で確認した `state/foundry-deployment.json` が揃っていることを確認する。 [Foundryの配備記録と引き継ぎ](11-deploy-foundry.md#11-3-配備記録を確認して引き継ぐ)
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
+
+入力マスキングの検査記録を再利用するには、第05章で作成・更新した Cosmos DB、Private Endpoint、Broker 用のアクセス権が必要になる。既存環境の更新でも、その基盤の配備記録を管理 VM に引き継いでから本章を実行する。Gateway 配備は Broker を先に更新し、続いて APIM のポリシーを登録する。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
+
+入力マスキングの再試行修正（#133）を APIM に先行適用した環境も同じコマンドで更新できます。配備処理は、公開記録のフラグメントが #127、稼働中のフラグメントが #133 の資材とそれぞれ一致し、両方が対象環境の Language アカウントを参照していることを照合します。そのうえで、通常どおり全公開対象と ETag を検証します。別の差分が見つかった場合は、保護された公開記録と稼働中の設定を照合してから再開します。
 
 SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
 
@@ -68,7 +72,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 2. 専用サブネットに一時LinuxビルドVMを作成し、対象リポジトリにだけ書き込めるIDで非公開ACRに登録する。実際のdigestを取得し、そのVMと一時権限を回収する。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 3. 基盤のDBとマネージドIDを参照し、第09章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
 4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
-5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup・Readiness・Liveness probeは`/health/gateway-caller-v1`でSQL版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
+5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup probe は `/health/pii-masking-v1` で Cosmos DB のコンテナーメタデータを取得し、パーティションキー `/pk` を照合する。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
 6. API・バックエンド・Product・ポリシーを登録する。必要な診断ログと初期サンプルの整理も行う。
 
 共通認証のNamed Valuesは、`tenantId`とAPIアプリの`audience`をparamsから、委任スコープ`Gateway.Invoke`を構築資材から、利用上限を標準configから取得して生成する。

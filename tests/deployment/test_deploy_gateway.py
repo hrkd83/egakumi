@@ -31,8 +31,12 @@ def fixture():
         config['network']['firewall'].pop(field, None)
     state['apimInstanceId'] = apim_instance_id(config)
     stem, groups = config['resourceStem'], config['resourceGroupNames']
+    cosmos, language = f'cosno-{stem}-pii', f'aif-{stem}-language'
     state['outputs']['gatewayFoundation'] = {
         **state['outputs']['gatewayFoundation'],
+        'piiMasking': {'cosmosEndpoint': f'https://{cosmos}.documents.azure.com:443/',
+                       'database': f'cosmos-{stem}-masking', 'container': 'receipts',
+                       'languageEndpoint': f'https://{language}.cognitiveservices.azure.com'},
         'resourceGroup': groups['svc'], 'identityResourceGroup': groups['id'],
         'apimName': apim_name(config), 'vaultName': f'kv-{stem}-app',
         'apimVaultName': 'kv-' + stem + '-api',
@@ -261,6 +265,37 @@ class GatewayDeploymentTests(unittest.TestCase):
             + '/providers/Microsoft.KeyVault/vaults/kv-' + config['resourceStem']
             + '-api/secrets/core-credential-broker-key?api-version=2023-07-01')
 
+    def test_pii_store_requires_owned_private_account_and_persistent_partition(self):
+        from deployment.arm_response import DeploymentError
+        from deployment.helpers.pii_foundation import verify_receipt_store
+        config, _ = fixture()
+        kind = 'Microsoft.DocumentDB/databaseAccounts'
+        resource = gateway.group_scope(config) + '/providers/' + kind + '/cosno-' + config['resourceStem'] + '-pii'
+        account = {'id': resource, 'type': kind, 'kind': 'GlobalDocumentDB', 'location': config['location'],
+                   'tags': {'azd-product': config['productName'], 'azd-env-name': config['environmentName']},
+                   'properties': {'provisioningState': 'Succeeded', 'publicNetworkAccess': 'Disabled',
+                                  'disableLocalAuth': True, 'capabilities': [{'name': 'EnableServerless'}]}}
+        database = f"cosmos-{config['resourceStem']}-masking"
+        container = {'id': f'{resource}/sqlDatabases/{database}/containers/receipts',
+                     'properties': {'resource': {'id': 'receipts', 'partitionKey': {'kind': 'Hash', 'version': 2, 'paths': ['/pk']}}}}
+        for mutation in ('valid', 'foreign', 'public', 'expiry', 'partition', 'unprovisioned'):
+            with self.subTest(mutation=mutation):
+                current, receipts = copy.deepcopy(account), copy.deepcopy(container)
+                if mutation == 'foreign':
+                    current['tags'].pop('azd-env-name')
+                elif mutation == 'public':
+                    current['properties']['publicNetworkAccess'] = 'Enabled'
+                elif mutation == 'expiry':
+                    receipts['properties']['resource']['defaultTtl'] = 300
+                elif mutation == 'partition':
+                    receipts['properties']['resource']['partitionKey']['paths'] = ['/thread']
+                transport = mock.Mock()
+                transport.request.side_effect = ([ok(code=404)] if mutation == 'unprovisioned' else [ok(current), ok(receipts)])
+                if mutation == 'valid':
+                    verify_receipt_store(config, transport, require_ready=True)
+                else:
+                    with self.assertRaises(DeploymentError):
+                        verify_receipt_store(config, transport, require_ready=True)
     def test_new_broker_key_is_created_only_after_confirmed_absence(self):
         config, state = fixture()
         transport = mock.Mock()
