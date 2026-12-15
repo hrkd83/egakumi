@@ -42,7 +42,8 @@ test -f "$DEPLOY_PARAMS_FILE"
 | paramsの項目 | 設定する値 |
 | --- | --- |
 | `productName`、`environmentName` | 第01章で確定した製品名と環境名 |
-| `location`、`foundryLocation` | 基盤とFoundryのリージョン。第01章で控えたリージョン識別子を使う |
+| `location`、`foundryLocations`、`documentIntelligenceLocation` | 基盤、Foundry 4用途、Document Intelligenceと共通監査Storageのリージョン。第01章で控えたリージョン識別子を使う |
+| `foundryLocations` | 任意。Foundryアカウント別のリージョンを設定できる。 [設定例](../reference/configuration/parameters.md#foundryを複数リージョンに配置する例) |
 | `network.addressSpaces` | IP計画のVNetアドレス範囲をCIDRの配列で指定 |
 | `network.subnetPrefixes` | ひな型にある各サブネットのCIDRをIP計画に合わせる。VNetの範囲内で重複のない値を使用 |
 | `network.subnetPrefixes.bastion` | Bastion 用の重複のない `/26`。この区画に `AzureBastionSubnet` を作成 |

@@ -1,17 +1,21 @@
 """Verify audit Blob PE/DNS staging with independently synthesized ARM data."""
 import unittest
 
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
 
 
 class AuditExpression(NetworkArmExpression):
-    def resolve(self, value, parameters):
-        if isinstance(value, dict): return {key: self.resolve(item, parameters) for key, item in value.items()}
-        if isinstance(value, list): return [self.resolve(item, parameters) for item in value]
+    def resolve(self, value, parameters, index=0):
+        if isinstance(value, dict): return {key: self.resolve(item, parameters, index) for key, item in value.items()}
+        if isinstance(value, list): return [self.resolve(item, parameters, index) for item in value]
         if isinstance(value, str) and value.startswith('[') and value.endswith(']'):
-            return AuditExpression(value, self.template, self.cache).evaluate(parameters, 0)
+            return AuditExpression(value, self.template, self.cache).evaluate(parameters, index)
         return value
+
+    def output_copy(self, name, parameters):
+        copy = self.template['outputs'][name]['copy']
+        return [self.resolve(copy['input'], parameters, i) for i in range(self.resolve(copy['count'], parameters))]
 
     def evaluate(self, parameters, index=0, tree=None, bindings=None):
         tree = self.tree if tree is None else tree
@@ -21,6 +25,9 @@ class AuditExpression(NetworkArmExpression):
         if tree[0] == 'call' and tree[1] in ('split', 'last'):
             values = [self.evaluate(parameters, index, item, bindings) for item in tree[2]]
             return values[0].split(values[1]) if tree[1] == 'split' else values[0][-1]
+        if tree[0] == 'call' and tree[1] == 'toObject':
+            rows, key, value = (self.evaluate(parameters, index, item, bindings) for item in tree[2])
+            return {key(row): value(row) for row in rows}
         return super().evaluate(parameters, index, tree, bindings)
 
 
@@ -41,10 +48,15 @@ class AuditStorageNetworkTests(unittest.TestCase):
 
     def test_endpoint_outputs_preserve_all_nics_and_deduplicate_only_repeated_ips(self):
         parameters = self.parameters()
+        extra_key = 'collectFoundry-westus3'
+        extra_suffix = 'audit-foundry-westus3-blob'
+        parameters['foundryAuditCollectors'] = [{'key': extra_key, 'endpointSuffix': extra_suffix}]
+        parameters['auditStorage'][extra_key] = {'id': '/synthetic/monitoring/storageAccounts/auditextra', 'name': 'auditextra'}
         parameters['references'] = {}
         expected = {}
         for key, suffix, ips in (('collectPlatform', 'audit-platform-blob', ['10.70.1.12', '10.70.1.13', '10.70.1.14']),
-                                 ('collectFoundry', 'audit-foundry-blob', ['10.70.1.15', '10.70.1.16', '10.70.1.17'])):
+                                 ('collectFoundry', 'audit-foundry-blob', ['10.70.1.15', '10.70.1.16', '10.70.1.17']),
+                                 (extra_key, extra_suffix, ['192.0.2.18', '192.0.2.19', '192.0.2.20'])):
             name = 'pe-' + parameters['resourcePrefix'] + '-' + suffix
             endpoint_id = '/mock/Microsoft.Network/privateEndpoints/' + name
             # ARM assigned these opaque NIC names; the module must use the IDs.
@@ -55,8 +67,11 @@ class AuditStorageNetworkTests(unittest.TestCase):
                 'privateIpsByNic': {'value': [ips[:2], [ips[1], ips[2]]]}}}
             expected[key] = {'id': endpoint_id, 'storageAccountId': parameters['auditStorage'][key]['id'],
                              'networkInterfaceIds': nic_ids, 'privateIps': ips}
-        output = AuditExpression('[true()]', self.pe).resolve(self.pe['outputs']['privateEndpoints']['value'], parameters)
-        self.assertEqual(output, expected)
+        expression = AuditExpression('[true()]', self.pe)
+        output = expression.resolve(self.pe['outputs']['privateEndpoints']['value'], parameters)
+        self.assertEqual(output, {key: row for key, row in expected.items() if key != extra_key})
+        self.assertEqual(expression.output_copy('additionalPrivateEndpoints', parameters),
+                         [{'key': extra_key, 'value': expected[extra_key]}])
         types = {resource['type'] for resource in self.pe['resources']}
         self.assertEqual(types, {'Microsoft.Network/privateEndpoints', 'Microsoft.Resources/deployments'})
         endpoint = next(resource for resource in self.pe['resources'] if resource['type'] == 'Microsoft.Network/privateEndpoints')
@@ -66,50 +81,56 @@ class AuditStorageNetworkTests(unittest.TestCase):
         parameters = self.parameters()
         parameters['privateEndpoints'] = {
             'collectPlatform': {'id': '/synthetic/privateEndpoints/chosen-platform-endpoint'},
-            'collectFoundry': {'id': '/synthetic/privateEndpoints/chosen-foundry-endpoint'}}
+            'collectFoundry': {'id': '/synthetic/privateEndpoints/chosen-foundry-endpoint'},
+            'collectFoundry-westus3': {'id': '/synthetic/privateEndpoints/chosen-extra-endpoint'}}
+        parameters['collectorKeys'] = list(parameters['privateEndpoints'])
+        parameters['auditStorage']['collectFoundry-westus3'] = {'name': 'auditextra'}
         parameters['references'] = {
-            '/mock/Microsoft.Network/privateDnsZones/A/privatelink.blob.core.windows.net/auditlocal':
+            'records[0]':
                 {'aRecords': [{'ipv4Address': '10.70.1.12'}, {'ipv4Address': '10.70.1.13'}]},
-            '/mock/Microsoft.Network/privateDnsZones/A/privatelink.blob.core.windows.net/auditremote':
-                {'aRecords': [{'ipv4Address': '10.70.1.15'}, {'ipv4Address': '10.70.1.16'}]}}
+            'records[1]':
+                {'aRecords': [{'ipv4Address': '10.70.1.15'}, {'ipv4Address': '10.70.1.16'}]},
+            'records[2]': {'aRecords': [{'ipv4Address': '192.0.2.18'}]}}
         parameters['privateDnsZoneId'] = '/synthetic/privateDnsZones/privatelink.blob.core.windows.net'
-        actual = AuditExpression('[true()]', self.records).resolve(
-            self.records['outputs']['recordPrivateIps']['value'], parameters)
+        records = AuditExpression('[true()]', self.records)
+        record, = [resource for resource in template_resources(self.records)
+                   if resource['type'] == 'Microsoft.Network/privateDnsZones/A']
+        self.assertEqual([records.resolve(record['name'], parameters, index).rsplit('/', 1)[-1]
+                          for index in range(len(parameters['collectorKeys']))],
+                         ['auditlocal', 'auditremote', 'auditextra'])
+        rows = records.output_copy('recordRows', parameters)
         expected = {'collectPlatform': ['10.70.1.12', '10.70.1.13'],
-                    'collectFoundry': ['10.70.1.15', '10.70.1.16']}
-        self.assertEqual(actual, expected)
-        reader = next(resource for resource in self.dns['resources']
-                      if resource['type'] == 'Microsoft.Resources/deployments')
+                    'collectFoundry': ['10.70.1.15', '10.70.1.16'],
+                    'collectFoundry-westus3': ['192.0.2.18']}
+        self.assertEqual({row['key']: row['addresses'] for row in rows}, expected)
         expression = AuditExpression('[true()]', self.dns)
-        reader_id = '/mock/Microsoft.Resources/deployments/' + expression.resolve(reader['name'], parameters)
-        parameters['references'][reader_id] = {'outputs': {'recordPrivateIps': {'value': actual}}}
+        parameters['references']['records'] = {'outputs': {'recordRows': {'value': rows}}}
         output = expression.resolve(self.dns['outputs']['recordPrivateIps']['value'], parameters)
         self.assertEqual(output, expected)
-        zone_groups = [resource for resource in self.dns['resources']
-                       if resource['type'] == 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups']
-        self.assertEqual([expression.resolve(resource['name'], parameters) for resource in zone_groups],
-                         ['chosen-platform-endpoint/default', 'chosen-foundry-endpoint/default'])
-        self.assertEqual([resource['type'] for resource in self.dns['resources']],
+        zone_groups, = [resource for resource in template_resources(self.dns)
+                        if resource['type'] == 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups']
+        count = expression.resolve(zone_groups['copy']['count'], parameters)
+        expected_names = ['chosen-platform-endpoint/default', 'chosen-foundry-endpoint/default', 'chosen-extra-endpoint/default']
+        self.assertEqual([expression.resolve(zone_groups['name'], parameters, index) for index in range(count)], expected_names)
+        self.assertEqual(expression.output_copy('privateDnsZoneGroupIds', parameters),
+                         ['/mock/Microsoft.Network/privateEndpoints/privateDnsZoneGroups/' + name for name in expected_names])
+        self.assertEqual([resource['type'] for resource in template_resources(self.dns)],
                          ['Microsoft.Network/privateDnsZones',
-                          'Microsoft.Network/privateEndpoints/privateDnsZoneGroups',
                           'Microsoft.Network/privateEndpoints/privateDnsZoneGroups',
                           'Microsoft.Resources/deployments'])
 
-    def test_a_record_reads_wait_for_both_zone_groups_and_never_write_managed_records(self):
-        parameters = self.parameters()
-        parameters['privateEndpoints'] = {
-            'collectPlatform': {'id': '/synthetic/privateEndpoints/chosen-platform-endpoint'},
-            'collectFoundry': {'id': '/synthetic/privateEndpoints/chosen-foundry-endpoint'}}
-        expression = AuditExpression('[true()]', self.dns)
-        reader = next(resource for resource in self.dns['resources']
+    def test_a_record_reads_wait_for_all_zone_groups_and_never_write_managed_records(self):
+        groups, = [resource for resource in template_resources(self.dns)
+                   if resource['type'] == 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups']
+        reader = next(resource for resource in template_resources(self.dns)
                       if resource['type'] == 'Microsoft.Resources/deployments')
-        dependencies = expression.resolve(reader['dependsOn'], parameters)
-        for name in ('chosen-platform-endpoint/default', 'chosen-foundry-endpoint/default'):
-            self.assertIn('/mock/Microsoft.Network/privateEndpoints/privateDnsZoneGroups/' + name, dependencies)
+        self.assertEqual(groups['copy']['mode'], 'serial')
+        self.assertEqual(groups['copy']['batchSize'], 1)
+        self.assertIn(groups['copy']['name'], reader['dependsOn'])
         self.assertEqual(reader['properties']['expressionEvaluationOptions']['scope'], 'inner')
-        self.assertEqual(reader['properties']['template']['resources'], [])
-        self.assertEqual(self.records['resources'], [])
-        self.assertEqual(set(self.records['parameters']), {'privateDnsZoneId', 'auditStorage'})
+        self.assertTrue(all(resource.get('existing') for resource in template_resources(reader['properties']['template'])))
+        self.assertTrue(all(resource.get('existing') for resource in template_resources(self.records)))
+        self.assertEqual(set(self.records['parameters']), {'privateDnsZoneId', 'auditStorage', 'collectorKeys'})
 
     def test_vnet_link_is_a_separate_validated_stage_with_public_nxdomain_fallback(self):
         self.assertEqual(self.link['parameters']['dnsRecordsValidated']['allowedValues'], [True])

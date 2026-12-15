@@ -83,7 +83,7 @@ class AuditWriteQueryTests(unittest.TestCase):
         self.assertEqual(by_name['late-ingestion-may-alert']['expected'], 1)
         self.assertEqual(by_name['late-ingestion-may-alert']['nextExpected'], 0)
 
-    def test_compiled_alert_uses_canonical_function_with_existing_account_scope(self):
+    def test_compiled_alert_uses_canonical_function_with_all_collector_accounts(self):
         variables = self.compiled['variables']
         canonical = QUERY.read_text(encoding='utf-8')
         # read_text normalizes Windows line endings; Bicep embeds the source
@@ -91,9 +91,14 @@ class AuditWriteQueryTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(value, str) and value.replace('\r\n', '\n') == canonical
                              for value in variables.values()), 1)
         query = variables['auditWriteQuery']
-        self.assertIn('AuditWriteFailures(StorageBlobLogs, now(), dynamic(["{1}", "{2}"]))', query)
-        self.assertIn("parameters('storage').collectPlatform.name", query)
-        self.assertIn("parameters('storage').collectFoundry.name", query)
+        self.assertIn('AuditWriteFailures(StorageBlobLogs, now(), dynamic({1}))', query)
+        self.assertIn("string(variables('auditCollectorNames'))", query)
+        keys = variables['auditCollectorKeys']
+        self.assertIn("tryGet(parameters('storage'), 'collectorKeys')", keys)
+        self.assertIn("createArray('collectPlatform', 'collectFoundry')", keys)
+        names = variables['auditCollectorNames']
+        self.assertIn("map(variables('auditCollectorKeys')", names)
+        self.assertIn("parameters('storage')[lambdaVariables('key')].name", names)
         definition = next(row for row in variables['baseQueryDefinitions'] if row['key'] == 'audit-write-failed')
         self.assertEqual(definition, {'key': 'audit-write-failed', 'query': "[variables('auditWriteQuery')]",
             'range': 'PT30M', 'aggregation': 'Count', 'measure': '', 'threshold': 0, 'severity': 2})

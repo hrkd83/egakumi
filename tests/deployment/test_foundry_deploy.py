@@ -131,6 +131,75 @@ class FoundryDeploymentTests(unittest.TestCase):
         self.assertEqual(result["unchanged"], 2)
         self.assertEqual(len(self.writes), 2)
 
+        receipt = deepcopy(self.saved[0][1])
+        self.assertEqual(receipt.pop("foundryLocations"), dict.fromkeys(self.accounts, "eastus2"))
+        receipt["foundryLocation"] = "eastus2"
+        inventory = publication_inventory(self.config, self.context.state, receipt)
+        self.assertEqual(inventory["foundryModels"], receipt["foundryModels"])
+
+    def test_apply_uses_each_accounts_catalog_quota_and_physical_capacity_region(self):
+        self.config["foundryLocations"]["foundryLanguage"] = "japaneast"
+        locations = {**dict.fromkeys(self.accounts, "eastus2"), "foundryLanguage": "japaneast"}
+        self.context.state["serviceLocations"] = locations
+
+        def verify_regional_account(resource_id, api, *, expected_type):
+            resource = self.verify_resource(resource_id, api, expected_type=expected_type)
+            if resource_id == self.accounts["foundryLanguage"]:
+                resource["location"] = "Japan East"
+            return resource
+
+        self.context.verify_resource = verify_regional_account
+        japan = deepcopy(self.responses)
+        japan["model-usage"][0].update(currentValue=3, limit=8)
+        us = deepcopy(self.responses)
+        us["model-usage"][0].update(currentValue=0, limit=9)
+        us["models"][0]["model"]["skus"][0]["capacity"]["maximum"] = 5
+
+        japan_capacity = deepcopy(self.responses["model-capacities"]["value"][0])
+        japan_capacity["location"] = "japaneast"
+        japan_capacity["properties"]["availableCapacity"] = 2
+        us_capacity = deepcopy(self.responses["model-capacities"]["value"][0])
+        us_capacity["properties"]["availableCapacity"] = 7
+        capacity_runner = Runner({"model-capacities": {"value": [us_capacity, japan_capacity]}})
+        region_runners = {"japaneast": Runner(japan), "eastus2": Runner(us)}
+
+        def regional_read(command):
+            if command[:2] == ["az", "cognitiveservices"]:
+                region = command[command.index("--location") + 1]
+                runner = region_runners[region]
+                if region == "eastus2" and command[2] == "usage" and any(call[2] == "usage" for call in runner.calls):
+                    us["model-usage"][0]["limit"] = 4
+                return runner(command)
+            return capacity_runner(command)
+
+        result = self.apply(regional_read)
+
+        self.assertEqual(result, {"status": "deployed", "created": 1, "increased": 1, "unchanged": 0, "skipped": 0})
+        planned = next(record for _, record in self.records if record["status"] == "planned")
+        self.assertCountEqual(planned["changes"], [
+            {"name": self.candidate["name"], "fromCapacity": 3, "toCapacity": 5},
+            {"name": "shared-new", "fromCapacity": 0, "toCapacity": 5},
+        ])
+        self.assertEqual([(method, target, payload["sku"]["capacity"]) for method, target, payload, _ in self.writes],
+                         [("PUT", self.new, 4), ("PATCH", self.existing, 5)])
+        for region, runner in region_runners.items():
+            with self.subTest(region=region):
+                self.assertCountEqual([command[2] for command in runner.calls], ["model", "usage", "usage"])
+        self.assertEqual(len(capacity_runner.calls), 3)
+        self.assert_inventory({self.candidate["name"]: 5, "shared-new": 4}, {})
+        receipt = self.saved[0][1]
+        self.assertEqual(receipt["foundryLocations"], locations)
+
+        mismatched = {**receipt, "foundryLocations": {**locations, "foundryLanguage": "eastus2"}}
+        with self.assertRaisesRegex(ValueError, "does not match the selected foundation accounts"):
+            publication_inventory(self.config, self.context.state, mismatched)
+
+        legacy_receipt = deepcopy(receipt)
+        legacy_receipt.pop("foundryLocations")
+        legacy_receipt["foundryLocation"] = "eastus2"
+        with self.assertRaisesRegex(ValueError, "does not match the selected foundation accounts"):
+            publication_inventory(self.config, self.context.state, legacy_receipt)
+
     def test_missing_quota_and_preview_are_skipped_while_other_models_deploy(self):
         other = self.add_catalog_model("valid-new")
         self.add_catalog_model("preview-new", lifecycle="Preview")

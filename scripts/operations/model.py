@@ -21,7 +21,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deployment.helpers import capacity
-from deployment.helpers.foundry_accounts import FOUNDRY_INITIAL_SKU, concrete_model_version, model_account, published_foundry_models
+from deployment.arm_response import same_azure_location
+from deployment.helpers.foundry_accounts import (FOUNDRY_INITIAL_SKU, ai_account_location, concrete_model_version,
+                                                 model_account, published_foundry_models)
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.paths import STANDARD_CONFIG_PROFILES
 from operations.common import OperationContext, OperationError, poll_delay
@@ -104,9 +106,9 @@ def _summary(value: dict | None) -> dict | None:
             "versionUpgradeOption": properties.get("versionUpgradeOption")}
 
 
-def _regional_model_catalog(context) -> list:
+def _regional_model_catalog(context, account: str) -> list:
     catalog = json.loads(context.run_cli([
-        "az", "cognitiveservices", "model", "list", "--location", context.config["foundryLocation"],
+        "az", "cognitiveservices", "model", "list", "--location", ai_account_location(context.config, account),
         "--subscription", context.config["subscriptionId"], "-o", "json",
     ], timeout_seconds=120))
     if not isinstance(catalog, list):
@@ -119,7 +121,7 @@ def _creation_capacity(context, deployment: dict, *, require_ga: bool = False) -
     if context.config.get("capacityProfile") not in STANDARD_CONFIG_PROFILES:
         return deployment["capacity"]
     try:
-        catalog = _regional_model_catalog(context)
+        catalog = _regional_model_catalog(context, model_account(deployment))
         match = capacity.ga_foundry_sku_matches if require_ga else capacity.model_sku_matches
         usage_name = deployment.get("quotaUsageName")
         choices = [sku for _, sku in match(catalog, deployment)
@@ -185,8 +187,14 @@ def operate(context, name: str, intent: str, *, model_version: str | None = None
             raise OperationError("This model has no verified Foundry SKU; run the Foundry deployment first")
     if model_version is not None:
         row = {**row, "modelVersion": model_version}
-    account = context.service_id(model_account(row))
+    account_key = model_account(row)
+    account = context.service_id(account_key)
     parent = context.verify_resource(account, API, expected_type="Microsoft.CognitiveServices/accounts")
+    if context.config.get("foundryLocations"):
+        region = ai_account_location(context.config, account_key)
+        if not (same_azure_location(parent.get("location"), region)
+                and same_azure_location(context.state.get("serviceLocations", {}).get(account_key), region)):
+            raise OperationError("The selected Foundry account differs from the configured region")
     if (not isinstance(parent.get("properties"), dict)
         or parent["properties"].get("provisioningState") != "Succeeded"):
         raise OperationError("The Foundry account is not ready")
@@ -222,7 +230,7 @@ def operate(context, name: str, intent: str, *, model_version: str | None = None
             raise OperationError("The existing dynamic throttling setting cannot be safely preserved by a version PUT")
         if version_changed and model_version is not None:
             try:
-                if not capacity.ga_foundry_sku_matches(_regional_model_catalog(context), row):
+                if not capacity.ga_foundry_sku_matches(_regional_model_catalog(context, account_key), row):
                     raise capacity.Unverified()
             except (ValueError, KeyError, TypeError, AttributeError):
                 raise OperationError("The requested model version could not be verified as GA on the current SKU") from None

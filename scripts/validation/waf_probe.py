@@ -371,7 +371,7 @@ def _json_variants(route: Route, text: str, canary: bool = False) -> list[tuple[
             base = {**common, "modelId": "Cohere-rerank-v4.0-fast", "query": "probe", "documents": ["sample"], "topN": 1}
             return [("query", {**base, "query": text}), ("documents[]", {**base, "documents": [text]})]
         if route.path == "/api/models/decision":
-            base = {**common, "modelId": "decision-1"}
+            base = {**common, "modelId": "decision-1.1"}
             return _decision_variants(base, text)
         if route.path == "/api/models/images":
             return [("prompt", {**common, "modelId": "gpt-image-2", "prompt": text, "size": "1024x1024", "quality": "low", "width": 512, "height": 512, "outputFormat": "png"})]

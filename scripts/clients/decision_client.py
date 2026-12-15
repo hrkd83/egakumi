@@ -35,7 +35,7 @@ from deployment.helpers.paths import private_parent
 CASES = ("normal", "invalid-question", "anonymous", "unregistered", "disallowed-model", "missing-model", "oversized")
 MAX_REQUEST_BYTES = 8192
 MAX_RESPONSE_BYTES = 65536
-MODEL = "Microsoft-Decision-1"
+MODEL = "Microsoft-Decision-1.1"
 SAFE_ERROR_CODES = {"AUTHORIZATION_DENIED", "INVALID_REQUEST", "REQUEST_TOO_LARGE"}
 
 

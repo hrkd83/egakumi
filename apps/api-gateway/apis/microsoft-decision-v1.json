@@ -27,7 +27,7 @@
         "maxRequestBytes": 524288000,
         "bodyFormat": "json",
         "allowedModels": [
-          "decision-1"
+          "decision-1.1"
         ]
       }
     }

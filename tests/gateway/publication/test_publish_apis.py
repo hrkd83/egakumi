@@ -16,7 +16,7 @@ from tests import REPOSITORY
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/api-gateway/deploy"))
 import api_publication as publish
 from deployment.helpers.configuration import build_bicep_configuration
-from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, ai_account_endpoint, ai_account_ids, ai_account_location
 from deployment.helpers.apim_authentication import render_service_policy, validate_common_authentication_policy
 from deployment.helpers.apim_common_authentication import render_common_authentication_fragments
 from policy import render_apim_policy
@@ -70,7 +70,8 @@ def publication_fixture():
     """API配備計画を検査する独立した合成設定と状態を返す。"""
     config = {"subscriptionId": "11111111-1111-4111-8111-111111111111",
         "tenantId": "22222222-2222-4222-8222-222222222222", "resourceStem": "test-fixture",
-        "productName": "fixture", "environmentName": "test", "location": "japaneast", "foundryLocation": "eastus2",
+        "productName": "fixture", "environmentName": "test", "location": "japaneast",
+        "documentIntelligenceLocation": "eastus2", "foundryLocations": dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "eastus2"),
         "services": {"apimInstanceId": "abc123"},
         "resourceGroupNames": {layer: "rg-test-fixture-" + layer for layer in publish.LAYERS},
         "gateway": {"publicHostName": "fixture.example.com", "realtimeControlEnabled": True,
@@ -93,6 +94,7 @@ def publication_fixture():
         "apimVault": "Microsoft.KeyVault/vaults"}.items()}
     ids.update(ai_account_ids(config))
     state = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")},
+        "serviceLocations": {key: ai_account_location(config, key) for key in FIXTURE_AI_ACCOUNT_NAMES},
         "apimInstanceId": "abc123", "serviceResourceIds": ids, "outputs": {"names": names, "resourceGroups": config["resourceGroupNames"],
             "cleanup": {"serviceResourceIds": ids}, "services": ids,
             "endpoints": {"public": "https://fixture.example.com",
@@ -464,7 +466,7 @@ class PublicationTests(unittest.TestCase):
     def test_publication_preserves_cleanup_when_the_foundation_skipped_a_model(self):
         skipped = [{"name": "fixture-model", "reason": "configured-sku-not-listed"}]
         self.state["outputs"]["foundryDeploymentPlan"] = {
-            "location": self.config["foundryLocation"], "models": [], "skipped": skipped,
+            "location": self.config["foundryLocations"]["foundryLanguage"], "models": [], "skipped": skipped,
         }
         self.state.update(foundryModels=[], skippedFoundryModels=skipped)
         result = publish.execute_plan(self.config, self.state, self.plan, self.template, Transport(self.inventory), sleep=lambda _: None)

@@ -11,8 +11,8 @@ from uuid import UUID
 from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
 from .configuration import ConfigurationError, normalize_bastion_source_cidrs
-from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_name
-from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
+from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_location, ai_account_name
+from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name, foundry_audit_collectors
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
                                public_tls_vault_name, root_ca_vault_name)
 from .pii_foundation import receipt_account_name
@@ -604,6 +604,12 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         targets[key] = (ARCHIVE_COLLECTORS[collector]['endpointSuffix'],
                         storage_prefix + audit_storage_account_name(stem, collector),
                         ['blob'], 'Microsoft.Storage/storageAccounts', '2023-05-01')
+    extra_archives = foundry_audit_collectors(config)
+    for archive in extra_archives:
+        targets[archive['key']] = (archive['endpointSuffix'], storage_prefix + archive['name'],
+                                   ['blob'], 'Microsoft.Storage/storageAccounts', '2023-05-01')
+    archive_locations = {'auditFoundryBlob': config['documentIntelligenceLocation'],
+                         **{archive['key']: archive['location'] for archive in extra_archives}}
     if 'acme' in prefixes:
         targets.update({
             'certificateVault': ('kv-tls', service_prefix + 'Microsoft.KeyVault/vaults/'
@@ -613,7 +619,12 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     if 'inspection' in prefixes:
         targets.update({key: shared_targets[key] for key in ('firewallRootVault', 'firewallIntermediateVault', 'certificateBlob')})
     sets = _read_private_endpoint_sets(config, transport, nw, stem, subnet_ids['pep'], prefixes['pep'], targets,
-        required=required, permit_pending_bindings=permit_pending_bindings and _required_bindings is None)
+         required=required, permit_pending_bindings=permit_pending_bindings and _required_bindings is None,
+         archive_locations=archive_locations)
+    if extra_archives:
+        archive_ips = [sets.pop(key, None) for key in archive_locations]
+        if all(archive_ips):
+            sets['auditFoundryBlob'] = sorted(ip for addresses in archive_ips for ip in addresses)
     if LANGUAGE_ACCOUNT_KEY in sets:
         sets['piiLanguage'] = sets[LANGUAGE_ACCOUNT_KEY]
         if all(key in sets for key in AI_ACCOUNT_SUFFIXES):
@@ -628,22 +639,25 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
 
 
 def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix, targets, *, required,
-                                permit_pending_bindings=False):
+                                permit_pending_bindings=False, archive_locations=None):
+    archive_locations = archive_locations or {}
     sets = {}; seen_ips = set()
     for key, (suffix, target_id, group_ids, kind, api) in targets.items():
         is_ai_account = key in AI_ACCOUNT_SUFFIXES
-        if not (required('ipSets', 'foundry' if is_ai_account else key)
+        binding = 'foundry' if is_ai_account else 'auditFoundryBlob' if key in archive_locations else key
+        if not (required('ipSets', binding)
                 or key == LANGUAGE_ACCOUNT_KEY and required('ipSets', 'piiLanguage')):
             continue
         pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
-        pending_other = key in ('auditPlatformBlob', 'auditFoundryBlob', 'certificateVault', 'certificateBlob', 'auditEventHub', 'piiReceipts')
+        pending_other = key in archive_locations or key in ('auditPlatformBlob', 'certificateVault',
+                                                             'certificateBlob', 'auditEventHub', 'piiReceipts')
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (permit_pending_bindings and pending_other))
         if pe is None:
             # No missing binding is supplied to a rule or completion check.
             continue
         target = _read(config, transport, target_id, kind, api=api, state=False,
-                       location=config.get('foundryLocation') if is_ai_account or key == 'auditFoundryBlob' else None)
+                        location=ai_account_location(config, key) if is_ai_account else archive_locations.get(key))
         if key == DOCUMENT_ACCOUNT_KEY and (target.get('kind') != 'FormRecognizer'
                 or target['properties'].get('publicNetworkAccess') != 'Disabled'
                 or target['properties'].get('disableLocalAuth') is not True):

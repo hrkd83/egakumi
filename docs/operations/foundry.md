@@ -21,10 +21,10 @@ rg-<stem>-svc
 │  └─ Azure Speech                       Speech REST・Voice Live
 ├─ aif-<stem>-creative                    Foundryアカウント
 │  ├─ proj-<stem>-creative                Foundryプロジェクト
-│  └─ モデル候補 5件                      画像の生成・編集
+│  └─ モデル候補 7件                      画像の生成・編集
 ├─ aif-<stem>-workflow                    Foundryアカウント
 │  ├─ proj-<stem>-workflow                Foundryプロジェクト
-│  └─ モデル候補 6件                      Embedding・Rerank・Decision
+│  └─ モデル候補 9件                      Embedding・Rerank・Decision
 └─ di-<stem>                              Document Intelligence専用（FormRecognizer S0）
    └─ 事前構築済みモデル                 OCR・レイアウト解析
 ```
@@ -36,6 +36,12 @@ rg-<stem>-svc
 APIMは標準API定義のID・公開パスと `<API ID>-backend` というバックエンドIDを使う。Foundry向けAPIは `foundry` 項目の値 `foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow` で接続先を選ぶ。テキストPIIはlanguageのCognitive Servicesエンドポイントを使い、APIMのマネージドIDにはlanguageのリソーススコープで `Cognitive Services Language Reader` を付与する。Claude Messagesの手動公開はlanguageのMessagesエンドポイントを使う。文書解析は基盤出力の `documentIntelligence` を使い、解析開始と結果取得を同じ専用リソースへ送る。 [Claudeの手動公開](claude-messages.md) · [モデル配備とAPIの対応](../reference/configuration/capacity/foundry.md) · [文書解析の契約](../reference/gateway/document-analysis.md)
 
 APIMと管理VMから5つのリソースへの通信は、Private Endpointを経由する。5つのPrivate EndpointのIPをNSGの共通HTTPS規則の宛先に使う。documentのPrivate EndpointにはCognitive ServicesのPrivate DNSゾーンを関連付ける。Azure Firewallの外向き許可規則は外部サービス宛てを扱い、Application GatewayのWAFポリシーは公開パスに適用する。 [NSG定義](../../infra/modules/network/network-bindings.bicep) · [Firewallの外部宛先生成](../../scripts/deployment/helpers/firewall_destinations.py) · [WAFの用途別構成](../testing/waf-compatibility.md#用途別のポリシー構成)
+
+## 構築済み環境でリージョンを変える
+
+同じ Foundry アカウントへのモデルの追加・更新は個別配備で行う。Azure の `Microsoft.CognitiveServices/accounts` はアカウントのリージョン移動に対応していない。基盤の再構築時は、既存アカウントのリージョンが新しい `foundryLocations` と異なると反映前に停止する。 [Azure のリージョン移動の対応表](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/move-support-resources#microsoftcognitiveservices)
+
+別リージョンに切り替える場合は、移行先のアカウントと必要なプロジェクトを用意し、移行先でモデルの版・SKU・容量を照合して配備する。Private Endpoint・DNS・マネージド ID の権限、監査の送信先、Gateway と Portal の参照先を移行計画に含める。language を移す場合は Credential Broker のテキスト PII 検査も新しい接続先で確認する。新しい接続先へ切り替えた後も、受入とロールバックの確認が済むまで既存アカウントを保持する。同じ環境内で別名のアカウントに切り替える操作は別途移行手順を要する。 [Private Endpoint のリージョン条件](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-overview#private-endpoint-properties) · [Gateway配備](../setup/12-deploy-gateway.md) · [受入確認](../setup/14-verify-deployment.md)
 
 ## 容量だけを変更する
 

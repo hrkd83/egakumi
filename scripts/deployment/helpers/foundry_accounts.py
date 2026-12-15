@@ -30,6 +30,16 @@ def model_account(model: dict) -> str:
     return model.get("foundry", LANGUAGE_ACCOUNT_KEY)
 
 
+def ai_account_location(config: dict, key: str) -> str:
+    if key == DOCUMENT_ACCOUNT_KEY:
+        return config["documentIntelligenceLocation"]
+    return config["foundryLocations"][key]
+
+
+def foundry_account_locations(config: dict) -> dict[str, str]:
+    return {key: config["foundryLocations"][key] for key in FOUNDRY_ACCOUNT_KEYS}
+
+
 def concrete_model_version(value: object) -> bool:
     return isinstance(value, str) and bool(value) and value == value.strip() and value.casefold() != "latest"
 

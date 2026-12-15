@@ -78,6 +78,28 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.config = configuration()
         self.workspace = diagnostics.canonical_settings(self.config, "core")["law"]["parentId"]
 
+    def test_foundry_diagnostics_follow_their_regional_audit_collector(self):
+        self.config.update(location="japaneast", documentIntelligenceLocation="eastus2")
+        self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryAudio="westus3")
+        settings = diagnostics.canonical_settings(self.config, "core")
+        transport = Directory(self.config)
+        prepared = diagnostics.prepare_settings(self.config, transport, "core")
+        cases = {
+            "foundry-language-logs": ("collectPlatform", "japaneast"),
+            "foundry-audio-usage": ("collectFoundry-westus3", "westus3"),
+            "foundry-audio-project-logs": ("collectFoundry-westus3", "westus3"),
+            "foundry-workflow-logs": ("collectFoundry", "eastus2"),
+            "document-audit": ("collectFoundry", "eastus2"),
+        }
+        for key, (collector, region) in cases.items():
+            with self.subTest(key=key):
+                self.assertEqual(settings[key]["location"], region)
+                self.assertEqual(prepared[key]["storageAccountId"], settings["blob-" + collector]["ownerId"])
+        extra = settings["blob-collectFoundry-westus3"]
+        transport.values[extra["id"].casefold()]["properties"]["storageAccountId"] = extra["ownerId"]
+        with self.assertRaisesRegex(diagnostics.DiagnosticPreservationError, "recursive-archive-route"):
+            diagnostics.prepare_settings(self.config, transport, "monitoring")
+
     def test_inspected_urls_move_from_existing_storage_delivery_to_dedicated_workspace(self):
         settings = diagnostics.canonical_settings(self.config, "core")
         transport = Directory(self.config)
@@ -246,7 +268,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
             for kind in ("logs", "usage"):
                 target = settings[f"foundry{suffix}-{kind}"]
                 self.assertEqual(target["parentId"], account)
-                self.assertEqual(target["location"], self.config["foundryLocation"])
+                self.assertEqual(target["location"], self.config["documentIntelligenceLocation"])
                 self.assertEqual(target["properties"], settings[f"foundry-language-{kind}"]["properties"])
             project = settings[f"foundry{suffix}-project-logs"]
             self.assertEqual(project["parentId"], f"{account}/projects/proj-{self.config['resourceStem']}{suffix}")

@@ -5,7 +5,7 @@ from copy import deepcopy
 import json
 
 from .credential_broker_lifecycle import broker_environment_id
-from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
+from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name, foundry_audit_collectors
 from .management_inventory import validate_inventory
 from .paths import REPOSITORY, local_paths
 from .portal_resources import resource_names as portal_resource_names
@@ -129,7 +129,8 @@ def management_client_inventory(config, state):
             or not isinstance(storage.get('containerIds'), list)):
         raise ValueError('Management client identity and monitoring targets require matching infrastructure deployment outputs')
     expected_accounts = {}
-    for collector in ARCHIVE_COLLECTORS:
+    collectors = (*ARCHIVE_COLLECTORS, *(archive['key'] for archive in foundry_audit_collectors(config)))
+    for collector in collectors:
         account_id = monitor + 'Microsoft.Storage/storageAccounts/' + audit_storage_account_name(config['resourceStem'], collector)
         actual = storage.get(collector, {})
         if not isinstance(actual, dict) or str(actual.get('id', '')).casefold() != account_id.casefold():
@@ -143,7 +144,7 @@ def management_client_inventory(config, state):
             raise ValueError('An audit container output refers to another constructed Storage scope')
         expected_accounts[matched[0]].add(container_id.rsplit('/', 1)[-1])
     observed_accounts = {account['id'].casefold(): set(account['containers']) for account in value['auditStorage']}
-    if len(value['auditStorage']) != 2 or observed_accounts != expected_accounts:
+    if len(value['auditStorage']) != len(expected_accounts) or observed_accounts != expected_accounts:
         raise ValueError('The management client audit inventory differs from its exact constructed containers')
     return value
 

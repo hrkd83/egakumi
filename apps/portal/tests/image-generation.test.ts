@@ -76,6 +76,27 @@ test("OpenAIは複数枚・高品質・大きな寸法を提供元へ送信で�
   for (const changed of [{ count: 11 }, { size: "bad" }, { quality: "<script>" }, { outputFormat: "svg" as "png" }]) assert.throws(() => buildImageGenerationRequest(openai, { ...input, ...changed }));
 });
 
+test("GPT Image 2.6のFlareとSunburstを生成に使い、定義外の品質を拒否する", async () => {
+  for (const id of ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]) {
+    const model = models.find((entry) => entry.id === id);
+    assert.ok(model);
+    assert.deepEqual(model.qualities, ["auto", "low", "medium", "high", "xhigh", "max"]);
+    const input = { ...defaultImageInput(model), quality: "xhigh" };
+    const response = await handleImageGeneration(request(input), dependencies({ fetch: async (url, options) => {
+      assert.equal(String(url), gatewayOrigin + "/models/openai-images/v1/generations");
+      assert.deepEqual(JSON.parse(String(options?.body)), {
+        model: id, prompt: SAMPLE_IMAGE_PROMPT, n: 1, size: "1024x1024", quality: "xhigh", output_format: "png",
+      });
+      return Response.json({ data: [{ b64_json: png }] });
+    } }));
+    assert.equal(response.status, 200);
+    const invalid = await handleImageGeneration(request({ ...input, quality: "unsupported" }), dependencies({
+      fetch: async () => assert.fail("定義外の品質はGatewayへ送信しない"),
+    }));
+    assert.equal(invalid.status, 400);
+  }
+});
+
 test("入力プロンプトの引用符・改行を保持し、任意の生成URLは受け付けない", async () => {
   const prompt = "白いロボットの\"絵\"\n文字は描かない。''' ${image}";
   const input = { ...defaultImageInput(openai), prompt };

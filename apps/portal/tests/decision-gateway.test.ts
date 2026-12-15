@@ -10,7 +10,7 @@ const origin = "https://portal.example.invalid";
 const gateway = "https://gateway.example.invalid";
 const accessToken = "fixture".repeat(4);
 const actor = { tenantId: "22222222-2222-4222-8222-222222222222", objectId: "33333333-3333-4333-8333-333333333333" };
-const model: DecisionModel = { id: "decision-1", label: "decision-1", providerId: "microsoft", provider: "Microsoft", apiId: "microsoft-decision-v1", operationId: "systemone", path: "/models/microsoft-decision/v1/systemone", maxRequestBytes: 8192, responseModel: "Microsoft-Decision-1" };
+const model: DecisionModel = { id: "decision-1.1", label: "decision-1.1", providerId: "microsoft", provider: "Microsoft", apiId: "microsoft-decision-v1", operationId: "systemone", path: "/models/microsoft-decision/v1/systemone", maxRequestBytes: 8192, responseModel: "Microsoft-Decision-1.1" };
 const input = defaultDecisionInput(model);
 
 /** 外部へ出ずに、3種類の正しい回答を返します。 */
@@ -127,7 +127,7 @@ test("BFFのJSON読取から上流・ブラウザー応答まで予約名を通�
     state: JSON.parse('{"__proto__":{"marker":"入力"},"items":[{"__proto__":{"marker":"配列"}}],"constructor":"通常名","prototype":"🙂"}'),
     questions: JSON.parse('{"__proto__":{"type":"choice","instructions":"候補を選ぶ","criteria":{"__proto__":"候補1","constructor":"候補2"}}}'),
   };
-  const native = JSON.parse('{"model":"Microsoft-Decision-1","__proto__":{"marker":"応答"},"answers":{"__proto__":{"type":"choice","choice":"__proto__","probabilities":{"__proto__":0.8,"constructor":0.2}}}}');
+  const native = JSON.parse('{"model":"Microsoft-Decision-1.1","__proto__":{"marker":"応答"},"answers":{"__proto__":{"type":"choice","choice":"__proto__","probabilities":{"__proto__":0.8,"constructor":0.2}}}}');
   let calls = 0;
   const response = await handleDecision(request(edited), dependencies({ fetch: async (_url, options) => {
     calls++;

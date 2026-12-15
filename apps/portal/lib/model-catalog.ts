@@ -279,7 +279,7 @@ export function getDecisionModels(): DecisionModel[] {
   if (!constraint?.maxRequestBytes) throw new Error("Decision API definition is incomplete");
   return (constraint.allowedModels ?? []).map((id) => ({
     id, label: id, providerId: "microsoft", provider: "Microsoft", apiId: "microsoft-decision-v1", operationId: "systemone",
-    path: `/${definition.path}${operation.urlTemplate}`, maxRequestBytes: constraint.maxRequestBytes!, responseModel: "Microsoft-Decision-1",
+    path: `/${definition.path}${operation.urlTemplate}`, maxRequestBytes: constraint.maxRequestBytes!, responseModel: "Microsoft-Decision-1.1",
   }));
 }
 
@@ -306,7 +306,9 @@ export function getImageGenerationModels(): ImageGenerationModel[] {
         path: `/${definition.path}${operation.urlTemplate}`,
         maxRequestBytes: settings.maxRequestBytes ?? constraint.maxRequestBytes,
         sizes: choices?.size ?? (providerId === "openai" ? ["1024x1024", "1536x1024", "1024x1536", "auto"] : []),
-        qualities: choices?.quality ?? (providerId === "openai" ? (id.startsWith("gpt-image-2.5") ? ["auto", "low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"]) : []), formats,
+        qualities: choices?.quality ?? (providerId === "openai" ? (id.startsWith("gpt-image-2.5") ? ["auto", "low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"]) : []),
+        qualityRestricted: choices?.quality !== undefined,
+        formats,
         minImages: limits?.[providerId === "openai" ? "n" : "num_images"]?.minimum ?? 1,
         maxImages: limits?.[providerId === "openai" ? "n" : "num_images"]?.maximum ?? (providerId === "openai" ? 10 : 1),
         minWidth: width?.minimum ?? 1, maxWidth: width?.maximum ?? Number.MAX_SAFE_INTEGER,

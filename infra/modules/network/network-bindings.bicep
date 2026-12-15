@@ -45,7 +45,7 @@ param apimKeyVaultPrivateIps array
 @description('collectPlatformの監査Blob PEに割り当てられた全NIC実IP。')
 param auditPlatformBlobPrivateIps array
 @minLength(1)
-@description('collectFoundryの監査Blob PEに割り当てられた全NIC実IP。')
+@description('基盤側以外の Foundry 監査 Blob PE に割り当てられた全 NIC 実 IP。')
 param auditFoundryBlobPrivateIps array
 param auditPrivateIp string = ''
 param eventHubPrivateIps array = []

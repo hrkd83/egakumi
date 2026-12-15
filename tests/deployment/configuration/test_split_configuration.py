@@ -18,6 +18,7 @@ from deployment.helpers.apim_authentication import entra_authentication_settings
 from deployment.helpers.configuration import (ConfigurationError, build_bicep_configuration,
                            load_configuration, load_configuration_source,
                            normalize_configuration, PARAMETER_OWNED_PATHS)
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_location, foundry_account_locations
 
 
 NETWORK_IP_KEYS = ("addressSpaces", "subnetPrefixes")
@@ -322,9 +323,13 @@ class SplitConfigurationTests(unittest.TestCase):
     def test_every_environment_field_is_rejected_in_config_even_if_parameters_override_it(self):
         for path in PARAMETER_OWNED_PATHS:
             portal_section = path == ("portal",)
-            values = ({}, {"publicHostName": "portal.ENTERPRISE-VALUE-SENTINEL.example.com"}) if portal_section else (
-                [], "ENTERPRISE-VALUE-SENTINEL"
-            )
+            region_section = path == ("foundryLocations",)
+            if portal_section:
+                values = ({}, {"publicHostName": "portal.ENTERPRISE-VALUE-SENTINEL.example.com"})
+            elif region_section:
+                values = ({}, {"foundryAudio": "ENTERPRISE-VALUE-SENTINEL"})
+            else:
+                values = ([], "ENTERPRISE-VALUE-SENTINEL")
             for value in values:
                 options, parameters = {}, {}
                 for target in (options, parameters):
@@ -339,6 +344,8 @@ class SplitConfigurationTests(unittest.TestCase):
                     parameters["codex"] = {"clientId": fixture()["subscriptionId"]}
                 if path == ("sqlAdministration",):
                     parameters["sqlAdministration"] = public_parameters()["sqlAdministration"]
+                if region_section:
+                    parameters["foundryLocations"] = public_parameters()["foundryLocations"]
                 with self.subTest(path=".".join(path), empty=not value):
                     with self.assertRaisesRegex(ConfigurationError, r"move.*params\.") as caught:
                         self.sources(options, parameters)
@@ -364,11 +371,42 @@ class SplitConfigurationTests(unittest.TestCase):
         for key in ("subscriptionId", "tenantId"):
             raw[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(raw)
-        for key in ("location", "foundryLocation"):
+        for key in ("location", "documentIntelligenceLocation", "foundryLocations"):
             missing = copy.deepcopy(raw)
             del missing[key]
             with self.subTest(missing=key), self.assertRaisesRegex(ConfigurationError, key):
                 normalize_configuration(missing)
+
+    def test_foundry_account_regions_are_explicit_and_independent_of_document_intelligence(self):
+        parameters = self.standard_parameters("dev")
+        parameters["location"] = "japaneast"
+        parameters["documentIntelligenceLocation"] = "centralus"
+        selected = {
+            "foundryLanguage": "japaneast", "foundryAudio": "eastus2",
+            "foundryCreative": "westus3", "foundryWorkflow": "japanwest",
+        }
+        self.write(self.parameters, {**parameters, "foundryLocations": selected})
+        config = load_configuration(self.parameters)
+
+        self.assertEqual(foundry_account_locations(config), selected)
+        self.assertEqual(config["location"], "japaneast")
+        self.assertEqual(ai_account_location(config, DOCUMENT_ACCOUNT_KEY), "centralus")
+        self.assertEqual(build_bicep_configuration(config)["foundryLocations"], selected)
+
+    def test_invalid_foundry_account_regions_are_rejected_before_deployment(self):
+        parameters = self.standard_parameters("dev")
+        selected = parameters["foundryLocations"]
+        invalid_locations = [
+            None, [], {}, {**selected, "documentIntelligence": "japaneast"},
+            {**selected, "foundryAudio": "East US 2"}, {**selected, "foundryCreative": ""},
+            {**selected, "foundryWorkflow": 2},
+            *({key: region for key, region in selected.items() if key != missing} for missing in selected),
+        ]
+        for invalid in invalid_locations:
+            with self.subTest(foundryLocations=invalid):
+                self.write(self.parameters, {**parameters, "foundryLocations": invalid})
+                with self.assertRaisesRegex(ConfigurationError, "foundryLocations"):
+                    load_configuration(self.parameters)
 
     def test_each_capacity_profile_has_its_own_standard_entrypoint(self):
         for profile in ("prod", "stg", "dev"):
@@ -626,11 +664,26 @@ class SplitSchemaTests(unittest.TestCase):
         for key in ("tenantId", "subscriptionId"):
             sample[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(sample)
-        for region in ("location", "foundryLocation"):
+        for region in ("location", "documentIntelligenceLocation", "foundryLocations"):
             missing = copy.deepcopy(sample)
             del missing[region]
             with self.subTest(region=region), self.assertRaises(jsonschema.ValidationError):
                 local_schema_validator(schema).validate(missing)
+
+    def test_parameters_schema_requires_all_four_foundry_regions(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema is available in the integration venv")
+        validator = local_schema_validator(read_schema("params"))
+        sample = public_parameters()
+        validator.validate(sample)
+        selected = sample["foundryLocations"]
+        for invalid in ({}, {"foundryLanguage": "japaneast", "foundryAudio": "eastus2"},
+                        {**selected, "documentIntelligence": "japaneast"}, {**selected, "foundryCreative": "East US 2"},
+                        {**selected, "foundryWorkflow": None}):
+            with self.subTest(foundryLocations=invalid), self.assertRaises(jsonschema.ValidationError):
+                validator.validate({**sample, "foundryLocations": invalid})
 
     def test_options_schema_rejects_ip_fields_and_merged_schema_keeps_sku_conditions(self):
         try: import jsonschema

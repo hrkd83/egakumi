@@ -22,6 +22,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from deployment.helpers.log_privacy import foundry_audit_collectors
 from operations.common import OperationContext, OperationError, poll_delay
 
 
@@ -101,9 +102,17 @@ def _scope(context, layer: str) -> str:
     return f"/subscriptions/{context.config['subscriptionId']}/resourceGroups/{context.config['resourceGroupNames'][layer]}"
 
 
-def _expected_scope(context, rule: str) -> str:
+def _expected_scope(context, rule: str, *, regional_archive=None) -> str:
     """IaCで定義した各監視規則の対象を現在のstateと命名から固定する。"""
     stem = context.config["resourceStem"]
+    if regional_archive is not None:
+        account_id = _scope(context, "monitor") + "/providers/Microsoft.Storage/storageAccounts/" + regional_archive["name"]
+        storage = context.state.get("storage")
+        recorded = storage.get(regional_archive["key"]) if isinstance(storage, dict) else None
+        if (not isinstance(recorded, dict) or str(recorded.get("id", "")).casefold() != account_id.casefold()
+                or recorded.get("location") != regional_archive["location"]):
+            raise OperationError("The selected regional audit account is missing or differs from the constructed state")
+        return account_id + "/blobServices/default"
     if rule in ("audit-platform-blob-availability", "audit-foundry-blob-availability"):
         key = "collectPlatform" if rule == "audit-platform-blob-availability" else "collectFoundry"
         return context.state["storage"][key]["id"] + "/blobServices/default"
@@ -186,16 +195,21 @@ def operate(context, action: str, *, action_group: str | None = None,
     """
     stem = context.config["resourceStem"]
     group_prefix = _scope(context, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-" + stem + "-"
+    regional_archive = None
+    if action == "threshold" and rule_kind == "metric":
+        regional_archive = next((archive for archive in foundry_audit_collectors(context.config)
+                                 if rule == f"audit-foundry-{archive['location']}-blob-availability"), None)
     if action == "recipients":
         if action_group not in (None, "ops", "cert") or any(v is not None for v in (rule_kind, rule, threshold)):
             raise OperationError("Select an owned recipient group without alert condition options")
         kind, target, resource_type = action, group_prefix + (action_group or "ops"), "Microsoft.Insights/actionGroups"
     elif (action == "threshold" and action_group is None and rule_kind in ("metric", "log")
-          and rule in (METRIC_RULES if rule_kind == "metric" else LOG_RULES)
+          and (regional_archive is not None or rule in (METRIC_RULES if rule_kind == "metric" else LOG_RULES))
           and type(threshold) in (int, float) and math.isfinite(threshold) and threshold >= 0):
         kind = rule_kind
         resource_type = "Microsoft.Insights/" + ("metricAlerts" if kind == "metric" else "scheduledQueryRules")
         target = _scope(context, "monitor") + "/providers/" + resource_type + "/" + ("ma-" if kind == "metric" else "la-") + stem + "-" + rule
+        expected_scope = _expected_scope(context, rule, regional_archive=regional_archive)
     else:
         raise OperationError("Select an existing rule and a finite nonnegative threshold")
     api = APIS[kind]
@@ -215,7 +229,7 @@ def operate(context, action: str, *, action_group: str | None = None,
         properties = before["properties"]
         scopes = properties.get("scopes")
         if (not isinstance(scopes, list) or len(scopes) != 1
-            or str(scopes[0]).casefold() != _expected_scope(context, rule).casefold()):
+             or str(scopes[0]).casefold() != expected_scope.casefold()):
             raise OperationError("Alert scope differs from the configured owned resource")
         actions = properties.get("actions")
         groups = ([item.get("actionGroupId") for item in actions] if kind == "metric" and isinstance(actions, list) and all(isinstance(item, dict) for item in actions)
@@ -227,6 +241,7 @@ def operate(context, action: str, *, action_group: str | None = None,
             or type(criteria[0].get("threshold")) not in (int, float)
             or not math.isfinite(criteria[0]["threshold"])
             or kind == "metric" and criteria[0].get("criterionType") != "StaticThresholdCriterion"
+             or regional_archive is not None and criteria[0].get("metricName") != "Availability"
             or kind == "log" and value.get("kind") != "LogAlert"):
             raise OperationError("Select a single existing static alert condition")
         previous, expected = criteria[0]["threshold"], threshold

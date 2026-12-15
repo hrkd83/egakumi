@@ -69,6 +69,8 @@ export type ImageGenerationModel = {
   maxRequestBytes: number;
   sizes: string[];
   qualities: string[];
+  /** API定義に品質の列挙がある場合は、Portalの入力もその範囲で検査します。 */
+  qualityRestricted?: boolean;
   formats: ("png" | "jpeg" | "webp")[];
   minImages?: number;
   maxImages?: number;

@@ -127,8 +127,8 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         run.assert_not_called()
         self.assertFalse(self.paths.parameters.exists())
 
-    def test_preprovision_registration_failure_stops_before_env_or_resource_reads(self):
-        """RP登録失敗で止まり、azd設定やARM資源読取へ進まない。"""
+    def test_preprovision_registration_failure_stops_before_env_or_more_resource_reads(self):
+        """配置先の照合後に登録が失敗したら、azd設定や追加資源の探索へ進まない。"""
         with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
                 mock.patch.object(lifecycle, "local_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
@@ -144,7 +144,9 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         login.assert_called_once_with(self.config)
         register.assert_called_once_with(self.config)
         run.assert_not_called()
-        arm.assert_not_called()
+        arm.assert_called_once_with(self.config)
+        self.foundry_region_preflight.assert_called_once_with(self.config, arm.return_value)
+        arm.return_value.request.assert_not_called()
         discover.assert_not_called()
         routes.assert_not_called()
         domains.assert_not_called()

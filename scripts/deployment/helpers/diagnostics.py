@@ -5,8 +5,8 @@ import copy
 import re
 
 from .apim_naming import apim_name
-from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, ai_account_name
-from .log_privacy import PRIVACY, audit_storage_account_name
+from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, ai_account_location, ai_account_name
+from .log_privacy import PRIVACY, audit_storage_account_name, foundry_audit_collector, foundry_audit_collectors
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
                                public_tls_vault_name, root_ca_vault_name)
 
@@ -183,8 +183,6 @@ def canonical_settings(config, phase, preserve_collection=False):
     base = f"/subscriptions/{subscription}"
     resource = lambda group, provider, name: f"{base}/resourceGroups/{groups[group]}/providers/{provider}/{name}"
     workspace = resource("monitor", "Microsoft.OperationalInsights/workspaces", "law-" + stem)
-    platform_storage = resource("monitor", "Microsoft.Storage/storageAccounts", audit_storage_account_name(stem, "collectPlatform"))
-    foundry_storage = resource("monitor", "Microsoft.Storage/storageAccounts", audit_storage_account_name(stem, "collectFoundry"))
     settings = {}
 
     def add(key, parent, provider, version, name, *, logs=None, metrics=None, storage=None, dedicated=False, owner=None, owner_type=None, owner_version=None, region=location):
@@ -213,7 +211,13 @@ def canonical_settings(config, phase, preserve_collection=False):
             add(key, resource("svc", vault_type, name), vault_type, "2023-07-01", "core-audit", logs=["AuditEvent"])
         return settings
 
-    for collector, account, region in (("collectPlatform", platform_storage, location), ("collectFoundry", foundry_storage, config["foundryLocation"])):
+    archive_regions = {"collectPlatform": location, "collectFoundry": config["documentIntelligenceLocation"]}
+    archive_regions.update({collector["key"]: collector["location"] for collector in foundry_audit_collectors(config)})
+    archives = {collector: resource("monitor", "Microsoft.Storage/storageAccounts", audit_storage_account_name(stem, collector))
+                for collector in archive_regions}
+    platform_storage = archives["collectPlatform"]
+    for collector, region in archive_regions.items():
+        account = archives[collector]
         add("blob-" + collector, account + "/blobServices/default", "Microsoft.Storage/storageAccounts/blobServices", "2023-05-01",
             f"diag-{stem}-{collector}-blob", logs=BLOB_LOGS, dedicated=True,
             owner=account, owner_type="Microsoft.Storage/storageAccounts", region=region)
@@ -272,9 +276,10 @@ def canonical_settings(config, phase, preserve_collection=False):
     sql = resource("svc", "Microsoft.Sql/servers", "sql-" + stem)
     add("sql-logs", sql + "/databases/master", "Microsoft.Sql/servers/databases", "2023-08-01", "core-audit",
         logs=["SQLSecurityAuditEvents"], storage=platform_storage, owner=sql, owner_type="Microsoft.Sql/servers")
-    foundry_region = config["foundryLocation"]
     foundry_type = "Microsoft.CognitiveServices/accounts"
     for key, suffix in FOUNDRY_ACCOUNT_SUFFIXES.items():
+        foundry_region = ai_account_location(config, key)
+        foundry_storage = archives[foundry_audit_collector(config, foundry_region)]
         account = resource("svc", foundry_type, ai_account_name(stem, key))
         diagnostic_key = "foundry" + suffix
         add(f"{diagnostic_key}-logs", account, foundry_type, "2025-06-01", "core-audit",
@@ -284,11 +289,13 @@ def canonical_settings(config, phase, preserve_collection=False):
         add(f"{diagnostic_key}-project-logs", f"{account}/projects/proj-{stem}{suffix}", f"{foundry_type}/projects",
             "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=account,
             owner_type=foundry_type, region=foundry_region)
+    document_region = ai_account_location(config, DOCUMENT_ACCOUNT_KEY)
+    document_storage = archives[foundry_audit_collector(config, document_region)]
     document = resource("svc", foundry_type, ai_account_name(stem, DOCUMENT_ACCOUNT_KEY))
     add("document-audit", document, foundry_type, "2025-06-01", "core-audit",
-        logs=["Audit"], storage=foundry_storage, region=foundry_region)
+         logs=["Audit"], storage=document_storage, region=document_region)
     add("document-metrics", document, foundry_type, "2025-06-01", "core-metrics",
-        metrics=["AllMetrics"], region=foundry_region)
+         metrics=["AllMetrics"], region=document_region)
     apim = resource("svc", "Microsoft.ApiManagement/service", apim_name(config))
     add("apim-logs", apim, "Microsoft.ApiManagement/service", "2024-05-01", "core-gateway-logs",
         logs=APIM_HTTP_LOGS, dedicated=True)
@@ -409,7 +416,8 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
     expected_tags = {"azd-product": config["productName"], "azd-env-name": config["environmentName"]}
     owners, observed = {}, {}
     archive = all_settings["blob-collectPlatform"]["ownerId"]
-    archives = {all_settings[key]["ownerId"].casefold() for key in ("blob-collectPlatform", "blob-collectFoundry")}
+    archive_settings = {key for key in all_settings if key.startswith("blob-")}
+    archives = {all_settings[key]["ownerId"].casefold() for key in archive_settings}
     private_logs = {
         "agw-logs": {"applicationgatewayaccesslog", "applicationgatewayfirewalllog"},
         "agw-access": {"applicationgatewayaccesslog", "applicationgatewayfirewalllog"},
@@ -476,6 +484,6 @@ def prepare_settings(config, transport, phase, preserve_collection=False):
                 key == "fw-url-logs" and url_categories <= FIREWALL_TRANSFORMED_URL_CATEGORIES
                 and not any(merged.get(sink) for sink in SINKS - {"workspaceId"})
             ), "raw-firewall-url-route")
-        if key in ("blob-collectPlatform", "blob-collectFoundry"):
+        if key in archive_settings:
             _need(merged.get("storageAccountId", "").casefold() not in archives, "recursive-archive-route")
     return {key: merge_properties(observed[key], item["properties"]) for key, item in requested.items()}

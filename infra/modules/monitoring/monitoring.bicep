@@ -17,8 +17,12 @@ param environmentName string
 param resourceStem string = '${environmentName}-${productName}'
 @description('このリソース群を配置する Azure リージョン。')
 param location string
-@description('Foundry とモデルの配置リージョン。モデル提供状況と利用枠を事前確認します。')
-param foundryLocation string
+@description('従来の Foundry 監査 Storage の配置リージョン。')
+param foundryAuditLocation string
+@description('用途別の Foundry に追加で用意するリージョン別監査 Storage。正式CLIから渡す内部入力です。')
+param foundryAuditCollectors array = []
+@description('基盤側リージョンの Foundry 診断を基盤側の監査 Storage で受けるか。')
+param collectFoundryOnPlatform bool = false
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object = {}
 @secure()
@@ -75,16 +79,17 @@ var analyticsTables = concat(exportTables, [
 // 名前を途中で切らず、24 文字を超える組合せは配備前の設定検査で拒否します。
 var compactName = replace(resourceStem, '-', '')
 // 収集先と保全用の役割を分け、必要なリージョンに配置します。保存の冗長化・削除保護は本番運用の要件で指定します。
-var auditAccounts = [
+var auditAccounts = concat([
   { key: 'collectPlatform', name: 'st${compactName}${archive.collectors.collectPlatform.storageSuffix}', location: location }
-  { key: 'collectFoundry', name: 'st${compactName}${archive.collectors.collectFoundry.storageSuffix}', location: foundryLocation }
-]
-var platformContainers = concat(archive.directContainers.collectPlatform,
+  { key: 'collectFoundry', name: 'st${compactName}${archive.collectors.collectFoundry.storageSuffix}', location: foundryAuditLocation }
+], foundryAuditCollectors)
+var platformContainers = concat(union(archive.directContainers.collectPlatform, collectFoundryOnPlatform ? archive.directContainers.collectFoundry : []),
   map(concat(exportTables, [archive.agentContentTable]), tableName => 'am-${toLower(tableName)}'),
   payloadAuditEnabled ? ['gateway-audit-payload'] : [])
 var containerDefinitions = concat(
   map(platformContainers, containerName => { accountIndex: 0, name: containerName }),
-  map(archive.directContainers.collectFoundry, containerName => { accountIndex: 1, name: containerName })
+  flatten(map(range(1, length(auditAccounts) - 1), accountIndex =>
+    map(archive.directContainers.collectFoundry, containerName => { accountIndex: accountIndex, name: containerName })))
 )
 
 // 調査時にログを検索する Workspace。監査 Storage の長期保護とは別の保持設定です。
@@ -373,6 +378,17 @@ output monitoring object = {
 var containerIds = [for (definition, i) in containerDefinitions: containers[i].id]
 var policyIds = [for (definition, i) in containerDefinitions: '${containers[i].id}/immutabilityPolicies/default']
 
+output additionalStorage array = [for (account, i) in foundryAuditCollectors: {
+  key: account.key
+  value: {
+    id: accounts[i + 2].id
+    name: accounts[i + 2].name
+    blobServiceId: blobServices[i + 2].id
+    blobEndpoint: accounts[i + 2].properties.primaryEndpoints.blob
+    location: account.location
+  }
+}]
+
 output storage object = {
   collectPlatform: {
     id: accounts[0].id
@@ -388,6 +404,7 @@ output storage object = {
     blobEndpoint: accounts[1].properties.primaryEndpoints.blob
     location: auditAccounts[1].location
   }
+  collectorKeys: map(auditAccounts, account => account.key)
   immutabilityMode: auditImmutabilityMode
   retentionInDays: auditRetentionDays
   containerIds: payloadAuditEnabled ? concat(containerIds, [payloadSupportContainers[0].id]) : containerIds

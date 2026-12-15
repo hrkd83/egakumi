@@ -16,7 +16,7 @@ import httpx2
 
 def response():
     """本文の機密を模した未知項目を含む、計算上整合する合成応答を返す。"""
-    return {"model": "microsoft-decision-1", "private": "PRIVATE-MODEL-BODY",
+    return {"model": "microsoft-decision-1.1", "private": "PRIVATE-MODEL-BODY",
             "answers": {"refund": {"type": "noul", "noul": 0.9},
                         "team": {"type": "choice", "choice": "billing", "probabilities": {"billing": 0.9, "engineering": 0.05, "support": 0.05}},
                         "severity": {"type": "score", "score": 1.1, "probabilities": {"0": 0.1, "1": 0.7, "2": 0.2}}},
@@ -158,7 +158,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.headers["authorization"], "Bearer PRIVATE-TOKEN")
             self.assertEqual(len(json.loads(request.content)["questions"]), 3)
             return httpx2.Response(200, json=response(), headers={"apim-request-id": "11111111-1111-4111-8111-111111111111"})
-        result = await probe.probe("https://gateway.invalid/decision", "decision-1", "normal", {"Authorization": "Bearer PRIVATE-TOKEN"}, transport=httpx2.MockTransport(handler))
+        result = await probe.probe("https://gateway.invalid/decision", "decision-1.1", "normal", {"Authorization": "Bearer PRIVATE-TOKEN"}, transport=httpx2.MockTransport(handler))
         self.assertTrue(result["succeeded"])
         self.assertEqual(result["httpAttempts"], 1)
         self.assertEqual(result["auditVerification"], "pending")

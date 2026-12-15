@@ -12,6 +12,8 @@ from deployment import lifecycle
 from deployment.helpers import cleanup
 from deployment.helpers import private_permissions
 from deployment.helpers.configuration import normalize_configuration
+from deployment.helpers.foundry_accounts import ai_account_ids, ai_account_location
+from deployment.helpers.log_privacy import audit_storage_account_name, foundry_audit_collectors
 from deployment.helpers.paths import local_paths
 from tests.support.configuration_fixtures import connection_fixture, fixture, ssh_fixture_key
 
@@ -115,6 +117,11 @@ class LifecycleFixture:
             patch = mock.patch.object(lifecycle, name, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)
+        # リージョン照合のARM境界は専用ケースで実処理を通す。
+        self.verify_existing_foundry_locations = lifecycle._verify_existing_foundry_locations
+        regions = mock.patch.object(lifecycle, "_verify_existing_foundry_locations")
+        self.foundry_region_preflight = regions.start()
+        self.addCleanup(regions.stop)
         # 通常hook試験でも生成JSONの保護保存を通す。azd環境へのパス登録だけを
         # process境界で受け、未知のCLI要求は実行せず失敗させる。
         def environment_only(arguments, **kwargs):
@@ -183,11 +190,15 @@ class LifecycleFixture:
             dependency = mock.patch(f"{module}.{name}", **settings)
             dependency.start()
             self.addCleanup(dependency.stop)
-        env = mock.patch.dict(os.environ, {"AZURE_ENV_NAME": self.config["environmentName"], "PYTHONDONTWRITEBYTECODE": "1"}, clear=True)
+        environment = {"AZURE_ENV_NAME": self.config["environmentName"], "PYTHONDONTWRITEBYTECODE": "1"}
+        # WindowsのSSL初期化に必要なシステムパスだけを、合成環境にも引き継ぐ。
+        if os.name == "nt" and "SYSTEMROOT" in os.environ:
+            environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        env = mock.patch.dict(os.environ, environment, clear=True)
         env.start()
         self.addCleanup(env.stop)
 
-    def preprovision_transport(self, *, firewall_snapshots=()):
+    def preprovision_transport(self, *, firewall_snapshots=(), verify_regions=False):
         """初回の所有資源探索をARMの実際の読取先ごとに再現する。"""
         config = self.config
         stem = config["resourceStem"]
@@ -200,6 +211,14 @@ class LifecycleFixture:
             (f"{services}/Microsoft.ContainerRegistry/registries/acr{stem.replace('-', '')}?api-version=2025-11-01", missing),
             (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-l7-ingress-secret?api-version=2024-11-01", missing),
         ]
+        if verify_regions:
+            storage = (f"{subscription}/resourceGroups/{groups['monitor']}/providers/"
+                       "Microsoft.Storage/storageAccounts")
+            collector_names = [audit_storage_account_name(stem, key) for key in ('collectPlatform', 'collectFoundry')]
+            collector_names.extend(item['name'] for item in foundry_audit_collectors(config))
+            requests = ([(path + '?api-version=2025-06-01', missing) for path in ai_account_ids(config).values()]
+                        + [(f'{storage}/{name}?api-version=2023-05-01', missing) for name in collector_names]
+                        + requests)
         if config["gateway"].get("realtimeControlEnabled") is True:
             requests.append(
                 (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-realtime-ticket-key?api-version=2024-11-01", missing))
@@ -258,6 +277,14 @@ class LifecycleFixture:
         sub = self.config["subscriptionId"]
         svc = self.config["resourceGroupNames"]["svc"]
         prefix = f"/subscriptions/{sub}/resourceGroups/{svc}/providers/"
+        ai_accounts = ai_account_ids(self.config)
+        service_ids = {
+            "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-app",
+            "apimVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-api",
+            "certificateVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-tls",
+            "apim": prefix + "Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
+            **ai_accounts,
+        }
         return {
             "names": {"apim": "apim-" + self.config["resourceStem"] + "-abc123"},
             "resourceGroups": self.config["resourceGroupNames"],
@@ -266,12 +293,8 @@ class LifecycleFixture:
             "ingressSecrets": {"enabled": True, "l7IngressEnabled": True,
                                "publicHostName": self.config["gateway"]["publicHostName"]},
             "cleanup": {
-                "serviceResourceIds": {
-                    "keyVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-app",
-                    "apimVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-api",
-                    "certificateVault": prefix + "Microsoft.KeyVault/vaults/kv-test-egakumi-tls",
-                    "foundryLanguage": prefix + "Microsoft.CognitiveServices/accounts/aif-test-egakumi-language",
-                    "apim": prefix + "Microsoft.ApiManagement/service/apim-test-egakumi-abc123",
-                },
+                "serviceResourceIds": service_ids,
+                "serviceLocations": {key: ai_account_location(self.config, key) if key in ai_accounts else self.config["location"]
+                                     for key in service_ids},
             },
         }

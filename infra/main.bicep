@@ -59,6 +59,11 @@ var product = configuration.productName
 var environmentName = configuration.environmentName
 var stem = '${environmentName}-${product}'
 var location = configuration.location
+var foundryLocations = configuration.foundryLocations
+var documentIntelligenceLocation = configuration.documentIntelligenceLocation
+var foundryAuditCollectors = configuration.?foundryAuditCollectors ?? []
+var auditCollectorKeys = concat(['collectPlatform', 'collectFoundry'], map(foundryAuditCollectors, collector => collector.key))
+var collectFoundryOnPlatform = location != documentIntelligenceLocation && contains(map(items(foundryLocations), entry => entry.value), location)
 var commonTags = union(configuration.tags, { 'azd-product': product, 'azd-env-name': environmentName, deployment: 'bicep' })
 var moduleTags = {
   id: union(commonTags, { module: 'id' })
@@ -184,7 +189,9 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     environmentName: environmentName
     resourceStem: stem
     location: location
-    foundryLocation: configuration.foundryLocation
+    foundryAuditLocation: documentIntelligenceLocation
+    foundryAuditCollectors: foundryAuditCollectors
+    collectFoundryOnPlatform: collectFoundryOnPlatform
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact
@@ -203,6 +210,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     existingWorkspaceDataCollectionRuleResourceId: existingWorkspaceDataCollectionRuleResourceId
   }
 }
+var auditStorage = union(monitoring.outputs.storage, toObject(monitoring.outputs.additionalStorage, row => row.key, row => row.value))
 
 
 // VNet と固定規則を作成し、APIM と管理 VM の初回起動前に外向き経路を用意します。
@@ -257,7 +265,8 @@ module services 'modules/services/services.bicep' = if (deployCore) {
     diagnosticSettingProperties: diagnosticSettingProperties
     names: serviceNames
     location: location
-    foundryLocation: configuration.foundryLocation
+    documentIntelligenceLocation: documentIntelligenceLocation
+    foundryLocations: foundryLocations
     tags: moduleTags.svc
     tenantId: configuration.tenantId
     apimSubnetId: network!.outputs.subnetIds.apim
@@ -325,9 +334,11 @@ module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints
     location: location
     tags: moduleTags.nw
     pepSubnetId: network!.outputs.subnetIds.pep
-    auditStorage: monitoring.outputs.storage
+    auditStorage: auditStorage
+    foundryAuditCollectors: foundryAuditCollectors
   }
 }
+var auditEndpoints = deployCore ? union(auditPrivateEndpoints!.outputs.privateEndpoints, toObject(auditPrivateEndpoints!.outputs.additionalPrivateEndpoints, row => row.key, row => row.value)) : {}
 
 module payloadIdentities 'modules/audit/identities.bicep' = if (deployCore && payloadAuditEnabled) {
   name: '${stem}-payload-identities'
@@ -408,8 +419,8 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     apimKeyVaultPrivateIps: endpoints!.outputs.apimKeyVaultPrivateIps
     managementPrivateIp: management!.outputs.managementVm.privateIp
     rdpSourceCidrs: managementConfig.rdpSourceCidrs
-    auditPlatformBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps
-    auditFoundryBlobPrivateIps: auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps
+    auditPlatformBlobPrivateIps: auditEndpoints.collectPlatform.privateIps
+    auditFoundryBlobPrivateIps: union([], flatten(map(skip(auditCollectorKeys, 1), key => auditEndpoints[key].privateIps)))
   }
 }
 
@@ -419,19 +430,17 @@ module auditPrivateDns 'modules/monitoring/audit-storage-private-dns.bicep' = if
   scope: nwGroup
   params: {
     tags: moduleTags.nw
-    auditStorage: monitoring.outputs.storage
-    privateEndpoints: auditPrivateEndpoints!.outputs.privateEndpoints
+    auditStorage: auditStorage
+    privateEndpoints: auditEndpoints
+    collectorKeys: auditCollectorKeys
   }
   dependsOn: [networkBindings]
 }
-var auditDnsChecks = deployCore ? [
-  length(auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps) > 0
-  length(auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps) > 0
-  length(auditPrivateDns!.outputs.recordPrivateIps.collectPlatform) == length(auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps)
-  length(auditPrivateDns!.outputs.recordPrivateIps.collectFoundry) == length(auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps)
-  length(intersection(auditPrivateDns!.outputs.recordPrivateIps.collectPlatform, auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps)) == length(auditPrivateEndpoints!.outputs.privateEndpoints.collectPlatform.privateIps)
-  length(intersection(auditPrivateDns!.outputs.recordPrivateIps.collectFoundry, auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps)) == length(auditPrivateEndpoints!.outputs.privateEndpoints.collectFoundry.privateIps)
-] : [false]
+var auditDnsAddresses = deployCore ? map(auditCollectorKeys, key => {
+  endpoints: auditEndpoints[key].privateIps
+  records: auditPrivateDns!.outputs.recordPrivateIps[key]
+}) : []
+var auditDnsChecks = deployCore ? map(auditDnsAddresses, address => length(address.endpoints) > 0 && length(address.records) == length(address.endpoints) && length(intersection(address.records, address.endpoints)) == length(address.endpoints)) : [false]
 var auditDnsReady = empty(filter(auditDnsChecks, ready => !ready))
 module auditPrivateDnsLink 'modules/monitoring/audit-storage-private-dns-link.bicep' = if (deployCore) {
   name: '${stem}-audit-private-dns-link'
@@ -779,9 +788,9 @@ var managementClientInventory = deployCore ? {
   ]
   environments: [portal!.outputs.platform.environmentId, brokerEnvironment!.outputs.platform.environmentId]
   workspace: { id: monitoring.outputs.monitoring.workspaceId, customerId: monitoring.outputs.monitoring.workspaceCustomerId }
-  auditStorage: map(['collectPlatform', 'collectFoundry'], collector => {
-    id: monitoring.outputs.storage[collector].id
-    containers: map(filter(monitoring.outputs.storage.containerIds, id => startsWith(toLower(id), '${toLower(monitoring.outputs.storage[collector].id)}/')), id => last(split(id, '/')))
+  auditStorage: map(auditCollectorKeys, collector => {
+    id: auditStorage[collector].id
+    containers: map(filter(auditStorage.containerIds, id => startsWith(toLower(id), '${toLower(auditStorage[collector].id)}/')), id => last(split(id, '/')))
   })
 } : {}
 // The native infrastructure deployment produces nonsecret plans. Verified Job completion gates
@@ -856,7 +865,7 @@ output ingressMonitoringPlan object = deployCore ? {
   location: location
   tags: moduleTags.monitor
   monitoring: monitoring.outputs.monitoring
-  storage: monitoring.outputs.storage
+  storage: auditStorage
   apimId: services!.outputs.serviceResourceIds.apim
   firewallId: network!.outputs.firewallId
   networkResourceIds: network!.outputs.monitoredResourceIds
@@ -982,9 +991,9 @@ output names object = {
   apim: serviceNames.apim
 }
 output monitoring object = monitoring.outputs.monitoring
-output auditStorage object = monitoring.outputs.storage
+output auditStorage object = auditStorage
 output auditStoragePrivateAccess object = deployCore ? {
-  privateEndpoints: auditPrivateEndpoints!.outputs.privateEndpoints
+  privateEndpoints: auditEndpoints
   privateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
   privateDnsZoneGroupIds: auditPrivateDns!.outputs.privateDnsZoneGroupIds
   privateDnsLinkId: auditPrivateDnsLink!.outputs.privateDnsLinkId
@@ -1029,8 +1038,14 @@ output cleanup object = {
   foundryLanguageName: serviceNames.foundryLanguage
   apimName: serviceNames.apim
   serviceResourceGroup: svcGroup.name
-  foundryLocation: configuration.foundryLocation
   location: location
+  serviceLocations: union(foundryLocations, {
+    keyVault: location
+    apimVault: location
+    certificateVault: location
+    documentIntelligence: documentIntelligenceLocation
+    apim: location
+  })
   serviceResourceIds: {
     keyVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.keyVault)
     apimVault: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.KeyVault/vaults', serviceNames.apimVault)

@@ -121,7 +121,7 @@ def cases(phase: str, claude_model: str | None = None, models: tuple[str, ...] =
                      "store": False, "max_output_tokens": 2048, "tool_choice": "required",
                      "tools": [{"type": "web_search", "external_web_access": False}]})]
     if phase == "controls":
-        return [Case("cohere-embed-control", COHERE + "/embed", "cohere", {"model": "embed-v-4-0",
+        return [Case("cohere-embed-control", COHERE + "/embed", "cohere", {"model": "Cohere-Embed-V5-Fast",
                     "texts": [TEXT_CASES["japanese"], TEXT_CASES["english"]], "input_type": "search_document",
                     "embedding_types": ["float"]}),
                 Case("cohere-rerank-control", COHERE + "/rerank", "rerank", {"model": "Cohere-rerank-v4.0-fast",

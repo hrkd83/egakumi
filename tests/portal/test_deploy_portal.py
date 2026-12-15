@@ -13,7 +13,7 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment import deploy_portal as portal
-from deployment.helpers.foundry_accounts import foundry_account_ids
+from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS, foundry_account_ids
 from deployment.helpers.paths import local_paths
 from tests.support.management_fixtures import client_core_outputs
 
@@ -24,6 +24,8 @@ def fixture():
         'subscriptionId': '11111111-1111-4111-8111-111111111111',
         'tenantId': tenant_id,
         'resourceStem': 'test-sample', 'location': 'japaneast',
+        'documentIntelligenceLocation': 'eastus2',
+        'foundryLocations': dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, 'eastus2'),
         'services': {'apimInstanceId': 'abc123'},
         'resourceGroupNames': {'svc': 'rg-test-sample-svc', 'id': 'rg-test-sample-id', 'nw': 'rg-test-sample-nw',
                                'maint': 'rg-test-sample-maint', 'monitor': 'rg-test-sample-monitor'},
@@ -42,6 +44,7 @@ def fixture():
     identities = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/rg-test-sample-id/providers/Microsoft.ManagedIdentity/userAssignedIdentities/'
     sql_server_id = portal.group_scope(config) + '/providers/Microsoft.Sql/servers/sql-test-sample'
     state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
+    state['serviceLocations'] = config['foundryLocations'].copy()
     state['apimInstanceId'] = 'abc123'
     state['outputs'] = {
         **client_core_outputs(config),
@@ -166,11 +169,10 @@ class PortalDeploymentTests(unittest.TestCase):
             'azure-voice-live-ws-v1': {'invoke': ['gpt-6.1-sol']},
             'openai-realtime-ws-v1': {'invoke': ['gpt-realtime-2.1-mini']},
         }})
-        config.update(capacityProfile='dev', foundryLocation='eastus2')
+        config['capacityProfile'] = 'dev'
         accounts = foundry_account_ids(config)
-        state.update(capacityProfile='dev', serviceResourceIds=accounts,
-                     serviceLocations={key: config['foundryLocation'] for key in accounts})
-        receipt = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'capacityProfile', 'foundryLocation')}
+        state.update(capacityProfile='dev', serviceResourceIds=accounts)
+        receipt = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'capacityProfile', 'foundryLocations')}
         receipt.update(status='deployed', serviceResourceIds=accounts, foundryModels=[], skippedFoundryModels=[
             *state['skippedFoundryModels'], {'name': realtime['name'], 'reason': 'no-ga-version'},
         ])

@@ -87,7 +87,7 @@ test("query拒否を追加しても埋め込みのmethod・同一オリジン・
 test("未知項目・未知モデル・不正な寸法と用途・過大本文を転送前に拒否する", async () => {
   let calls = 0;
   const context = dependencies({ fetch: async () => { calls++; throw new Error("should not call"); } });
-  for (const invalid of [{ ...input, prompt: "other" }, { ...input, modelId: "unknown" }, { ...input, dimensions: 1_537 }, { ...input, inputType: "search_query" }, { ...defaultEmbeddingInput(cohere), dimensions: 768 }]) assert.equal((await handleEmbeddings(request(invalid), context)).status, 400);
+  for (const invalid of [{ ...input, prompt: "other" }, { ...input, modelId: "unknown" }, { ...defaultEmbeddingInput(cohere), modelId: "embed-v-4-0" }, { ...input, dimensions: 1_537 }, { ...input, inputType: "search_query" }, { ...defaultEmbeddingInput(cohere), dimensions: 1_000 }]) assert.equal((await handleEmbeddings(request(invalid), context)).status, 400);
   assert.equal((await handleEmbeddings(request(input, { "Content-Type": "text/plain" }), context)).status, 415);
   assert.equal((await handleEmbeddings(request(input, { "Content-Length": "524288001" }), context)).status, 413);
   assert.equal(calls, 0);

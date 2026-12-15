@@ -17,7 +17,8 @@ export function buildImageGenerationRequest(model: ImageGenerationModel, input: 
   const count = input.count ?? 1;
   if (count < (model.minImages ?? 1) || count > (model.maxImages ?? (model.operationId === "image-generate" ? 10 : 1))) throw new RangeError("Invalid image count");
   if (model.operationId === "image-generate") {
-    if (!/^(?:auto|[1-9][0-9]*x[1-9][0-9]*)$/.test(input.size) || !/^[a-z]+$/.test(input.quality)) throw new RangeError("Invalid image size or quality");
+    if (!/^(?:auto|[1-9][0-9]*x[1-9][0-9]*)$/.test(input.size) || !/^[a-z]+$/.test(input.quality)
+      || (model.qualityRestricted && !model.qualities.includes(input.quality))) throw new RangeError("Invalid image size or quality");
     return { model: model.id, prompt: input.prompt, n: count, size: input.size, quality: input.quality, output_format: input.outputFormat };
   }
   if (input.size !== "" || input.quality !== "" || !Number.isInteger(input.width) || !Number.isInteger(input.height)
@@ -44,7 +45,7 @@ export function getImageRequestSchema(model: ImageGenerationModel): Record<strin
   return { $schema: "https://json-schema.org/draft/2020-12/schema", title: "Image generation request — panel fields", type: "object", additionalProperties: true,
     required: ["model", "prompt", ...(model.operationId === "image-generate" ? ["n", "size", "quality"] : ["num_images", "width", "height"]), "output_format"],
     properties: { model: { const: model.id }, prompt: { type: "string", minLength: 1, maxLength: MAX_IMAGE_PROMPT_CHARACTERS }, output_format: { enum: model.formats },
-      ...(model.operationId === "image-generate" ? { n: { type: "integer", minimum: model.minImages ?? 1, maximum: model.maxImages ?? 10 }, size: { type: "string", examples: model.sizes }, quality: { type: "string", examples: model.qualities } }
+      ...(model.operationId === "image-generate" ? { n: { type: "integer", minimum: model.minImages ?? 1, maximum: model.maxImages ?? 10 }, size: { type: "string", examples: model.sizes }, quality: { type: "string", ...(model.qualityRestricted ? { enum: model.qualities } : { examples: model.qualities }) } }
         : { num_images: { type: "integer", minimum: model.minImages ?? 1, maximum: model.maxImages ?? 1 }, width: { type: "integer", minimum: model.minWidth, maximum: model.maxWidth }, height: { type: "integer", minimum: model.minHeight, maximum: model.maxHeight } }) } };
 }
 

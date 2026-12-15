@@ -63,7 +63,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         skipped = next(model for model in candidates if model["name"] == "gpt-realtime-2.1-mini")
         self.config["services"]["modelDeployments"] = [retained, skipped]
         selected = {**retained, "modelVersion": "2025-01-01", "skuName": "DataZoneStandard", "capacity": 5, "quotaUsageName": "Fixture.Usage"}
-        plan = {"location": self.config["foundryLocation"], "models": [selected], "skipped": [
+        plan = {"location": self.config["foundryLocations"]["foundryLanguage"], "models": [selected], "skipped": [
             {"name": skipped["name"], "reason": "configured-sku-not-listed"},
         ]}
         config = lifecycle.parameters(self.config, "core")["parameters"]["configuration"]["value"]
@@ -335,7 +335,6 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_monitoring_state_keeps_expected_cleanup_ids_before_services_exist(self):
         outputs = self.outputs()
         ai_accounts = ai_account_ids(self.config)
-        outputs["cleanup"]["serviceResourceIds"].update(ai_accounts)
         self.assertNotIn("services", outputs)
         actual = lifecycle.state_from_outputs(self.config, outputs)
         self.assertEqual(actual["serviceResourceIds"], outputs["cleanup"]["serviceResourceIds"])
@@ -344,6 +343,47 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(actual["serviceLocations"], {
             "keyVault": "japaneast", "apimVault": "japaneast", "certificateVault": "japaneast", "apim": "japaneast",
             **dict.fromkeys(ai_accounts, "eastus2")})
+
+    def test_split_foundry_state_requires_matching_bicep_region_outputs(self):
+        self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryWorkflow="japaneast")
+        outputs = self.outputs()
+        regions = outputs["cleanup"].pop("serviceLocations")
+        with self.assertRaisesRegex(lifecycle.DeploymentError, "must report the region"):
+            lifecycle.state_from_outputs(self.config, outputs)
+        outputs["cleanup"]["serviceLocations"] = regions
+        self.assertEqual(lifecycle.state_from_outputs(self.config, outputs)["serviceLocations"], regions)
+        regions["foundryWorkflow"] = "eastus2"
+        with self.assertRaisesRegex(lifecycle.DeploymentError, "output service regions differ"):
+            lifecycle.state_from_outputs(self.config, outputs)
+
+    def test_existing_foundry_region_change_stops_after_reading_fixed_account(self):
+        self.config["foundryLocations"]["foundryLanguage"] = "japaneast"
+        identifier = ai_account_ids(self.config)["foundryLanguage"]
+        transport = mock.Mock()
+        transport.request.return_value = {"statusCode": 200, "body": {"id": identifier, "location": "East US 2"}}
+        with self.assertRaisesRegex(lifecycle.DeploymentError, "existing foundryLanguage is in a different region"):
+            self.verify_existing_foundry_locations(self.config, transport)
+        transport.request.assert_called_once_with("GET", identifier + "?api-version=2025-06-01")
+
+    def test_changed_foundry_region_is_checked_before_provider_registration(self):
+        identity = {key: self.config[key] for key in ("subscriptionId", "tenantId", "resourceStem")}
+        checkpoint = self.paths.state / "latest.json"
+        lifecycle.protected_json(checkpoint, {**identity, "serviceLocations": {"foundryLanguage": "japaneast"}})
+        identifier = ai_account_ids(self.config)["foundryLanguage"]
+        transport = ScriptedTransport([{"statusCode": 200, "body": {"id": identifier, "location": "Japan East"}}],
+                                      expected_get_paths=(identifier + "?api-version=2025-06-01",))
+        self.foundry_region_preflight.side_effect = self.verify_existing_foundry_locations
+        with mock.patch.object(lifecycle, "_assert_current_apim_instance"), \
+             mock.patch.object(lifecycle, "_read_application_infrastructure_checkpoint"), \
+             mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "selected_firewall_ca_image"), \
+             mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
+             mock.patch.object(lifecycle, "register_providers") as register:
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "existing foundryLanguage is in a different region"):
+                lifecycle._preprovision(self.config)
+        self.foundry_region_preflight.assert_called_once_with(self.config, transport)
+        self.assertEqual(transport.responses, [])
+        register.assert_not_called()
 
     def test_registered_providers_only_read_and_never_register(self):
         with mock.patch.object(lifecycle, "run", return_value={"registrationState": "Registered"}) as run, \
@@ -385,7 +425,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_first_up_prepares_monitoring_without_a_prior_state_or_seed_deployment(self):
         parameter_path, state_path = self.paths.parameters, self.paths.state / "latest.json"
-        transport = self.preprovision_transport()
+        self.config["foundryLocations"]["foundryCreative"] = "westus3"
+        transport = self.preprovision_transport(verify_regions=True)
+        self.foundry_region_preflight.side_effect = self.verify_existing_foundry_locations
         self.assertFalse(state_path.exists())
         with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
              mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \

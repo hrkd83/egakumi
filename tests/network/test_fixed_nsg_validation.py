@@ -9,7 +9,8 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from deployment.helpers import fixed_nsg as nsg
-from deployment.helpers.foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, ai_account_name
+from deployment.helpers.foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, ai_account_name
+from deployment.helpers.log_privacy import foundry_audit_collectors
 
 
 PORTAL_TERMINAL_STAGE_RULES = {
@@ -23,7 +24,8 @@ PORTAL_TERMINAL_STAGE_RULES = {
 def fixture_config():
     return {'subscriptionId': '11111111-1111-4111-8111-111111111111', 'productName': 'fixture',
             'environmentName': 'test', 'resourceStem': 'test-fixture', 'location': 'japaneast',
-            'foundryLocation': 'eastus2', 'services': {'apimInstanceId': 'abc123'},
+            'documentIntelligenceLocation': 'eastus2', 'foundryLocations': dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, 'eastus2'),
+            'services': {'apimInstanceId': 'abc123'},
             'resourceGroupNames': {k: 'rg-test-fixture-'+k for k in ('nw', 'svc', 'maint', 'monitor')},
             'network': {'subnetPrefixes': {'agw': '10.70.0.0/24', 'pep': '10.70.1.0/24',
                         'firewall': '10.70.2.0/26', 'apim': '10.70.2.64/26',
@@ -439,6 +441,39 @@ class FixedNsgValidationTests(unittest.TestCase):
                     self.assertEqual(rule['sourceAddressPrefix'], [discovered['ips']['management'] + '/32'])
                     self.assertEqual(rule['destinationAddressPrefix'], allowed)
                     self.assertEqual(rule['destinationPortRange'], ['443'])
+        self.assertFalse(transport.mutations())
+
+    def test_regional_archive_requires_verified_endpoint_for_the_combined_binding(self):
+        transport = MemoryTransport(self.config)
+        self.config['foundryLocations']['foundryAudio'] = 'westus3'
+        target = (transport.groups['svc'] + '/providers/Microsoft.CognitiveServices/accounts/'
+                  + ai_account_name(transport.stem, 'foundryAudio'))
+        transport.resources[target]['location'] = 'westus3'
+        bindings = nsg.read_fixed_nsg_bindings(self.config, transport, permit_pending_bindings=True)
+        self.assertNotIn('auditFoundryBlob', bindings['ipSets'])
+
+        archive, = foundry_audit_collectors(self.config)
+        account = transport.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/' + archive['name']
+        endpoint = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + archive['endpointSuffix']
+        nic = transport.nw + 'networkInterfaces/nic-regional-audit-synthetic'
+        subnet = transport.subnets['pep']
+        address = str(ip_network(self.config['network']['subnetPrefixes']['pep'])[63])
+        transport.add(account, 'Microsoft.Storage/storageAccounts', {}, location='westus3')
+        transport.add(endpoint, 'Microsoft.Network/privateEndpoints', {
+            'subnet': {'id': subnet}, 'networkInterfaces': [{'id': nic}], 'privateLinkServiceConnections': [
+                {'properties': {'privateLinkServiceId': account, 'groupIds': ['blob'],
+                                'privateLinkServiceConnectionState': {'status': 'Approved'}}}],
+        })
+        transport.add(nic, 'Microsoft.Network/networkInterfaces', {
+            'privateEndpoint': {'id': endpoint}, 'ipConfigurations': [
+                {'properties': {'subnet': {'id': subnet}, 'privateIPAddress': address}}],
+        })
+        bindings = nsg.read_fixed_nsg_bindings(self.config, transport)
+        self.assertEqual(bindings['ipSets']['auditFoundryBlob'],
+                         sorted([*transport.bindings['ipSets']['auditFoundryBlob'], address]))
+        transport.resources[account]['location'] = self.config['documentIntelligenceLocation']
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'ownership, identity or location'):
+            nsg.read_fixed_nsg_bindings(self.config, transport)
         self.assertFalse(transport.mutations())
 
 

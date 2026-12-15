@@ -28,12 +28,12 @@ test("Cohereは入力の用途とfloat配列を送り、出力次元はoutput_di
     assert.deepEqual(body, { model: cohere.id, texts: [EMBEDDING_SAMPLE_TEXTS[0]], input_type: inputType, embedding_types: ["float"], output_dimension: 256 });
   }
   assert.equal("output_dimension" in buildEmbeddingRequest(cohere, defaultEmbeddingInput(cohere)), false);
-  assert.deepEqual(getEmbeddingDimensionChoices(cohere), [256, 512, 1_024, 1_536]);
+  assert.deepEqual(getEmbeddingDimensionChoices(cohere), [256, 512, 768, 1_024, 1_536, 2_048]);
 });
 
 test("モデルの次元上限・Cohere対応次元・用途・API側の配列上限を越えない", () => {
   assert.throws(() => buildEmbeddingRequest(small, { ...defaultEmbeddingInput(small), dimensions: 1_537 }));
-  assert.throws(() => buildEmbeddingRequest(cohere, { ...defaultEmbeddingInput(cohere), dimensions: 768 }));
+  assert.throws(() => buildEmbeddingRequest(cohere, { ...defaultEmbeddingInput(cohere), dimensions: 1_000 }));
   assert.throws(() => buildEmbeddingRequest(cohere, { ...defaultEmbeddingInput(cohere), inputType: "arbitrary" }));
   assert.throws(() => buildEmbeddingRequest(small, { ...defaultEmbeddingInput(small), inputType: "search_query" }));
   assert.throws(() => buildEmbeddingRequest({ ...small, maxInputs: 1 }, { ...defaultEmbeddingInput(small), texts: [...EMBEDDING_SAMPLE_TEXTS] }));

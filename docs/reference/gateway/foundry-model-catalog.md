@@ -2,9 +2,9 @@
 
 初期配備の候補は Foundry の `common.services.modelDeployments` で管理します。新規配備には対象リージョンで提供される `GlobalStandard` の最新 GA 版を使い、容量はクォータ残量と配備可能量から決めます。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [SKU・版・容量の選定](../configuration/capacity/foundry.md)
 
-## 初回配備する33モデル
+## 初回配備する38モデル
 
-`prod`・`stg`・`dev` は次の33モデルを共通の初回配備候補とする。対象リージョンで標準 SKU の GA 版があるモデルを配備する。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
+`prod`・`stg`・`dev` は次の38モデルを共通の初回配備候補とする。対象リージョンで標準 SKU の GA 版があるモデルを配備する。下記の67モデルの調査一覧は採用検討用のカタログである。 [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
 
 | 分類 | プロバイダー | 初回配備候補 | 件数 |
 |---|---|---|---:|
@@ -12,18 +12,18 @@
 | チャット・推論 | DeepSeek | `DeepSeek-V4-Flash`、`DeepSeek-V4-Pro` | 2 |
 | チャット・推論 | Mistral AI | `Mistral-Large-3` | 1 |
 | チャット・推論 | xAI | `grok-4.7` | 1 |
-| 判断・意思決定 | Microsoft | `Microsoft-Decision-1`（配備名：`decision-1`） | 1 |
+| 判断・意思決定 | Microsoft | `Microsoft-Decision-1.1`（配備名：`decision-1.1`） | 1 |
 | リアルタイム音声対話 | OpenAI | `gpt-live-1`、`gpt-realtime-2.1`、`gpt-realtime-2.1-mini` | 3 |
 | 音声認識・文字起こし | OpenAI | `gpt-live-transcribe`、`gpt-transcribe` | 2 |
-| 画像生成・編集 | OpenAI | `gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2` | 3 |
+| 画像生成・編集 | OpenAI | `gpt-image-2.6-flare`、`gpt-image-2.6-sunburst`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2` | 5 |
 | 画像生成・編集 | Black Forest Labs | `FLUX.2-flex`、`FLUX.2-pro` | 2 |
+| 埋め込み | Cohere | `Cohere-Embed-V5-Fast`、`Cohere-Embed-V5-Pro` | 2 |
 | 埋め込み | OpenAI | `text-embedding-3-large`、`text-embedding-3-small` | 2 |
-| 埋め込み | Cohere | `embed-v-4-0` | 1 |
-| 検索結果の再ランキング | Cohere | `Cohere-rerank-v4.0-fast`、`Cohere-rerank-v4.0-pro` | 2 |
+| 検索結果の再ランキング | Cohere | `Cohere-rerank-v5-fast`、`Cohere-rerank-v5-pro`、`Cohere-rerank-v4.0-fast`、`Cohere-rerank-v4.0-pro` | 4 |
 | モデルルーティング | Microsoft | `model-router` | 1 |
-| **合計** | | | **33** |
+| **合計** | | | **38** |
 
-OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。この12件は版の降順、同じ版はAstra、Sol、Terra、Lunaの順で並べる。候補への追加はAzureでの提供確認を意味しない。GA版・クォータ・配備可能量を確認できない候補は見送り、検証済みの配備だけをGatewayとPortalで公開する。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
+OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。候補への追加はAzureでの提供確認を意味しない。GA版・クォータ・配備可能量を確認できない候補は見送り、検証済みの配備だけをGatewayとPortalで公開する。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
@@ -40,9 +40,9 @@ OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。�
 | `FLUX.2-pro` | pro用のprovider routeと生成・編集の要求形式 |
 | `model-router` | RouterのChat API設定とルーティング先の候補・選択方針 |
 
-[API・Operation対応表](api-contracts.md#初期33モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
+[API・Operation対応表](api-contracts.md#初期38モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
 
-Routerの選択先はAzure側のRouter定義で管理される。上記33モデルの配備配列とは別に確認する。
+Routerの選択先はAzure側のRouter定義で管理する。
 
 ### テキスト生成の出力トークン入力範囲
 
@@ -51,7 +51,7 @@ Gatewayの出力トークン項目は省略でき、指定時はモデル別の�
 テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFは対象AIパスだけ先頭2000 KiBを検査し、超過部分は検査せず受け付けます。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
 
 画像・音声・文書の入力と出力は、各バックエンドの契約とGatewayの公開条件を確認する。 [APIMの制御](apim-policy-catalog.md) · [文書解析の非同期契約](document-analysis.md)
-API例が扱うパス・要求形式は[初期モデルと公開API](api-contracts.md#初期33モデルとapioperationの対応)を参照する。
+API例が扱うパス・要求形式は[初期モデルと公開API](api-contracts.md#初期38モデルとapioperationの対応)を参照する。
 
 ## モデル配備とAzureの専用サービス
 

@@ -17,7 +17,7 @@ from typing import Callable
 
 from .foundry_accounts import (
     FOUNDRY_DEPLOYMENT_LIMIT, FOUNDRY_INITIAL_SKU, FOUNDRY_STANDARD_SKUS, MAX_MODEL_CAPACITY,
-    concrete_model_version, foundry_account_names, model_account,
+    ai_account_location, concrete_model_version, foundry_account_names, model_account,
 )
 
 
@@ -802,23 +802,27 @@ def _check_models(config, query, existing_models, report, issue, *,
     # Azureにモデルが表示されても、要求したSKUや容量が使えるとは限らない。
     deployments = config.get("services", {}).get("modelDeployments", [])
     if deployments:
-        model_location = config["foundryLocation"]
-        try:
-            available = _entries(query(["az", "cognitiveservices", "model", "list", "--location", model_location]))
-        except Unverified:
-            if individual_admission:
-                issue("foundry", "MODEL_CATALOG_UNVERIFIED")
-                return
-            available = None
-        try:
-            usage = _entries(query(["az", "cognitiveservices", "usage", "list", "--location", model_location]))
-        except Unverified:
-            usage = None
+        regions = dict.fromkeys(ai_account_location(config, model_account(row)) for row in deployments)
+        catalogs, usage_by_region = {}, {}
+        for region in regions:
+            try:
+                catalogs[region] = _entries(query(["az", "cognitiveservices", "model", "list", "--location", region]))
+            except Unverified:
+                if individual_admission:
+                    issue("foundry", "MODEL_CATALOG_UNVERIFIED")
+                    return
+                catalogs[region] = None
+            try:
+                usage_by_region[region] = _entries(query(["az", "cognitiveservices", "usage", "list", "--location", region]))
+            except Unverified:
+                usage_by_region[region] = None
         requested_by_usage = {}
         capacity_cache = {}
         now = datetime.now(timezone.utc)
         for deployment in deployments:
             account = model_account(deployment)
+            model_location = ai_account_location(config, account)
+            available, usage = catalogs[model_location], usage_by_region[model_location]
             automatic = "skuName" not in deployment
             model = {"status": "blocked", "location": model_location, "name": deployment["modelName"], "foundry": account,
                      "deploymentName": deployment["name"], "version": deployment.get("modelVersion"),
@@ -1028,7 +1032,8 @@ def _check_models(config, query, existing_models, report, issue, *,
                 model.update({"existingCapacity": existing_capacity, "additionalCapacity": additional_capacity})
                 if usage_name is not None:
                     model["usageName"] = usage_name
-                    requested_by_usage[usage_name.casefold()] = requested_by_usage.get(usage_name.casefold(), 0) + additional_capacity
+                    usage_key = (model_location, usage_name.casefold())
+                    requested_by_usage[usage_key] = requested_by_usage.get(usage_key, 0) + additional_capacity
                     try:
                         if usage is None:
                             raise Unverified()
@@ -1064,10 +1069,12 @@ def _check_models(config, query, existing_models, report, issue, *,
                 if "usageName" not in model:
                     continue
                 target = "model." + model["deploymentName"]
+                usage = usage_by_region[model["location"]]
+                usage_key = (model["location"], model["usageName"].casefold())
                 try:
                     if usage is None:
                         raise Unverified()
-                    model["quota"] = _usage(usage, model["usageName"], requested_by_usage[model["usageName"].casefold()])
+                    model["quota"] = _usage(usage, model["usageName"], requested_by_usage[usage_key])
                     model["quota"]["status"] = "verified" if model["quota"]["sufficient"] else "insufficient"
                     if not model["quota"]["sufficient"]:
                         model["status"] = "blocked"

@@ -24,13 +24,16 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import UUID
 
+from deployment.arm_response import same_azure_location
+
 from .configuration import API_NAME, load_configuration
 from .ingress import apim_name_matches
 from .apim_naming import apim_instance_id, apim_name
 from .credential_pools import resource_names
 from .credential_provider_federation import FIC_GRANT, PROVIDER_API
-from .foundry_accounts import AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, ai_account_ids, ai_account_name
-from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name
+from .foundry_accounts import AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, ai_account_ids, ai_account_location, ai_account_name
+from .log_privacy import (ARCHIVE_COLLECTORS, ARCHIVE_CONTAINERS, audit_collector_containers,
+                          audit_storage_account_name, foundry_audit_collectors)
 from .key_vault_naming import (
     apim_vault_name, application_vault_name, intermediate_ca_vault_name, public_tls_vault_name, root_ca_vault_name,
 )
@@ -166,12 +169,16 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
     if not isinstance(storage, Mapping):
         _error("invalid-state", "監査Storageの配備出力が不正です。")
     accounts: list[str] = []
-    expected_prefix = _rg_id(configuration, "monitor") + "/providers/Microsoft.Storage/storageAccounts/"
-    for collector in ARCHIVE_COLLECTORS:
+    storage_prefix = _rg_id(configuration, "monitor") + "/providers/Microsoft.Storage/storageAccounts/"
+    extra_archives = {archive["key"]: archive for archive in foundry_audit_collectors(configuration)}
+    collectors = (*ARCHIVE_COLLECTORS, *extra_archives)
+    if any(isinstance(key, str) and key.startswith("collectFoundry-") and key not in extra_archives for key in storage):
+        _error("invalid-state", "構成にない地域別の監査Storageが配備記録に残っています。保全先を確認してください。")
+    for collector in collectors:
         account = storage.get(collector)
         if account:
             account_id = account.get("id") if isinstance(account, Mapping) else None
-            expected = expected_prefix + audit_storage_account_name(configuration["resourceStem"], collector)
+            expected = storage_prefix + audit_storage_account_name(configuration["resourceStem"], collector)
             if not _same(account_id, expected):
                 _error("invalid-state", "監査Storageの用途とリソースIDが今回の配備先と一致しません。")
             accounts.append(account_id)
@@ -186,7 +193,7 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
             _error("invalid-state", "監査保持ポリシーのResource IDが不正です。")
 
     if 'relay' in configuration['network']['subnetPrefixes']:
-        audit_container = expected_prefix + audit_storage_account_name(configuration['resourceStem'], 'collectPlatform')
+        audit_container = storage_prefix + audit_storage_account_name(configuration['resourceStem'], 'collectPlatform')
         body_policy = audit_container + '/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default'
         if not any(_same(policy, body_policy) for policy in policy_ids):
             policy_ids = [*policy_ids, body_policy]
@@ -221,11 +228,17 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
     if not isinstance(locations, Mapping):
         _error("invalid-state", "サービスの配置リージョンの配備出力が不正です。")
     for key in service_ids:
-        expected_location = configuration["foundryLocation"] if key in AI_ACCOUNT_KEYS else configuration["location"]
+        expected_location = ai_account_location(configuration, key) if key in AI_ACCOUNT_KEYS else configuration["location"]
         if locations.get(key) != expected_location or not re.fullmatch(r"[a-z][a-z0-9]+", locations[key]):
             _error("invalid-state", "サービスの実配置region codeが配備記録と環境設定で一致しません。")
+    regional_archives = {storage_prefix + archive["name"]: (archive["location"], audit_collector_containers(configuration, key))
+                         for key, archive in extra_archives.items()}
+    platform_additions = audit_collector_containers(configuration, "collectPlatform") - ARCHIVE_CONTAINERS["collectPlatform"]
+    if platform_additions:
+        platform_archive = storage_prefix + audit_storage_account_name(configuration["resourceStem"], "collectPlatform")
+        regional_archives[platform_archive] = (configuration["location"], platform_additions)
     return {"storage": storage, "policyIds": policy_ids, "serviceIds": service_ids,
-            "locations": locations}
+            "locations": locations, "regionalArchives": regional_archives}
 
 
 def _wait_absent(transport: Transport, resource_id: str, api: str, *,
@@ -426,7 +439,7 @@ def _delete_models_first(configuration: dict, current: dict, transport: Transpor
             kind = "FormRecognizer" if key == DOCUMENT_ACCOUNT_KEY else "AIServices"
             if (not _same(account.get("id"), account_id)
                 or str(account.get("type", "")).lower() != "microsoft.cognitiveservices/accounts"
-                or not _same(account.get("location"), configuration["foundryLocation"])
+                or not same_azure_location(account.get("location"), ai_account_location(configuration, key))
                 or account.get("kind") != kind or not isinstance(tags, Mapping)
                 or tags.get("azd-product") != configuration["productName"] or tags.get("azd-env-name") != configuration["environmentName"]):
                 _error("model-owner-mismatch", "対象AIアカウントのID・種類・region・環境タグを確認できないため撤去しません。", account_id)
@@ -1704,9 +1717,25 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     monitoring = configuration["monitoring"]
     requested_mode = monitoring["auditImmutabilityMode"]
     removable_profile_policy = configuration.get("capacityProfile") in ("stg", "dev") and requested_mode == "Unlocked"
+    policy_ids = list(current["policyIds"])
+    known_policies = {item.casefold() for item in policy_ids}
+    for account_id, (region, containers) in current["regionalArchives"].items():
+        account = _expect_read(_request(transport, "GET", account_id, API["storage"]), account_id)
+        if account is None:
+            continue
+        tags = account.get("tags")
+        if (not _same(account.get("id"), account_id) or not _same(account.get("type"), "Microsoft.Storage/storageAccounts")
+                or not same_azure_location(account.get("location"), region) or not isinstance(tags, Mapping)
+                or tags.get("azd-product") != configuration["productName"] or tags.get("azd-env-name") != configuration["environmentName"]):
+            _error("resource-mismatch", "地域別監査Storageの所有範囲や配置を確認できないため撤去しません。", account_id)
+        # 部分構築でも、配備出力にまだ記録されていない保持ポリシーを先に確認する。
+        for container in sorted(containers):
+            policy_id = f"{account_id}/blobServices/default/containers/{container}/immutabilityPolicies/default"
+            if policy_id.casefold() not in known_policies:
+                policy_ids.append(policy_id)
     # 変更を1件も行う前に全保持ポリシーを調べる。後の方にLockedが見つかっても、
     # 先のポリシーだけ既に削除した状態にしない。
-    for policy_id in current["policyIds"]:
+    for policy_id in policy_ids:
         response = _request(transport, "GET", policy_id, API["storage"])
         policy = _expect_read(response, policy_id)
         if policy is None:

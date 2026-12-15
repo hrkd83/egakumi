@@ -122,8 +122,8 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertNotIn("auditAllowedIpAddresses", template["parameters"])
         account, = [item for item in resources(template)
                     if item["type"] == "Microsoft.Storage/storageAccounts"]
-        parameters = {"resourceStem": "synthetic-test", "location": "japaneast",
-                      "foundryLocation": "eastus", "auditStorageSku": "Standard_GRS"}
+        parameters = {"resourceStem": "synthetic-test", "location": "japaneast", "foundryAuditCollectors": [],
+                      "foundryAuditLocation": "eastus", "auditStorageSku": "Standard_GRS"}
         reader = expression(template)
         self.assertEqual(reader.resolve(account["copy"]["count"], parameters), 2)
         for index in range(2):

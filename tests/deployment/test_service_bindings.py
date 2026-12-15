@@ -12,6 +12,7 @@ from tests.support.configuration_fixtures import fixture
 from deployment.helpers import diagnostics
 from deployment.helpers.configuration import normalize_configuration
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
+from tests.waf.test_ssml_waf import GatewayExpression
 from tests import REPOSITORY
 
 
@@ -109,6 +110,42 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         for index, suffix in enumerate(family for family in families if family != "language"):
             self.assertIn(f"variables('additionalFoundries')[{index}].suffix", projects[suffix])
             self.assertIn(".outputs.project.value", projects[suffix])
+
+    def test_explicit_foundry_regions_keep_projects_and_cleanup_aligned(self):
+        main = self.templates["main"]
+        expression = GatewayExpression("[variables('foundryLocations')]", main["variables"])
+        foundry_locations = {"foundryLanguage": "japaneast", "foundryAudio": "eastus2",
+                             "foundryCreative": "westus3", "foundryWorkflow": "centralus"}
+        config = {"foundryLocations": foundry_locations, "documentIntelligenceLocation": "eastus"}
+        self.assertEqual(expression.evaluate({"configuration": config}), foundry_locations)
+
+        def module_parameters(name):
+            module = next(item for item in main["resources"]
+                          if item.get("name") == f"[format('{{0}}-{name}', variables('stem'))]")
+            return module["properties"]["parameters"]
+
+        self.assertEqual(module_parameters("services")["foundryLocations"]["value"], "[variables('foundryLocations')]")
+        for name, parameter in (("services", "documentIntelligenceLocation"), ("monitoring", "foundryAuditLocation")):
+            expression = GatewayExpression(module_parameters(name)[parameter]["value"], main["variables"])
+            self.assertEqual(expression.evaluate({"configuration": config}), "eastus")
+        cleanup = main["outputs"]["cleanup"]["value"]
+        self.assertIn("union(variables('foundryLocations')", cleanup["serviceLocations"])
+        self.assertIn("'documentIntelligence', variables('documentIntelligenceLocation')", cleanup["serviceLocations"])
+        template = self.templates["services"]
+        locations = {item["type"]: item["location"] for item in template["resources"]
+                     if item.get("name") in {"[parameters('names').foundryLanguage]",
+                                             "[format('{0}/{1}', parameters('names').foundryLanguage, parameters('names').projects.language)]"}}
+        self.assertEqual(locations, dict.fromkeys({"Microsoft.CognitiveServices/accounts",
+                                                  "Microsoft.CognitiveServices/accounts/projects"},
+                                                 "[parameters('foundryLocations').foundryLanguage]"))
+        document = next(item for item in template["resources"] if item.get("kind") == "FormRecognizer")
+        self.assertEqual(document["location"], "[parameters('documentIntelligenceLocation')]")
+        sibling = next(item for item in template["resources"] if item.get("copy", {}).get("name") == "modelFoundries")
+        self.assertEqual(sibling["properties"]["parameters"]["location"]["value"],
+                         "[parameters('foundryLocations')[variables('additionalFoundries')[copyIndex()].key]]")
+        for resource in sibling["properties"]["template"]["resources"]:
+            if resource["type"].startswith("Microsoft.CognitiveServices/accounts"):
+                self.assertEqual(resource["location"], "[parameters('location')]")
 
     def test_core_does_not_connect_foundry_tracing_before_body_access_is_verified(self):
         connection_type = "microsoft.cognitiveservices/accounts/projects/connections"

@@ -77,6 +77,22 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 // 監視指標・閾値・対象 ID の一覧。SKU 固有のメトリックは対応 SKU のときだけ追加します。
+var auditCollectorKeys = storage.?collectorKeys ?? ['collectPlatform', 'collectFoundry']
+var auditCollectorMetrics = map(auditCollectorKeys, key => {
+  key: key == 'collectPlatform' ? 'audit-platform-blob-availability' : key == 'collectFoundry' ? 'audit-foundry-blob-availability' : 'audit-foundry-${storage[key].location}-blob-availability'
+  scope: storage[key].blobServiceId
+  resourceType: 'Microsoft.Storage/storageAccounts/blobServices'
+  region: storage[key].location
+  namespace: 'Microsoft.Storage/storageAccounts/blobServices'
+  metricName: 'Availability'
+  aggregation: 'Average'
+  operator: 'LessThan'
+  threshold: 99
+  window: 'PT15M'
+  frequency: 'PT5M'
+  severity: 2
+  dimensions: []
+})
 var metrics = [
   {
     key: 'law-export-failed'
@@ -92,36 +108,6 @@ var metrics = [
     frequency: 'PT5M'
     severity: 2
     dimensions: [{ name: 'LogAnalyticsDataExportRuleName', operator: 'Include', values: [monitoring.auditExportName] }]
-  }
-  {
-    key: 'audit-platform-blob-availability'
-    scope: storage.collectPlatform.blobServiceId
-    resourceType: 'Microsoft.Storage/storageAccounts/blobServices'
-    region: storage.collectPlatform.location
-    namespace: 'Microsoft.Storage/storageAccounts/blobServices'
-    metricName: 'Availability'
-    aggregation: 'Average'
-    operator: 'LessThan'
-    threshold: 99
-    window: 'PT15M'
-    frequency: 'PT5M'
-    severity: 2
-    dimensions: []
-  }
-  {
-    key: 'audit-foundry-blob-availability'
-    scope: storage.collectFoundry.blobServiceId
-    resourceType: 'Microsoft.Storage/storageAccounts/blobServices'
-    region: storage.collectFoundry.location
-    namespace: 'Microsoft.Storage/storageAccounts/blobServices'
-    metricName: 'Availability'
-    aggregation: 'Average'
-    operator: 'LessThan'
-    threshold: 99
-    window: 'PT15M'
-    frequency: 'PT5M'
-    severity: 2
-    dimensions: []
   }
   {
     key: 'agw-unhealthy-backend'
@@ -170,7 +156,7 @@ var captureBacklogMetrics = payloadAuditEnabled ? [{
   severity: 3
   dimensions: []
 }] : []
-var metricDefinitions = concat(metrics, captureBacklogMetrics, apimSkuName == 'Premium' ? [{
+var metricDefinitions = concat(metrics, auditCollectorMetrics, captureBacklogMetrics, apimSkuName == 'Premium' ? [{
   key: 'apim-capacity-high'
   scope: apimId
   resourceType: 'Microsoft.ApiManagement/service'
@@ -219,7 +205,8 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
 }]
 
 // 以下は KQL の監視クエリです。件数・利用量・状態を検索し、API の入力本文や生成本文を検索材料にはしません。
-var auditWriteQuery = '${loadTextContent('./audit-write-failures.kql')}\nAuditWriteFailures(StorageBlobLogs, now(), dynamic(["${storage.collectPlatform.name}", "${storage.collectFoundry.name}"]))'
+var auditCollectorNames = map(auditCollectorKeys, key => storage[key].name)
+var auditWriteQuery = '${loadTextContent('./audit-write-failures.kql')}\nAuditWriteFailures(StorageBlobLogs, now(), dynamic(${string(auditCollectorNames)}))'
 var ingestionQuery = 'union isfuzzy=true AppRequests, AppDependencies, AppExceptions, AppTraces, AppEvents, AppMetrics, AppPageViews, AppBrowserTimings, AppAvailabilityResults, AppGenAIContent\n| where TimeGenerated > ago(24h)\n| where _ResourceId =~ "${monitoring.appInsightsId}"\n| where _IsBillable == "true"\n| summarize IngestedGB = sum(_BilledSize) / 1000000000.0'
 var failureRateQuery = 'union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:int)[])\n| where TimeGenerated > ago(15m)\n| where _ResourceId =~ "${apimId}"\n| summarize Requests=count(), Failures=countif(ResponseCode between (500 .. 599))\n| where Requests >= 100\n| extend FailureRate=100.0 * Failures / Requests'
 var certificateMonitoringEnabled = !empty(certificateMonitoring)
@@ -388,7 +375,7 @@ var networkOperations = [
 var activityDefinitions = concat([
   {
     key: 'audit-storage-changed'
-    scopes: [storage.collectPlatform.id, storage.collectFoundry.id]
+    scopes: map(auditCollectorKeys, key => storage[key].id)
     conditions: terminalAdministrative
   }
 ], pipelineActivityDefinitions, [
