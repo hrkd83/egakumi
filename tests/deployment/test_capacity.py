@@ -9,13 +9,15 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 from scripts.deployment.helpers import capacity
+from scripts.deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS
 
 
 def fixtures():
     """Azureから返るメタデータの正常例を作り、各ケースが必要な差分だけを変更できるようにする。"""
     config = {
         "productName": "egakumi", "environmentName": "test",
-        "subscriptionId": "11111111-1111-4111-8111-111111111111", "location": "japaneast", "foundryLocation": "eastus2",
+        "subscriptionId": "11111111-1111-4111-8111-111111111111", "location": "japaneast",
+        "documentIntelligenceLocation": "eastus2", "foundryLocations": dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "eastus2"),
         "management": {"vmSize": "Standard_D2as_v6", "diskControllerType": "NVMe", "encryptionAtHost": True,
                        "enableAcceleratedNetworking": True,
                        "imageReference": {"publisher": "MicrosoftWindowsServer", "offer": "WindowsServer", "sku": "2022-datacenter-azure-edition-hotpatch", "version": "20348.1000.1024"}},
@@ -303,7 +305,7 @@ class CapacityTests(unittest.TestCase):
                 self.assertNotIn("skuName", desired)
                 self.assertNotIn("quotaUsageName", desired)
                 self.assertEqual(desired["capacity"], 1)
-                self.assertIn(["az", "cognitiveservices", "model", "list", "--location", config["foundryLocation"],
+                self.assertIn(["az", "cognitiveservices", "model", "list", "--location", config["foundryLocations"]["foundryLanguage"],
                                "--subscription", config["subscriptionId"], "-o", "json"], runner.calls)
 
     def test_standard_selection_does_not_use_another_account_kind_or_tier(self):

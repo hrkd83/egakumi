@@ -105,7 +105,7 @@ class ResourceNamingTests(unittest.TestCase):
         for foundry_location in ("japaneast", "japanwest", "westus"):
             with self.subTest(foundry_location=foundry_location):
                 parameters = {"resourceStem": "test-egakumi", "location": "japaneast",
-                              "foundryLocation": foundry_location}
+                              "foundryAuditLocation": foundry_location}
                 accounts = NetworkArmExpression("[variables('auditAccounts')]", monitoring).evaluate(parameters)
                 self.assertEqual(accounts, [
                     {"key": "collectPlatform", "name": "sttestegakumiplat", "location": "japaneast"},

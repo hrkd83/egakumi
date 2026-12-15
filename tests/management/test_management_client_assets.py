@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 from deployment.helpers import management_client_assets as assets
+from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS
+from deployment.helpers.log_privacy import foundry_audit_collectors
 from deployment.helpers.management_inventory import validate_inventory
 from deployment import lifecycle
 from tests.support.management_fixtures import client_core_outputs
@@ -15,6 +17,7 @@ def fixture():
     config = {'subscriptionId': '11111111-1111-4111-8111-111111111111',
               'tenantId': '22222222-2222-4222-8222-222222222222', 'resourceStem': 'test-fixture',
               'productName': 'fixture', 'environmentName': 'test', 'location': 'japaneast', 'tags': {},
+              'documentIntelligenceLocation': 'eastus2', 'foundryLocations': dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, 'eastus2'),
               'resourceGroupNames': {kind: 'rg-test-fixture-' + kind for kind in ('svc', 'monitor', 'maint')}}
     state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
     state['outputs'] = client_core_outputs(config)
@@ -61,6 +64,22 @@ class ManagementClientAssetTests(unittest.TestCase):
         state['outputs']['managementClientInventory']['applications'] = ['/another/application']
         with self.assertRaises(ValueError):
             assets.management_client_inventory(config, state)
+
+    def test_constructed_inventory_requires_the_new_regional_archive_and_its_containers(self):
+        config, state, _ = fixture()
+        config['foundryLocations']['foundryAudio'] = 'westus3'
+        archive, = foundry_audit_collectors(config)
+        outputs = state['outputs']
+        storage = outputs['auditStorage']
+        inventory = outputs['managementClientInventory']
+        account_id = storage['collectFoundry']['id'].rsplit('/', 1)[0] + '/' + archive['name']
+        container = 'insights-logs-audit'
+        storage[archive['key']] = {'id': account_id}
+        storage['containerIds'].append(account_id + '/blobServices/default/containers/' + container)
+        with self.assertRaisesRegex(ValueError, 'differs from its exact constructed containers'):
+            assets.management_client_inventory(config, state)
+        inventory['auditStorage'].append({'id': account_id, 'containers': [container]})
+        self.assertEqual(assets.management_client_inventory(config, state)['auditStorage'], inventory['auditStorage'])
 
     def test_constructed_inventory_normalizes_azure_cli_sql_resource_groups(self):
         config, state, _ = fixture()

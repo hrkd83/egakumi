@@ -22,7 +22,8 @@ if __package__ in (None, ""):
 from deployment.arm_response import DeploymentError, same_azure_location
 from deployment.helpers import capacity
 from deployment.helpers.cleanup import CleanupError, owned_model_deployments
-from deployment.helpers.foundry_accounts import FOUNDRY_DEPLOYMENT_LIMIT, foundry_account_ids, model_account
+from deployment.helpers.foundry_accounts import (FOUNDRY_DEPLOYMENT_LIMIT, ai_account_location, foundry_account_ids,
+                                                 foundry_account_locations, model_account)
 from deployment.helpers.foundry_quota import QuotaCandidate, plan_max_capacities
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.paths import LocalPaths
@@ -35,9 +36,9 @@ def _read_accounts(context: OperationContext) -> tuple[dict[str, str], list[dict
     """Verify the recorded four parents before trusting their child collections."""
     accounts = foundry_account_ids(context.config)
     deployments, remaining_slots = [], {}
-    region = context.config["foundryLocation"]
     locations = context.state.get("serviceLocations", {})
     for key, expected in accounts.items():
+        region = ai_account_location(context.config, key)
         recorded = context.service_id(key)
         if recorded.casefold() != expected.casefold() or not same_azure_location(locations.get(key), region):
             raise OperationError("The selected Foundry account differs from the foundation record")
@@ -73,7 +74,8 @@ def _verify_current(response: dict, row: dict, expected_capacity: int) -> None:
 
 def _fresh_target(config: dict, row: dict, candidate: QuotaCandidate, run_json) -> tuple[int, str | None]:
     """Refresh one allocation within the originally planned budget."""
-    location, subscription = config["foundryLocation"], config["subscriptionId"]
+    location = ai_account_location(config, model_account(row))
+    subscription = config["subscriptionId"]
     current = candidate.current_capacity
 
     def query(command):
@@ -120,13 +122,14 @@ def _model_plan(config: dict, report: dict, remaining_slots: dict[str, int]):
     candidates = {}
     for row in report["resolvedModelDeployments"]:
         name, account = row["name"], model_account(row)
+        region = ai_account_location(config, account)
         snapshot = observed[name]
         if "preserveReason" in snapshot:
             continue
         candidates[name] = QuotaCandidate(
-            name=name, quota_pool=(config["subscriptionId"], config["foundryLocation"], row["quotaUsageName"]),
+            name=name, quota_pool=(config["subscriptionId"], region, row["quotaUsageName"]),
             quota_remaining=snapshot["quota"]["remaining"],
-            physical_pool=(config["foundryLocation"], row["modelFormat"], row["modelName"],
+            physical_pool=(region, row["modelFormat"], row["modelName"],
                            row["modelVersion"], row["skuName"]),
             physical_remaining=snapshot["availability"]["availableCapacity"],
             sku_rules=snapshot["capacityRules"], current_capacity=int(snapshot["existingCapacity"]),
@@ -208,7 +211,8 @@ def deploy(context: OperationContext, *, apply: bool = False, run_json=_read_cli
         raise
 
     receipt = {"status": "deployed",
-               **{key: config.get(key) for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocation")},
+               **{key: config.get(key) for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile")},
+               "foundryLocations": foundry_account_locations(config),
                "serviceResourceIds": accounts, "foundryModels": models, "skippedFoundryModels": _dispositions(skipped)}
     publication_inventory(config, context.state, receipt)
     result = _record_summary(context, "planned", models, before, skipped, retained)

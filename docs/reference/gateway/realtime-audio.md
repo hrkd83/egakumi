@@ -62,7 +62,7 @@ Portalの受信PCMキュー・先読み、ミュート・割込み・履歴処�
 
 端末の社内proxy、VPN、Wi-Fi、NAT、UDP許可と実際のICE候補を確認します。サービスごとの公式条件と実測を使い、過去に見えたポートを別製品や別リージョンへ共用しません。FirewallやWAFを一律に無効化することを検証の前提にしません。
 
-共通設定の`foundryLocation`はモデル・Speech等の接続先へ影響します。地域を変更するときは、選んだ全モデルの版・SKU・利用枠・提供容量、Voice Live/Speechの対応条件、PE・DNS・MI権限を確認します。PEを日本に作ることと、上流モデルの処理地域を日本へ移すことを混同しません。
+`foundryLocations.foundryAudio` が音声モデルと Speech の接続先リージョンを決めます。移行を計画するときは、対象モデルの版・SKU・利用枠・提供容量、Voice Live/Speechの対応条件、Private Endpoint・DNS・マネージド ID の権限を確認します。推論の処理地域は配備 SKU の仕様に従います。 [Foundryのパラメーター](../configuration/parameters.md#foundryを複数リージョンに配置する例)
 
 ## 受入
 

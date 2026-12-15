@@ -82,7 +82,13 @@
     }
   },
   "location": "japaneast",
-  "foundryLocation": "eastus2",
+  "documentIntelligenceLocation": "eastus2",
+  "foundryLocations": {
+    "foundryLanguage": "japaneast",
+    "foundryWorkflow": "eastus2",
+    "foundryAudio": "eastus2",
+    "foundryCreative": "westus3"
+  },
   "tags": {},
   "portal": {
     "publicHostName": "portal.stg.example.com"

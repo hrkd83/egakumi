@@ -66,9 +66,22 @@
       "pattern": "^[a-z][a-z0-9]+$",
       "description": "基盤リソースのAzureリージョンコードです。"
     },
-    "foundryLocation": {
+    "documentIntelligenceLocation": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9]+$"
+      "pattern": "^[a-z][a-z0-9]+$",
+      "description": "Document Intelligenceと共通のFoundry監査StorageのAzureリージョンコードです。"
+    },
+    "foundryLocations": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "4つのFoundryアカウントとプロジェクトのAzureリージョンコードです。",
+      "required": ["foundryLanguage", "foundryAudio", "foundryCreative", "foundryWorkflow"],
+      "properties": {
+        "foundryLanguage": { "$ref": "#/properties/location" },
+        "foundryAudio": { "$ref": "#/properties/location" },
+        "foundryCreative": { "$ref": "#/properties/location" },
+        "foundryWorkflow": { "$ref": "#/properties/location" }
+      }
     },
     "tags": {
       "type": "object",
@@ -2243,7 +2256,8 @@
     "certificate",
     "apiDefinitions",
     "publishApis",
-    "foundryLocation",
+    "documentIntelligenceLocation",
+    "foundryLocations",
     "portal"
   ]
 }

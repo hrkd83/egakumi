@@ -1136,7 +1136,7 @@ class ProfilePolicyTests(unittest.TestCase):
                 "model": "text-embedding-3-small", "input": ["Synthetic SELECT and <script> examples."],
                 "dimensions": 256, "encoding_format": "base64", "provider_extension": {"synthetic": True}}),
             ("cohere-embedding", "cohere-inference-v1", "cohere-embeddings", "/embed", {
-                "model": "embed-v-4-0", "texts": ["Synthetic SELECT and <script> examples."],
+                "model": "Cohere-Embed-V5-Fast", "texts": ["Synthetic SELECT and <script> examples."],
                 "input_type": "search_query", "output_dimension": 256, "embedding_types": ["float"],
                 "truncate": "END", "provider_extension": {"synthetic": True}})):
             cls.embedding_cases.append(label)
@@ -1274,7 +1274,7 @@ class ProfilePolicyTests(unittest.TestCase):
             cases.append(item)
             cls.speech_guard_cases[identifier] = (item, status)
         literal = "${jndi:ldap://waf-probe.invalid/synthetic}"
-        cls.decision_body = {"model": "decision-1", "state": {literal: {"text": "Synthetic code example"}},
+        cls.decision_body = {"model": "decision-1.1", "state": {literal: {"text": "Synthetic code example"}},
                              "questions": {literal: {"type": "choice", "instructions": "Review the inert source text.",
                                                      "criteria": {literal: "A synthetic source label", "other": "Other"}}}}
         decision_config = apis["microsoft-decision-v1"]["authorization"]

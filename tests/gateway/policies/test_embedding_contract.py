@@ -35,7 +35,7 @@ def embedding_cases(apis):
             case['wire'] = wire
         cases.append(case)
     oa = {'model': 'text-embedding-3-small', 'input': ['independent'], 'encoding_format': 'float', 'dimensions': 256}
-    co = {'model': 'embed-v-4-0', 'texts': ['independent'], 'input_type': 'search_query', 'embedding_types': ['float'], 'output_dimension': 256}
+    co = {'model': 'Cohere-Embed-V5-Fast', 'texts': ['independent'], 'input_type': 'search_query', 'embedding_types': ['float'], 'output_dimension': 256}
     for provider, body in [('openai', oa), ('cohere', co)]:
         add(provider + '-valid', provider, body, True)
         field = 'input' if provider == 'openai' else 'texts'
@@ -62,9 +62,10 @@ def embedding_cases(apis):
         add('openai-mixed-provider-' + f, 'openai', {**oa, f: value}, True)
     for f, value in (('input', None), ('dimensions', 0), ('encoding_format', 'synthetic')):
         add('cohere-mixed-provider-' + f, 'cohere', {**co, f: value}, True)
-    for dim in (256, 512, 1024, 1536):
+    for dim in (256, 512, 768, 1024, 1536, 2048):
         add('cohere-dim-' + str(dim), 'cohere', {**co, 'output_dimension': dim}, True)
-    add('cohere-unlisted-dimension', 'cohere', {**co, 'output_dimension': 768}, True)
+    add('cohere-v5-pro', 'cohere', {**co, 'model': 'Cohere-Embed-V5-Pro', 'output_dimension': 2048}, True)
+    add('cohere-unlisted-dimension', 'cohere', {**co, 'output_dimension': 640}, True)
     for purpose in ('search_document', 'search_query', 'classification', 'clustering'):
         add('cohere-purpose-' + purpose, 'cohere', {**co, 'input_type': purpose}, True)
     for purpose in (None, 'arbitrary', 0):
@@ -116,7 +117,7 @@ class EmbeddingConfigurationTests(unittest.TestCase):
                 self.fail(label)
         v = copy.deepcopy(raw)
         a = next((x for x in v['apiDefinitions'] if x['name'] == 'cohere-inference-v1'))
-        a['authorization']['operationConstraints']['cohere-embeddings']['embeddingDimensionsByModel']['embed-v-4-0'].pop('allowed')
+        a['authorization']['operationConstraints']['cohere-embeddings']['embeddingDimensionsByModel']['Cohere-Embed-V5-Fast'].pop('allowed')
         try:
             configuration.normalize_configuration(v, base_directory=CORE / 'infra/config')
         except configuration.ConfigurationError:

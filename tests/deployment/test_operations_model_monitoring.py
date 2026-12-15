@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from operations import model, monitoring
 from operations.common import OperationError
-from deployment.helpers.foundry_accounts import foundry_account_ids
+from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS, foundry_account_ids
+from deployment.helpers.log_privacy import foundry_audit_collectors
 
 
 class Clock:
@@ -37,7 +38,9 @@ class Context:
     def __init__(self):
         """独立した架空環境と、一配備・通知先・監視規則を用意する。"""
         subscription = "11111111-1111-1111-1111-111111111111"
-        self.config = {"subscriptionId": subscription, "resourceStem": "sandbox-fixture",
+        self.config = {"subscriptionId": subscription, "resourceStem": "sandbox-fixture", "location": "japaneast",
+                       "documentIntelligenceLocation": "japaneast",
+                       "foundryLocations": dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "japaneast"),
                        "resourceGroupNames": {k: "rg-fixture-" + k for k in ("svc", "monitor", "nw")},
                        "services": {"modelDeployments": [{"name": "fixture-model", "modelName": "fixture-base",
                            "modelFormat": "OpenAI", "modelVersion": "1", "skuName": "GlobalStandard",
@@ -49,10 +52,12 @@ class Context:
         self.group = self.scope("monitor") + "/providers/Microsoft.Insights/actionGroups/ag-sandbox-fixture-ops"
         self.log = self.scope("monitor") + "/providers/Microsoft.Insights/scheduledQueryRules/la-sandbox-fixture-appi-ingestion-high"
         self.metric = self.scope("monitor") + "/providers/Microsoft.Insights/metricAlerts/ma-sandbox-fixture-apim-capacity-high"
-        self.state = {"storage": {key: {"id": self.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + name}
+        self.state = {"serviceLocations": self.config["foundryLocations"].copy(),
+                      "storage": {key: {"id": self.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + name}
                                    for key, name in (("collectPlatform", "fixtureplatform"), ("collectFoundry", "fixturefoundry"))}}
         self.resources = {
-            self.foundry: {"id": self.foundry, "type": "Microsoft.CognitiveServices/accounts", "properties": {"provisioningState": "Succeeded"}},
+            self.foundry: {"id": self.foundry, "type": "Microsoft.CognitiveServices/accounts", "location": "japaneast",
+                           "properties": {"provisioningState": "Succeeded"}},
             self.deployment: {"id": self.deployment, "type": model.TYPE, "etag": '"first"',
                 "sku": {"name": "GlobalStandard", "capacity": 1}, "tags": {"keep": "value"},
                 "properties": {"model": {"format": "OpenAI", "name": "fixture-base", "version": "1", "publisher": "OpenAI"},
@@ -192,16 +197,16 @@ class ModelTests(unittest.TestCase):
 
     def test_standard_model_uses_the_separate_foundry_receipt_when_present(self):
         context = self.context
-        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev", foundryLocation="japaneast")
+        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev")
         candidate = context.config["services"]["modelDeployments"][0]
         selected = {**candidate, "quotaUsageName": "Fixture.Usage"}
         candidate.pop("skuName")
         candidate.pop("modelVersion")
         accounts = foundry_account_ids(context.config)
         identity = {key: context.config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile")}
-        context.state.update(**identity, serviceResourceIds=accounts, serviceLocations={key: "japaneast" for key in accounts},
+        context.state.update(**identity, serviceResourceIds=accounts,
                              foundryModels=[{**selected, "skuName": "DataZoneStandard"}])
-        receipt = {**identity, "status": "deployed", "foundryLocation": "japaneast", "serviceResourceIds": accounts,
+        receipt = {**identity, "status": "deployed", "foundryLocations": context.config["foundryLocations"].copy(), "serviceResourceIds": accounts,
                    "foundryModels": [selected], "skippedFoundryModels": []}
         with patch.object(model, "read_foundry_receipt", return_value=receipt) as read_receipt:
             result = model.operate(context, "fixture-model", "update")
@@ -211,14 +216,14 @@ class ModelTests(unittest.TestCase):
 
     def test_explicit_ga_version_recovers_an_existing_model_omitted_from_publication(self):
         context = self.context
-        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev", foundryLocation="japaneast")
+        context.config.update(tenantId="22222222-2222-2222-2222-222222222222", capacityProfile="dev")
         candidate = context.config["services"]["modelDeployments"][0]
         candidate.pop("skuName")
         candidate.pop("modelVersion")
         accounts = foundry_account_ids(context.config)
         identity = {key: context.config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile")}
-        context.state.update(**identity, serviceResourceIds=accounts, serviceLocations={key: "japaneast" for key in accounts})
-        receipt = {**identity, "status": "deployed", "foundryLocation": "japaneast", "serviceResourceIds": accounts,
+        context.state.update(**identity, serviceResourceIds=accounts)
+        receipt = {**identity, "status": "deployed", "foundryLocations": context.config["foundryLocations"].copy(), "serviceResourceIds": accounts,
                    "foundryModels": [], "skippedFoundryModels": [{"name": "fixture-model", "reason": "no-ga-version"}]}
         offer = {"kind": "AIServices", "skuName": "S0", "model": {
             "format": "OpenAI", "name": "fixture-base", "version": "2", "lifecycleStatus": "GenerallyAvailable",
@@ -236,7 +241,7 @@ class ModelTests(unittest.TestCase):
 
     def test_explicit_version_change_requires_a_ga_offer_on_the_recorded_sku(self):
         context = self.context
-        context.config.update(capacityProfile="dev", foundryLocation="japaneast")
+        context.config["capacityProfile"] = "dev"
         candidate = context.config["services"]["modelDeployments"][0]
         recorded = {**candidate, "quotaUsageName": "Fixture.Usage"}
         candidate.pop("skuName")
@@ -356,7 +361,7 @@ class ModelTests(unittest.TestCase):
 
     def test_standard_create_uses_matching_provider_minimum(self):
         context = self.context
-        context.config.update(capacityProfile="stg", foundryLocation="japaneast")
+        context.config["capacityProfile"] = "stg"
         row = context.config["services"]["modelDeployments"][0]
         row.update(capacity=1, quotaUsageName="OpenAI.GlobalStandard.fixture-base")
         context.resources.pop(context.deployment)
@@ -375,7 +380,7 @@ class ModelTests(unittest.TestCase):
 
     def test_standard_create_rejects_conflicting_catalog_minimum(self):
         context = self.context
-        context.config.update(capacityProfile="dev", foundryLocation="japaneast")
+        context.config["capacityProfile"] = "dev"
         context.resources.pop(context.deployment)
         catalog = [{"model": {"name": "fixture-base", "version": "1", "format": "OpenAI"},
                     "skus": [{"name": "GlobalStandard", "usageName": "OpenAI.GlobalStandard.fixture-base",
@@ -551,6 +556,45 @@ class MonitoringTests(unittest.TestCase):
                 self.assertEqual(write[3]["properties"]["criteria"]["allOf"][0]["threshold"], 90)
                 self.assertEqual(write[4], {"If-Match": '"first"'})
                 self.assertEqual(result["status"], "applied")
+
+    def test_regional_archive_threshold_requires_the_configured_alert_and_exact_blob_scope(self):
+        for case in ("verified", "unknown-region", "missing-state", "foreign-state", "foreign-alert", "wrong-metric"):
+            with self.subTest(case=case):
+                context = Context()
+                context.config.update(documentIntelligenceLocation="eastus2", foundryLocations={
+                    **dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "eastus2"), "foundryAudio": "westus3",
+                })
+                archive, = foundry_audit_collectors(context.config)
+                account = context.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + archive["name"]
+                context.state["storage"][archive["key"]] = {"id": account, "location": "westus3"}
+                rule = "audit-foundry-westus3-blob-availability"
+                target = context.metric.replace("apim-capacity-high", rule)
+                alert = copy.deepcopy(context.resources[context.metric])
+                alert["id"] = target
+                alert["properties"]["scopes"] = [account + "/blobServices/default"]
+                alert["properties"]["criteria"]["allOf"][0]["metricName"] = "Availability"
+                context.resources[target] = alert
+                if case == "unknown-region":
+                    rule = "audit-foundry-westus2-blob-availability"
+                elif case == "missing-state":
+                    context.state["storage"] = None
+                elif case == "foreign-state":
+                    context.state["storage"][archive["key"]]["id"] += "-other"
+                elif case == "foreign-alert":
+                    alert["properties"]["scopes"] = [context.state["storage"]["collectFoundry"]["id"] + "/blobServices/default"]
+                elif case == "wrong-metric":
+                    alert["properties"]["criteria"]["allOf"][0]["metricName"] = "SuccessE2ELatency"
+                if case != "verified":
+                    with self.assertRaises(OperationError):
+                        monitoring.operate(context, "threshold", rule_kind="metric", rule=rule, threshold=90, execute=True)
+                    self.assertFalse(context.mutations())
+                    continue
+                result = monitoring.operate(context, "threshold", rule_kind="metric", rule=rule, threshold=90, execute=True)
+                write, = context.mutations()
+                self.assertEqual(result["status"], "applied")
+                self.assertEqual(write[1], target)
+                self.assertEqual(set(write[3]["properties"]), {"criteria"})
+                self.assertEqual(write[3]["properties"]["criteria"]["allOf"][0]["threshold"], 90)
 
     def test_wrong_scope_unknown_rule_and_ambiguous_criteria_stop_before_write(self):
         """別scope・未知規則・複数条件を、通常一条件の更新へ広げない。"""

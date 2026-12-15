@@ -7,14 +7,15 @@ param location string
 param tags object = {}
 @description('構築したPrivate EndpointサブネットのID。')
 param pepSubnetId string
-@description('構築した監査Storageの出力。collectPlatform/collectFoundryの実IDを使います。')
+@description('構築した監査Storageの出力。各保存先の実IDを使います。')
 param auditStorage object
+param foundryAuditCollectors array = []
 
 var archive = loadJsonContent('audit-archive.json')
-var collectors = [
+var collectors = concat([
   { key: 'collectPlatform', suffix: archive.collectors.collectPlatform.endpointSuffix }
   { key: 'collectFoundry', suffix: archive.collectors.collectFoundry.endpointSuffix }
-]
+], map(foundryAuditCollectors, collector => { key: collector.key, suffix: collector.endpointSuffix }))
 
 // 同じサブネットを参照するPEの作成は順に行います。
 @batchSize(1)
@@ -39,6 +40,16 @@ resource endpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for collec
 module addresses '../network/private-endpoint-addresses.bicep' = [for (collector, index) in collectors: {
   name: '${resourcePrefix}-${collector.suffix}-addresses'
   params: { privateEndpointNicIds: map(endpoints[index].properties.networkInterfaces, nic => nic.id) }
+}]
+
+output additionalPrivateEndpoints array = [for (collector, index) in foundryAuditCollectors: {
+  key: collector.key
+  value: {
+    id: endpoints[index + 2].id
+    storageAccountId: auditStorage[collector.key].id
+    networkInterfaceIds: map(endpoints[index + 2].properties.networkInterfaces, nic => nic.id)
+    privateIps: union([], flatten(addresses[index + 2].outputs.privateIpsByNic))
+  }
 }]
 
 output privateEndpoints object = {

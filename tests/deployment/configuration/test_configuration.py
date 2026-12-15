@@ -127,19 +127,28 @@ class PublicSampleTests(unittest.TestCase):
     def test_profiles_supply_full_model_catalogue_and_access(self):
         # モデル一覧の一意性と設定検証は test_initial_models.py で確認する。
         # ここでは公開例に主要用途が揃い、APIMから利用する設定が有効なことを調べる。
-        required = {"gpt-6.1-sol", "text-embedding-3-small", "gpt-image-2.5-sunburst", "gpt-realtime-2.1", "Cohere-rerank-v4.0-fast", "decision-1"}
+        required = {"gpt-6.1-sol", "text-embedding-3-small", "gpt-image-2.5-sunburst", "gpt-realtime-2.1", "decision-1.1"}
+        cohere_models = {
+            "Cohere-Embed-V5-Fast", "Cohere-Embed-V5-Pro",
+            "Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro",
+            "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro",
+        }
         for name in ("prod", "stg", "dev"):
             with self.subTest(name=name):
                 _, options, actual = self.sample(name)
                 models = actual["services"]["modelDeployments"]
                 self.assertTrue(required.issubset({model["name"] for model in models}))
+                configured_cohere = {
+                    model["name"]: model["foundry"] for model in models if model["modelFormat"] == "Cohere"
+                }
+                self.assertEqual(configured_cohere, dict.fromkeys(cohere_models, "foundryWorkflow"))
                 self.assertTrue(options["services"]["grantApimFoundryModelsAccess"])
                 self.assertTrue(options["services"]["speechEnabled"])
                 self.assertEqual(options["services"]["projectDisplayName"], "egakumi")
-                # Decisionだけは既存APIの配備名を保持し、提供者の正式名へ対応付ける。
+                # DecisionはAPIで受け付ける配備名と、提供者の正式名を対応付ける。
                 aliases = {model["name"]: model["modelName"] for model in models
                            if model["name"] != model["modelName"]}
-                self.assertEqual(aliases, {"decision-1": "Microsoft-Decision-1"})
+                self.assertEqual(aliases, {"decision-1.1": "Microsoft-Decision-1.1"})
                 for model in models:
                     self.assertEqual(model["versionUpgradeOption"], "NoAutoUpgrade")
 
@@ -949,7 +958,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_microsoft_deployment_alias_preserves_formal_identity_and_pinning(self):
         """Microsoft の予約語回避だけを許し、モデルの正式名や版は書き換えない。"""
         raw = fixture()
-        model = {"name": "decision-1", "modelName": "Microsoft-Decision-1", "modelFormat": "Microsoft",
+        model = {"name": "decision-1.1", "modelName": "Microsoft-Decision-1.1", "modelFormat": "Microsoft",
                  "modelVersion": "1", "skuName": "DataZoneStandard", "capacity": 10,
                  "versionUpgradeOption": "NoAutoUpgrade"}
         raw["services"]["modelDeployments"] = [model]

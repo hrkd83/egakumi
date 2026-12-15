@@ -73,6 +73,18 @@ test("埋め込み次元・用途は提供元別に復元し、共有本文を�
   assert.equal(portal.getState().modelSettings.embeddings[modelSelectionScope("embeddings", openai.providerId)].dimensions, 512);
 });
 
+test("廃止したCohere Embed V4の選択と次元をV5 Fastの既定値に戻す", () => {
+  const portal = createPortalStore(), scope = modelSelectionScope("embeddings", "cohere");
+  portal.getState().rememberModelSelection(scope, { id: "embed-v-4-0" });
+  portal.getState().setModelSettings("embeddings", scope, { modelId: "embed-v-4-0", dimensions: 1536, inputType: "search_query" });
+  const models = getEmbeddingModels().filter((model) => model.providerId === "cohere");
+  const model = resolveInitialModel(models, portal.getState().modelSelections[scope])!;
+  const restored = restoreModelSettings("embeddings", defaultEmbeddingInput(model), portal.getState().modelSettings.embeddings[scope], (input) => buildEmbeddingRequest(model, input));
+  assert.equal(model.id, "Cohere-Embed-V5-Fast");
+  assert.equal(model.embeddingDimensions.default, 2048);
+  assert.deepEqual(restored, defaultEmbeddingInput(model));
+});
+
 test("画像の許可設定と音声の声・速度を復元し、本文は追加保存しない", () => {
   const portal = createPortalStore(), image = getImageGenerationModels().find((entry) => entry.providerId === "black-forest-labs")!, imageScope = modelSelectionScope("image", image.providerId);
   const imageInput = { ...defaultImageInput(image), width: image.minWidth, height: image.minHeight, outputFormat: "png" as const, prompt: "synthetic edited prompt" }; portal.getState().setModelSettings("image", imageScope, imageInput);

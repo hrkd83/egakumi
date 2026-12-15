@@ -13,7 +13,8 @@
 | `subscriptionId` | 非ゼロGUID | Azure構築先 |
 | `tenantId` | 必須の非ゼロGUID | Azure基盤・RBAC・Entraアプリ登録・利用者認証に共通のテナント |
 | `location` | 公開例のAzureリージョン | ネットワーク・APIM・管理VM等 |
-| `foundryLocation` | 公開例のAzureリージョン | Foundry 4つ、Document Intelligence、これらの診断を保存する監査Storageのリージョン。モデル・サービスの提供と利用枠を確認 |
+| `foundryLocations` | 必須。`foundryLanguage`、`foundryAudio`、`foundryCreative`、`foundryWorkflow` の4キーにAzureリージョンを指定 | Foundryアカウントとプロジェクトの配置を個別に指定する |
+| `documentIntelligenceLocation` | 必須。Azureリージョン | Document Intelligenceと共通のFoundry監査Storageを配置する |
 | `network.addressSpaces` | 公開例10.40系の独立した合成CIDR | VNet。利用者のIP計画を確認 |
 | `network.subnetPrefixes.agw` | VNet内IPv4 CIDR | AppGW |
 | `network.subnetPrefixes.pep` | VNet内IPv4 CIDR | Private Endpoint |
@@ -49,6 +50,25 @@
 | `tags` | 任意の文字列map。公開例は空 | タグ対応リソースに追加するタグ。APIMの上限15個のうち4個を資材が設定するため、追加は最大11個 |
 | `portal.publicHostName` | `portal.example.com`の架空例 | Portal公開DNS名 |
 | `portal.authentication.clientId` | Portalアプリの非ゼロClient ID。基盤構築後に設定 | Portal専用のEntraアプリ。UAMIのClient IDとは区別する |
+
+## Foundryを複数リージョンに配置する例
+
+次は新規構築用の設定例です。モデルの提供や容量はアカウントを置くリージョンごとに確認します。
+
+```json
+{
+  "location": "japaneast",
+  "documentIntelligenceLocation": "eastus2",
+  "foundryLocations": {
+    "foundryLanguage": "japaneast",
+    "foundryAudio": "eastus2",
+    "foundryCreative": "westus3",
+    "foundryWorkflow": "eastus2"
+  }
+}
+```
+
+旧設定から移すときは、4用途の実際のリージョンを `foundryLocations` に記入し、旧 `foundryLocation` の値を `documentIntelligenceLocation` に移します。同じ環境で既存アカウントの配置と異なる入力を指定すると、基盤の反映前に停止します。別リージョンへの切り替えは既存環境の移行として計画します。 [Foundryのリージョン変更](../../operations/foundry.md#構築済み環境でリージョンを変える)
 
 ## 環境ごとに確定する容量
 

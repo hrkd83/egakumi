@@ -107,7 +107,7 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 | `services.speechEnabled` | `true` | APIMのMIへ対象FoundryのSpeech権限を付与。音声モデル全体の配備フラグではない。 |
 | `services.grantApimFoundryModelsAccess` | `true` | APIMへ対象Foundryの非OpenAIモデル用の組み込み利用権限を付与。 |
 | `services.grantApimSecretAccess` | 全環境：`false` | API定義にバックエンド資格情報の `keyVaultHeader` を許可する。参照先はAPIM専用Vaultのバージョンを含まないSecret URI。`core-` で始まるSecret名は基盤の内部用。 |
-| `services.modelDeployments` | [初期候補33モデル](../gateway/api-contracts.md#初期33モデルとapioperationの対応) | Foundry の個別配備で `foundry` のアカウントを選び、そのリージョンで提供される `GlobalStandard` の最新 GA 版を新規配備。実カタログ、配備数、利用枠を配備前に照合。 |
+| `services.modelDeployments` | [初期候補38モデル](../gateway/api-contracts.md#初期38モデルとapioperationの対応) | Foundry の個別配備で `foundry` のアカウントを選び、そのリージョンで提供される `GlobalStandard` の最新 GA 版を新規配備。実カタログ、配備数、利用枠を配備前に照合。 |
 
 初回候補はlanguageに17件、audioに5件、creativeに5件、workflowに6件です。各Foundryの上限は32件です。手動配備を含めて配備先の残枠を確認します。
 テキストPIIはlanguageのAzure Language API、TTSはaudioのAzure Speech API、文書OCRはdocumentのDocument Intelligence APIを使います。
@@ -222,11 +222,11 @@ Foundryの本文トレースを使う場合は、本文の保存先と閲覧権�
 
 #### モデル配列の要素（services.modelDeployments[]）
 
-この表の短い名前は実行時に解決される `services.modelDeployments[]` 配下です。[初期候補33モデル](../gateway/api-contracts.md#初期33モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのモデル設定](../../../apps/foundry/models.json) で管理します。版・容量・利用枠名は Foundry の個別配備時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は検証済みの配備結果で絞り込みます。
+この表の短い名前は実行時に解決される `services.modelDeployments[]` 配下です。[初期候補38モデル](../gateway/api-contracts.md#初期38モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのモデル設定](../../../apps/foundry/models.json) で管理します。版・容量・利用枠名は Foundry の個別配備時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は検証済みの配備結果で絞り込みます。
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
-| `name` | モデルごとの正式名。Decisionのみ`decision-1` | 実配備名。原則modelNameと一致させ、Microsoft形式だけ予約語回避の別名を許す。英数字開始、英数字・`_`・`.`・`-`の1〜64文字。 |
+| `name` | モデルごとの正式名。Decisionは`decision-1.1` | 実配備名。原則modelNameと一致させ、Microsoft形式だけ別名を許す。英数字開始、英数字・`_`・`.`・`-`の1〜64文字。 |
 | `foundry` | `foundryLanguage` | `foundryLanguage`はlanguage、`foundryAudio`はaudio、`foundryCreative`はcreative、`foundryWorkflow`はworkflow。モデルを呼ぶAPI定義の接続先も同じ値に揃える。 |
 | `modelName` | モデルごとの正式名 | カタログ上の正式モデル名。 |
 | `modelFormat` | OpenAI／Cohere／Black Forest Labs／Microsoft | 提供元の正式な大文字小文字。Claude の配備は[手動手順](../../operations/claude-messages.md)を使う。 |

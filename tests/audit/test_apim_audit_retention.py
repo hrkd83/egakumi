@@ -37,6 +37,9 @@ class AuditExpression(GatewayExpression):
         if tree[0] == 'call' and tree[1] == 'items':
             values = self.evaluate(parameters, index, tree[2][0], bindings)
             return [{'key': key, 'value': value} for key, value in sorted(values.items())]
+        if tree[0] == 'call' and tree[1] == 'sub':
+            left, right = (self.evaluate(parameters, index, operand, bindings) for operand in tree[2])
+            return left - right
         return super().evaluate(parameters, index, tree, bindings)
 
 
@@ -49,7 +52,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='core-audit-retention-') as folder:
             result = subprocess.run([bicep, 'build', str(CORE / 'infra/main.bicep'), '--stdout', '--no-restore'],
                                     env={**os.environ, 'DOTNET_BUNDLE_EXTRACT_BASE_DIR': folder},
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, encoding='utf-8', check=False)
             if result.returncode:
                 raise AssertionError(result.stderr)
             main = json.loads(result.stdout)
@@ -67,7 +70,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
         result = {key: copy.deepcopy(value['defaultValue'])
                   for key, value in self.template['parameters'].items() if 'defaultValue' in value}
         result.update(productName='fixture', environmentName=profile, resourceStem=profile + '-fixture',
-                      location='japaneast', foundryLocation='eastus2', payloadAuditEnabled=True)
+                      location='japaneast', foundryAuditLocation='eastus2', payloadAuditEnabled=True)
         options = profile_options(profile, CORE)['monitoring']
         main_parameters = {'configuration': {'monitoring': options}}
         for key in ('auditImmutabilityMode', 'auditRetentionDays', 'auditStorageSku', 'auditPayloadTiers'):
@@ -115,6 +118,26 @@ class ApimAuditRetentionTests(unittest.TestCase):
         self.assertIn('am-appgenaicontent', self.selected(self.parameters()))
         self.assertEqual(set(self.evaluate(expression, self.parameters(preserveAgentContentExport=True))),
                          {*EXPORT_TABLES, 'AppGenAIContent'})
+
+    def test_regional_foundry_collectors_use_existing_direct_archive_policy(self):
+        names = ("stfixturearchivea", "stfixturearchiveb")
+        params = self.parameters(collectFoundryOnPlatform=True, foundryAuditCollectors=[
+            {"key": "collectFoundry-japanwest", "name": names[0], "location": "japanwest"},
+            {"key": "collectFoundry-westus3", "name": names[1], "location": "westus3"},
+        ])
+        definitions = self.definitions(params)
+        accounts = self.evaluate("[variables('auditAccounts')]", params)
+        self.assertEqual(accounts[1]['location'], params['foundryAuditLocation'])
+        self.assertEqual([account["name"] for account in accounts[2:]], list(names))
+        foundry = ARCHIVE_CONTAINERS['collectFoundry']
+        platform = [item['name'] for item in definitions if item['accountIndex'] == 0]
+        self.assertEqual(set(platform), (ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'}) | foundry)
+        self.assertEqual(len(platform), len(set(platform)))
+        for index, account in enumerate(accounts[1:], 1):
+            self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == index}, foundry)
+            for name in foundry:
+                suffix = f"/{account['name']}/default/{name}/immutabilityPolicies/default"
+                self.assertTrue(any(policy_id.endswith(suffix) for policy_id in self.policy_ids(params)))
 
     def test_nonproduction_profiles_create_unlocked_policies_with_their_hold_periods(self):
         for profile in ('stg', 'dev'):

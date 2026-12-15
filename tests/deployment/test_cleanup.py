@@ -10,6 +10,7 @@ from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_ids, foundry_account_ids
 from deployment.helpers.key_vault_naming import public_tls_vault_name
+from deployment.helpers.log_privacy import foundry_audit_collectors
 from tests.support.configuration_fixtures import public_parameters
 
 
@@ -93,6 +94,29 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         transport = FakeTransport({self.policy_ids[0]: self.policy(self.policy_ids[0]), self.policy_ids[1]: self.policy(self.policy_ids[1], "Locked")})
         self.assert_code("locked-retention", lambda: self.pre(transport))
         self.assertFalse(transport.mutations())
+
+    def test_locked_regional_archive_from_partial_build_blocks_before_any_mutation(self):
+        platform_region = self.configuration["location"]
+        cases = (("westus3", "insights-logs-audit"), (platform_region, "insights-logs-requestresponse"))
+        for region, container in cases:
+            with self.subTest(region=region):
+                self.raw["foundryLocations"]["foundryAudio"] = region
+                self.write_configuration()
+                if region == platform_region:
+                    account = self.state["storage"]["collectPlatform"]["id"]
+                else:
+                    archive, = foundry_audit_collectors(self.configuration)
+                    storage_scope = self.state["storage"]["collectFoundry"]["id"].rsplit("/", 1)[0]
+                    account = storage_scope + "/" + archive["name"]
+                policy = f"{account}/blobServices/default/containers/{container}/immutabilityPolicies/default"
+                transport = FakeTransport({
+                    account: {"id": account, "location": region, "type": "Microsoft.Storage/storageAccounts",
+                              "tags": {"azd-product": self.configuration["productName"],
+                                       "azd-env-name": self.configuration["environmentName"]}},
+                    policy: self.policy(policy, "Locked"),
+                })
+                self.assert_code("locked-retention", lambda: self.pre(transport))
+                self.assertFalse(transport.mutations())
 
     def test_unlocked_policy_requires_a_nonproduction_profile_for_retention_removal(self):
         self.raw["monitoring"]["auditImmutabilityMode"] = "Unlocked"
@@ -375,7 +399,7 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         for key in ("foundryAudio", "foundryCreative", "foundryWorkflow"):
             account_id = accounts[key]
             self.state["serviceResourceIds"][key] = account_id
-            self.state["serviceLocations"][key] = self.configuration["foundryLocation"]
+            self.state["serviceLocations"][key] = self.configuration["foundryLocations"][key]
             transport.resources[account_id] = {**transport.resources[transport.account_id],
                                                "id": account_id, "name": account_id.rsplit("/", 1)[-1]}
             collection = account_id + "/deployments"
@@ -388,11 +412,11 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
         account["location"] = self.configuration["location"]
         self.assert_code("model-owner-mismatch", lambda: self.pre(transport))
         self.assertFalse(transport.mutations())
-        account["location"] = self.configuration["foundryLocation"]
+        account["location"] = self.configuration["foundryLocations"]["foundryWorkflow"]
 
         document_id = ai_account_ids(self.configuration)[DOCUMENT_ACCOUNT_KEY]
         self.state["serviceResourceIds"][DOCUMENT_ACCOUNT_KEY] = document_id
-        self.state["serviceLocations"][DOCUMENT_ACCOUNT_KEY] = self.configuration["foundryLocation"]
+        self.state["serviceLocations"][DOCUMENT_ACCOUNT_KEY] = self.configuration["documentIntelligenceLocation"]
         document = {**transport.resources[transport.account_id], "id": document_id, "name": document_id.rsplit("/", 1)[-1]}
         transport.resources[document_id] = document
         self.assert_code("model-owner-mismatch", lambda: self.pre(transport))

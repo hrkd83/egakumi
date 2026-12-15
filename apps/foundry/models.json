@@ -152,6 +152,20 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
+          "name": "gpt-image-2.6-flare",
+          "foundry": "foundryCreative",
+          "modelName": "gpt-image-2.6-flare",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "gpt-image-2.6-sunburst",
+          "foundry": "foundryCreative",
+          "modelName": "gpt-image-2.6-sunburst",
+          "modelFormat": "OpenAI",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
           "name": "gpt-image-2.5-flare",
           "foundry": "foundryCreative",
           "modelName": "gpt-image-2.5-flare",
@@ -187,6 +201,20 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
+          "name": "Cohere-Embed-V5-Fast",
+          "foundry": "foundryWorkflow",
+          "modelName": "Cohere-Embed-V5-Fast",
+          "modelFormat": "Cohere",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "Cohere-Embed-V5-Pro",
+          "foundry": "foundryWorkflow",
+          "modelName": "Cohere-Embed-V5-Pro",
+          "modelFormat": "Cohere",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
           "name": "text-embedding-3-large",
           "foundry": "foundryWorkflow",
           "modelName": "text-embedding-3-large",
@@ -201,9 +229,16 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
-          "name": "embed-v-4-0",
+          "name": "Cohere-rerank-v5-fast",
           "foundry": "foundryWorkflow",
-          "modelName": "embed-v-4-0",
+          "modelName": "Cohere-rerank-v5-fast",
+          "modelFormat": "Cohere",
+          "versionUpgradeOption": "NoAutoUpgrade"
+        },
+        {
+          "name": "Cohere-rerank-v5-pro",
+          "foundry": "foundryWorkflow",
+          "modelName": "Cohere-rerank-v5-pro",
           "modelFormat": "Cohere",
           "versionUpgradeOption": "NoAutoUpgrade"
         },
@@ -229,9 +264,9 @@
           "versionUpgradeOption": "NoAutoUpgrade"
         },
         {
-          "name": "decision-1",
+          "name": "decision-1.1",
           "foundry": "foundryWorkflow",
-          "modelName": "Microsoft-Decision-1",
+          "modelName": "Microsoft-Decision-1.1",
           "modelFormat": "Microsoft",
           "versionUpgradeOption": "NoAutoUpgrade"
         }

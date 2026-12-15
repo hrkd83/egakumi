@@ -42,6 +42,26 @@ class InitialModelTests(unittest.TestCase):
                 self.assertIs(type(model["capacity"]), int)
                 self.assertEqual(model["capacity"], 1)
 
+    def test_image_embedding_and_rerank_candidates_list_newer_generations_first(self):
+        cases = (
+            (("gpt-image-",), (
+                "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
+                "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2",
+            )),
+            (("Cohere-Embed-", "text-embedding-"), (
+                "Cohere-Embed-V5-Fast", "Cohere-Embed-V5-Pro",
+                "text-embedding-3-large", "text-embedding-3-small",
+            )),
+            (("Cohere-rerank-",), (
+                "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro",
+                "Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro",
+            )),
+        )
+        names = [model["name"] for model in self.models["dev"]]
+        for prefixes, expected in cases:
+            with self.subTest(prefixes=prefixes):
+                self.assertEqual(tuple(name for name in names if name.startswith(prefixes)), expected)
+
     def test_text_api_models_match_capabilities_and_are_deployed(self):
         definition = json.loads((CORE / "apps/api-gateway/apis/openai-inference-v1.json").read_text(encoding="utf-8"))
         capabilities = json.loads((CORE / "apps/api-gateway/model-capabilities.json").read_text(encoding="utf-8"))

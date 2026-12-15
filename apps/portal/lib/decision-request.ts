@@ -86,7 +86,7 @@ function readProbabilities(value: unknown, expected: string[]): Record<string, n
 
 /**
  * 回答を元の質問と突き合わせ、型・確率・選択肢・段階評価の整合を確認します。
- * @remarks 配備名decision-1と基礎モデル名Microsoft-Decision-1は別です。未回答や別モデルの成功応答は採用しません。
+ * @remarks 要求には配備名、応答には基礎モデル名を使います。すべての質問に対応する同一モデルの回答を受け付けます。
  */
 export function parseDecisionResult(value: unknown, model: DecisionModel, input: DecisionInput, durationMs: number, requestId?: string): DecisionResult {
   if (!record(value) || value.error != null || typeof value.model !== "string" || value.model.toLowerCase() !== model.responseModel.toLowerCase() || !record(value.answers)) throw new Error("Invalid decision response");

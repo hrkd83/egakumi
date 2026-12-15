@@ -12,8 +12,10 @@ param diagnosticSettingProperties object
 param names object
 @description('このリソース群を配置する Azure リージョン。')
 param location string
-@description('Foundry と Document Intelligence の配置リージョン。モデル提供状況と利用枠を事前確認します。')
-param foundryLocation string = 'eastus2'
+@description('Document Intelligence の配置リージョン。')
+param documentIntelligenceLocation string
+@description('用途別の Foundry アカウントとプロジェクトの配置リージョン。')
+param foundryLocations object
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object
 @description('Azureリソースが属するテナントのID。Key Vaultのテナント設定に使用します。')
@@ -95,7 +97,7 @@ var foundryAccountProperties = union(privateAiAccountProperties, {
 // 対話モデルとテキスト PII API を配置する Foundry アカウント。
 resource foundryLanguage 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: names.foundryLanguage
-  location: foundryLocation
+  location: foundryLocations.foundryLanguage
   tags: tags
   kind: 'AIServices'
   identity: { type: 'SystemAssigned' }
@@ -106,7 +108,7 @@ resource foundryLanguage 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
 // Azure Entra 認証で定義済みの文書解析 API を使うための単一サービスアカウント。
 resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: names.documentIntelligence
-  location: foundryLocation
+  location: documentIntelligenceLocation
   tags: tags
   kind: 'FormRecognizer'
   sku: { name: 'S0' }
@@ -118,7 +120,7 @@ resource documentIntelligence 'Microsoft.CognitiveServices/accounts@2025-06-01' 
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundryLanguage
   name: names.projects.language
-  location: foundryLocation
+  location: foundryLocations.foundryLanguage
   tags: tags
   identity: { type: 'SystemAssigned' }
   properties: { displayName: '${projectDisplayName} (language)', description: projectDescription }
@@ -136,7 +138,7 @@ module modelFoundries './model-foundry.bicep' = [for account in additionalFoundr
     projectName: names.projects[account.suffix]
     projectDisplayName: '${projectDisplayName} (${account.suffix})'
     projectDescription: projectDescription
-    location: foundryLocation
+    location: foundryLocations[account.key]
     tags: tags
     accountProperties: foundryAccountProperties
     auditProperties: diagnosticSettingProperties['foundry-${account.suffix}-logs']

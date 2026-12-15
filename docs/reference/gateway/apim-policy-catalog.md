@@ -101,15 +101,15 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 | 対象 | 組み込む処理 | 初期設定の主な値・公開契約 |
 |---|---|---|
 | OpenAI Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_completion_tokens`、各モデル128,000。出力指定の適否は提供元が判定 |
-| DeepSeek・Mistral・Grok Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_tokens`。DeepSeek 384,000／Grok 500,000。Mistralは未確認値を作らず自動値 |
+| DeepSeek・Mistral・Grok Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_tokens`。DeepSeek 384,000／Grok 500,000。Mistralの出力上限は未確認 |
 | Model Router | 本文のモデル名からRouter配備を呼ぶ | 振り分け先で変わるため、固定最大値を設定せず自動値 |
 | Responses | モデル別の操作設定を選び、共有資源を扱うツールと参照を検査。`store=false`を設定し、指定時は`conversation=null`と`background=false`に変更 | Portalの出力設定は各モデル128,000。クライアントが会話入力を送る |
 | FLUX 2 flex／pro | モデルから内部flex／pro設定を選び、その固定`backendUrlTemplate`へ書換え | クライアントはモデル名を指定する。`n`・`num_images`の1は設定・Portal用途へ残し、APIMの汎用整数拒否は撤去。受付件数は提供元が判定 |
-| GPT Image | 本文またはURL配備名を照合しAzure用URIへ書換え | 生成3モデル、`n`の1〜10はPortal表示・要求生成用の設定。APIMの汎用整数拒否は撤去。Portalの件数・寸法・品質・形式の入力検査は維持 |
+| GPT Image | 本文またはURL配備名を照合しAzure用URIへ書換え | 生成5モデル、`n`の1〜10はPortal表示・要求生成用の設定。APIMの汎用整数拒否は撤去。Portalの件数・寸法・品質・形式の入力検査は維持 |
 | Embedding・Rerank | 本文サイズと後段のmodel形式確認を検査 | Embeddingの入力形式・非空・次元と、Rerankの検索文・文書の入力形式・非空・任意の取得件数`top_n`の判定は提供元へ委ね、専用JSON解析も撤去する。Portal・配備前検査を維持し、検索側のモデル・次元・版を合わせる |
 | ファイル文字起こし | URLの配備名とmultipart形式を検査 | `gpt-transcribe`。Gatewayの4 MiB枠を撤廃し、提供元のファイル制約に従う |
 | Speech | SSML／WAVを検査し、Speech用URI・ヘッダー・Entra認証形式へ変換 | TTS 8 KiB・STT 1 MiBの独自枠を撤廃。DTD／ENTITY拒否、対応形式・提供元の時間制約は維持 |
-| Decision | 配備名と型付き要求を検査し、固定の`/systemone`へ転送 | `decision-1`。8 KiBの独自枠を撤廃 |
+| Decision | 配備名と型付き要求を検査し、固定の`/systemone`へ転送 | `decision-1.1`。8 KiBの独自枠を撤廃 |
 | PII | `{text,language}`を検査しLanguage用要求・結果へ変換 | 固定のPIIモデル版、対応言語と警告コードを照合。生成MCPも同じREST処理を使う |
 | Graph /me | キー利用時はCMの本人接続、Bearer利用時はOBOで、本人のユーザー情報を固定`$select`で取得 | 氏名・所属・連絡先・アカウント状態など12属性。任意のGraph URLや属性追加は不可 |
 | Document Analysis | raw binaryの開始POSTと、署名チケット・同じ呼出主体での状態GETを提供 | 入力500,000,000 bytes、結果500 MiB、受付202→状態GET→完了200。[文書解析の契約](document-analysis.md) |

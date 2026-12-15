@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import copy
+from hashlib import sha256
 import json
+import re
 import time
+from .foundry_accounts import foundry_account_locations
 from .paths import REPOSITORY
 from .tags import resource_tags
 
@@ -24,7 +27,46 @@ class LogPrivacyError(ValueError):
 
 def audit_storage_account_name(stem: str, collector: str) -> str:
     """Bicepと同じ命名定義から、監査Storage名を導出する。"""
-    return "st" + stem.replace("-", "") + ARCHIVE_COLLECTORS[collector]["storageSuffix"]
+    if collector in ARCHIVE_COLLECTORS:
+        suffix = ARCHIVE_COLLECTORS[collector]["storageSuffix"]
+    elif re.fullmatch(r"collectFoundry-[a-z][a-z0-9]+", collector):
+        region = collector.removeprefix("collectFoundry-")
+        suffix = "r" + sha256(region.encode("ascii")).hexdigest()[:5]
+    else:
+        raise LogPrivacyError("Unknown audit storage collector")
+    return "st" + stem.replace("-", "") + suffix
+
+
+def foundry_audit_collector(config: dict, region: str) -> str:
+    """Azure Monitor requires Storage and the regional diagnostic source to be colocated."""
+    if region == config["documentIntelligenceLocation"]:
+        return "collectFoundry"
+    if region == config["location"]:
+        return "collectPlatform"
+    return "collectFoundry-" + region
+
+
+def foundry_audit_collectors(config: dict) -> list[dict]:
+    """Derive only new regional collectors, retaining the two legacy identities."""
+    regions = sorted(set(foundry_account_locations(config).values()) - {config["location"], config["documentIntelligenceLocation"]})
+    additions = []
+    names = set()
+    for region in regions:
+        key = foundry_audit_collector(config, region)
+        name = audit_storage_account_name(config["resourceStem"], key)
+        if name in names:
+            raise LogPrivacyError("Regional audit storage account names collide")
+        names.add(name)
+        additions.append({"key": key, "name": name, "location": region, "endpointSuffix": f"audit-foundry-{region}-blob"})
+    return additions
+
+
+def audit_collector_containers(config: dict, collector: str) -> frozenset[str]:
+    if (collector == "collectPlatform"
+            and config["location"] != config["documentIntelligenceLocation"]
+            and config["location"] in foundry_account_locations(config).values()):
+        return ARCHIVE_CONTAINERS[collector] | ARCHIVE_CONTAINERS["collectFoundry"]
+    return ARCHIVE_CONTAINERS[collector if collector in ARCHIVE_COLLECTORS else "collectFoundry"]
 
 
 def resource_ids(config: dict) -> dict:

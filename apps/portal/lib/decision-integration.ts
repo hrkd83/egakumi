@@ -67,7 +67,7 @@ export function getDecisionResponseSchema(locale: Locale = "ja"): Record<string,
   const ja = locale === "ja";
   const probability = { type: "number", minimum: 0, maximum: 1 };
   return { $schema: "https://json-schema.org/draft/2020-12/schema", title: "Microsoft Decision response (partial)", type: "object", required: ["model", "answers"], properties: {
-    model: { type: "string", description: ja ? "応答の基礎モデル名です。配備名decision-1とは異なります。" : "The underlying model name, which differs from the decision-1 deployment name." },
+    model: { type: "string", description: ja ? "応答を生成した基礎モデル名です。" : "The underlying model name returned in the response." },
     answers: { type: "object", description: ja ? "質問名をキーに、noulは肯定の確率、choiceは選択肢、scoreは確率加重の段階評価を返します。" : "Named answers: noul returns the probability of yes, choice returns a candidate, and score returns the weighted average of levels.", additionalProperties: { oneOf: [
       { type: "object", required: ["type", "noul"], properties: { type: { const: "noul" }, noul: probability } },
       { type: "object", required: ["type", "choice", "probabilities"], properties: { type: { const: "choice" }, choice: { type: "string" }, probabilities: { type: "object", additionalProperties: probability }, confidence: probability } },

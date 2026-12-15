@@ -10,7 +10,7 @@ from unittest import mock
 from tests.support.configuration_fixtures import credential_login_fixture, profile_options
 from tests.support.configuration_fixtures import CORE, api_fixture, fixture
 from deployment.helpers import configuration
-from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, foundry_account_ids
+from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_location, ai_account_names, foundry_account_ids
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.paths import local_paths
 from deployment.helpers.private_permissions import protect_new_path
@@ -42,6 +42,7 @@ def standard_fixture(*, product_name=None):
     ai_names = ai_account_names(base["resourceStem"])
     ai_ids = ai_account_ids(base)
     state = {key: copy.deepcopy(base[key]) for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
+    state["serviceLocations"] = {key: ai_account_location(base, key) for key in ai_ids}
     state.update(foundryModels=[
         {**model, "modelVersion": "1", "skuName": "GlobalStandard", "quotaUsageName": "Fixture." + model["name"], "capacity": 1}
         for model in base["services"]["modelDeployments"]
@@ -76,11 +77,10 @@ class StandardApiTests(unittest.TestCase):
     def test_separate_foundry_receipt_takes_precedence_and_preserves_legacy_fallback(self):
         config = configuration.normalize_configuration(self.raw)
         accounts = foundry_account_ids(config)
-        self.state.update(capacityProfile=config["capacityProfile"],
-                          serviceLocations={name: config["foundryLocation"] for name in accounts})
+        self.state["capacityProfile"] = config["capacityProfile"]
         admitted = "gpt-6.1-sol"
         reasons = {"text-embedding-3-small": "quota-unverified", "gpt-realtime-2.1-mini": "insufficient-deployment-capacity"}
-        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocation")},
+        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocations")},
                    "status": "deployed", "serviceResourceIds": accounts,
                    "foundryModels": [model for model in self.state["foundryModels"] if model["name"] == admitted],
                    "skippedFoundryModels": [
@@ -121,13 +121,13 @@ class StandardApiTests(unittest.TestCase):
     def test_separate_foundry_receipt_rejects_unverified_inventory(self):
         config = configuration.normalize_configuration(self.raw)
         accounts = foundry_account_ids(config)
-        self.state.update(capacityProfile=config["capacityProfile"],
-                          serviceLocations={name: config["foundryLocation"] for name in accounts})
-        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocation")},
+        self.state["capacityProfile"] = config["capacityProfile"]
+        receipt = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocations")},
                    "status": "deployed", "serviceResourceIds": accounts,
                    "foundryModels": self.state["foundryModels"], "skippedFoundryModels": []}
         changes = (
-            {"status": "planned"}, {"capacityProfile": "prod"}, {"foundryLocation": "westus"},
+            {"status": "planned"}, {"capacityProfile": "prod"},
+            {"foundryLocations": {**config["foundryLocations"], "foundryLanguage": "westus"}},
             {"subscriptionId": "dummy"}, {"tenantId": "dummy"}, {"resourceStem": "dummy"},
             {"serviceResourceIds": {**accounts, "unexpected": accounts["foundryLanguage"]}},
             {"serviceResourceIds": {**accounts, "foundryLanguage": accounts["foundryWorkflow"]}},
@@ -138,6 +138,17 @@ class StandardApiTests(unittest.TestCase):
                 publication_inventory(config, self.state, {**receipt, **change})
         with self.assertRaisesRegex(ValueError, "foundation accounts"):
             publication_inventory(config, {**self.state, "serviceResourceIds": {}}, receipt)
+
+        legacy_region = "japaneast"
+        legacy_locations = dict.fromkeys(accounts, legacy_region)
+        legacy_config = {**config, "foundryLocations": legacy_locations}
+        legacy_state = {**self.state, "serviceLocations": legacy_locations}
+        legacy_receipt = {key: value for key, value in receipt.items() if key != "foundryLocations"}
+        legacy_receipt["foundryLocation"] = legacy_region
+        self.assertEqual(publication_inventory(legacy_config, legacy_state, legacy_receipt)["foundryModels"],
+                         receipt["foundryModels"])
+        with self.assertRaisesRegex(ValueError, "foundation accounts"):
+            publication_inventory(config, self.state, legacy_receipt)
 
     def retain_deployments(self, *names):
         self.state["skippedFoundryModels"] = [
@@ -185,6 +196,32 @@ class StandardApiTests(unittest.TestCase):
                 self.assertEqual(constraint["outputTokenLimitKinds"], dict.fromkeys(models, "unverified"))
                 self.assertIsNone(constraint["maxOutputTokens"])
                 self.assertEqual(constraint["modelSettings"], {name: {"settingId": setting} for name in models})
+
+    def test_cohere_publication_preserves_v4_rerank_and_excludes_unavailable_deployments(self):
+        embedding_models = ["Cohere-Embed-V5-Fast", "Cohere-Embed-V5-Pro"]
+        rerank_models = ["Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro",
+                         "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro"]
+        embed_v5 = {"default": 2048, "maximum": 2048, "allowed": [256, 512, 768, 1024, 1536, 2048]}
+
+        def resolve_cohere():
+            config = standard_apis.resolve_publication_configuration(self.raw, self.state)
+            return next(api for api in config["apiDefinitions"] if api["name"] == "cohere-inference-v1")
+
+        cohere = resolve_cohere()
+        self.assertEqual({operation["urlTemplate"]: operation["backendUrlTemplate"] for operation in cohere["operations"]},
+                         {"/embed": "/providers/cohere/v2/embed", "/rerank": "/providers/cohere/v2/rerank"})
+        constraints = cohere["authorization"]["operationConstraints"]
+        self.assertEqual(constraints["cohere-embeddings"]["allowedModels"], embedding_models)
+        self.assertEqual(constraints["cohere-embeddings"]["embeddingDimensionsByModel"],
+                         dict.fromkeys(embedding_models, embed_v5))
+        self.assertEqual(constraints["rerank"]["allowedModels"], rerank_models)
+
+        self.retain_deployments(embedding_models[0], rerank_models[0], rerank_models[2])
+        constraints = resolve_cohere()["authorization"]["operationConstraints"]
+        self.assertEqual(constraints["cohere-embeddings"]["allowedModels"], embedding_models[:1])
+        self.assertEqual(constraints["cohere-embeddings"]["embeddingDimensionsByModel"],
+                         {embedding_models[0]: embed_v5})
+        self.assertEqual(constraints["rerank"]["allowedModels"], [rerank_models[0], rerank_models[2]])
 
     def test_no_deployments_keeps_independent_apis_in_gateway_and_ingress(self):
         self.retain_deployments()

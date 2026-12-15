@@ -100,12 +100,13 @@ from .helpers.configuration import (
 )
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
 from .helpers.foundry_accounts import (
-    AI_ACCOUNT_KEYS, published_foundry_models,
+    AI_ACCOUNT_KEYS, ai_account_ids, ai_account_location, foundry_account_locations,
+    published_foundry_models,
 )
 from .helpers.diagnostics import DiagnosticPreservationError, canonical_settings, ensure_management_patch_logs, prepare_settings
 from .helpers.public_dns import configure_public_dns, verify_acme_delegation
 from .helpers.log_privacy import (
-    ARCHIVE, EXPORT_TABLES, LogPrivacyError, ensure_workspace_link,
+    ARCHIVE, EXPORT_TABLES, LogPrivacyError, audit_storage_account_name, ensure_workspace_link, foundry_audit_collectors,
     existing_workspace_link as read_workspace_privacy_link, resource_ids as log_privacy_resource_ids,
 )
 from .helpers.apim_preflight import verify_apim_name, ApimPreflightError
@@ -1076,7 +1077,8 @@ def _automatic_foundry(config: dict) -> bool:
 
 def _foundry_inventory(config: dict, plan: dict) -> dict:
     if (not isinstance(plan, dict) or set(plan) != {"location", "models", "skipped"}
-            or plan["location"] != config["foundryLocation"]):
+            or any(not same_azure_location(plan["location"], region)
+                   for region in foundry_account_locations(config).values())):
         raise DeploymentError("The Foundry deployment record does not match the configured region")
     inventory = {"foundryModels": plan["models"], "skippedFoundryModels": plan["skipped"]}
     try:
@@ -1091,9 +1093,20 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
     profile = outputs.get("capacityProfile") or None
     if profile != config.get("capacityProfile"):
         raise DeploymentError("Infrastructure output capacity profile differs from the selected configuration")
-    service_ids = outputs.get("cleanup", {}).get("serviceResourceIds", {})
+    cleanup = outputs.get("cleanup", {})
+    service_ids = cleanup.get("serviceResourceIds", {})
     service_locations = {"keyVault": config["location"], "apim": config["location"]}
-    service_locations.update({key: config["foundryLocation"] for key in AI_ACCOUNT_KEYS if key in service_ids})
+    expected_locations = {key: ai_account_location(config, key) if key in AI_ACCOUNT_KEYS else config["location"]
+                          for key in service_ids}
+    if "serviceLocations" in cleanup:
+        locations = cleanup["serviceLocations"]
+        if (not isinstance(locations, dict) or set(locations) != set(expected_locations)
+                or any(not same_azure_location(locations[key], region) for key, region in expected_locations.items())):
+            raise DeploymentError("Infrastructure output service regions differ from the selected configuration")
+    elif any(not same_azure_location(region, config["documentIntelligenceLocation"])
+             for key, region in expected_locations.items() if key in AI_ACCOUNT_KEYS):
+        raise DeploymentError("Infrastructure output must report the region of each Foundry account")
+    service_locations.update(expected_locations)
     state = {
         "subscriptionId": config["subscriptionId"], "tenantId": config["tenantId"],
         "resourceStem": config["resourceStem"], "resourceGroupNames": config["resourceGroupNames"],
@@ -1106,9 +1119,6 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
     }
     if outputs.get("foundryDeploymentPlan"):
         state.update(_foundry_inventory(config, outputs.get("foundryDeploymentPlan")))
-    for key in ("apimVault", "certificateVault"):
-        if key in service_ids:
-            service_locations[key] = config["location"]
     try:
         verify_apim_state(config, state)
     except ValueError as error:
@@ -1279,6 +1289,26 @@ def _firewall_ca(config: dict, transport) -> FirewallCa:
     return FirewallCa(config, transport, run, ROOT / "infra", dedicated_parameters, protected_json)
 
 
+def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) -> None:
+    """Decline to send an in-place region change for an existing account or its archive."""
+    def check_region(resource_id, api, region, label):
+        response = transport.request("GET", resource_id + "?api-version=" + api)
+        resource = require_success(response, "Read existing resource region", allowed=(200, 404))
+        if response["statusCode"] == 200 and (
+                str(resource.get("id", "")).casefold() != resource_id.casefold()
+                or not same_azure_location(resource.get("location"), region)):
+            raise DeploymentError(f"The existing {label} is in a different region. Use a separate account for a region migration.")
+
+    for key, resource_id in ai_account_ids(config).items():
+        check_region(resource_id, "2025-06-01", ai_account_location(config, key), key)
+    monitor = config["resourceGroupNames"]["monitor"]
+    storage = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{monitor}/providers/Microsoft.Storage/storageAccounts/"
+    for key, region in (("collectPlatform", config["location"]), ("collectFoundry", config["documentIntelligenceLocation"])):
+        check_region(storage + audit_storage_account_name(config["resourceStem"], key), "2023-05-01", region, key)
+    for collector in foundry_audit_collectors(config):
+        check_region(storage + collector["name"], "2023-05-01", collector["location"], collector["key"])
+
+
 def _preprovision(config: dict) -> None:
     """検査→Provider登録→固定名・利用枠確認→監査基盤→コア入力の順に準備する。
 
@@ -1301,11 +1331,15 @@ def _preprovision(config: dict) -> None:
     azure_preflight(config)
     from .helpers.capture_access import recover_capture_access, recover_stale_assignments
 
+    transport = ArmTransport(config)
+    recorded_locations = state.get("serviceLocations", {}) if same_environment else {}
+    if not isinstance(recorded_locations, dict):
+        raise DeploymentError("Existing infrastructure checkpoint has malformed service regions")
+    _verify_existing_foundry_locations(config, transport)
     _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
-    transport = ArmTransport(config)
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     if "relay" in config["network"]["subnetPrefixes"]:
         recover_stale_assignments(config, transport)

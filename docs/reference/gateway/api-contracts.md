@@ -1,12 +1,12 @@
 # GatewayのAPI・Operation定義
 
-初期候補33モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON と Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
+初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON と Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。現行の標準19 APIでは、共通入口の購読キー検証と、個人向けAPIの本人OAuth接続を分けて設計する。
 
 ## 現在の公開定義
 
-標準構成は19 APIを定義し、初期候補33モデルのうち Foundry の個別配備で確認したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
+標準構成は19 APIを定義し、初期候補38モデルのうち Foundry の個別配備で確認したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
 
 | 数える対象 | 定義数 |
 |---|---:|
@@ -14,7 +14,7 @@
 | HTTP Operation（method＋route） | 20 |
 | WebSocket API | 6 |
 | API登録定義の合計 | **19** |
-| 操作定義で扱う初期配備モデル | **33** |
+| 操作定義で扱う初期配備モデル | **38** |
 
 上表はリポジトリの標準API定義の件数である。Azureに登録済みの件数とは区別する。WebSocketの`invoke`／`onHandshake`は接続時の代表操作として扱い、HTTP Operationの件数には含めない。PII生成MCPと、採用時のCM補助API2個は別計上する。
 
@@ -56,12 +56,12 @@ flowchart TD
 |---|---|---|---|---|
 | 1 | `openai-inference-v1` | `/models/openai/v1` | `chat-completions`：`POST /chat/completions`<br>`responses-create`：`POST /responses` | ChatはDeepSeek・Mistral・Grok・Routerにも対応。操作とモデルで上流を選択 |
 | 2 | `openai-embeddings-v1` | `/models/openai-embeddings/v1` | `embeddings`：`POST /embeddings` | OpenAI埋め込み2モデルを維持 |
-| 3 | `cohere-inference-v1` | `/models/cohere/v1` | `cohere-embeddings`：`POST /embed`<br>`rerank`：`POST /rerank` | Embed v4とRerank fast／proを扱う |
-| 4 | `openai-images-v1` | `/models/openai-images/v1` | `image-generate`：`POST /generations`<br>`image-edit`：`POST /deployments/{deployment}/edits` | GPT Imageの3モデルを共通操作で扱う |
+| 3 | `cohere-inference-v1` | `/models/cohere/v1` | `cohere-embeddings`：`POST /embed`<br>`rerank`：`POST /rerank` | Embed V5 と Rerank V4.0／V5 を配備名で選ぶ |
+| 4 | `openai-images-v1` | `/models/openai-images/v1` | `image-generate`：`POST /generations`<br>`image-edit`：`POST /deployments/{deployment}/edits` | GPT Imageは生成5モデル・編集3モデルに対応 |
 | 5 | `blackforest-images-v1` | `/models/blackforestlabs/v1` | `flux2-generate`：`POST /flux-2/generations`<br>`flux2-edit`：`POST /flux-2/edits` | flex／proを同じ操作にまとめ、モデル別に上流を選択 |
 | 6 | `azure-speech-v1` | `/models/azure-speech/v1` | `tts`：`POST /synthesize`<br>`stt`：`POST /recognize` | SpeechのSSML読み上げ・WAV認識を維持 |
 | 7 | `openai-audio-v1` | `/models/openai-audio/v1` | `audio-transcriptions`：`POST /deployments/{deployment}/transcriptions` | ファイル文字起こしに`gpt-transcribe`を使用 |
-| 8 | `microsoft-decision-v1` | `/models/microsoft-decision/v1` | `systemone`：`POST /systemone` | `decision-1`の判断APIを維持 |
+| 8 | `microsoft-decision-v1` | `/models/microsoft-decision/v1` | `systemone`：`POST /systemone` | `decision-1.1`の判断API |
 | 9 | `openai-realtime-control-v1` | `/models/openai-realtime/v1` | `realtime-create`：`POST /calls`<br>`realtime-hangup`：`POST /calls/{callId}/hangup` | RealtimeのWebRTC接続準備・終了と所有者照合を維持 |
 | 10 | **`openai-live-control-v1`** | **`/models/openai-live/v1`** | **`live-create`：`POST /sessions`** | **GPT-LiveのWebRTCセッション作成** |
 | 11 | `pii-v1` | `/tools/pii/v1` | `pii_redact_text`：`POST /redact` | Azure LanguageのPII処理を維持 |
@@ -91,9 +91,9 @@ flowchart TD
 | `openai-live-ws-v1` | WebSocket | `wss://gateway.example.com/models/openai-live/v1/ws` |
 | `openai-transcription-ws-v1` | WebSocket | `wss://gateway.example.com/models/openai-transcription/v1/ws` |
 
-## 初期33モデルとAPI・Operationの対応
+## 初期38モデルとAPI・Operationの対応
 
-表のモデル名は候補の配備名を表す。実際の版・SKU・容量は、環境の `state/foundry-deployment.json` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する33モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+表のモデル名は候補の配備名を表す。実際の版・SKU・容量は、環境の `state/foundry-deployment.json` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する38モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 | # | 配備名 | API識別子 | 操作・選択方法 |
 |---|---|---|---|
@@ -118,18 +118,23 @@ flowchart TD
 | 19 | `gpt-realtime-2.1-mini` | `openai-realtime-ws-v1` | WSSのmodelクエリー選択 |
 | 20 | `gpt-live-transcribe` | `openai-transcription-ws-v1` | 認識途中／確定テキスト |
 | 21 | `gpt-transcribe` | `openai-audio-v1` | ファイル文字起こし |
-| 22 | `gpt-image-2.5-flare` | `openai-images-v1` | 画像生成／編集 |
-| 23 | `gpt-image-2.5-sunburst` | `openai-images-v1` | 画像生成／編集 |
-| 24 | `gpt-image-2` | `openai-images-v1` | 画像生成／編集 |
-| 25 | `FLUX.2-flex` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のflex上流URI |
-| 26 | `FLUX.2-pro` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のpro上流URI |
-| 27 | `text-embedding-3-large` | `openai-embeddings-v1` | embeddings |
-| 28 | `text-embedding-3-small` | `openai-embeddings-v1` | embeddings |
-| 29 | `embed-v-4-0` | `cohere-inference-v1` | cohere-embeddings |
-| 30 | `Cohere-rerank-v4.0-fast` | `cohere-inference-v1` | rerankのモデル選択 |
-| 31 | `Cohere-rerank-v4.0-pro` | `cohere-inference-v1` | rerankのモデル選択 |
-| 32 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
-| 33 | `decision-1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1` |
+| 22 | `gpt-image-2.6-flare` | `openai-images-v1` | 画像生成 |
+| 23 | `gpt-image-2.6-sunburst` | `openai-images-v1` | 画像生成 |
+| 24 | `gpt-image-2.5-flare` | `openai-images-v1` | 画像生成／編集 |
+| 25 | `gpt-image-2.5-sunburst` | `openai-images-v1` | 画像生成／編集 |
+| 26 | `gpt-image-2` | `openai-images-v1` | 画像生成／編集 |
+| 27 | `FLUX.2-flex` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のflex上流URI |
+| 28 | `FLUX.2-pro` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のpro上流URI |
+| 29 | `Cohere-Embed-V5-Fast` | `cohere-inference-v1` | cohere-embeddings |
+| 30 | `Cohere-Embed-V5-Pro` | `cohere-inference-v1` | cohere-embeddings |
+| 31 | `text-embedding-3-large` | `openai-embeddings-v1` | embeddings |
+| 32 | `text-embedding-3-small` | `openai-embeddings-v1` | embeddings |
+| 33 | `Cohere-rerank-v5-fast` | `cohere-inference-v1` | rerankのモデル選択 |
+| 34 | `Cohere-rerank-v5-pro` | `cohere-inference-v1` | rerankのモデル選択 |
+| 35 | `Cohere-rerank-v4.0-fast` | `cohere-inference-v1` | rerankのモデル選択 |
+| 36 | `Cohere-rerank-v4.0-pro` | `cohere-inference-v1` | rerankのモデル選択 |
+| 37 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
+| 38 | `decision-1.1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1.1`（GA） |
 
 モデル対応はOperationの許可モデル・モデル別設定・固定上流、および音声セッションの接続契約で定義する。
 
@@ -167,10 +172,10 @@ Routerは`model-router`配備をChatから呼び出す。候補モデルとル�
 
 ### Embedding・Rerank・画像・Decision
 
-- OpenAI Embeddingは`input`、Cohere Embedは`texts`・`input_type`を使う契約を維持する。次元・モデル・版と検索インデックスの対応を管理する。
-- Cohere Rerankのfast／proは共通の`rerank` Operationで選ぶ。
-- GPT Image 3モデルは生成・編集の2 Operationで選ぶ。生成は本文の`model`、編集はURLの`{deployment}`へモデル選択を拘束する。Azureの対応API版・画像形式・品質指定を照合する。
-- Decisionは`decision-1`を固定配備として既存の`systemone` Operationから呼び、`state`・型付き質問と結果の契約を維持する。
+- OpenAI Embeddingは`input`、Cohere Embed V5は`texts`・`input_type`を使う。Cohere Embed V5 Fast／Proの既定値は2,048次元で、256、512、768、1024、1536、2048次元を選べる。 [Cohereのモデル仕様](https://docs.cohere.com/docs/cohere-embed)
+- Cohere RerankのV4.0、V5のfast／proは共通の`rerank` Operationで選ぶ。既存の埋め込みモデルからCohere Embed V5へ切り替える場合は、索引内の文書と検索クエリに同じモデル・次元を使う。 [埋め込みモデルの移行](https://learn.microsoft.com/en-us/azure/search/vector-search-how-to-migrate-embedding-models)
+- GPT Imageの生成は5モデルから本文の`model`で選ぶ。編集では2.5のFlareとSunburst、および`gpt-image-2`をURLの`{deployment}`で選ぶ。2.6の編集は既存の配備名付きAzureエンドポイントでの動作確認が残る。
+- Decisionは`decision-1.1`を固定配備として既存の`systemone` Operationから呼び、`state`・型付き質問と結果の契約を維持する。
 
 ## 音声APIを分ける根拠と公開条件
 
@@ -261,9 +266,9 @@ PII MCPは`pii-v1`の`pii_redact_text` から生成し、同じREST操作へ接�
 
 ## 現行資材の参照先
 
-- 初期候補33モデルの構成と、容量の決め方を確認する。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [モデル一覧](foundry-model-catalog.md) · [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
+- 初期候補38モデルの構成と、容量の決め方を確認する。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [モデル一覧](foundry-model-catalog.md) · [Foundryの容量とクォータ](../configuration/capacity/foundry.md)
 - 標準19 APIの配備定義：[apps/api-gateway/apis/](../../../apps/api-gateway/apis/)。1 API 1ファイルで、APIの名前とファイル名を一致させる。
 - 現行の登録は `scripts/deployment/deploy_gateway.py`、設定検査は `scripts/deployment/helpers/configuration.py` を使用する。
 - 公開の実装：`apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/`。
-- 本文の19 API一覧と33モデル対応表：登録内容の確認と受入試験に使用する。
+- 本文の19 API一覧と38モデル対応表：登録内容の確認と受入試験に使用する。
 - ポリシーの適用順・検査内容：[APIMポリシー一覧](apim-policy-catalog.md)。

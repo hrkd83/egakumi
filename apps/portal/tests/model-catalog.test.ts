@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
+import { buildEmbeddingRequest, defaultEmbeddingInput } from "../lib/embedding-integration.ts";
+import { parseEmbeddingResult } from "../lib/embedding-response.ts";
 import { getDecisionModels, getEmbeddingModels, getImageGenerationModels, getModelCatalog, getRealtimeModels, getRerankModels, getSpeechModels, getTextGenerationModels } from "../lib/model-catalog.ts";
 import { buildTextGenerationRequest } from "../lib/model-integration.ts";
+import { buildRerankRequest, defaultRerankInput } from "../lib/rerank-integration.ts";
 import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
 
 const definitionDirectory = new URL("../../api-gateway/apis/", import.meta.url);
@@ -125,7 +128,8 @@ test("新しいCodexモデルも配備記録にある操作だけを表示し、
 
 test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、配列上限と入力用途を引き継ぐ", () => {
   const models = getEmbeddingModels();
-  assert.deepEqual(models.map((model) => model.id).sort(), ["embed-v-4-0", "text-embedding-3-large", "text-embedding-3-small"]);
+  const embedV5 = ["Cohere-Embed-V5-Fast", "Cohere-Embed-V5-Pro"];
+  assert.deepEqual(models.map((model) => model.id).sort(), [...embedV5, "text-embedding-3-large", "text-embedding-3-small"]);
   for (const model of models) {
     const source = sourceDefinitions().find((item) => item.name === model.apiId);
     const operation = source.operations.find((item: { name: string }) => item.name === model.operationId);
@@ -137,12 +141,26 @@ test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、�
     assert.deepEqual(model.inputTypes, constraint.stringChoices?.input_type ?? []);
     assert.deepEqual(model.embeddingDimensions, constraint.embeddingDimensionsByModel[model.id]);
   }
+  for (const id of embedV5) {
+    const model = models.find((candidate) => candidate.id === id)!;
+    assert.deepEqual(model.embeddingDimensions, { default: 2048, maximum: 2048, allowed: [256, 512, 768, 1024, 1536, 2048] });
+    const input = defaultEmbeddingInput(model);
+    assert.deepEqual(buildEmbeddingRequest(model, { ...input, dimensions: 768 }), {
+      model: id, texts: input.texts, input_type: "search_document", embedding_types: ["float"], output_dimension: 768,
+    });
+    assert.equal("output_dimension" in buildEmbeddingRequest(model, input), false);
+    const response = { embeddings: { float: [Array<number>(2048).fill(0)] } };
+    assert.equal(parseEmbeddingResult(response, model, input, 1).dimensions, 2048);
+  }
 });
 
 test("リランクと意思決定の公開モデル・要求上限を正本から引き継ぎ、応答モデル名と配備名を分ける", () => {
   const rerank = getRerankModels();
   const rerankSource = sourceDefinitions().find((item) => item.name === "cohere-inference-v1");
   const limits = rerankSource.authorization.operationConstraints.rerank;
+  assert.deepEqual(rerank.map((model) => model.id), [
+    "Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro", "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro",
+  ]);
   assert.deepEqual(rerank.map((model) => model.id), limits.allowedModels);
   for (const model of rerank) {
     assert.equal(model.path, `/${rerankSource.path}/rerank`);
@@ -150,19 +168,22 @@ test("リランクと意思決定の公開モデル・要求上限を正本か�
     assert.equal(model.minTopN, limits.integerLimits?.top_n?.minimum ?? 1);
     assert.equal(model.maxTopN, limits.integerLimits?.top_n?.maximum ?? Number.MAX_SAFE_INTEGER);
     assert.equal(model.maxRequestBytes, limits.maxRequestBytes);
+    const input = defaultRerankInput(model);
+    assert.deepEqual(buildRerankRequest(model, input), { model: model.id, query: input.query, documents: input.documents, top_n: input.topN });
   }
   const decision = getDecisionModels();
   const decisionSource = sourceDefinitions().find((item) => item.name === "microsoft-decision-v1");
+  assert.deepEqual(decision.map((model) => model.id), ["decision-1.1"]);
   assert.deepEqual(decision.map((model) => model.id), decisionSource.authorization.operationConstraints.systemone.allowedModels);
   assert.equal(decision[0].path, `/${decisionSource.path}/systemone`);
   assert.equal(decision[0].maxRequestBytes, decisionSource.authorization.operationConstraints.systemone.maxRequestBytes);
-  assert.equal(decision[0].responseModel, "Microsoft-Decision-1");
+  assert.equal(decision[0].responseModel, "Microsoft-Decision-1.1");
   assert.ok(!JSON.stringify([...rerank, ...decision]).includes("backendAudience"));
 });
 
 test("画像の生成用一覧へ編集操作を混ぜず、FLUXはモデルに一致する設定を使用する", () => {
   const models = getImageGenerationModels();
-  assert.equal(models.length, 5);
+  assert.equal(models.length, 7);
   assert.equal(new Set(models.map((model) => model.id)).size, models.length);
   for (const model of models) {
     const source = sourceDefinitions().find((item) => item.name === model.apiId);

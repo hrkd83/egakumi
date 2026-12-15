@@ -15,7 +15,7 @@ test("初回は公開カタログ順でモデルを選び、対応する既定�
 
 test("各カテゴリは正本順を維持し、単一モデルや同世代の種類に架空の世代を付けない", () => {
   assert.equal(resolveInitialModel(getEmbeddingModels().filter((model) => model.providerId === "openai"))?.id, "text-embedding-3-small");
-  assert.equal(resolveInitialModel(getEmbeddingModels().filter((model) => model.providerId === "cohere"))?.id, "embed-v-4-0");
+  assert.equal(resolveInitialModel(getEmbeddingModels().filter((model) => model.providerId === "cohere"))?.id, "Cohere-Embed-V5-Fast");
   assert.equal(resolveInitialModel(getImageGenerationModels().filter((model) => model.providerId === "openai"))?.id, "gpt-image-2.5-flare");
   assert.equal(resolveInitialModel(getImageGenerationModels().filter((model) => model.providerId === "black-forest-labs"))?.id, "FLUX.2-flex");
   assert.equal(resolveInitialModel(getSpeechModels().filter((model) => model.providerId === "openai"))?.id, "gpt-transcribe");

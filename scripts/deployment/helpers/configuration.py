@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     __package__ = "deployment.helpers"
 
 from .catalog_descriptions import with_catalog_descriptions
-from .log_privacy import ARCHIVE_CONTAINERS
+from .log_privacy import ARCHIVE_CONTAINERS, foundry_audit_collectors
 from .apim_naming import apim_instance_id
 from .key_vault_naming import apim_vault_name
 from .apim_input_contract import validate_input_contract
@@ -66,7 +66,7 @@ QUERY_OBSERVATION_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}\Z")
 TOP_KEYS = {
     "$schema", "$comment", "capacityProfile",
     "schemaVersion", "productName", "environmentName", "subscriptionId",
-    "tenantId", "location", "foundryLocation", "tags", "network",
+    "tenantId", "location", "documentIntelligenceLocation", "foundryLocations", "tags", "network",
     "services", "gateway", "management", "monitoring", "certificate", "authorization",
     "apiDefinitions", "publishApis", "credentialProviders", "portal", "credentialBroker", "portalAuthentication", "sqlAdministration", "codex",
 }
@@ -81,7 +81,7 @@ PARAMETER_KEYS = {
     "$schema", "$comment", "configFile", "schemaVersion", "productName", "capacity",
     "environmentName", "subscriptionId", "tenantId", "services", "gateway",
     "management", "monitoring", "certificate",
-    "credentialProviders", "portal", "sqlAdministration", "codex", "network", "location", "foundryLocation", "tags",
+    "credentialProviders", "portal", "sqlAdministration", "codex", "network", "location", "documentIntelligenceLocation", "foundryLocations", "tags",
 }
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
 # VNet・Firewall DNSとNSG初期集合はBicep内で固定し、公開入力では変更しません。
@@ -101,6 +101,7 @@ RETIRED_FIREWALL_INPUTS = {
     "apimAllowedFqdns", "managementAllowedFqdns",
 }
 PARAMETER_SECTION_KEYS = {
+    "foundryLocations": set(FOUNDRY_ACCOUNT_KEYS),
     "portal": {"publicHostName", "authentication", "apiAuthentication"},
     "codex": {"clientId"},
     "network": PARAMETER_NETWORK_IP_KEYS,
@@ -123,7 +124,7 @@ PARAMETER_GATEWAY_NESTED_KEYS = {
 }
 PARAMETER_OWNED_PATHS = (
     *((key,) for key in ("schemaVersion", "productName", "environmentName", "subscriptionId", "tenantId",
-                         "location", "foundryLocation", "tags",
+                         "location", "documentIntelligenceLocation", "foundryLocations", "tags",
                          )),
     *(("network", key) for key in PARAMETER_NETWORK_IP_KEYS),
     *(("network", "firewall", key) for key in PARAMETER_FIREWALL_KEYS),
@@ -1117,12 +1118,17 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         sql = _object(c["sqlAdministration"], "sqlAdministration", PARAMETER_SECTION_KEYS["sqlAdministration"])
         sql["entraDbaGroupId"] = _guid(sql.get("entraDbaGroupId"), "sqlAdministration.entraDbaGroupId")
         _string(sql.get("entraDbaGroupName"), "sqlAdministration.entraDbaGroupName", maximum=128)
-    for key in ("location", "foundryLocation"):
+    for key in ("location", "documentIntelligenceLocation"):
         # 配置先は企業のデータ所在地・利用枠に関わるため、暗黙の別地域へ配備しません。
         value = c.get(key)
         if not isinstance(value, str) or not REGION.fullmatch(value):
             _fail(key, "must be an Azure region code")
         c[key] = value
+    locations = _object(c.get("foundryLocations"), "foundryLocations", PARAMETER_SECTION_KEYS["foundryLocations"])
+    for key in FOUNDRY_ACCOUNT_KEYS:
+        value = locations.get(key)
+        if not isinstance(value, str) or not REGION.fullmatch(value):
+            _fail(f"foundryLocations.{key}", "must be an Azure region code")
     # 名前は「種類-環境名-製品名」で一貫して派生させます。世界で一意な名前も
     # 勝手に切り詰めず、名前の最も厳しい制約を構築前にまとめて確認します。
     # 環境名4文字、区切り1文字、製品名12文字でstemは最大17文字です。
@@ -1858,6 +1864,7 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     result.pop("$schema", None)
     result.pop("$comment", None)
     result.pop("codex", None)
+    result["foundryAuditCollectors"] = foundry_audit_collectors(result)
     from .credential_pools import physical_providers, logical_profiles, broker_session_settings
     result["credentialPhysicalProviders"] = physical_providers(result)
     result["credentialProfiles"] = logical_profiles(result)

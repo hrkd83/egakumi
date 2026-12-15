@@ -20,7 +20,8 @@
     "monitoring",
     "certificate",
     "location",
-    "foundryLocation",
+    "documentIntelligenceLocation",
+    "foundryLocations",
     "tags",
     "portal"
   ],
@@ -427,10 +428,22 @@
       "pattern": "^[a-z][a-z0-9]+$",
       "description": "主要ネットワーク・APIM等を配置するAzureリージョン。"
     },
-    "foundryLocation": {
+    "documentIntelligenceLocation": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9]+$",
-      "description": "Foundryとモデルを配置するAzureリージョン。利用枠・モデル提供地域を確認します。"
+      "description": "Document Intelligenceと共通のFoundry監査Storageを配置するAzureリージョン。"
+    },
+    "foundryLocations": {
+      "type": "object",
+      "description": "4つのFoundryアカウントとプロジェクトそれぞれのAzureリージョン。",
+      "additionalProperties": false,
+      "required": ["foundryLanguage", "foundryAudio", "foundryCreative", "foundryWorkflow"],
+      "properties": {
+        "foundryLanguage": {"type": "string", "pattern": "^[a-z][a-z0-9]+$"},
+        "foundryAudio": {"type": "string", "pattern": "^[a-z][a-z0-9]+$"},
+        "foundryCreative": {"type": "string", "pattern": "^[a-z][a-z0-9]+$"},
+        "foundryWorkflow": {"type": "string", "pattern": "^[a-z][a-z0-9]+$"}
+      }
     },
     "tags": {
       "type": "object",

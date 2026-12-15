@@ -310,6 +310,7 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
              mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
              mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
              mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "_verify_existing_foundry_locations") as verify_regions, \
              mock.patch.object(lifecycle, "_verify_acme_dns"), \
              mock.patch.object(lifecycle, "run", return_value={"registrationState": "Registered"}), \
              mock.patch.object(lifecycle, "ensure_host_encryption", side_effect=lifecycle.DeploymentError("EncryptionAtHost pending")), \
@@ -317,7 +318,9 @@ class HostEncryptionHookIntegrationTests(unittest.TestCase):
              mock.patch.object(lifecycle, "deploy_monitoring") as deploy:
             with self.assertRaisesRegex(lifecycle.DeploymentError, "EncryptionAtHost"):
                 lifecycle.preprovision(self.config)
-        arm.assert_not_called()
+        arm.assert_called_once_with(self.config)
+        verify_regions.assert_called_once_with(self.config, arm.return_value)
+        arm.return_value.request.assert_not_called()
         deploy.assert_not_called()
 
     def test_preprovision_leaves_generated_inputs_when_environment_is_locked(self):

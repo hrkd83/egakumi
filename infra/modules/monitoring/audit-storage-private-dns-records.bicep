@@ -4,22 +4,18 @@ targetScope = 'resourceGroup'
 
 param privateDnsZoneId string
 param auditStorage object
+param collectorKeys string[] = ['collectPlatform', 'collectFoundry']
 
 resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' existing = {
   name: last(split(privateDnsZoneId, '/'))
 }
 
-resource platformRecord 'Microsoft.Network/privateDnsZones/A@2024-06-01' existing = {
+resource records 'Microsoft.Network/privateDnsZones/A@2024-06-01' existing = [for key in collectorKeys: {
   parent: zone
-  name: auditStorage.collectPlatform.name
-}
+  name: auditStorage[key].name
+}]
 
-resource foundryRecord 'Microsoft.Network/privateDnsZones/A@2024-06-01' existing = {
-  parent: zone
-  name: auditStorage.collectFoundry.name
-}
-
-output recordPrivateIps object = {
-  collectPlatform: map(platformRecord.properties.aRecords, record => record.ipv4Address)
-  collectFoundry: map(foundryRecord.properties.aRecords, record => record.ipv4Address)
-}
+output recordRows array = [for (key, index) in collectorKeys: {
+  key: key
+  addresses: map(records[index].properties.aRecords, record => record.ipv4Address)
+}]

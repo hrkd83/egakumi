@@ -2,7 +2,7 @@
 
 [3環境の初期配備値](../environment-capacity.md)
 
-初期配備の候補33件は、`apps/foundry/models.json` の `common.services.modelDeployments` で配備名・モデル名・形式・配備先を管理する。Foundry の個別配備は `prod`・`stg`・`dev` 共通で、対象サブスクリプションと `foundryLocation` の `AIServices`／`S0` カタログを照会する。標準の新規配備には `GlobalStandard` の最新 GA 版と `NoAutoUpgrade` を使う。処理場所の範囲は Global Standard の仕様に従う。 [Foundryのモデル設定](../../../../apps/foundry/models.json) · [Microsoftの配備種別](https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/deployment-types)
+初期配備の候補38件は、`apps/foundry/models.json` の `common.services.modelDeployments` で配備名・モデル名・形式・配備先を管理する。Foundry の個別配備は `prod`・`stg`・`dev` 共通で、モデルが属するアカウントのリージョンを `foundryLocations` から解決し、そのリージョンの `AIServices`／`S0` カタログを照会する。標準の新規配備には `GlobalStandard` の最新 GA 版と `NoAutoUpgrade` を使う。処理場所の範囲は Global Standard の仕様に従う。 [Foundryのモデル設定](../../../../apps/foundry/models.json) · [Microsoftの配備種別](https://learn.microsoft.com/azure/ai-foundry/foundry-models/concepts/deployment-types)
 
 新規配備の対象は、カタログで `GenerallyAvailable` と確認でき、モデルの推論・`GlobalStandard` の提供が終了していない版。対象の版が1つならその版を採用し、複数なら日付形式は日付順、整数形式は数値順で選ぶ。採用できる版を確認できない新規候補は理由を記録して見送る。 [Foundryのライフサイクル](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements#programmatic-methods-to-check-model-lifecycle-and-deprecation) · [Azureのモデル一覧](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/models/list#accountmodel)
 
@@ -16,9 +16,9 @@ Foundry の個別配備では、正常な同名の `GlobalStandard` 配備を照
 | --- | --- | --- | --- |
 | 言語 | `foundryLanguage` | `aif-<stem>-language` | 17件。Chat Completions、Responses、組み込みのテキストPII。Claude Messagesは手動追加 |
 | 音声 | `foundryAudio` | `aif-<stem>-audio` | 5件。Live、Realtime、文字起こし。SpeechとVoice LiveのサービスAPIも接続 |
-| クリエイティブ | `foundryCreative` | `aif-<stem>-creative` | 5件。GPT Image・FLUXによる画像の生成・編集 |
-| 検索・判定 | `foundryWorkflow` | `aif-<stem>-workflow` | 6件。Embedding 3件、Rerank 2件、Decision 1件 |
-| 文書解析 | `documentIntelligence` | `di-<stem>` | モデル配備0件。専用のDocument Intelligence（`FormRecognizer` `S0`）で事前構築済みのOCR・レイアウト解析を提供 |
+| クリエイティブ | `foundryCreative` | `aif-<stem>-creative` | 7件。GPT Image・FLUXで画像を生成し、対応モデルは編集にも使う |
+| 検索・判定 | `foundryWorkflow` | `aif-<stem>-workflow` | 9件。Embedding 4件、Rerank 4件、Decision 1件 |
+| 文書解析 | `documentIntelligence` | `di-<stem>` | `documentIntelligenceLocation` に専用のDocument Intelligence（`FormRecognizer` `S0`）を置き、事前構築済みのOCR・レイアウト解析を提供 |
 
 `<stem>` は `<環境名>-<製品名>`。Document Intelligence には Azure の推奨略称 `di` を付ける。各 Foundry アカウントには `proj-<stem>-<用途>` を作り、新しい Foundry ポータルでは対応するプロジェクトから開く。Private Endpointは `pe-<stem>-foundry-<用途>` とし、用途には `language`、`audio`、`creative`、`workflow`、`document` が入る。各NICはPrivate Endpoint名に `-nic` を付ける。 [Azure の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations) · [Foundryとプロジェクトの配置](../../../operations/foundry.md#foundryとプロジェクトの配置)
 
