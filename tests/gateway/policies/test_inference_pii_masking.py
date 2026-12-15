@@ -372,12 +372,7 @@ class InferencePiiMaskingTests(unittest.TestCase):
         unsupported = {
             "invalid-request-json": (400, {**sample, "body": "{"}),
             "compressed": (415, {**sample, "contentEncoding": "gzip"}),
-            "attached-image": (415, {**sample, "body": json.dumps({"input": [{"role": "user", "content": [
-                {"type": "input_image", "image_url": "https://example.com/image.png"}
-            ]}]})}),
-            "image-prompt-with-media": (415, {"profile": "prompt", "body": json.dumps({
-                "prompt": "Name synthetic picture", "input_image": "https://example.com/image.png"
-            })}),
+            "non-json": (415, {**sample, "contentType": "text/plain"}),
         }
         cases = ({name: (status, {**sample, "reply": name}) for name, status in broker_failures.items()}
                  | unsupported)
@@ -418,18 +413,33 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertEqual(documents[1]["text"], first[-256:] + "😀" + "b" * 200)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
-    def test_unsupported_content_and_misaligned_spans_stop_the_request(self):
-        bodies = {"unknown": {"input": [{"type": "future_tool_call", "payload": "Name"}]},
-                  "unknown-envelope": {"input": "Name", "new_text_field": "Name"},
-                  "unknown-tool": {"input": "Name", "tools": [{"type": "future_search", "data": "Name"}]},
-                  "unknown-part": {"input": [{"type": "message", "content": [{"type": "new_media", "text": "Name"}]}]},
-                  "unknown-field": {"input": [{"type": "message", "content": [{"type": "input_text", "extra": "Name"}]}]},
-                  "split-surrogate": {"input": "ab😀def"}}
-        result = run_masking([{"name": name, "profile": "responses", "body": json.dumps(body),
-                               "spans": [{"offset": 3, "length": 1}]} for name, body in bodies.items()])
-        for name in bodies:
-            self.assertEqual(result[name]["status"], 502 if name == "split-surrogate" else 415)
-            self.assertNotIn("output", result[name])
+    def test_misaligned_spans_stop_the_request(self):
+        sample = {"name": "split-surrogate", "profile": "responses", "body": json.dumps({"input": "ab😀def"}),
+                  "spans": [{"offset": 3, "length": 1}]}
+        result = run_masking([sample])[sample["name"]]
+        self.assertEqual(result["status"], 502)
+        self.assertNotIn("output", result)
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_known_text_is_masked_with_new_fields_and_opaque_parts_present(self):
+        parts = [
+            {"type": "input_text", "text": "Name check", "extra": {"text": "Name metadata"}},
+            {"type": "encrypted_content", "encrypted_content": "synthetic-opaque"},
+            {"type": "input_image", "image_url": "https://example.com/image.png"},
+            {"type": "new_text_part", "text": "Name additional"},
+        ]
+        item = {"type": "agent_message", "author": "/root", "recipient": "/root/fixture", "content": parts}
+        request = {"input": [item], "new_setting": {"text": "Name metadata"},
+                   "tools": [{"type": "new_tool", "description": "Name description", "data": "Name metadata"}]}
+        observed = run_masking([{"name": "mixed", "profile": "responses", "body": json.dumps(request),
+                                 "reply": "marker-only"}])["mixed"]
+        self.assertEqual(observed["status"], 200)
+        self.assertEqual([doc["text"] for doc in observed["brokerRequest"]["documents"]],
+                         ["Name check", "Name additional", "Name description"])
+        expected = {**request, "input": [{**item, "content": [{**parts[0], "text": "**** check"},
+                    *parts[1:3], {**parts[3], "text": "**** additional"}]}],
+                    "tools": [{**request["tools"][0], "description": "**** description"}]}
+        self.assertEqual(observed["output"], expected)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_native_tool_discovery_and_search_history_inspect_text_and_preserve_structure(self):
@@ -448,7 +458,7 @@ class InferencePiiMaskingTests(unittest.TestCase):
              "content": [{"type": "input_text", "text": "Name answer"}]},
         ]}
         sample = lambda name, body: {"name": name, "profile": "responses", "body": json.dumps(body)}
-        bad = [
+        passthrough = [
             {"input": [{"type": "message", "parameters": {"title": "Name field"}}]},
             {"input": [{"type": "message", "content": "Name", "data": {"role": "user"}}]},
             {"input": [{"role": "user", "content": "Name", "internal_chat_message_metadata_passthrough": {"payload": "Name"}}]},
@@ -461,7 +471,7 @@ class InferencePiiMaskingTests(unittest.TestCase):
             {"input": "Name", "functions": [{"name": "ok", "future_input": "Name"}]},
             {"input": "Name", "tools": [{"type": "namespace", "name": "test", "tools": [{"type": "unknown"}]}]},
         ]
-        result = run_masking([sample("valid", body)] + [sample(str(i), row) for i, row in enumerate(bad)])
+        result = run_masking([sample("valid", body)] + [sample(str(i), row) for i, row in enumerate(passthrough)])
         valid = result["valid"]
         self.assertEqual(valid["status"], 200)
         self.assertEqual(valid["output"]["client_metadata"]["fixture"], "**** metadata")
@@ -474,9 +484,12 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertEqual(history[2]["action"]["queries"], ["**** prior search"])
         self.assertEqual(history[3]["content"][0]["text"], "**** answer")
         self.assertEqual(history[3]["internal_chat_message_metadata_passthrough"]["turn_id"], "synthetic-turn")
-        for i in range(len(bad)):
-            self.assertEqual(result[str(i)]["status"], 415, i)
-            self.assertNotIn("brokerRequest", result[str(i)])
+        for i, row in enumerate(passthrough):
+            with self.subTest(case=i):
+                self.assertEqual(result[str(i)]["status"], 200)
+                if i in {0, 3, 4, 5}:
+                    self.assertNotIn("brokerRequest", result[str(i)])
+                    self.assertEqual(result[str(i)]["output"], row)
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_exact_simple_iso_text_and_trusted_principal_are_sent(self):
