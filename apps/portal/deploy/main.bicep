@@ -18,8 +18,9 @@ param apiAuthentication object = {}
 param clientId string
 param tenantId string
 param publicOrigin string
-@description('Gateway.InvokeのBearer試用に使う公開Gatewayの固定HTTPSオリジンです。')
+@description('PortalのAPI試用に使う公開Gatewayの固定HTTPSオリジンです。')
 param gatewayOrigin string
+param gatewayKeyHeader string = 'api-key'
 param modelAvailability string
 param networkResourceGroup string
 param portalPrefix string
@@ -93,6 +94,7 @@ module application 'application.bicep' = if (deployApplication) {
     tenantId: tenantId
     publicOrigin: publicOrigin
     gatewayOrigin: gatewayOrigin
+    gatewayKeyHeader: gatewayKeyHeader
     modelAvailability: modelAvailability
     authIdentity: authIdentity
     apiAuthentication: apiAuthentication

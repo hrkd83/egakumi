@@ -90,7 +90,7 @@ export function GraphToolPanel({ text, locale, gatewayOrigin }: { text: GraphToo
   const result = state.result;
   const settings = <div className="space-y-5">
     <section className="space-y-5">
-      <TryAuthenticationControl model={authentication} locale={locale} />
+      <TryAuthenticationControl model={authentication} locale={locale} keyTestTarget="graph" disabled={running || reauthenticating} />
       <div className="space-y-2 rounded-lg border border-border bg-white p-3"><h3 className="flex items-center gap-2 text-xs font-semibold"><Code2 className="size-4 text-primary" />{text.fixedRequest}</h3><p className="break-all font-mono text-xs leading-6"><span className="mr-2 font-semibold text-primary">GET</span>{gatewayOrigin ?? "https://gateway.example.com"}{GRAPH_TOOL_PATH}</p><p className="text-xs leading-6 text-muted-foreground">{text.fixedNote}</p></div>
       <div className="flex flex-wrap items-center justify-between gap-3"><p className="max-w-xl text-xs leading-6 text-muted-foreground">{text.loginNote}</p><Button type="button" size="sm" disabled={!authentication.credential || !gatewayOrigin || running || reauthenticating} onClick={() => { void execute(); }}>{running ? <LoaderCircle className="size-4 animate-spin" /> : <Play className="size-4" />}{running ? text.running : text.execute}</Button></div>
     </section>

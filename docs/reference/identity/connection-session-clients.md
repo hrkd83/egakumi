@@ -31,7 +31,7 @@ rotationCommitAttempted          確定要求を送る前に保存する試行�
 
 ## Next.js / Node.js
 
-購読キーで本人接続を使うクライアントは、このページの開始・完了確認・更新・失効の契約をバックエンドに実装します。PortalはBearerを使うため、購読キー向けのTypeScript参照実装は現在のPortal資材に含まれません。Gateway.Invokeを利用できるアプリは、OAuthで取得した本人のトークンを送信してGraphのOBO経路を利用できます。
+購読キーで本人接続を使うクライアントは、このページの開始・完了確認・更新・失効の契約をバックエンドに実装します。Portalの「試す」は `Gateway.Invoke` を持つ本人のBearerでGraphのOBO経路を使います。手入力の購読キーで行う接続テストでは、Graph の `409 ConnectionRequired` を受けると本人接続が必要なことを表示します。本人接続の開始とセッション更新は、この契約を実装したアプリで行います。 [Portalの購読キーの接続テスト](../../../apps/portal/README.md#購読キーの接続テスト)
 
 ## FastAPI / Python
 

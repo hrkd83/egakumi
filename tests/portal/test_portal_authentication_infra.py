@@ -292,6 +292,7 @@ class PortalAuthenticationBicepTests(unittest.TestCase):
             'PORTAL_SQL_AUTH': "'managed-identity'",
             'PORTAL_CANONICAL_SQL_SERVER': "parameters('sqlServer')", 'PORTAL_CANONICAL_SQL_DATABASE': "parameters('database')",
             'AZURE_CLIENT_ID': "parameters('runtimeIdentity').clientId", 'PORTAL_GATEWAY_URL': "parameters('gatewayOrigin')",
+            'PORTAL_GATEWAY_KEY_HEADER': "parameters('gatewayKeyHeader')",
             'PORTAL_AUTH_IDENTITY_CLIENT_ID': "parameters('authIdentity').clientId",
         }.items():
             self.assertIn("'" + name + "', " + expression, environment)

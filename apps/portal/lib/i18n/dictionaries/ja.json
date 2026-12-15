@@ -1,4 +1,29 @@
 {
+  "connectionTest": {
+    "button": "購読キーをテスト",
+    "title": "購読キーの接続テスト",
+    "description": "接続先を選び、手元の購読キーで Gateway にリクエストを送信します。",
+    "close": "閉じる",
+    "target": "テストする API",
+    "responses": "Responses",
+    "graph": "Microsoft Graph",
+    "responsesHint": "モデルに短いテスト入力を1件送信します。",
+    "graphHint": "本人プロフィールを要求し、接続結果だけを表示します。",
+    "key": "購読キー",
+    "placeholder": "購読キーを貼り付け",
+    "clear": "入力を消去",
+    "privacy": "キーは送信時に入力欄から消去され、Portal に保存されません。",
+    "submit": "接続をテスト",
+    "testing": "接続を確認中…",
+    "success": "接続できました",
+    "sign_in_required": "キーは受理されました。Graph を利用するには、この購読に本人接続が必要です。",
+    "rejected": "接続が拒否されました。キーが有効か、選んだ API が購読の対象かを確認してください。",
+    "rate_limited": "呼び出し上限に達しました。時間をおいてもう一度お試しください。",
+    "unavailable": "接続を確認できませんでした。時間をおいてもう一度お試しください。",
+    "invalid": "キーまたは接続先を確認して、もう一度お試しください。",
+    "portal_sign_in_required": "Portal のセッションが終了しました。もう一度サインインしてください。",
+    "network": "通信が中断されました。接続を確認してもう一度お試しください。"
+  },
   "common": {
     "search": "検索",
     "language": "言語",
@@ -35,6 +60,7 @@
     "mockBadge": "デザインプレビュー"
   },
   "modelGateway": {
+    "tryModel": "試す",
     "description": "テキスト、画像、音声まで。用途と提供元を選び、共通のゲートウェイからAIモデルを利用できます。",
     "connected": "APIM経由で実行",
     "categories": { "text": "テキスト生成", "embeddings": "埋め込み", "image": "画像生成", "speech": "音声 STT／TTS", "realtime": "リアルタイム音声", "rerank": "リランク", "decision": "意思決定" },

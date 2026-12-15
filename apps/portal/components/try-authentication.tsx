@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { z } from "zod";
+import { CircleCheck, LoaderCircle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SubscriptionTestButton } from "@/components/subscription-connection-test";
+import type { SubscriptionTestTarget } from "@/lib/api-auth/subscription-test-contract";
 import { startPortalApiAuthorization } from "@/lib/api-auth/browser";
 import type { TryCredential } from "@/lib/api-auth/try-credential";
 import type { Locale } from "@/lib/i18n/config";
@@ -60,8 +63,8 @@ export function useTryAuthentication() {
 }
 
 /** 試用に必要なBearer接続の開始、追加認証、解除を提供します。 */
-export function TryAuthenticationControl({ model, locale, disabled = false, onDisconnect }: {
-  model: ReturnType<typeof useTryAuthentication>; locale: Locale; disabled?: boolean; onDisconnect?: () => void;
+export function TryAuthenticationControl({ model, locale, disabled = false, onDisconnect, keyTestTarget }: {
+  model: ReturnType<typeof useTryAuthentication>; locale: Locale; disabled?: boolean; onDisconnect?: () => void; keyTestTarget?: SubscriptionTestTarget;
 }) {
   const { store, selection } = model;
   const labels = messages[locale];
@@ -85,13 +88,16 @@ export function TryAuthenticationControl({ model, locale, disabled = false, onDi
   }
 
   const updating = disabled || selection.submitting;
-  if (selection.status === "loading") return null;
-  return <fieldset className="mb-3 space-y-2">
-    <legend className="text-sm font-medium">{labels.label}</legend>
+  return <fieldset className="mb-3 min-w-0 rounded-xl border border-border bg-linear-to-br from-accent/60 to-card px-3.5 pt-2 pb-1.5">
+    <legend className="px-1 text-xs font-semibold text-primary">{labels.label}</legend>
+    <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
+      <ShieldCheck className="size-4 text-primary" aria-hidden="true" />Microsoft Entra
+      {selection.status === "loading" && <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />}
+    </div>
     <div className="flex flex-wrap items-center gap-2">
       {selection.status === "disabled" && <span role="status" className="text-sm text-muted-foreground">{labels.disabled}</span>}
       {selection.status === "connected" && <>
-        <span role="status" className="text-sm text-muted-foreground">{labels.connected}</span>
+        <span role="status" className="inline-flex w-full items-center gap-1.5 text-sm text-primary"><CircleCheck className="size-3.5" aria-hidden="true" />{labels.connected}</span>
         <Button type="button" variant="outline" size="sm" disabled={updating} onClick={disconnect}>{labels.disconnect}</Button>
         <Button type="button" variant="outline" size="sm" disabled={updating} onClick={start}>{labels.renew}</Button>
       </>}
@@ -103,5 +109,6 @@ export function TryAuthenticationControl({ model, locale, disabled = false, onDi
         </Button>}
       {selection.error && <span role="alert" className="text-sm text-destructive">{labels.failed}</span>}
     </div>
+    <div className="mt-2 border-t border-border pt-1"><SubscriptionTestButton initialTarget={keyTestTarget} disabled={updating} /></div>
   </fieldset>;
 }

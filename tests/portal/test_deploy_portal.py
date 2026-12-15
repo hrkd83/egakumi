@@ -144,6 +144,9 @@ class PortalDeploymentTests(unittest.TestCase):
         self.assertEqual(values['sqlServer'], 'sql-test-sample.database.windows.net')
         self.assertEqual(values['publicOrigin'], 'https://portal.example.com')
         self.assertEqual(values['gatewayOrigin'], 'https://gateway.example.com')
+        self.assertEqual(values['gatewayKeyHeader'], 'api-key')
+        config['gateway']['authentication']['subscriptionKeyHeader'] = 'x-fixture-key'
+        self.assertEqual(portal.deployment_inputs(config, state)['gatewayKeyHeader'], 'x-fixture-key')
         self.assertEqual(values['networkResourceGroup'], 'rg-test-sample-nw')
         self.assertEqual(values['portalPrefix'], config['network']['subnetPrefixes']['portal'])
         self.assertFalse(values['deployApplication'])

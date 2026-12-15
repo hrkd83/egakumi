@@ -3,13 +3,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bot, BookOpen, ChevronRight, CircleHelp, Cpu, Globe2, Menu, Wrench, X } from "lucide-react";
+import { Bot, ChevronRight, CircleHelp, Cpu, Globe2, Menu, Wrench, X } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { GuideDialog } from "@/components/guide-dialog";
 import { AccountMenu } from "@/components/account-menu";
+import { ConnectionTestCopy, SubscriptionTestButton } from "@/components/subscription-connection-test";
 import type { PortalAccount } from "@/lib/auth-session";
 import { usePortalStore } from "@/components/portal-store-provider";
 import type { Gateway } from "@/lib/catalog";
@@ -48,16 +49,11 @@ function Sidebar({ locale, dictionary, gateway }: Omit<ShellProps, "children">) 
         </span>
       </Link>
 
-      <div className="mb-8 flex items-center gap-2.5 border-y border-border px-2 py-4">
-        <BookOpen className="size-5 shrink-0 text-primary" />
-        <div className="min-w-0"><p className="text-sm font-semibold">API Documentation</p><p className="mt-0.5 text-xs text-muted-foreground">{locale === "ja" ? "使い方・仕様・実行例" : "Guides, reference & examples"}</p></div>
-      </div>
-
-      <p className="mb-3 px-3 text-xs font-semibold tracking-[.18em] text-muted-foreground">SERVICES</p>
+      <p className="mb-2 border-t border-border px-3 pt-5 text-xs font-semibold text-muted-foreground">{dictionary.common.serviceNavigation}</p>
       <nav aria-label={dictionary.common.serviceNavigation} className="space-y-1.5">
         {navigation.map(({ id, label, icon: Icon }) => (
-          <Link key={id} href={`/${locale}/${id}`} onClick={resetFilters} aria-current={gateway === id ? "page" : undefined} className={`nav-item flex h-12 items-center gap-3 rounded-lg px-3 text-sm font-medium ${gateway === id ? "bg-primary/9 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
-            <Icon className="size-[18px] shrink-0" strokeWidth={1.7} />
+          <Link key={id} href={`/${locale}/${id}`} onClick={resetFilters} aria-current={gateway === id ? "page" : undefined} className={`nav-item flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${gateway === id ? "bg-[#0d514b] text-white shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-primary"}`}>
+            <span className={`grid size-7 shrink-0 place-items-center rounded-lg ${gateway === id ? "bg-white/12" : "bg-secondary"}`}><Icon className="size-4" strokeWidth={1.7} aria-hidden="true" /></span>
             <span>{dictionary.navigation[label]}</span>
             {gateway === id && <ChevronRight className="ml-auto size-3.5" />}
           </Link>
@@ -98,16 +94,17 @@ export function PortalShell({ children, ...props }: ShellProps) {
   }
 
   return (
-    <div className="portal-layout">
+    <ConnectionTestCopy value={dictionary.connectionTest}><div className="portal-layout">
       <aside className="portal-sidebar hidden lg:block"><Sidebar {...props} /></aside>
       <div className="min-w-0">
-        <header className="portal-topbar flex items-center justify-between gap-4 border-b border-border bg-white px-5 lg:px-9">
+        <header className="portal-topbar sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-border bg-white/95 px-3 backdrop-blur-md sm:px-6 lg:px-9">
           <div className="flex min-w-0 items-center gap-3">
             <Button ref={mobileMenuButtonRef} variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNavOpen(true)} aria-label={dictionary.common.openMenu}><Menu className="size-5" /></Button>
-            <span className="hidden text-sm text-muted-foreground sm:block">egakumi</span><ChevronRight className="hidden size-3.5 text-muted-foreground/60 sm:block" />
-            <span className="truncate text-xs font-medium">{dictionary.catalog.titles[gateway]}</span>
+            <span className="hidden text-sm text-muted-foreground sm:block">{dictionary.common.docs}</span><ChevronRight aria-hidden="true" className="hidden size-3.5 text-muted-foreground/60 sm:block" />
+            <span className="truncate text-sm font-semibold">{dictionary.catalog.titles[gateway]}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-3 sm:gap-5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-4">
+            <SubscriptionTestButton key={pathname} compact initialTarget={gateway === "tools" ? "graph" : "responses"} />
             <div className="flex items-center gap-1.5 text-muted-foreground"><Globe2 className="hidden size-4 sm:block" /><Select value={locale} onValueChange={changeLanguage}><SelectTrigger className="w-24 border-none bg-transparent text-xs shadow-none" aria-label={dictionary.common.language}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ja">日本語</SelectItem><SelectItem value="en">English</SelectItem></SelectContent></Select></div>
             <span className="h-6 w-px bg-border" />
             <AccountMenu account={props.account} locale={locale} dictionary={dictionary} />
@@ -122,6 +119,6 @@ export function PortalShell({ children, ...props }: ShellProps) {
           <Sidebar {...props} />
         </SheetContent>
       </Sheet>
-    </div>
+    </div></ConnectionTestCopy>
   );
 }

@@ -1,4 +1,29 @@
 {
+  "connectionTest": {
+    "button": "Test a subscription key",
+    "title": "Test a subscription key",
+    "description": "Choose an API and send a request to the Gateway with your subscription key.",
+    "close": "Close",
+    "target": "API to test",
+    "responses": "Responses",
+    "graph": "Microsoft Graph",
+    "responsesHint": "Sends one short test prompt to a model.",
+    "graphHint": "Requests your profile and shows only the connection result.",
+    "key": "Subscription key",
+    "placeholder": "Paste your subscription key",
+    "clear": "Clear input",
+    "privacy": "The key is cleared when sent. The Portal does not store it.",
+    "submit": "Test connection",
+    "testing": "Testing connection…",
+    "success": "Connection successful",
+    "sign_in_required": "Key accepted. Connect your account to this subscription to use Graph.",
+    "rejected": "Connection refused. Check that the key is active and covers the selected API.",
+    "rate_limited": "The request limit was reached. Wait a moment and try again.",
+    "unavailable": "The connection could not be verified. Wait a moment and try again.",
+    "invalid": "Check the key and the selected API, then try again.",
+    "portal_sign_in_required": "Your Portal session has ended. Sign in again to continue.",
+    "network": "The request was interrupted. Check your connection and try again."
+  },
   "common": {
     "search": "Search",
     "language": "Language",
@@ -35,6 +60,7 @@
     "mockBadge": "Design preview"
   },
   "modelGateway": {
+    "tryModel": "Try it",
     "description": "From text and images to speech. Choose a capability and provider to access AI models through one gateway.",
     "connected": "Run through APIM",
     "categories": { "text": "Text generation", "embeddings": "Embeddings", "image": "Image generation", "speech": "Speech STT / TTS", "realtime": "Realtime audio", "rerank": "Rerank", "decision": "Decision" },
