@@ -8,7 +8,8 @@
 2. Gatewayの入口認証を確認し、利用する[Model Gateway](model-gateway-tests.md)と[Tool Gateway](tool-gateway-tests.md)を実行する。
 3. Portalのサインイン、サインアウト、BearerでのAPI試用とGraphの本人照合を確認する。 [Portal認証の受入](portal-authentication-tests.md)
 4. [WAF](waf-compatibility.md)、[アクセスログのクエリ保護](log-privacy.md)、[本文監査](../reference/audit/request-body-audit.md#azure受入)を、同じ試行の相関情報で照合する。
-5. 検証用購読とセッションを回収し、結果・未確認・対象外を記録する。
+5. 公開している通常HTTP・SSEに並行要求を送り、要求ごとの完了と監査本文を照合する。本番容量を検証する環境では、段階ごとの処理量、遅延、監査欠損を判定する。 [第14章の負荷試験](../setup/14-verify-deployment.md#gatewayと本文監査の負荷試験)
+6. 検証用購読とセッションを回収し、結果・未確認・対象外を記録する。
 
 実行時刻、実行した資材のrevision、適用範囲、応答状態、相関IDとログ参照は `.local/<environment>/evidence/` に保護保存します。資格情報と業務データを作業記録へ貼り付けません。環境変更や失敗条件の試験は隔離した検証環境で実施します。 [開発手順のテスト共通ルール](../../DEVELOPMENT.md#テストの共通ルール)
 

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useEffectEvent, type ReactNode } from "react";
 import { BookOpen, Braces, Play } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Locale } from "@/lib/i18n/config";
@@ -20,9 +20,31 @@ export function ApiDocumentationLayout({ locale, value, onValueChange, selection
   executable?: boolean;
 }) {
   const ja = locale === "ja";
+  // カタログからの直リンクとブラウザーの履歴移動で、同じ API の試用タブを開きます。
+  const followFragment = useEffectEvent((historyChange: boolean) => {
+    if (!executable || busy) return;
+    if (window.location.hash === "#try") onValueChange("response");
+    else if (historyChange && !window.location.hash) onValueChange("request");
+  });
+  useEffect(() => {
+    followFragment(false);
+    const onHashChange = () => followFragment(true);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  function selectTab(next: string) {
+    if (next !== "request" && next !== "schema" && next !== "response") return;
+    if (next !== "response" && window.location.hash === "#try") {
+      const url = new URL(window.location.href);
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
+    }
+    onValueChange(next);
+  }
   return <div className="api-documentation space-y-7">
     {selection && <div className="rounded-xl border border-border bg-white p-5 sm:p-6">{selection}</div>}
-    <Tabs value={value} onValueChange={(next) => { if (next === "request" || next === "schema" || next === "response") onValueChange(next); }} className="gap-7">
+    <Tabs id="try" value={value} onValueChange={selectTab} className="scroll-mt-20 gap-7">
       <TabsList variant="line" className="h-auto w-full flex-wrap justify-start gap-x-2 gap-y-2 border-b border-border p-0 sm:gap-x-5">
         <TabsTrigger value="request" disabled={busy} className="h-12 gap-2 px-1 text-sm"><BookOpen className="size-4" />{ja ? "使い方ガイド" : "Guide"}</TabsTrigger>
         <TabsTrigger value="schema" disabled={busy} className="h-12 gap-2 px-1 text-sm"><Braces className="size-4" />{ja ? "API仕様" : "API reference"}</TabsTrigger>

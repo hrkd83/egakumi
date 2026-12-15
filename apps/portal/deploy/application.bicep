@@ -14,6 +14,7 @@ param tenantId string
 param publicOrigin string
 @description('構築設定の公開ドメインから作る、Model Gatewayの固定HTTPSオリジンです。')
 param gatewayOrigin string
+param gatewayKeyHeader string
 param modelAvailability string
 param authIdentity object
 param apiAuthentication object = {}
@@ -44,6 +45,7 @@ var variables = union(apiAuthenticationVariables, {
   PORTAL_CANONICAL_SQL_DATABASE: database
   AZURE_CLIENT_ID: runtimeIdentity.clientId
   PORTAL_GATEWAY_URL: gatewayOrigin
+  PORTAL_GATEWAY_KEY_HEADER: gatewayKeyHeader
   PORTAL_MODEL_AVAILABILITY: modelAvailability
   EXPECTED_EGRESS_IP: expectedEgressIp
 })

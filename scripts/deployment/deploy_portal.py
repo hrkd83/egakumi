@@ -123,6 +123,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None, found
         'publicOrigin': 'https://' + config['portal']['publicHostName'],
         # 基盤の配備出力との一致を確認した公開ドメインを使い、共通購読キーは配備しません。
         'gatewayOrigin': gateway_origin,
+        'gatewayKeyHeader': config['gateway']['authentication'].get('subscriptionKeyHeader', 'api-key'),
         'networkResourceGroup': config['resourceGroupNames']['nw'],
         'portalPrefix': config['network']['subnetPrefixes']['portal'],
         'expectedEgressIp': portal.get('expectedEgressIp', ''),

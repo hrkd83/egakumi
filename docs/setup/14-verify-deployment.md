@@ -31,6 +31,7 @@ Foundry の `state/foundry-deployment.json` と、Gateway の配備結果で実�
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
 | PortalでのAPI試用 | API試用が有効な環境で、新しいPortalセッションの初回サインインからそのまま「試す」を実行する。本人のBearerで公開されている JSON・SSE・音声・MCP の代表APIを呼び、Graphで本人プロフィールを確認する。試用の接続情報がない既存セッションや追加認証では、同じアカウントで接続できることを確認する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
+| Portalでの購読キーの接続テスト | サインイン後に限定スコープのキーを手入力し、Responses または Graph の接続結果を確認する。無効なキーで拒否されること、Graph の `409 ConnectionRequired` が本人接続を必要とする状態として表示されることを確認する。 [Portal認証の受入条件](../testing/portal-authentication-tests.md#認証切替復旧試験) |
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
 
@@ -51,9 +52,18 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 | Event Hubsから監査Blobへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査 ID を照合し、合成 JSON の入出力を読み戻す。SSE を公開している場合は、配信の内容・連番・終端も読み戻す。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルの保持設定が適用されている。 |
 | 同じ環境での再開 | [基盤構築の再開手順](05-build-infra.md#本文監査の初回構築)に沿って配備し、既存のPE、Vault、APIMの参照と公開HTTPSを維持できる。既存のSecretを使う再実行で不要なSecretの版を作成しない。 |
 
-本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件) · [性能目標](../testing/gateway-capacity.md#azureでの受入目標)
+本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件)
 
 監査Blobの保持ポリシーは `prod` が `Locked` 2,557日、`stg` と `dev` が `Unlocked` 21日です。本番の保護試験では、合成Blobの上書きと削除を試し、Azureが `Locked` により拒否することを確認します。 [監査Blobの保持設定](../../infra/config/capacity/storage.json)
+
+## Gatewayと本文監査の負荷試験
+
+公開 Gateway に単発の合成要求を送り、正常応答、対象 API で有効な入力マスキング、監査 Blob の読み戻しを確認してから、一時権限の回収前に実施します。`dev` と通常の `stg` では、少数の要求を同時に送り、各要求が完了し、対応する監査本文を読み戻せることを確認します。本番容量を判定する対象は `prod` と、容量・バックエンド条件を `prod` に揃えた `stg` です。 [環境ごとの受入範囲](../reference/configuration/environment-capacity.md#環境ごとの役割)
+
+1. 対象環境の容量・クォータに合わせて試験時間、RPS、同時接続数の上限を決めます。Gateway の容量試験には合成バックエンドと負荷生成端末を用意します。実モデルの供給能力を調べる場合は、配備ごとの割当済みクォータの範囲で測ります。ローカルで中継を比較する場合は、監査の受信を模擬する YARP 試作を使います。 [YARP試作の試験手順](../../tests/audit/yarp/README.md#試験)
+2. 少数の HTTP 要求から始め、SSE を公開する環境では両方を混在させます。負荷生成端末の送信実績と同時接続の実数を確認しながら段階的に増やします。本番容量の受入では通常ピークを60分、その後に2倍の負荷を15分かけ、接続時間を延ばす条件と縮退時の余力も測ります。継続する 5xx、監査欠損、クォータ超過が見えた段階で増加を止め、原因を記録します。 [負荷の段階と暫定合格条件](../testing/gateway-capacity.md#azureでの受入目標)
+3. 各段階で通常 HTTP の完了時間と SSE の最初のイベントまでの時間、イベント間隔の p50・p95・p99、正常完了率、429・5xx・タイムアウト・意図した切断の件数を記録します。監査中継での滞留、Event Hubs の受理、Capture から索引・Blob までの遅れを確認し、合成本文と連番・終端を送信側と照合します。
+4. `.local/<environment>/evidence/` に、対象プロファイル、試験日時、経路、設定した負荷と実測値、段階ごとの合否・中断理由を保存します。本番容量は目標負荷で正常完了率99.9%以上、比較経路に対する追加遅延が規定内、説明できない監査欠損・重複が0件であることを含め、各受入目標で判定します。目標まで送信できなかった段階は未検証とし、再試験条件を記録します。
 
 ## 本文監査の短期ライフサイクル
 
