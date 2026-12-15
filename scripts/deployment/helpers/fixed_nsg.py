@@ -681,12 +681,23 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
             raise FixedNsgError('The owned Private Endpoint service connection is unverified')
         references = p.get('networkInterfaces'); addresses = []; seen_nics = set()
         if not isinstance(references, list) or not references: raise FixedNsgError('The owned endpoint NIC inventory is unavailable')
+        nic_prefix = nw + 'networkInterfaces/'
+        endpoint_name = pe_id.rsplit('/', 1)[-1]
+        # Azure can truncate the endpoint name to 43 characters when assigning a NIC.
+        generated_nic_prefix = f'(?:{re.escape(endpoint_name)}|{re.escape(endpoint_name[:43])})'
+        generated_nic_name = re.compile(
+            generated_nic_prefix + r'\.nic\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
+            re.IGNORECASE | re.ASCII,
+        )
         for reference in references:
             identity = reference.get('id') if isinstance(reference, dict) else None
-            nic_prefix = nw + 'networkInterfaces/'
-            if (not isinstance(identity, str) or not identity.casefold().startswith(nic_prefix.casefold())
-                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._()-]{0,79}', identity[len(nic_prefix):])
-                    or identity.casefold() in seen_nics): raise FixedNsgError('The owned endpoint NIC identity differs')
+            if not isinstance(identity, str) or not identity.casefold().startswith(nic_prefix.casefold()):
+                raise FixedNsgError('The owned endpoint NIC identity differs')
+            nic_name = identity[len(nic_prefix):]
+            if (identity.casefold() in seen_nics
+                    or not (re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._()-]{0,79}', nic_name)
+                            or generated_nic_name.fullmatch(nic_name))):
+                raise FixedNsgError('The owned endpoint NIC identity differs')
             seen_nics.add(identity.casefold())
             nic = _read(config, transport, identity, 'Microsoft.Network/networkInterfaces', tags=False)
             if _ref(nic['properties'].get('privateEndpoint')) != pe_id.casefold(): raise FixedNsgError('The endpoint NIC backlink differs')
