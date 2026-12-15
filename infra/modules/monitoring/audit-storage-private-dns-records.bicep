@@ -4,7 +4,7 @@ targetScope = 'resourceGroup'
 
 param privateDnsZoneId string
 param auditStorage object
-param collectorKeys string[] = ['collectPlatform', 'collectFoundry']
+param collectorKeys string[] = ['collectPlatform', 'collectDocumentIntelligence']
 
 resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' existing = {
   name: last(split(privateDnsZoneId, '/'))

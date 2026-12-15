@@ -62,8 +62,7 @@ var location = configuration.location
 var foundryLocations = configuration.foundryLocations
 var documentIntelligenceLocation = configuration.documentIntelligenceLocation
 var foundryAuditCollectors = configuration.?foundryAuditCollectors ?? []
-var auditCollectorKeys = concat(['collectPlatform', 'collectFoundry'], map(foundryAuditCollectors, collector => collector.key))
-var collectFoundryOnPlatform = location != documentIntelligenceLocation && contains(map(items(foundryLocations), entry => entry.value), location)
+var auditCollectorKeys = concat(['collectPlatform', 'collectDocumentIntelligence'], map(foundryAuditCollectors, collector => collector.key))
 var commonTags = union(configuration.tags, { 'azd-product': product, 'azd-env-name': environmentName, deployment: 'bicep' })
 var moduleTags = {
   id: union(commonTags, { module: 'id' })
@@ -189,9 +188,9 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     environmentName: environmentName
     resourceStem: stem
     location: location
-    foundryAuditLocation: documentIntelligenceLocation
+    documentIntelligenceLocation: documentIntelligenceLocation
+    documentIntelligenceAuditStorageName: configuration.documentIntelligenceAuditStorageName
     foundryAuditCollectors: foundryAuditCollectors
-    collectFoundryOnPlatform: collectFoundryOnPlatform
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact

@@ -38,24 +38,25 @@ class AuditStorageNetworkTests(unittest.TestCase):
         cls.dns = compile_bicep('infra/modules/monitoring/audit-storage-private-dns.bicep')
         cls.records = compile_bicep('infra/modules/monitoring/audit-storage-private-dns-records.bicep')
         cls.link = compile_bicep('infra/modules/monitoring/audit-storage-private-dns-link.bicep')
+        cls.monitoring = compile_bicep('infra/modules/monitoring/monitoring-bindings.bicep')
 
     def parameters(self):
         return {'resourcePrefix': 'fixture-resources', 'location': 'japaneast', 'tags': {},
                 'pepSubnetId': '/synthetic/network/subnets/private-endpoints',
                 'auditStorage': {
                     'collectPlatform': {'id': '/synthetic/monitoring/storageAccounts/auditlocal', 'name': 'auditlocal'},
-                    'collectFoundry': {'id': '/synthetic/monitoring/storageAccounts/auditremote', 'name': 'auditremote'}}}
+                    'collectDocumentIntelligence': {'id': '/synthetic/monitoring/storageAccounts/auditdocument', 'name': 'auditdocument'}}}
 
     def test_endpoint_outputs_preserve_all_nics_and_deduplicate_only_repeated_ips(self):
         parameters = self.parameters()
-        extra_key = 'collectFoundry-westus3'
-        extra_suffix = 'audit-foundry-westus3-blob'
+        extra_key = 'collectFoundry-creative-westus3'
+        extra_suffix = 'audit-foundry-creative-abcde-blob'
         parameters['foundryAuditCollectors'] = [{'key': extra_key, 'endpointSuffix': extra_suffix}]
         parameters['auditStorage'][extra_key] = {'id': '/synthetic/monitoring/storageAccounts/auditextra', 'name': 'auditextra'}
         parameters['references'] = {}
         expected = {}
         for key, suffix, ips in (('collectPlatform', 'audit-platform-blob', ['10.70.1.12', '10.70.1.13', '10.70.1.14']),
-                                 ('collectFoundry', 'audit-foundry-blob', ['10.70.1.15', '10.70.1.16', '10.70.1.17']),
+                                 ('collectDocumentIntelligence', 'audit-document-intelligence-blob', ['10.70.1.15', '10.70.1.16', '10.70.1.17']),
                                  (extra_key, extra_suffix, ['192.0.2.18', '192.0.2.19', '192.0.2.20'])):
             name = 'pe-' + parameters['resourcePrefix'] + '-' + suffix
             endpoint_id = '/mock/Microsoft.Network/privateEndpoints/' + name
@@ -77,14 +78,29 @@ class AuditStorageNetworkTests(unittest.TestCase):
         endpoint = next(resource for resource in self.pe['resources'] if resource['type'] == 'Microsoft.Network/privateEndpoints')
         self.assertEqual(endpoint['properties']['privateLinkServiceConnections'][0]['properties']['groupIds'], ['blob'])
 
+    def test_colocated_foundry_archives_have_distinct_metric_alert_names_and_scopes(self):
+        audio = 'collectFoundry-audio-eastus2'
+        workflow = 'collectFoundry-workflow-eastus2'
+        storage = {
+            'collectorKeys': [audio, workflow],
+            audio: {'location': 'eastus2', 'blobServiceId': '/synthetic/monitoring/audio-blob'},
+            workflow: {'location': 'eastus2', 'blobServiceId': '/synthetic/monitoring/workflow-blob'},
+        }
+        expression = AuditExpression("[variables('auditCollectorMetrics')]", self.monitoring)
+        metrics = expression.evaluate({'storage': storage})
+        self.assertEqual([(metric['key'], metric['scope']) for metric in metrics], [
+            ('audit-foundry-audio-eastus2-blob-availability', storage[audio]['blobServiceId']),
+            ('audit-foundry-workflow-eastus2-blob-availability', storage[workflow]['blobServiceId']),
+        ])
+
     def test_zone_group_owns_a_records_and_reads_actual_storage_output_names(self):
         parameters = self.parameters()
         parameters['privateEndpoints'] = {
             'collectPlatform': {'id': '/synthetic/privateEndpoints/chosen-platform-endpoint'},
-            'collectFoundry': {'id': '/synthetic/privateEndpoints/chosen-foundry-endpoint'},
-            'collectFoundry-westus3': {'id': '/synthetic/privateEndpoints/chosen-extra-endpoint'}}
+            'collectDocumentIntelligence': {'id': '/synthetic/privateEndpoints/chosen-document-endpoint'},
+            'collectFoundry-creative-westus3': {'id': '/synthetic/privateEndpoints/chosen-extra-endpoint'}}
         parameters['collectorKeys'] = list(parameters['privateEndpoints'])
-        parameters['auditStorage']['collectFoundry-westus3'] = {'name': 'auditextra'}
+        parameters['auditStorage']['collectFoundry-creative-westus3'] = {'name': 'auditextra'}
         parameters['references'] = {
             'records[0]':
                 {'aRecords': [{'ipv4Address': '10.70.1.12'}, {'ipv4Address': '10.70.1.13'}]},
@@ -97,11 +113,11 @@ class AuditStorageNetworkTests(unittest.TestCase):
                    if resource['type'] == 'Microsoft.Network/privateDnsZones/A']
         self.assertEqual([records.resolve(record['name'], parameters, index).rsplit('/', 1)[-1]
                           for index in range(len(parameters['collectorKeys']))],
-                         ['auditlocal', 'auditremote', 'auditextra'])
+                         ['auditlocal', 'auditdocument', 'auditextra'])
         rows = records.output_copy('recordRows', parameters)
         expected = {'collectPlatform': ['10.70.1.12', '10.70.1.13'],
-                    'collectFoundry': ['10.70.1.15', '10.70.1.16'],
-                    'collectFoundry-westus3': ['192.0.2.18']}
+                    'collectDocumentIntelligence': ['10.70.1.15', '10.70.1.16'],
+                    'collectFoundry-creative-westus3': ['192.0.2.18']}
         self.assertEqual({row['key']: row['addresses'] for row in rows}, expected)
         expression = AuditExpression('[true()]', self.dns)
         parameters['references']['records'] = {'outputs': {'recordRows': {'value': rows}}}
@@ -110,7 +126,7 @@ class AuditStorageNetworkTests(unittest.TestCase):
         zone_groups, = [resource for resource in template_resources(self.dns)
                         if resource['type'] == 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups']
         count = expression.resolve(zone_groups['copy']['count'], parameters)
-        expected_names = ['chosen-platform-endpoint/default', 'chosen-foundry-endpoint/default', 'chosen-extra-endpoint/default']
+        expected_names = ['chosen-platform-endpoint/default', 'chosen-document-endpoint/default', 'chosen-extra-endpoint/default']
         self.assertEqual([expression.resolve(zone_groups['name'], parameters, index) for index in range(count)], expected_names)
         self.assertEqual(expression.output_copy('privateDnsZoneGroupIds', parameters),
                          ['/mock/Microsoft.Network/privateEndpoints/privateDnsZoneGroups/' + name for name in expected_names])

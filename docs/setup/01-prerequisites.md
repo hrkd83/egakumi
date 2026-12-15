@@ -118,7 +118,7 @@ export DEPLOY_PORTAL_FQDN='<Portalの公開FQDN。httpsやパスを含めない>
 | --- | --- |
 | 製品名・環境名 | 英小文字で始め、英小文字・数字・内部ハイフンを使う。製品名は最大12文字、環境名は最大4文字 |
 | 標準プロファイル | APIMのSKU、各サービスの初期容量、監査の保持期間などの標準設定を選ぶ。用途に合わせて `dev`（開発・試用）、`stg`（ステージング検証）、`prod`（本番）から選択する。環境名とプロファイルは別に決める。 [環境別の標準構成](../reference/configuration/environment-capacity.md) |
-| リージョン | 基盤の `location`、Foundry 4用途の `foundryLocations`、Document Intelligence と共通監査Storageの `documentIntelligenceLocation` を決める |
+| リージョン | 基盤の `location`、Foundry 4用途の `foundryLocations`、Document Intelligence の `documentIntelligenceLocation` を決める。各用途の診断監査Storageは収集元と同じリージョンに配置する。 [監査ログの設計](../reference/audit/audit-log-design.md) |
 | 公開FQDN・公開ゾーン | GatewayとPortalに異なる公開名を使い、Portalは `portal.` で始める。それぞれの公開名を管理するゾーンを確認する |
 | IP計画 | 導入先で利用できる重複のないCIDRを、予備区画も含めて決める。Bastion を使う場合は VNet 内に専用の `/26` を確保する。 [公開例の割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) |
 | 通知・証明書の連絡先 | APIM発行者、Azure Monitor通知、ACME連絡先を決める |

@@ -54,7 +54,8 @@ class Context:
         self.metric = self.scope("monitor") + "/providers/Microsoft.Insights/metricAlerts/ma-sandbox-fixture-apim-capacity-high"
         self.state = {"serviceLocations": self.config["foundryLocations"].copy(),
                       "storage": {key: {"id": self.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + name}
-                                   for key, name in (("collectPlatform", "fixtureplatform"), ("collectFoundry", "fixturefoundry"))}}
+                                   for key, name in (("collectPlatform", "fixtureplatform"),
+                                                     ("collectDocumentIntelligence", "fixturedocintelligence"))}}
         self.resources = {
             self.foundry: {"id": self.foundry, "type": "Microsoft.CognitiveServices/accounts", "location": "japaneast",
                            "properties": {"provisioningState": "Succeeded"}},
@@ -539,7 +540,7 @@ class MonitoringTests(unittest.TestCase):
         for kind, rule, collector in (("log", "appi-ingestion-high", None),
                                       ("metric", "apim-capacity-high", None),
                                       ("metric", "audit-platform-blob-availability", "collectPlatform"),
-                                      ("metric", "audit-foundry-blob-availability", "collectFoundry")):
+                                      ("metric", "audit-document-intelligence-blob-availability", "collectDocumentIntelligence")):
             with self.subTest(rule=rule):
                 context = Context()
                 if collector:
@@ -558,16 +559,17 @@ class MonitoringTests(unittest.TestCase):
                 self.assertEqual(result["status"], "applied")
 
     def test_regional_archive_threshold_requires_the_configured_alert_and_exact_blob_scope(self):
-        for case in ("verified", "unknown-region", "missing-state", "foreign-state", "foreign-alert", "wrong-metric"):
+        for case in ("verified", "unknown-region", "missing-state", "foreign-state", "foreign-alert", "same-region-role", "wrong-metric"):
             with self.subTest(case=case):
                 context = Context()
                 context.config.update(documentIntelligenceLocation="eastus2", foundryLocations={
-                    **dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "eastus2"), "foundryAudio": "westus3",
+                    **dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "eastus2"), "foundryAudio": "westus3", "foundryCreative": "westus3",
                 })
-                archive, = foundry_audit_collectors(context.config)
+                archives = {row["role"]: row for row in foundry_audit_collectors(context.config)}
+                archive = archives["audio"]
                 account = context.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + archive["name"]
                 context.state["storage"][archive["key"]] = {"id": account, "location": "westus3"}
-                rule = "audit-foundry-westus3-blob-availability"
+                rule = "audit-foundry-audio-westus3-blob-availability"
                 target = context.metric.replace("apim-capacity-high", rule)
                 alert = copy.deepcopy(context.resources[context.metric])
                 alert["id"] = target
@@ -575,13 +577,15 @@ class MonitoringTests(unittest.TestCase):
                 alert["properties"]["criteria"]["allOf"][0]["metricName"] = "Availability"
                 context.resources[target] = alert
                 if case == "unknown-region":
-                    rule = "audit-foundry-westus2-blob-availability"
+                    rule = "audit-foundry-audio-westus2-blob-availability"
                 elif case == "missing-state":
                     context.state["storage"] = None
                 elif case == "foreign-state":
                     context.state["storage"][archive["key"]]["id"] += "-other"
                 elif case == "foreign-alert":
-                    alert["properties"]["scopes"] = [context.state["storage"]["collectFoundry"]["id"] + "/blobServices/default"]
+                    alert["properties"]["scopes"] = [context.state["storage"]["collectDocumentIntelligence"]["id"] + "/blobServices/default"]
+                elif case == "same-region-role":
+                    alert["properties"]["scopes"] = [account.replace(archive["name"], archives["creative"]["name"]) + "/blobServices/default"]
                 elif case == "wrong-metric":
                     alert["properties"]["criteria"]["allOf"][0]["metricName"] = "SuccessE2ELatency"
                 if case != "verified":

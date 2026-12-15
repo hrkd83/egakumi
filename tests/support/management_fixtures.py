@@ -1,5 +1,11 @@
 """実環境から独立した、構築stateの管理VM保守メタデータ。"""
 
+from deployment.helpers.log_privacy import audit_storage_account_name, foundry_audit_collectors
+
+
+def fixture_collectors(config):
+    return ('collectPlatform', 'collectDocumentIntelligence', *(archive['key'] for archive in foundry_audit_collectors(config)))
+
 
 def maintenance_metadata(subscription_id):
     scope = '/subscriptions/' + subscription_id + '/providers/Microsoft.Authorization/roleDefinitions/'
@@ -25,8 +31,9 @@ def client_inventory(config):
                          for suffix in ('', '-broker')],
         'workspace': {'id': monitor + 'Microsoft.OperationalInsights/workspaces/law-' + config['resourceStem'],
                       'customerId': '66666666-6666-4666-8666-666666666666'},
-        'auditStorage': [{'id': monitor + 'Microsoft.Storage/storageAccounts/st' + config['resourceStem'].replace('-', '') + suffix,
-                          'containers': ['insights-logs-audit']} for suffix in ('plat', 'fndry')],
+        'auditStorage': [{'id': monitor + 'Microsoft.Storage/storageAccounts/' + audit_storage_account_name(
+            config['resourceStem'], collector, document_region=config['documentIntelligenceLocation']),
+                          'containers': ['insights-logs-audit']} for collector in fixture_collectors(config)],
     }
 
 
@@ -40,7 +47,7 @@ def client_core_outputs(config):
         'brokerPlatform': {'environmentId': broker, 'environmentName': broker.rsplit('/', 1)[-1]},
         'managementVm': {'id': inventory['managementVmId'], 'principalId': inventory['managementPrincipalId']},
         'monitoring': {'workspaceId': inventory['workspace']['id'], 'workspaceCustomerId': inventory['workspace']['customerId']},
-        'auditStorage': {'collectPlatform': {'id': accounts[0]['id']}, 'collectFoundry': {'id': accounts[1]['id']},
+        'auditStorage': {**{collector: {'id': account['id']} for collector, account in zip(fixture_collectors(config), accounts)},
                          'containerIds': [account['id'] + '/blobServices/default/containers/' + name
                                           for account in accounts for name in account['containers']]},
     }

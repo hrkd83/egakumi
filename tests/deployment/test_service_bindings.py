@@ -116,7 +116,8 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         expression = GatewayExpression("[variables('foundryLocations')]", main["variables"])
         foundry_locations = {"foundryLanguage": "japaneast", "foundryAudio": "eastus2",
                              "foundryCreative": "westus3", "foundryWorkflow": "centralus"}
-        config = {"foundryLocations": foundry_locations, "documentIntelligenceLocation": "eastus"}
+        config = {"foundryLocations": foundry_locations, "documentIntelligenceLocation": "eastus",
+                  "documentIntelligenceAuditStorageName": "stsynthetictestdabcde"}
         self.assertEqual(expression.evaluate({"configuration": config}), foundry_locations)
 
         def module_parameters(name):
@@ -125,9 +126,12 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
             return module["properties"]["parameters"]
 
         self.assertEqual(module_parameters("services")["foundryLocations"]["value"], "[variables('foundryLocations')]")
-        for name, parameter in (("services", "documentIntelligenceLocation"), ("monitoring", "foundryAuditLocation")):
-            expression = GatewayExpression(module_parameters(name)[parameter]["value"], main["variables"])
+        for name in ("services", "monitoring"):
+            expression = GatewayExpression(module_parameters(name)["documentIntelligenceLocation"]["value"], main["variables"])
             self.assertEqual(expression.evaluate({"configuration": config}), "eastus")
+        storage_name = module_parameters("monitoring")["documentIntelligenceAuditStorageName"]["value"]
+        self.assertEqual(GatewayExpression(storage_name, main["variables"]).evaluate({"configuration": config}),
+                         "stsynthetictestdabcde")
         cleanup = main["outputs"]["cleanup"]["value"]
         self.assertIn("union(variables('foundryLocations')", cleanup["serviceLocations"])
         self.assertIn("'documentIntelligence', variables('documentIntelligenceLocation')", cleanup["serviceLocations"])

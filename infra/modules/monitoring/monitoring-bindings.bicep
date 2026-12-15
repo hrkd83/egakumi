@@ -77,9 +77,9 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 // 監視指標・閾値・対象 ID の一覧。SKU 固有のメトリックは対応 SKU のときだけ追加します。
-var auditCollectorKeys = storage.?collectorKeys ?? ['collectPlatform', 'collectFoundry']
+var auditCollectorKeys = storage.?collectorKeys ?? ['collectPlatform', 'collectDocumentIntelligence']
 var auditCollectorMetrics = map(auditCollectorKeys, key => {
-  key: key == 'collectPlatform' ? 'audit-platform-blob-availability' : key == 'collectFoundry' ? 'audit-foundry-blob-availability' : 'audit-foundry-${storage[key].location}-blob-availability'
+  key: key == 'collectPlatform' ? 'audit-platform-blob-availability' : key == 'collectDocumentIntelligence' ? 'audit-document-intelligence-blob-availability' : 'audit-foundry-${replace(key, 'collectFoundry-', '')}-blob-availability'
   scope: storage[key].blobServiceId
   resourceType: 'Microsoft.Storage/storageAccounts/blobServices'
   region: storage[key].location

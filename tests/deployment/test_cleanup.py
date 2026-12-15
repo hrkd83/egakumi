@@ -102,12 +102,9 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
             with self.subTest(region=region):
                 self.raw["foundryLocations"]["foundryAudio"] = region
                 self.write_configuration()
-                if region == platform_region:
-                    account = self.state["storage"]["collectPlatform"]["id"]
-                else:
-                    archive, = foundry_audit_collectors(self.configuration)
-                    storage_scope = self.state["storage"]["collectFoundry"]["id"].rsplit("/", 1)[0]
-                    account = storage_scope + "/" + archive["name"]
+                archive = next(item for item in foundry_audit_collectors(self.configuration) if item["role"] == "audio")
+                storage_scope = self.state["storage"]["collectDocumentIntelligence"]["id"].rsplit("/", 1)[0]
+                account = storage_scope + "/" + archive["name"]
                 policy = f"{account}/blobServices/default/containers/{container}/immutabilityPolicies/default"
                 transport = FakeTransport({
                     account: {"id": account, "location": region, "type": "Microsoft.Storage/storageAccounts",
@@ -191,7 +188,7 @@ class CleanupTests(CleanupFixture, unittest.TestCase):
     def test_audit_storage_role_mismatch_rejects_teardown_before_arm_calls(self):
         storage = self.state["storage"]
         platform_id = storage["collectPlatform"]["id"]
-        wrong_accounts = [storage["collectFoundry"]["id"], platform_id.rsplit("/", 1)[0] + "/stsyntheticother"]
+        wrong_accounts = [storage["collectDocumentIntelligence"]["id"], platform_id.rsplit("/", 1)[0] + "/stsyntheticother"]
         for account_id in wrong_accounts:
             with self.subTest(account_id=account_id):
                 storage["collectPlatform"]["id"] = account_id

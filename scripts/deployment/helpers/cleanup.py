@@ -32,8 +32,7 @@ from .apim_naming import apim_instance_id, apim_name
 from .credential_pools import resource_names
 from .credential_provider_federation import FIC_GRANT, PROVIDER_API
 from .foundry_accounts import AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, ai_account_ids, ai_account_location, ai_account_name
-from .log_privacy import (ARCHIVE_COLLECTORS, ARCHIVE_CONTAINERS, audit_collector_containers,
-                          audit_storage_account_name, foundry_audit_collectors)
+from .log_privacy import audit_collector_containers, audit_storage_account_name, foundry_audit_collectors
 from .key_vault_naming import (
     apim_vault_name, application_vault_name, intermediate_ca_vault_name, public_tls_vault_name, root_ca_vault_name,
 )
@@ -171,14 +170,15 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
     accounts: list[str] = []
     storage_prefix = _rg_id(configuration, "monitor") + "/providers/Microsoft.Storage/storageAccounts/"
     extra_archives = {archive["key"]: archive for archive in foundry_audit_collectors(configuration)}
-    collectors = (*ARCHIVE_COLLECTORS, *extra_archives)
+    collectors = ('collectPlatform', 'collectDocumentIntelligence', 'collectFoundry', *extra_archives)
     if any(isinstance(key, str) and key.startswith("collectFoundry-") and key not in extra_archives for key in storage):
         _error("invalid-state", "構成にない地域別の監査Storageが配備記録に残っています。保全先を確認してください。")
     for collector in collectors:
         account = storage.get(collector)
         if account:
             account_id = account.get("id") if isinstance(account, Mapping) else None
-            expected = storage_prefix + audit_storage_account_name(configuration["resourceStem"], collector)
+            expected = storage_prefix + audit_storage_account_name(configuration["resourceStem"], collector,
+                                                                  document_region=configuration["documentIntelligenceLocation"])
             if not _same(account_id, expected):
                 _error("invalid-state", "監査Storageの用途とリソースIDが今回の配備先と一致しません。")
             accounts.append(account_id)
@@ -231,12 +231,12 @@ def _validate_state(configuration: dict, state: Mapping[str, Any]) -> dict:
         expected_location = ai_account_location(configuration, key) if key in AI_ACCOUNT_KEYS else configuration["location"]
         if locations.get(key) != expected_location or not re.fullmatch(r"[a-z][a-z0-9]+", locations[key]):
             _error("invalid-state", "サービスの実配置region codeが配備記録と環境設定で一致しません。")
-    regional_archives = {storage_prefix + archive["name"]: (archive["location"], audit_collector_containers(configuration, key))
+    regional_archives = {storage_prefix + archive["name"]: (archive["location"], audit_collector_containers(key))
                          for key, archive in extra_archives.items()}
-    platform_additions = audit_collector_containers(configuration, "collectPlatform") - ARCHIVE_CONTAINERS["collectPlatform"]
-    if platform_additions:
-        platform_archive = storage_prefix + audit_storage_account_name(configuration["resourceStem"], "collectPlatform")
-        regional_archives[platform_archive] = (configuration["location"], platform_additions)
+    document_archive = storage_prefix + audit_storage_account_name(
+        configuration["resourceStem"], "collectDocumentIntelligence", document_region=configuration["documentIntelligenceLocation"])
+    regional_archives[document_archive] = (configuration["documentIntelligenceLocation"],
+                                          audit_collector_containers("collectDocumentIntelligence"))
     return {"storage": storage, "policyIds": policy_ids, "serviceIds": service_ids,
             "locations": locations, "regionalArchives": regional_archives}
 

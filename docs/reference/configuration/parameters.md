@@ -272,7 +272,8 @@ Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順�
 | `ehns-<stem>-audit` | 本文監査のEvent Hubs名前空間 | `rg-<stem>-monitor` |
 | `payload-audit` | 本文監査用Event Hub | `rg-<stem>-monitor` |
 | `st<compact>plat` | プラットフォーム監査Storage | `rg-<stem>-monitor` |
-| `st<compact>fndry` | Foundry監査Storage | `rg-<stem>-monitor` |
+| `st<compact><roleCode><regionHash>` | Foundryの用途別監査Storage。用途コードは`l`・`c`・`a`・`w`。 | `rg-<stem>-monitor` |
+| `st<compact>d<regionHash>` | Document Intelligence専用監査Storage | `rg-<stem>-monitor` |
 | `gateway-audit-payload` | 本文監査のCapture着信先Blobコンテナー | `rg-<stem>-monitor` |
 | `gateway-audit-index` | 本文監査の索引Blobコンテナー | `rg-<stem>-monitor` |
 | `gateway-audit-state` | 監査索引処理のチェックポイント用Blobコンテナー | `rg-<stem>-monitor` |

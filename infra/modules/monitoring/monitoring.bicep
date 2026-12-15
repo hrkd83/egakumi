@@ -1,5 +1,5 @@
 // 検索・通知用の Log Analytics と、監査証跡の保存用 Storage を先に作成します。
-// 同じリージョンへの出力が必要な診断ログに対応するため、日本側と Foundry 側の保存先を分けます。
+// 診断ログの保存先を基盤、Document Intelligence、Foundry の各用途に分け、送信元と同じリージョンに配置します。
 // WORM の Locked は保存期間中の削除を制限する運用設定です。検証用の自動撤去装置ではありません。
 
 targetScope = 'resourceGroup'
@@ -17,12 +17,14 @@ param environmentName string
 param resourceStem string = '${environmentName}-${productName}'
 @description('このリソース群を配置する Azure リージョン。')
 param location string
-@description('従来の Foundry 監査 Storage の配置リージョン。')
-param foundryAuditLocation string
-@description('用途別の Foundry に追加で用意するリージョン別監査 Storage。正式CLIから渡す内部入力です。')
+@description('Document Intelligence 専用の監査 Storage の配置リージョン。')
+param documentIntelligenceLocation string
+@minLength(3)
+@maxLength(24)
+@description('Document Intelligence 専用の監査 Storage の名前。正式CLIから渡す内部入力です。')
+param documentIntelligenceAuditStorageName string
+@description('Foundry の用途と配置リージョンごとに分離した監査 Storage。正式CLIから渡す内部入力です。')
 param foundryAuditCollectors array = []
-@description('基盤側リージョンの Foundry 診断を基盤側の監査 Storage で受けるか。')
-param collectFoundryOnPlatform bool = false
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object = {}
 @secure()
@@ -81,14 +83,15 @@ var compactName = replace(resourceStem, '-', '')
 // 収集先と保全用の役割を分け、必要なリージョンに配置します。保存の冗長化・削除保護は本番運用の要件で指定します。
 var auditAccounts = concat([
   { key: 'collectPlatform', name: 'st${compactName}${archive.collectors.collectPlatform.storageSuffix}', location: location }
-  { key: 'collectFoundry', name: 'st${compactName}${archive.collectors.collectFoundry.storageSuffix}', location: foundryAuditLocation }
+  { key: 'collectDocumentIntelligence', name: documentIntelligenceAuditStorageName, location: documentIntelligenceLocation }
 ], foundryAuditCollectors)
-var platformContainers = concat(union(archive.directContainers.collectPlatform, collectFoundryOnPlatform ? archive.directContainers.collectFoundry : []),
+var platformContainers = concat(archive.directContainers.collectPlatform,
   map(concat(exportTables, [archive.agentContentTable]), tableName => 'am-${toLower(tableName)}'),
   payloadAuditEnabled ? ['gateway-audit-payload'] : [])
 var containerDefinitions = concat(
   map(platformContainers, containerName => { accountIndex: 0, name: containerName }),
-  flatten(map(range(1, length(auditAccounts) - 1), accountIndex =>
+  map(archive.directContainers.collectDocumentIntelligence, containerName => { accountIndex: 1, name: containerName }),
+  flatten(map(range(2, length(foundryAuditCollectors)), accountIndex =>
     map(archive.directContainers.collectFoundry, containerName => { accountIndex: accountIndex, name: containerName })))
 )
 
@@ -397,7 +400,7 @@ output storage object = {
     blobEndpoint: accounts[0].properties.primaryEndpoints.blob
     location: auditAccounts[0].location
   }
-  collectFoundry: {
+  collectDocumentIntelligence: {
     id: accounts[1].id
     name: accounts[1].name
     blobServiceId: blobServices[1].id

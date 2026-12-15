@@ -6,6 +6,9 @@
       "storageSuffix": "plat",
       "endpointSuffix": "audit-platform-blob"
     },
+    "collectDocumentIntelligence": {
+      "endpointSuffix": "audit-document-intelligence-blob"
+    },
     "collectFoundry": {
       "storageSuffix": "fndry",
       "endpointSuffix": "audit-foundry-blob"
@@ -34,6 +37,9 @@
       "insights-logs-storagewrite",
       "insights-logs-storagedelete",
       "insights-logs-sqlsecurityauditevents"
+    ],
+    "collectDocumentIntelligence": [
+      "insights-logs-audit"
     ],
     "collectFoundry": [
       "insights-logs-audit",

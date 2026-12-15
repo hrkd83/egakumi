@@ -70,7 +70,8 @@ class ApimAuditRetentionTests(unittest.TestCase):
         result = {key: copy.deepcopy(value['defaultValue'])
                   for key, value in self.template['parameters'].items() if 'defaultValue' in value}
         result.update(productName='fixture', environmentName=profile, resourceStem=profile + '-fixture',
-                      location='japaneast', foundryAuditLocation='eastus2', payloadAuditEnabled=True)
+                      location='japaneast', documentIntelligenceLocation='eastus2',
+                      documentIntelligenceAuditStorageName=f'st{profile}fixtured4a05c', payloadAuditEnabled=True)
         options = profile_options(profile, CORE)['monitoring']
         main_parameters = {'configuration': {'monitoring': options}}
         for key in ('auditImmutabilityMode', 'auditRetentionDays', 'auditStorageSku', 'auditPayloadTiers'):
@@ -103,7 +104,7 @@ class ApimAuditRetentionTests(unittest.TestCase):
         self.assertEqual(platform, ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'})
         self.assertNotIn('gateway-audit-payload', self.selected(params))
         self.assertTrue(any('/gateway-audit-payload/immutabilityPolicies/default' in path for path in self.policy_ids(params)))
-        self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == 1}, ARCHIVE_CONTAINERS['collectFoundry'])
+        self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == 1}, ARCHIVE_CONTAINERS['collectDocumentIntelligence'])
         self.assertTrue(APIM_CONTAINERS <= platform)
         self.assertTrue(APIM_CONTAINERS <= set(self.selected(params)))
         self.assertIn('am-event', platform)
@@ -119,21 +120,24 @@ class ApimAuditRetentionTests(unittest.TestCase):
         self.assertEqual(set(self.evaluate(expression, self.parameters(preserveAgentContentExport=True))),
                          {*EXPORT_TABLES, 'AppGenAIContent'})
 
-    def test_regional_foundry_collectors_use_existing_direct_archive_policy(self):
-        names = ("stfixturearchivea", "stfixturearchiveb")
-        params = self.parameters(collectFoundryOnPlatform=True, foundryAuditCollectors=[
-            {"key": "collectFoundry-japanwest", "name": names[0], "location": "japanwest"},
-            {"key": "collectFoundry-westus3", "name": names[1], "location": "westus3"},
-        ])
+    def test_dedicated_foundry_collectors_use_existing_direct_archive_policy(self):
+        dedicated = [
+            {"key": "collectFoundry-language-japaneast", "name": "stfixturelb98f7", "role": "language", "location": "japaneast"},
+            {"key": "collectFoundry-audio-eastus2", "name": "stfixturea4a05c", "role": "audio", "location": "eastus2"},
+            {"key": "collectFoundry-creative-japaneast", "name": "stfixturecb98f7", "role": "creative", "location": "japaneast"},
+            {"key": "collectFoundry-workflow-eastus2", "name": "stfixturew4a05c", "role": "workflow", "location": "eastus2"},
+        ]
+        params = self.parameters(foundryAuditCollectors=dedicated)
         definitions = self.definitions(params)
         accounts = self.evaluate("[variables('auditAccounts')]", params)
-        self.assertEqual(accounts[1]['location'], params['foundryAuditLocation'])
-        self.assertEqual([account["name"] for account in accounts[2:]], list(names))
+        self.assertEqual(accounts[1], {'key': 'collectDocumentIntelligence', 'location': params['documentIntelligenceLocation'],
+                                       'name': params['documentIntelligenceAuditStorageName']})
+        self.assertEqual(accounts[2:], dedicated)
         foundry = ARCHIVE_CONTAINERS['collectFoundry']
         platform = [item['name'] for item in definitions if item['accountIndex'] == 0]
-        self.assertEqual(set(platform), (ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'}) | foundry)
+        self.assertEqual(set(platform), ARCHIVE_CONTAINERS['collectPlatform'] - {'gateway-audit-index'})
         self.assertEqual(len(platform), len(set(platform)))
-        for index, account in enumerate(accounts[1:], 1):
+        for index, account in enumerate(accounts[2:], 2):
             self.assertEqual({item['name'] for item in definitions if item['accountIndex'] == index}, foundry)
             for name in foundry:
                 suffix = f"/{account['name']}/default/{name}/immutabilityPolicies/default"

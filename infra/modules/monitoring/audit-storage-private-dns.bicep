@@ -5,7 +5,7 @@ targetScope = 'resourceGroup'
 param tags object = {}
 param auditStorage object
 param privateEndpoints object
-param collectorKeys string[] = ['collectPlatform', 'collectFoundry']
+param collectorKeys string[] = ['collectPlatform', 'collectDocumentIntelligence']
 
 resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
   name: 'privatelink.blob.${environment().suffixes.storage}'

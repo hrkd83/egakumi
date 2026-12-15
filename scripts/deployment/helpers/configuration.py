@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     __package__ = "deployment.helpers"
 
 from .catalog_descriptions import with_catalog_descriptions
-from .log_privacy import ARCHIVE_CONTAINERS, foundry_audit_collectors
+from .log_privacy import ARCHIVE_CONTAINERS, audit_storage_account_name, foundry_audit_collectors
 from .apim_naming import apim_instance_id
 from .key_vault_naming import apim_vault_name
 from .apim_input_contract import validate_input_contract
@@ -1864,6 +1864,8 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     result.pop("$schema", None)
     result.pop("$comment", None)
     result.pop("codex", None)
+    result["documentIntelligenceAuditStorageName"] = audit_storage_account_name(
+        result["resourceStem"], "collectDocumentIntelligence", document_region=result["documentIntelligenceLocation"])
     result["foundryAuditCollectors"] = foundry_audit_collectors(result)
     from .credential_pools import physical_providers, logical_profiles, broker_session_settings
     result["credentialPhysicalProviders"] = physical_providers(result)

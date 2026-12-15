@@ -6,13 +6,14 @@ from hashlib import sha256
 import json
 import re
 import time
-from .foundry_accounts import foundry_account_locations
+from .foundry_accounts import FOUNDRY_ACCOUNT_SUFFIXES, ai_account_location
 from .paths import REPOSITORY
 from .tags import resource_tags
 
 PRIVACY = json.loads((REPOSITORY / "infra/modules/monitoring/log-privacy.json").read_text(encoding="utf-8"))
 ARCHIVE = json.loads((REPOSITORY / "infra/modules/monitoring/audit-archive.json").read_text(encoding="utf-8"))
 ARCHIVE_COLLECTORS = ARCHIVE["collectors"]
+FOUNDRY_ARCHIVE_ROLE_CODES = {"language": "l", "audio": "a", "creative": "c", "workflow": "w"}
 EXPORT_TABLES = (*ARCHIVE["exportTables"], *PRIVACY["transforms"])
 ARCHIVE_CONTAINERS = {collector: frozenset(names) for collector, names in ARCHIVE["directContainers"].items()}
 ARCHIVE_CONTAINERS["collectPlatform"] |= frozenset(f"am-{table.lower()}" for table in (*EXPORT_TABLES, ARCHIVE["agentContentTable"]))
@@ -25,47 +26,47 @@ class LogPrivacyError(ValueError):
     """内部応答を転載せず、privacy設定を確認できなかった理由を通知する。"""
 
 
-def audit_storage_account_name(stem: str, collector: str) -> str:
+def _archive_region_hash(region: str) -> str:
+    return sha256(region.encode("ascii")).hexdigest()[:5]
+
+
+def audit_storage_account_name(stem: str, collector: str, *, document_region: str | None = None) -> str:
     """Bicepと同じ命名定義から、監査Storage名を導出する。"""
-    if collector in ARCHIVE_COLLECTORS:
+    if collector == "collectDocumentIntelligence":
+        if not isinstance(document_region, str) or not re.fullmatch(r"[a-z][a-z0-9]+", document_region):
+            raise LogPrivacyError("Document Intelligence audit storage requires its region")
+        suffix = "d" + _archive_region_hash(document_region)
+    elif collector in ARCHIVE_COLLECTORS:
         suffix = ARCHIVE_COLLECTORS[collector]["storageSuffix"]
-    elif re.fullmatch(r"collectFoundry-[a-z][a-z0-9]+", collector):
-        region = collector.removeprefix("collectFoundry-")
-        suffix = "r" + sha256(region.encode("ascii")).hexdigest()[:5]
     else:
-        raise LogPrivacyError("Unknown audit storage collector")
+        match = re.fullmatch(r"collectFoundry-([a-z]+)-([a-z][a-z0-9]+)", collector)
+        if not match or match[1] not in FOUNDRY_ARCHIVE_ROLE_CODES:
+            raise LogPrivacyError("Unknown audit storage collector")
+        role, region = match.groups()
+        suffix = FOUNDRY_ARCHIVE_ROLE_CODES[role] + _archive_region_hash(region)
     return "st" + stem.replace("-", "") + suffix
 
 
-def foundry_audit_collector(config: dict, region: str) -> str:
-    """Azure Monitor requires Storage and the regional diagnostic source to be colocated."""
-    if region == config["documentIntelligenceLocation"]:
-        return "collectFoundry"
-    if region == config["location"]:
-        return "collectPlatform"
-    return "collectFoundry-" + region
+def foundry_audit_collector(config: dict, account: str) -> str:
+    """Keep each Foundry account's diagnostic archive in its region and dedicated to its role."""
+    role = FOUNDRY_ACCOUNT_SUFFIXES[account].removeprefix("-")
+    return f"collectFoundry-{role}-{ai_account_location(config, account)}"
 
 
 def foundry_audit_collectors(config: dict) -> list[dict]:
-    """Derive only new regional collectors, retaining the two legacy identities."""
-    regions = sorted(set(foundry_account_locations(config).values()) - {config["location"], config["documentIntelligenceLocation"]})
-    additions = []
-    names = set()
-    for region in regions:
-        key = foundry_audit_collector(config, region)
-        name = audit_storage_account_name(config["resourceStem"], key)
-        if name in names:
-            raise LogPrivacyError("Regional audit storage account names collide")
-        names.add(name)
-        additions.append({"key": key, "name": name, "location": region, "endpointSuffix": f"audit-foundry-{region}-blob"})
-    return additions
+    """Derive one collector per Foundry role, even when roles share a region."""
+    collectors = []
+    for account, suffix in FOUNDRY_ACCOUNT_SUFFIXES.items():
+        role = suffix.removeprefix("-")
+        region = ai_account_location(config, account)
+        key = foundry_audit_collector(config, account)
+        collectors.append({"key": key, "name": audit_storage_account_name(config["resourceStem"], key),
+                           "role": role, "location": region,
+                           "endpointSuffix": f"audit-foundry-{role}-{_archive_region_hash(region)}-blob"})
+    return collectors
 
 
-def audit_collector_containers(config: dict, collector: str) -> frozenset[str]:
-    if (collector == "collectPlatform"
-            and config["location"] != config["documentIntelligenceLocation"]
-            and config["location"] in foundry_account_locations(config).values()):
-        return ARCHIVE_CONTAINERS[collector] | ARCHIVE_CONTAINERS["collectFoundry"]
+def audit_collector_containers(collector: str) -> frozenset[str]:
     return ARCHIVE_CONTAINERS[collector if collector in ARCHIVE_COLLECTORS else "collectFoundry"]
 
 

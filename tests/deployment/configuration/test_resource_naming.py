@@ -5,6 +5,7 @@
 名前の切り詰めや実行ごとの識別子変更は、Entra に事前登録する URI と実資源の
 不整合を招くため、設定検査とは別に生成結果の契約も確認する。
 """
+from hashlib import sha256
 import unittest
 
 from tests import REPOSITORY
@@ -102,14 +103,17 @@ class ResourceNamingTests(unittest.TestCase):
 
     def test_storage_names_remove_only_hyphens_and_retain_collector_purpose(self):
         monitoring = self.module("monitoring")
-        for foundry_location in ("japaneast", "japanwest", "westus"):
-            with self.subTest(foundry_location=foundry_location):
+        for document_location in ("japaneast", "japanwest", "westus"):
+            with self.subTest(document_location=document_location):
+                suffix = sha256(document_location.encode('ascii')).hexdigest()[:5]
+                document_storage_name = f"sttestegakumid{suffix}"
                 parameters = {"resourceStem": "test-egakumi", "location": "japaneast",
-                              "foundryAuditLocation": foundry_location}
+                              "documentIntelligenceLocation": document_location,
+                              "documentIntelligenceAuditStorageName": document_storage_name}
                 accounts = NetworkArmExpression("[variables('auditAccounts')]", monitoring).evaluate(parameters)
                 self.assertEqual(accounts, [
                     {"key": "collectPlatform", "name": "sttestegakumiplat", "location": "japaneast"},
-                    {"key": "collectFoundry", "name": "sttestegakumifndry", "location": foundry_location},
+                    {"key": "collectDocumentIntelligence", "name": document_storage_name, "location": document_location},
                 ])
         certificate = self.module("certificate-storage")
         account, = [resource for resource in template_resources(certificate)
