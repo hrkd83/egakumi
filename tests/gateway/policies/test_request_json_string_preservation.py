@@ -32,12 +32,19 @@ public class Body {
   public T As<T>(bool preserveContent = false) {
     Reads++;
     if (!preserveContent) ConsumingReads++;
+    if (typeof(T) == typeof(byte[])) return (T)(object)System.Text.Encoding.UTF8.GetBytes(Raw);
     return typeof(T) == typeof(string) ? (T)(object)Raw : (T)(object)JObject.Parse(Raw);
   }
 }
-public class Request { public Body Body = new Body(); }
+public class Request {
+  public Body Body = new Body();
+  public Dictionary<string,string> Headers = new Dictionary<string,string>();
+  public Dictionary<string,string> MatchedParameters = new Dictionary<string,string>();
+}
+public class Operation { public string Id = "responses-create"; }
 public class Context {
   public Request Request = new Request();
+  public Operation Operation = new Operation();
   public Dictionary<string,object> Variables = new Dictionary<string,object>();
   public Guid RequestId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 }
@@ -46,6 +53,33 @@ public static class JsonStringBodyFixture {
   public static string Hosted(Context context) { __HOSTED_BODY__ }
   public static string Responses(Context context) { __RESPONSES_BODY__ }
   public static string Chat(Context context) { __CHAT_BODY__ }
+  public static string SelectModel(Context context) { __SELECT_MODEL__ }
+  public static string CheckSize(Context context) { __CHECK_SIZE__ }
+  public static string CheckTarget(Context context) { __CHECK_TARGET__ }
+  public static bool LargeResponses(bool image) {
+    var value = new string('a', 32 * 1024 * 1024);
+    JToken input = new JValue(value);
+    if (image) {
+      var part = new JObject(new JProperty("type", "input_image"), new JProperty("image_url", "data:image/png;base64," + value));
+      input = new JArray(new JObject(new JProperty("type", "message"), new JProperty("content", new JArray(part))));
+    }
+    var body = new JObject(new JProperty("model", "synthetic-alias"), new JProperty("input", input), new JProperty("store", true));
+    var context = new Context();
+    context.Request.Body.Raw = body.ToString(Formatting.None);
+    context.Variables["gatewayControlSettings"] = @"{""operationConstraints"":{""responses-create"":{
+      ""kind"":""statelessResponses"",""bodyFormat"":""json"",""maxRequestBytes"":524288000,
+      ""modelAliases"":{""synthetic-alias"":""synthetic-deployment""}}}}";
+    var selection = JObject.Parse(SelectModel(context));
+    if ((bool)selection["allowed"] != true || (string)selection["effectiveModel"] != "synthetic-deployment") return false;
+    context.Variables["gatewayOperationSelection"] = selection.ToString(Formatting.None);
+    context.Variables["gatewayOperationConstraint"] = selection["constraint"].ToString(Formatting.None);
+    context.Variables["gatewayEffectiveModel"] = (string)selection["effectiveModel"];
+    if (!(bool)JObject.Parse(CheckSize(context))["allowed"] || !(bool)JObject.Parse(CheckTarget(context))["allowed"]) return false;
+    context.Request.Body.Raw = Alias(context);
+    var actual = JObject.Parse(Responses(context));
+    return (string)actual["model"] == "synthetic-deployment" && (bool)actual["store"] == false
+      && JToken.DeepEquals(actual["input"], input);
+  }
   public static string Run(string input) {
     var results = new JObject();
     foreach (JObject item in JArray.Parse(input)) {
@@ -70,6 +104,8 @@ public static class JsonStringBodyFixture {
       result["consumingReads"] = context.Request.Body.ConsumingReads;
       results[(string)item["name"]] = result;
     }
+    results["large-image"] = LargeResponses(true);
+    results["large-text"] = LargeResponses(false);
     return results.ToString(Formatting.None);
   }
 }
@@ -91,6 +127,11 @@ class RequestJsonStringPreservationTests(unittest.TestCase):
                                       if 'body["store"] = false' in node.text and 'gatewayAuditSettings' not in node.text),
             "__CHAT_BODY__": chat.find("./set-variable").get("value"),
         }
+        for marker, name in (("__SELECT_MODEL__", "core-api-operation-settings"),
+                             ("__CHECK_SIZE__", "core-model-limits"), ("__CHECK_TARGET__", "core-api-target-validation")):
+            fragment = POLICIES / "fragments/request" / name / (name + ".xml")
+            policy = ET.fromstring(render_audit_policy(fragment.read_text(encoding="utf-8")))
+            expressions[marker] = policy.find("./set-variable").get("value")
         source = SOURCE
         for marker, expression in expressions.items():
             expression = expression.strip()
@@ -203,6 +244,10 @@ class RequestJsonStringPreservationTests(unittest.TestCase):
                 result = self.results[name]
                 self.assertFalse(result["error"])
                 self.assertEqual(json.loads(result["body"]), expected)
+
+    def test_large_responses_text_and_image_pass_model_selection_and_body_edits(self):
+        self.assertTrue(self.results["large-image"])
+        self.assertTrue(self.results["large-text"])
 
     def test_unreadable_and_nonobject_json_keeps_the_existing_rejection_boundary(self):
         for case in self.cases:

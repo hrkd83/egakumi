@@ -284,7 +284,7 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
         http = probe['input']['httpGet']
         self.assertEqual((http['port'], http['scheme']), (8000, 'HTTP'))
         self.assertEqual(http['path'], "[if(equals(createArray('Startup', 'Readiness', 'Liveness')[copyIndex('probes')], "
-                         "'Startup'), '/health/pii-masking-v1', '/health/gateway-caller-v1')]")
+                         "'Startup'), '/health/pii-masking-v2', '/health/gateway-caller-v1')]")
 
     def test_broker_application_and_apim_url_match_with_the_longest_supported_stem(self):
         """有効な最大長入力を短縮せず、ACA作成・出力・参照先・Pythonの名前を照合する。"""

@@ -12,6 +12,8 @@
 | リランク | 基準文書とノイズを含む合成文書で、順位・件数・元データとの対応を確認する |
 | 意思決定 | 合成入力で使用するモデル、構造化された結果、状態の引継ぎ、API契約に沿ったエラーを確認する |
 
+Responses の入力マスキングには、8 MiB を超える画像付き要求とテキスト、4,097 断片の合成履歴を使うローカル試験があります。最後の断片のマスキング、対象外の画像の保持、Broker の途中失敗時にモデルへ転送しないことを確認します。実経路の受入では、採用モデルが扱える画像と合成テキストを送り、モデル応答と SSE の完了を確認します。エラー時は APIM の拒否理由とバックエンドの応答コードを照合します。 [APIM のポリシー試験](../../tests/gateway/policies/test_inference_pii_masking.py) · [Broker の受付試験](../../apps/credential-broker/tests/test_pii_backend.py)
+
 ## ストリーミングと音声
 
 SSEは最初のイベントが全応答終了前に届くかを測り、応答の要求IDをAPIMとFoundryのメタデータに照合します。WebSocket・WebRTCは基盤で接続・制御の記録を照合します。業務システムは送受信した業務テキストと取得できる文字起こしを記録し、利用できる基盤の接続IDと関連付けます。試用用のPortalは業務側の記録対象から外します。 [リアルタイム音声の契約](../reference/gateway/realtime-audio.md) · [本文監査](../reference/audit/request-body-audit.md)

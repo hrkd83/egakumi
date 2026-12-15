@@ -20,11 +20,13 @@ Broker は APIM が認証した呼び出し元と、モデル入力から抽出�
 
 同じ要求内では重複を除き、同じプロセスでは最大 4,096 件をメモリに保持します。プロセス再起動後は Cosmos DB からまとめて読み戻します。入力の言語、検出モデル、カテゴリ設定、分割条件が異なる場合は再検査します。照合用の鍵は `BROKER_SHARED_KEY` から専用の用途名で導出します。この秘密をローテーションすると以前の鍵で保存した記録は照合できなくなり、入力は順次再検査されます。
 
-Broker 内部の検査要求は JSON で最大 8 MiB。DB の読み取りに失敗した場合や記録の認証コード・検出範囲が不正な場合は、未検査分の上限内で Azure Language に照会します。DB の書き込み失敗後も、今回すべて検査できた要求には結果を返します。Language の失敗や不完全な検出結果では成功を返しません。 [再利用の合成試験](tests/test_pii_reuse.py)
+Responses 専用の `/internal/pii/mask-response-spans` は検査用 JSON を読みながら、最大 64 断片ずつ照合します。全断片で共通の 140 秒の検査期限を使い、最後の断片と要求末尾まで確認してから全件の位置を APIM に返します。Chat Completions と画像生成が使う `/internal/pii/mask-spans` は、内部 JSON が最大 8 MiB、全体で最大 4,096 断片、このうち新規検査が最大 1,024 断片です。
+
+DB の読み取りに失敗した場合や記録の認証コード・検出範囲が不正な場合は、該当する断片を Azure Language で検査します。DB の書き込み失敗後も、今回すべて検査できた要求には結果を返します。検査期限を超えると 503 を返し、APIM はモデルへの転送を停止します。 [再利用の合成試験](tests/test_pii_reuse.py) · [Broker の受付試験](tests/test_pii_backend.py)
 
 同じ Broker プロセスに再接続が重なった場合は、同一主体・同一条件の断片ごとに進行中の検査を共有します。異なる断片の処理は並行して進みます。先行する検査が失敗した場合は待機側にも失敗を返し、次の要求で再検査できます。異なるレプリカが、まだ Cosmos DB に記録のない断片を同時に受け取った場合は、それぞれが新規検査を行うことがあります。
 
-受入では、対象 Broker の Container App でコンソールログのストリームを開き、合成要求を送って `PII reuse` の行を確認します。成功時の `total` は全断片数、`unique` は要求内の重複を除いた数です。`l1_hits` と `db_hits` はメモリと Cosmos DB で照合した数、`in_flight_hits` は同時に進んでいた検査を待って使った数、`new_documents` はこの要求から Language に渡した新規断片数です。この4項目の合計が `unique` と一致します。同じ履歴の再送は `new_documents=0`、新規断片を1件加えた場合は `new_documents=1` が目安です。サービス側の再送で同じ断片を分析し直しても、新規断片数には重ねて数えません。この集計ログには、本文、利用者や断片の識別子、照合値を含めません。
+受入では、対象 Broker の Container App でコンソールログのストリームを開き、合成要求を送って `PII reuse` の行を確認します。Responses では検査バッチごとに、Chat Completions と画像生成では要求ごとに記録します。各行の `total` はその照合で受け取った断片数、`unique` はその中の重複を除いた数です。`l1_hits` と `db_hits` はメモリと Cosmos DB で照合した数、`in_flight_hits` は同時に進んでいた検査を待って使った数、`new_documents` は Language に渡した新規断片数です。この4項目の合計が `unique` と一致します。同じ履歴を再送し全断片の検査記録が残っていれば、すべてのバッチで `new_documents=0` になります。この集計ログには、本文、利用者や断片の識別子、照合値を含めません。
 
 ## 起動に必要な設定
 
@@ -79,7 +81,7 @@ SQLスキーマとpool行は、配備用IDで事前に初期化します。ア�
 
 これらは`X-Core-Broker-Key`を定数時間で照合し、その後にAPIMから渡された主体を検証します。既存のキー経路は`X-Core-Subscription-Id`とJSONの`subscriptionId`を維持します。Bearer経路はAPIMが`X-Core-Caller-Id: user:<TENANT_ID>:<OBJECT_ID>`を設定し、セッション操作のJSONでは`callerId`を使います。両ヘッダーの混在・重複、ヘッダーとJSONの主体不一致を拒否します。SQLではユーザー主体を`CallerId`へ保存し、`SubscriptionId`へユーザーIDを入れません。
 
-Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。Startup probe は `/health/pii-masking-v1` で専用 Cosmos DB コンテナーのメタデータを取得し、パーティションキー `/pk` を照合します。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を確認し、準備不足や到達不能時は503を返します。
+Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。Startup probe は `/health/pii-masking-v2` で専用 Cosmos DB コンテナーのメタデータを取得し、パーティションキー `/pk` を照合します。v2 は Responses の分割検査に対応する Broker の公開条件です。`/health/pii-masking-v1` も以前の構成向けに同じヘルスチェックに応答します。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を確認し、準備不足や到達不能時は503を返します。
 
 APIだけの公開処理も、対応するReadiness probe、最新Ready revisionのactive・health・稼働状態、実imageの一致をAzureから確認します。旧runtimeや旧SQLでは、APIMとFirewallへの書込み前に停止します。
 

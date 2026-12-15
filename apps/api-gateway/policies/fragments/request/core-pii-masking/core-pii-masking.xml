@@ -11,12 +11,12 @@
       <set-variable id="core-pii-masking-prepare" name="gatewayPiiMaskPrepared" value="@{
       __CORE_PII_MASKING_PREPARE_CSHARP__
       }" />
-      <set-variable name="gatewayPiiMaskStatus" value="@((int)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;status&quot;])" />
+      <set-variable name="gatewayPiiMaskStatus" value="@((int)((JObject)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;status&quot;])" />
       <choose>
         <when condition="@((int)context.Variables[&quot;gatewayPiiMaskStatus&quot;] == 200)">
           <set-variable name="gatewayPiiMaskProgress" value="{&quot;status&quot;:200,&quot;spans&quot;:[]}" />
           <choose>
-            <when condition="@(((JArray)JObject.Parse((string)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;documents&quot;]).Count &gt; 0)">
+            <when condition="@(((JArray)((JObject)context.Variables[&quot;gatewayPiiMaskPrepared&quot;])[&quot;documents&quot;]).Count &gt; 0)">
               <set-variable id="core-pii-masking-request" name="gatewayPiiMaskSpanRequest" value="@{
       __CORE_PII_MASKING_REQUEST_CSHARP__
               }" />
@@ -26,7 +26,11 @@
                 </when>
                 <otherwise>
                   <send-request mode="new" response-variable-name="gatewayPiiMaskSpanResponse" timeout="150" ignore-error="true">
-                    <set-url>{{core-credential-broker-url}}/internal/pii/mask-spans</set-url>
+                    <set-url>@{
+                      var settings = JObject.Parse((string)context.Variables["gatewayControlSettings"]);
+                      var profile = (string)settings["piiMaskingOperations"][context.Operation.Id];
+                      return "{{core-credential-broker-url}}" + (profile == "responses" ? "/internal/pii/mask-response-spans" : "/internal/pii/mask-spans");
+                    }</set-url>
                     <set-method>POST</set-method>
                     <set-header name="X-Core-Broker-Key" exists-action="override"><value>{{core-credential-broker-secret}}</value></set-header>
                     <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>

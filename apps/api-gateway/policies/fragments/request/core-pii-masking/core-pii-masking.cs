@@ -13,9 +13,9 @@ return values[0] == "true" ? 200 : 204;
 // END control
 
 // BEGIN prepare
-var invalid = "{\"status\":400}";
-var tooLarge = "{\"status\":413}";
-var unsupported = "{\"status\":415}";
+var invalid = new JObject(new JProperty("status", 400));
+var tooLarge = new JObject(new JProperty("status", 413));
+var unsupported = new JObject(new JProperty("status", 415));
 try {
   var encoding = context.Request.Headers.GetValueOrDefault("Content-Encoding", "");
   if (!String.IsNullOrEmpty(encoding) && !String.Equals(encoding, "identity", StringComparison.OrdinalIgnoreCase)) { return unsupported; }
@@ -23,13 +23,16 @@ try {
     "application/json", StringComparison.OrdinalIgnoreCase)) { return unsupported; }
   var rawBody = context.Request.Body.As<string>(preserveContent: true);
   if (String.IsNullOrEmpty(rawBody)) { return invalid; }
-  // 保存指定反映後の本文を対象に、PII処理固有のサイズ上限を適用します。
-  if (System.Text.Encoding.UTF8.GetByteCount(rawBody) > 4194304) { return tooLarge; }
+  var settings = JObject.Parse((string)context.Variables["gatewayControlSettings"]);
+  var profile = (string)settings["piiMaskingOperations"][context.Operation.Id];
+  if (profile != "chat" && profile != "responses" && profile != "prompt") { return new JObject(new JProperty("status", 500)); }
+  // Responses の外側の本文には、前段で検証したモデルの受付上限を使います。
+  if (profile != "responses" && System.Text.Encoding.UTF8.GetByteCount(rawBody) > 4194304) { return tooLarge; }
   // 日時形式を含め、JSONの文字列を型変換しません。
   var propertySuffix = new System.Text.RegularExpressions.Regex(@"\G\s*:",
     System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
   var quotedValues = new System.Text.RegularExpressions.Regex(
-    @"""(?:\\[\s\S]|[^""\\])*""|'(?:\\[\s\S]|[^'\\])*'|/\*[\s\S]*?\*/|//[^\r\n]*",
+    @"""[^""\\]*(?:\\[\s\S][^""\\]*)*""|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|/\*[\s\S]*?\*/|//[^\r\n]*",
     System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
   var protectedBody = quotedValues.Replace(rawBody, match => {
     if ((match.Value[0] != '"' && match.Value[0] != '\'') || propertySuffix.Match(rawBody, match.Index + match.Length).Success) { return match.Value; }
@@ -39,9 +42,6 @@ try {
   foreach (var value in body.Descendants().OfType<JValue>()) {
     if (value.Type == JTokenType.String) { value.Value = ((string)value).Substring(1); }
   }
-  var settings = JObject.Parse((string)context.Variables["gatewayControlSettings"]);
-  var profile = (string)settings["piiMaskingOperations"][context.Operation.Id];
-  if (profile != "chat" && profile != "responses" && profile != "prompt") { return "{\"status\":500}"; }
   // 既知の本文だけを抽出する。ほかの項目は接続先へそのまま渡す。
   var vocabulary = JObject.Parse((string)context.Variables["gatewayPiiVocabulary"]);
   var textFields = vocabulary["textFields"].Values<string>().ToArray();
@@ -170,11 +170,11 @@ try {
     var fixedValue = fixedPaths.Contains(path);
     var start = 0;
     while (start < content.Length) {
-      if (documents.Count == 4096) { return tooLarge; }
+      if (profile != "responses" && documents.Count == 4096) { return tooLarge; }
       var end = Math.Min(start + 4800, content.Length);
       if (end < content.Length && Char.IsLowSurrogate(content[end])) { end--; }
       var document = new JObject(new JProperty("id", documents.Count.ToString()), new JProperty("path", path),
-        new JProperty("start", start), new JProperty("language", language), new JProperty("literal", "~" + content.Substring(start, end - start)));
+        new JProperty("start", start), new JProperty("language", language), new JProperty("text", content.Substring(start, end - start)));
       if (fixedValue) { document["fixed"] = true; }
       documents.Add(document);
       if (end == content.Length) { break; }
@@ -182,18 +182,17 @@ try {
       if (Char.IsLowSurrogate(content[start])) { start--; }
     }
   }
-  return new JObject(new JProperty("status", 200),
-    new JProperty("body", protectedBody), new JProperty("documents", documents)).ToString(Newtonsoft.Json.Formatting.None);
+  return new JObject(new JProperty("status", 200), new JProperty("body", body), new JProperty("documents", documents));
 } catch { return invalid; }
 // END prepare
 
 // BEGIN request
-var prepared = JObject.Parse((string)context.Variables["gatewayPiiMaskPrepared"]);
+var prepared = (JObject)context.Variables["gatewayPiiMaskPrepared"];
 var decision = JObject.Parse((string)context.Variables["gatewayDecision"]);
 var caller = (string)decision["callerId"];
 if ((bool?)decision["allowed"] != true || String.IsNullOrEmpty(caller)) { return ""; }
 var documents = ((JArray)prepared["documents"]).Select(item => new JObject(
-  new JProperty("id", item["id"]), new JProperty("language", item["language"]), new JProperty("text", ((string)item["literal"]).Substring(1))));
+  new JProperty("id", item["id"]), new JProperty("language", item["language"]), new JProperty("text", item["text"])));
 return new JObject(new JProperty("schemaVersion", 1), new JProperty("callerId", caller),
   new JProperty("documents", new JArray(documents))).ToString(Newtonsoft.Json.Formatting.None);
 // END request
@@ -203,7 +202,7 @@ var invalid = "{\"status\":502}";
 try {
   var reply = JObject.Parse((string)context.Variables["gatewayPiiMaskSpanReply"]);
   var rows = reply["documents"] as JArray;
-  var documents = (JArray)JObject.Parse((string)context.Variables["gatewayPiiMaskPrepared"])["documents"];
+  var documents = (JArray)((JObject)context.Variables["gatewayPiiMaskPrepared"])["documents"];
   if (reply["schemaVersion"]?.Type != JTokenType.Integer || (int)reply["schemaVersion"] != 1
       || rows == null || rows.Count != documents.Count) { return invalid; }
   var seen = new bool[documents.Count];
@@ -216,7 +215,7 @@ try {
         || id != (string)documents[index]["id"] || seen[index]) { return invalid; }
     seen[index] = true;
     var document = documents[index];
-    var text = ((string)document["literal"]).Substring(1);
+    var text = (string)document["text"];
     foreach (var span in (JArray)row["spans"]) {
       if (!(span is JObject) || span["offset"]?.Type != JTokenType.Integer
           || span["length"]?.Type != JTokenType.Integer) { return invalid; }
@@ -235,12 +234,9 @@ try {
 // END apply
 
 // BEGIN output
-var prepared = JObject.Parse((string)context.Variables["gatewayPiiMaskPrepared"]);
+var prepared = (JObject)context.Variables["gatewayPiiMaskPrepared"];
 var progress = JObject.Parse((string)context.Variables["gatewayPiiMaskProgress"]);
-var body = JObject.Parse((string)prepared["body"]);
-foreach (var value in body.Descendants().OfType<JValue>()) {
-  if (value.Type == JTokenType.String) { value.Value = ((string)value).Substring(1); }
-}
+var body = (JObject)prepared["body"];
 // APIMで利用できるDictionaryに、フィールドごとの置換結果を集約します。
 var maskedValues = new Dictionary<string, char[]>();
 foreach (var span in (JArray)progress["spans"]) {

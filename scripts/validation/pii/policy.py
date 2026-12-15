@@ -87,9 +87,10 @@ def _operation_policy(inbound: str, *, setup: str = "") -> str:
 
 def _masking_fragment(language_target: str, keep, *, source_comments: str) -> ET.Element:
     root = ET.fromstring(render_audit_policy(FRAGMENT.read_text(encoding="utf-8"), source_comments=source_comments))
-    send = root.find(".//send-request")
-    if send is None or send.findtext("set-url") != "{{core-credential-broker-url}}/internal/pii/mask-spans":
-        raise ValueError("Production PII fragment does not expose the expected internal span service")
+    requests = root.findall(".//send-request")
+    if len(requests) != 1 or requests[0].get("response-variable-name") != "gatewayPiiMaskSpanResponse":
+        raise ValueError("PII validation requires a single span service request")
+    send = requests[0]
     send.find("set-url").text = language_target
     send.remove(send.find("./set-header[@name='X-Core-Broker-Key']"))
     send.find("set-body").text = VERIFY_REQUEST

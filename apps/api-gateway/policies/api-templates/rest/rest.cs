@@ -9,7 +9,7 @@ var rawBody = context.Request.Body.As<string>(preserveContent: true);
 var propertySuffix = new System.Text.RegularExpressions.Regex(@"\G\s*:",
   System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 var quotedValues = new System.Text.RegularExpressions.Regex(
-  @"""(?:\\[\s\S]|[^""\\])*""|'(?:\\[\s\S]|[^'\\])*'|/\*[\s\S]*?\*/|//[^\r\n]*",
+  @"""[^""\\]*(?:\\[\s\S][^""\\]*)*""|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|/\*[\s\S]*?\*/|//[^\r\n]*",
   System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 var protectedBody = quotedValues.Replace(rawBody, match => {
     if ((match.Value[0] != '"' && match.Value[0] != '\'')
@@ -66,7 +66,7 @@ var rawBody = context.Request.Body.As<string>();
 var propertySuffix = new System.Text.RegularExpressions.Regex(@"\G\s*:",
   System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 var quotedValues = new System.Text.RegularExpressions.Regex(
-  @"""(?:\\[\s\S]|[^""\\])*""|'(?:\\[\s\S]|[^'\\])*'|/\*[\s\S]*?\*/|//[^\r\n]*",
+  @"""[^""\\]*(?:\\[\s\S][^""\\]*)*""|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|/\*[\s\S]*?\*/|//[^\r\n]*",
   System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 var protectedBody = quotedValues.Replace(rawBody, match => {
     if ((match.Value[0] != '"' && match.Value[0] != '\'')
