@@ -5,6 +5,7 @@ import copy
 import ipaddress
 from ipaddress import ip_network
 import unittest
+from uuid import UUID
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
@@ -520,6 +521,32 @@ class FixedNsgValidationTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(nsg.FixedNsgError):
                 nsg.read_fixed_nsg_bindings(self.config, transport)
             self.assertFalse(transport.mutations())
+
+    def test_long_azure_generated_nic_name_must_match_the_owning_endpoint(self):
+        transport = MemoryTransport(self.config)
+        endpoint_name = f'pe-{transport.stem}-audit-document-intelligence-blob'
+        endpoint_id = transport.nw + 'privateEndpoints/' + endpoint_name
+        interfaces = transport.resources[endpoint_id]['properties']['networkInterfaces']
+        original_nic = transport.resources.pop(interfaces[0]['id'])
+        uuid = str(UUID(int=42, version=4))
+        for prefix, suffix, valid in ((endpoint_name.upper(), uuid, True),
+                                      (endpoint_name[:43].upper(), uuid, True),
+                                      ('x' + endpoint_name[1:43], uuid, False),
+                                      (endpoint_name[:42], uuid, False),
+                                      (endpoint_name + '-other', uuid, False),
+                                      (endpoint_name[:43], uuid[:-1] + 'g', False)):
+            with self.subTest(prefix=prefix, valid=valid):
+                name = f'{prefix}.nic.{suffix}'
+                self.assertGreater(len(name), 80)
+                nic_id = transport.nw + 'networkInterfaces/' + name
+                transport.resources[nic_id] = {**original_nic, 'id': nic_id, 'name': name}
+                interfaces[0]['id'] = nic_id
+                if valid:
+                    nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+                else:
+                    with self.assertRaisesRegex(nsg.FixedNsgError, 'owned endpoint NIC identity differs'):
+                        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        self.assertFalse(transport.mutations())
 
 
     def test_portal_terminal_rule_with_a_modified_tuple_stops_before_writes(self):
