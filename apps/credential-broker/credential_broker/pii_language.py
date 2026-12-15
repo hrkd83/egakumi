@@ -1,6 +1,6 @@
 """新規の断片だけを Text PII に渡し、元の文書順で UTF-16 の検出範囲を返す。"""
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, Lock
+from threading import Event, Lock, Semaphore
 import time
 
 import httpx
@@ -77,14 +77,14 @@ class LanguageDetector:
         self.url = endpoint + "/language/:analyze-text?api-version=" + API_VERSION
         self.credential, self.http = credential, http
 
-    def __call__(self, documents, *, deadline):
+    def __call__(self, documents, *, deadline, retry_budget=None):
         batches = iter(range(0, len(documents), 5))
         results = [None] * len(documents)
         lock, stopped = Lock(), Event()
-        retry_available = True
+        if retry_budget is None:
+            retry_budget = Semaphore(1)
 
         def worker():
-            nonlocal retry_available
             try:
                 while not stopped.is_set():
                     with lock:
@@ -114,10 +114,8 @@ class LanguageDetector:
                             response = None
                         if response is not None and response.status_code not in (408, 504):
                             break
-                        with lock:
-                            if not retry_available:
-                                raise PiiUnavailable()
-                            retry_available = False
+                        if not retry_budget.acquire(blocking=False):
+                            raise PiiUnavailable()
                         stopped.wait(min(1, max(0, deadline - time.monotonic())))
                     if stopped.is_set():
                         return

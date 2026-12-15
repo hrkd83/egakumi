@@ -1086,7 +1086,7 @@ def verify_credential_login(config, plan, apim, transport, *, state):
     """本人接続brokerと全CMプールを読み合わせ、準備不足のままAPIを公開しない。"""
     login = plan.get("credentialLogin")
     definitions = plan.get("parameters", {}).get("apiDefinitions", {}).get("value", [])
-    masking = any(op.get("piiMasking") for api in definitions for op in api.get("operations", []))
+    masking = {op["piiMasking"] for api in definitions for op in api.get("operations", []) if op.get("piiMasking")}
     if not login and not masking:
         return
     names = resource_names(config)
@@ -1141,10 +1141,14 @@ def verify_credential_login(config, plan, apim, transport, *, state):
             "complete the matching SQL and broker deployment before "
             "publishing APIs"
         )
-    if masking and (app_properties.get("configuration", {}).get("activeRevisionsMode") != "Single"
-                    or not all(_has_broker_probe(specs, "Startup", "/health/pii-masking-v1")
-                               for specs in (containers, ready_containers))):
-        raise ValueError("Deploy the Broker with a healthy PII masking startup probe before publishing masking operations")
+    if masking:
+        probes = ["/health/pii-masking-v2"]
+        if "responses" not in masking:
+            probes.append("/health/pii-masking-v1")
+        matching_startup = any(_has_broker_probe(containers, "Startup", path)
+                               and _has_broker_probe(ready_containers, "Startup", path) for path in probes)
+        if app_properties.get("configuration", {}).get("activeRevisionsMode") != "Single" or not matching_startup:
+            raise ValueError("Deploy the Broker with a healthy PII masking startup probe for the selected operations")
     if login:
         from deployment.helpers.credential_manager_roles import verify_role_definitions
         from deployment.helpers.sql_foundation import identity_binding

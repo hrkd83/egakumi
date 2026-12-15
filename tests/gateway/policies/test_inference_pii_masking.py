@@ -66,7 +66,8 @@ public static class Extensions {
 }
 public static class InferenceMaskingFixture {
     public static int Control(Context context) { __CONTROL__ }
-    public static string Prepare(Context context) { __PREPARE__ }
+    public static JObject Prepare(Context context) { __PREPARE__ }
+    public static string BrokerUrl(Context context) { __BROKER_URL__ }
     public static string RequestBody(Context context) { __REQUEST__ }
     public static string Apply(Context context) { __APPLY__ }
     public static int ServiceStatus(Context context) { __SERVICE_STATUS__ }
@@ -78,11 +79,11 @@ public static class InferenceMaskingFixture {
     }
 
     static void ProcessBody(Context context, JObject sample, JObject result) {
-        var prepared = PlainObject(Prepare(context));
+        var prepared = Prepare(context);
         int status = (int)prepared["status"];
         result["status"] = status;
         if (status != 200) { return; }
-        context.Variables["gatewayPiiMaskPrepared"] = prepared.ToString(Formatting.None);
+        context.Variables["gatewayPiiMaskPrepared"] = prepared;
         var progress = new JObject(new JProperty("status", 200), new JProperty("spans", new JArray()));
         context.Variables["gatewayPiiMaskProgress"] = progress.ToString(Formatting.None);
         if (((JArray)prepared["documents"]).Count > 0) {
@@ -90,6 +91,7 @@ public static class InferenceMaskingFixture {
             if (payload == "") { result["status"] = 500; return; }
             JObject request = PlainObject(payload);
             result["brokerRequest"] = request;
+            result["brokerUrl"] = BrokerUrl(context);
             var rows = new JArray();
             var mode = (string)sample["reply"] ?? "normal";
             foreach (var item in (JArray)request["documents"]) {
@@ -197,6 +199,7 @@ def run_fixture(source, cases):
 def read_expressions():
     root = ET.fromstring(render_audit_policy(MASKING.read_text(encoding="utf-8")))
     snippets = {}
+    snippets["broker_url"] = root.findtext(".//send-request/set-url").strip()[2:-1]
     for element in root.iter():
         prefix = element.get("id", "")
         if prefix.startswith("core-pii-masking-"):
@@ -255,7 +258,6 @@ class InferencePiiMaskingTests(unittest.TestCase):
         request = fragment.find(".//send-request")
         self.assertEqual(request.get("mode"), "new")
         self.assertEqual(request.get("response-variable-name"), "gatewayPiiMaskSpanResponse")
-        self.assertEqual(request.findtext("./set-url"), "{{core-credential-broker-url}}/internal/pii/mask-spans")
         self.assertEqual(request.findtext("./set-method"), "POST")
         headers = {header.get("name"): header.findtext("./value") for header in request.findall("./set-header")}
         self.assertEqual(headers, {"X-Core-Broker-Key": "{{core-credential-broker-secret}}", "Content-Type": "application/json"})
@@ -317,9 +319,11 @@ class InferencePiiMaskingTests(unittest.TestCase):
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_complete_history_uses_one_broker_call_and_maps_results_by_id(self):
         data = {"input": [{"type": "message", "content": f"Name field {index}"} for index in range(832)]}
+        history = [{"type": "message", "content": f"Name field {index}"} for index in range(4097)]
         tests = [{"name": "long", "profile": "responses", "body": json.dumps(data), "reply": "reverse"},
                  {"name": "dup", "profile": "responses", "body": json.dumps(data), "reply": "duplicate-id"},
-                 {"name": "limit", "profile": "responses", "body": json.dumps({"input": data["input"] * 5})}]
+                 {"name": "history", "profile": "responses", "body": json.dumps({"input": history}), "reply": "reverse"},
+                 {"name": "limit", "profile": "chat", "body": json.dumps({"messages": history})}]
         observed = run_masking(tests)
         self.assertEqual(observed["long"]["status"], 200)
         request = observed["long"]["brokerRequest"]
@@ -329,8 +333,43 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertTrue(all(set(item) == {"id", "language", "text"} for item in request["documents"]))
         self.assertEqual(observed["long"]["output"]["input"][-1]["content"], "**** field 831")
         self.assertEqual(observed["dup"]["status"], 502)
+        self.assertEqual(observed["history"]["status"], 200)
+        self.assertEqual(observed["history"]["output"]["input"][-1]["content"], "**** field 4096")
         self.assertEqual(observed["limit"]["status"], 413)
         self.assertNotIn("brokerRequest", observed["limit"])
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_responses_replays_large_text_and_tool_history_through_the_latest_question(self):
+        history = []
+        padding = "Synthetic history text. " * 88
+        for turn in range(1100):
+            call_id = f"call_synthetic_{turn}"
+            text = f"Name turn {turn}. {padding}"
+            history.extend([
+                {"type": "message", "role": "user", "content": [{"type": "input_text", "text": f"{text} question"}]},
+                {"type": "function_call", "call_id": call_id, "name": "check_example",
+                 "arguments": json.dumps({"query": f"{text} argument"})},
+                {"type": "function_call_output", "call_id": call_id, "output": f"{text} result"},
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": f"{text} answer"}]},
+            ])
+        history.append({"type": "message", "role": "user",
+                        "content": [{"type": "input_text", "text": "Name final question"}]})
+        options = {"model": "synthetic-model", "store": False, "stream": True}
+        body = json.dumps({**options, "input": history}, separators=(",", ":"))
+        self.assertGreater(len(body.encode("utf-8")), 8 * 1024 * 1024)
+        result = run_masking([{"name": "replay", "profile": "responses", "body": body, "reply": "marker-only"}])["replay"]
+        self.assertEqual(result["status"], 200)
+        documents = result["brokerRequest"]["documents"]
+        self.assertEqual(len(documents), 4401)
+        self.assertEqual(len({document["id"] for document in documents}), len(documents))
+        output = result["output"]
+        output_history = output.pop("input")
+        self.assertEqual(output, options)
+        self.assertEqual(len(output_history), len(history))
+        # Only synthetic text values contain the marker. Compare each item, including call IDs and arguments.
+        for index, (original, masked) in enumerate(zip(history, output_history)):
+            expected = json.loads(json.dumps(original).replace("Name", "****"))
+            self.assertEqual(masked, expected, f"history item {index}")
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_masked_text_is_inserted_at_the_same_paths_before_forwarding(self):
@@ -352,6 +391,8 @@ class InferencePiiMaskingTests(unittest.TestCase):
                 self.assertTrue(observed[name]["bodyRewritten"])
                 self.assertEqual(observed[name]["bodyReads"], 1)
                 request = observed[name]["brokerRequest"]
+                suffix = "mask-response-spans" if name == "responses" else "mask-spans"
+                self.assertEqual(observed[name]["brokerUrl"], "{{core-credential-broker-url}}/internal/pii/" + suffix)
                 self.assertEqual(len(request["documents"]), {"chat": 6, "responses": 2, "prompt": 1}[name])
                 self.assertEqual(request["schemaVersion"], 1)
                 output = observed[name]["output"]
@@ -397,6 +438,40 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertEqual(json.loads(output["arguments"]), {"value": "**** synthetic value"})
         self.assertEqual(observed["invalid"]["status"], 422)
         self.assertNotIn("output", observed["invalid"])
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_responses_accepts_larger_body_with_masking_still_enabled(self):
+        image_url = "data:image/png;base64," + ("a" * (8 * 1024 * 1024))
+        request = {"input": [{"type": "message", "content": [
+            {"type": "input_image", "image_url": image_url}, {"type": "input_text", "text": "Name synthetic request"},
+        ]}]}
+        cases = [
+            {"name": "responses", "profile": "responses", "body": json.dumps(request), "reply": "marker-only"},
+            {"name": "chat", "profile": "chat", "body": json.dumps({
+                "messages": [{"role": "user", "content": "Name synthetic request"}], "metadata": {"padding": image_url},
+            })},
+        ]
+        result = run_masking(cases)
+        self.assertEqual(result["responses"]["status"], 200)
+        output = result["responses"]["output"]["input"][0]["content"]
+        self.assertEqual(output[1]["text"], "**** synthetic request")
+        self.assertEqual(output[0]["image_url"], image_url)
+        self.assertEqual(len(result["responses"]["brokerRequest"]["documents"]), 1)
+        self.assertEqual(result["chat"]["status"], 413)
+        self.assertNotIn("brokerRequest", result["chat"])
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_large_responses_text_is_inspected_through_the_last_fragment(self):
+        text = "a" * (8 * 1024 * 1024) + "Name"
+        request = {"input": text, "metadata": {"timestamp": "2030-04-02T11:07:00Z"}}
+        result = run_masking([{"name": "large", "profile": "responses", "body": json.dumps(request),
+                               "reply": "marker-only"}])["large"]
+        self.assertEqual(result["status"], 200)
+        documents = result["brokerRequest"]["documents"]
+        self.assertGreater(len(documents), 1024)
+        self.assertEqual(documents[-1]["id"], str(len(documents) - 1))
+        self.assertTrue(documents[-1]["text"].endswith("Name"))
+        self.assertEqual(result["output"], {**request, "input": text[:-4] + "****"})
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_long_inputs_are_split_with_overlap_and_preserve_text_when_no_entities_are_found(self):

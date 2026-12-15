@@ -562,25 +562,34 @@ class PublicationTests(unittest.TestCase):
 
     def test_masking_publication_requires_broker_startup_in_the_active_ready_revision(self):
         config, plan, apim, inventory, _ = self.credential_role_fixture()
-        plan["parameters"]["apiDefinitions"] = {"value": [{"operations": [{"piiMasking": "responses"}]}]}
         app_path = next(path for path in inventory if "/containerApps/" in path and "/revisions/" not in path)
         targets = (app_path, app_path + "/revisions/ready-001")
         for login in (None, plan["credentialLogin"]):
             plan["credentialLogin"] = login
-            for omitted in (*targets, "mixed-traffic", None):
-                with self.subTest(credential_login=bool(login), omitted=omitted):
+            for profile, template_version, ready_version, mode, allowed in (
+                ("responses", None, 2, "Single", False),
+                ("responses", 2, None, "Single", False),
+                ("responses", 1, 1, "Single", False),
+                ("responses", 2, 1, "Single", False),
+                ("responses", 2, 2, "Multiple", False),
+                ("responses", 2, 2, "Single", True),
+                ("chat", 1, 1, "Single", True),
+                ("chat", 2, 2, "Single", True),
+            ):
+                with self.subTest(login=bool(login), profile=profile, template=template_version, ready=ready_version, mode=mode):
+                    plan["parameters"]["apiDefinitions"] = {"value": [{"operations": [{"piiMasking": profile}]}]}
                     current = copy.deepcopy(inventory)
-                    current[app_path]["body"]["properties"]["configuration"]["activeRevisionsMode"] = (
-                        "Multiple" if omitted == "mixed-traffic" else "Single")
-                    for path in targets:
+                    current[app_path]["body"]["properties"]["configuration"]["activeRevisionsMode"] = mode
+                    for path, version in zip(targets, (template_version, ready_version)):
                         props = current[path]["body"]["properties"]
                         probes = list(props["template"]["containers"][0]["probes"])
                         props["template"] = copy.deepcopy(props["template"])
-                        if path != omitted:
-                            probes.append({"type": "Startup", "httpGet": {"path": "/health/pii-masking-v1", "port": 8000, "scheme": "HTTP"}})
+                        if version:
+                            probes.append({"type": "Startup", "httpGet": {
+                                "path": f"/health/pii-masking-v{version}", "port": 8000, "scheme": "HTTP"}})
                         props["template"]["containers"][0]["probes"] = probes
                     transport = Transport(current)
-                    if omitted is None:
+                    if allowed:
                         publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
                     else:
                         with self.assertRaisesRegex(ValueError, "PII masking startup"):

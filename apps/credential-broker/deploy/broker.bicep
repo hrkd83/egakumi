@@ -144,7 +144,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
         resources: { cpu: json(cpu), memory: memory }
         probes: [for type in ['Startup', 'Readiness', 'Liveness']: {
           type: type
-          httpGet: { path: type == 'Startup' ? '/health/pii-masking-v1' : '/health/gateway-caller-v1', port: 8000, scheme: 'HTTP' }
+          httpGet: { path: type == 'Startup' ? '/health/pii-masking-v2' : '/health/gateway-caller-v1', port: 8000, scheme: 'HTTP' }
           initialDelaySeconds: 10
           periodSeconds: 15
           failureThreshold: 20

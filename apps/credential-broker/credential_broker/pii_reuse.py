@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from concurrent.futures import Future
+from dataclasses import dataclass, field
 from hashlib import sha256
 import hmac
 import json
 import logging
-from threading import Lock
+from threading import Lock, Semaphore
 from time import monotonic
 from typing import Protocol
 
@@ -18,6 +19,14 @@ Spans = tuple[tuple[int, int], ...]  # UTF-16 の (開始位置, 長さ)
 MAX_DOCUMENT_UNITS = 4800
 # APIM の Broker 呼出しは150秒。応答の作成と転送に残り10秒を確保する。
 INSPECTION_SECONDS = 140
+RECEIPT_WRITE_SECONDS = 3
+
+
+@dataclass
+class InspectionBudget:
+    """順次処理する全バッチで Language の再試行と任意の書込み待ち時間を共有する。"""
+    retry: Semaphore = field(default_factory=lambda: Semaphore(1))
+    write_wait: float = RECEIPT_WRITE_SECONDS
 
 
 def configure_pii_logging() -> None:
@@ -43,11 +52,11 @@ class PiiUnavailable(PiiDetectionError):
 class ReceiptStore(Protocol):
     def read_many(self, partition: str, ids: list[str]) -> dict[str, dict]: ...
 
-    def write_many(self, partition: str, records: list[dict], *, deadline: float) -> None: ...
+    def write_many(self, partition: str, records: list[dict], *, deadline: float, budget=None) -> None: ...
 
 
 class Detector(Protocol):
-    def __call__(self, documents: list[Document], *, deadline: float) -> list: ...
+    def __call__(self, documents: list[Document], *, deadline: float, retry_budget=None) -> list: ...
 
 
 def _checked_spans(raw: object, utf16: bytes) -> Spans:
@@ -115,7 +124,8 @@ class PiiReuse:
             raise PiiDetectionError()
         return spans
 
-    def inspect(self, principal: str, documents: list[Document], *, deadline: float | None = None) -> list[list[list[int]]]:
+    def inspect(self, principal: str, documents: list[Document], *, deadline: float | None = None,
+                budget: InspectionBudget | None = None) -> list[list[list[int]]]:
         """検証済み主体と、入口で分割した文書を受け取る。入力と同じ順で検出範囲を返す。"""
         if deadline is None:
             deadline = monotonic() + INSPECTION_SECONDS
@@ -151,7 +161,7 @@ class PiiReuse:
         l1_hits = len(resolved)
         # 他の要求を待つ前に、自分の担当分をすべて確定・通知する。I/O 中はロックを保持しない。
         try:
-            checked, new_count = self._inspect_owned(partition, {key: unique[key] for key in owned}, deadline)
+            checked, new_count = self._inspect_owned(partition, {key: unique[key] for key in owned}, deadline, budget)
         except BaseException as error:
             # 中断時も全待機者を解放する。元の例外の traceback や本文を共有しない。
             failure = type(error) if isinstance(error, (PiiLimitError, PiiDetectionError)) else PiiDetectionError
@@ -183,7 +193,7 @@ class PiiReuse:
                     len(keys), len(unique), l1_hits, len(owned) - new_count, len(waiting), new_count)
         return [[list(pair) for pair in resolved[key]] for key in keys]
 
-    def _inspect_owned(self, partition: str, unique: dict[str, Document], deadline: float) -> tuple[dict[str, Spans], int]:
+    def _inspect_owned(self, partition: str, unique: dict[str, Document], deadline: float, budget) -> tuple[dict[str, Spans], int]:
         resolved: dict[str, Spans] = {}
         pending = {key: document[1].encode("utf-16-le") for key, document in unique.items()}
         if any(len(utf16) > MAX_DOCUMENT_UNITS * 2 for utf16 in pending.values()):
@@ -212,7 +222,8 @@ class PiiReuse:
             try:
                 if monotonic() >= deadline:
                     raise PiiUnavailable()
-                results = self._detector([unique[key] for key in missing], deadline=deadline)
+                options = {"retry_budget": budget.retry} if budget is not None else {}
+                results = self._detector([unique[key] for key in missing], deadline=deadline, **options)
             except (PiiLimitError, PiiDetectionError):
                 raise
             except Exception:
@@ -229,7 +240,8 @@ class PiiReuse:
                                "mac": self._digest("receipt-v1", partition, key, units, spans)})
                 resolved[key] = spans
             try:
-                self._store.write_many(partition, writes, deadline=deadline)
+                options = {"budget": budget} if budget is not None else {}
+                self._store.write_many(partition, writes, deadline=deadline, **options)
             except Exception:
                 # 今回の検査は完了済み。未保存分はプロセス再起動後に再検査する。
                 logger.warning("PII receipt write unavailable")

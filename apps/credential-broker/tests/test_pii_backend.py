@@ -1,4 +1,6 @@
 """内部 HTTP の信頼境界と、Azure の応答から作る本文非保持の検査記録を確かめる。"""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 from threading import Event
@@ -11,7 +13,8 @@ from fastapi.testclient import TestClient
 from credential_broker.app import create_app
 from credential_broker.pii_backend import CosmosReceipts, PiiBackend
 from credential_broker.pii_language import LanguageDetector, MODEL_VERSION, POLICY
-from credential_broker.pii_reuse import PiiReuse
+from credential_broker.pii_reuse import InspectionBudget, PiiReuse
+from credential_broker.pii_stream import SpanResponse
 from _broker_support import BrokerTestCase, KEY
 
 
@@ -64,10 +67,124 @@ class PiiBackendTests(BrokerTestCase):
         self.addCleanup(stack.close)
         return TestClient(create_app(self.service, pii_backend=PiiBackend(service, stack, store)))
 
-    def post(self, client, texts, key=KEY):
+    def post(self, client, texts, key=KEY, route="mask-spans"):
         request = {"schemaVersion": 1, "callerId": "subscription:example",
                    "documents": [{"id": str(i), "language": "en", "text": text} for i, text in enumerate(texts)]}
-        return client.post("/internal/pii/mask-spans", headers={"X-Core-Broker-Key": key}, json=request)
+        return client.post("/internal/pii/" + route, headers={"X-Core-Broker-Key": key}, json=request)
+
+    def test_responses_stream_preserves_large_replay_and_global_ids(self):
+        # 4096件、8 MiB、1024新規断片の各境界を1件の通常の Responses 検査で越える。
+        history = ["😀" + str(i) + "x" * 4190 for i in range(1025)]
+        texts = history * 4
+        with self.client() as client:
+            self.assertEqual(200, client.get("/health/pii-masking-v2").status_code)
+            self.assertEqual(401, self.post(client, ["x"], "incorrect", "mask-response-spans").status_code)
+            response = self.post(client, texts, route="mask-response-spans")
+            self.assertEqual(200, response.status_code)
+            rows = response.json()["documents"]
+            self.assertEqual([str(i) for i in range(len(texts))], [row["id"] for row in rows])
+            self.assertTrue(all(row["spans"] == [{"offset": 2, "length": 1}] for row in rows))
+            self.assertCountEqual(history, self.azure.analysed)
+            self.assertEqual(413, self.post(client, texts).status_code)
+
+    def test_responses_stream_rejects_malformed_tail_and_reuses_one_retry(self):
+        route = "/internal/pii/mask-response-spans"
+        headers = {"X-Core-Broker-Key": KEY, "Content-Type": "application/json"}
+        def payload(docs):
+            return json.dumps({"schemaVersion": 1, "callerId": "subscription:example", "documents": [
+                {"id": str(i), "language": "en", "text": item} for i, item in enumerate(docs)]})
+        with self.client() as client, patch("credential_broker.pii_stream.BATCH_DOCUMENTS", 1):
+            for malformed in [
+                payload(["x", "y"]).replace('"id": "1"', '"id": "0"'),
+                payload(["x", "y"]).replace('"text": "y"', '"text": "y","text":"duplicate"'),
+                payload(["x", "y"])[:-2], payload(["x"]) + "{}",
+                payload(["x"]).replace("]}", ",]}"),
+            ]:
+                result = client.post(route, headers=headers, content=malformed)
+                self.assertEqual(400, result.status_code)
+                self.assertNotIn("documents", result.json())
+            calls = []
+            def flaky(request):
+                text = json.loads(request.content)["analysisInput"]["documents"][0]["text"]
+                calls.append(text)
+                return httpx.Response(504) if calls.count(text) == 1 else self.azure.language(request)
+            self.call = flaky
+            with patch("credential_broker.pii_language.Event.wait", return_value=False):
+                result = client.post(route, headers=headers, content=payload(["new-a", "new-b"]))
+            self.assertEqual(503, result.status_code)
+            self.assertNotIn("documents", result.json())
+            self.assertEqual(["new-a", "new-a", "new-b"], calls)
+
+    def test_responses_stream_handles_split_utf8_and_rejects_invalid_encoding(self):
+        route = "/internal/pii/mask-response-spans"
+        headers = {"X-Core-Broker-Key": KEY, "Content-Type": "application/json"}
+        payload = json.dumps({"callerId": "subscription:example", "schemaVersion": 1, "documents": [
+            {"language": "ja", "id": "0", "text": "😀あ"}]}, ensure_ascii=False).encode("utf-8")
+        # デコーダーのブロック末尾に絵文字のUTF-8の1バイト目を置く。
+        boundary = payload.index("😀".encode()) + 1
+        with self.client() as client, patch("credential_broker.pii_stream.BLOCK_BYTES", boundary):
+            result = client.post(route, headers=headers, content=payload)
+            self.assertEqual([{"id": "0", "spans": [{"offset": 2, "length": 1}]}], result.json()["documents"])
+            result = client.post(route, headers=headers, content=payload.replace("あ".encode(), b"\xff"))
+            self.assertEqual(400, result.status_code)
+            self.assertNotIn("documents", result.json())
+
+    def test_optional_receipt_wait_is_shared_while_available_writers_keep_saving(self):
+        store = CosmosReceipts("https://example.com", "test", "receipts", Mock())
+        self.addCleanup(store.close)
+        clock = [100.0]
+        def wait_for_receipt(timeout):
+            if clock[0] == 100:
+                clock[0] += 0.125
+                return
+            clock[0] += timeout
+            raise TimeoutError()
+        budget = InspectionBudget(write_wait=0.5)
+        with patch.object(store, "_writers") as writers, \
+                patch("credential_broker.pii_backend.monotonic", side_effect=lambda: clock[0]):
+            job = writers.submit.return_value
+            job.result.side_effect = wait_for_receipt
+            store.write_many("p", [], deadline=200, budget=budget)
+            self.assertEqual(0.375, budget.write_wait)
+            with self.assertRaises(TimeoutError):
+                store.write_many("p", [], deadline=200, budget=budget)
+            self.assertEqual(0, budget.write_wait)
+            store.write_many("p", [], deadline=200, budget=budget)
+            self.assertEqual(3, writers.submit.call_count)
+            self.assertEqual(2, job.result.call_count)
+            job.cancel.assert_not_called()
+
+    def test_slow_or_disconnected_reader_holds_slot_until_spool_closes(self):
+        send_stream = SpanResponse.stream_response
+        for disconnect in (False, True):
+            with self.subTest(disconnect=disconnect), self.client() as client:
+                client.app.state.pii_capacity = asyncio.Semaphore(1)
+                paused, resume, spools = Event(), Event(), []
+                async def stream(response, send):
+                    spools.append(response.spool)
+                    async def slow_send(message):
+                        if message.get("body"):
+                            paused.set()
+                            self.assertTrue(await asyncio.to_thread(resume.wait, 5))
+                            if disconnect:
+                                raise OSError("Synthetic disconnect")
+                        await send(message)
+                    await send_stream(response, slow_send)
+                with patch.object(SpanResponse, "stream_response", stream), ThreadPoolExecutor(1) as worker:
+                    active = worker.submit(self.post, client, ["a"], KEY, "mask-response-spans")
+                    try:
+                        self.assertTrue(paused.wait(5))
+                        self.assertEqual(503, self.post(client, ["b"]).status_code)
+                        self.assertFalse(spools[0].closed)
+                    finally:
+                        resume.set()
+                    if disconnect:
+                        # 途中切断後は既に送信したヘッダーの状態を検査しない。
+                        active.exception(timeout=5)
+                    else:
+                        self.assertEqual(200, active.result(timeout=5).status_code)
+                self.assertTrue(spools[0].closed)
+                self.assertEqual(200, self.post(client, ["c"]).status_code)
 
     def test_cold_process_reuses_records_and_validated_utf16_offsets(self):
         before = ["😀a"] + ["public " + str(i) for i in range(8)]
@@ -151,4 +268,5 @@ class PiiBackendTests(BrokerTestCase):
         with TestClient(create_app(self.service)) as client:
             self.assertEqual(200, client.get("/health").status_code)
             self.assertEqual(503, client.get("/health/pii-masking-v1").status_code)
+            self.assertEqual(503, client.get("/health/pii-masking-v2").status_code)
             self.assertEqual(503, self.post(client, ["test"]).status_code)

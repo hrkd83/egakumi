@@ -7,7 +7,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -16,6 +16,7 @@ from .cm import CmClient
 from .identity import OidcClient
 from .obo import GraphOboClient, GraphOboError
 from .pii_language import LanguageRejected
+from .pii_stream import mask_response_stream, unique_fields
 from .pii_reuse import INSPECTION_SECONDS, PiiDetectionError, PiiLimitError, PiiUnavailable, configure_pii_logging
 from .service import BrokerError, BrokerService, COOKIE_NAME, browser_cookie
 from .settings import Settings
@@ -68,7 +69,7 @@ def create_app(service=None, *, pii_backend=None):
         request.state.request_id = str(uuid4())
         try:
             if request.url.path not in (
-                "/health", "/health/gateway-caller-v1", "/health/pii-masking-v1"
+                "/health", "/health/gateway-caller-v1", "/health/pii-masking-v1", "/health/pii-masking-v2"
             ):
                 values = [value.decode("latin-1") for key, value in request.scope["headers"] if key.lower() == b"x-core-broker-key"]
                 if len(values) != 1:
@@ -124,14 +125,7 @@ def create_app(service=None, *, pii_backend=None):
             raw.extend(chunk)
         try:
             import json
-            def unique_pairs(pairs):
-                result = {}
-                for key, item in pairs:
-                    if key in result:
-                        raise ValueError()
-                    result[key] = item
-                return result
-            value = json.loads(raw, object_pairs_hook=unique_pairs)
+            value = json.loads(raw, object_pairs_hook=unique_fields)
         except (ValueError, UnicodeError):
             raise BrokerError("InvalidRequest", 400) from None
         if not isinstance(value, dict) or set(value) != set(required):
@@ -151,32 +145,40 @@ def create_app(service=None, *, pii_backend=None):
         return {"status": "ok"}
 
     @app.get("/health/pii-masking-v1")
+    @app.get("/health/pii-masking-v2")
     def pii_health():
         if app.state.pii is None:
             raise BrokerError("PiiMaskingUnavailable", 503)
         app.state.pii.ensure_ready()
         return {"status": "ok"}
 
-    @app.post("/internal/pii/mask-spans")
-    async def mask_spans(request: Request):
+    async def pii_slot():
         # 鍵は共通ミドルウェアで照合済み。満杯の場合に本文を読み込んで待機しない。
         if app.state.pii is None or app.state.pii_capacity.locked():
             raise BrokerError("PiiMaskingUnavailable", 503)
-        deadline = monotonic() + INSPECTION_SECONDS
         async with app.state.pii_capacity:
+            yield
+
+    @app.post("/internal/pii/mask-spans")
+    @app.post("/internal/pii/mask-response-spans")
+    async def mask_spans(request: Request, _slot=Depends(pii_slot, scope="request")):
+        # 座標を読み出す spool を閉じ、送信を終えるまで request スコープが枠を保持する。
+        deadline = monotonic() + INSPECTION_SECONDS
+        try:
+            if request.url.path == "/internal/pii/mask-response-spans":
+                return await mask_response_stream(request.stream(), app.state.pii, deadline)
             value = await body(request, ("schemaVersion", "callerId", "documents"), limit=8 * 1024 * 1024)
-            try:
-                return await run_in_threadpool(app.state.pii.mask_spans, value, deadline=deadline)
-            except PiiLimitError:
-                raise BrokerError("PiiInputTooLarge", 413) from None
-            except LanguageRejected:
-                raise BrokerError("PiiDocumentRejected", 422) from None
-            except PiiUnavailable:
-                raise BrokerError("PiiMaskingUnavailable", 503) from None
-            except PiiDetectionError:
-                raise BrokerError("InvalidPiiDetectionResult", 502) from None
-            except ValueError:
-                raise BrokerError("InvalidPiiInput", 400) from None
+            return await run_in_threadpool(app.state.pii.mask_spans, value, deadline=deadline)
+        except PiiLimitError:
+            raise BrokerError("PiiInputTooLarge", 413) from None
+        except LanguageRejected:
+            raise BrokerError("PiiDocumentRejected", 422) from None
+        except PiiUnavailable:
+            raise BrokerError("PiiMaskingUnavailable", 503) from None
+        except PiiDetectionError:
+            raise BrokerError("InvalidPiiDetectionResult", 502) from None
+        except ValueError:
+            raise BrokerError("InvalidPiiInput", 400) from None
 
     @app.post("/v1/start")
     async def start(request: Request):

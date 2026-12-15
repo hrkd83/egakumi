@@ -14,11 +14,10 @@ from azure.identity import ManagedIdentityCredential
 
 from .caller import UserCaller, storage_fields
 from .pii_language import LanguageDetector, POLICY
-from .pii_reuse import PiiReuse, PiiLimitError
+from .pii_reuse import PiiReuse, PiiLimitError, RECEIPT_WRITE_SECONDS
 from .settings import https_url
 
 
-RECEIPT_WRITE_SECONDS = 3
 RECEIPT_WRITE_WORKERS = 4
 
 
@@ -58,7 +57,7 @@ class CosmosReceipts:
         if properties.get("partitionKey", {}).get("paths") != ["/pk"]:
             raise RuntimeError("Invalid PII receipt container")
 
-    def write_many(self, partition, records, *, deadline):
+    def write_many(self, partition, records, *, deadline, budget=None):
         deadline = min(deadline, monotonic() + RECEIPT_WRITE_SECONDS)
         if deadline <= monotonic() or not self._write_slots.acquire(blocking=False):
             raise TimeoutError()
@@ -69,11 +68,22 @@ class CosmosReceipts:
             self._write_slots.release()
             raise
         pending.add_done_callback(lambda _: self._write_slots.release())
+        started = monotonic()
+        wait = max(0, deadline - started)
+        if budget is not None:
+            # 枠を取れた書込みは継続する。後続の検査を DB の待ち時間で止めない。
+            if budget.write_wait <= 0:
+                return
+            wait = min(wait, budget.write_wait)
         try:
-            pending.result(timeout=max(0, deadline - monotonic()))
+            pending.result(timeout=wait)
         except TimeoutError:
-            pending.cancel()
+            if budget is None or monotonic() >= deadline:
+                pending.cancel()
             raise
+        finally:
+            if budget is not None:
+                budget.write_wait = max(0, budget.write_wait - (monotonic() - started))
 
     def _write_batches(self, partition, records, deadline):
         if deadline <= monotonic():
@@ -123,27 +133,33 @@ class PiiBackend:
     def close(self):
         self._resources.close()
 
-    def mask_spans(self, payload, *, deadline):
-        if type(payload["schemaVersion"]) is not int or payload["schemaVersion"] != 1:
+    @staticmethod
+    def validate_caller(version, principal):
+        if type(version) is not int or version != 1:
             raise ValueError("Invalid PII request version")
-        principal = payload["callerId"]
         if not isinstance(principal, str):
             raise ValueError("Invalid verified caller")
         if principal.startswith("subscription:"):
             storage_fields(principal.removeprefix("subscription:"))
         else:
             UserCaller.parse(principal)
+    def mask_spans(self, payload, *, deadline):
+        principal = payload["callerId"]
+        self.validate_caller(payload["schemaVersion"], principal)
         docs = payload["documents"]
         if not isinstance(docs, list):
             raise ValueError("Invalid PII documents")
         if len(docs) > 4096:
             raise PiiLimitError()
+        return {"schemaVersion": 1, "documents": self.inspect_batch(principal, docs, start=0, deadline=deadline)}
+
+    def inspect_batch(self, principal, docs, *, start, deadline, budget=None):
         fragments = []
-        for idx, doc in enumerate(docs):
+        for idx, doc in enumerate(docs, start):
             if not isinstance(doc, dict) or set(doc) != {"id", "language", "text"} or doc["id"] != str(idx):
                 raise ValueError("Invalid PII document")
             fragments.append((doc["language"], doc["text"]))
-        spans = self._reuse.inspect(principal, fragments, deadline=deadline)
-        return {"schemaVersion": 1, "documents": [
+        spans = self._reuse.inspect(principal, fragments, deadline=deadline, budget=budget)
+        return [
             {"id": str(i), "spans": [{"offset": start, "length": length} for start, length in ranges]}
-            for i, ranges in enumerate(spans)]}
+            for i, ranges in enumerate(spans, start)]
