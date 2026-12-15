@@ -41,6 +41,8 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 
 同じ Foundry アカウントへのモデルの追加・更新は個別配備で行う。Azure の `Microsoft.CognitiveServices/accounts` はアカウントのリージョン移動に対応していない。基盤の再構築時は、既存アカウントのリージョンが新しい `foundryLocations` と異なると反映前に停止する。 [Azure のリージョン移動の対応表](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/move-support-resources#microsoftcognitiveservices)
 
+配置先を変更すると、その用途の診断設定は新しいリージョンの専用監査Storageを使う。変更前に保管先と保持条件を確認し、過去の記録は従来の保管先で保全する。再配備後はアカウントとプロジェクトの診断設定を読み戻し、新しい保管先への着信を確認する。 [監査ログの設計](../reference/audit/audit-log-design.md)
+
 別リージョンに切り替える場合は、移行先のアカウントと必要なプロジェクトを用意し、移行先でモデルの版・SKU・容量を照合して配備する。Private Endpoint・DNS・マネージド ID の権限、監査の送信先、Gateway と Portal の参照先を移行計画に含める。language を移す場合は Credential Broker のテキスト PII 検査も新しい接続先で確認する。新しい接続先へ切り替えた後も、受入とロールバックの確認が済むまで既存アカウントを保持する。同じ環境内で別名のアカウントに切り替える操作は別途移行手順を要する。 [Private Endpoint のリージョン条件](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-overview#private-endpoint-properties) · [Gateway配備](../setup/12-deploy-gateway.md) · [受入確認](../setup/14-verify-deployment.md)
 
 ## 容量だけを変更する

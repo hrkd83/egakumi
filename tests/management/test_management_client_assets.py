@@ -65,20 +65,20 @@ class ManagementClientAssetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             assets.management_client_inventory(config, state)
 
-    def test_constructed_inventory_requires_the_new_regional_archive_and_its_containers(self):
+    def test_constructed_inventory_requires_the_role_specific_archive_and_its_containers(self):
         config, state, _ = fixture()
         config['foundryLocations']['foundryAudio'] = 'westus3'
-        archive, = foundry_audit_collectors(config)
+        archive = next(row for row in foundry_audit_collectors(config) if row['role'] == 'audio')
+        state['outputs'] = client_core_outputs(config)
         outputs = state['outputs']
         storage = outputs['auditStorage']
         inventory = outputs['managementClientInventory']
-        account_id = storage['collectFoundry']['id'].rsplit('/', 1)[0] + '/' + archive['name']
-        container = 'insights-logs-audit'
-        storage[archive['key']] = {'id': account_id}
-        storage['containerIds'].append(account_id + '/blobServices/default/containers/' + container)
+        account_id = storage[archive['key']]['id']
+        removed = next(account for account in inventory['auditStorage'] if account['id'] == account_id)
+        inventory['auditStorage'].remove(removed)
         with self.assertRaisesRegex(ValueError, 'differs from its exact constructed containers'):
             assets.management_client_inventory(config, state)
-        inventory['auditStorage'].append({'id': account_id, 'containers': [container]})
+        inventory['auditStorage'].append(removed)
         self.assertEqual(assets.management_client_inventory(config, state)['auditStorage'], inventory['auditStorage'])
 
     def test_constructed_inventory_normalizes_azure_cli_sql_resource_groups(self):

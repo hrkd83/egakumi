@@ -598,11 +598,12 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         targets['auditEventHub'] = ('audit-event-hub', groups['monitor']
             + '/providers/Microsoft.EventHub/namespaces/ehns-' + stem + '-audit',
             ['namespace'], 'Microsoft.EventHub/namespaces', '2024-01-01')
-    audit_collectors = {'auditPlatformBlob': 'collectPlatform', 'auditFoundryBlob': 'collectFoundry'}
+    audit_collectors = {'auditPlatformBlob': 'collectPlatform', 'auditFoundryBlob': 'collectDocumentIntelligence'}
     storage_prefix = groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
     for key, collector in audit_collectors.items():
         targets[key] = (ARCHIVE_COLLECTORS[collector]['endpointSuffix'],
-                        storage_prefix + audit_storage_account_name(stem, collector),
+                        storage_prefix + audit_storage_account_name(stem, collector,
+                                                                    document_region=config['documentIntelligenceLocation']),
                         ['blob'], 'Microsoft.Storage/storageAccounts', '2023-05-01')
     extra_archives = foundry_audit_collectors(config)
     for archive in extra_archives:

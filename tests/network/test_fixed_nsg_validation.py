@@ -10,7 +10,7 @@ from tests import REPOSITORY
 ROOT = REPOSITORY
 from deployment.helpers import fixed_nsg as nsg
 from deployment.helpers.foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, ai_account_name
-from deployment.helpers.log_privacy import foundry_audit_collectors
+from deployment.helpers.log_privacy import audit_storage_account_name, foundry_audit_collectors
 
 
 PORTAL_TERMINAL_STAGE_RULES = {
@@ -47,6 +47,8 @@ def fixture_bindings(config):
                                         for offset in (20, 21)]}}
     bindings['ipSets']['piiLanguage'] = bindings['ipSets']['foundry'].copy()
     bindings['ipSets']['piiReceipts'] = [str(ip_network(bindings['subnets']['pep'])[36])]
+    for _, address in fixture_archive_ips(config):
+        bindings['ipSets']['auditFoundryBlob'].append(address)
     for key in AI_ACCOUNT_SUFFIXES:
         if key != 'foundryLanguage':
             bindings['ipSets']['foundry'].extend(fixture_foundry_ips(config, key))
@@ -63,6 +65,11 @@ def fixture_bindings(config):
         for key, offset in (('firewallRootVault', 22), ('firewallIntermediateVault', 23), ('certificateBlob', 24)):
             bindings['ipSets'][key] = [str(pep[offset])]
     return bindings
+
+
+def fixture_archive_ips(config):
+    subnet = ip_network(config['network']['subnetPrefixes']['pep'])
+    return [(archive, str(subnet[40 + index])) for index, archive in enumerate(foundry_audit_collectors(config))]
 
 
 def fixture_foundry_ips(config, key):
@@ -192,7 +199,13 @@ class MemoryTransport:
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
                    ('auditPlatformBlob', 'audit-platform-blob', mon+'st'+self.stem.replace('-', '')+'plat', 'Microsoft.Storage/storageAccounts', ['blob']),
-                   ('auditFoundryBlob', 'audit-foundry-blob', mon+'st'+self.stem.replace('-', '')+'fndry', 'Microsoft.Storage/storageAccounts', ['blob']))
+                   ('auditFoundryBlob', 'audit-document-intelligence-blob', mon + audit_storage_account_name(
+                       self.stem, 'collectDocumentIntelligence', document_region=config['documentIntelligenceLocation']),
+                    'Microsoft.Storage/storageAccounts', ['blob']))
+        archives = {archive['key']: archive for archive in foundry_audit_collectors(config)}
+        archive_ips = {archive['key']: address for archive, address in fixture_archive_ips(config)}
+        targets += tuple((key, archive['endpointSuffix'], mon + archive['name'], 'Microsoft.Storage/storageAccounts', ['blob'])
+                         for key, archive in archives.items())
         if has_audit:
             namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
             targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
@@ -204,8 +217,10 @@ class MemoryTransport:
                         ('certificateBlob', 'certificate-blob', cert_storage, 'Microsoft.Storage/storageAccounts', ['blob']))
         for key, suffix, target_id, kind, group_ids in targets:
             security = {'publicNetworkAccess': 'Disabled', 'disableLocalAuth': True} if key in ('auditEventHub', DOCUMENT_ACCOUNT_KEY, 'piiReceipts') else {}
-            self.add(target_id, kind, security,
-                     location='eastus2' if key in AI_ACCOUNT_SUFFIXES or key == 'auditFoundryBlob' else 'japaneast')
+            region = (archives[key]['location'] if key in archives else
+                      config['documentIntelligenceLocation'] if key in (DOCUMENT_ACCOUNT_KEY, 'auditFoundryBlob') else
+                      config['foundryLocations'].get(key, config['location']))
+            self.add(target_id, kind, security, location=region)
             if key == DOCUMENT_ACCOUNT_KEY:
                 self.resources[target_id]['kind'] = 'FormRecognizer'
             pe_id = self.nw+'privateEndpoints/pe-'+self.stem+'-'+suffix
@@ -213,7 +228,14 @@ class MemoryTransport:
             self.add(pe_id, 'Microsoft.Network/privateEndpoints', {'subnet': {'id': self.subnets['pep']},
                      'privateLinkServiceConnections': [{'properties': {'privateLinkServiceId': target_id, 'groupIds': group_ids,
                          'privateLinkServiceConnectionState': {'status': 'Approved'}}}], 'networkInterfaces': [{'id': nic_id}]})
-            addresses = fixture_foundry_ips(config, key) if key in AI_ACCOUNT_SUFFIXES else self.bindings['ipSets'][key]
+            if key in AI_ACCOUNT_SUFFIXES:
+                addresses = fixture_foundry_ips(config, key)
+            elif key == 'auditFoundryBlob':
+                addresses = self.bindings['ipSets'][key][:2]
+            elif key in archive_ips:
+                addresses = [archive_ips[key]]
+            else:
+                addresses = self.bindings['ipSets'][key]
             self.add(nic_id, 'Microsoft.Network/networkInterfaces', {'privateEndpoint': {'id': pe_id},
                      'ipConfigurations': [{'properties': {'subnet': {'id': self.subnets['pep']}, 'privateIPAddress': ip}}
                                            for ip in addresses]})
@@ -421,7 +443,7 @@ class FixedNsgValidationTests(unittest.TestCase):
     def test_audit_blob_discovery_keeps_every_ip_across_every_endpoint_nic(self):
         transport = MemoryTransport(self.config)
         for key, suffix, address in (('auditPlatformBlob', 'audit-platform-blob', '10.70.1.16'),
-                                     ('auditFoundryBlob', 'audit-foundry-blob', '10.70.1.17')):
+                                     ('auditFoundryBlob', 'audit-document-intelligence-blob', '10.70.1.17')):
             pe_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + suffix
             nic_id = transport.nw + 'networkInterfaces/nic-' + suffix + '-additional'
             transport.resources[pe_id]['properties']['networkInterfaces'].append({'id': nic_id})
@@ -429,6 +451,7 @@ class FixedNsgValidationTests(unittest.TestCase):
                 'privateEndpoint': {'id': pe_id}, 'ipConfigurations': [{'properties': {
                     'subnet': {'id': transport.subnets['pep']}, 'privateIPAddress': address}}]})
             transport.bindings['ipSets'][key].append(address)
+            transport.bindings['ipSets'][key].sort()
         discovered = nsg.read_fixed_nsg_bindings(self.config, transport)
         self.assertEqual(discovered, transport.bindings)
         manifest = nsg._catalog('core-rules.json')
@@ -445,6 +468,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_regional_archive_requires_verified_endpoint_for_the_combined_binding(self):
         transport = MemoryTransport(self.config)
+        _, old_ip = next((archive, address) for archive, address in fixture_archive_ips(self.config) if archive['role'] == 'audio')
         self.config['foundryLocations']['foundryAudio'] = 'westus3'
         target = (transport.groups['svc'] + '/providers/Microsoft.CognitiveServices/accounts/'
                   + ai_account_name(transport.stem, 'foundryAudio'))
@@ -452,7 +476,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         bindings = nsg.read_fixed_nsg_bindings(self.config, transport, permit_pending_bindings=True)
         self.assertNotIn('auditFoundryBlob', bindings['ipSets'])
 
-        archive, = foundry_audit_collectors(self.config)
+        archive = next(item for item in foundry_audit_collectors(self.config) if item['role'] == 'audio')
         account = transport.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/' + archive['name']
         endpoint = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + archive['endpointSuffix']
         nic = transport.nw + 'networkInterfaces/nic-regional-audit-synthetic'
@@ -470,7 +494,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         })
         bindings = nsg.read_fixed_nsg_bindings(self.config, transport)
         self.assertEqual(bindings['ipSets']['auditFoundryBlob'],
-                         sorted([*transport.bindings['ipSets']['auditFoundryBlob'], address]))
+                         sorted((set(transport.bindings['ipSets']['auditFoundryBlob']) - {old_ip}) | {address}))
         transport.resources[account]['location'] = self.config['documentIntelligenceLocation']
         with self.assertRaisesRegex(nsg.FixedNsgError, 'ownership, identity or location'):
             nsg.read_fixed_nsg_bindings(self.config, transport)
@@ -480,8 +504,8 @@ class FixedNsgValidationTests(unittest.TestCase):
     def test_audit_blob_foreign_or_incomplete_endpoint_stops_before_mutation(self):
         for change in ('target', 'group', 'approval', 'subnet', 'backlink', 'duplicate-ip', 'foreign-rg', 'missing-pe'):
             transport = MemoryTransport(self.config)
-            pe_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-audit-foundry-blob'
-            nic_id = transport.nw + 'networkInterfaces/nic-audit-foundry-blob-synthetic'
+            pe_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-audit-document-intelligence-blob'
+            nic_id = transport.nw + 'networkInterfaces/nic-audit-document-intelligence-blob-synthetic'
             endpoint = transport.resources[pe_id]['properties']
             connection = endpoint['privateLinkServiceConnections'][0]['properties']
             if change == 'target': connection['privateLinkServiceId'] = '/synthetic/foreign-storage'
@@ -657,7 +681,7 @@ class FixedNsgValidationTests(unittest.TestCase):
                 if 'audit-platform-blob-' not in rule['name'] and 'audit-foundry-blob-' not in rule['name']
                 and not (group == 'portal' and rule['name'] in PORTAL_TERMINAL_STAGE_RULES)]
         endpoints = {}
-        for suffix in ('audit-platform-blob', 'audit-foundry-blob'):
+        for suffix in ('audit-platform-blob', 'audit-document-intelligence-blob'):
             identity = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + suffix
             endpoints[identity] = transport.resources.pop(identity)
 

@@ -14,7 +14,7 @@ param foundryAuditCollectors array = []
 var archive = loadJsonContent('audit-archive.json')
 var collectors = concat([
   { key: 'collectPlatform', suffix: archive.collectors.collectPlatform.endpointSuffix }
-  { key: 'collectFoundry', suffix: archive.collectors.collectFoundry.endpointSuffix }
+  { key: 'collectDocumentIntelligence', suffix: archive.collectors.collectDocumentIntelligence.endpointSuffix }
 ], map(foundryAuditCollectors, collector => { key: collector.key, suffix: collector.endpointSuffix }))
 
 // 同じサブネットを参照するPEの作成は順に行います。
@@ -59,9 +59,9 @@ output privateEndpoints object = {
     networkInterfaceIds: map(endpoints[0].properties.networkInterfaces, nic => nic.id)
     privateIps: union([], flatten(addresses[0].outputs.privateIpsByNic))
   }
-  collectFoundry: {
+  collectDocumentIntelligence: {
     id: endpoints[1].id
-    storageAccountId: auditStorage.collectFoundry.id
+    storageAccountId: auditStorage.collectDocumentIntelligence.id
     networkInterfaceIds: map(endpoints[1].properties.networkInterfaces, nic => nic.id)
     privateIps: union([], flatten(addresses[1].outputs.privateIpsByNic))
   }

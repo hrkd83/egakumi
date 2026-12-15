@@ -1303,8 +1303,10 @@ def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) ->
         check_region(resource_id, "2025-06-01", ai_account_location(config, key), key)
     monitor = config["resourceGroupNames"]["monitor"]
     storage = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{monitor}/providers/Microsoft.Storage/storageAccounts/"
-    for key, region in (("collectPlatform", config["location"]), ("collectFoundry", config["documentIntelligenceLocation"])):
-        check_region(storage + audit_storage_account_name(config["resourceStem"], key), "2023-05-01", region, key)
+    document_region = config["documentIntelligenceLocation"]
+    for key, region in (("collectPlatform", config["location"]), ("collectDocumentIntelligence", document_region)):
+        name = audit_storage_account_name(config["resourceStem"], key, document_region=document_region)
+        check_region(storage + name, "2023-05-01", region, key)
     for collector in foundry_audit_collectors(config):
         check_region(storage + collector["name"], "2023-05-01", collector["location"], collector["key"])
 

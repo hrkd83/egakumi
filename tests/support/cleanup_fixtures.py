@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.credential_provider_federation import CONNECTION_GRANT, FIC_GRANT
+from deployment.helpers.log_privacy import audit_storage_account_name
 
 
 class FakeTransport:
@@ -237,8 +238,10 @@ class CleanupFixture:
         groups = self.configuration["resourceGroupNames"]
         self.monitor_rg = f"/subscriptions/{sub}/resourceGroups/{groups['monitor']}"
         self.svc_rg = f"/subscriptions/{sub}/resourceGroups/{groups['svc']}"
-        accounts = [self.monitor_rg + "/providers/Microsoft.Storage/storageAccounts/" + name
-                    for name in ("sttestegakumiplat", "sttestegakumifndry")]
+        audit_names = ("collectPlatform", "collectDocumentIntelligence")
+        accounts = [self.monitor_rg + "/providers/Microsoft.Storage/storageAccounts/" + audit_storage_account_name(
+            self.configuration["resourceStem"], collector, document_region=self.configuration["documentIntelligenceLocation"])
+                    for collector in audit_names]
         self.policy_ids = [account + "/blobServices/default/containers/insights-logs-audit/immutabilityPolicies/default" for account in accounts]
         self.diag_id = f"/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings/diag-test-egakumi-activity"
         self.workspace_id = self.monitor_rg + "/providers/Microsoft.OperationalInsights/workspaces/law-test-egakumi"
@@ -246,7 +249,8 @@ class CleanupFixture:
             "subscriptionId": sub, "tenantId": self.configuration["tenantId"], "resourceStem": "test-egakumi",
             "apimInstanceId": "abc123",
             "resourceGroupNames": groups,
-            "storage": {"collectPlatform": {"id": accounts[0]}, "collectFoundry": {"id": accounts[1]}, "immutabilityPolicyIds": self.policy_ids},
+            "storage": {**{collector: {"id": account} for collector, account in zip(audit_names, accounts)},
+                        "immutabilityPolicyIds": self.policy_ids},
             "monitoring": {"workspaceId": self.workspace_id},
             "serviceResourceIds": {
                 "keyVault": self.svc_rg + "/providers/Microsoft.KeyVault/vaults/kv-test-egakumi-app",

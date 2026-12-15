@@ -211,9 +211,11 @@ def canonical_settings(config, phase, preserve_collection=False):
             add(key, resource("svc", vault_type, name), vault_type, "2023-07-01", "core-audit", logs=["AuditEvent"])
         return settings
 
-    archive_regions = {"collectPlatform": location, "collectFoundry": config["documentIntelligenceLocation"]}
+    document_region = ai_account_location(config, DOCUMENT_ACCOUNT_KEY)
+    archive_regions = {"collectPlatform": location, "collectDocumentIntelligence": document_region}
     archive_regions.update({collector["key"]: collector["location"] for collector in foundry_audit_collectors(config)})
-    archives = {collector: resource("monitor", "Microsoft.Storage/storageAccounts", audit_storage_account_name(stem, collector))
+    archives = {collector: resource("monitor", "Microsoft.Storage/storageAccounts",
+                                    audit_storage_account_name(stem, collector, document_region=document_region))
                 for collector in archive_regions}
     platform_storage = archives["collectPlatform"]
     for collector, region in archive_regions.items():
@@ -279,7 +281,7 @@ def canonical_settings(config, phase, preserve_collection=False):
     foundry_type = "Microsoft.CognitiveServices/accounts"
     for key, suffix in FOUNDRY_ACCOUNT_SUFFIXES.items():
         foundry_region = ai_account_location(config, key)
-        foundry_storage = archives[foundry_audit_collector(config, foundry_region)]
+        foundry_storage = archives[foundry_audit_collector(config, key)]
         account = resource("svc", foundry_type, ai_account_name(stem, key))
         diagnostic_key = "foundry" + suffix
         add(f"{diagnostic_key}-logs", account, foundry_type, "2025-06-01", "core-audit",
@@ -289,8 +291,7 @@ def canonical_settings(config, phase, preserve_collection=False):
         add(f"{diagnostic_key}-project-logs", f"{account}/projects/proj-{stem}{suffix}", f"{foundry_type}/projects",
             "2025-06-01", "core-audit", logs=["Audit"], storage=foundry_storage, owner=account,
             owner_type=foundry_type, region=foundry_region)
-    document_region = ai_account_location(config, DOCUMENT_ACCOUNT_KEY)
-    document_storage = archives[foundry_audit_collector(config, document_region)]
+    document_storage = archives["collectDocumentIntelligence"]
     document = resource("svc", foundry_type, ai_account_name(stem, DOCUMENT_ACCOUNT_KEY))
     add("document-audit", document, foundry_type, "2025-06-01", "core-audit",
          logs=["Audit"], storage=document_storage, region=document_region)

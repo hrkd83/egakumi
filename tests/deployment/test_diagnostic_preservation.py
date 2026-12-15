@@ -7,7 +7,7 @@ from unittest import mock
 from tests.support.configuration_fixtures import fixture
 from deployment.helpers.configuration import normalize_configuration, build_bicep_configuration
 from deployment.helpers import diagnostics
-from deployment.helpers.log_privacy import ARCHIVE_CONTAINERS
+from deployment.helpers.log_privacy import ARCHIVE_CONTAINERS, foundry_audit_collectors
 from deployment import lifecycle
 
 def configuration():
@@ -78,27 +78,59 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.config = configuration()
         self.workspace = diagnostics.canonical_settings(self.config, "core")["law"]["parentId"]
 
-    def test_foundry_diagnostics_follow_their_regional_audit_collector(self):
+    def test_foundry_diagnostics_follow_their_dedicated_audit_collector(self):
         self.config.update(location="japaneast", documentIntelligenceLocation="eastus2")
-        self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryAudio="westus3")
+        self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryCreative="japaneast",
+                                               foundryAudio="westus3", foundryWorkflow="eastus2")
         settings = diagnostics.canonical_settings(self.config, "core")
         transport = Directory(self.config)
         prepared = diagnostics.prepare_settings(self.config, transport, "core")
-        cases = {
-            "foundry-language-logs": ("collectPlatform", "japaneast"),
-            "foundry-audio-usage": ("collectFoundry-westus3", "westus3"),
-            "foundry-audio-project-logs": ("collectFoundry-westus3", "westus3"),
-            "foundry-workflow-logs": ("collectFoundry", "eastus2"),
-            "document-audit": ("collectFoundry", "eastus2"),
-        }
-        for key, (collector, region) in cases.items():
-            with self.subTest(key=key):
-                self.assertEqual(settings[key]["location"], region)
-                self.assertEqual(prepared[key]["storageAccountId"], settings["blob-" + collector]["ownerId"])
-        extra = settings["blob-collectFoundry-westus3"]
+        compact = self.config["resourceStem"].replace("-", "")
+        collectors = foundry_audit_collectors(self.config)
+        self.assertEqual({row["key"]: row["name"] for row in collectors}, {
+            "collectFoundry-language-japaneast": f"st{compact}lb98f7",
+            "collectFoundry-audio-westus3": f"st{compact}a607ea",
+            "collectFoundry-creative-japaneast": f"st{compact}cb98f7",
+            "collectFoundry-workflow-eastus2": f"st{compact}w4a05c",
+        })
+        self.assertEqual({row["role"]: row["endpointSuffix"] for row in collectors}, {
+            "language": "audit-foundry-language-b98f7-blob",
+            "audio": "audit-foundry-audio-607ea-blob",
+            "creative": "audit-foundry-creative-b98f7-blob",
+            "workflow": "audit-foundry-workflow-4a05c-blob",
+        })
+        for collector in collectors:
+            for kind in ("logs", "usage", "project-logs"):
+                key = f"foundry-{collector['role']}-{kind}"
+                with self.subTest(key=key):
+                    self.assertEqual(settings[key]["location"], collector["location"])
+                    self.assertEqual(prepared[key]["storageAccountId"], settings["blob-" + collector["key"]]["ownerId"])
+        document_archive = settings["blob-collectDocumentIntelligence"]["ownerId"]
+        self.assertTrue(document_archive.endswith(f"/st{compact}d4a05c"))
+        self.assertEqual(prepared["document-audit"]["storageAccountId"], document_archive)
+        self.assertNotIn("blob-collectFoundry", settings)
+        self.assertEqual(prepared["apim-logs"]["workspaceId"], self.workspace)
+        self.assertEqual(prepared["nsg-pep"]["storageAccountId"], settings["blob-collectPlatform"]["ownerId"])
+        extra = settings["blob-collectFoundry-audio-westus3"]
         transport.values[extra["id"].casefold()]["properties"]["storageAccountId"] = extra["ownerId"]
         with self.assertRaisesRegex(diagnostics.DiagnosticPreservationError, "recursive-archive-route"):
             diagnostics.prepare_settings(self.config, transport, "monitoring")
+
+    def test_existing_foundry_diagnostics_switch_from_the_same_region_shared_archive(self):
+        self.config["foundryLocations"]["foundryAudio"] = self.config["documentIntelligenceLocation"]
+        settings = diagnostics.canonical_settings(self.config, "core")
+        transport = Directory(self.config)
+        document_archive = settings["blob-collectDocumentIntelligence"]["ownerId"]
+        compact = self.config["resourceStem"].replace("-", "")
+        old_archive = document_archive.rsplit("/", 1)[0] + f"/st{compact}fndry"
+        transport.values[old_archive.casefold()] = {**transport.values[document_archive.casefold()], "id": old_archive}
+        moved = ("foundry-audio-logs", "foundry-audio-usage", "foundry-audio-project-logs", "document-audit")
+        for key in moved:
+            transport.values[settings[key]["id"].casefold()]["properties"]["storageAccountId"] = old_archive
+        prepared = diagnostics.prepare_settings(self.config, transport, "core")
+        for key in moved:
+            self.assertEqual(prepared[key], settings[key]["properties"])
+        self.assertEqual(prepared["document-audit"]["storageAccountId"], document_archive)
 
     def test_inspected_urls_move_from_existing_storage_delivery_to_dedicated_workspace(self):
         settings = diagnostics.canonical_settings(self.config, "core")
@@ -249,7 +281,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
 
     def test_audit_receivers_do_not_route_logs_back_to_their_own_accounts(self):
         settings = diagnostics.canonical_settings(self.config, "core")
-        for key in ("blob-collectPlatform", "blob-collectFoundry"):
+        for key in ("blob-collectPlatform", "blob-collectDocumentIntelligence"):
             with self.subTest(key=key):
                 transport = Directory(self.config)
                 item = settings[key]
@@ -265,11 +297,14 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertTrue(primary["parentId"].endswith(f"/aif-{self.config['resourceStem']}-language"))
         for suffix in ("-language", "-audio", "-creative", "-workflow"):
             account = primary["parentId"].removesuffix("-language") + suffix
+            region = self.config["documentIntelligenceLocation"]
+            archive = settings[f"blob-collectFoundry{suffix}-{region}"]["ownerId"]
             for kind in ("logs", "usage"):
                 target = settings[f"foundry{suffix}-{kind}"]
                 self.assertEqual(target["parentId"], account)
-                self.assertEqual(target["location"], self.config["documentIntelligenceLocation"])
-                self.assertEqual(target["properties"], settings[f"foundry-language-{kind}"]["properties"])
+                self.assertEqual(target["location"], region)
+                self.assertEqual(target["properties"], {**settings[f"foundry-language-{kind}"]["properties"],
+                                                        "storageAccountId": archive})
             project = settings[f"foundry{suffix}-project-logs"]
             self.assertEqual(project["parentId"], f"{account}/projects/proj-{self.config['resourceStem']}{suffix}")
             self.assertEqual(project["ownerId"], account)
@@ -283,7 +318,8 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertEqual(document_metrics["properties"]["metrics"], [{"category": "AllMetrics", "enabled": True}])
         self.assertNotIn("storageAccountId", document_metrics["properties"])
         self.assertNotIn("document-usage", settings)
-        collectors = {settings[f"blob-{name}"]["ownerId"]: name for name in ARCHIVE_CONTAINERS}
+        collectors = {settings[f"blob-{name}"]["ownerId"]: name for name in ("collectPlatform", "collectDocumentIntelligence")}
+        collectors.update({settings[f"blob-{row['key']}"]["ownerId"]: "collectFoundry" for row in foundry_audit_collectors(self.config)})
         for key, setting in settings.items():
             destination = setting["properties"].get("storageAccountId")
             if destination and key != "activity":

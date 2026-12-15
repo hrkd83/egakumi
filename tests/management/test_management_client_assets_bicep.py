@@ -9,6 +9,7 @@ from tests.management.test_management_maintenance_rbac import MaintenanceExpress
 from tests.network.test_nsg_deployment_order import dependency_graph
 from tests.network.test_fixed_nsg_validation import fixture_config
 from deployment.helpers import management_client_assets as assets
+from deployment.helpers.log_privacy import foundry_audit_collectors
 
 
 class ClientExpression(MaintenanceExpression):
@@ -55,6 +56,7 @@ class ManagementClientBicepTests(unittest.TestCase):
     def fixture(self):
         config = fixture_config()
         config['tenantId'] = public_parameters()['tenantId']
+        config['foundryAuditCollectors'] = foundry_audit_collectors(config)
         outputs = client_core_outputs(config)
         expected = outputs['managementClientInventory']
         prefix = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['svc']
@@ -62,11 +64,15 @@ class ManagementClientBicepTests(unittest.TestCase):
         expected['sqlDatabases'] = [{'alias': alias, 'id': sql + alias} for alias in ('credentials', 'portal')]
         platform = {'applicationId': expected['applications'][0], 'environmentId': expected['environments'][0]}
         broker_db, portal_db = expected['sqlDatabases']
+        storage = outputs['auditStorage']
+        added = [{'key': item['key'], 'value': storage[item['key']]} for item in config['foundryAuditCollectors']]
+        base_storage = {key: value for key, value in storage.items() if key not in {item['key'] for item in added}}
         modules = {
             'management': ('management', {'managementVm': outputs['managementVm']}),
             'portal': ('portal', {'platform': platform}),
             'brokerEnvironment': ('broker-platform', {'platform': outputs['brokerPlatform']}),
-            'monitoring': ('monitoring', {'monitoring': outputs['monitoring'], 'storage': outputs['auditStorage']}),
+            'monitoring': ('monitoring', {'monitoring': outputs['monitoring'], 'storage': base_storage,
+                                         'additionalStorage': added}),
             'credentialSql': ('credential-sql', {'brokerDatabase': {'id': broker_db['id']},
                                                  'portalDatabase': {'id': portal_db['id']}}),
         }

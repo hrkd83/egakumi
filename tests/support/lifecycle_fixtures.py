@@ -214,7 +214,9 @@ class LifecycleFixture:
         if verify_regions:
             storage = (f"{subscription}/resourceGroups/{groups['monitor']}/providers/"
                        "Microsoft.Storage/storageAccounts")
-            collector_names = [audit_storage_account_name(stem, key) for key in ('collectPlatform', 'collectFoundry')]
+            collector_names = [audit_storage_account_name(stem, 'collectPlatform'),
+                               audit_storage_account_name(stem, 'collectDocumentIntelligence',
+                                                          document_region=config['documentIntelligenceLocation'])]
             collector_names.extend(item['name'] for item in foundry_audit_collectors(config))
             requests = ([(path + '?api-version=2025-06-01', missing) for path in ai_account_ids(config).values()]
                         + [(f'{storage}/{name}?api-version=2023-05-01', missing) for name in collector_names]

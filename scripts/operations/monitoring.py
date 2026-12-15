@@ -27,7 +27,7 @@ from operations.common import OperationContext, OperationError, poll_delay
 
 
 APIS = {"recipients": "2023-01-01", "metric": "2018-03-01", "log": "2023-12-01"}
-METRIC_RULES = {"law-export-failed", "audit-platform-blob-availability", "audit-foundry-blob-availability",
+METRIC_RULES = {"law-export-failed", "audit-platform-blob-availability", "audit-document-intelligence-blob-availability",
                 "agw-unhealthy-backend", "firewall-unhealthy", "apim-capacity-high"}
 LOG_RULES = {"audit-write-failed", "appi-ingestion-high", "api-failure-rate"}
 # ActionGroupはPUTだけが通知先を更新する。ログ・数値アラートはcriteriaだけPATCHする。
@@ -113,8 +113,8 @@ def _expected_scope(context, rule: str, *, regional_archive=None) -> str:
                 or recorded.get("location") != regional_archive["location"]):
             raise OperationError("The selected regional audit account is missing or differs from the constructed state")
         return account_id + "/blobServices/default"
-    if rule in ("audit-platform-blob-availability", "audit-foundry-blob-availability"):
-        key = "collectPlatform" if rule == "audit-platform-blob-availability" else "collectFoundry"
+    if rule in ("audit-platform-blob-availability", "audit-document-intelligence-blob-availability"):
+        key = "collectPlatform" if rule == "audit-platform-blob-availability" else "collectDocumentIntelligence"
         return context.state["storage"][key]["id"] + "/blobServices/default"
     if rule == "agw-unhealthy-backend":
         return _scope(context, "nw") + "/providers/Microsoft.Network/applicationGateways/agw-" + stem
@@ -198,7 +198,7 @@ def operate(context, action: str, *, action_group: str | None = None,
     regional_archive = None
     if action == "threshold" and rule_kind == "metric":
         regional_archive = next((archive for archive in foundry_audit_collectors(context.config)
-                                 if rule == f"audit-foundry-{archive['location']}-blob-availability"), None)
+                                 if rule == f"audit-foundry-{archive['role']}-{archive['location']}-blob-availability"), None)
     if action == "recipients":
         if action_group not in (None, "ops", "cert") or any(v is not None for v in (rule_kind, rule, threshold)):
             raise OperationError("Select an owned recipient group without alert condition options")

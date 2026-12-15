@@ -95,7 +95,7 @@ class AuditWriteQueryTests(unittest.TestCase):
         self.assertIn("string(variables('auditCollectorNames'))", query)
         keys = variables['auditCollectorKeys']
         self.assertIn("tryGet(parameters('storage'), 'collectorKeys')", keys)
-        self.assertIn("createArray('collectPlatform', 'collectFoundry')", keys)
+        self.assertIn("createArray('collectPlatform', 'collectDocumentIntelligence')", keys)
         names = variables['auditCollectorNames']
         self.assertIn("map(variables('auditCollectorKeys')", names)
         self.assertIn("parameters('storage')[lambdaVariables('key')].name", names)
