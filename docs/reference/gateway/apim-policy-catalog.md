@@ -138,7 +138,7 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 Broker は保持する14カテゴリを判定し、それ以外の検出範囲を返す。範囲が重なる場合は、重なった部分もマスクする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
 
-マスキングモードでは、JSON から会話本文、指示、ツール結果や引数、定義の説明など既知のテキスト欄を抽出して検査する。抽出対象外のプロトコル項目や拡張項目、画像・ファイル・音声の項目はそのまま接続先へ渡す。Codex の `agent_message` 内では `input_text` のテキストを検査し、`encrypted_content` は復号せず値を保持する。暗号化された値の平文はこの Gateway の検査範囲外となる。
+マスキングモードでは、JSON から会話本文、指示、ツール結果や引数、定義の説明など既知のテキスト欄を抽出して検査する。抽出対象外のプロトコル項目や拡張項目、画像・ファイル・音声の項目はPIIマスキングの対象外とする。Codex の `agent_message` 内では `input_text` のテキストを検査し、`encrypted_content` は復号せず値を保持する。暗号化された値の平文はこの Gateway の検査範囲外となる。
 
 Responses の HTTP 本文には通常の操作・モデルの受付上限を適用する。標準の操作定義は 500 MiB。PII 検査は受信した要求から対象テキストを抽出し、全断片を Broker で最大 64 件ずつ処理する。要求全体に PII 固有のバイト数や断片数の上限は設けない。提供元ではモデルのコンテキスト長や画像などの入力条件も適用される。Chat Completions と画像生成では、PII 検査対象の HTTP 本文が UTF-8 で 4 MiB、または断片数が 4,096 件を超えると 413 を返す。
 
@@ -156,9 +156,17 @@ Azure Languageでの検出には原文を送り、`loggingOptOut=true` でサポ
 
 - `tools`、`namespace` 内のツール、`tool_choice` のオブジェクト指定、`input` の `tool_search_output` と `additional_tools` を検査する。`code_interpreter`、`file_search`、`mcp` と、`environment.type` が `local` でない `shell` の定義を拒否する。`tool_choice` による `shell` の選択にはローカル実行の宣言が必要で、選択時に実行環境を指定する場合も `local` に限る。
 - `input` の `code_interpreter_call`、MCPの呼び出し・一覧・承認の項目、ローカル実行以外の `shell_call` を拒否する。入力ファイル・画像・音声・動画の項目、メッセージ内容、function／customの結果、画像生成マスクにある `file_id` 参照も対象とする。
-- `previous_response_id` と `prompt` の非null値、`item_reference`、および非nullの `id` を持ち `type` が未指定かnullの入力項目を拒否する。検査を通過した明示型の項目は内容と順序を保持する。引用注釈と `conversation_id` も保持する。
+- `previous_response_id` と `prompt` の非null値、`item_reference`、および非nullの `id` を持ち `type` が未指定かnullの入力項目を拒否する。引用注釈と `conversation_id` は保持する。
 
 `web_search`、クライアントで実行する `function`・`custom`・`shell`、`namespace`・`tool_search`、インライン画像の入力と画像生成は、これらの条件を満たす場合に転送する。モデルでの利用可否、残る項目や型の適否はFoundryが判定する。Gatewayは `store=false` と、指定時の `conversation=null`・`background=false` を転送する。 [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search) · [Azure OpenAIのTool search](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/tool-search)
+
+### Responsesの入力画像
+
+標準のFoundry向けResponsesでは、1要求に含まれる履歴と今回の入力を合わせて画像を数える。50枚以下ならすべての画像を転送する。50枚を超えた場合は、`function_call_output` と `custom_tool_call_output` の `output` 配列にある古い `input_image` から、超過した枚数だけを省略を示すテキストに置き換える。対象はその都度Foundryへ送る本文で、クライアントは元の履歴を保持できる。 [Foundryの画像入力要件](https://learn.microsoft.com/ja-jp/azure/foundry/openai/how-to/responses#image-input-requirements)
+
+メッセージの添付画像と、入力順で最後に画像を含むツール結果の全画像を保持する。`computer_call_output` の `computer_screenshot` は枚数と最新ツール結果の判定に含め、専用形式のまま保持する。ツール呼び出しと結果を結ぶ `call_id`、既存のテキスト、項目の順序も維持する。保持対象だけで50枚を超える場合は、HTTP 400（`RESPONSES_IMAGE_LIMIT_EXCEEDED`）で画像を分けて送るよう案内する。
+
+Chat Completionsの標準の `tool` メッセージはテキストを返す。ユーザーメッセージに含まれる画像はそのまま転送する。 [OpenAIのChat Completionsツール結果の型](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/chat_completion_tool_message_param.py)
 
 ### Live・Realtime・文字起こしWSS
 

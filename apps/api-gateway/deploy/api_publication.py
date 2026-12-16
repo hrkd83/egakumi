@@ -15,6 +15,7 @@ WebSocket APIを公開するときは、既存の監査先を維持して接続�
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import hashlib
 import json
 import re
@@ -1496,6 +1497,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     transition_needed = bool(plan["entraAuthentication"].get("enabled") or authentication_policy["previousEntra"])
     prior_source = None
     current_manifest = None
+    untouched_image_policies = {}
     preflight_scope_manifest = None
     fresh_snapshot = None
     new_api_ids = set()
@@ -1563,6 +1565,12 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
                 authentication_policy["previousValue"])
             current_manifest = entra_publication.verified_pii_retry_manifest(
                 current_manifest, ai_account_names(config["resourceStem"])[LANGUAGE_ACCOUNT_KEY], transport)
+            previous = current_manifest
+            current_manifest = entra_publication.verified_responses_image_limit_manifest(previous, transport)
+            for api_id in previous.operations.keys() - set(plan["publishedApiIds"]):
+                policy_id = api_id + "/policies/policy"
+                if current_manifest.policies.get(policy_id) != previous.policies.get(policy_id):
+                    untouched_image_policies[policy_id] = current_manifest.policies[policy_id]
             current_manifest = entra_publication.complete_named_value_expectations(current_manifest, plan, transport)
             if stage_record is None:
                 stage_prerequisites = entra_publication.read_stage_shared_resources(current_manifest, plan, template, transport)
@@ -1705,6 +1713,10 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             merged_source = source if prior_source is None else entra_publication.merge_sources(prior_source, source)
             stage_result["source"] = merged_source
             desired = entra_publication.source_manifest(merged_source, plan["apimId"], old_names | new_names, authentication_policy["value"])
+            # Unselected APIs keep their previous protected source and live policy.
+            # Carry the already verified hotfix only for these untouched APIs.
+            if untouched_image_policies:
+                desired = replace(desired, policies={**desired.policies, **untouched_image_policies})
             return entra_publication.complete_named_value_expectations(desired, plan, stage_transport)
         return None
 
