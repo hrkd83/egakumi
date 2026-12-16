@@ -14,6 +14,12 @@
 
 Responses の入力マスキングには、8 MiB を超える画像付き要求とテキスト、4,097 断片の合成履歴を使うローカル試験があります。最後の断片のマスキング、対象外の画像の保持、Broker の途中失敗時にモデルへ転送しないことを確認します。実経路の受入では、採用モデルが扱える画像と合成テキストを送り、モデル応答と SSE の完了を確認します。エラー時は APIM の拒否理由とバックエンドの応答コードを照合します。 [APIM のポリシー試験](../../tests/gateway/policies/test_inference_pii_masking.py) · [Broker の受付試験](../../apps/credential-broker/tests/test_pii_backend.py)
 
+## Responses が 504 で終了したとき
+
+Azure Portal の Log Analytics で、対象の Application Gateway と Azure Firewall のリソース ID、504 のアクセスログを含む検索範囲を指定します。クエリはログ作成時刻 `AGWAccessLogs.TimeGenerated` を要求の終了時刻の近似値とし、そこから `TimeTaken` 秒を引いて開始時刻を推定します。この区間の前後2秒を含め、監査中継へ向かう TLS 検査済み接続と IDPS の破棄を照合します。結果には判定別の件数と最長の応答ヘッダー待機秒数が出ます。 [504 と Firewall の照合クエリ](../../scripts/audit/responses-firewall-504.kql)
+
+`one-relay-flow-with-drop` は時刻、送信元の接続、App Gateway が選んだ宛先 IP とポートが一致した候補です。`ambiguous` は複数候補、`unknown-endpoint` は宛先を照合できなかったことを示します。同一要求で送信元 IP・ポートと宛先ポートが同じ許可ログは、時刻が違っても1候補にまとまります。ポートが再利用された場合の接続数は判別できません。ポート情報の欠落やログの取り込み遅延でも照合できない場合があります。再現時刻、監査中継とモデル側の処理記録も合わせて原因を判定します。
+
 ## ストリーミングと音声
 
 SSEは最初のイベントが全応答終了前に届くかを測り、応答の要求IDをAPIMとFoundryのメタデータに照合します。WebSocket・WebRTCは基盤で接続・制御の記録を照合します。業務システムは送受信した業務テキストと取得できる文字起こしを記録し、利用できる基盤の接続IDと関連付けます。試用用のPortalは業務側の記録対象から外します。 [リアルタイム音声の契約](../reference/gateway/realtime-audio.md) · [本文監査](../reference/audit/request-body-audit.md)

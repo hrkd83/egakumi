@@ -1,0 +1,57 @@
+// Log Analytics 上で2つの資源IDと、504のアクセスログが作成された時刻の範囲を指定する。
+let gatewayId = '<APPLICATION_GATEWAY_RESOURCE_ID>';
+let firewallId = '<AZURE_FIREWALL_RESOURCE_ID>';
+let windowEnd = ago(5m);
+let windowStart = windowEnd - 30m;
+let skew = 2s;
+let access = AGWAccessLogs
+| where _ResourceId =~ gatewayId
+| extend RoutedIp=parse_ipv6(iff(ServerRouted startswith '[',
+    extract(@"^\[([0-9a-fA-F:.]+)\]:[0-9]+$", 1, ServerRouted),
+    extract(@"^([0-9.]+):[0-9]+$", 1, ServerRouted))), RoutedPort=toint(extract(@":([0-9]+)$", 1, ServerRouted))
+| project RequestId=TransactionId, Finished=TimeGenerated, Started=TimeGenerated - TimeTaken * 1s,
+    SourcePort=toint(column_ifexists('UpstreamSourcePort', int(null))), RoutedIp, RoutedPort, ServerHeaderTime,
+    IsTimeout=(HttpStatus == 504 and HttpMethod == 'POST' and tostring(split(RequestUri, '?')[0]) == '/models/openai/v1/responses');
+let failures = materialize(access | where IsTimeout and Finished between (windowStart .. windowEnd));
+let firstStart = toscalar(failures | summarize min(Started)) - skew;
+let lastFinish = toscalar(failures | summarize max(Finished)) + skew;
+let relayAllows = AZFWApplicationRule
+| where _ResourceId =~ firewallId and TimeGenerated between (firstStart .. lastFinish)
+| where RuleCollectionGroup == 'rcg-ingress' and RuleCollection == 'allow-agw-to-backends' and Rule == 'allow-agw-relay-https'
+// TLS復号後のログではProtocolにHTTPバージョンが入る。検査の有無は専用列から判定する。
+| where IsTlsInspected and Action =~ 'Allow' and DestinationPort == 443
+| where isnotempty(SourceIp) and SourcePort > 0
+| project AllowedAt=TimeGenerated, SourceIp, SourcePort, DestinationPort;
+// 正常応答も含め、前後の許容幅を加えた要求区間が検知の検索範囲と重なる要求を照合する。
+let flows = materialize(access
+| where Finished >= firstStart - skew and Started <= lastFinish + skew and SourcePort > 0 and isnotempty(RequestId)
+| join kind=inner (relayAllows) on SourcePort
+| where AllowedAt between (Started - skew .. Finished + skew)
+| where isnull(RoutedPort) or RoutedPort == DestinationPort
+| distinct RequestId, Started, Finished, SourceIp, SourcePort, DestinationPort, RoutedIp, RoutedPort);
+let drops = AZFWIdpsSignature
+| where _ResourceId =~ firewallId and TimeGenerated between (firstStart .. lastFinish)
+| where Action in~ ('Deny', 'Drop') and Protocol =~ 'TCP' and DestinationPort == 443
+| where isnotempty(SourceIp) and SourcePort > 0
+| distinct DropAt=TimeGenerated, SourceIp, SourcePort, DestinationIp=parse_ipv6(DestinationIp), DestinationPort;
+let matches = materialize(flows
+| join kind=inner (drops) on SourceIp, SourcePort, DestinationPort
+| where DropAt between (Started - skew .. Finished + skew)
+| extend EndpointKnown=isnotempty(RoutedIp) and isnotempty(DestinationIp) and isnotnull(RoutedPort)
+| where not(EndpointKnown) or (RoutedIp == DestinationIp and RoutedPort == DestinationPort)
+| distinct RequestId, DropAt, SourceIp, SourcePort, DestinationIp, DestinationPort, EndpointKnown);
+let shared = matches
+| summarize MatchingRequests=count() by DropAt, SourceIp, SourcePort, DestinationIp, DestinationPort
+| where MatchingRequests > 1;
+let evidence = matches
+| join kind=leftouter (shared) on DropAt, SourceIp, SourcePort, DestinationIp, DestinationPort
+| summarize DropMatches=countif(EndpointKnown), UnknownEndpoint=countif(not(EndpointKnown)), SharedMatches=countif(MatchingRequests > 1) by RequestId;
+failures
+| join kind=leftouter (flows | summarize RelayFlows=count() by RequestId) on RequestId
+| join kind=leftouter (evidence) on RequestId
+| extend Evidence=case(isempty(RequestId) or isnull(Started) or isnull(SourcePort) or SourcePort <= 0, 'missing-request-data',
+    isempty(RoutedIp) or isnull(RoutedPort) or UnknownEndpoint > 0, 'unknown-endpoint',
+    isnull(RelayFlows), 'no-relay-flow', RelayFlows > 1 or SharedMatches > 0, 'ambiguous',
+    DropMatches > 0, 'one-relay-flow-with-drop', 'no-matching-drop')
+| summarize Requests=count(), MaxHeaderWaitSeconds=max(ServerHeaderTime) by Evidence
+| order by Evidence asc
