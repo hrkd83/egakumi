@@ -23,7 +23,7 @@ from deployment.helpers.apim_authentication import (
     ENTRA_OPEN_PRODUCT_ID, ENTRA_NAMED_VALUES, is_closed_initial_policy, is_default_initial_policy,
     validate_entra_named_values, validate_entra_named_value,
 )
-from deployment.helpers.apim_audit import AUDIT_FRAGMENT_FILES
+from deployment.helpers.apim_audit import AUDIT_FRAGMENT_FILES, render_audit_policy
 from deployment.helpers.apim_api_settings import (
     API_SETTINGS_ID, API_SETTINGS_SOURCE_VARIABLE, validate_api_settings_inheritance, validate_api_settings_scope,
     _source_settings,
@@ -316,6 +316,136 @@ def verified_pii_retry_manifest(manifest, language_account, transport):
     # Later shared-resource, full-graph and ETag checks reread this exact XML.
     # The protected checkpoint and every other expectation retain their source.
     return replace(manifest, policies={**manifest.policies, resource_id: actual})
+
+
+# Digests of the PUBLIC generated XML, before and after the Responses image
+# limit change. Only the two static REST branches are shared across APIs.
+# The rest of each policy, including its settings and routing, is checkpoint-specific.
+_IMAGE_LIMIT_FRAGMENT = "/policyFragments/core-api-target-validation"
+_IMAGE_LIMIT_FRAGMENT_DIGESTS = (
+    "4469022ab4344baebe458f90f1a46ac9f5051ceab8404722670434f49de3cb96",
+    "c389df00af3ee9c200523f463b4d1316498000830c755950047537f34d9104f5",
+)
+_IMAGE_LIMIT_REST_DIGESTS = (
+    ("9313c2d500ac35017e51825821676cdaa155d6ba91c7244c04a1c3198606e589",
+     "feb0574d41db9bc774ab51e70ae22ee21e816d55114e51d527fbc151f3e046ff"),
+    ("e960716bb81bd23e60e0f34344a755cb777d8a64a176e9bae3f0269e37e5d3d5",
+     "21184b16e76de7fb9e083879eac03414b592e6d7f04e62a0f83c9ccab0a13f4f"),
+)
+
+
+def _policy_digest(node):
+    encoded = json.dumps(_structure(node), ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _image_limit_rest_branches(root):
+    selection = root.findall("inbound/choose[@id='core-api-target-validation-selection']")
+    condition = '@((bool)context.Variables["gatewayStatelessResponses"])'
+    responses = [node for node in root.findall("inbound/choose")
+                 if any(branch.get("condition") == condition for branch in node.findall("when"))]
+    if len(selection) != 1 or len(responses) != 1 or selection == responses:
+        return ()
+    return selection[0], responses[0]
+
+
+def _image_limit_rest_signature(value):
+    root = _xml(value)
+    branches = _image_limit_rest_branches(root)
+    if not branches:
+        return None, None
+    digests = tuple(_policy_digest(branch) for branch in branches)
+    for index, branch in enumerate(branches):
+        tail = branch.tail
+        branch.clear()
+        branch.set("image-limit-branch", str(index))
+        branch.tail = tail
+    return digests, _structure(root)
+
+
+def _image_limit_sites(manifest, *, require_supported=False):
+    fragment = manifest.apim_id + _IMAGE_LIMIT_FRAGMENT
+    responses_present = False
+    for api_id, names in manifest.operations.items():
+        if manifest.api_properties.get(api_id, {}).get("type") != "http":
+            continue
+        policy = api_id + "/policies/policy"
+        value = manifest.policies.get(policy)
+        if value is None:
+            continue
+        seed = _xml(value).find(f"inbound/set-variable[@name='{API_SETTINGS_SOURCE_VARIABLE}']")
+        if seed is None:
+            continue
+        settings = _source_settings(seed)
+        constraints = json.loads(settings["control"]).get("operationConstraints", {})
+        if settings["apiType"] != "http" or not isinstance(constraints, dict) or not any(
+                isinstance(constraints.get(name), dict) and constraints[name].get("kind") == "statelessResponses"
+                for name in names):
+            continue
+        responses_present = True
+        digests, remainder = _image_limit_rest_signature(value)
+        if digests == _IMAGE_LIMIT_REST_DIGESTS[0]:
+            yield policy, remainder
+        elif require_supported and digests != _IMAGE_LIMIT_REST_DIGESTS[1]:
+            raise ValueError("The Responses API does not match a supported image limit patch version")
+    if not require_supported or responses_present:
+        value = manifest.policies.get(fragment)
+        digest = _policy_digest(_xml(value, fragment=True)) if value is not None else None
+        if digest == _IMAGE_LIMIT_FRAGMENT_DIGESTS[0]:
+            yield fragment, None
+        elif require_supported and digest != _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]:
+            raise ValueError("The target validation fragment does not match a supported image limit patch version")
+
+
+def responses_image_limit_patch_candidates(manifest):
+    """Render the narrowly scoped live patch from protected source, without Azure reads."""
+    directory = REPOSITORY / "apps/api-gateway/policies"
+    sites = dict(_image_limit_sites(manifest, require_supported=True))
+    candidates = {}
+    fragment = manifest.apim_id + _IMAGE_LIMIT_FRAGMENT
+    if fragment in sites:
+        filename = "fragments/request/core-api-target-validation/core-api-target-validation.xml"
+        value = render_audit_policy((directory / filename).read_text(encoding="utf-8"))
+        if _policy_digest(_xml(value, fragment=True)) != _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]:
+            raise ValueError("The current target validation template differs from the pinned image limit patch")
+        candidates[fragment] = value
+        del sites[fragment]
+    if not sites:
+        return candidates
+    rest = render_audit_policy((directory / "api-templates/rest/rest.xml").read_text(encoding="utf-8"))
+    if _image_limit_rest_signature(rest)[0] != _IMAGE_LIMIT_REST_DIGESTS[1]:
+        raise ValueError("The REST template does not contain the pinned image limit branches")
+
+    def with_comments(value):
+        return ET.fromstring(value, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True)))
+
+    replacements = _image_limit_rest_branches(with_comments(rest))
+    for policy, remainder in sites.items():
+        root = with_comments(manifest.policies[policy])
+        inbound = root.find("inbound")
+        for old, new in zip(_image_limit_rest_branches(root), replacements):
+            replacement = copy.deepcopy(new)
+            replacement.tail = old.tail
+            inbound[list(inbound).index(old)] = replacement
+        value = ET.tostring(root, encoding="unicode")
+        if _image_limit_rest_signature(value) != (_IMAGE_LIMIT_REST_DIGESTS[1], remainder):
+            raise ValueError("The image limit patch changed unrelated protected REST source")
+        candidates[policy] = value
+    return candidates
+
+
+def verified_responses_image_limit_manifest(manifest, transport):
+    """Recognize precisely the released patch, including after later template changes."""
+    updates = {}
+    for policy, remainder in _image_limit_sites(manifest):
+        value = _read(transport, policy, {}, raw=True).get("properties", {}).get("value")
+        if remainder is None:
+            verified = _policy_digest(_xml(value, fragment=True)) == _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]
+        else:
+            verified = _image_limit_rest_signature(value) == (_IMAGE_LIMIT_REST_DIGESTS[1], remainder)
+        if verified:
+            updates[policy] = value
+    return replace(manifest, policies={**manifest.policies, **updates}) if updates else manifest
 
 
 def _operation_entra_error_sites(policies, apim_id, *, api_properties=None):

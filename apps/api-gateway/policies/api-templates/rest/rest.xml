@@ -190,6 +190,17 @@
             <set-variable name="gatewayAuditStatus" value="@((int)JObject.Parse((string)context.Variables[&quot;gatewayTargetDecision&quot;])[&quot;status&quot;])" />
             <set-variable name="gatewayAuditPhase" value="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 500 ? &quot;policy-error&quot; : &quot;rejected&quot;)" />
             <include-fragment fragment-id="core-gateway-telemetry" />
+            <choose>
+              <when condition="@((string)context.Variables[&quot;gatewayAuditCode&quot;] == &quot;RESPONSES_IMAGE_LIMIT_EXCEEDED&quot;)">
+                <return-response>
+                  <set-status code="400" reason="Too many input images" />
+                  <set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+                  <set-header name="Cache-Control" exists-action="override"><value>no-store</value></set-header>
+                  <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+                  <set-body>{"error":{"type":"invalid_request_error","code":"RESPONSES_IMAGE_LIMIT_EXCEEDED","param":"input","message":"More than 50 input images must be retained. Split the images across separate requests."}}</set-body>
+                </return-response>
+              </when>
+            </choose>
             <return-response>
               <set-status code="@((int)context.Variables[&quot;gatewayAuditStatus&quot;])" reason="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 500 ? &quot;Gateway processing failed&quot; : ((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 400 ? &quot;Invalid request body&quot; : &quot;API target is not authorized&quot;))" />
               <set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
@@ -296,7 +307,7 @@
     <!-- 共有Model GatewayのResponsesは、今回の応答を保存しないstore=falseへ変換します。 -->
     <!-- backgroundがあればfalseへ上書きし、streamを維持して通常のJSON／SSE処理を続けます。 -->
     <!-- conversationがあればnullへ上書きし、store=falseとは別に会話へ入出力を保存する指定を解除します。 -->
-    <!-- 共有資源の受付条件を通過したinputのID・type・内容・順序は変更せず、入力仕様を提供元へ委ねます。 -->
+    <!-- 50枚超のときだけ、入力検査で算出した枚数の古いツール画像を同じ位置のテキストへ置換します。 -->
     <!-- SSEと暗号化されたreasoning・functionのItemsを含む応答は、従来どおりそのまま返します。 -->
     <set-variable name="gatewayStatelessResponses" value="@{
       return (string)JObject.Parse((string)context.Variables[&quot;gatewayOperationConstraint&quot;])[&quot;kind&quot;] == &quot;statelessResponses&quot;;

@@ -77,6 +77,22 @@ var body = JObject.Parse(protectedBody);
 foreach (var value in body.Descendants().OfType<JValue>()) {
   if (value.Type == JTokenType.String) { value.Value = ((string)value).Substring(1); }
 }
+var omit = (int?)JObject.Parse((string)context.Variables["gatewayTargetDecision"])["omitToolImages"] ?? 0;
+if (omit > 0) {
+  foreach (var item in ((JArray)body["input"]).OfType<JObject>()) {
+    var type = (string)(item["type"] as JValue);
+    var output = item["output"] as JArray;
+    if ((type != "function_call_output" && type != "custom_tool_call_output") || output == null) { continue; }
+    for (var index = 0; index < output.Count && omit > 0; index++) {
+      if ((string)((output[index] as JObject)?["type"] as JValue) == "input_image") {
+        output[index] = new JObject(new JProperty("type", "input_text"),
+          new JProperty("text", "[Earlier tool image omitted by the gateway.]"));
+        omit--;
+      }
+    }
+    if (omit == 0) { break; }
+  }
+}
 body["store"] = false;
 if (body.Property("background") != null) {
   body["background"] = false;

@@ -12,7 +12,7 @@ HTTP APIで、準備済みの操作設定に従い、モデルと操作固有の
 | --- | --- |
 | `gatewayOperationConstraint` | 先行処理が準備した操作・モデル設定のJSON文字列 |
 | 要求の本文・パス・操作情報 | 操作の種類ごとの既存条件で使用。本文は`preserveContent: true`で保持 |
-| `gatewayTargetDecision` | `allowed`・`status`・`code`を持つ結果のJSON文字列。監査・失敗応答は呼び出し元が担当 |
+| `gatewayTargetDecision` | `allowed`・`status`・`code`を持つ結果のJSON文字列。Responsesで画像の省略が必要な場合は、後続の本文編集へ枚数を`omitToolImages`で渡す。監査・失敗応答は呼び出し元が担当 |
 
 ## 設定の取得元
 
@@ -122,7 +122,7 @@ Hostedは本文JSON読取り400と残る本文条件403を維持し、他の6種
 - `code_interpreter`、`file_search`、`mcp`、`environment.type=local` を明示していない `shell` の宣言。本文直下、`namespace`、`tool_search_output`、`additional_tools` のツールが対象です。`tool_choice` の直接指定と `allowed_tools` にも同じ制限を適用し、`shell` の選択にはローカル実行の宣言が必要です。
 - `input` 配列直下の `code_interpreter_call`、MCPの呼出し・一覧・承認Item、ローカル環境を明示していない `shell_call`。
 
-Web検索、インライン画像、通常のクライアント実行ツールを含む通過済みの値は保持します。完全な型付きItemや引用注釈のIDも保持し、任意の拡張データや関数の引数を再帰的に検査しません。`conversation_id` と `include` は原値で転送します。
+この参照検査を通過したWeb検索、インライン画像、通常のクライアント実行ツールを受け付けます。完全な型付きItemや引用注釈のIDも保持し、任意の拡張データや関数の引数を再帰的に検査しません。`conversation_id` と `include` は原値で転送します。入力画像が合計50枚を超えた要求には、[Responsesの入力画像](../../../../../../docs/reference/gateway/apim-policy-catalog.md#responsesの入力画像)の転送条件を適用します。
 
 後続のHTTPテンプレートは`store`を必ずBooleanの`false`へ上書きします。保存済み会話へ今回の入力・出力を追加する`conversation`は指定時だけnullへ、保存を必要とする非同期モードの`background`は指定時だけfalseへ揃えます。この2項目は保存防止のために維持し、通常のItemの履歴ID・typeを加工しません。`store=false`は既存の保存済み資源を削除したり、その参照権限を無効にしたりする設定ではありません。
 

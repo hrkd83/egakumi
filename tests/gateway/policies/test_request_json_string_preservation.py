@@ -74,7 +74,10 @@ public static class JsonStringBodyFixture {
     context.Variables["gatewayOperationSelection"] = selection.ToString(Formatting.None);
     context.Variables["gatewayOperationConstraint"] = selection["constraint"].ToString(Formatting.None);
     context.Variables["gatewayEffectiveModel"] = (string)selection["effectiveModel"];
-    if (!(bool)JObject.Parse(CheckSize(context))["allowed"] || !(bool)JObject.Parse(CheckTarget(context))["allowed"]) return false;
+    if (!(bool)JObject.Parse(CheckSize(context))["allowed"]) return false;
+    var target = CheckTarget(context);
+    if (!(bool)JObject.Parse(target)["allowed"]) return false;
+    context.Variables["gatewayTargetDecision"] = target;
     context.Request.Body.Raw = Alias(context);
     var actual = JObject.Parse(Responses(context));
     return (string)actual["model"] == "synthetic-deployment" && (bool)actual["store"] == false
@@ -88,6 +91,7 @@ public static class JsonStringBodyFixture {
       context.Variables["gatewayEffectiveModel"] = "synthetic-deployment";
       context.Variables["gatewayOperationConstraint"] = "{\"kind\":\"hostedAgentPost\"}";
       context.Variables["gatewayAuditSettings"] = "{\"targetAgent\":\"synthetic-agent\"}";
+      context.Variables["gatewayTargetDecision"] = "{\"allowed\":true}";
       var result = new JObject();
       try {
         var kind = (string)item["kind"];

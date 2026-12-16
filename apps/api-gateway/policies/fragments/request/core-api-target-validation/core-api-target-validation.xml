@@ -7,7 +7,7 @@
   <!-- 専用の本文・SDP・クエリ・所有者チケットの検査は維持します。 -->
   <!-- Responsesは保存済み資源を選ぶ指定と、利用者別に隔離できないツールの宣言・選択・履歴を403にします。 -->
   <!-- 動的に加えるツールにも同じ条件を適用します。Web検索・クライアント実行ツールなどは、入力の適否を提供元に委ねます。 -->
-  <!-- 通過した本文のinput・tools・tool_choice・include等は原値を保持します。 -->
+  <!-- 元の入力を検査し、Responsesで画像が50枚を超える場合は後続の本文編集に省略数を渡します。保護画像だけで上限を超える場合は400にします。 -->
   <!-- Hostedのstream型は提供元へ任せ、metadataもサンプル用項目・型・値で拒否しません。親要求IDを付ける後続処理は維持します。 -->
   <!-- Prompt／Hostedのinputは必須・型・role・content・許可項目を独自に制限せず、ID・file_idも原値で提供元へ渡します。 -->
   <!-- Agentの本文4項目限定を撤去し、登録済みの指示・toolsを使うためinstructions・tools・agent_reference・promptの既存拒否を明示します。 -->
@@ -15,7 +15,7 @@
   <!-- 呼び出し元はResponsesとHostedにstore=falseを強制し、background指定時はfalse、conversation指定時はnullへ揃えます。 -->
   <!-- conversationはResponseのstoreとは別に会話へ入出力を保存するため、保存防止の書換えを維持します。 -->
   <!-- 同名C#をここへ展開してAzureへ反映します。監査と失敗応答は呼び出し元のHTTP APIが行います。 -->
-  <!-- 内部設定の取得・解析失敗は500、Responses・Hosted・A2AのJSON読取り不備は400です。読めた本文の残る条件と他用途の本文側例外403は維持します。 -->
+  <!-- 内部設定の取得・解析失敗は500、Responses・Hosted・A2AのJSON読取り不備は400です。 -->
   <set-variable name="gatewayTargetDecision" value="@{
       __CORE_API_TARGET_VALIDATION_CSHARP__
     }" />
