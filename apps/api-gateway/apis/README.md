@@ -34,6 +34,12 @@ OpenAIの`api-version`例外とCohere Embedのquery禁止を、この入力検�
 
 本文は既存のモデル・入力型・次元・受信byte制約を維持します。OpenAIの`input`は文字列、文字列配列、非負整数のtoken配列、token配列の配列を扱い、Cohereの`texts`は文字列配列を扱います。許可されたnative optionの扱いと、本文を変更せず転送する動作は維持します。
 
+## モデルを追加する
+
+Foundry の配備候補は `apps/foundry/models.json` で管理します。Gateway の公開計画と Portal の掲載・試用には、操作ごとの候補と、同じ Foundry アカウントの検証済み配備記録を使います。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [Foundryモデルの個別配備](../../../docs/setup/11-deploy-foundry.md)
+
+Chat Completions と Responses の候補を増やすときは、`model-capabilities.json` の `entries` に対応する操作と配備名を記載します。操作の基本設定で呼べるモデルは、このフォルダーの JSON に名前を追記する必要がありません。 [モデル能力表](../model-capabilities.json) · [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
+
 ## 変更する場所
 
 操作の基本設定と、任意のモデル名別差分`modelSettings`を対象APIのJSONで管理します。クライアントはAPI・操作と本文のモデル名を指定し、APIMがモデル名・別名から内部設定を自動選択します。別名は操作直下の`modelAliases`にまとめます。
@@ -48,9 +54,8 @@ URLクエリの観測対象は、HTTPの`operations[].queryObservation`、生成
 
 BicepはHTTPの操作ID辞書`queryObservations`、またはMCPのHTTPメソッドと公開相対path辞書`mcpQueryObservations`を生成します。公開pathと下流サーバーの`uriTemplate`は区別します。[クエリ観測部品](../policies/fragments/request/core-query-observation/README.md)は有無・複数値を記録するためのJSONを作り、拒否modeや共有設定は使いません。観測はキー／Bearer認証やAPI入力検査の代わりにはならず、URI変換・WAFも変更しないため、観測ラベルを付けるだけでqueryが下流へ通るとは扱いません。観測専用化のローカル改修・検証とAzure反映・読戻しは完了しました。キー／BearerのResponses JSON・SSEなど共通処理の限定受入は確認済みですが、観測を含む全入口の受入は未完了です。旧`queryGuard`参照・旧fragment・旧Named Valueは参照消滅を確認して退役し、不在の読戻しも完了しました。現行定義には使いません。
 
-- APIの公開パス、操作、許可モデル、要求上限、下流接続、製品・購読との関連は、対象APIのJSONで変更します。
+- APIの公開パス、操作、モデル別設定、要求上限、下流接続、製品・購読との関連は、対象APIのJSONで変更します。
 - `released: true`のAPIと生成MCPは、通常キーで使う`released-apis`製品へ関連付けます。省略・`false`は検証用製品のみで、標準19 APIはすべて`true`を明示しています。リリースを取り消す場合は`false`へ変更してGatewayを配備します。`productId`は既存の検証用製品を指定したままにします。
-- モデルの候補は `apps/foundry/models.json` で管理します。版・SKU・容量は Foundry の個別配備で確認します。API ファイルには公開するモデル名と API の契約を記述します。 [Foundryモデルの個別配備](../../../docs/setup/11-deploy-foundry.md)
 - CM共通定義・ログインセッション設定はconfig、アプリ登録・秘密参照と環境固有のID・公開ホスト名はparamsで管理します。標準Graphは双方の`credentialProviders.graphDelegated`、追加providerは`additional[]`で定義／登録を分けます。APIファイルには、そのAPIが必要とする本人接続の条件だけを持たせます。
 - 共通ポリシーは[../policies/](../policies/)、APIMへ登録する入出力スキーマは[../schemas/](../schemas/)で管理します。
 

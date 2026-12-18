@@ -1,5 +1,39 @@
 {
   "schemaVersion": 1,
+  "operationModels": {
+    "cohere-inference-v1": {
+      "rerank": [
+        "Cohere-rerank-v4.0-fast",
+        "Cohere-rerank-v4.0-pro",
+        "Cohere-rerank-v5-fast",
+        "Cohere-rerank-v5-pro"
+      ]
+    },
+    "microsoft-decision-v1": {
+      "systemone": [
+        "decision-1.1"
+      ]
+    },
+    "openai-audio-v1": {
+      "audio-transcriptions": [
+        "gpt-transcribe"
+      ]
+    },
+    "openai-images-v1": {
+      "image-generate": [
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2"
+      ],
+      "image-edit": [
+        "gpt-image-2.5-flare",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2"
+      ]
+    }
+  },
   "entries": [
     {
       "apiIds": [
@@ -230,9 +264,9 @@
       "operationIds": [
         "chat-completions"
       ],
-      "modelId": "grok-4.7",
-      "maxOutputTokens": 500000,
-      "limitKind": "documented",
+      "modelId": "Mistral-Large-3",
+      "maxOutputTokens": null,
+      "limitKind": "unverified",
       "sourceUrls": [
         "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
       ],
@@ -245,9 +279,9 @@
       "operationIds": [
         "chat-completions"
       ],
-      "modelId": "Mistral-Large-3",
-      "maxOutputTokens": null,
-      "limitKind": "unverified",
+      "modelId": "grok-4.7",
+      "maxOutputTokens": 500000,
+      "limitKind": "documented",
       "sourceUrls": [
         "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
       ],

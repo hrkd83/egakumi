@@ -31,10 +31,6 @@
   "apiType": "websocket",
   "websocket": {
     "queryParameters": {},
-    "allowedModels": [
-      "gpt-realtime-2.1",
-      "gpt-realtime-2.1-mini"
-    ],
     "defaultModel": "gpt-realtime-2.1"
   },
   "serviceClass": "platform"

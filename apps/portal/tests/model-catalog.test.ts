@@ -9,6 +9,10 @@ import { buildRerankRequest, defaultRerankInput } from "../lib/rerank-integratio
 import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
 
 const definitionDirectory = new URL("../../api-gateway/apis/", import.meta.url);
+const capabilities: {
+  entries: { modelId: string; apiIds: string[]; operationIds: string[]; maxOutputTokens: number | null }[];
+  operationModels: Record<string, Record<string, string[]>>;
+} = JSON.parse(readFileSync(new URL("../model-capabilities.json", definitionDirectory), "utf8"));
 
 /** テストも正本を独立に読み、追加・削除したAPIがカタログから取り残されないことを確認します。 */
 function sourceDefinitions() {
@@ -40,19 +44,20 @@ test("音声ファイル処理とリアルタイム処理を分離し、Cohere�
   assert.ok(!JSON.stringify(catalog).includes("backendAudience"));
 });
 
-test("テキスト一覧は正本の許可モデルを網羅し、各モデルに一致するテキスト用制約を採用する", () => {
+test("テキスト一覧は能力表の操作別の候補を網羅し、各モデルに一致するテキスト用制約を採用する", () => {
   const definition = sourceDefinitions().find((item) => item.name === "openai-inference-v1");
   const constraints = definition.authorization.operationConstraints;
   const expected = ["chat-completions", "responses-create"].flatMap((operationId) =>
-    constraints[operationId].allowedModels.map((modelId: string) => `${operationId}/${modelId}`));
+    capabilities.entries.filter((entry) => entry.apiIds.includes(definition.name) && entry.operationIds.includes(operationId))
+      .map(({ modelId }) => `${operationId}/${modelId}`));
   const models = getTextGenerationModels();
   assert.deepEqual(models.map((model) => `${model.operationId}/${model.id}`), expected);
   assert.equal(new Set(models.map((model) => `${model.operationId}/${model.id}`)).size, models.length);
   for (const model of models) {
     const constraint = constraints[model.operationId];
     const settings = { ...constraint, ...constraint.modelSettings?.[model.id] };
-    const capabilities = JSON.parse(readFileSync(new URL("../../api-gateway/model-capabilities.json", import.meta.url), "utf8"));
-    const capability = capabilities.entries.find((entry: { modelId: string; apiIds: string[]; operationIds: string[] }) => entry.modelId === model.id && entry.apiIds.includes(model.apiId) && entry.operationIds.includes(model.operationId));
+    const capability = capabilities.entries.find((entry) => entry.modelId === model.id && entry.apiIds.includes(model.apiId) && entry.operationIds.includes(model.operationId));
+    assert.ok(capability);
     assert.equal(model.maxOutputTokens, capability.maxOutputTokens);
     assert.equal(model.outputTokenParameter, settings.outputTokenParameter);
     assert.equal(model.maxRequestBytes, settings.maxRequestBytes);
@@ -135,7 +140,7 @@ test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、�
     const operation = source.operations.find((item: { name: string }) => item.name === model.operationId);
     const constraint = source.authorization.operationConstraints[model.operationId];
     assert.equal(model.path, `/${source.path}${operation.urlTemplate}`);
-    assert.ok(constraint.allowedModels.includes(model.id));
+    assert.ok(Object.hasOwn(constraint.embeddingDimensionsByModel, model.id));
     assert.equal(model.maxRequestBytes, constraint.maxRequestBytes);
     assert.equal(model.maxInputs, constraint.arrayLimits?.[model.providerId === "openai" ? "input" : "texts"] ?? 0xffffffff);
     assert.deepEqual(model.inputTypes, constraint.stringChoices?.input_type ?? []);
@@ -161,7 +166,7 @@ test("リランクと意思決定の公開モデル・要求上限を正本か�
   assert.deepEqual(rerank.map((model) => model.id), [
     "Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro", "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro",
   ]);
-  assert.deepEqual(rerank.map((model) => model.id), limits.allowedModels);
+  assert.deepEqual(rerank.map((model) => model.id), capabilities.operationModels[rerankSource.name].rerank);
   for (const model of rerank) {
     assert.equal(model.path, `/${rerankSource.path}/rerank`);
     assert.equal(model.maxDocuments, limits.arrayLimits?.documents ?? 0xffffffff);
@@ -174,7 +179,7 @@ test("リランクと意思決定の公開モデル・要求上限を正本か�
   const decision = getDecisionModels();
   const decisionSource = sourceDefinitions().find((item) => item.name === "microsoft-decision-v1");
   assert.deepEqual(decision.map((model) => model.id), ["decision-1.1"]);
-  assert.deepEqual(decision.map((model) => model.id), decisionSource.authorization.operationConstraints.systemone.allowedModels);
+  assert.deepEqual(decision.map((model) => model.id), capabilities.operationModels[decisionSource.name].systemone);
   assert.equal(decision[0].path, `/${decisionSource.path}/systemone`);
   assert.equal(decision[0].maxRequestBytes, decisionSource.authorization.operationConstraints.systemone.maxRequestBytes);
   assert.equal(decision[0].responseModel, "Microsoft-Decision-1.1");
@@ -191,13 +196,14 @@ test("画像の生成用一覧へ編集操作を混ぜず、FLUXはモデルに�
     const constraint = source.authorization.operationConstraints[model.operationId];
     assert.ok(!operation.name.includes("edit"));
     assert.equal(model.path, `/${source.path}${operation.urlTemplate}`);
-    assert.ok(constraint.allowedModels.includes(model.id));
     if (model.providerId === "openai") {
+      assert.ok(capabilities.operationModels[model.apiId][model.operationId].includes(model.id));
       assert.ok(model.sizes.includes("auto"));
       assert.equal(model.maxImages, 10);
       assert.ok(model.qualities.includes("high"));
       assert.ok(model.formats.includes("webp"));
     } else {
+      assert.ok(constraint.modelSettings[model.id].backendUrlTemplate);
       const settings = { ...constraint, ...constraint.modelSettings?.[model.id] };
       assert.equal(model.minWidth, settings.integerLimits?.width?.minimum ?? 1);
       assert.equal(model.maxWidth, settings.integerLimits?.width?.maximum ?? Number.MAX_SAFE_INTEGER);
@@ -220,7 +226,9 @@ test("音声は正本の3操作を形式・本文上限に結び付け、OpenAI�
     assert.equal(model.maxRequestBytes, constraint.maxRequestBytes);
     assert.equal(model.path, `/${source.path}${operation.urlTemplate.replace("{deployment}", model.modelId ?? "")}`);
     assert.equal(model.language, new URL(sourceDefinitions().find((item) => item.name === "azure-speech-v1").operations.find((item: { name: string }) => item.name === "stt").backendUrlTemplate, "https://definition.invalid").searchParams.get("language"));
-    if (model.apiId === "openai-audio-v1") assert.ok(constraint.allowedModels.includes(model.modelId));
+    if (model.apiId === "openai-audio-v1") {
+      assert.ok(model.modelId && capabilities.operationModels[model.apiId][model.operationId].includes(model.modelId));
+    }
   }
   assert.ok(!JSON.stringify(models).includes("backendUrl"));
   assert.ok(!models.some((model) => model.providerId === "openai" && model.kind === "tts"));

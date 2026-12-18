@@ -17,7 +17,7 @@
       "templateParameters": [
         {
           "name": "deployment",
-          "description": "登録を許可したモデルの配備名。本文で別モデルへ変更せず、このパスに束縛します。",
+          "description": "Foundry の文字起こしモデルの配備名。パスで指定した配備名を使います。",
           "type": "string",
           "required": true
         }
@@ -35,9 +35,6 @@
         "requestBodySizeCheck": "declared",
         "maxRequestBytes": 524288000,
         "parameter": "deployment",
-        "allowedModels": [
-          "gpt-transcribe"
-        ],
         "contentTypes": [
           "multipart/form-data"
         ]

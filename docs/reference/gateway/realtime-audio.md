@@ -31,7 +31,7 @@ WebSocketでは、APIMはhandshakeの認証、固定上流、許可queryを検�
 | 音声ファイルSTT | `POST /models/openai-audio/v1/deployments/{deployment}/transcriptions`、`POST /models/azure-speech/v1/recognize` |
 | Speech TTS | `POST /models/azure-speech/v1/synthesize` |
 
-OpenAI Realtime・Live・文字起こし・Voice Liveは異なる開始設定、イベント、終了契約を持ちます。接続先・固定query・許可モデルを相互代用しません。Realtime miniの公開定義はWSSです。選択可能な方式はPortalカタログとAPI定義の双方で確認します。
+OpenAI Realtime・Live・文字起こし・Voice Liveは異なる開始設定、イベント、終了契約を持ちます。接続先・固定query・対応モデルを相互代用しません。Realtime miniの公開定義はWSSです。選択可能な方式はPortal カタログと API 定義で確認します。 [操作ごとのモデル候補](api-definitions.md#操作ごとのモデル候補)
 
 ## 認可・所有者・終了処理
 

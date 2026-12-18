@@ -7,71 +7,109 @@ import { ArrowUpRight, Check, CircleAlert, CircleCheck, Info, KeyRound, LoaderCi
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { subscriptionTestResultSchema, type SubscriptionTestResult, type SubscriptionTestTarget } from "@/lib/api-auth/subscription-test-contract";
+import {
+  nextSubscriptionConnection, readSubscriptionTestResponse, type SubscriptionTestConnection,
+  type SubscriptionTestDisplayResult, type SubscriptionTestTarget,
+} from "@/lib/api-auth/subscription-test-contract";
 import type { Dictionary } from "@/lib/i18n/dictionaries";
 
 type Copy = Dictionary["connectionTest"];
 type TestView = {
   target: SubscriptionTestTarget; hasKey: boolean; pending: boolean;
-  result: SubscriptionTestResult | { status: "network" } | null;
+  result: SubscriptionTestDisplayResult | null;
+  connection: SubscriptionTestConnection | null;
 };
 
 /** ヘッダーと試用画面の入口に、サーバーで選んだ言語の文言を渡します。 */
 export const ConnectionTestCopy = createContext<Copy | null>(null);
 
-/** 購読キーはマスクした入力要素だけで扱い、試用フォームとは独立して送信します。 */
+/** 入力したキーは送信時に消去し、Graphの本人接続中だけ元タブのメモリで保持します。 */
 function SubscriptionTestForm({ labels, initialTarget }: { labels: Copy; initialTarget: SubscriptionTestTarget }) {
   const id = useId();
   const keyInput = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
+  const resumeKey = useRef<string | null>(null);
   const [view] = useState(() => createStore<TestView>(() => ({
-    target: initialTarget, hasKey: false, pending: false, result: null,
+    target: initialTarget, hasKey: false, pending: false, result: null, connection: null,
   })));
-  const { target, hasKey, pending, result } = useStore(view);
+  const { target, hasKey, pending, result, connection } = useStore(view);
 
   useEffect(() => {
     const input = keyInput.current;
     function clear() {
       if (input) input.value = "";
+      resumeKey.current = null;
       request.current?.abort();
+      request.current = null;
     }
     function onPageHide() {
       clear();
-      view.setState({ hasKey: false, pending: false, result: null });
+      view.setState({ hasKey: false, pending: false, result: null, connection: null });
     }
     window.addEventListener("pagehide", onPageHide);
     return () => { window.removeEventListener("pagehide", onPageHide); clear(); };
   }, [view]);
+
+  useEffect(() => {
+    if (!connection) return;
+    const timer = window.setTimeout(() => {
+      if (view.getState().connection !== connection) return;
+      resumeKey.current = null;
+      request.current?.abort();
+      request.current = null;
+      view.setState({ connection: null, pending: false, result: { status: "expired" } });
+    }, Math.max(0, connection.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [connection, view]);
+
+  function reset(nextTarget: SubscriptionTestTarget) {
+    resumeKey.current = null;
+    if (keyInput.current) keyInput.current.value = "";
+    view.setState({ target: nextTarget, connection: null, result: null, hasKey: false });
+  }
 
   async function test(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // ダイアログは試用フォームの子からも開くため、React の送信イベントを親へ伝えません。
     event.stopPropagation();
     const input = keyInput.current;
-    if (!input?.value || request.current) return;
+    if (!input || request.current) return;
+    if (connection && connection.expiresAt <= Date.now()) {
+      resumeKey.current = null;
+      view.setState({ connection: null, result: { status: "expired" } });
+      return;
+    }
+    const key = connection ? resumeKey.current : input.value;
+    if (!key) return;
     const controller = new AbortController();
     request.current = controller;
     view.setState({ pending: true, result: null, hasKey: false });
-    const key = input.value;
     input.value = "";
+    let result: SubscriptionTestDisplayResult;
     try {
       const response = await fetch("/api/api-auth/test-subscription", {
         method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
         headers: { "Content-Type": "application/json", "api-key": key },
-        body: JSON.stringify({ target }), signal: controller.signal,
+        body: JSON.stringify(connection ? { target: "graph", action: "resume", flowId: connection.flowId } : { target }),
+        signal: controller.signal,
       });
-      const parsed = subscriptionTestResultSchema.safeParse(await response.json().catch(() => null));
-      if (!controller.signal.aborted) view.setState({ result: parsed.success ? parsed.data : { status: "unavailable" } });
+      result = await readSubscriptionTestResponse(response);
     } catch {
-      if (!controller.signal.aborted) view.setState({ result: { status: "network" } });
-    } finally {
-      if (request.current === controller) request.current = null;
-      if (!controller.signal.aborted) view.setState({ pending: false });
+      result = { status: "network" };
     }
+    if (controller.signal.aborted) return;
+    request.current = null;
+    let next = target === "graph" ? nextSubscriptionConnection(connection, result) : null;
+    if (next && next.expiresAt <= Date.now()) {
+      next = null;
+      result = { status: "expired" };
+    }
+    resumeKey.current = next ? key : null;
+    view.setState({ pending: false, result, connection: next });
   }
 
   const accepted = result?.status === "connected";
-  const attention = result?.status === "sign_in_required" || result?.status === "rate_limited";
+  const attention = result?.status === "sign_in_required" || result?.status === "pending" || result?.status === "rate_limited";
   const ResultIcon = accepted ? CircleCheck : attention ? Info : CircleAlert;
   return <form onSubmit={test} className="space-y-5 p-5 sm:p-6">
     <fieldset disabled={pending}>
@@ -81,7 +119,7 @@ function SubscriptionTestForm({ labels, initialTarget }: { labels: Copy; initial
           const Icon = value === "responses" ? Sparkles : ScanFace;
           return <label key={value} className="min-w-0 cursor-pointer">
             <input type="radio" className="peer sr-only" name={id + "-target"} checked={target === value}
-              value={value} onChange={() => view.setState({ target: value, result: null })} />
+              value={value} onChange={() => reset(value)} />
             <span className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border bg-card p-3 font-medium transition-colors hover:border-primary/50 peer-checked:border-primary peer-checked:bg-accent peer-checked:text-primary peer-focus-visible:ring-3 peer-focus-visible:ring-ring/60 peer-disabled:opacity-60">
               <Icon className="size-4 shrink-0" aria-hidden="true" /><span>{labels[value]}</span>
               {target === value && <Check className="ml-auto size-3.5 shrink-0" aria-hidden="true" />}
@@ -91,11 +129,11 @@ function SubscriptionTestForm({ labels, initialTarget }: { labels: Copy; initial
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{target === "responses" ? labels.responsesHint : labels.graphHint}</p>
     </fieldset>
-    <div>
+    <div hidden={Boolean(connection)}>
       <label htmlFor={id + "-key"} className="mb-2 block text-sm font-semibold">{labels.key}</label>
       <div className="relative">
         <Input id={id + "-key"} ref={keyInput} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
-          aria-describedby={id + "-privacy"} disabled={pending} required placeholder={labels.placeholder}
+          aria-describedby={id + "-privacy"} disabled={pending || Boolean(connection)} required placeholder={labels.placeholder}
           className="h-11 bg-white pr-11 placeholder:font-sans"
           onChange={(event) => view.setState({ hasKey: event.currentTarget.value.length > 0, result: null })} />
         {hasKey && <Button type="button" size="icon-sm" variant="ghost" aria-label={labels.clear} title={labels.clear}
@@ -109,15 +147,27 @@ function SubscriptionTestForm({ labels, initialTarget }: { labels: Copy; initial
     <div role="status" aria-live="polite" aria-atomic="true" className="empty:hidden">
       {result && <div className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm ${accepted ? "border-emerald-200 bg-emerald-50 text-emerald-900" : attention ? "border-amber-200 bg-amber-50 text-amber-950" : "border-rose-200 bg-rose-50 text-rose-950"}`}>
         <ResultIcon className="mt-1 size-4 shrink-0" aria-hidden="true" />
-        <div><p>{labels[result.status === "connected" ? "success" : result.status]}</p>
-          {"upstreamStatus" in result && result.upstreamStatus !== undefined && <p className="mt-1 font-mono text-xs">HTTP {result.upstreamStatus}</p>}
+        <div><p>{result.status === "connected" ? (target === "graph" ? labels.graphSuccess : labels.success) : labels[result.status]}</p>
+          {result.portalStatus !== undefined && <p className="mt-1 font-mono text-xs">{labels.portalRequest} · HTTP {result.portalStatus}</p>}
+          {result.upstreamStatus !== undefined && <p className="mt-1 font-mono text-xs">{labels.gatewayResponse} · HTTP {result.upstreamStatus}</p>}
         </div>
       </div>}
     </div>
-    <Button type="submit" disabled={pending || !hasKey} className="h-11 w-full gap-2">
+    {connection && <div className="space-y-2">
+      <Button asChild variant="outline" className="w-full">
+        <a href={connection.loginUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+          {labels.openSignIn}<ArrowUpRight aria-hidden="true" />
+        </a>
+      </Button>
+      <p className="text-sm text-muted-foreground">{labels.returnToTest}</p>
+    </div>}
+    <Button type="submit" disabled={pending || (!connection && !hasKey)} className="h-11 w-full gap-2">
       {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUpRight className="size-4" aria-hidden="true" />}
-      {pending ? labels.testing : labels.submit}
+      {pending ? labels.testing : connection ? labels.checkSignIn : labels.submit}
     </Button>
+    {connection && <Button type="button" variant="ghost" disabled={pending} onClick={() => reset(target)}>
+      {labels.cancelConnection}
+    </Button>}
   </form>;
 }
 

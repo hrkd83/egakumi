@@ -1,15 +1,13 @@
 """AI payload acceptance stays confined to the paths with managed AI policies."""
 import copy
-import json
 import unittest
-from tests import REPOSITORY
-
-ROOT = REPOSITORY
+from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 from deployment.helpers.waf_body import ai_body_settings, managed_ai_paths
 
 
 def api(name):
-    return json.loads((ROOT / "apps/api-gateway/apis" / (name + ".json")).read_text(encoding="utf-8"))
+    definition, = load_api_definitions(API_DEFINITION_DIRECTORY / (name + ".json"))
+    return definition
 
 
 class AiWafBodyTests(unittest.TestCase):

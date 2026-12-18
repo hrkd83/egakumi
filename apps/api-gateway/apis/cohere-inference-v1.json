@@ -35,10 +35,6 @@
         "kind": "textEmbeddings",
         "bodyFormat": "json",
         "maxRequestBytes": 524288000,
-        "allowedModels": [
-          "Cohere-Embed-V5-Fast",
-          "Cohere-Embed-V5-Pro"
-        ],
         "stringChoices": {
           "input_type": [
             "search_document",
@@ -78,13 +74,7 @@
       "rerank": {
         "kind": "rerank",
         "maxRequestBytes": 524288000,
-        "bodyFormat": "json",
-        "allowedModels": [
-          "Cohere-rerank-v4.0-fast",
-          "Cohere-rerank-v4.0-pro",
-          "Cohere-rerank-v5-fast",
-          "Cohere-rerank-v5-pro"
-        ]
+        "bodyFormat": "json"
       }
     }
   },

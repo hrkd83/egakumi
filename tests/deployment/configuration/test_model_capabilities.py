@@ -15,7 +15,7 @@ class ModelCapabilitiesTests(unittest.TestCase):
         apis = load_api_definitions(API_DEFINITION_DIRECTORY)
         text = next(api for api in apis if api["name"] == "openai-inference-v1")
         chat = text["authorization"]["operationConstraints"]["chat-completions"]
-        self.assertEqual(set(chat["modelSettings"]), set(chat["allowedModels"]))
+        self.assertLessEqual(set(chat["modelSettings"]), set(chat["allowedModels"]))
         self.assertEqual(chat["maxOutputTokensByModel"]["gpt-6.1-sol"], 128000)
         self.assertEqual(chat["maxOutputTokensByModel"]["DeepSeek-V4-Flash"], 384000)
         self.assertEqual(chat["maxOutputTokensByModel"]["model-router"], None)
@@ -48,6 +48,20 @@ class ModelCapabilitiesTests(unittest.TestCase):
         caps["entries"] = [entry for entry in caps["entries"] if entry["modelId"] != "gpt-6.1-sol"]
         with self.assertRaisesRegex(ValueError, "no verified capability"):
             apply_model_capabilities(apis, caps, {"VOICE_LIVE_MODEL": "gpt-6.1-sol", "VOICE_LIVE_CALLS_MODEL": "gpt-6.1-sol"})
+
+    def test_operation_catalog_can_grow_without_an_override_for_each_model(self):
+        source = {"name": "text", "authorization": {"operationConstraints": {
+            "chat": {"kind": "bodyModel", "modelSettings": {"first": {"settingId": "chat"}}},
+        }}}
+        entries = [{"apiIds": ["text"], "operationIds": ["chat"], "modelId": name,
+                    "maxOutputTokens": None, "limitKind": "unverified"} for name in ("new", "first")]
+        expanded, = apply_model_capabilities([source], {"entries": entries})
+        chat = expanded["authorization"]["operationConstraints"]["chat"]
+        self.assertEqual(chat["allowedModels"], ["new", "first"])
+        self.assertEqual(chat["modelSettings"], {"first": {"settingId": "chat"}})
+        self.assertEqual(chat["outputTokenLimitKinds"], {"new": "unverified", "first": "unverified"})
+        with self.assertRaisesRegex(ValueError, "no verified capability"):
+            apply_model_capabilities([source], {"entries": entries[:1]})
 
 
 if __name__ == "__main__":

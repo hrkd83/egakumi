@@ -4,7 +4,7 @@ APIMへの公開設定は、標準APIの再配備と、構築後にAzureポー�
 
 ## API・ポリシー・購読を変更する
 
-- **標準API**のAPI・操作・許可モデル・入力制約は [API定義](../../apps/api-gateway/apis/) を変更し、Gatewayを配備します。操作ポリシーはAPI定義から生成します。認証・監査などの共通処理の変更には[共通ポリシーの改修](../../DEVELOPMENT.md#apim共通ポリシーを改修する)を使います。
+- **標準API**の公開操作、モデル別設定、入力制約を変えるときはAPI定義を更新し、Gatewayを配備します。操作ポリシーはAPI定義から生成します。 [API定義](../../apps/api-gateway/apis/) · [共通ポリシーの改修](../../DEVELOPMENT.md#apim共通ポリシーを改修する)
 - **独自API**は管理者がAzureポータルでAPIと操作を登録し、Product所属・購読設定・固定の下流宛先と認証・公開パス・監査を設定します。`<base />`で共通処理を継承し、有効なポリシーを確認します。標準APIとのID重複を避け、所有者と変更点を運用台帳に残します。Gateway配備は登録対象外の独自APIを保持します。 [Claudeを追加する例](claude-messages.md)
 - **購読キー**が必要な場合は基盤管理者がAPIMで対象APIを絞って発行します。 [例外発行と利用上限](access-and-keys.md)
 
@@ -33,25 +33,31 @@ authorization.operationConstraints["chat-completions"]
   .modelSettings["<MODEL_DEPLOYMENT_NAME>"].maxRequestBytes
 ```
 
-`<MODEL_DEPLOYMENT_NAME>`は、対象操作で許可され、実際に配備済みの検証モデル名へ置き換える。対象モデルの差分に`maxRequestBytes`があれば元の値を、なければ未指定だったことと操作の基本値を保護記録へ控える。隔離した試験だけ、そのモデルの差分へ4096 bytesを設定する。現在の標準AI定義は500 MiB（524,288,000 bytes）であり、4096を通常利用の推奨値にはしない。復旧時は元の値または未指定へ戻す。ほかのモデルの差分、操作の基本設定、許可モデル、認証、WAF、他operationは変更しない。
+`<MODEL_DEPLOYMENT_NAME>`には、能力表の `openai-inference-v1`・`chat-completions` に対応し、接続先に配備済みの検証モデル名を指定する。対象モデルの差分に`maxRequestBytes`があれば元の値を、なければ未指定だったことと操作の基本値を保護記録へ控える。隔離した試験だけ、そのモデルの差分へ4096 bytesを設定する。現在の標準AI定義は500 MiB（524,288,000 bytes）であり、4096を通常利用の推奨値にはしない。復旧時は元の値または未指定へ戻す。
 
 操作の`maxRequestBytes`は、配備時に基本値とモデル別差分の最大値へ集約され、モデルを選ぶ前の本文確認で使われる。今回のように1モデルの差分だけを4096にした場合は、大きい基本値が残るため操作の集約値も残り、選択後の本文検査でそのモデルの4096が適用される。基本値や全モデルの設定を一括変更せず、モデル選択後の有効設定を照合する。`settingId`は監査用ラベルであり、設定の検索キーには使わない。
+
+## ChatとResponsesでFoundryの配備を使う
+
+公開済みの `POST /models/openai/v1/chat/completions` と `POST /models/openai/v1/responses` では、本文の `model` に、操作の接続先である language 用 Foundry アカウントの配備名を指定します。APIM はモデル別設定がない配備名にも操作の基本設定を適用し、同じ Foundry アカウントへ転送します。例えば `gpt-6.3-astra` を使うには、その配備が接続先に存在し、使う操作に対応していることを確認します。Chat と Responses の対応はそれぞれ、合成の短い入力で応答を確かめます。
+
+この場合、新しい配備名を使うためだけに APIM を再配備する必要はありません。Portal に掲載する場合は、能力表の `entries` に対象操作と配備名を記載し、検証済みの Foundry 配備記録を使って Portal を更新します。操作を新設する場合やモデル別設定を変える場合には、Gateway の公開設定も更新します。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補) · [モデル変更後に反映する範囲](foundry.md#モデル変更後に反映する範囲)
 
 ## モデル名の別名を設定する
 
 JSON本文に`model`を持つFoundry OpenAIのChat／Responsesでは、操作直下の`modelAliases`に別名と実配備名の対応表を定義できる。XMLやモデル別差分へ対応表を書かない。標準定義では`responses-create.modelAliases`に`{"codex-auto-review":"gpt-5.6-luna"}`を設定する。これはGateway側のモデル選択であり、OpenAI側の内部モデルが同一という意味ではない。
 
-対応先は、同じ操作の`allowedModels`にある構築済みモデルに限る。既存モデル名の上書き、別名の連鎖・循環、ワイルドカード、別操作への引継ぎは許可しない。別名を`allowedModels`やFoundryのモデル配備一覧へ追加しない。
+対応先には、同じ操作の能力表にある配備済みのモデル名を指定する。別名は `modelAliases` だけに記載する。既存モデル名の上書き、別名の連鎖・循環、ワイルドカード、別操作への引継ぎは許可しない。
 
 処理順は共通のキー／Bearer認証、操作・モデル設定の自動選択と別名解決、認証結果の引き渡し、選択後の本文サイズと操作の対象検査、`model`の変換、監査・利用枠・native token制限、保存指定の変換、対象操作のPIIマスキング、下流認証と転送とする。モデル選択に本文JSONを読む場合は、その解析前にも元の受信byte数を確認する。有効なモデル設定は操作の基本設定に、モデル名に対応する`modelSettings`の差分を適用して得る。モデル別の出力項目・上限・固定URIの設定は維持する。標準Responsesでのツールと参照の条件、`store=false`などの保存指定は[Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定)を参照する。対象操作とヘッダーの受付条件は[PIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)を参照する。別名への認証・権限・利用上限も同じ条件で適用する。SSE応答はそのまま返す。
 
-監査の`targetModel`は転送先の実配備名とし、設定済み別名を変換した場合だけ`requestedModel`と`modelAliasApplied:true`も記録する。任意の未許可モデル名・本文・資格情報は記録しない。別名の対応表はJSONから生成して配備する。
+監査の`targetModel`には、文字種・長さの条件を満たす要求上の転送先モデル名を記録する。一覧外の名前も対象になる。設定済み別名を変換した場合だけ`requestedModel`と`modelAliasApplied:true`も記録する。この識別情報には本文や資格情報を含めない。 [監査識別情報](../reference/audit/audit-identification.md)
 
 ## 変更前の準備
 
 1. 同じ環境のparams・state・APIM識別子と、同時実行中の配備がないことを確認する。
 2. API定義の変更前を保存し、試験用差分が対象モデルの`maxRequestBytes`一箇所だけになることを確認する。他人の未確定差分を含めない。
-3. `chat-completions.allowedModels`に含まれ、実配備済みの検証モデルと、対象APIを呼べる本人のBearerを使う。トークンを引数・通常ログへ出さない。
+3. `chat-completions` の検証対象として選んだ配備済みモデルと、対象APIを呼べる本人のBearerを使う。トークンを引数・通常ログへ出さない。
 4. 実値・試行結果・要求ファイルは `.local/<environment>/evidence/<work-id>/` に保護保存する。
 
 ## 計画して反映する
@@ -74,7 +80,7 @@ Gateway配備はBroker・CM・SQL・API・WAFを照合する。計画は実Found
 
 要求先は既存の `/models/openai/v1/chat/completions`とし、上限を変更した検証モデル名を本文の`model`に指定する。基本設定とモデル別差分から、変更した上限が選ばれることを事前に照合する。本文は通常の合成テキストだけを使い、画像・SQL攻撃文字列等を混ぜない。
 
-- **正常** 有効な本人Bearerと許可モデルで、小さいJSONを1回送る。WAF通過や401だけでなく、モデルの正常応答を確認する。
+- **正常** 有効な本人Bearerを使い、上限を変更した配備名で小さいJSONを1回送る。モデルの正常応答を確認する。
 - **境界** 同じ正しいJSON構造で、送信するUTF-8本文全体が4096 bytesと4097 bytesになる2種類を用意する。差は`messages[].content`の合成文字列だけにする。空白・改行・JSON記号もbytesへ含める。
 - 4096 bytesは本文サイズ検査を通過し、4097 bytesはAPIMの413／`REQUEST_TOO_LARGE`となることを確認する。403だけを本文上限の成功と数えない。
 - ほかのモデルの差分・操作の基本設定・別APIの上限が今回の試験で変わっていないことを、定義と配備先の対象設定で確認する。

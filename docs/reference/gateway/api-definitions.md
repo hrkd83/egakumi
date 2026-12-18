@@ -44,7 +44,7 @@
 | `A.backendAuthentication.resourceId` | SpeechリソースIDの置換欄 | Speech Entraの対象Resource ID。 |
 | `A.authorization.mode` | `subscriptionKey` | APIMの購読キーとProduct/APIの利用範囲を検査する。 |
 | `A.authorization.operationConstraints` | 全操作の制約例 | 本文・モデル・出力等の制約。 |
-| `C.modelSettings.<モデル名>.backendUrlTemplate` | FLUX flex／proの固定URI | 本文のモデル名から選ぶ固定の上流相対URI。モデル別転送先を使う操作では、`allowedModels`の全モデルに設定する。 |
+| `C.modelSettings.<モデル名>.backendUrlTemplate` | FLUX flex／proの固定URI | 本文のモデル名から選ぶ固定の上流相対URI。モデル別転送先を使う操作では、配備名ごとに設定する。 |
 | `A.websocket.session.kind` | `live`／`transcription` | 接続後イベントの契約。接続時に固定パスとqueryを検査する。 |
 | `A.websocket.session.models` | 配備済みモデル名の配列 | クライアントがsessionイベントで指定するモデル。イベントの処理はアプリと上流サービスが担当する。 |
 
@@ -71,19 +71,33 @@
 
 CMアプリ登録と共通セッション設定の公開形は、[OAuth providerの登録と定義](../configuration/parameters.md#oauth-providerの登録と定義)を参照してください。API側の`credentialConnection`は入口認証とは別の下流接続契約です。
 
+## 操作ごとのモデル候補
+
+新しいモデルを追加するときは、まず Foundry の配備先と配備名を確認します。Gateway と Portal は、操作ごとに下表の候補を同じ Foundry アカウントの検証済み配備記録と照合します。一致した配備名が Portal の掲載・試用対象になり、該当する配備がないモデル操作は Gateway の公開計画から外れます。 [Foundryの配備候補](../../../apps/foundry/models.json) · [モデル能力表](../../../apps/api-gateway/model-capabilities.json) · [API別の定義](../../../apps/api-gateway/apis/)
+
+| 対象操作 | 候補を追加する場所 |
+| --- | --- |
+| Chat Completions、Responses、Realtime WebSocket | `model-capabilities.json` の `entries` に `modelId`、対応する `apiIds`・`operationIds`、出力上限と根拠を記載する。該当する項目の順に候補を生成する。 |
+| OpenAI と Cohere の埋め込み | API 定義の `embeddingDimensionsByModel` に配備名をキーとして次元の設定を追加する。 |
+| FLUX の画像生成・編集 | 各操作の `modelSettings` に配備名をキーとして固定の `backendUrlTemplate` を追加する。 |
+| OpenAI の画像生成・編集、ファイル文字起こし、Cohere Rerank、Microsoft Decision | `model-capabilities.json` の `operationModels[API名][操作名]` 配列に配備名を追加する。 |
+
+例えば、Chat と Responses の両方に対応するモデルは、`entries` の同じ項目に `"apiIds": ["openai-inference-v1"]` と `"operationIds": ["chat-completions", "responses-create"]` を指定します。Chat だけに対応するモデルなら `"operationIds": ["chat-completions"]` とします。出力上限が未確認なら `"limitKind": "unverified"` と `"maxOutputTokens": null` を指定します。
+
+標準 API の JSON には `allowedModels` を記入しません。展開済みの内部設定や従来の入力では、同名の項目が操作ごとの候補を表します。公開済みの Chat と Responses は、候補にない配備名も同じ Foundry アカウントへ転送します。 [APIMでの呼び出しと掲載の手順](../../operations/apim.md#chatとresponsesでfoundryの配備を使う)
+
 ## 操作制約（C）
 
 | パラメタ名 | 公開サンプル値 | 意味 |
 | --- | --- | --- |
 | `C.modelSettings` | 必要なモデルだけ指定 | モデル名をキーにした設定差分のオブジェクト。本文のモデル名から一意に取得し、未指定モデル・項目には操作の基本設定を使う。 |
 | `C.modelSettings.<モデル名>.settingId` | `chat`／`compatible`／`router`／`response`／`flex`／`pro`など | 任意の内部設定識別名。監査で設定を区別するために使い、クライアントの選択や認可には使わない。 |
-| `C.modelAliases` | `{ "codex-auto-review": "gpt-5.6-luna" }` | Foundry OpenAIのJSONモデル操作で使う、操作直下のモデル別名表。対象は同じ操作の`allowedModels`にある配備モデル。許可範囲の追加・配備モデル名の上書き・別名の連鎖は不可。 |
+| `C.modelAliases` | `{ "codex-auto-review": "gpt-5.6-luna" }` | Foundry OpenAIのJSONモデル操作で使う、操作直下のモデル別名表。同じ操作の候補にある配備済みモデルを指定する。許可範囲の追加・配備モデル名の上書き・別名の連鎖は不可。 |
 | `C.kind` | 操作ごとの例 | registeredOperation/pathModel/bodyModel/textEmbeddings/rerank/statelessResponses/hostedAgentPost/a2aJsonRpc/realtimeCreate/realtimeHangup/liveCreate/pii/documentAnalysis/documentAnalysisStatus。 |
 | `C.bodyFormat` | HTTP書込はjson、GET等はnone | 本文形式。native protocolはnone。 |
 | `C.requestBodySizeCheck` | 未指定／`actual`、非JSONの指定操作は`declared` | 共有部品のサイズ確認方法。`actual`は申告・実サイズ、`declared`は申告サイズだけを確認する。`declared`はbinary／multipart／textに限定する。標準のSTT・転記・画像編集・TTSが指定し、TTSは専用SSML部品で実サイズも確認する。 |
 | `C.maxRequestBytes` | 通常AIは524288000 | APIM Classicの500 MiBバッファー枠。文書は500000000、PIIは1000000。提供元の制約が先に適用される場合がある。管理対象AI以外は既定WAFの容量とも整合させる。 |
 | `C.contentTypes` | 必要な操作だけ設定 | 許可するmedia type。binary/multipart/textで必須。 |
-| `C.allowedModels` | モデル例ごとに指定 | 設定対象のモデル一覧。Gateway配備時にFoundryの検証済み配備記録と照合する。実行時のモデル検査の範囲は操作のポリシーで確認する。 |
 | `C.parameter` | pathModel例だけ指定 | モデル名を持つURL変数。 |
 | `C.maxOutputTokens` | 操作・モデルごとに指定 | モデル別上限の外側の最大値。標準APIは`model-capabilities.json`から生成し、不定値だけの場合はnull。 |
 | `C.maxOutputTokensByModel` | 標準APIは生成 | モデル名ごとの出力上限。不定・未対応・未確認はnullとして区別。 |
@@ -97,7 +111,7 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 | `C.integerLimits.<項目>.required` | 省略→false | 当該JSON項目の必須化。 |
 | `C.arrayLimits` | {}または操作例 | 配列件数上限。 |
 | `C.stringChoices` | {}または操作例 | 文字列の許可値。 |
-| `C.embeddingDimensionsByModel` | textEmbeddings例で指定 | 許可モデル別の既定次元`default`・上限`maximum`と、必要な場合の選択肢`allowed`。 |
+| `C.embeddingDimensionsByModel` | textEmbeddings例で指定 | 配備名ごとの既定次元`default`・上限`maximum`と、必要な場合の選択肢`allowed`。 |
 | `C.maxResponseBytes` | 文書は524288000 | 文書の上流結果と公開応答のbyte上限。 |
 | `C.apiVersion` | 文書は2024-11-30 | 文書解析と状態確認の提供元API版。 |
 | `C.modelVersion` | PIIの固定評価版 | PII処理版。モデル配備版とは別。 |
@@ -107,13 +121,13 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 | `C.sessionTtlSeconds` | Realtime例は600 | セッション有効秒。 |
 | `C.publicCallPath` | Realtime公開パス例 | 通話制御APIの公開パス。 |
 
-`textEmbeddings`は登録済みのOpenAI `POST /embeddings`またはCohere `POST /embed`のテキスト埋め込み用です。固定16件の上限は設けません。`embeddingDimensionsByModel`は`allowedModels`と同じモデル名を過不足なく持ち、各モデルの`default`と`maximum`を指定します。`allowed`を省略した場合は1から`maximum`までの整数を許可し、指定する場合は重複なく`default`と`maximum`を含めます。Cohereでは`allowed`が必須です。ベクトル次元は生成の出力トークン上限とは別のため、出力トークンの設定は使用しません。
+`textEmbeddings`は登録済みのOpenAI `POST /embeddings`またはCohere `POST /embed`のテキスト埋め込み用です。固定16件の上限は設けません。`embeddingDimensionsByModel`に配備名をキーとして各モデルの`default`と`maximum`を指定します。`allowed`を省略した場合は1から`maximum`までの整数を許可し、指定する場合は重複なく`default`と`maximum`を含めます。Cohereでは`allowed`が必須です。ベクトル次元は生成の出力トークン上限とは別のため、出力トークンの設定は使用しません。
 
 `rerank`はFoundryのJSON `POST /rerank`用です。標準定義では独自の文書件数枠・`top_n`必須指定を設けません。query・各文書は非空白の文字列、文書は1件以上、`top_n`を指定した場合は文書数以下としてGatewayでも検査します。本文を切り詰めたり返却件数を補正したりしません。出力トークンの設定や`modelSettings`は使用しません。
 
 `openai-inference-v1`では、クライアントがAPI・操作と本文の`model`を指定し、APIMがモデル名・別名から内部設定を選びます。
 
-内部設定は、操作直下の基本設定へ`modelSettings.<モデル名>`の差分を重ねます。差分に指定した項目を項目単位で置き換え、例えば`integerLimits`を指定した場合はその制限表全体を置き換えます。`modelSettings`は省略・空・部分指定が可能で、`allowedModels`とは役割を分けます。モデル別差分に`allowedModels`・`modelAliases`・入れ子の`modelSettings`は指定しません。`maxOutputTokensByModel`と`outputTokenLimitKinds`も操作直下へ一度だけ保持します。モデル名を使わない業務APIは操作の基本設定だけで扱います。
+内部設定は、操作直下の基本設定へ`modelSettings.<モデル名>`の差分を重ねます。差分に指定した項目を項目単位で置き換え、例えば`integerLimits`を指定した場合はその制限表全体を置き換えます。Chat と Responses の `modelSettings` は省略・空・部分指定が可能です。モデル別差分に`modelAliases`・入れ子の`modelSettings`は指定しません。`maxOutputTokensByModel`と`outputTokenLimitKinds`も操作直下へ一度だけ保持します。モデル名を使わない業務APIは操作の基本設定だけで扱います。
 
 標準ChatはGPT群の`settingId`が`chat`、互換モデル群が`compatible`、model-routerが`router`です。互換モデル群だけ出力項目を`max_tokens`へ置き換えます。Responsesの`settingId`は`response`です。FLUXは`flex`／`pro`それぞれのモデル別差分に固定上流URIを保持します。モデル別の小さい本文上限がある場合は、モデル選択前の操作上限を最大値にまとめても、そのモデルの上限を差分に残します。
 
@@ -135,9 +149,8 @@ AI専用WAFは受付容量と検査枠を分離し、先頭2000 KiBだけ検査�
 | `A.mcpProxy.endpoints` | 方式別endpoint例 | 転送先endpoint配列。 |
 | `A.mcpProxy.endpoints[].name` | message、旧方式はsseも | endpointの役割。 |
 | `A.mcpProxy.endpoints[].uriTemplate` | 相対パス例 | 下流MCPパス。 |
-| `A.websocket.allowedModels` | Realtime通常/miniの配列 | 同じWSS URLで選択できる登録モデル。 |
-| `A.websocket.defaultModel` | allowedModels内のモデル | 公開queryのmodelを省略した場合のモデル。 |
-| `A.websocket.queryParameters` | 固定query例 | 上流へ渡す固定query。秘密や動的宛先は不可。動的モデル選択時のmodelはallowedModels/defaultModelで管理。 |
+| `A.websocket.defaultModel` | Realtime WebSocket の候補から選択 | 公開クエリの `model` を省略した場合の配備名。指定した配備が見送られた場合は、配備済みの候補のうち能力表で最初のものを使う。 |
+| `A.websocket.queryParameters` | 固定クエリ | 上流へ渡す固定値。動的にモデルを選ぶ場合は `model` をここに指定せず、`defaultModel` を設定する。秘密や動的宛先は不可。 |
 | `A.websocket.queryParameters.api-version` | 固定API版の例 | 上流API版。 |
 | `A.websocket.queryParameters.model` | モデル例 | 上流モデル。 |
 | `A.websocket.queryParameters.language` | 言語例 | 言語。 |

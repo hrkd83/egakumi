@@ -79,7 +79,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 
 初回配備とステージ開始前の再試行では、APIMが作成した既定のEcho APIを読み取りで確認する。対象APIMの初期リビジョンだけを許容し、業務APIの配備が確認できてから既存のサンプル整理処理を実行する。[Microsoft Learnの既定Echo APIの例](https://learn.microsoft.com/en-us/azure/api-management/how-to-deploy-self-hosted-gateway-kubernetes-opentelemetry#generate-and-consume-the-opentelemetry-metrics)
 
-標準 API の正本から、`state/foundry-deployment.json` で確認したモデルに対応する操作を選ぶ。新規モデルの配備を見送った場合、そのモデルの配備を必要とする操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。実行時は、公開前にモデルの配備先・版・SKU を Azure から読み戻す。計画と反映は個別コマンドの `--execute` で区別する。
+標準 API 定義とモデル能力表から、`state/foundry-deployment.json` で確認したモデルに対応する操作を選ぶ。同じ Foundry アカウントに配備済みの候補が一つもないモデル操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。実行時は、公開前にモデルの配備先・版・SKU を Azure から読み戻す。計画と反映は個別コマンドの `--execute` で区別する。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 

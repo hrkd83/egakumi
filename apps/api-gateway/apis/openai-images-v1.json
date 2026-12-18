@@ -27,7 +27,7 @@
       "templateParameters": [
         {
           "name": "deployment",
-          "description": "Explicit approved identifier",
+          "description": "Foundry の画像編集モデルの配備名。パスで指定した配備名を使います。",
           "type": "string",
           "required": true
         }
@@ -43,13 +43,6 @@
         "kind": "bodyModel",
         "maxRequestBytes": 524288000,
         "bodyFormat": "json",
-        "allowedModels": [
-          "gpt-image-2.5-flare",
-          "gpt-image-2.5-sunburst",
-          "gpt-image-2.6-flare",
-          "gpt-image-2.6-sunburst",
-          "gpt-image-2"
-        ],
         "integerLimits": {
           "n": {
             "minimum": 1,
@@ -76,11 +69,6 @@
         "bodyFormat": "multipart",
         "requestBodySizeCheck": "declared",
         "parameter": "deployment",
-        "allowedModels": [
-          "gpt-image-2.5-flare",
-          "gpt-image-2.5-sunburst",
-          "gpt-image-2"
-        ],
         "contentTypes": [
           "multipart/form-data"
         ]

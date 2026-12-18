@@ -23,7 +23,7 @@
 | モデルルーティング | Microsoft | `model-router` | 1 |
 | **合計** | | | **38** |
 
-OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。候補への追加はAzureでの提供確認を意味しない。GA版・クォータ・配備可能量を確認できない候補は見送り、検証済みの配備だけをGatewayとPortalで公開する。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
+OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。配備時はGA版・クォータ・配備可能量を確認し、検証済みの配備記録からGatewayの公開計画とPortalの掲載対象を決める。公開済みのChat／Responsesでは、同じFoundryアカウントに配備され、その操作に対応するモデルを一覧外の配備名でも呼び出せる。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 

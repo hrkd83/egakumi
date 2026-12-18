@@ -3,6 +3,7 @@ import json
 import unittest
 
 from tests.support.configuration_fixtures import CORE, configuration, profile_options, public_parameters
+from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 
 
 PROFILES = ("prod", "stg", "dev")
@@ -63,14 +64,16 @@ class InitialModelTests(unittest.TestCase):
                 self.assertEqual(tuple(name for name in names if name.startswith(prefixes)), expected)
 
     def test_text_api_models_match_capabilities_and_are_deployed(self):
-        definition = json.loads((CORE / "apps/api-gateway/apis/openai-inference-v1.json").read_text(encoding="utf-8"))
+        definition, = load_api_definitions(API_DEFINITION_DIRECTORY / "openai-inference-v1.json")
         capabilities = json.loads((CORE / "apps/api-gateway/model-capabilities.json").read_text(encoding="utf-8"))
         api_models = set()
-        for operation in definition["authorization"]["operationConstraints"].values():
-            self.assertEqual(operation["allowedModels"][:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
-            self.assertEqual(list(operation["modelSettings"])[:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
-            for constraint in (operation, *operation.get("profiles", [])):
-                api_models.update(constraint["allowedModels"])
+        for name, operation in definition["authorization"]["operationConstraints"].items():
+            expected = [entry["modelId"] for entry in capabilities["entries"]
+                        if definition["name"] in entry["apiIds"] and name in entry["operationIds"]]
+            self.assertEqual(operation["allowedModels"], expected)
+            self.assertEqual(expected[:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
+            self.assertLessEqual(set(operation.get("modelSettings", {})), set(expected))
+            api_models.update(operation["allowedModels"])
         capability_models = {
             entry["modelId"] for entry in capabilities["entries"]
             if definition["name"] in entry["apiIds"]

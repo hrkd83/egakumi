@@ -1064,6 +1064,7 @@
             "type": "object",
             "properties": {
               "allowedModels": {
+                "description": "展開済みの内部設定で使う Realtime WebSocket の掲載候補。標準 API の候補はモデル能力表から生成します。",
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -1694,6 +1695,7 @@
         },
         "allowedModels": {
           "type": "array",
+          "description": "展開済みの内部設定で使う操作ごとのモデル候補。公開計画と Portal 掲載のため、同じ Foundry アカウントの検証済み配備と照合します。",
           "items": {
             "type": "string"
           },
@@ -1877,7 +1879,7 @@
           "type": "object",
           "minProperties": 1,
           "maxProperties": 32,
-          "description": "この操作が許可した配備モデルへ直接対応する別名。許可モデルや配備先を追加しません。",
+          "description": "同じ操作の掲載候補にある配備済みモデル名へ直接対応する別名。",
           "propertyNames": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
@@ -1890,7 +1892,7 @@
         },
         "modelSettings": {
           "type": "object",
-          "description": "操作の基本設定に重ねるモデル別の差分。許可モデルの一覧はallowedModelsが管理します。",
+          "description": "操作の基本設定に重ねるモデル別の差分。公開済みのChat／Responsesで差分のない配備名には、操作の基本設定を適用します。",
           "additionalProperties": {
             "$ref": "#/$defs/operationModelSettings"
           }
