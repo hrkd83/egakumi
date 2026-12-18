@@ -58,11 +58,6 @@ export class PortalApiAuthentication {
     await this.crypto.assertReady();
   }
 
-  /** 期限切れの暗号文と取引を件数を区切って回収します。 */
-  async collectExpired(): Promise<void> {
-    await this.store.collectExpired();
-  }
-
   /** 新規ログインの本人セッションだけに、検証済みのGateway認可を封印します。 */
   async connectInitialSession(session: ApiAuthSession, grant: InitialPortalApiAuthorization): Promise<boolean> {
     const parsed = initialAuthorizationSchema.safeParse(grant);
@@ -261,7 +256,8 @@ let nextCleanup = 0;
 
 /** 通常のヘルス確認を止めず、同じプロセスで期限切れの回収を1分に1回まで開始します。 */
 export function scheduleApiAuthCleanup(): void {
-  if (!apiAuthenticationEnabled() || Date.now() < nextCleanup) return;
+  if (Date.now() < nextCleanup) return;
   nextCleanup = Date.now() + 60_000;
-  void Promise.resolve().then(() => getPortalApiAuthentication().collectExpired()).catch(() => undefined);
+  // 購読キーの取引はGateway用OAuthを無効にした配備でも回収します。
+  void Promise.resolve().then(() => getApiAuthStore().collectExpired(apiAuthenticationEnabled())).catch(() => undefined);
 }

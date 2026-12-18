@@ -45,7 +45,11 @@ Hosted Agent APIとA2Aは準備中です。画像編集はGateway APIで提供�
 
 サインイン後、ヘッダーの「購読キーをテスト」（狭い画面では鍵アイコン）、または「試す」の本人接続欄から開きます。Responses または Microsoft Graph を選び、手元の購読キーを入力して「接続をテスト」を押します。送信時に入力欄は空になり、Portal はキーを保存しません。
 
-Responses は公開カタログの対応モデルに短いテスト入力を送り、Graph は `GET /me` を呼びます。画面には接続結果と HTTP ステータスだけが表示されます。Graph の `409 ConnectionRequired` は、その購読で本人接続が必要な状態です。 [Graph の本人接続手順](../../docs/reference/identity/credential-manager-login.md)
+Responses は公開カタログの対応モデルに短いテスト入力を送ります。Microsoft Graph を選ぶと、Portal が購読キーで本人の `/me` を要求します。
+
+Graph が `409 ConnectionRequired` と有効な認証案内を返したら、「別のタブでサインイン」を開き、Portal と同じ Microsoft アカウントで認証してください。完了画面が出たら元のタブに戻り、「接続を確認して Graph を再試行」を押します。Portal は認証した本人を照合して `/me` を一度再実行し、本人のプロフィールを取得できた場合に HTTP 200 を表示します。プロフィールの内容は画面に表示しません。 [Graph の本人接続手順](../../docs/reference/identity/credential-manager-login.md)
+
+購読キーは認証中だけ元のタブのメモリに保持します。Portal の DB には本人のセッションに結び付けた短命の認証取引を暗号化して保存し、再実行前に消費します。タブを閉じた場合や取引期限が過ぎた場合は、購読キーをもう一度入力してテストを開始してください。
 
 ## 認証・権限とデータの扱い
 
