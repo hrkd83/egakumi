@@ -47,7 +47,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 11 | [Foundryモデルを個別配備する](docs/setup/11-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
 | 12 | [Gatewayを個別配備する](docs/setup/12-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
 | 13 | [Portalを個別配備する](docs/setup/13-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認 |
+| 14 | [初回構築を受け入れる](docs/setup/14-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認し、[ローカルPCと管理VMの構築記録を保管](docs/setup/14-verify-deployment.md#構築記録を保管する) |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 

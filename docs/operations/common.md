@@ -26,6 +26,7 @@ Azure CLI・azdの認証先、`.local/`内の環境名、paramsのTenant／Subsc
 | `.local/<environment>/state/foundry-deployment.json` | 個別配備で読み戻したモデルの配備結果と、配備を見送った候補および理由 |
 | `.local/<environment>/state/gateway-deployment.json`・`portal-deployment.json` | 各アプリの配備結果・イメージdigest・確認範囲 |
 | `.local/<environment>/state/credential-broker-build.json`・`portal-build.json` | ビルドしたソースとイメージの対応、再利用・一時資源の回収結果 |
+| `.local/<environment>/state/portal-api-auth-key.json` | PortalのAPI試用に使うKey Vaultの鍵の世代と版付き参照先。鍵の値は含まず、既存鍵を使う再配備時の照合に必要 |
 | `.local/<environment>/evidence/<run-id>/` | 試行ごとの実測・証跡。配備完了と業務動作の合格を分けて記録 |
 
 Gitからクローンし直しても`.azure/`・`.local/`は復元されません。構築時の環境別領域とazd環境を、別端末への引継ぎや障害に備えて保護保管します。公開用の資材コピーや配布物へ混ぜません。既存の記録を削除して再試行したり、名前からResource IDを推測してstateを作ったりしません。
@@ -41,3 +42,4 @@ Gitからクローンし直しても`.azure/`・`.local/`は復元されませ�
 3. 応答不明なら現物・配備・ジョブ履歴を読み、実行中・完了・失敗を区別する。変更要求を無条件で重ねない。
 4. 切戻しは確認済み変更前のソース・設定・digestを使う。現在のDB・鍵との互換性を確認し、同じ個別コマンドを計画から実行する。変更対象外の値を一括で巻き戻さない。
 5. 試験用の変更・追加配備・一時権限を回収する。実測と残件は`.local/<environment>/evidence/<run-id>/`へ保護保存する。画面や大容量ログの一括採取は必要ない。
+6. 構築入力や配備・復旧記録を更新した場合は、[初回構築時の保管手順](../setup/14-verify-deployment.md#構築記録を保管する)に従い、変更前の版を残して保管し、読み戻して照合する。
