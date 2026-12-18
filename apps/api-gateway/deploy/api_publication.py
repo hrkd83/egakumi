@@ -130,7 +130,7 @@ def _resolve_ai_backend(backend, ai_names, resource_ids, default_account=None):
 
 
 def _verify_operation_model_account(api, operation, account, models_by_account):
-    """登録済み配備以外には転送しない。Voice Liveのサービス管理モデルは対象外。"""
+    """掲載対象と固定モデルの配備先を照合する。Voice Liveのサービス管理モデルは対象外。"""
     if account is None:
         return
     constraint = api.get("authorization", {}).get("operationConstraints", {}).get(operation["name"], {})
@@ -218,6 +218,11 @@ def prepare_plan(config: dict, state: dict) -> dict:
         resolved.append(api)
     external_hosts = generated_apim_service_fqdns(config)
     resolved = with_catalog_descriptions(config, resolved)
+    # 配備先の照合と説明生成に使った掲載候補は、APIMの実行時設定から外します。
+    for api in resolved:
+        for constraint in api["authorization"]["operationConstraints"].values():
+            constraint.pop("allowedModels", None)
+        api.get("websocket", {}).pop("allowedModels", None)
     vault_base = "https://" + names["apimVault"] + ".vault.azure.net/secrets/"
     params = {"names": names,
         "apiDefinitions": resolved, "publishApis": True,

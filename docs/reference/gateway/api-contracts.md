@@ -1,6 +1,6 @@
 # GatewayのAPI・Operation定義
 
-初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON と Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
+初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON、モデル能力表、Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/api-gateway/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。現行の標準19 APIでは、共通入口の購読キー検証と、個人向けAPIの本人OAuth接続を分けて設計する。
 
@@ -32,7 +32,7 @@ APIは引き続き、**公開契約 × 公開major version × 通信方式 × �
 | モデル配備 | 実行する配備名・選んだ版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
 | Product | APIを提供・購読するまとまり | `released-apis`、`model-users`、`pii-users`、`connection-users` |
 
-OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。DeepSeek・Mistral・Grok・Routerの追加は、そのChat Operationの許可モデルとモデル別設定の追加として扱う。[AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
+OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の掲載候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。操作の基本設定と異なる項目は、API 定義の `modelSettings` に記載する。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
 
 同じ要求・応答形式のモデル差は、Operation内のモデル選択・モデル別設定・固定ルーティング表へ寄せる。独立した会話セッション契約を持つLiveとRealtimeは、APIを分ける。WebSocket内のイベントは、その接続契約のメッセージとして管理する。
 
@@ -42,7 +42,7 @@ flowchart TD
     API --> Responses[Responses Operation]
     Chat --> Text[操作の基本設定とモデル別差分]
     Responses --> Input[操作の基本設定とモデル別差分]
-    Text --> Models[許可した配備名を選択]
+    Text --> Models[指定した配備名でFoundryを呼び出す]
     Input --> Models
 ```
 
@@ -54,7 +54,7 @@ flowchart TD
 
 | # | API識別子 | URLプレフィックス | Operation：method＋サフィックス | 主な契約 |
 |---|---|---|---|---|
-| 1 | `openai-inference-v1` | `/models/openai/v1` | `chat-completions`：`POST /chat/completions`<br>`responses-create`：`POST /responses` | ChatはDeepSeek・Mistral・Grok・Routerにも対応。操作とモデルで上流を選択 |
+| 1 | `openai-inference-v1` | `/models/openai/v1` | `chat-completions`：`POST /chat/completions`<br>`responses-create`：`POST /responses` | ChatはDeepSeek・Mistral・Grok・Routerにも対応。同じ Foundry アカウントで指定の配備を呼び出す |
 | 2 | `openai-embeddings-v1` | `/models/openai-embeddings/v1` | `embeddings`：`POST /embeddings` | OpenAI埋め込み2モデルを維持 |
 | 3 | `cohere-inference-v1` | `/models/cohere/v1` | `cohere-embeddings`：`POST /embed`<br>`rerank`：`POST /rerank` | Embed V5 と Rerank V4.0／V5 を配備名で選ぶ |
 | 4 | `openai-images-v1` | `/models/openai-images/v1` | `image-generate`：`POST /generations`<br>`image-edit`：`POST /deployments/{deployment}/edits` | GPT Imageは生成5モデル・編集3モデルに対応 |
@@ -136,7 +136,7 @@ flowchart TD
 | 37 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
 | 38 | `decision-1.1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1.1`（GA） |
 
-モデル対応はOperationの許可モデル・モデル別設定・固定上流、および音声セッションの接続契約で定義する。
+Operation にはモデル別設定と固定上流を定義する。音声セッションでは、対応モデルと接続方法を各 API の契約で確認する。 [操作ごとのモデル候補](api-definitions.md#操作ごとのモデル候補)
 
 ## モデル別の制約と上流の選択
 
@@ -148,10 +148,10 @@ ChatとResponsesの2つのOperationを使い、それぞれに基本設定を持
 
 | Operation | 監査用settingId | 対象 | 出力token項目・モデル別上限 |
 |---|---|---|---|
-| chat-completions | chat | OpenAIモデル | max_completion_tokens、128,000 |
+| chat-completions | chat | OpenAIモデル | max_completion_tokens、確認済みモデルは 128,000。未確認のモデルは `null` |
 | chat-completions | compatible | DeepSeek・Mistral・Grok | max_tokens、DeepSeek 384,000／Grok 500,000。Mistralは未確認 |
 | chat-completions | router | Model Router | 振り分け先で変わるため自動値 |
-| responses-create | response | OpenAIモデル | max_output_tokens、128,000 |
+| responses-create | response | OpenAIモデル | max_output_tokens、確認済みモデルは 128,000。未確認のモデルは `null` |
 
 上限と確認元は [model-capabilities.json](../../../apps/api-gateway/model-capabilities.json) で一元管理し、API配備とPortalカタログの双方へ展開する。要求の初期値とモデル上限は別の値であり、初期値を最大値まで増やすものではない。実際に出力できる量は入力とコンテキスト残量によっても変わる。
 
@@ -161,9 +161,9 @@ Routerは`model-router`配備をChatから呼び出す。候補モデルとル�
 
 ### FLUX 2の生成・編集
 
-公開Operationは`flux2-generate`・`flux2-edit`の2件を共用する。クライアントが指定した許可配備名から内部のflex／pro設定を自動選択し、そのmodelSettingsにあるbackendUrlTemplateから固定上流を選択する。
+公開 Operation は `flux2-generate`・`flux2-edit` の2件を共用する。APIM は要求の配備名に対応する `modelSettings` から `backendUrlTemplate` を取得し、flex／pro ごとの固定上流を選択する。
 
-| 監査用settingId | 許可配備名 | Azure provider route |
+| 監査用settingId | 配備名 | Azure provider route |
 |---|---|---|
 | `flex` | `FLUX.2-flex` | `/providers/blackforestlabs/v1/flux-2-flex?api-version=preview` |
 | `pro` | `FLUX.2-pro` | `/providers/blackforestlabs/v1/flux-2-pro?api-version=preview` |
@@ -247,7 +247,7 @@ APIMのnative REST-backed MCPは、REST側の上流エラーを`content[].text`�
 | 順序 | 対象 | 内容 |
 |---|---|---|
 | 1 | Azure／提供元の接続仕様 | 固定上流と音声契約を公式資料に照合。実環境のURL・権限・到達を確認 |
-| 2 | `apps/api-gateway/apis/<API名>.json` | 対象APIの許可モデル・モデル別設定・固定上流を変更する。新規APIは1ファイルを追加する |
+| 2 | `apps/api-gateway/apis/<API名>.json`・`apps/api-gateway/model-capabilities.json` | 操作に対応するモデル、モデル別設定、固定上流を確認する。新規 API は定義ファイルを追加する |
 | 3 | `infra/config/configuration.schema.json`・`scripts/deployment/helpers/configuration.py` | モデル別ルーティングとLive系入力・WSS設定の検査を追加 |
 | 4 | `scripts/deployment/deploy_gateway.py` | 新しい接続定義の合成・検査・登録計画を生成 |
 | 5 | `apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/` | FLUXモデル別の固定上流選択、Liveセッション制御、文字起こしWSSの登録・ポリシー生成を実装 |

@@ -85,7 +85,7 @@ HTTPS／443・FQDN許可を既存Firewall規則へ追加する。
    `backendService: external`・`backendUrl`等を既存のAPI定義契約に合わせる。
    接続先URLへsecretやtokenを埋め込まず、IPやワイルドカードへの置換で広げない。
 2. 現在採用中のAPI定義一覧に変更対象を加える。既存APIやProduct所属を
-   意図せず外さず、認証・購読・許可モデル・既存バックエンドを保持する。
+   意図せず外さず、認証・購読・モデル別設定・既存バックエンドを保持する。
    新しい認証方式やAPIの実装を、この通信許可の作業だけで追加できると扱わない。
 3. 対象Firewallの`rcg-egress` → `allow-apim-egress` →
    `allow-apim-approved-services`と、元の許可先・送信元・HTTPS／443、他の規則を保存する。

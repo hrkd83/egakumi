@@ -4,7 +4,7 @@ GatewayとPortalは、OWASP 3.2のPreventionと本文検査を有効にしたま
 
 コマンドはリポジトリルートで実行し、[第01章](../setup/01-prerequisites.md#1-5-環境別のローカル領域を準備する)で設定した`DEPLOY_PARAMS_FILE`と絶対パスの`DEPLOY_LOCAL_DIRECTORY`を使います。計画・実測記録は同じ環境の領域へ保存します。
 
-入力型と用途分類の正本は `apps/api-gateway/waf-input-contracts.json` です。`scripts/validation/waf_contracts.py` が再利用する内容型を各出現位置へ展開し、Azureへ渡す `apps/api-gateway/waf-data-exclusions.json` を生成・照合します。入力型、経路、通信方式で除外を決め、モデル名・世代・許可モデル数では分岐しません。
+入力型と用途分類の正本は `apps/api-gateway/waf-input-contracts.json` です。`scripts/validation/waf_contracts.py` が再利用する内容型を各出現位置へ展開し、Azureへ渡す `apps/api-gateway/waf-data-exclusions.json` を生成・照合します。入力型、経路、通信方式で除外を決め、モデル名・世代・モデル候補の数では分岐しません。
 
 各profileはGatewayまたはPortalの完全パスと、下記の承認済み末尾パターンを指定し、`RequestArgValues`と、動的JSONキーで必要な場合の`RequestArgKeys`を使います。署名付き文書状態参照・通話終了は既存operationの可変ID位置を限定patternへ写し、その専用profileで正確なticket名の`RequestHeaderValues / Equals`を使います。画像編集・文字起こしの2操作は配備名の親パスを使います。任意のAPI templateやheaderを対象にしません。`StartsWith`は`state.`、`questions.`、JSON Schemaやobject形式の引数配下など、区切りを含むデータ構造に限定します。集計規則949110は除外しません。
 
@@ -49,7 +49,7 @@ Gatewayの画像と埋め込みは複数の操作経路を1つのポリシーへ
 
 ### 配備名付き2操作のWAF経路
 
-画像編集と文字起こしは、次の末尾パターンを使います。正本は`waf-input-contracts.json`の`modelOperationWafRoutes`で、PythonとBicepが同じ操作署名を読みます。API名・公開prefix・操作名・HTTPメソッド・URL template・API種類・kind・bodyFormat・parameterと既存のMIME契約が一致した場合だけ生成します。`allowedModels`の増減や新しい配備名はWAF経路の生成条件に含めません。
+画像編集と文字起こしは、次の末尾パターンを使います。正本は`waf-input-contracts.json`の`modelOperationWafRoutes`で、PythonとBicepが同じ操作署名を読みます。API名・公開prefix・操作名・HTTPメソッド・URL template・API種類・kind・bodyFormat・parameterと既存のMIME契約が一致した場合だけ生成します。掲載候補の増減や新しい配備名はWAF経路の生成条件に含めません。
 
 | 用途 | APIMに登録する操作 | WAFの適用パターン |
 | --- | --- | --- |

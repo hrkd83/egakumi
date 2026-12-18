@@ -3,16 +3,31 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 
+const identifier = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/);
+const modelList = z.array(identifier).min(1).refine((models) => new Set(models).size === models.length);
+const constraintSchema = z.looseObject({
+  kind: z.string().optional(),
+  model: z.string().optional(),
+  allowedModels: modelList.optional(),
+  embeddingDimensionsByModel: z.record(identifier, z.unknown()).optional(),
+  modelSettings: z.record(identifier, z.looseObject({ backendUrlTemplate: z.string().optional() })).optional(),
+});
 const definitionSchema = z.object({
   name: z.string().min(1),
   path: z.string().startsWith("models/"),
   operations: z.array(z.object({
     name: z.string().min(1), displayName: z.string(), method: z.string(), urlTemplate: z.string(),
   }).passthrough()).min(1),
-  authorization: z.object({ operationConstraints: z.record(z.string(), z.unknown()) }).passthrough(),
+  authorization: z.object({ operationConstraints: z.record(z.string(), constraintSchema) }).passthrough(),
+  websocket: z.looseObject({
+    allowedModels: modelList.optional(),
+    defaultModel: identifier.optional(),
+    session: z.looseObject({ models: modelList }).optional(),
+    queryParameters: z.record(z.string(), z.string()).optional(),
+  }).optional(),
 }).passthrough();
 const capabilityEntrySchema = z.object({
-  apiIds: z.array(z.string().min(1)).min(1), operationIds: z.array(z.string().min(1)).min(1), modelId: z.string().min(1),
+  apiIds: z.array(identifier).min(1), operationIds: z.array(identifier).min(1), modelId: identifier,
   maxOutputTokens: z.number().int().min(1).safe().nullable(), limitKind: z.enum(["documented", "dynamic", "unsupported", "unverified"]),
   sourceUrls: z.array(z.url().refine((value) => { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; })).min(1),
   checkedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), numericMaxOutputTokens: z.number().int().positive().optional(), supportsMaximumOutput: z.boolean().optional(),
@@ -22,6 +37,14 @@ const capabilitiesSchema = z.object({ schemaVersion: z.literal(1), entries: z.ar
   const seen = new Set<string>();
   for (const entry of document.entries) for (const api of entry.apiIds) for (const operation of entry.operationIds) {
     const key = `${api}/${operation}/${entry.modelId}`; if (seen.has(key)) context.addIssue({ code: "custom", message: "Duplicate model capability target" }); seen.add(key);
+  }
+});
+const capabilitySourceSchema = capabilitiesSchema.safeExtend({
+  operationModels: z.record(identifier, z.record(identifier, modelList).refine((operations) => Object.keys(operations).length > 0)).optional(),
+}).superRefine(({ entries, operationModels }, context) => {
+  if (!operationModels) return;
+  for (const entry of entries) for (const api of entry.apiIds) for (const operation of entry.operationIds) {
+    if (operationModels[api]?.[operation]) context.addIssue({ code: "custom", message: "Operation models already have capability entries" });
   }
 });
 const snapshotSchema = z.object({
@@ -39,18 +62,42 @@ export type ModelCatalogPaths = { sourceDirectory?: string; snapshotFile?: strin
 /** 公開Document契約の読取先と、Portalへ同梱する小さな生成物の出力先です。 */
 export type DocumentContractPaths = { schemaFile?: string; snapshotFile?: string };
 
-/** PythonのGateway展開と同じ正本から、操作の基本設定へモデル別上限を一度だけ付けます。 */
-export function applyModelCapabilities(definitions: z.infer<typeof definitionSchema>[], capabilities: z.infer<typeof capabilitiesSchema>) {
-  const indexed = new Map<string, z.infer<typeof capabilityEntrySchema>>(), covered = new Set<string>();
-  for (const entry of capabilities.entries) for (const api of entry.apiIds) for (const operation of entry.operationIds) { indexed.set(`${api}/${operation}/${entry.modelId}`, entry); covered.add(`${api}/${operation}`); }
+/** モデル固有の契約が全候補を表す操作は、その定義順で掲載します。 */
+function catalogModels(constraint: z.infer<typeof constraintSchema>, entries: string[], listed?: string[]) {
+  if (constraint.kind === "textEmbeddings") return Object.keys(constraint.embeddingDimensionsByModel ?? {});
+  const settings = constraint.modelSettings ?? {};
+  if (Object.values(settings).some((setting) => "backendUrlTemplate" in setting)) return Object.keys(settings);
+  return entries.length ? entries : [...(listed ?? [])];
+}
+
+/** PythonのGateway展開と同じ正本から、従来のスナップショット形式へ候補と出力上限を展開します。 */
+export function applyModelCapabilities(definitions: z.infer<typeof definitionSchema>[], capabilities: z.infer<typeof capabilitySourceSchema>) {
   const result = structuredClone(definitions);
-  for (const api of result) for (const [operation, raw] of Object.entries(api.authorization.operationConstraints)) {
-    if (!covered.has(`${api.name}/${operation}`)) continue;
-    const constraint = raw as Record<string, unknown>;
-    const websocket = api.websocket as { allowedModels?: string[]; session?: { models: string[] }; queryParameters?: { model?: string } } | undefined;
-    const models = constraint.allowedModels as string[] | undefined ?? (typeof constraint.model === "string" ? [constraint.model] : websocket?.allowedModels ?? websocket?.session?.models ?? [websocket?.queryParameters?.model]);
-    if (!models.length || models.some((model) => !model || !indexed.has(`${api.name}/${operation}/${model}`))) throw new Error("A published model has no verified capability entry");
-    const values = models.map((model) => indexed.get(`${api.name}/${operation}/${model}`)!);
+  for (const api of result) for (const [operation, constraint] of Object.entries(api.authorization.operationConstraints)) {
+    const entries = new Map(capabilities.entries
+      .filter((entry) => entry.apiIds.includes(api.name) && entry.operationIds.includes(operation))
+      .map((entry) => [entry.modelId, entry]));
+    const websocket = api.websocket;
+    if (websocket?.defaultModel && !websocket.allowedModels) {
+      if (!entries.has(websocket.defaultModel)) throw new Error("WebSocket default model is missing from the catalog");
+      websocket.allowedModels = [...entries.keys()];
+    }
+    if (!constraint.allowedModels && ["bodyModel", "statelessResponses", "textEmbeddings", "pathModel", "rerank"].includes(constraint.kind ?? "")) {
+      const models = catalogModels(constraint, [...entries.keys()], capabilities.operationModels?.[api.name]?.[operation]);
+      if (!models.length) throw new Error("Missing operation model catalog");
+      if (Object.keys(constraint.modelSettings ?? {}).some((model) => !models.includes(model))) {
+        throw new Error("Model settings have no matching catalog entry");
+      }
+      constraint.allowedModels = models;
+    }
+    if (!entries.size) continue;
+    const models = constraint.allowedModels ?? (constraint.model ? [constraint.model] :
+      websocket?.allowedModels ?? websocket?.session?.models ?? [websocket?.queryParameters?.model]);
+    const values = models.map((model) => {
+      const entry = model && entries.get(model);
+      if (!entry) throw new Error("A published model has no verified capability entry");
+      return entry;
+    });
     // 能力表は操作にまとめ、モデル別の設定差分や別名へ複製しません。
     constraint.maxOutputTokensByModel = Object.fromEntries(values.map((entry) => [entry.modelId, entry.maxOutputTokens]));
     constraint.outputTokenLimitKinds = Object.fromEntries(values.map((entry) => [entry.modelId, entry.limitKind]));
@@ -138,10 +185,14 @@ export async function prepareModelCatalog(paths: ModelCatalogPaths = {}) {
       definitions.push(definitionSchema.parse(raw));
     }
   }
-  let capabilities: z.infer<typeof capabilitiesSchema> | undefined;
-  try { capabilities = capabilitiesSchema.parse(JSON.parse(await readFile(paths.capabilitiesFile ?? resolve(sourceDirectory, "../model-capabilities.json"), "utf8"))); }
+  let capabilities: z.infer<typeof capabilitySourceSchema> | undefined;
+  try { capabilities = capabilitySourceSchema.parse(JSON.parse(await readFile(paths.capabilitiesFile ?? resolve(sourceDirectory, "../model-capabilities.json"), "utf8"))); }
   catch (error) { if (!isMissing(error) || !paths.sourceDirectory) throw error; }
-  const snapshot = snapshotSchema.parse({ schemaVersion: 1, definitions: capabilities ? applyModelCapabilities(definitions, capabilities) : definitions, ...(capabilities ? { modelCapabilities: capabilities } : {}) });
+  const snapshot = snapshotSchema.parse({
+    schemaVersion: 1,
+    definitions: applyModelCapabilities(definitions, capabilities ?? { schemaVersion: 1, entries: [] }),
+    modelCapabilities: capabilities && { schemaVersion: capabilities.schemaVersion, entries: capabilities.entries },
+  });
   if (new Set(snapshot.definitions.map((definition) => definition.name)).size !== snapshot.definitions.length) {
     throw new Error("Model API names must be unique");
   }

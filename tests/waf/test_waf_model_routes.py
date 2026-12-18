@@ -12,6 +12,7 @@ from tests import REPOSITORY
 ROOT = REPOSITORY
 from tests.support.arm_helpers import PolicyExpression
 from tests.support.bicep_helpers import compile_bicep
+from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 from deployment.helpers import waf_body
 from deployment.helpers.waf_names import policy_id, policy_name
 from tests.waf.test_gateway_callback_waf import CONFIG, GATEWAY_ID, POOL, BACKEND, REWRITE, gateway, policy
@@ -21,8 +22,8 @@ from operations.waf_policy import canonical_gateway, canonical_policy, desired_p
 
 
 def contracts():
-    return [json.loads((ROOT / 'apps/api-gateway/apis' / (name + '.json')).read_text(encoding='utf-8'))
-            for name in ('openai-images-v1', 'openai-audio-v1')]
+    return [api for api in load_api_definitions(API_DEFINITION_DIRECTORY)
+            if api['name'] in ('openai-images-v1', 'openai-audio-v1')]
 
 
 class ModelWafRouteTests(unittest.TestCase):
@@ -110,7 +111,7 @@ class ModelWafRouteTests(unittest.TestCase):
                     require_source_routes(apis)
 
     def fixture(self):
-        all_apis = [json.loads(path.read_text(encoding='utf-8')) for path in sorted((ROOT / 'apps/api-gateway/apis').glob('*.json'))]
+        all_apis = load_api_definitions(API_DEFINITION_DIRECTORY)
         config = {**copy.deepcopy(CONFIG), 'apiDefinitions': all_apis}
         source = gateway(path_based=True)
         mapping = next(m['properties'] for m in source['properties']['urlPathMaps'] if m['name'] == 'pathmap-protocols')

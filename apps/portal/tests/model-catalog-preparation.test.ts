@@ -31,6 +31,44 @@ test("操作へ個別上限をまとめ、モデル別の設定差分・別名�
     maxOutputTokensByModel: { small: 128000, large: 384000, router: null }, outputTokenLimitKinds: { small: "documented", large: "documented", router: "dynamic" } });
   assert.deepEqual(source.authorization.operationConstraints.invoke, { allowedModels: ["small", "large", "router"], modelSettings, modelAliases });
   assert.throws(() => applyModelCapabilities([source], { schemaVersion: 1, entries: entries.slice(1) }), /no verified capability/);
+  const current = { ...base, authorization: { operationConstraints: { invoke: {
+    kind: "bodyModel", modelSettings, modelAliases,
+  } } } };
+  const expanded = applyModelCapabilities([current], { schemaVersion: 1, entries });
+  assert.deepEqual(expanded[0].authorization.operationConstraints.invoke, {
+    kind: "bodyModel", ...value[0].authorization.operationConstraints.invoke,
+  });
+  assert.throws(() => applyModelCapabilities([current], { schemaVersion: 1, entries: entries.slice(1) }), /catalog/);
+  const realtime = { ...base, authorization: { operationConstraints: { invoke: { kind: "registeredOperation" } } },
+    websocket: { defaultModel: "small", queryParameters: {} } };
+  const [socket] = applyModelCapabilities([realtime], { schemaVersion: 1, entries });
+  assert.deepEqual(socket.websocket?.allowedModels, ["small", "large", "router"]);
+  assert.throws(() => applyModelCapabilities([realtime], { schemaVersion: 1, entries: entries.slice(1) }), /default model/);
+});
+
+test("モデル別の上限を持たない操作の候補を一度だけ展開し、候補の欠落や重複を検出する", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "egakumi-catalog-models-"));
+  try {
+    const sourceDirectory = join(folder, "apis");
+    const snapshotFile = join(folder, "catalog.json");
+    const capabilitiesFile = join(folder, "model-capabilities.json");
+    await mkdir(sourceDirectory);
+    const api = { ...definition("image"), authorization: { operationConstraints: { invoke: { kind: "pathModel" } } } };
+    await writeFile(join(sourceDirectory, "image.json"), JSON.stringify(api));
+    await assert.rejects(prepareModelCatalog({ sourceDirectory, snapshotFile }), /Missing operation model catalog/);
+    const capabilities = { schemaVersion: 1, entries: [] };
+    const operationModels = { image: { invoke: ["first", "second"] } };
+    await writeFile(capabilitiesFile, JSON.stringify({ ...capabilities, operationModels }));
+    await prepareModelCatalog({ sourceDirectory, snapshotFile });
+    const snapshot = JSON.parse(await readFile(snapshotFile, "utf8"));
+    assert.deepEqual(snapshot.definitions[0].authorization.operationConstraints.invoke.allowedModels, ["first", "second"]);
+    assert.deepEqual(snapshot.modelCapabilities, capabilities);
+    for (const operationModels of [{ image: { invoke: ["first", "first"] } }, { image: { invoke: [] } }, {}]) {
+      await writeFile(capabilitiesFile, JSON.stringify({ ...capabilities, operationModels }));
+      await assert.rejects(prepareModelCatalog({ sourceDirectory, snapshotFile }));
+      assert.deepEqual(JSON.parse(await readFile(snapshotFile, "utf8")), snapshot);
+    }
+  } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
 test("正本のModel APIだけを取り込み、再実行で正本の変更を反映する", async () => {

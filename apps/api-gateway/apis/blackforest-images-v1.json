@@ -34,10 +34,6 @@
         "kind": "bodyModel",
         "bodyFormat": "json",
         "maxRequestBytes": 524288000,
-        "allowedModels": [
-          "FLUX.2-flex",
-          "FLUX.2-pro"
-        ],
         "integerLimits": {
           "num_images": {
             "minimum": 1,
@@ -69,10 +65,6 @@
         "kind": "bodyModel",
         "bodyFormat": "json",
         "maxRequestBytes": 524288000,
-        "allowedModels": [
-          "FLUX.2-flex",
-          "FLUX.2-pro"
-        ],
         "integerLimits": {
           "num_images": {
             "minimum": 1,

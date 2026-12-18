@@ -81,7 +81,8 @@ def _model_catalog(root):
     if capabilities_file.is_symlink():
         raise ValueError('Gateway model capabilities must be a regular file')
     capabilities = load_model_capabilities(capabilities_file)
-    return apply_model_capabilities(definitions, capabilities), capabilities
+    definitions = apply_model_capabilities(definitions, capabilities)
+    return definitions, {'schemaVersion': capabilities['schemaVersion'], 'entries': capabilities['entries']}
 
 
 def model_catalog_snapshot(root):

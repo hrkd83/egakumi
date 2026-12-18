@@ -22,7 +22,7 @@ Portal認証とGateway OBOは基盤で作成した用途別マネージドIDの�
 ## 標準設定を調整する場合
 
 1. FirewallのSKU・IDPS、AppGW／APIM／VM等のSKUとゾーンを確認する。Firewallの全環境はPremiumで、IDPSはDeny（Alert and Deny）から開始する。
-2. [Foundryのモデル設定](../../../apps/foundry/models.json) で候補を確認し、API 正本の許可モデルと対応させる。版・SKU・容量は [Foundryの個別配備](../../tips/foundry-model-deployment.md#計画と配備) で確認する。
+2. Foundryの配備候補と、各API定義で公開計画・Portal掲載に使うモデル名を照合する。配備する版・SKU・容量を確認する。 [Foundryのモデル設定](../../../apps/foundry/models.json) · [Foundryの個別配備](../../tips/foundry-model-deployment.md#計画と配備)
 3. 音声等の利用機能、WAF上限、回数制限、監査保持、削除保護、証明書更新の動作を確認する。通常HTTP／HTTPSの入口保護と、初期NSGの固定集合を確認する。
 4. 同じparamsでローカル検査し、整合を確認する。
 
@@ -222,7 +222,7 @@ Foundryの本文トレースを使う場合は、本文の保存先と閲覧権�
 
 #### モデル配列の要素（services.modelDeployments[]）
 
-この表の短い名前は実行時に解決される `services.modelDeployments[]` 配下です。[初期候補38モデル](../gateway/api-contracts.md#初期38モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのモデル設定](../../../apps/foundry/models.json) で管理します。版・容量・利用枠名は Foundry の個別配備時に Azure の情報から解決します。[標準API定義](../../../apps/api-gateway/apis/) は API ごとのモデル名・操作・要求上限を定義し、公開対象は検証済みの配備結果で絞り込みます。
+この表の短い名前は実行時に解決される `services.modelDeployments[]` 配下です。[初期候補38モデル](../gateway/api-contracts.md#初期38モデルとapioperationの対応) の配備名・モデル名・形式は [Foundryのモデル設定](../../../apps/foundry/models.json) で管理します。版・容量・利用枠名は Foundry の個別配備時に Azure の情報から解決します。Gateway と Portal は、標準 API 定義とモデル能力表から操作ごとの候補を取得し、検証済みの配備記録と照合します。 [標準API定義](../../../apps/api-gateway/apis/) · [操作ごとのモデル候補](../gateway/api-definitions.md#操作ごとのモデル候補)
 
 | 設定項目 | 標準値 | 意味 |
 | --- | --- | --- |
@@ -248,7 +248,7 @@ Foundry の個別配備は、クォータの空きと Azure の配備可能量�
 ## configを変更する場合の確認
 
 - 選んだ正本をparamsの`configFile`から参照している。
-- 選択モデル・SKU・版を、APIの公開許可モデルと照合した。
+- 選んだ配備名・SKU・版をFoundryの配備記録で確認し、APIの公開計画・Portal掲載に使う配備名を照合した。
 - 監査保持・削除保護を、構築後の運用／撤去方針に合わせて確認した。
 - 同じparamsで`configuration.py validate`が成功する。
 

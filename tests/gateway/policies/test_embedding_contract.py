@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from tests.support.arm_helpers import PolicyExpression, compiled_policy_value
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.configuration_fixtures import CORE, configuration
+from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 from deployment.helpers.apim_input_contract import render_input_validation_fragment
 from tests.support.schema_helpers import local_schema_validator
 from tests.support.powershell import PWSH
@@ -93,7 +94,7 @@ def embedding_cases(apis):
 class EmbeddingConfigurationTests(unittest.TestCase):
     def test_shipped_contract_and_editor_schemas_use_one_dimension_map(self):
         for name, operation in (("openai-embeddings-v1", "embeddings"), ("cohere-inference-v1", "cohere-embeddings")):
-            api = json.loads((CORE / f"apps/api-gateway/apis/{name}.json").read_text())
+            api, = load_api_definitions(API_DEFINITION_DIRECTORY / f"{name}.json")
             constraint = api["authorization"]["operationConstraints"][operation]
             self.assertEqual(constraint["kind"], "textEmbeddings")
             self.assertEqual(set(constraint["allowedModels"]), set(constraint["embeddingDimensionsByModel"]))

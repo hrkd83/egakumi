@@ -25,10 +25,6 @@
         "kind": "textEmbeddings",
         "maxRequestBytes": 524288000,
         "bodyFormat": "json",
-        "allowedModels": [
-          "text-embedding-3-small",
-          "text-embedding-3-large"
-        ],
         "embeddingDimensionsByModel": {
           "text-embedding-3-small": {
             "default": 1536,

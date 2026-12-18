@@ -33,25 +33,6 @@
     "operationConstraints": {
       "chat-completions": {
         "kind": "bodyModel",
-        "allowedModels": [
-          "gpt-6.3-astra",
-          "gpt-6.2-astra",
-          "gpt-6.2-sol",
-          "gpt-6.1-sol",
-          "gpt-6.1-terra",
-          "gpt-6-astra",
-          "gpt-6-sol",
-          "gpt-6-luna",
-          "gpt-5.6-sol",
-          "gpt-5.6-terra",
-          "gpt-5.6-luna",
-          "gpt-5.5",
-          "DeepSeek-V4-Flash",
-          "DeepSeek-V4-Pro",
-          "Mistral-Large-3",
-          "grok-4.7",
-          "model-router"
-        ],
         "maxRequestBytes": 524288000,
         "outputTokenParameter": "max_completion_tokens",
         "modelSettings": {
@@ -114,20 +95,6 @@
       },
       "responses-create": {
         "kind": "statelessResponses",
-        "allowedModels": [
-          "gpt-6.3-astra",
-          "gpt-6.2-astra",
-          "gpt-6.2-sol",
-          "gpt-6.1-sol",
-          "gpt-6.1-terra",
-          "gpt-6-astra",
-          "gpt-6-sol",
-          "gpt-6-luna",
-          "gpt-5.6-sol",
-          "gpt-5.6-terra",
-          "gpt-5.6-luna",
-          "gpt-5.5"
-        ],
         "maxRequestBytes": 524288000,
         "outputTokenParameter": "max_output_tokens",
         "modelAliases": {

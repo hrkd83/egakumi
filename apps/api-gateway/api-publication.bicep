@@ -668,8 +668,9 @@ func baseApiPolicy(api object, policyTemplate string, backendAuthentication stri
   '__PII_MASKING_XML__', empty(piiMaskingOperations(api)) ? '' : '<include-fragment id="core-pii-masking" fragment-id="core-pii-masking" />'),
   '__CREDENTIAL_CALLER_ERROR_XML__', credentialCallerError)
 
-var protocolQueriesXml = [for api in apiDefinitions: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'allowedModels'))
-  ? '${join(map(filter(items(websocketFixedParameters(api)), item => item.key != 'model' || !contains(api.websocket, 'allowedModels')), item => '<set-query-parameter name="${item.key}" exists-action="override"><value>${xmlText(item.value)}</value></set-query-parameter>'), '')}${contains(api.websocket, 'allowedModels') ? '<set-query-parameter name="model" exists-action="override"><value>@((string)context.Variables["gatewayProtocolModel"])</value></set-query-parameter>' : ''}' : '']
+// ws.csと同じく、defaultModelを指定した接続では要求のmodelまたは既定値を使います。
+var protocolQueriesXml = [for api in apiDefinitions: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel'))
+  ? '${join(map(filter(items(websocketFixedParameters(api)), item => item.key != 'model' || !contains(api.websocket, 'defaultModel')), item => '<set-query-parameter name="${item.key}" exists-action="override"><value>${xmlText(item.value)}</value></set-query-parameter>'), '')}${contains(api.websocket, 'defaultModel') ? '<set-query-parameter name="model" exists-action="override"><value>@((string)context.Variables["gatewayProtocolModel"])</value></set-query-parameter>' : ''}' : '']
 var observerApis = filter(apiDefinitions, api => api.apiType == 'websocket' && contains(api.websocket, 'realtimeObserver'))
 var observerPoliciesXml = [for api in apiDefinitions: api.apiType == 'websocket' && contains(api.websocket, 'realtimeObserver')
   ? '<set-variable name="gatewayOperationConstraint" value="@(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(&quot;${base64(string(api.websocket.realtimeObserver))}&quot;)))" /><include-fragment fragment-id="core-realtime-observer" />' : '']
@@ -701,7 +702,7 @@ var policySettings = [for (api, index) in apiDefinitions: {
   headers: backendHeadersXml[index]
   cleanup: protocolRateCleanupXml[index]
   queries: protocolQueriesXml[index]
-  websocketQuery: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'allowedModels')) ? base64(string(api.websocket.?queryParameters ?? {})) : ''
+  websocketQuery: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel')) ? base64(string(api.websocket.?queryParameters ?? {})) : ''
   observer: observerPoliciesXml[index]
   mcpRoute: mcpProxyRoutingXml[index]
   metadataGuard: api.apiType == 'mcp' ? mcpMetadataGuardXml : ''

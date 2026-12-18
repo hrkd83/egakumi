@@ -80,7 +80,7 @@ class OperationBackendPublicationTests(unittest.TestCase):
     def test_dynamic_websocket_model_is_set_only_after_common_authentication(self):
         api = self.fixture()
         api.update(apiType="websocket", backendUrl="wss://realtime.example.com", backendAuthentication={"mode": "managedIdentity"},
-                   websocket={"allowedModels": ["standard", "mini"], "defaultModel": "standard", "queryParameters": {"api-version": "fixed"}})
+                   websocket={"defaultModel": "standard", "queryParameters": {"api-version": "fixed"}})
         api["operations"] = [{"name": "invoke", "displayName": "Invoke", "method": "GET", "urlTemplate": "/", "templateParameters": []}]
         api["authorization"]["operationConstraints"] = {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 1024}}
         policy = ET.fromstring(self.evaluate("[variables('policyValues')]", api)[0])

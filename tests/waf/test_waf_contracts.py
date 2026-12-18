@@ -17,7 +17,7 @@ from validation.waf_contracts import (APP_GROUPS, CATALOG, MANIFEST, approved_gr
 class WireContractTests(unittest.TestCase):
     def tree(self, folder):
         root = Path(folder)
-        for name in (CATALOG, MANIFEST, 'apps/api-gateway/public-bindings.json'):
+        for name in (CATALOG, MANIFEST, 'apps/api-gateway/public-bindings.json', 'apps/api-gateway/model-capabilities.json'):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -148,12 +148,12 @@ class WireContractTests(unittest.TestCase):
     def test_model_add_remove_changes_inventory_without_changing_model_waf_patterns(self):
         with tempfile.TemporaryDirectory() as folder:
             root = self.tree(folder)
-            path = root / 'apps/api-gateway/apis/openai-images-v1.json'
-            value = json.loads(path.read_text())
-            constraint = value['authorization']['operationConstraints']['image-edit']
-            old_models = constraint['allowedModels'][:]
-            constraint['allowedModels'] = ['synthetic-image-model']
-            path.write_text(json.dumps(value))
+            path = root / 'apps/api-gateway/model-capabilities.json'
+            value = json.loads(path.read_text(encoding='utf-8'))
+            catalog = value['operationModels']['openai-images-v1']
+            old_models = catalog['image-edit']
+            catalog['image-edit'] = ['synthetic-image-model']
+            path.write_text(json.dumps(value), encoding='utf-8')
             expected = '/models/openai-images/v1/deployments/*'
             profile = next(p for p in generated_manifest(root)['profiles'] if p['name'] == 'g-images')
             self.assertIn(expected, profile['paths'])

@@ -14,11 +14,13 @@ import sys
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import argparse
 import copy
 import json
 import re
+from catalog.model_capabilities import apply_model_capabilities, load_model_capabilities
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = 'apps/api-gateway/waf-input-contracts.json'
@@ -354,7 +356,8 @@ def contract_inventory(root=ROOT):
     public_bindings = _read(Path(root) / 'apps/api-gateway/public-bindings.json')['bindings']
     bindings = [(p['name'], b) for p in catalog['profiles'] for b in p.get('bindings', [])]
     result = []
-    for api in _apis(root):
+    capabilities = load_model_capabilities(Path(root) / 'apps/api-gateway/model-capabilities.json')
+    for api in apply_model_capabilities(_apis(root), capabilities, public_bindings):
         for op in api.get('operations', []):
             constraint = api.get('authorization', {}).get('operationConstraints', {}).get(op['name'], {})
             profiles = sorted({name for name, b in bindings if 'operation' in b and _operation(api, b)

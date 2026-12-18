@@ -43,7 +43,7 @@ class IdpsRegressionTests(unittest.TestCase):
         case, = (case for case in regression.cases("controls") if case.kind == "cohere")
         definition = Path(__file__).resolve().parents[2] / "apps/api-gateway/apis/cohere-inference-v1.json"
         constraints = json.loads(definition.read_text(encoding="utf-8"))["authorization"]["operationConstraints"]
-        self.assertIn(case.body["model"], constraints["cohere-embeddings"]["allowedModels"])
+        self.assertIn(case.body["model"], constraints["cohere-embeddings"]["embeddingDimensionsByModel"])
 
     def test_claude_tool_result_uses_the_corresponding_call_identifier(self):
         sent = []
