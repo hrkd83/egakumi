@@ -215,7 +215,17 @@ def _broker_response_for_comparison(response):
         return None
     headers = response.get('headers', {})
     etag = next((value for key, value in headers.items() if key.casefold() == 'etag'), None) if isinstance(headers, dict) else None
-    return {'statusCode': response.get('statusCode'), 'body': response.get('body'), 'etag': etag}
+    body = response.get('body')
+    if (isinstance(body, dict) and str(body.get('type')).casefold()
+            == 'microsoft.documentdb/databaseaccounts/sqldatabases/containers'):
+        properties = body.get('properties')
+        resource = properties.get('resource') if isinstance(properties, dict) else None
+        if (isinstance(resource, dict) and resource.get('id') == 'receipts'
+                and isinstance(resource.get('statistics'), list)):
+            # 件数や使用量は読み取りの間にも変動する。バックアップには取得時の統計も残す。
+            body = copy.deepcopy(body)
+            del body['properties']['resource']['statistics']
+    return {'statusCode': response.get('statusCode'), 'body': body, 'etag': etag}
 
 
 def _broker_plan_matches(current, prepared):
