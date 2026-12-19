@@ -60,7 +60,7 @@ class LedgerDouble:
             required = dict(requiredTenantId=row["tenantId"], requiredObjectId=row["objectId"])
             if force_cm_login:
                 if mapping:
-                    mapping.update(state="unverified", leaseOwner=None)
+                    mapping.update(state="unverified")
                 for session in self.sessions.values():
                     if (session["profileName"], session["tenantId"], session["objectId"]) == (profile, row["tenantId"], row["objectId"]):
                         session["revoked"] = True
@@ -113,13 +113,15 @@ class LedgerDouble:
         if key not in self.mappings:
             self.mappings[key] = dict(profileName=profile, tenantId=tenant, objectId=owner,
                 providerName=profile + "-a", connectionId="member-1234567890abcdef", state="reserved", leaseOwner=lease_owner,
-                createdAt=self.now, lastUsedAt=self.now, version=b"one")
+                createdAt=self.now, lastUsedAt=self.now, version=b"one", leaseUntil=self.now + 300)
         elif self.mappings[key]["state"] == "deleting":
             raise StoreConflict()
-        elif self.mappings[key]["state"] == "unverified":
-            self.mappings[key]["leaseOwner"] = lease_owner
-        row = copy.deepcopy(self.mappings[key])
-        row["leaseOwned"] = row["leaseOwner"] == lease_owner
+        mapping = self.mappings[key]
+        if (mapping["state"] in {"reserved", "pending", "unverified"}
+                and (mapping["leaseUntil"] <= self.now or mapping["leaseOwner"] == lease_owner)):
+            mapping.update(leaseOwner=lease_owner, leaseUntil=self.now + 300)
+        row = copy.deepcopy(mapping)
+        row["leaseOwned"] = row["leaseOwner"] == lease_owner and row["leaseUntil"] > self.now
         return row
 
     def set_connection_state(self, profile, tenant, owner, state, lease_owner):
@@ -161,7 +163,7 @@ class LedgerDouble:
         mapping = self.mappings[(row["profileName"], row["tenantId"], row["objectId"])]
         if mapping["state"] == "deleting":
             raise StoreConflict()
-        mapping.update(state="ready", leaseOwner=None)
+        mapping.update(state="ready", leaseOwner=None, leaseUntil=0)
         row.update(phase="complete", ticketHash=None)
         self.sessions[row["pendingSessionId"]] = dict(row, sessionId=row["pendingSessionId"],
             secretHash=row["pendingSecretHash"], revoked=False, authenticatedAt=self.now,
@@ -287,7 +289,13 @@ class LedgerDouble:
         del self.mappings[key]
 
     def fail_transaction(self, tx, code):
-        self.transactions[tx].update(phase="failed", failureCode=code)
+        row = self.transactions.get(tx)
+        if not row or row["phase"] not in {"identityProcessing", "identityVerified", "cmPending"}:
+            return
+        row.update(phase="failed", failureCode=code, cookieHash=None, cmStateHash=None, pendingSecretHash=None)
+        mapping = self.mappings.get((row["profileName"], row.get("tenantId"), row.get("objectId")))
+        if mapping and mapping["leaseOwner"] == tx and mapping["state"] in {"reserved", "pending", "unverified"}:
+            mapping.update(leaseOwner=None, leaseUntil=0)
 
 
 class IdentityDouble:

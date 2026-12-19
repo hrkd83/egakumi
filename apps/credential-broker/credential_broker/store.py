@@ -664,10 +664,23 @@ class SqlStore:
             return True
 
     def fail_transaction(self, tx, code):
+        """本人確認で失敗した取引と、その取引が保持する接続予約だけを同時に終了する。"""
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,47}", code):
             raise ValueError("Invalid fixed failure code")
         with self._db(transaction=True) as cursor:
-            cursor.execute("UPDATE broker.Transactions SET Phase='failed',OidcFlow=NULL,LaunchHash=NULL,OidcStateHash=NULL,TicketHash=NULL,FailureCode=? WHERE TransactionId=? AND Phase<>'complete'", code, _hash(tx))
+            cursor.execute("UPDATE broker.Transactions SET Phase='failed',OidcFlow=NULL,LaunchHash=NULL,"
+                           "CookieHash=NULL,OidcStateHash=NULL,CmStateHash=NULL,TicketHash=NULL,"
+                           "PendingSessionSecretHash=NULL,FailureCode=?"
+                           " OUTPUT INSERTED.ProfileName,INSERTED.TenantId,INSERTED.ObjectId"
+                           " WHERE TransactionId=? AND Phase IN ('identityProcessing','identityVerified','cmPending')",
+                           code, _hash(tx))
+            failed = _row(cursor)
+            if failed and failed["tenantId"] and failed["objectId"]:
+                # 接続と割当枠は再利用する。別取引が取得済みの予約や削除処理には触れない。
+                cursor.execute("UPDATE broker.Connections SET LeaseOwner=NULL,LeaseUntil=0"
+                               " WHERE ProfileName=? AND TenantId=? AND ObjectId=? AND LeaseOwner=?"
+                               " AND State IN ('reserved','pending','unverified')",
+                               failed["profileName"], failed["tenantId"], failed["objectId"], tx)
 
     def purge_expired_state(self, batch_size=1000):
         """Remove expired transient state without touching a person's CM mapping.

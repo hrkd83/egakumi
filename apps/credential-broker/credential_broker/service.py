@@ -174,8 +174,10 @@ class BrokerService:
         state = checked_hex(query.get("state"))
         if not isinstance(query.get("code"), str) or not 1 <= len(query["code"]) <= 16384 or "error" in query:
             raise BrokerError("IdentitySignInRequired", 400)
+        # 同じ戻り先への再到達は、先に本人確認を開始した処理の失敗にしない。
+        record = self._guard(lambda: self.store.consume_identity(transaction, digest(secret), digest(state)))
+
         def operation():
-            record = self.store.consume_identity(transaction, digest(secret), digest(state))
             profile = self.profile(record["profileName"])
             user = self.identity.complete(profile, record["flow"], query)
             # 期限切れセッションの持ち主と異なるアカウントへの切替えを防ぎます。

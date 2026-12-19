@@ -1,6 +1,7 @@
 """固定 APIM/provider だけへ ARM 要求を送り、CM token の本文を扱わない。"""
 from __future__ import annotations
 
+import logging
 import re
 from urllib.parse import quote, urlsplit
 
@@ -12,6 +13,27 @@ CONNECTION_GRANT = "AuthorizationCodeWithFederatedIdentityCredentials"
 
 class CmError(RuntimeError):
     pass
+
+
+logger = logging.getLogger(__name__)
+
+
+def _report_failure(operation, response):
+    """操作名と固定の分類だけを出力し、接続先・応答本文・例外は残さない。"""
+    status = getattr(response, "status_code", None)
+    if type(status) is not int or not 100 <= status <= 599:
+        status = 0
+    category = "transport" if not status else "invalid_response" if status < 300 else "http_error"
+    if status >= 400:
+        try:
+            code = response.json()["error"]["code"]
+        except (ValueError, TypeError, KeyError, RecursionError):
+            code = None
+        if code in ("AuthorizationFailed", "InvalidApiVersionParameter", "ValidationError",
+                    "ResourceNotFound", "PreconditionFailed", "Conflict", "BadRequest",
+                    "InvalidRequestContent", "TooManyRequests", "Forbidden"):
+            category = code
+    logger.warning("CM failure operation=%s http=%d category=%s", operation, status, category)
 
 
 def delete_authorization(client, credential, resource_id, *, validate_claim=None):
@@ -132,6 +154,13 @@ class CmClient:
         return self.settings.apim_resource_id + "/authorizationProviders/" + quote(provider, safe="") + "/authorizations/" + quote(connection, safe="")
 
     def _request(self, method, path, body=None, *, allow_missing=False, api_version=CONNECTION_API):
+        if method == "GET":
+            operation = "read_connection"
+        elif method == "POST":
+            operation = "login_link"
+        else:
+            operation = "set_access_policy" if "/accessPolicies/" in path else "create_connection"
+        response = None
         try:
             token = self.credential.get_token("https://management.azure.com/.default").token
             response = self.client.request(method, "https://management.azure.com" + path + "?api-version=" + api_version,
@@ -148,6 +177,7 @@ class CmClient:
                 raise ValueError()
             return result
         except Exception:
+            _report_failure(operation, response)
             raise CmError("Credential Manager operation failed") from None
 
     def ensure_connection(self, provider, connection):
@@ -184,5 +214,6 @@ class CmClient:
             {"postLoginRedirectUrl": redirect_uri})
         link = result.get("loginLink")
         if not allowed_login_url(link):
+            logger.warning("CM failure operation=login_link category=invalid_endpoint")
             raise CmError("Credential Manager returned an invalid endpoint")
         return link

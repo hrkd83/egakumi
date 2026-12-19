@@ -1,12 +1,15 @@
 """HTTP trust boundaries, browser cookies, and sanitized failures."""
+from base64 import b64encode
 from dataclasses import replace
+from hashlib import sha256
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
 from credential_broker.app import create_app
-from credential_broker.service import COOKIE_NAME
+from credential_broker.service import BrokerError, COOKIE_NAME
 from credential_broker.store import StoreRotationExpired
 from _broker_support import BrokerTestCase, KEY, ORIGIN, PROFILE
 
@@ -41,6 +44,50 @@ class BrokerHttpTests(BrokerTestCase):
             self.assertIn("no-store", response.headers["cache-control"])
             response = client.post("/v1/start", content='{"providerName":"x","providerName":"y"}', headers=self.headers())
             self.assertEqual(400, response.status_code)
+
+    def test_identity_browser_failure_offers_safe_recovery_without_echoing_inputs(self):
+        cookie = COOKIE_NAME + "=" + "a" * 64 + "." + "b" * 64
+        headers = self.headers(Accept="text/html,application/xhtml+xml,*/*;q=0.8", Cookie=cookie)
+        with self.client() as client:
+            for error, status, advice in [
+                (BrokerError("ConnectionBusy", 409), 409, "先に開いた認証画面"),
+                (BrokerError("ConnectionNotAuthorized", 409), 409, "サインインを完了できませんでした"),
+                (BrokerError(), 503, "繰り返し失敗"),
+                (RuntimeError("private-error"), 503, "繰り返し失敗"),
+            ]:
+                with self.subTest(error=error), patch.object(self.service, "identity_callback", side_effect=error):
+                    response = client.get("/v1/identity-callback?code=private-code&state=private-state", headers=headers)
+                    self.assertEqual(status, response.status_code)
+                    self.assertTrue(response.headers["content-type"].startswith("text/html"))
+                    self.assertEqual("no-store", response.headers["cache-control"])
+                    self.assertEqual("no-referrer", response.headers["referrer-policy"])
+                    css = response.text.split("<style>")[1].split("</style>")[0]
+                    digest = b64encode(sha256(css.encode()).digest()).decode()
+                    self.assertEqual(f"default-src 'none'; style-src 'sha256-{digest}'; base-uri 'none'; "
+                                     "frame-ancestors 'none'; form-action 'none'", response.headers["content-security-policy"])
+                    self.assertIn(advice, response.text)
+                    self.assertIn("元のアプリ", response.text)
+                    self.assertIn("再読み込みせず", response.text)
+                    for value in ("private-", str(error), KEY, "a" * 64, "b" * 64, "requestId", "<script", "https://"):
+                        self.assertNotIn(value, response.text)
+
+    def test_identity_callback_preserves_json_authentication_and_success_redirect(self):
+        headers = self.headers(Cookie=COOKIE_NAME + "=" + "a" * 64 + "." + "b" * 64)
+        with self.client() as client:
+            with patch.object(self.service, "identity_callback", side_effect=BrokerError("ConnectionBusy", 409)):
+                for accept in ("*/*", "application/json", "text/html;q=0.0, application/json"):
+                    response = client.get("/v1/identity-callback", headers={**headers, "Accept": accept})
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual("ConnectionBusy", response.json()["error"]["code"])
+                    self.assertTrue(response.json()["requestId"])
+            with patch.object(self.service, "identity_callback", return_value=ORIGIN + "/continue") as callback:
+                denied = client.get("/v1/identity-callback", headers={"Accept": "text/html"})
+                self.assertEqual(401, denied.status_code)
+                self.assertEqual("BrokerAuthenticationRequired", denied.json()["error"]["code"])
+                callback.assert_not_called()
+                response = client.get("/v1/identity-callback", headers={**headers, "Accept": "text/html"}, follow_redirects=False)
+                self.assertEqual(303, response.status_code)
+                self.assertEqual(ORIGIN + "/continue", response.headers["location"])
 
     def test_gateway_caller_health_checks_ledger_readiness_without_shared_key(self):
         with self.client() as client:
