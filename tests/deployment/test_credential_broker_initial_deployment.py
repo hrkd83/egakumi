@@ -338,5 +338,46 @@ fi
                     self.assertNotIn('login', calls)
 
 
+class BrokerPlanComparisonTests(unittest.TestCase):
+    def plan(self, count, *, name='receipts', database=False):
+        scope = f'/subscriptions/{UUID(int=81, version=4)}/resourceGroups/rg-synthetic/providers'
+        kind = 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases'
+        path = f'{scope}/Microsoft.DocumentDB/databaseAccounts/synthetic/sqlDatabases'
+        resource = {'id': name, 'statistics': [{'documentCount': count}]}
+        if not database:
+            kind += '/containers'
+            path += '/masking/containers'
+            resource['partitionKey'] = {'kind': 'Hash', 'version': 2, 'paths': ['/pk']}
+        path += '/' + name
+        response = ok({'type': kind, 'id': path, 'properties': {'resource': resource}})
+        response['headers'] = {'ETag': '"initial"'}
+        return {'snapshot': {path: response}}
+
+    def test_receipt_statistics_can_change_without_mutating_either_snapshot(self):
+        prepared, current = self.plan(1), self.plan(2)
+        self.assertTrue(deploy._broker_plan_matches(current, prepared))
+        self.assertEqual(prepared, self.plan(1))
+        self.assertEqual(current, self.plan(2))
+
+    def test_receipt_configuration_and_etag_changes_are_detected(self):
+        for field in ('partitionKey', 'defaultTtl', 'etag'):
+            with self.subTest(field=field):
+                current = self.plan(2)
+                response, = current['snapshot'].values()
+                resource = response['body']['properties']['resource']
+                if field == 'partitionKey':
+                    resource['partitionKey']['paths'] = ['/other']
+                elif field == 'defaultTtl':
+                    resource['defaultTtl'] = 300
+                else:
+                    response['headers']['ETag'] = '"changed"'
+                self.assertFalse(deploy._broker_plan_matches(current, self.plan(1)))
+
+    def test_statistics_on_other_containers_and_databases_still_matter(self):
+        for options in ({'name': 'other'}, {'database': True}):
+            with self.subTest(**options):
+                self.assertFalse(deploy._broker_plan_matches(self.plan(2, **options), self.plan(1, **options)))
+
+
 if __name__ == '__main__':
     unittest.main()
