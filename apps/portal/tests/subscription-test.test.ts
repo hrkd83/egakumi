@@ -70,6 +70,25 @@ test("the connection test reports Portal errors without interpreting them as a k
   assert.deepEqual(await readSubscriptionTestResponse(response), { status: "unavailable", portalStatus: 403 });
 });
 
+test("未読の応答が分岐していても、本文の破棄を待たずにGatewayの結果を返す", async () => {
+  for (const target of ["graph", "responses"] as const) {
+    for (const [upstreamStatus, status] of [[401, "rejected"], [429, "rate_limited"], [503, "unavailable"]] as const) {
+      // もう一方の読み手が残る限り、片側の cancel() は完了しない。
+      const [body, other] = new ReadableStream<Uint8Array>().tee();
+      const upstream = new Response(body, { status: upstreamStatus });
+      try {
+        const pending = handleSubscriptionTest(post({ target }), { ...dependencies, fetch: async () => upstream });
+        const response = await Promise.race([pending, new Promise<null>(resolve => setImmediate(resolve, null))]);
+        assert.ok(response, target + " " + upstreamStatus);
+        assert.deepEqual(await readSubscriptionTestResponse(response), { status, upstreamStatus });
+        assert.equal(upstream.bodyUsed, true);
+      } finally {
+        await Promise.all([body.cancel(), other.cancel()]);
+      }
+    }
+  }
+});
+
 test("Graph distinguishes its own sign-in challenge, key denial, throttling and other failures", async () => {
   for (const [upstreamStatus, code, status] of [
     [200, "", "connected"], [409, "ConnectionRequired", "sign_in_required"],
@@ -78,8 +97,8 @@ test("Graph distinguishes its own sign-in challenge, key denial, throttling and 
   ] as const) {
     const response = await handleSubscriptionTest(post({ target: "graph" }), {
       ...dependencies, environment: { PORTAL_GATEWAY_URL: gateway },
-      fetch: async (input) => {
-        const request = new Request(input);
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
         assert.equal(request.url, gateway + "/tools/graph/v1/me");
         assert.equal(request.method, "GET");
         assert.equal(request.headers.get("api-key"), sampleKey);
@@ -154,8 +173,8 @@ test("the same Portal flow resumes Graph once after the matching Microsoft sign-
     async release() { return true; },
     async consume() { consumed = true; return true; },
   };
-  const deps = { ...dependencies, graphStore: () => store, fetch: async (input: RequestInfo | URL) => {
-    const request = new Request(input);
+  const deps = { ...dependencies, graphStore: () => store, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
     if (request.headers.has("X-Core-Connection-Session")) {
       assert.equal(consumed, true);
       assert.equal(request.headers.get("X-Core-Connection-Session"), provisionalConnectionSession);

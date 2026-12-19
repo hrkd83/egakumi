@@ -112,7 +112,7 @@ export async function handleSubscriptionTest(request: Request, dependencies: Dep
       const outcome = status === 200 ? "connected" : status === 401 || status === 403 ? "rejected" :
         status === 429 ? "rate_limited" : "unavailable";
       return result({ status: outcome, upstreamStatus: status });
-    } finally { await upstream.body?.cancel().catch(() => undefined); }
+    } finally { void upstream.body?.cancel().catch(() => undefined); }
   } catch (error) {
     if (error instanceof ApiAuthenticationError && error.code === "ApiAuthenticationRequired") return result({ status: "portal_sign_in_required" }, 401);
     return result({ status: "unavailable" }, 503);
