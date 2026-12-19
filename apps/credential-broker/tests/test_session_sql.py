@@ -78,8 +78,49 @@ class SessionSqlTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             rows=list(executor.map(reserve,range(2)))
         self.assertEqual(1,len({(row['providerName'],row['connectionId']) for row in rows}))
+        self.assertEqual(1, sum(bool(row['leaseOwned']) for row in rows))
         self.assertEqual(1,self.query('SELECT COUNT(*) FROM broker.Connections')[0][0])
         self.assertEqual(1,self.query('SELECT SUM(Allocated) FROM broker.Pools')[0][0])
+
+    def test_failed_login_allows_immediate_reservation_of_same_connection(self):
+        def reserve(tx):
+            return self.store.allocate_connection(PROFILE, TENANT, OWNER, 'member@example.com', tx)
+
+        for phase, state in (('identityVerified', 'reserved'), ('identityVerified', 'unverified'), ('cmPending', 'pending')):
+            with self.subTest(phase=phase, state=state):
+                self.query("UPDATE broker.Transactions SET Phase=?,TenantId=?,ObjectId=? WHERE TransactionId=?",
+                           phase, TENANT, OWNER, self.tx)
+                self.query("UPDATE broker.Connections SET State=?,LeaseOwner=NULL,LeaseUntil=0", state)
+                first = reserve(self.tx)
+                self.assertTrue(first['leaseOwned'])
+                next_tx = secrets.token_hex(32)
+                self.assertFalse(reserve(next_tx)['leaseOwned'])
+                self.store.fail_transaction(self.tx, 'IDENTITY_CONNECTION_FAILED')
+                self.assertEqual('failed', self.store.get_transaction(self.tx)['phase'])
+                second = reserve(next_tx)
+                self.assertTrue(second['leaseOwned'])
+                self.assertEqual(first['connectionId'], second['connectionId'])
+                self.assertEqual(1, self.query('SELECT SUM(Allocated) FROM broker.Pools')[0][0])
+                self.store.fail_transaction(self.tx, 'IDENTITY_CONNECTION_FAILED')
+                self.assertEqual(next_tx, self.query('SELECT LeaseOwner FROM broker.Connections')[0][0])
+
+    def test_failed_login_preserves_unrelated_or_protected_reservations(self):
+        other = secrets.token_hex(32)
+        for phase, state, lease_owner in (('identityVerified', 'pending', other),
+                                          ('cmPending', 'ready', self.tx),
+                                          ('identityVerified', 'deleting', self.tx),
+                                          ('verifying', 'pending', self.tx),
+                                          ('complete', 'pending', self.tx)):
+            with self.subTest(phase=phase, state=state, other_owner=lease_owner == other):
+                self.query("UPDATE broker.Transactions SET Phase=?,TenantId=?,ObjectId=? WHERE TransactionId=?",
+                           phase, TENANT, OWNER, self.tx)
+                self.query("UPDATE broker.Connections SET State=?,LeaseOwner=?,LeaseUntil=?",
+                           state, lease_owner, self.now() + 300)
+                before = self.query('SELECT Version FROM broker.Connections')[0][0]
+                self.store.fail_transaction(self.tx, 'IDENTITY_CONNECTION_FAILED')
+                self.assertEqual(before, self.query('SELECT Version FROM broker.Connections')[0][0])
+                expected = phase if phase in ('verifying', 'complete') else 'failed'
+                self.assertEqual(expected, self.store.get_transaction(self.tx)['phase'])
 
     def test_remaining_capacity_is_reserved_once_and_full_pool_keeps_existing_owner(self):
         """残り1枠への別本人の並行要求でも過剰予約せず、満杯後も既存対応は取得できます。"""

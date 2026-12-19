@@ -22,8 +22,8 @@ const complete = { status: "complete", protocolVersion: 2, sessionId, generation
 
 function fixture(...responses: Response[]) {
   const requests: Request[] = [];
-  const gateway: SubscriptionGraphGateway = { origin, keyHeader: "x-fixture-key", key, fetch: async (input) => {
-    requests.push(new Request(input));
+  const gateway: SubscriptionGraphGateway = { origin, keyHeader: "x-fixture-key", key, fetch: async (input, init) => {
+    requests.push(new Request(input, init));
     const response = responses.shift();
     assert.ok(response);
     return response;

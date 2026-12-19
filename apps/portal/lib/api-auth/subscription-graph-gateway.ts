@@ -85,14 +85,19 @@ async function exchange(gateway: SubscriptionGraphGateway, subject: Subscription
     headers.set("accept", "application/json");
     headers.set(keyHeader, gateway.key);
     const signal = gateway.signal ?? AbortSignal.timeout(90_000);
-    const request = new Request(origin.origin + path, { method: "GET", headers, signal, cache: "no-store", redirect: "error", credentials: "omit" });
-    const response = await (gateway.fetch ?? fetch)(request);
+    // Next.jsにGET応答の複製をさせないよう、signalはfetchの第2引数で渡す。
+    const response = await (gateway.fetch ?? fetch)(origin.origin + path, {
+      method: "GET", headers, signal, cache: "no-store", redirect: "error", credentials: "omit",
+    });
     try {
       if (response.status !== 200 && response.status !== 409) return { upstreamStatus: response.status };
       const body: unknown = JSON.parse(await readLimitedAuthBody(response.body, 65_536, signal));
       return { upstreamStatus: response.status, body };
     } catch { return { upstreamStatus: response.status }; }
-    finally { await response.body?.cancel().catch(() => undefined); }
+    finally {
+      // 分岐されたストリームの破棄は別の読み手を待つため、HTTP結果の返却を止めない。
+      void response.body?.cancel().catch(() => undefined);
+    }
   } catch { return {}; }
 }
 

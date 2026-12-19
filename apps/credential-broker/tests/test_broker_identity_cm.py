@@ -167,6 +167,38 @@ class CmTests(unittest.TestCase):
             self.cm.ensure_connection("unconfigured", "member")
         self.assertEqual(2, len(self.requests))
 
+    def test_failed_setup_reports_only_fixed_operation_status_and_error_category(self):
+        for responses, expected in [
+            ([(403, {"error": {"code": "AuthorizationFailed", "message": "private"}})],
+             "read_connection http=403 category=AuthorizationFailed"),
+            ([(404, {}), (400, {"error": {"code": "private", "message": "private"}})],
+             "create_connection http=400 category=http_error"),
+            ([(200, {}), (412, {"error": {"code": "PreconditionFailed"}})],
+             "set_access_policy http=412 category=PreconditionFailed"),
+            ([(200, {}), (500, "private")], "set_access_policy http=500 category=http_error"),
+            ([(200, {}), (200, [])], "set_access_policy http=200 category=invalid_response"),
+        ]:
+            self.responses = responses
+            with self.subTest(expected=expected), self.assertLogs("credential_broker.cm", "WARNING") as logs:
+                with self.assertRaises(CmError):
+                    self.cm.ensure_connection("graph-delegated-a", "private-member")
+            self.assertEqual(["CM failure operation=" + expected], [entry.getMessage() for entry in logs.records])
+            self.assertTrue(all(entry.exc_info is None for entry in logs.records))
+
+    def test_login_link_failure_never_logs_url_or_transport_exception(self):
+        redirect = SETTINGS.public_origin + "/auth/connections/browser/callback?state=private"
+        self.responses = [(200, {"loginLink": "https://example.invalid/?code=private"})]
+        with self.assertLogs("credential_broker.cm", "WARNING") as logs:
+            with self.assertRaises(CmError):
+                self.cm.login_link("graph-delegated-a", "private-member", redirect)
+            with patch.object(self.cm.client, "request", side_effect=RuntimeError("private")):
+                with self.assertRaises(CmError):
+                    self.cm.login_link("graph-delegated-a", "private-member", redirect)
+        self.assertEqual(["CM failure operation=login_link category=invalid_endpoint",
+                          "CM failure operation=login_link http=0 category=transport"],
+                         [entry.getMessage() for entry in logs.records])
+        self.assertTrue(all(entry.exc_info is None for entry in logs.records))
+
     def test_regional_login_link_and_protocol_failures(self):
         good = "https://logic-apis-japaneast.consent.azure-apim.net/authorize?code=opaque"
         self.responses = [(200, {"loginLink": good})]

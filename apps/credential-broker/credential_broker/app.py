@@ -4,11 +4,12 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import asyncio
 import logging
+import re
 from time import monotonic
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from .caller import UserCaller
@@ -20,6 +21,42 @@ from .pii_stream import mask_response_stream, unique_fields
 from .pii_reuse import INSPECTION_SECONDS, PiiDetectionError, PiiLimitError, PiiUnavailable, configure_pii_logging
 from .service import BrokerError, BrokerService, COOKIE_NAME, browser_cookie
 from .settings import Settings
+
+
+def _accepts_html(request):
+    for header in request.headers.getlist("accept"):
+        for item in header.lower().split(","):
+            media, *params = (part.strip() for part in item.split(";"))
+            if media == "text/html" and not any(re.fullmatch(r"q\s*=\s*0(?:\.0*)?", p) for p in params):
+                return True
+    return False
+
+
+def _identity_failure_page(error):
+    """ブラウザーには固定の案内だけを返し、認証情報や例外の内容を埋め込まない。"""
+    if error.code == "ConnectionBusy":
+        title = "接続手続きが重なりました"
+        guidance = ("先に開いた認証画面があれば、そちらで手続きを完了してください。"
+                    "その画面がない場合は、少し待ってから元のアプリで新しく接続を開始してください。")
+    elif error.status >= 500:
+        title = "接続処理を完了できませんでした"
+        guidance = "少し待ってから元のアプリで接続をやり直してください。繰り返し失敗する場合は管理者にお問い合わせください。"
+    else:
+        title = "サインインを完了できませんでした"
+        guidance = "元のアプリに戻り、新しく接続を開始してください。"
+    # Gateway の認証画面と同じ固定スタイルだけを許可する。
+    return HTMLResponse(
+        '<!doctype html><html lang="ja"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{title}</title><style>"
+        "body{margin:0;background:#f5f7fa;color:#17212f;font:16px/1.7 system-ui,'Segoe UI',Meiryo,sans-serif}"
+        "main{width:calc(100% - 96px);max-width:560px;margin:12vh auto;padding:32px;background:#fff;"
+        "border:1px solid #dce2ea;border-radius:12px}h1{font-size:24px;margin:0 0 16px}p{margin:12px 0}.note{color:#536273}"
+        f"</style></head><body><main><h1>{title}</h1><p>{guidance}</p>"
+        '<p class="note">この画面は再読み込みせずに閉じてください。</p></main></body></html>',
+        status_code=error.status,
+        headers={"Content-Security-Policy": "default-src 'none'; style-src 'sha256-sW+Jn+uvubXbyJYiYspKM3vOMHTDi4pkHTN0TjRi4EU='; "
+                 "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
 
 
 def create_app(service=None, *, pii_backend=None):
@@ -202,10 +239,15 @@ def create_app(service=None, *, pii_backend=None):
 
     @app.get("/v1/identity-callback")
     def identity_callback(request: Request):
-        query = query_values(request)
-        cookie = browser_cookie(one_header(request, "Cookie"))
-        location = app.state.broker.identity_callback(query, cookie)
-        return RedirectResponse(location, status_code=303)
+        try:
+            query = query_values(request)
+            cookie = browser_cookie(one_header(request, "Cookie"))
+            location = app.state.broker.identity_callback(query, cookie)
+            return RedirectResponse(location, status_code=303)
+        except Exception as error:
+            if not _accepts_html(request):
+                raise
+            return _identity_failure_page(error if isinstance(error, BrokerError) else BrokerError())
 
     @app.get("/v1/status")
     def status(request: Request):

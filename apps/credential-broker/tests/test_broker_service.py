@@ -4,8 +4,10 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from credential_broker.cm import CmError
 from credential_broker.identity import Identity
 from credential_broker.service import BrokerError, session_parts
 from credential_broker.store import StoreConflict
@@ -78,6 +80,56 @@ class BrokerServiceTests(BrokerTestCase):
         self.service.complete(start["transactionId"], context["callbackTicket"], OWNER)
         with self.assertRaises(BrokerError):
             self.service.complete(start["transactionId"], context["callbackTicket"], OWNER)
+
+    def assert_cm_failure_allows_fresh_login(self, operation, state):
+        start = self.service.start(PROFILE, "subscription-a")
+        with patch.object(self.cm, operation, side_effect=CmError()), self.assertRaises(BrokerError) as error:
+            self.challenge_identity(start)
+        self.assertEqual((503, "ConnectionUnavailable"), (error.exception.status, error.exception.code))
+        tx = start["transactionId"]
+        self.assertEqual("failed", self.store.transactions[tx]["phase"])
+        with self.assertRaises(BrokerError):
+            self.service.status(tx, start["pollSecret"], "subscription-a")
+        self.assertFalse(self.store.sessions)
+        original = next(iter(self.store.mappings.values())).copy()
+        self.assertEqual((state, None, 0), (original["state"], original["leaseOwner"], original["leaseUntil"]))
+        fresh, context = self.completed_flow()
+        self.assertNotEqual(tx, fresh["transactionId"])
+        self.assertEqual(original["connectionId"], context["connectionId"])
+        self.assertEqual(1, len(self.store.mappings))
+        self.assertEqual(1, len(self.store.sessions))
+
+    def test_connection_setup_failure_releases_reservation_for_immediate_retry(self):
+        self.assert_cm_failure_allows_fresh_login("ensure_connection", "reserved")
+
+    def test_login_link_failure_releases_pending_reservation_for_immediate_retry(self):
+        self.assert_cm_failure_allows_fresh_login("login_link", "pending")
+
+    def test_busy_transaction_leaves_other_login_in_progress(self):
+        first, _, cookie, callback = self.identity_flow()
+        mapping = next(iter(self.store.mappings.values()))
+        original = mapping.copy()
+        self.store.now += 1
+        with self.assertRaises(BrokerError) as error:
+            self.identity_flow()
+        self.assertEqual((409, "ConnectionBusy"), (error.exception.status, error.exception.code))
+        self.assertEqual(original, mapping)
+        self.assertEqual(1, len(self.cm.ensured))
+        context = self.service.callback_context(first["transactionId"], callback["state"], cookie)
+        self.service.complete(first["transactionId"], context["callbackTicket"], OWNER)
+
+    def test_duplicate_identity_callback_cannot_cancel_the_first_login(self):
+        with patch.object(self.identity, "complete", wraps=self.identity.complete) as complete:
+            start, _, cookie, callback = self.identity_flow()
+            with self.assertRaises(BrokerError) as error:
+                self.service.identity_callback(complete.call_args.args[2], cookie)
+            self.assertEqual(409, error.exception.status)
+            complete.assert_called_once()
+        tx = start["transactionId"]
+        self.assertEqual("cmPending", self.store.transactions[tx]["phase"])
+        self.assertEqual(tx, next(iter(self.store.mappings.values()))["leaseOwner"])
+        context = self.service.callback_context(tx, callback["state"], cookie)
+        self.service.complete(tx, context["callbackTicket"], OWNER)
 
     def test_wrong_origin_cookie_state_and_expiry_fail_closed(self):
         start = self.service.start(PROFILE, "subscription-a")

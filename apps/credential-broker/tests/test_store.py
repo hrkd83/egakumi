@@ -171,6 +171,42 @@ class StoreContractTests(unittest.TestCase):
             store.consume_identity(TX, "a" * 64, "e" * 64)
         self.assertFalse(any(sql.startswith("UPDATE") for sql, _ in cursor.calls))
 
+    def test_failure_releases_only_the_failed_identity_reservation_in_one_transaction(self):
+        failed = {"ProfileName": "graph-delegated", "TenantId": TENANT, "ObjectId": OWNER}
+        store, cursor = fixture([
+            ("BEGIN TRANSACTION", None), ("UPDATE broker.Transactions", failed),
+            ("UPDATE broker.Connections", 1), ("COMMIT", None)])
+        store.fail_transaction(TX, "IDENTITY_CONNECTION_FAILED")
+        self.assertFalse(cursor.replies)
+        mark, values = cursor.calls[1]
+        self.assertIn("Phase IN ('identityProcessing','identityVerified','cmPending')", mark)
+        self.assertIn("OUTPUT INSERTED.ProfileName,INSERTED.TenantId,INSERTED.ObjectId", mark)
+        self.assertEqual(("IDENTITY_CONNECTION_FAILED", TX), values)
+        release, values = cursor.calls[2]
+        self.assertIn("SET LeaseOwner=NULL,LeaseUntil=0", release)
+        self.assertIn("ProfileName=? AND TenantId=? AND ObjectId=? AND LeaseOwner=?", release)
+        self.assertIn("State IN ('reserved','pending','unverified')", release)
+        self.assertEqual(("graph-delegated", TENANT, OWNER, TX), values)
+
+    def test_failure_without_updated_identity_skips_release(self):
+        for result in ([], {"ProfileName": "graph-delegated", "TenantId": None, "ObjectId": None}):
+            with self.subTest(result=result):
+                store, cursor = fixture([
+                    ("BEGIN TRANSACTION", None), ("UPDATE broker.Transactions", result), ("COMMIT", None)])
+                store.fail_transaction(TX, "IDENTITY_CONNECTION_FAILED")
+                self.assertFalse(cursor.replies)
+                self.assertFalse(any("Connections" in sql for sql, _ in cursor.calls))
+
+    def test_reservation_release_error_rolls_back_failure(self):
+        failed = {"ProfileName": "graph-delegated", "TenantId": TENANT, "ObjectId": OWNER}
+        store, cursor = fixture([
+            ("BEGIN TRANSACTION", None), ("UPDATE broker.Transactions", failed),
+            ("UPDATE broker.Connections", RuntimeError()), ("ROLLBACK", None)])
+        with self.assertRaises(StoreUnavailable):
+            store.fail_transaction(TX, "IDENTITY_CONNECTION_FAILED")
+        self.assertFalse(cursor.replies)
+        self.assertIn("ROLLBACK", cursor.calls[-1][0])
+
     def test_wrong_graph_owner_cannot_create_a_session(self):
         store, cursor = fixture([
             ("BEGIN TRANSACTION", None), ("SELECT * FROM broker.Transactions", transaction(Phase="verifying")),
