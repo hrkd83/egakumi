@@ -24,6 +24,7 @@ from deployment.helpers.apim_authentication import entra_authentication_settings
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.credential_login import settings
 from deployment.helpers.paths import private_parent
+from deployment.helpers.private_permissions import protect_new_path
 
 
 def main(argv=None):
@@ -37,7 +38,10 @@ def main(argv=None):
                                    entra=entra_authentication_settings(configuration) if configuration else None)
     descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as destination:
-        os.fchmod(destination.fileno(), 0o600)
+        if os.name == "nt":
+            protect_new_path(output)
+        else:
+            os.fchmod(destination.fileno(), 0o600)
         destination.write(policy)
     print("Rendered APIM policy XML for review. No Azure settings were changed.")
     return 0

@@ -18,6 +18,12 @@ SQLの実行用ユーザーはマネージドIDのクライアントIDをSIDと�
 
 Broker の Azure RBAC は、本人用として登録した物理 provider ごとの接続読取・作成・削除、ログイン URL 発行、接続 ACL 設定に限る。定期照合の ID は同じ provider 内で接続の読取と削除だけを行う。APIM は接続単位の ACL に登録されたシステム割り当て ID で接続トークンを利用する。 [APIM の Azure RBAC 操作](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration)
 
+接続の利用権限は [accessPolicies への PUT](https://learn.microsoft.com/en-us/rest/api/apimanagement/authorization-access-policy/create-or-update?view=rest-apimanagement-2024-05-01) で設定する。Azure RBAC の操作一覧にある `permission/write` と、この要求で ARM が検査する `accessPolicies/write` は名前が異なる。後者を個別にロールへ登録できない場合を考慮し、Broker の専用ロールには `Microsoft.ApiManagement/service/authorizationProviders/authorizations/*/write` を指定する。割当先は本人接続用の各プロバイダーに限定する。
+
+この指定は将来追加される接続配下の書き込み操作にも一致し得る。更新時に [公開操作一覧](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration) と割当先を再確認し、個別指定が利用可能になったら権限を絞る。ロール保存後は定義と割当先を読み戻し、CM の接続が `Connected` になり、接続の利用権限が対象 APIM のシステム割り当て ID だけに付くことを確認する。
+
+Portal からの受入試験では、Microsoft のアクセス確認画面が表示されたら、本人が開始した接続であることと、表示された APIM が接続先と一致することを確認する。作成者の表示だけでは判断できない。心当たりのない要求はキャンセルする。認証完了後は元のタブで「接続を確認して Graph を再試行」を押し、本人のプロフィールを取得できた旨の表示と Gateway の HTTP 200 を確認する。
+
 ## 接続の照合と回収
 
 照合ジョブは毎時17分にCMとSQLを突き合わせ、消失・切断した接続を利用未確認に戻す。同じジョブで60日未使用の接続も回収し、Entra同期や追加ジョブは作らない。CM側だけの接続、pool上限、照合不能は件数として調査し、観測だけで容量を解放しない。

@@ -656,6 +656,20 @@ class PublicationTests(unittest.TestCase):
                 publish.verify_credential_login(config, plan, apim, transport, state=selected_state)
             self.assertTrue(all(method == 'GET' for method, _, _, _ in transport.calls))
 
+    def test_personal_cm_access_rejects_mismatched_policy_permissions_before_publication(self):
+        config, plan, apim, inventory, _ = self.credential_role_fixture()
+        role = self.credential_state["outputs"]["gatewayFoundation"]["credentialManagerRoleIds"]["broker"]
+        prefix = "Microsoft.ApiManagement/service/authorizationProviders/authorizations/"
+        for suffix in ("permission/write", "*", "*/read"):
+            with self.subTest(suffix=suffix):
+                current = copy.deepcopy(inventory)
+                actions = current[role]["body"]["properties"]["permissions"][0]["actions"]
+                actions[actions.index(prefix + "*/write")] = prefix + suffix
+                transport = Transport(current)
+                with self.assertRaisesRegex(ValueError, "role permissions"):
+                    publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
+                self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+
     def test_personal_cm_access_rejects_other_roles_scopes_principals_and_incomplete_inventory(self):
         role_guids = {
             "old-custom": "55555555-5555-4555-8555-555555555555",
@@ -960,9 +974,12 @@ class PublicationTests(unittest.TestCase):
                     self.assertNotIn("format",query)
 
     def test_offline_renderer_generates_reviewable_policy_without_overwriting_existing_file(self):
+        from deployment.helpers.private_permissions import check_private_permissions
+
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "service.xml"
             self.assertEqual(render_apim_policy.main(["--output", str(output)]), 0)
+            check_private_permissions(output)
             xml = output.read_text(encoding="utf-8")
             self.assertEqual(xml, render_service_policy())
             self.assertNotIn("__AUTHENTICATION_TELEMETRY_XML__", xml)
