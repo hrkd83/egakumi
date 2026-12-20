@@ -5,8 +5,10 @@ import base64
 import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import re
+import subprocess
 import tarfile
 import time
 
@@ -17,32 +19,122 @@ from .image_build import read_build_receipt
 COMPUTE_API = '2024-07-01'
 REGISTRY_API = '2025-11-01'
 MARKER = 'CORE_CREDENTIAL_IMAGE_RESULT='
+_ROOT_FILES = ('Dockerfile', 'requirements.txt')
+_CM = 'credential_broker/cm.py'
 
 
 def source_bundle(root=REPOSITORY):
     """実行に必要な公開資材だけを梱包。params/secrets/ローカル状態は含めない。"""
     source = Path(root) / 'apps' / 'credential-broker'
     folders = ('credential_broker', 'sql')
-    if source.is_symlink() or any((source / name).is_symlink() for name in folders):
+    if source.parent.is_symlink() or source.is_symlink() or any((source / name).is_symlink() for name in folders):
         raise ValueError('Image source directories must not be symbolic links')
-    files = [source / name for name in ('Dockerfile', 'requirements.txt')]
-    files += sorted((source / 'credential_broker').glob('*.py'))
-    files += sorted((source / 'sql').glob('*.sql'))
+    files = [source / name for name in _ROOT_FILES]
+    files.extend((source / 'credential_broker').glob('*.py'))
+    files.extend((source / 'sql').glob('*.sql'))
     if not any(path.name == 'app.py' for path in files) or not any(path.suffix == '.sql' for path in files):
         raise ValueError('Application image build sources are missing')
+    sources = {}
+    for path in files:
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
+            raise ValueError('Application image source must be a regular file')
+        sources[path.relative_to(source).as_posix()] = path.read_bytes()
+    return _pack_sources(sources)
+
+
+def _pack_sources(sources):
+    """作業ツリーと Git の公開ファイルを同じ順序・改行で梱包する。"""
+    names = [*_ROOT_FILES, *sorted((name for name in sources if name not in _ROOT_FILES), key=Path)]
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w') as archive:
-        for path in files:
-            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
-                raise ValueError('Application image source must be a regular file')
-            data = path.read_text(encoding='utf-8').replace('\r\n', '\n').encode()
-            item = tarfile.TarInfo(path.relative_to(source).as_posix())
+        for name in names:
+            try:
+                data = sources[name].decode('utf-8').replace('\r\n', '\n').replace('\r', '\n').encode()
+            except UnicodeError:
+                raise ValueError('Application image sources must use UTF-8') from None
+            item = tarfile.TarInfo(name)
             item.size, item.mode, item.mtime = len(data), 0o600, 0
             archive.addfile(item, io.BytesIO(data))
     data = gzip.compress(raw.getvalue(), mtime=0)
     if len(data) > 400_000:
         raise ValueError('Application image source exceeds the inline build limit')
     return data, hashlib.sha256(data).hexdigest()
+
+
+def _git(*args, data=None):
+    """オブジェクトの置換や不足分の外部取得を許可せず、失敗時も生ログを出さない。"""
+    env = dict(os.environ, GIT_NO_REPLACE_OBJECTS='1', GIT_GRAFT_FILE=os.devnull,
+               GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='')
+    try:
+        return subprocess.run(['git', '--git-dir=.git', *args], cwd=REPOSITORY, env=env, input=data,
+                              capture_output=True, check=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Cannot verify the local Broker source history') from None
+
+
+def _source_tree(commit):
+    tree = _git('ls-tree', '-r', '-z', commit + ':apps/credential-broker')
+    files = {}
+    for entry in tree.removesuffix(b'\0').split(b'\0'):
+        meta, _, path = entry.partition(b'\t')
+        regular = re.fullmatch(rb'(100(?:644|755)) blob ([0-9a-f]{40})', meta)
+        if not regular or not path:
+            raise ValueError('Broker source tree must contain only regular files')
+        try:
+            name = path.decode('utf-8')
+        except UnicodeError:
+            raise ValueError('Invalid Broker source tree path') from None
+        if name in _ROOT_FILES or re.fullmatch(r'credential_broker/[^/]*\.py|sql/[^/]*\.sql', name):
+            if name in files or '\\' in name or ':' in name:
+                raise ValueError('Invalid Broker image source name')
+            files[name] = regular.groups()
+    if not {*_ROOT_FILES, _CM, 'credential_broker/app.py'} <= files.keys() or not any(
+            name.startswith('sql/') for name in files):
+        raise ValueError('Broker source tree is incomplete')
+    return files
+
+
+def cm_update_sources(previous_commit: str, target_commit: str) -> tuple[str, str]:
+    """旧版から cm.py だけが変わり、対象版と手元のビルド入力が一致する場合の梱包ハッシュ。"""
+    commits = (previous_commit, target_commit)
+    if any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{40}', value) for value in commits):
+        raise ValueError('Broker source verification requires two full lowercase commit IDs')
+    request = ''.join(value + '\n' for value in commits).encode('ascii')
+    types = _git('cat-file', '--batch-check=%(objectname) %(objecttype)', data=request)
+    if types.splitlines() != [value.encode('ascii') + b' commit' for value in commits]:
+        raise ValueError('Broker source verification requires local commit objects')
+    _git('merge-base', '--is-ancestor', previous_commit, target_commit)
+    previous, target = map(_source_tree, commits)
+    if (previous.keys() != target.keys() or previous[_CM][0] != target[_CM][0]
+            or {name for name in target if previous[name] != target[name]} != {_CM}):
+        raise ValueError('Only the Broker cm.py implementation may change')
+
+    # 他のファイルは同じ blob なので、新版一式と旧 cm.py だけを一括で読む。
+    objects = [*target.values(), previous[_CM]]
+    batch = io.BytesIO(_git('cat-file', '--batch', data=b''.join(oid + b'\n' for _, oid in objects)))
+
+    def read_blob(oid):
+        header = batch.readline()
+        if not re.fullmatch(oid + rb' blob [0-9]+\n', header):
+            raise ValueError('Invalid Broker source object')
+        data = batch.read(int(header.split()[2]))
+        if batch.read(1) != b'\n':
+            raise ValueError('Incomplete Broker source object')
+        return data
+
+    sources = {name: read_blob(oid) for name, (_, oid) in target.items()}
+    old_cm = read_blob(previous[_CM][1])
+    current = _pack_sources(sources)
+    try:
+        checkout = source_bundle(REPOSITORY)
+    except OSError:
+        raise ValueError('Cannot read the ****** checkout') from None
+    if batch.read(1) or current != checkout:
+        raise ValueError('Broker checkout differs from the target image sources')
+    _, old_hash = _pack_sources({**sources, _CM: old_cm})
+    if old_hash == current[1]:
+        raise ValueError('The Broker cm.py image content must change')
+    return old_hash, current[1]
 
 
 def build_targets(config, state):
