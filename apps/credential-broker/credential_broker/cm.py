@@ -18,7 +18,36 @@ class CmError(RuntimeError):
 logger = logging.getLogger(__name__)
 
 
-def _report_failure(operation, response):
+def _denied_access_policy(message, path):
+    """ARM の拒否理由を既知の操作と要求先との一致範囲に限定する。"""
+    if not isinstance(message, str):
+        return "unknown", "unknown"
+    match = re.search(r"\baction '([^']+)' (?:over|on) scope '([^']+)'", message, re.IGNORECASE)
+    if not match:
+        return "unknown", "unknown"
+    action, scope = (value.casefold() for value in match.groups())
+    prefix = "microsoft.apimanagement/service/authorizationproviders/authorizations/"
+    actions = {
+        prefix + "permission/write": "permission_write",
+        prefix + "permission/read": "permission_read",
+        prefix + "accesspolicies/write": "access_policies_write",
+        prefix + "accesspolicies/read": "access_policies_read",
+        prefix + "write": "authorization_write",
+        prefix + "read": "authorization_read",
+        "microsoft.apimanagement/service/authorizationproviders/write": "provider_write",
+        "microsoft.apimanagement/service/authorizationproviders/read": "provider_read",
+        "microsoft.apimanagement/service/write": "service_write",
+        "microsoft.apimanagement/service/read": "service_read",
+    }
+    policy = path.casefold()
+    connection = policy.partition("/accesspolicies/")[0]
+    provider = connection.partition("/authorizations/")[0]
+    scopes = {policy: "policy", connection: "connection", provider: "provider",
+              provider.partition("/authorizationproviders/")[0]: "service"}
+    return actions.get(action, "other"), scopes.get(scope.rstrip("/"), "other")
+
+
+def _report_failure(operation, response, path):
     """操作名と固定の分類だけを出力し、接続先・応答本文・例外は残さない。"""
     status = getattr(response, "status_code", None)
     if type(status) is not int or not 100 <= status <= 599:
@@ -26,13 +55,19 @@ def _report_failure(operation, response):
     category = "transport" if not status else "invalid_response" if status < 300 else "http_error"
     if status >= 400:
         try:
-            code = response.json()["error"]["code"]
+            error = response.json()["error"]
+            code = error["code"]
         except (ValueError, TypeError, KeyError, RecursionError):
             code = None
         if code in ("AuthorizationFailed", "InvalidApiVersionParameter", "ValidationError",
                     "ResourceNotFound", "PreconditionFailed", "Conflict", "BadRequest",
                     "InvalidRequestContent", "TooManyRequests", "Forbidden"):
             category = code
+    if operation == "set_access_policy" and status == 403 and category == "AuthorizationFailed":
+        action, scope = _denied_access_policy(error.get("message"), path)
+        logger.warning("CM failure operation=%s http=%d category=%s action=%s scope=%s",
+                       operation, status, category, action, scope)
+        return
     logger.warning("CM failure operation=%s http=%d category=%s", operation, status, category)
 
 
@@ -177,7 +212,7 @@ class CmClient:
                 raise ValueError()
             return result
         except Exception:
-            _report_failure(operation, response)
+            _report_failure(operation, response, path)
             raise CmError("Credential Manager operation failed") from None
 
     def ensure_connection(self, provider, connection):
