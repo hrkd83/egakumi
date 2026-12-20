@@ -185,6 +185,28 @@ class CmTests(unittest.TestCase):
             self.assertEqual(["CM failure operation=" + expected], [entry.getMessage() for entry in logs.records])
             self.assertTrue(all(entry.exc_info is None for entry in logs.records))
 
+    def test_policy_denial_reports_only_known_action_and_scope_categories(self):
+        provider = SETTINGS.apim_resource_id + "/authorizationProviders/graph-delegated-a"
+        connection = provider + "/authorizations/member-test"
+        policy = connection + "/accessPolicies/" + PRINCIPAL
+        prefix = "Microsoft.ApiManagement/service/authorizationProviders/authorizations/"
+        for action, scope, expected in [
+            (prefix + "accessPolicies/write", policy.upper() + "/", "access_policies_write scope=policy"),
+            (prefix + "permission/write", connection, "permission_write scope=connection"),
+            (prefix + "permission/read", provider, "permission_read scope=provider"),
+            ("Microsoft.ApiManagement/service/read", SETTINGS.apim_resource_id, "service_read scope=service"),
+            ("private-action", policy + "/private", "other scope=other"),
+            (None, None, "unknown scope=unknown"),
+        ]:
+            with self.subTest(expected=expected):
+                message = f"Private caller cannot perform action '{action}' over scope '{scope}'." if action else None
+                self.responses = [(200, {}), (403, {"error": {"code": "AuthorizationFailed", "message": message}})]
+                with self.assertLogs("credential_broker.cm", "WARNING") as logs, self.assertRaises(CmError):
+                    self.cm.ensure_connection("graph-delegated-a", "member-test")
+                self.assertEqual([entry.getMessage() for entry in logs.records], [
+                    "CM failure operation=set_access_policy http=403 category=AuthorizationFailed action=" + expected])
+                self.assertTrue(all(entry.exc_info is None for entry in logs.records))
+
     def test_login_link_failure_never_logs_url_or_transport_exception(self):
         redirect = SETTINGS.public_origin + "/auth/connections/browser/callback?state=private"
         self.responses = [(200, {"loginLink": "https://example.invalid/?code=private"})]
