@@ -656,6 +656,20 @@ class PublicationTests(unittest.TestCase):
                 publish.verify_credential_login(config, plan, apim, transport, state=selected_state)
             self.assertTrue(all(method == 'GET' for method, _, _, _ in transport.calls))
 
+    def test_personal_cm_access_rejects_mismatched_policy_permissions_before_publication(self):
+        config, plan, apim, inventory, _ = self.credential_role_fixture()
+        role = self.credential_state["outputs"]["gatewayFoundation"]["credentialManagerRoleIds"]["broker"]
+        prefix = "Microsoft.ApiManagement/service/authorizationProviders/authorizations/"
+        for suffix in ("permission/write", "*", "*/read"):
+            with self.subTest(suffix=suffix):
+                current = copy.deepcopy(inventory)
+                actions = current[role]["body"]["properties"]["permissions"][0]["actions"]
+                actions[actions.index(prefix + "*/write")] = prefix + suffix
+                transport = Transport(current)
+                with self.assertRaisesRegex(ValueError, "role permissions"):
+                    publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
+                self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+
     def test_personal_cm_access_rejects_other_roles_scopes_principals_and_incomplete_inventory(self):
         role_guids = {
             "old-custom": "55555555-5555-4555-8555-555555555555",

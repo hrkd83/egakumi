@@ -243,7 +243,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         action_prefix = "Microsoft.ApiManagement/service/authorizationProviders/authorizations/"
         actions = NetworkArmExpression(roles["variables"]["actions"], roles).evaluate({})
         self.assertEqual(actions, {
-            "broker": [action_prefix + name for name in ("read", "write", "delete", "getLoginLinks/action", "permission/write")],
+            "broker": [action_prefix + name for name in ("read", "write", "delete", "getLoginLinks/action", "*/write")],
             "reconcile": [action_prefix + name for name in ("read", "delete")],
         })
         gateway = self.templates["gateway"]
