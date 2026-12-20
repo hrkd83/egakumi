@@ -974,9 +974,12 @@ class PublicationTests(unittest.TestCase):
                     self.assertNotIn("format",query)
 
     def test_offline_renderer_generates_reviewable_policy_without_overwriting_existing_file(self):
+        from deployment.helpers.private_permissions import check_private_permissions
+
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "service.xml"
             self.assertEqual(render_apim_policy.main(["--output", str(output)]), 0)
+            check_private_permissions(output)
             xml = output.read_text(encoding="utf-8")
             self.assertEqual(xml, render_service_policy())
             self.assertNotIn("__AUTHENTICATION_TELEMETRY_XML__", xml)
