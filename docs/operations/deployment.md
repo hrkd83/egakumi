@@ -28,6 +28,25 @@ Gatewayは、採用時のBrokerイメージ作成・DB／CM配備・SQL初期化
 
 API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認してください。
 
+## 稼働中の Credential Broker で CM の実装だけを更新する
+
+既存のアプリと両ジョブが正常で、ビルド対象の差分が `credential_broker/cm.py` だけのときに使います。内容をレビューして、既存の SQL スキーマ、権限、接続設定で動くことを確認します。初回配備、SQL や設定の更新には、通常の Gateway 配備を使います。
+
+同じチェックアウトで両版の Git コミットと保護されたビルド記録を用意します。旧版は、稼働中に `OperationContext.record` で保存した種類 `broker-previous-build` の記録を明示します。`build` に旧ビルド記録、`applicationRevision` に当時の正常なリビジョン名が必要です。新版は `state/credential-broker-build.json` です。異なる環境の記録をコピーしたり、欠けた記録を推測で作ったりしません。
+
+```sh
+python3 -B scripts/operations/broker_cm_update.py \
+  --config "$DEPLOY_PARAMS_FILE" \
+  --previous-build "$DEPLOY_LOCAL_DIRECTORY/state/operations/<PREVIOUS_BUILD_RECORD>" \
+  --previous-commit '<PREVIOUS_COMMIT>' --target-commit '<TARGET_COMMIT>'
+```
+
+コミットは両方とも40桁の完全な ID を指定します。計画時も Azure から読み取り、ソース、ビルド記録、ACR の世代、最新の SQL 移行成功記録、実行中のジョブの有無、設定、稼働版とヘルスチェックを照合します。記録が不足する場合や、圧縮環境の違いなどで照合できない場合は停止します。
+
+`planned` を確認したら同じ引数に `--execute` を追加します。SQL 初期化ジョブの定義、定期照合ジョブの定義、アプリの順にイメージを更新します。ジョブの手動起動、SQL への権限付与、APIM や Portal の配備は行いません。切り替え中に本人接続が一時中断することがあります。
+
+中断時は `state/operations/` の開始記録と Azure の現状を確認します。自動ロールバックはありません。開始記録を保存済みの場合は、同じ計画に `--resume` を追加し、一致を確認してから `--resume --execute` で未反映分のみを更新します。`ready` はアプリと両ジョブのイメージ、新しいリビジョンの正常性と配信先を確認した状態です。本人接続と Graph の応答は別途試験します。
+
 ## 基盤の事前確認を個別に実行する
 
 個別の確認や切り分けが必要な場合は、構築対象の params を指定し、配備先のテナントとサブスクリプションに Azure CLI でログインして実行します。 [実行フォルダ・入力とログインの手順](../setup/05-build-infra.md#5-1-実行フォルダと入力を確認する)
