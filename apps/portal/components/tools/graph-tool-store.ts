@@ -1,6 +1,17 @@
 import { createStore } from "zustand/vanilla";
 import type { GraphToolComplete, GraphToolFailure, GraphToolResult } from "../../lib/graph-tool-contracts.ts";
 import type { SubscriptionTestConnection } from "../../lib/api-auth/subscription-test-contract.ts";
+import type { useTryAuthentication } from "../try-authentication";
+
+type TrialSelection = Pick<ReturnType<typeof useTryAuthentication>["selection"], "authentication" | "revision" | "status">;
+
+/** 認証方式・キーの変更と接続失効で結果を消去し、Entra の更新中は進行中の要求を維持します。 */
+export function shouldResetGraphTrial(current: TrialSelection, previous: TrialSelection): boolean {
+  if (current.revision !== previous.revision || current.authentication !== previous.authentication) return true;
+  if (current.authentication === "subscription") return false;
+  return (previous.status === "connected" || previous.status === "busy") &&
+    current.status !== "connected" && current.status !== "busy";
+}
 
 /** 秘密を保持しない、Graph確認パネルの表示状態です。 */
 export type GraphToolViewState = {

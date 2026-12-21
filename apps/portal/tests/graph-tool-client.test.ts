@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { GRAPH_FLOW_HEADER } from "../lib/graph-tool-contracts.ts";
 import { executeGraphTool } from "../components/tools/graph-tool-client.ts";
-import { createGraphToolStore } from "../components/tools/graph-tool-store.ts";
+import { createGraphToolStore, shouldResetGraphTrial } from "../components/tools/graph-tool-store.ts";
 
 const response = { status: "complete" as const, profile: { id: "synthetic-graph-user" }, durationMs: 7 };
 
@@ -75,6 +75,24 @@ test("認可の再接続が必要な応答は既知の公開コードを保持�
   context.mock.method(globalThis, "fetch", async () => Response.json({ error: { code: "ApiAuthenticationRequired" } }, { status: 401 }));
   await assert.rejects(executeGraphTool({ authentication: "bearer" }, new AbortController().signal),
     { failure: { error: { code: "ApiAuthenticationRequired" } } });
+});
+
+test("Graphの実行と結果はEntraの更新中に維持し、更新後の失効や認証方式の変更時に消す", () => {
+  const connected = { authentication: "bearer", status: "connected", revision: 0 } as const;
+  const busy = { ...connected, status: "busy" } as const;
+  const keyed = { ...connected, authentication: "subscription", revision: 1 } as const;
+  assert.equal(shouldResetGraphTrial(busy, connected), false);
+  assert.equal(shouldResetGraphTrial(busy, busy), false);
+  assert.equal(shouldResetGraphTrial(connected, busy), false);
+  for (const previous of [connected, busy]) {
+    for (const status of ["disconnected", "reauthentication_required", "unavailable", "disabled"] as const) {
+      assert.equal(shouldResetGraphTrial({ ...previous, status }, previous), true);
+    }
+    assert.equal(shouldResetGraphTrial(keyed, previous), true);
+  }
+  assert.equal(shouldResetGraphTrial({ ...keyed, status: "disconnected" }, keyed), false);
+  assert.equal(shouldResetGraphTrial({ ...keyed, revision: 2 }, keyed), true);
+  assert.equal(shouldResetGraphTrial(connected, keyed), true);
 });
 
 test("API接続を解除するとGraph試用の結果は消える", () => {

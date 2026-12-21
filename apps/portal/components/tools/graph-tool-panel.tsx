@@ -15,7 +15,7 @@ import type { GraphToolDictionary } from "@/lib/i18n/graph-tool";
 import type { Locale } from "@/lib/i18n/config";
 import { GRAPH_TOOL_PATH, GRAPH_TOOL_PROFILE_FIELDS, graphToolProfileValue } from "@/lib/graph-tool-contracts";
 import { executeGraphTool, GraphToolResponseError } from "./graph-tool-client";
-import { createGraphToolStore, type GraphToolViewState } from "./graph-tool-store";
+import { createGraphToolStore, shouldResetGraphTrial, type GraphToolViewState } from "./graph-tool-store";
 import { getGraphToolExample, graphToolRequestContract, graphToolSuccessContract } from "./graph-tool-examples";
 
 /** 秘密値を含まない実装例・公開応答を、コピー可能なコード枠で表示します。 */
@@ -56,8 +56,7 @@ export function GraphToolPanel({ text, locale, gatewayOrigin }: { text: GraphToo
   useEffect(() => {
     const clear = () => deactivatePanelRequest(request, () => store.getState().reset());
     const unsubscribe = authState.subscribe((current, previous) => {
-      if (current.revision !== previous.revision ||
-        (current.authentication === "bearer" && previous.status === "connected" && current.status !== "connected")) clear();
+      if (shouldResetGraphTrial(current, previous)) clear();
     });
     window.addEventListener("pagehide", clear);
     return () => { unsubscribe(); window.removeEventListener("pagehide", clear); clear(); };

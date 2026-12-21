@@ -29,7 +29,7 @@ const ja = {
   reauthenticate: "Graphの追加認証を行う",
   errors: {
     AuthenticationRequired: "Portalのサインインが必要です。ページを開き直してください。", AuthenticationUnavailable: "Portalの認証を確認できませんでした。時間をおいて再度お試しください。", RequestNotAllowed: "この操作は許可されていません。", InvalidRequest: "入力を確認してから実行してください。", GatewayNotConfigured: "Gatewayの接続先が設定されていません。",
-    ApiAuthenticationRequired: "Portalと同じMicrosoftアカウントでAPI試用に接続してください。", ApiAuthenticationBusy: "試用の認証を更新しています。少し待ってから実行してください。", ApiAuthenticationUnavailable: "試用のアクセストークンを確認できませんでした。時間をおいて再度お試しください。",
+    ApiAuthenticationRequired: "Portalと同じMicrosoftアカウントでAPI試用に接続してください。", ApiAuthenticationBusy: "試用の認証を更新しています。少し待ってから実行してください。", ApiAuthenticationUnavailable: "API試用の認証情報を確認できませんでした。時間をおいて再度お試しください。",
     GatewayUnavailable: "Gatewayに接続できませんでした。時間をおいて再実行してください。", GatewayResponseInvalid: "Gatewayの応答を確認できませんでした。", GraphAccessDenied: "Microsoft Graphへのアクセスが許可されていません。", GraphReauthenticationRequired: "接続の再認証、または条件付きアクセスの確認が必要です。基盤管理者へ確認してください。",
     ConnectionIdentityMismatch: "Graphの応答がサインインした本人と一致しません。",
     RateLimitExceeded: "呼び出し上限に達しました。時間をおいて再実行してください。",
@@ -69,7 +69,7 @@ const en: GraphToolDictionary = {
   reauthenticate: "Complete additional Graph authentication",
   errors: {
     AuthenticationRequired: "Sign in to the Portal again.", AuthenticationUnavailable: "Portal authentication could not be checked. Try again later.", RequestNotAllowed: "This request is not allowed.", InvalidRequest: "Check the input and try again.", GatewayNotConfigured: "The Gateway origin is not configured.",
-    ApiAuthenticationRequired: "Connect to try the API using the Microsoft account you used for the Portal.", ApiAuthenticationBusy: "API authentication is refreshing. Wait a moment and try again.", ApiAuthenticationUnavailable: "The API access token could not be checked. Try again later.",
+    ApiAuthenticationRequired: "Connect to try the API using the Microsoft account you used for the Portal.", ApiAuthenticationBusy: "API authentication is refreshing. Wait a moment and try again.", ApiAuthenticationUnavailable: "Could not verify authentication for this API trial. Try again later.",
     GatewayUnavailable: "The Gateway could not be reached. Try again later.", GatewayResponseInvalid: "The Gateway returned an unexpected response.", GraphAccessDenied: "Access to Microsoft Graph was denied.", GraphReauthenticationRequired: "Reauthentication or a conditional access check is required. Contact your platform administrator.",
     ConnectionIdentityMismatch: "The Graph response does not match the signed-in user.",
     RateLimitExceeded: "The request limit was reached. Try again later.",

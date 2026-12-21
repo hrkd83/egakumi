@@ -225,10 +225,10 @@
       "step1": "Choose a service",
       "body1": "Explore Model Gateway, Tool Gateway, or Hosted Agent API to find the right service for your application.",
       "step2": "Explore the interface",
-      "body2": "Use the details panel to check the endpoint and request format. Keep access tokens on your application server.",
+      "body2": "Check the endpoint and request format on the details page. In Try it, choose an Entra access token or a subscription key.",
       "step3": "Build your integration",
-      "body3": "Acquire a Gateway.Invoke token for the signed-in user and call the API with the Authorization header.",
-      "note": "Text generation in Model Gateway calls real models. Interactive tests for other capabilities will be added later."
+      "body3": "Keep access tokens and subscription keys on your application server. Send only the authentication header specified by the API for your chosen method.",
+      "note": "Try it sends your input to the live API. Use fictional data for testing."
     },
     "detail": {
       "overview": "Usage guide",
