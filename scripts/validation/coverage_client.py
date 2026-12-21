@@ -39,19 +39,25 @@ import zlib
 
 from clients.integration_client import auth_headers, correlations, endpoint, json_shape, private_write, usage_numbers
 from deployment.helpers.paths import private_parent
+from deployment.helpers.private_permissions import check_private_permissions
+from validation.tool_registration import content_hash, verify_tool_turn
 
 KINDS = ("embedding", "rerank", "messages", "image-generate", "image-edit", "vision", "pdf", "audio-chat", "tts", "stt")
 MAX_BODY = 32 * 1024 * 1024
 PDF_MARKER = "WORKFORCE-PDF-CHECK-42"
 
 
-def png_blue() -> bytes:
-    """青色1ピクセルのPNGをローカル生成し、画像入力の合成資材にする。"""
+def rgb_png(width, height, scanlines):
     def chunk(kind, data):
         """PNGチャンクへ長さとCRCを付けて、正しいバイナリー形式を作る。"""
         return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data) & 0xffffffff)
-    rows = b"".join(b"\0" + b"\x00\x00\xff" * 32 for _ in range(32))
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", 32, 32, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
+
+
+def png_blue() -> bytes:
+    """均一な青色のRGB画像を、画像APIの合成資材として生成する。"""
+    return rgb_png(32, 32, (b"\0" + b"\x00\x00\xff" * 32) * 32)
 
 
 def marker_pdf() -> bytes:
@@ -371,10 +377,75 @@ async def probe(url, request, headers, *, stream=False, transport=None, artifact
     return result
 
 
+def example_tool_turn(seals=3, reserved=1, ordered=2):
+    """印の数を画像だけに描き、本文の予約・発注数と照合する架空の記録を作る。"""
+    if not 1 <= seals <= 5 or min(reserved, ordered) < 0:
+        raise ValueError("Invalid example quantities")
+    thread, turn, model = "tile-thread", "tile-turn", "sample-model"
+    width, height = 64, 20
+    scanlines = bytearray()
+    centers = [8 + 12 * i for i in range(seals)]
+    for y in range(height):
+        scanlines.append(0)
+        for x in range(width):
+            ink = any((x - cx) ** 2 + (y - 10) ** 2 <= 16 for cx in centers)
+            scanlines.extend((20, 76, 132) if ink else (245, 245, 245))
+    image = "data:image/png;base64," + base64.b64encode(rgb_png(width, height, scanlines)).decode("ascii")
+    parts = [{"type": "inputText", "text": f"Count the blue seals in the tray. Reserved: {reserved}. Ordered: {ordered}."},
+             {"type": "inputImage", "imageUrl": image}]
+    observed = {"observed": seals, "reserved": reserved, "ordered": ordered}
+    available = max(0, seals - reserved)
+    answer = {**observed, "available": available, "decision": "ready" if available >= ordered else "short",
+              "note": "The tray and order were checked."}
+    receipt = [{"type": "inputText", "text": "Count recorded."}]
+    callbacks = [{"callId": "get-card", "tool": "read_card", "arguments": {}, "resultSha256": content_hash(parts)},
+                 {"callId": "file-count", "tool": "submit_count", "arguments": answer, "resultSha256": content_hash(receipt)}]
+
+    def event(record, **payload):
+        return {"type": record, "payload": payload}
+
+    events = [event("session_meta", id=thread), event("event_msg", type="task_started", turn_id=turn)]
+    wire = [{"type": "input_text", "text": parts[0]["text"]}, {"type": "input_image", "image_url": image}]
+    for order, (callback, content, forwarded) in enumerate(zip(callbacks, (parts, receipt), (wire, receipt[0]["text"]))):
+        call = f"outer-{order}"
+        events.extend([
+            event("response_item", type="custom_tool_call", call_id=call),
+            event("token_usage_record", thread_id=thread, turn_id=turn, model=model, response_id=f"reply-{order}"),
+            event("event_msg", type="item_completed", thread_id=thread, turn_id=turn,
+                  item={"type": "DynamicToolCall", "id": callback["callId"], "tool": callback["tool"],
+                        "arguments": dict(callback["arguments"]), "success": True, "content_items": content}),
+            event("response_item", type="custom_tool_call_output", call_id=call, output=forwarded),
+        ])
+    events.append(event("event_msg", type="task_complete", turn_id=turn))
+    return {"thread": thread, "turn": turn, "model": model, "registration_tool": "submit_count",
+            "fixtures": [{"expectedImageCount": 1, "contentItems": parts, "expected": observed}],
+            "callbacks": callbacks, "events": events}
+
+
+def verify_registration_capture(path, *, require_expected_image_count=False):
+    if path is None:
+        capture = example_tool_turn()
+    else:
+        check_private_permissions(path)
+        with path.open(encoding="utf-8-sig") as source:
+            capture = json.load(source)
+    keys = ("thread", "turn", "model", "registration_tool", "fixtures", "callbacks", "events")
+    if not isinstance(capture, dict) or any(key not in capture for key in keys):
+        raise ValueError("Incomplete tool turn capture")
+    events = capture["events"]
+    if not isinstance(events, list) or sum(isinstance(e, dict) and e.get("type") == "session_meta" for e in events) != 1:
+        raise ValueError("A stored capture requires one session header")
+    scores = verify_tool_turn(*(capture[key] for key in keys), require_expected_image_count=require_expected_image_count)
+    return {"succeeded": all(row["correct"] for row in scores), "registrations": len(scores), "scores": scores}
+
+
 def main():
     """prepareのローカル資材生成と、runの実API呼出しを区別して実行する。"""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    verify = commands.add_parser("verify-tool-turn", help="画像・本文の登録をネイティブ記録で照合する。通信は行わない")
+    verify.add_argument("--capture", type=Path, help="本人専用のJSON記録。省略時は架空の出荷票を使う")
+    verify.add_argument("--require-expected-image-count", action="store_true", help="全票に試験計画の画像枚数を要求する")
     prepare = commands.add_parser("prepare"); prepare.add_argument("--directory", type=Path, required=True)
     convert = commands.add_parser("convert-audio"); convert.add_argument("--input", type=Path, required=True); convert.add_argument("--output", type=Path, required=True)
     run = commands.add_parser("run"); run.add_argument("kind", choices=KINDS); run.add_argument("--url", required=True)
@@ -384,7 +455,9 @@ def main():
     run.add_argument("--token-file"); run.add_argument("--key-file"); run.add_argument("--artifact", type=Path)
     run.add_argument("--timeout", type=int, default=120); run.add_argument("--output", required=True)
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "verify-tool-turn":
+        result = verify_registration_capture(args.capture, require_expected_image_count=args.require_expected_image_count)
+    elif args.command == "prepare":
         result = assets(args.directory)
     elif args.command == "convert-audio":
         if args.input.resolve() == args.output.resolve(): raise ValueError("Keep the original 16 kHz fixture")
@@ -399,7 +472,7 @@ def main():
         result = asyncio.run(probe(args.url, request, auth_headers(args.token_file, args.key_file), stream=args.stream, artifact=args.artifact, timeout=args.timeout))
         private_write(args.output, json.dumps(result, indent=2))
     print(json.dumps(result))
-    return 0 if args.command != "run" or result["succeeded"] else 1
+    return 0 if result.get("succeeded", True) else 1
 
 
 if __name__ == "__main__":

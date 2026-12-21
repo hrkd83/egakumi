@@ -1,5 +1,6 @@
 """推論本文のマスキング判定と転送の境界を実ポリシー式で確認する。"""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from deployment.helpers.apim_audit import render_audit_policy
 from tests import REPOSITORY
 from tests.support.policy_expressions import single_expression
 from tests.support.powershell import PWSH
+from validation.coverage_client import png_blue
 
 
 POLICIES = REPOSITORY / "apps/api-gateway/policies"
@@ -438,6 +440,35 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertEqual(json.loads(output["arguments"]), {"value": "**** synthetic value"})
         self.assertEqual(observed["invalid"]["status"], 422)
         self.assertNotIn("output", observed["invalid"])
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_custom_tool_result_preserves_inventory_and_optional_image_when_masking_contact(self):
+        contact = "sample@example.com"
+        text = f"📦 Sample lot Q54321. Reserved: 1. Ordered: 2. Contact: {contact}."
+        image = {
+            "type": "input_image",
+            "image_url": "data:image/png;base64," + base64.b64encode(png_blue()).decode("ascii"),
+            "detail": "original",
+        }
+        offset = len(text[:text.index(contact)].encode("utf-16-le")) // 2
+        controls = []
+        expected = {}
+        for media, images in (("text", []), ("mixed", [image])):
+            for detection, spans in (("none", []), ("email", [{"offset": offset, "length": len(contact)}])):
+                name = f"{media}-{detection}"
+                item = {"type": "custom_tool_call_output", "call_id": "synthetic-tray",
+                        "output": [{"type": "input_text", "text": text}, *images]}
+                controls.append({"name": name, "profile": "responses", "body": json.dumps({"input": [item]}), "spans": spans})
+                masked_text = text.replace(contact, "*" * len(contact)) if spans else text
+                expected[name] = {"input": [{**item, "output": [{"type": "input_text", "text": masked_text}, *images]}]}
+
+        results = run_masking(controls)
+        self.assertEqual(results.keys(), expected.keys())
+        for name, result in results.items():
+            with self.subTest(control=name):
+                self.assertEqual(result["status"], 200)
+                self.assertEqual([doc["text"] for doc in result["brokerRequest"]["documents"]], [text])
+                self.assertEqual(result["output"], expected[name])
 
     @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
     def test_responses_accepts_larger_body_with_masking_still_enabled(self):
