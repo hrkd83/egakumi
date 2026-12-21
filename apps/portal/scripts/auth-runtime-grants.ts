@@ -18,6 +18,7 @@ export const portalRuntimePermissions = {
   portalApiActiveOperation: "SELECT, INSERT, DELETE",
   portalApiCallCleanup: "SELECT, INSERT, UPDATE, DELETE",
   portalSubscriptionGraphFlow: "SELECT, INSERT, UPDATE, DELETE",
+  portalSubscriptionOperation: "SELECT, INSERT, UPDATE, DELETE",
 } as const;
 
 type PrincipalPermission = { permission: string; isPlainGrant: boolean; isObject: boolean; object: string | null };

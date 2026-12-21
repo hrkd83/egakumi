@@ -85,7 +85,7 @@ stage=image-content-check
 # 配備時と同じ非rootユーザーで本体とSQL資材の読み取りを確認する。
 # Azureの秘密情報は渡さず、ネットワークも切った状態で検査する。
 docker run --rm --network none --entrypoint node "$image" --conditions=react-server --experimental-strip-types --input-type=module -e \
-    'import fs from "node:fs"; if (process.getuid() === 0) throw Error("root runtime"); for (const file of ["server.js", "sql/001_initial.sql", "sql/011_api_authentication.sql", "sql/012_subscription_graph_flow.sql", "scripts/migrate-auth.ts", "scripts/auth-migrations.ts", "scripts/auth-runtime-grants.ts", "scripts/serve-portal.ts", "lib/realtime-relay.ts", "public/realtime-audio-worklet.js"]) fs.accessSync(file); await import("./scripts/serve-portal.ts");' \
+    'import fs from "node:fs"; if (process.getuid() === 0) throw Error("root runtime"); for (const file of ["server.js", "sql/001_initial.sql", "sql/011_api_authentication.sql", "sql/012_subscription_graph_flow.sql", "sql/013_subscription_operation.sql", "scripts/migrate-auth.ts", "scripts/auth-migrations.ts", "scripts/auth-runtime-grants.ts", "scripts/serve-portal.ts", "lib/realtime-relay.ts", "public/realtime-audio-worklet.js"]) fs.accessSync(file); await import("./scripts/serve-portal.ts");' \
     >"$work/startup-check.log" 2>&1
 stage=image-id
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
