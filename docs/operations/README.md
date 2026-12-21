@@ -4,7 +4,7 @@
 
 | 作業 | 手順 |
 | --- | --- |
-| Gateway・Portalの個別配備、失敗した配備の再開 | [構築後の更新と配備の再開](deployment.md) |
+| Gateway・Portalの個別配備、失敗した配備の再開 | [管理 VM からの配備](management-vm-access.md#管理-vm-から配備する) · [構築後の更新と配備の再開](deployment.md) |
 | API・操作・ポリシーの変更 | [APIMのAPI定義とポリシー](apim.md) |
 | AzureポータルからClaudeモデルを公開 | [Claude Messages APIの追加](claude-messages.md) |
 | Portalの画面・ガイド・コードの修正 | [Portalの改修と切戻し](portal.md) |

@@ -12,7 +12,7 @@
 ## 本人の Entra ID で RDP 接続する
 
 1. 対象 VM の **接続 → Bastion** を開き、プロトコルに **RDP**、認証の種類に **Microsoft Entra ID (Preview)** を選びます。ゲスト用のローカルパスワード入力画面を選ばず、Entra の認証画面で本人としてサインインします。 [Bastion の Entra RDP](https://learn.microsoft.com/azure/bastion/bastion-connect-vm-rdp-windows)
-2. PowerShell で `hostname` と `whoami` を実行し、対象 VM と本人を照合します。[管理 VM の保守操作](../operations/management-client.md)へ進みます。
+2. PowerShell で `hostname` と `whoami` を実行し、対象 VM と本人を照合します。作業に応じて[管理 VM からの配備](../operations/management-vm-access.md#管理-vm-から配備する)または[管理 VM の保守操作](../operations/management-client.md)へ進みます。
 
 ## 作業用アクセスを回収する
 

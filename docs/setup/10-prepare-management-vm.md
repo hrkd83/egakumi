@@ -4,6 +4,8 @@
 
 第05章で配備した Windows 管理 VM を、Gateway と Portal の初回配備に使います。第09章の Entra 作業を待つ間にツール導入と SQL 接続の確認を進められます。第12章のGateway反映前に、第09章の照合結果を含む引き継ぎを完了します。既に承認済みの端末から対象の SQL Private Endpoint に到達できる構成では、その端末で同じ配備前確認を実施できます。 [Windows 管理 VM への接続](../operations/management-vm-access.md)
 
+準備済みの端末で更新を行う場合は、[管理 VM から配備する](../operations/management-vm-access.md#管理-vm-から配備する)から始めます。再開時は既存の入力と記録を照合し、不足している準備だけを行います。
+
 ## 10-1. 管理 VM と資材の搬入経路を確認する
 
 手元の端末で第05章の `state/latest.json` と Azure ポータルを照合し、対象環境の管理 VM、稼働状態、VM Agent と Entra ログイン拡張を確認します。セットアップ担当者は VM に対する Managed Run Command の実行権限を、配備担当者は Entra RDP、対象環境の配備権限、Entra DBA グループへの所属を確認します。管理 VM の構成と SQL の非公開経路は第05章の配備結果を使います。 [管理経路の確認](05-build-infra.md#管理経路を確認する) · [担当者本人の接続](../operations/management-vm-access.md#付与と接続)
