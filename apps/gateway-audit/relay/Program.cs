@@ -89,7 +89,8 @@ app.Map("/{**path}", async (HttpContext context, IHttpForwarder forwarder) =>
     var request = new BodyObservation(audit, bodySlots, auditId, "request", traceId,
         context.Request.ContentType, context.Request.Headers.ContentEncoding.ToString(),
         context.Request.ContentLength,
-        bodyExcluded: bodyExclusion ?? (hasRequestBody ? null : "no_body"));
+        bodyExcluded: bodyExclusion ?? (hasRequestBody ? null : "no_body"),
+        requestHints: RequestHints.From(context.Request, webSocket));
     var response = new BodyObservation(audit, bodySlots, auditId, "response", traceId,
         () => (context.Response.ContentType, context.Response.Headers.ContentEncoding.ToString()),
         () => (ResponseStatus(), CorrelationId(context.Response.Headers, "apim-request-id")),
@@ -136,6 +137,37 @@ internal sealed class ApimRequestTransformer : HttpTransformer
         // The ACA ingress Host is for routing to this service. APIM gets the configured origin Host/SNI.
         // Preserve the forwarding headers already set by App Gateway and the ACA ingress.
         request.Headers.Host = null;
+    }
+}
+
+// Untrusted hints for storage format selection only. Neither field establishes identity or access.
+internal readonly record struct RequestHints(string? OperationId, bool? CodexClient)
+{
+    private const string ResponsesPath = "/models/openai/v1/responses";
+
+    public static RequestHints From(HttpRequest request, bool webSocket)
+    {
+        if (webSocket || request.Method != HttpMethods.Post || request.PathBase.HasValue ||
+            request.Path.Value != ResponsesPath)
+            return default;
+        // Kestrel may have decoded or normalized a different path into the canonical path.
+        var raw = request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        if (!string.IsNullOrEmpty(raw) && raw != ResponsesPath &&
+            !raw.StartsWith(ResponsesPath + "?", StringComparison.Ordinal))
+            return default;
+
+        var agents = request.Headers.UserAgent;
+        var codex = agents.Count == 1 && agents[0] is string value && IsCodexProduct(value);
+        return new("responses-create", codex ? true : null);
+    }
+
+    private static bool IsCodexProduct(string value)
+    {
+        // Codex sends the originator/version first, followed by platform and terminal details.
+        var slash = value.IndexOf('/');
+        return slash > 0 && slash + 1 < value.Length && char.IsAsciiDigit(value[slash + 1]) &&
+            !value.Contains(',') &&
+            value.AsSpan(0, slash) is "codex_cli_rs" or "codex-tui" or "codex_vscode" or "Codex Desktop";
     }
 }
 

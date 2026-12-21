@@ -1,3 +1,8 @@
 *
 !requirements.txt
 !index_archive.py
+!parallel_job.py
+!capture_request.py
+!response_items.py
+!request_history.py
+!history_store.py

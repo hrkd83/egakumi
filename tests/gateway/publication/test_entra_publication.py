@@ -184,6 +184,32 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publication.read_policy_graph(manifest, transport)
 
+    def test_incremental_publication_carries_only_prior_products_and_updates_release(self):
+        current, transport = fixture()
+        previous = source_fixture(current)
+        previous["apis"][0]["products"].append("released-apis")
+        latest = copy.deepcopy(previous)
+        latest["apis"][0]["products"] = []
+        latest["apis"][1]["products"] = ["released-apis"]
+        merged = publication.merge_sources(previous, latest)
+        self.assertEqual(latest["apis"][0]["products"], [])
+        self.assertEqual(previous["apis"][0]["products"][-1], "released-apis")
+        current_products = list(current.products[APIM + "/apis/model-a"])
+        self.assertEqual(merged["apis"][0]["products"], current_products)
+        self.assertEqual(merged["apis"][1]["products"], current_products + ["released-apis"])
+        self.assertEqual(publication.retain_product_memberships(previous, latest), merged)
+
+        released = APIM + "/products/released-apis"
+        transport.inventory[released] = response(released, {"subscriptionRequired": True})
+        transport.inventory[released + "/policies/policy"] = {"statusCode": 404, "body": {}, "headers": {}}
+        memberships = transport.inventory[APIM + "/apis/model-b/products"]["body"]["value"]
+        memberships.append({"id": released})
+        manifest = publication.source_manifest(merged, APIM, ["model-a", "model-b"], current.policies[GLOBAL])
+        publication.read_policy_graph(manifest, transport)
+        memberships.append({"id": APIM + "/products/unreviewed"})
+        with self.assertRaises(ValueError):
+            publication.read_policy_graph(manifest, transport)
+
     def connection_fixture(self):
         current, transport = fixture()
         host = ".".join(("ca-test-fixture-credentials", "synthetic", "japaneast", "azurecontainerapps.io"))

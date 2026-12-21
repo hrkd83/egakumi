@@ -6,7 +6,7 @@ APIMへの公開設定は、標準APIの再配備と、構築後にAzureポー�
 
 - **標準API**の公開操作、モデル別設定、入力制約を変えるときはAPI定義を更新し、Gatewayを配備します。操作ポリシーはAPI定義から生成します。 [API定義](../../apps/api-gateway/apis/) · [共通ポリシーの改修](../../DEVELOPMENT.md#apim共通ポリシーを改修する)
 - **独自API**は管理者がAzureポータルでAPIと操作を登録し、Product所属・購読設定・固定の下流宛先と認証・公開パス・監査を設定します。`<base />`で共通処理を継承し、有効なポリシーを確認します。標準APIとのID重複を避け、所有者と変更点を運用台帳に残します。Gateway配備は登録対象外の独自APIを保持します。 [Claudeを追加する例](claude-messages.md)
-- **購読キー**が必要な場合は基盤管理者がAPIMで対象APIを絞って発行します。 [例外発行と利用上限](access-and-keys.md)
+- **標準APIの認証**はOAuthを使います。購読キーが必要な場合だけ管理者がAzureポータルのAPIMで製品 `Released APIs` を選び、購読を作成します。 [例外発行と利用上限](access-and-keys.md)
 
 Gatewayは、Foundryにすでに配備されたモデルのID・版・形式・SKUと状態を照合し、現在のcapacityを保持します。容量やモデルを変更する場合は[Foundryの運用](foundry.md)を参照してください。標準APIの公開後、共通ポリシーをETag付きで統合・読戻し確認します。競合で止まったら現物と今回の差分を確認してから同じ入口で再試行します。手動統合に使う確認用XMLは[レンダリングスクリプト](../../scripts/policy/render_apim_policy.py)から未作成のファイルへ出力できます。
 

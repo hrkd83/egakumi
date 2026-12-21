@@ -16,7 +16,7 @@
 
 ## 標準19 APIと生成MCP
 
-HTTP行はAll operationsに、WebSocket行はonHandshakeに共通テンプレートが入ります。下表の操作IDはJSONの`operations[].name`です。WebSocketではJSON側の`invoke`に対してAzureポータルの`onHandshake`を開きます。JSONが指定する購読Productと、公開済みAPI用の`released-apis`、構築時に照合するBearer用の`core-entra-model-users`は、APIのポリシーと別スコープです。
+HTTP行はAll operationsに、WebSocket行はonHandshakeに共通テンプレートが入ります。下表の操作IDはJSONの`operations[].name`です。WebSocketではJSON側の`invoke`に対してAzureポータルの`onHandshake`を開きます。公開済みAPIの購読用の`released-apis`、構築時に照合するBearer用の`core-entra-model-users`は、APIのポリシーと別スコープです。
 
 | 分類 | API正本 | 公開prefix | 操作ID | スコープ・操作別資材 |
 | --- | --- | --- | --- | --- |

@@ -9,8 +9,8 @@ APIM = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-te
 ECHO = APIM + "/apis/echo-api"
 STARTER = APIM + "/products/starter"
 UNLIMITED = APIM + "/products/unlimited"
-BUSINESS = APIM + "/products/model-users"
-API_DEFINITIONS = [{"name": "model-v1", "productId": "model-users"}]
+BUSINESS = APIM + "/products/released-apis"
+API_DEFINITIONS = [{"name": "model-v1", "released": True}]
 
 
 class Transport:
@@ -148,7 +148,7 @@ class DefaultSampleCleanupTests(unittest.TestCase):
         foreign_apim = APIM.replace("apim-test-core", "apim-other")
         for link in (foreign_apim + "/apis/echo-api/products/starter", APIM + "/apis/other-api/products/starter",
                      ECHO + "/products/starter-other", ECHO + "/products/starter/child",
-                     ECHO + "/products/starter?extra=value", ECHO + "/products/model-users"):
+                     ECHO + "/products/starter?extra=value", ECHO + "/products/released-apis"):
             with self.subTest(link=link):
                 t = populated()
                 t.collections[ECHO + "/products"] = [entity(ECHO + "/products/starter"),
@@ -162,14 +162,14 @@ class DefaultSampleCleanupTests(unittest.TestCase):
                     self.assertIn(APIM + "/subscriptions/" + name, t.resources)
                 self.assertTrue(all(urlsplit(call[1]).path != link for call in t.mutations()))
 
-    def test_configured_api_and_products_are_preserved(self):
+    def test_configured_api_and_its_associated_products_are_preserved(self):
         t = populated()
-        definitions = [{"name": "echo-api", "productId": "starter"}]
+        definitions = [{"name": "echo-api", "released": False}]
         self.cleanup(t, definitions)
         self.assertFalse(t.mutations())
         plan = cleanup_candidates(definitions)
         self.assertEqual(plan["apiNames"], [])
-        self.assertEqual(plan["productNames"], ["unlimited"])
+        self.assertEqual(plan["productNames"], ["starter", "unlimited"])
         self.assertFalse(plan["inventoryChecked"])
 
     def test_sample_product_with_a_business_or_mcp_api_is_preserved(self):

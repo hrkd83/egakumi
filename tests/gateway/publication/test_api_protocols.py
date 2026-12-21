@@ -50,7 +50,7 @@ class ProtocolConfigurationTests(unittest.TestCase):
 
     def test_bound_example_has_only_formal_apis_and_stays_unpublished(self):
         actual = self.normalize(bound_coverage())
-        self.assertEqual({a["productId"] for a in actual["apiDefinitions"]}, {"model-users", "pii-users", "connection-users"})
+        self.assertTrue(all(api["released"] for api in actual["apiDefinitions"]))
         self.assertFalse(actual["publishApis"])
         self.assertNotIn("apimKeyVaultAccessEnabled", actual["network"])
         self.assertEqual({a["apiType"] for a in actual["apiDefinitions"]}, {"http", "websocket"})
@@ -220,14 +220,14 @@ class ProtocolConfigurationTests(unittest.TestCase):
                 self.normalize(raw)
             self.assertNotIn("SENTINEL_PROVIDER_SECRET", str(caught.exception))
 
-    def test_multiple_apis_can_share_one_native_key_product(self):
+    def test_release_state_is_independent_for_each_api(self):
         raw = api_fixture()
         second = copy.deepcopy(raw["apiDefinitions"][0])
-        second.update(name="models-second", path="models/second/v1")
+        second.update(name="models-second", path="models/second/v1", released=True)
         raw["apiDefinitions"].append(second)
         apis = self.normalize(raw)["apiDefinitions"]
         self.assertEqual(len(apis), 2)
-        self.assertEqual(apis[0]["productId"], apis[1]["productId"])
+        self.assertEqual([api["released"] for api in apis], [False, True])
 
     def test_provider_keys_use_only_non_reserved_secrets_in_the_apim_vault(self):
         raw = bound_external_coverage()

@@ -540,10 +540,10 @@ class ApiPublicationSizeTests(unittest.TestCase):
         for header in ("Authorization", "X-Core-Connection-Session", "X-Core-Connection-Poll", "X-Core-Connection-Transaction"):
             self.assertIsNotNone(inbound.find('set-header[@name="' + header + '"][@exists-action="delete"]'))
 
-    def test_released_membership_uses_declared_business_apis_and_preserves_verification_products(self):
+    def test_released_membership_matches_generated_source_for_business_and_login_apis(self):
         parameters = copy.deepcopy(self.parameters)
         parameters["credentialLogin"] = copy.deepcopy(self.credential_login)
-        # APIが存在してもfalse/未指定なら通常製品へは所属させません。
+        # 公開設定が false・未指定の API は Released APIs に関連付けません。
         parameters["apiDefinitions"][0]["released"] = False
         parameters["apiDefinitions"][1].pop("released")
         expanded = expand(self.template, parameters)
@@ -554,9 +554,12 @@ class ApiPublicationSizeTests(unittest.TestCase):
         expected.update("apim-test-fixture/released-apis/" + api["mcp"]["name"]
                         for api in selected if api.get("released") and "mcp" in api)
         expected.add("apim-test-fixture/released-apis/credential-manager-login")
-        self.assertEqual({name for name in links if "/released-apis/" in name}, expected)
-        self.assertFalse(any("credential-manager-browser" in name for name in links))
-        self.assertTrue(all("apim-test-fixture/" + api["productId"] + "/" + api["name"] in links for api in selected))
+        self.assertEqual(links, expected)
+        reader = SizeExpression("[true()]", self.template["variables"], functions=self.template.get("functions", []))
+        source = reader.resolve(self.template["outputs"]["entraPublicationSource"]["value"], expanded["parameters"])
+        for entry in source["apis"]:
+            target = "apim-test-fixture/released-apis/" + entry["name"]
+            self.assertEqual(entry["products"], ["released-apis"] if target in expected else [])
         products = [r for r in expanded["resources"] if r["type"] == "Microsoft.ApiManagement/service/products"
                     and r["name"].endswith("/released-apis")]
         self.assertEqual(len(products), 1)

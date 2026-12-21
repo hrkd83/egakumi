@@ -225,7 +225,7 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
     def normalize(self, raw):
         return configuration.normalize_configuration(raw, base_directory=CORE / "infra/config")
 
-    def test_release_is_explicit_and_reserved_product_cannot_bypass_it(self):
+    def test_release_is_explicit_and_direct_product_assignment_cannot_bypass_it(self):
         raw = api_fixture()
         self.assertFalse(self.normalize(raw)["apiDefinitions"][0]["released"])
         raw["apiDefinitions"][0]["released"] = True
@@ -234,7 +234,7 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, "released"):
             self.normalize(raw)
         raw["apiDefinitions"][0].update(released=False, productId="released-apis")
-        with self.assertRaisesRegex(configuration.ConfigurationError, "reserved"):
+        with self.assertRaisesRegex(configuration.ConfigurationError, "productId"):
             self.normalize(raw)
 
     def test_ai_contract_uses_technical_body_ceiling_and_provider_numeric_limits(self):

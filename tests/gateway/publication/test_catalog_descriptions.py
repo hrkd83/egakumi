@@ -35,8 +35,8 @@ class CatalogDescriptionTests(unittest.TestCase):
         for forbidden in ("PRIVATE_PRINCIPAL", "PRIVATE_CLIENT", config["apiDefinitions"][0].get("backendUrl", "PRIVATE_BACKEND")):
             if forbidden:
                 self.assertNotIn(forbidden, description)
-        self.assertIn("Model Gateway / Product=model-users", description)
-        self.assertIn("APIM購読キー", description)
+        self.assertIn("Model Gateway", description)
+        self.assertIn("標準の接続方法は未設定", description)
         self.assertIn("gpt-approved [OpenAI/gpt-approved, v=2026-01-01]", description)
         self.assertIn("実機の試験結果は別記録", description)
 
@@ -69,7 +69,7 @@ class CatalogDescriptionTests(unittest.TestCase):
         config = public_contract()
         config["gateway"]["publicHostName"] = "api.enterprise.example"
         api = config["apiDefinitions"][0]
-        api.update(apiType="mcp", path="tools/custom", productId="tool-users",
+        api.update(apiType="mcp", path="tools/custom",
                    mcpProxy={"transport": "sse", "endpoints": [{"name": "sse", "uriTemplate": "/PRIVATE_BACKEND_EVENTS"},
                                                               {"name": "message", "uriTemplate": "/legacy/messages/"}]})
         description = describe_api(config, api)
@@ -96,7 +96,7 @@ class CatalogDescriptionTests(unittest.TestCase):
         self.assertIn("双方向WSS", describe_api(config, api))
         self.assertNotIn("ICE経路", describe_api(config, api))
 
-    def test_generated_mcp_keeps_key_authorization_and_original_definition(self):
+    def test_generated_mcp_keeps_original_authorization_and_definition(self):
         config = configuration.normalize_configuration(pii_fixture())
         api = config["apiDefinitions"][0]
         before = copy.deepcopy(config)
@@ -105,8 +105,28 @@ class CatalogDescriptionTests(unittest.TestCase):
         result[0].pop("catalogDescription")
         self.assertEqual(result, before["apiDefinitions"])
         self.assertEqual(config, before)
-        self.assertIn("APIM購読キー", description)
+        self.assertIn("標準の接続方法は未設定", description)
         self.assertIn("https://" + config["gateway"]["publicHostName"] + "/" + api["mcp"]["path"] + "/mcp", description)
+
+    def test_oauth_precedes_optional_product_key_for_released_apis_and_generated_mcp(self):
+        config = configuration.normalize_configuration(pii_fixture())
+        api = config["apiDefinitions"][0]
+        config["gateway"]["authentication"]["entra"] = {"requiredScope": "Gateway.Invoke"}
+        for generated_mcp in (False, True):
+            for released in (False, True):
+                with self.subTest(mcp=generated_mcp, released=released):
+                    api["released"] = released
+                    description = describe_api(config, api, generated_mcp=generated_mcp)
+                    self.assertIn("OAuth（Bearer）", description)
+                    self.assertEqual("Released APIs" in description, released)
+                    self.assertEqual("購読キー" in description, released)
+                    if released:
+                        self.assertLess(description.index("OAuth"), description.index("購読キー"))
+                        self.assertIn("api-key ヘッダー", description)
+        del config["gateway"]["authentication"]["entra"]
+        description = describe_api(config, api)
+        self.assertIn("Released APIs", description)
+        self.assertNotIn("OAuth", description)
 
     def test_generated_mcp_description_tracks_its_public_path(self):
         """MCPの追加・改名に合わせて、説明の接続URLを更新する。"""
@@ -156,7 +176,11 @@ class CatalogDescriptionTests(unittest.TestCase):
         host = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 61])
         config["gateway"]["publicHostName"] = host
         api["path"] = "models/" + "x" * 390
-        api["productId"] = "p" * 80
+        api["operations"].append({"name": "check", "displayName": "Check", "method": "GET",
+                                  "urlTemplate": "/" + "r" * 120, "templateParameters": []})
+        api["authorization"]["operationConstraints"]["check"] = {
+            "kind": "registeredOperation", "bodyFormat": "none", "maxRequestBytes": 1024}
+        api["released"] = True
         api["subscriptionKeyHeader"] = "k" * 128
         config["gateway"]["authentication"]["subscriptionKeyHeader"] = "k" * 128
         with self.assertRaisesRegex(ValueError, "Catalog description exceeds 1000"):

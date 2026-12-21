@@ -815,7 +815,7 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
     names, paths = set(), set()
     for i, api in enumerate(result):
         p = f"apiDefinitions[{i}]"
-        _object(api, p, {"name", "displayName", "path", "backendService", "backendUrl", "backendPath", "backendAudience", "foundry", "productId", "released", "subscriptionKeyHeader", "operations", "authorization", "mcp", "credentialConnection", "apiType", "backendAuthentication", "backendHeaders", "mcpProxy", "websocket", "serviceClass"})
+        _object(api, p, {"name", "displayName", "path", "backendService", "backendUrl", "backendPath", "backendAudience", "foundry", "released", "subscriptionKeyHeader", "operations", "authorization", "mcp", "credentialConnection", "apiType", "backendAuthentication", "backendHeaders", "mcpProxy", "websocket", "serviceClass"})
         _bool(api.setdefault("released", False), p + ".released")
         api_type = _choice(api.setdefault("apiType", "http"), p + ".apiType", ("http", "websocket", "mcp"))
         name = _string(api.get("name"), p + ".name", maximum=80)
@@ -834,11 +834,6 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
             _fail(p + ".path", "is reserved for the built-in authentication routes")
         paths.add(path.casefold())
         backend, backend_auth, auth_mode = _normalize_api_backend(api, p, api_type)
-        product = _string(api.get("productId"), p + ".productId", maximum=80)
-        if not API_NAME.fullmatch(product):
-            _fail(p + ".productId", "must be a valid API product identifier")
-        if product.casefold() == "released-apis":
-            _fail(p + ".productId", "released-apis is reserved; use released=true to publish this API")
         header = _string(api.setdefault("subscriptionKeyHeader", gateway_authentication["subscriptionKeyHeader"]), p + ".subscriptionKeyHeader", maximum=128)
         if not re.fullmatch(r"[A-Za-z0-9-]+", header) or header.lower() in ("authorization", "host", "content-type"):
             _fail(p + ".subscriptionKeyHeader", "must be a dedicated HTTP header name")

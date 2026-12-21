@@ -1,5 +1,5 @@
 // API 定義を APIM のバックエンド・API・Product・操作・ポリシーへ変換します。
-// Model / Tool / Agentの分類を維持し、購読キーの認可と各Operationの入力制約を登録します。
+// 業務 API の OAuth・購読キーの認可と各操作の入力制約を登録します。
 // 基盤構築とは別に明示実行します。指定 API だけを反映し、このモジュールのAPI登録成功を確認した後、公開スクリプトが共通のキー認可を統合します。
 
 targetScope = 'resourceGroup'
@@ -732,15 +732,13 @@ var operationEntries = flatten(map(filter(apiDefinitions, api => api.apiType == 
   constraint: api.authorization.operationConstraints[operation.name]
 })))
 var operationBackendEntries = flatten(map(filter(apiDefinitions, api => api.apiType == 'http'), api => map(filter(api.operations, operation => contains(operation, 'backendOverride')), operation => { apiName: api.name, operationName: operation.name, backend: operation.backendOverride })))
-// 各APIが指定したキー用Productを重複なく作り、リリース済みAPIを集約するProductを加えます。
-// 利用する購読は基盤管理者がAzureポータルで作成します。
+// リリース済み API をまとめ、必要な場合だけ Azure ポータルで購読を手動発行します。
 var releasedProductId = 'released-apis'
-var productIds = union(map(apiDefinitions, api => api.productId), [releasedProductId])
 var releasedApis = filter(apiDefinitions, api => api.?released ?? false)
 var piiApis = filter(apiDefinitions, api => length(filter(api.operations, operation => api.authorization.operationConstraints[operation.name].kind == 'pii')) > 0)
 var documentApis = filter(apiDefinitions, api => length(filter(api.operations, operation => api.authorization.operationConstraints[operation.name].kind == 'documentAnalysis')) > 0)
 var mcpApis = filter(apiDefinitions, api => contains(api, 'mcp'))
-// MCPも同じ購読キーで認可します。APIのOperation構成は維持します。
+// MCP の利用条件は生成元の API に従います。
 // 最終XMLを配列変数にも複製せず、配備先と生成元へ同じ内容を直接渡します。
 func mcpApiPolicyValue(api object, template string, errorXml string) string => replace(replace(replace(replace(template, '__AUTHORIZATION_BASE64__', base64(string(api.authorization))), '__RATE_LIMIT_ERROR_XML__', errorXml), '__API_SETTINGS_BASE64__', base64(apiSettings(api, api.mcp.operationNames[0], true))), '__MCP_PRM_GUARD_XML__', mcpMetadataGuardXml)
 
@@ -1061,50 +1059,36 @@ resource entraOpenProductPolicyResource 'Microsoft.ApiManagement/service/product
   dependsOn: [entraOpenProduct]
 }
 
-// Model / Tool / Hosted Agent 等のキー用Productを管理者にだけ表示します。
-resource protectedProducts 'Microsoft.ApiManagement/service/products@2024-05-01' = [for productId in productIds: {
+// 購読キー用の製品は Released APIs だけです。
+resource releasedProduct 'Microsoft.ApiManagement/service/products@2024-05-01' = {
   parent: apim
-  name: productId
+  name: releasedProductId
   properties: {
-    displayName: productId == releasedProductId ? 'Released APIs' : productId
-    description: productId == releasedProductId ? 'All released business APIs. API-specific validation and personal connection requirements still apply.' : 'Verification API bundle ${productId}; caller authorization remains API-scoped.'
+    displayName: 'Released APIs'
+    description: 'All released business APIs. API-specific validation and personal connection requirements still apply.'
     subscriptionRequired: true
     approvalRequired: true
     state: 'notPublished'
   }
-}]
-// 公開 API と利用者向け Product の所属を関連付けます。
-// 同じProductへAPIを同時追加するとAPIM側の更新世代が競合するため、１件ずつ登録します。
-@batchSize(1)
-resource protectedProductApiLinks 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = [for api in apiDefinitions: {
-  name: '${apim.name}/${api.productId}/${api.name}'
-  dependsOn: [apis, protectedProducts]
-}]
-// released=trueだけを通常製品へ追加します。未指定の追加APIは自動公開しません。
+}
+// 同じ製品への同時追加を避け、業務 API、生成 MCP、本人接続の順に登録します。
+// released=true の API だけを Released APIs へ追加します。
 @batchSize(1)
 resource releasedProductApiLinks 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = [for api in releasedApis: {
   name: '${apim.name}/${releasedProductId}/${api.name}'
-  dependsOn: [apis, protectedProducts, protectedProductApiLinks]
-}]
-// ネイティブ MCP 表口を対応 Product へ関連付けます。
-// 通常APIと同じProductを使うため、上の関連付けが終わってから１件ずつ追加します。
-@batchSize(1)
-resource mcpProductApiLinks 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = [for api in mcpApis: {
-  name: '${apim.name}/${api.productId}/${api.mcp.name}'
-  dependsOn: [mcpServers, protectedProducts, protectedProductApiLinks, releasedProductApiLinks]
+  dependsOn: [apis, releasedProduct]
 }]
 // 生成MCPのリリース状態は元APIと一体で管理します。
 @batchSize(1)
 resource releasedMcpProductApiLinks 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = [for api in filter(mcpApis, api => api.?released ?? false): {
   name: '${apim.name}/${releasedProductId}/${api.mcp.name}'
-  dependsOn: [mcpServers, protectedProducts, mcpProductApiLinks]
+  dependsOn: [mcpServers, releasedProduct, releasedProductApiLinks]
 }]
 // 同じProductのキーで個人接続の開始・確認操作を使えるようにします。
-@batchSize(1)
-resource credentialLoginProductLinks 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = [for productId in productIds: if (credentialLoginEnabled) {
-  name: '${apim.name}/${productId}/credential-manager-login'
-  dependsOn: [credentialLoginApi, protectedProducts, releasedMcpProductApiLinks]
-}]
+resource credentialLoginProductLink 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = if (credentialLoginEnabled) {
+  name: '${apim.name}/${releasedProductId}/credential-manager-login'
+  dependsOn: [credentialLoginApi, releasedProduct, releasedMcpProductApiLinks]
+}
 // 通常 API の認証・認可・監査・転送規則を登録します。WebSocket は下の onHandshake に設定します。
 // 大きいXMLを一斉に書くとDeveloperの管理処理が詰まるため、１件の完了後に次を送ります。
 // APIの呼出回数制限ではなく、構築時の管理操作だけを直列にする指定です。
@@ -1248,7 +1232,7 @@ resource mcpTools 'Microsoft.ApiManagement/service/apis/tools@2025-09-01-preview
   }
   dependsOn: [operationPolicies]
 }]
-// MCP表口にも共通の購読キーと登録済み操作の制約を適用します。
+// MCP 表口にも共通認証と登録済み操作の制約を適用します。
 // MCP表口が増えた場合も、管理処理へXMLをまとめて送らないよう１件ずつ適用します。
 @batchSize(1)
 resource mcpPolicies 'Microsoft.ApiManagement/service/apis/policies@2025-09-01-preview' = [for (api, index) in mcpApis: {
@@ -1348,19 +1332,19 @@ output entraPublicationSource object = {
     map(apiDefinitions, api => {
       name: api.name
       operations: api.apiType == 'websocket' ? ['onHandshake'] : api.apiType == 'http' ? map(api.operations, operation => operation.name) : []
-      products: union([api.productId], api.?released ?? false ? [releasedProductId] : [])
+      products: api.?released ?? false ? [releasedProductId] : []
       properties: sourceApiProperties(api)
     }),
     map(mcpApis, api => {
       name: api.mcp.name
       operations: []
-      products: union([api.productId], api.?released ?? false ? [releasedProductId] : [])
+      products: api.?released ?? false ? [releasedProductId] : []
       properties: { type: 'mcp', path: api.mcp.path, protocols: ['http', 'https'], subscriptionRequired: true, subscriptionKeyParameterNames: { header: api.subscriptionKeyHeader, query: 'subscription-key' } }
     }),
     credentialLoginEnabled ? [{
       name: 'credential-manager-login'
       operations: map(filter(credentialLoginOperations, item => item.apiId == 'credential-manager-login'), item => item.name)
-      products: productIds
+      products: [releasedProductId]
       properties: { type: 'http', path: 'auth/connections', protocols: ['http', 'https'], subscriptionRequired: true, subscriptionKeyParameterNames: { header: credentialLogin.?keyHeader ?? 'api-key', query: 'subscription-key' } }
     }] : []
   )

@@ -73,7 +73,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 3. 基盤のDBとマネージドIDを参照し、第09章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
 4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
 5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup probe は `/health/pii-masking-v2` で Cosmos DB のコンテナーメタデータを取得し、パーティションキー `/pk` を照合する。Responses の PII マスキングを公開する前に、配備処理が Container App のテンプレートと稼働中の正常なリビジョンの両方で v2 の起動プローブを確認する。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
-6. API・バックエンド・Product・ポリシーを登録する。必要な診断ログと初期サンプルの整理も行う。
+6. API・バックエンド・ポリシー、OAuth用の購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs` を登録する。利用者向けの購読キーは発行しない。必要な診断ログと初期サンプルの整理も行う。
 
 共通認証のNamed Valuesは、`tenantId`とAPIアプリの`audience`をparamsから、委任スコープ`Gateway.Invoke`を構築資材から、利用上限を標準configから取得して生成する。
 
@@ -100,7 +100,9 @@ APIMに子資源が一部作成された場合や同じAPI範囲の更新時に�
 
 API登録は手順4に含まれるため、別の登録コマンドは不要。配備完了と、Microsoftサインイン・Graphの実通信は分けて確認する。
 
-Graph APIの試験には、基盤管理者が対象APIに限定して発行した購読キーを使う。購読キー付きの呼び出しを行い、セッションがないときの409に含まれる認証URLを利用者へ案内する。アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。 [購読キーの発行](../operations/access-and-keys.md) · [本人接続の手順](../reference/identity/credential-manager-login.md)
+標準のOAuth接続では、`Gateway.Invoke` を持つ本人のBearerトークンでGraph APIを呼び、On-Behalf-Of（OBO）で本人の情報を取得できることを確認する。
+
+購読キーを利用する場合のみ、管理者がAzureポータルのAPIMで製品 `Released APIs` に発行したキーを使って、以下の本人接続も確認する。Graph APIを呼び、セッションがないときの409に含まれる認証URLを利用者へ案内する。アプリのバックエンドで完了確認・本人セッションの保存・元要求の再実行まで確認する。 [購読キーの発行](../operations/access-and-keys.md) · [本人接続の手順](../reference/identity/credential-manager-login.md)
 
 共通ポリシーの反映先は、APIMの「API」→「すべてのAPI」のポリシー。定義は`apps/api-gateway/policies/service.xml`、適用処理は`apps/api-gateway/deploy/api_publication.py`、認証関連の生成処理は`scripts/deployment/helpers/apim_authentication.py`にある。
 
@@ -111,7 +113,7 @@ Graph APIの試験には、基盤管理者が対象APIに限定して発行し�
 - 別の人では別の接続になること。
 - 別購読のセッションを使用すると拒否されること。
 - 更新前後で既存のキー認証と保存済み`cs2`セッションが利用できること。
-- GatewayのBearer認証でGraph OBOを使い、同じAPIを呼べること。キー経路では、CMでGatewayと異なる本人にサインインした場合や、別利用者のセッションを流用した場合に拒否されること。
+- CMでGatewayと異なる本人にサインインした場合や、別利用者のセッションを流用した場合に拒否されること。
 - CMの切断・削除時に他の資格情報へ切り替わらず、再認証が必要になること。
 - DBへの到達不能時に、本人接続APIが利用を許可しないこと。
 - キー不正・権限不足・SQLや外部通信の障害を認証のやり直しに置き換えないこと。

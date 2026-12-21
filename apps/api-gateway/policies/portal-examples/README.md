@@ -9,7 +9,7 @@
 3. JSON例を保護領域へコピーし、API・Product・バックエンドのID、各操作の固定下流パスと入力サイズを選びます。**API → All operations → Inbound processing → Code editor**に生成XML全体を貼り付けます。保存してから個別操作を登録し、APIMで表示されるOperation IDを設定と照合します。**Calculate effective policy**で共通入口が一度だけ適用され、選択した固定の下流へ転送が一度だけ行われることを確認します。個別操作に追加ポリシーがある場合は各sectionの継承位置も確認します。 [APIMのポリシースコープと継承](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-policies)
 4. **Products**でキー用の購読必須Productを未公開で作成し、このAPIを追加します。IDは`manual-`で始め、キーを必要とする利用者・サービスに限り、基盤管理者がそのProductの購読を例外発行します。Bearerも提供する場合は、IDが`manual-entra-users`の購読不要Productを公開し、追加する`manual-` APIだけを所属させます。両Productのポリシーは各sectionに`<base />`を置き、共通認証を継承します。API自体のSubscription requiredは維持します。開発者ポータルの公開状態は表示を切り替える設定です。アクセス停止にはAPIとProductの関連付け解除、購読の停止、または対象操作の削除を使います。 [APIMの購読](https://learn.microsoft.com/en-us/azure/api-management/api-management-subscriptions)
 
-初期構築が管理する`core-entra-model-users`、`released-apis`、既存の検証用Productは手動追加先から外します。このひな型のキー経路は指定した手動Productの購読を使います。Bearerには購読不要の`manual-entra-users`ひとつを使い、共通Entraのテナント・対象API・`Gateway.Invoke`で認証します。このProductを受け付ける共通認証が反映された後で関連付けます。 [APIMのアクセス制御](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-products)
+初期構築が管理する`core-entra-model-users`、`released-apis` は手動追加先から外します。このひな型のキー経路は指定した手動Productの購読を使います。Bearerには購読不要の`manual-entra-users`ひとつを使い、共通Entraのテナント・対象API・`Gateway.Invoke`で認証します。このProductを受け付ける共通認証が反映された後で関連付けます。 [APIMのアクセス制御](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-create-products)
 
 Bearerには既存のEntraユーザー単位の回数枠を適用します。ひな型の購読キー経路には共通回数枠を設けません。制御が必要になった場合はAzureポータルのAPIMポリシーで対象購読を指定します。
 

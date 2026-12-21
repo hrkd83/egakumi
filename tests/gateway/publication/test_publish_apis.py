@@ -82,7 +82,7 @@ def publication_fixture():
     # 本番と同じ公開契約を持たせる。接続説明の生成に内部URLや試験固有IDは使わない。
     for api in config["apiDefinitions"]:
         api.update(displayName=api["name"].title(), path="tools/" + api["name"], apiType="http",
-            productId="tool-users", subscriptionKeyHeader="api-key",
+            subscriptionKeyHeader="api-key",
             operations=[{"name": "invoke", "method": "POST", "urlTemplate": "/invoke"}],
             authorization={"mode": "subscriptionKey",
                 "operationConstraints": {"invoke": {"kind": "registeredOperation", "maxRequestBytes": 32768}}})

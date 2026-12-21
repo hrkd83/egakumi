@@ -28,11 +28,13 @@ python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --ex
 
 1行目は保存済み基盤の配備記録からのローカル計画、2行目はAzureへの配備です。`--deployment-name`を指定するCIでは、計画時にも基盤配備結果をAzureから読み取ります。認証窓口のイメージ作成・登録後、credentials DB・CM・実行用ID、SQL初期化、Broker・照合ジョブ、API・ポリシー・製品、対象パスへのWAF調整の順に進みます。SQL初期化や起動が失敗した場合はAPI登録へ進みません。
 
-既存のDB・CM接続・購読は同じIDで更新します。paramsやconfigを書き換えず、秘密値をイメージへ入れません。[apis/](../apis/)にある標準API正本を常用で解決します。公開params/configの`apiDefinitions`・`publishApis`によるAPI選択・切替は廃止し、旧項目は空配列やfalseでも拒否します。定義は`<API名>.json`の1 API 1ファイルで管理し、モデルの配備設定とCMプロバイダーの設定を含めません。標準GraphのClient IDはparamsの`credentialProviders.graphDelegated`、表示名とpoolはconfigの同じ項目で管理します。追加のEntra providerは定義と登録を`additional[]`の論理名で照合します。CMの各物理providerはフェデレーション資格情報を登録してからGateway配備に進みます。Brokerの本人確認はCredentialアプリと専用UAMIを使います。
+既存のDB・CM接続は同じIDで更新します。paramsやconfigを書き換えず、秘密値をイメージへ入れません。[apis/](../apis/)にある標準API正本を常用で解決します。公開params/configの`apiDefinitions`・`publishApis`によるAPI選択・切替は廃止し、旧項目は空配列やfalseでも拒否します。定義は`<API名>.json`の1 API 1ファイルで管理し、モデルの配備設定とCMプロバイダーの設定を含めません。標準GraphのClient IDはparamsの`credentialProviders.graphDelegated`、表示名とpoolはconfigの同じ項目で管理します。追加のEntra providerは定義と登録を`additional[]`の論理名で照合します。CMの各物理providerはフェデレーション資格情報を登録してからGateway配備に進みます。Brokerの本人確認はCredentialアプリと専用UAMIを使います。
 
-`released-apis`（表示名`Released APIs`）はリリース済みAPIをまとめた製品です。例外発行する購読キーのスコープは、利用者に必要なAPIの範囲を見て管理者が選びます。`released: true`のAPIはGateway配備でこの製品に関連付けます。追加APIの既定は`false`です。`false`へ変更して配備すると、そのAPIと生成MCPの製品との関連を解除します。API本体、検証製品、購読はそのまま使えます。
+標準のOAuth接続には、購読不要の `core-entra-model-users` を使います。購読キーが必要な場合は、管理者がAzureポータルのAPIMで [`Released APIs` の購読を手動で作成](../../../docs/operations/access-and-keys.md)します。Gateway配備は利用者向け購読を作成しません。旧構成の検証用製品、関連付け、購読は増分配備で自動削除されません。更新時は既存の利用範囲も確認してください。
 
-`model-users`・`pii-users`・`connection-users`等の製品を配備します。例外の購読キーは基盤管理者がAzureポータルで発行します。本人接続の開始・完了確認・終了APIは同じ通常キーで利用できる補助関連を付けます。ブラウザー用の匿名補助APIは製品に含めません。Gateway配備で製品を用意し、その成功を確認してからPortalを個別配備します。
+`Released APIs`（`released-apis`）には `released: true` のAPIと生成MCPを関連付けます。追加APIの既定は `false` です。`false` へ変更して配備すると、そのAPIと生成MCPをこの製品から外します。API本体とOAuth用の所属、購読は維持します。
+
+本人接続の開始・完了確認・終了APIも `Released APIs` に関連付けます。ブラウザー用の匿名補助APIは製品に含めません。Gateway配備で製品を用意し、その成功を確認してからPortalを個別配備します。
 
 計画は`.local/<environment>/state/gateway-plan.json`、完了結果は`.local/<environment>/state/gateway-deployment.json`に保存します。実際のMicrosoftサインインと各業務APIの疎通は、配備成功後に確認します。
 

@@ -7,7 +7,6 @@
       "path": "tools/sample-rest/v1",
       "backendService": "external",
       "backendAudience": "https://provider.example.com",
-      "productId": "tool-users",
       "subscriptionKeyHeader": "api-key",
       "operations": [
         {
@@ -163,7 +162,6 @@
       "path": "tools/sample-mcp/v1",
       "backendService": "external",
       "backendAudience": "https://provider.example.com",
-      "productId": "tool-users",
       "subscriptionKeyHeader": "api-key",
       "operations": [
         {
@@ -206,7 +204,6 @@
       "path": "tools/sample-mcp-legacy",
       "backendService": "external",
       "backendAudience": "https://provider.example.com",
-      "productId": "tool-users",
       "subscriptionKeyHeader": "api-key",
       "operations": [
         {
@@ -253,7 +250,6 @@
       "path": "agents/sample/a2a/v1",
       "backendService": "external",
       "backendAudience": "https://provider.example.com",
-      "productId": "tool-users",
       "subscriptionKeyHeader": "api-key",
       "operations": [
         {
@@ -350,7 +346,6 @@
       "path": "agents/sample/v1",
       "backendService": "external",
       "backendAudience": "https://ai.azure.com",
-      "productId": "agent-users",
       "subscriptionKeyHeader": "api-key",
       "operations": [
         {

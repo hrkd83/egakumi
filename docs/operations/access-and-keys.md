@@ -4,12 +4,16 @@
 
 ## 1. APIMで例外の購読キーを発行する
 
-基盤はAPIMのDeveloper Portalを無効にします。基盤管理者はAzureポータルのAPIM管理画面で購読を管理します。 [APIMの構成仕様](https://learn.microsoft.com/en-us/azure/templates/microsoft.apimanagement/2024-05-01/service)
+APIM インスタンスを作成した管理者は、既定で各製品を購読します。初期構築の確認では、購読の所有者とスコープを照合し、アプリ用に発行した購読と区別します。キーの表示は不要です。[製品と既定の購読](https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-add-products) · [組み込みの全アクセス用購読](https://learn.microsoft.com/en-us/azure/api-management/api-management-subscriptions#all-access-subscription)
+
+初期構築でAPIMのDeveloper Portalを無効にし、標準API用にOAuthの購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs`（`released-apis`）を用意します。構築資材は利用者向けの購読キーを発行しません。APIMの組み込みの全アクセス用購読をアプリへ渡さないでください。 [APIMの構成仕様](https://learn.microsoft.com/en-us/azure/templates/microsoft.apimanagement/2024-05-01/service)
 
 1. 基盤管理者は、Bearerを利用できない理由、利用アプリ、必要なAPI、管理担当、利用終了の予定を確認する。
-2. Azureポータルの対象 **API Management → API → サブスクリプション → サブスクリプションの追加** を開く。対象のAPIまたは必要なAPIだけを含む製品をスコープに選ぶ。
+2. Azureポータルの対象 **API Management → API → サブスクリプション → サブスクリプションの追加** を開く。スコープで **製品** を選択し、**Released APIs** を指定する。この購読は製品内の全APIを対象とするため、製品の所属APIと利用先を照合してから作成する。
 3. 作成した購読の用途と管理担当を保護された運用記録に記載し、利用アプリには承認された秘密保管先を通じてキーを渡す。キーを通常のログ、URL、チケット、クライアント配布物に書かない。
-4. 対象APIで利用できることと、対象外APIが拒否されることを確認する。不要になった購読はAzureポータルで停止し、利用先の終了を確認してから削除する。
+4. 製品内のAPIで利用できることを確認する。製品外の保護対象APIがある場合は拒否も確認する。不要になった購読はAzureポータルで停止し、利用先の終了を確認してから削除する。
+
+製品へAPIを追加すると、その製品の既存の購読でも利用できるようになります。Graphの本人接続など各APIの認可条件は引き続き適用します。既存環境の旧検証用製品とその購読は、Gatewayの増分配備では自動削除されません。利用状況と移行先を確認してから整理してください。
 
 同じ購読の主キーと副キーは利用範囲を共有する。計画更新は使用していない側のキーを再生成し、利用アプリを切り替えて疎通を確認した後、旧キーを再生成する。漏えい時は事故対応の手順に従い、対象のキーまたは購読を停止する。[Microsoftの購読作成手順](https://learn.microsoft.com/ja-jp/azure/api-management/api-management-howto-create-subscriptions)
 

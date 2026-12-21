@@ -20,13 +20,15 @@ queryの[観測部品](policies/fragments/request/core-query-observation/README.
 
 生成専用の配備記録は、コード・入力・APIMのManaged Identityから決めた別IDを使います。再利用時は保存テンプレートを`exportTemplate`で照合し、別コードによる同名記録の上書きを検出します。生成成功だけで適用済みとは扱わず、資源配備・全ポリシーの読戻し確認後に保護checkpointを保存します。復旧はcheckpointを優先し、checkpointがない場合も、成功した実配備が指す生成記録だけを採用します。配備権限には既存のARM配備・読取りに加えて`Microsoft.Resources/deployments/exportTemplate/action`が必要です。
 
-Gateway配備は通常キー用の`released-apis`製品（`Released APIs`）を作成し、`released: true`の業務APIとその生成MCPを関連付けます。未指定・`false`のAPIは通常キーで利用できません。既存の`productId`は検証用製品として維持します。`released-apis`を直接`productId`に書く指定は拒否し、リリース状態は`released`だけで管理します。`true`から`false`へ戻す場合は、増分配備後に該当する関連を解除し、結果を`releasedProduct`へ記録します。削除するのは通常製品との関連だけです。
+標準の接続方式はOAuthです。Gateway配備はBearer用の購読不要製品 `core-entra-model-users` と、購読必須の `Released APIs`（`released-apis`）を用意します。利用者向け購読キーは初期構築で発行しません。必要な場合だけ管理者が[AzureポータルのAPIMで購読を作成](../../docs/operations/access-and-keys.md)します。
 
-本人接続フローに必要な`credential-manager-login`は通常製品にも補助関連を付けます。`credential-manager-browser`は匿名で取引を照合するAPIのため、製品には所属させません。製品への所属によって、Graph等の本人接続や各操作の入力・モデル制約が省略されることはありません。
+`released: true` の業務APIとその生成MCPを `Released APIs` に関連付けます。省略時は `false` です。`true` から `false` に変更して配備すると、この製品との関連だけを解除し、結果を `releasedProduct` に記録します。OAuthでの利用範囲は変わりません。
+
+本人接続フローに必要な`credential-manager-login` は `Released APIs` にも関連付けます。`credential-manager-browser`は匿名で取引を照合するAPIのため、製品には所属させません。製品への所属によって、Graph等の本人接続や各操作の入力・モデル制約が省略されることはありません。
 
 | 配置 | 役割 |
 | --- | --- |
-| [api-publication.bicep](api-publication.bicep) | API・バックエンド・製品・購読を登録・更新する |
+| [api-publication.bicep](api-publication.bicep) | API、バックエンド、製品、製品とAPIの関連付けを管理する |
 | [policies/](policies/) | 認証・認可、下流認証、モデル制限、監査、プロトコル中継等のXMLテンプレート |
 | [WAF設定](../../docs/testing/waf-compatibility.md) | APIの公開経路に適用する除外・本文検査等を`waf-*.json`で管理 |
 | [schemas/](schemas/) | APIMへ登録するAPI入出力のスキーマ。PIIのJSON契約は[pii.json](schemas/pii.json) |
@@ -35,7 +37,7 @@ Gateway配備は通常キー用の`released-apis`製品（`Released APIs`）を�
 | [model-capabilities.json](model-capabilities.json) | API・操作・モデル別の公表出力上限、確認元URL、確認日。不定・未対応・未確認を数値と区別する |
 | [deploy/](deploy/README.md) | Gatewayの統合配備とAPI登録 |
 
-登録方法は[Gatewayの更新手順](../../docs/operations/deployment.md#同じ環境を更新する)を参照してください。指定APIと関連資源の配備成功後、キーによる共通認可を全体ポリシーへ統合します。同じIDをGUIでも編集する場合は設定の競合を確認します。
+登録方法は[Gatewayの更新手順](../../docs/operations/deployment.md#同じ環境を更新する)を参照してください。指定APIと関連資源の配備成功後、Bearerと購読キーの共通認可を全体ポリシーへ統合します。同じIDをGUIでも編集する場合は設定の競合を確認します。
 
 WebSocket APIを登録すると、既存の監査用診断設定`core-audit`の接続ログも有効にします。送信先と他の収集設定を保持し、結果は`webSocketDiagnostics`に記録します。
 

@@ -222,5 +222,4 @@ def resolve_publication_configuration(raw_source: dict, state: dict, *, foundry_
         if api.get("credentialConnection", {}).get("mode") == "personal":
             api["credentialConnection"]["providerName"] = "graph-delegated"
         api["subscriptionKeyHeader"] = foundation["gateway"]["authentication"]["subscriptionKeyHeader"]
-        # APIの登録と利用者の購読発行を分け、例に含まれる試験用キーを発行しない。
     return normalize_configuration(result)
