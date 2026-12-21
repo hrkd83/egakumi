@@ -31,6 +31,7 @@ Foundry の `state/foundry-deployment.json` と、Gateway の配備結果で実�
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
 | PortalでのAPI試用 | API試用が有効な環境で、新しいPortalセッションの初回サインインからそのまま「試す」を実行する。本人のBearerで公開されている JSON・SSE・音声・MCP の代表APIを呼び、Graphで本人プロフィールを確認する。試用の接続情報がない既存セッションや追加認証では、同じアカウントで接続できることを確認する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
 | 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
+| Portalでの購読キーによるAPI試用 | 各APIの「試す」で購読キーを選び、入力した内容で実行する。Graphは同じ画面で本人認証後の再試行・継続利用・更新、文書は結果取得、音声は通話の停止まで確認する。対象外の購読で拒否され、Entraで再送されないことを確認する。 |
 | Portalでの購読キーの接続テスト | サインイン後に限定スコープのキーを手入力し、Responses または Graph の接続結果を確認する。無効なキーで拒否されること、Graph の `409 ConnectionRequired` が本人接続を必要とする状態として表示されることを確認する。 [Portal認証の受入条件](../testing/portal-authentication-tests.md#認証切替復旧試験) |
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
