@@ -24,12 +24,37 @@ export type SubscriptionGraphPoll = Failure | { status: "pending" | "ready" | "e
 
 const hex = z.string().length(64).regex(/^[0-9a-f]+$/);
 const session = z.string().length(133).regex(/^cs2\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
+const epochSeconds = z.number().positive().max(253402300799);
 const storedChallenge = z.strictObject({
   origin: z.string(), transactionId: hex, pollSecret: hex, provisionalConnectionSession: session,
   loginUrl: z.string().max(2048), expiresAt: z.int().positive(),
 });
+/** 本人照合後にのみ保存するセッションの世代と期限です。期限の単位はUnix秒です。 */
+export const graphSessionMetadata = z.object({
+  protocolVersion: z.literal(2), sessionId: hex, generation: z.int().positive(),
+  expiresAt: epochSeconds, absoluteExpiresAt: epochSeconds, idleExpiresAt: epochSeconds, nextRotationAt: epochSeconds,
+  connectionSession: z.never().optional(), candidateSession: z.never().optional(),
+  provisionalConnectionSession: z.never().optional(), pollSecret: z.never().optional(),
+});
+
+/** 業務応答のヘッダー、または実行前409で受け取る次世代の候補です。 */
+export const graphSessionRotation = z.object({
+  rotationId: hex, candidateSession: session, fromGeneration: z.int().positive(),
+  generation: z.int().positive(), expiresAt: epochSeconds,
+});
+
+/** 保存済み候補は送信済みの可能性があるため、再開時には候補で確定を確認します。 */
+export const graphTrialSession = z.strictObject({
+  current: session, metadata: graphSessionMetadata, rotation: graphSessionRotation.optional(),
+}).refine(({ current, metadata, rotation }) =>
+  current.split(".")[1] === metadata.sessionId && metadata.expiresAt === Math.min(metadata.idleExpiresAt, metadata.absoluteExpiresAt) &&
+  (!rotation || (rotation.candidateSession !== current && rotation.candidateSession.split(".")[1] === metadata.sessionId &&
+    rotation.fromGeneration === metadata.generation && rotation.generation === metadata.generation + 1)));
+
+/** 同じ試用画面とPortalログインの間だけ再利用する、サーバー専用の本人接続です。 */
+export type GraphTrialSession = z.infer<typeof graphTrialSession>;
 const guid = z.guid();
-const epochSeconds = z.number().positive().max(253402300799);
+
 const connectionRequired = z.object({ error: z.object({ code: z.literal("ConnectionRequired") }) });
 const startSchema = z.object({
   authentication: z.object({
@@ -39,13 +64,7 @@ const startSchema = z.object({
 });
 const stateSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending"), protocolVersion: z.literal(2).optional() }),
-  z.object({
-    status: z.literal("complete"), protocolVersion: z.literal(2), sessionId: hex, generation: z.int().min(1),
-    tenantId: guid, ownerId: guid, expiresAt: epochSeconds, absoluteExpiresAt: epochSeconds,
-    idleExpiresAt: epochSeconds, nextRotationAt: epochSeconds,
-    connectionSession: z.never().optional(), candidateSession: z.never().optional(),
-    provisionalConnectionSession: z.never().optional(), pollSecret: z.never().optional(),
-  }),
+  graphSessionMetadata.extend({ status: z.literal("complete"), tenantId: guid, ownerId: guid }),
 ]);
 const profileSchema = z.object({ id: guid });
 const reservedHeaders = new Set(["authorization", "host", "content-type", "cookie", "accept", "x-core-l7-ingress",
@@ -72,8 +91,12 @@ export function readStoredSubscriptionGraphChallenge(origin: string, value: unkn
   return { ...parsed.data, loginUrl: launchPrefix + new URLSearchParams({ transactionId, launch }) };
 }
 
-/** 取得先・ヘッダーを固定し、資格情報、上流本文、通信例外を結果に返しません。 */
-async function exchange(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, path: string, headers: Headers) {
+/** 固定したGatewayとの通信結果です。更新ヘッダーと本文はサーバー内でのみ検証します。 */
+export type GraphExchange = { upstreamStatus?: number; headers?: Headers; body?: unknown };
+
+/** 読み取りはGET、保存済み候補の確定だけはPOSTで実行します。 */
+async function exchange(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, path: string, headers: Headers,
+  commit?: string): Promise<GraphExchange> {
   try {
     const origin = new URL(gateway.origin);
     const keyHeader = gateway.keyHeader.toLowerCase();
@@ -87,18 +110,37 @@ async function exchange(gateway: SubscriptionGraphGateway, subject: Subscription
     const signal = gateway.signal ?? AbortSignal.timeout(90_000);
     // Next.jsにGET応答の複製をさせないよう、signalはfetchの第2引数で渡す。
     const response = await (gateway.fetch ?? fetch)(origin.origin + path, {
-      method: "GET", headers, signal, cache: "no-store", redirect: "error", credentials: "omit",
+      method: commit ? "POST" : "GET", body: commit, headers, signal, cache: "no-store", redirect: "error", credentials: "omit",
     });
     try {
-      if (response.status !== 200 && response.status !== 409) return { upstreamStatus: response.status };
+      // 403の詳細は確定の復旧と本人接続への追加認証要求だけで必要です。429なども更新ヘッダーは保持します。
+      if (response.status !== 200 && response.status !== 409 &&
+        !(response.status === 403 && headers.has("X-Core-Connection-Session"))) {
+        return { upstreamStatus: response.status, headers: response.headers };
+      }
       const body: unknown = JSON.parse(await readLimitedAuthBody(response.body, 65_536, signal));
-      return { upstreamStatus: response.status, body };
-    } catch { return { upstreamStatus: response.status }; }
+      return { upstreamStatus: response.status, headers: response.headers, body };
+    } catch { return { upstreamStatus: response.status, headers: response.headers }; }
     finally {
       // 分岐されたストリームの破棄は別の読み手を待つため、HTTP結果の返却を止めない。
       void response.body?.cancel().catch(() => undefined);
     }
   } catch { return {}; }
+}
+
+/** サーバーで保持する本人接続だけを固定のGraph GETに添えます。 */
+export function requestSubscriptionProfile(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, current?: string) {
+  const headers = new Headers();
+  if (current) headers.set("X-Core-Connection-Session", session.parse(current));
+  return exchange(gateway, subject, GRAPH_TOOL_PATH, headers);
+}
+
+/** 候補をあらかじめ保存し、初回は現行値、送信済みなら候補の証明で確定します。 */
+export function commitGraphRotation(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject,
+  proof: string, rotation: z.infer<typeof graphSessionRotation>) {
+  const headers = new Headers({ "X-Core-Connection-Session": session.parse(proof), "Content-Type": "application/json" });
+  const { rotationId, candidateSession, fromGeneration } = rotation;
+  return exchange(gateway, subject, "/auth/connections/session/commit", headers, JSON.stringify({ rotationId, candidateSession, fromGeneration }));
 }
 
 function failure(upstreamStatus?: number): Failure {
@@ -116,22 +158,34 @@ function graphResult(reply: Awaited<ReturnType<typeof exchange>>, subject: Subsc
 
 /** Graph初回要求の409から、同じGatewayの一回限りのブラウザー起動先を抽出します。 */
 export async function beginSubscriptionGraph(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject): Promise<SubscriptionGraphStart> {
-  const reply = await exchange(gateway, subject, GRAPH_TOOL_PATH, new Headers());
+  const reply = await requestSubscriptionProfile(gateway, subject);
   if (reply.upstreamStatus !== 409) return graphResult(reply, subject);
   if (!connectionRequired.safeParse(reply.body).success) return failure(409);
-  const required = { status: "sign_in_required", upstreamStatus: 409 } as const;
-  const parsed = startSchema.safeParse(reply.body);
-  if (!parsed.success) return required;
+  const challenge = subscriptionGraphChallenge(gateway, reply.body);
+  return { status: "sign_in_required", upstreamStatus: 409, ...(challenge && { challenge }) };
+}
+
+/** Gatewayの本人接続要求から、保存・表示可能な取引だけを選別します。 */
+export function subscriptionGraphChallenge(gateway: SubscriptionGraphGateway, body: unknown) {
+  const parsed = startSchema.safeParse(body);
+  if (!parsed.success || !connectionRequired.safeParse(body).success) return null;
   const { transactionId, pollSecret, provisionalConnectionSession, expiresIn, statusUrl, loginUrl } = parsed.data.authentication;
-  if (statusUrl !== undefined && statusUrl !== gateway.origin + statusPath(transactionId)) return required;
+  if (statusUrl !== undefined && statusUrl !== gateway.origin + statusPath(transactionId)) return null;
   const challenge = readStoredSubscriptionGraphChallenge(gateway.origin, {
     origin: gateway.origin, transactionId, pollSecret, provisionalConnectionSession, loginUrl, expiresAt: Date.now() + expiresIn * 1_000,
   });
-  return challenge && !challenge.loginUrl.includes(gateway.key) ? { ...required, challenge } : required;
+  return challenge && !challenge.loginUrl.includes(gateway.key) ? challenge : null;
 }
 
 /** 同じ購読の取引を一度照会し、完了したセッションとEntra本人を照合します。 */
 export async function pollSubscriptionGraph(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, challenge: SubscriptionGraphChallenge): Promise<SubscriptionGraphPoll> {
+  const result = await readGraphTrialStatus(gateway, subject, challenge);
+  return result.status === "ready" ? { status: "ready" } : result;
+}
+
+/** 本人を確認できた時だけ、試用の継続に必要な世代と期限をサーバーへ返します。 */
+export async function readGraphTrialStatus(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, challenge: SubscriptionGraphChallenge):
+  Promise<Failure | { status: "pending" | "expired" } | { status: "ready"; active: GraphTrialSession }> {
   if (challenge.expiresAt <= Date.now()) return { status: "expired" };
   if (challenge.origin !== gateway.origin || !hex.safeParse(challenge.transactionId).success ||
     !hex.safeParse(challenge.pollSecret).success || !session.safeParse(challenge.provisionalConnectionSession).success) return failure();
@@ -147,12 +201,11 @@ export async function pollSubscriptionGraph(gateway: SubscriptionGraphGateway, s
   if (state.tenantId.toLowerCase() !== subject.tenantId.toLowerCase() || state.ownerId.toLowerCase() !== subject.objectId.toLowerCase()) {
     return { status: "identity_mismatch", upstreamStatus: 200 };
   }
-  return { status: "ready" };
+  return { status: "ready", active: { current: challenge.provisionalConnectionSession, metadata: graphSessionMetadata.parse(state) } };
 }
 
 /** 呼出側で検証済み取引を原子的に消費した後、Graphの読み取りを1回だけ実行します。 */
 export async function resumeSubscriptionGraph(gateway: SubscriptionGraphGateway, subject: SubscriptionGraphSubject, challenge: SubscriptionGraphChallenge): Promise<SubscriptionGraphResult> {
   if (challenge.origin !== gateway.origin || challenge.expiresAt <= Date.now() || !session.safeParse(challenge.provisionalConnectionSession).success) return failure();
-  const headers = new Headers({ "X-Core-Connection-Session": challenge.provisionalConnectionSession });
-  return graphResult(await exchange(gateway, subject, GRAPH_TOOL_PATH, headers), subject);
+  return graphResult(await requestSubscriptionProfile(gateway, subject, challenge.provisionalConnectionSession), subject);
 }

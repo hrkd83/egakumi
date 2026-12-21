@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
-import {
-  DummyDriver, Kysely, MssqlAdapter, MssqlIntrospector, MssqlQueryCompiler, sql,
-  type CompiledQuery, type DatabaseConnection, type QueryResult,
-} from "kysely";
+import { sql, type CompiledQuery } from "kysely";
+import { testDatabase } from "./helpers/recording-sql.ts";
 import { SubscriptionGraphStore } from "../lib/api-auth/subscription-graph-store.ts";
 import { ApiAuthStore } from "../lib/api-auth/store.ts";
 import { createLocalSqlTestDatabase, localSqlTest } from "./helpers/local-sql.ts";
@@ -23,32 +21,19 @@ const challenge = () => {
   };
 };
 
-/** SQL Server向けのクエリを生成し、合成データで応答します。 */
-function testDatabase(execute: (query: CompiledQuery) => unknown[]) {
-  class RecordingDriver extends DummyDriver {
-    override async acquireConnection(): Promise<DatabaseConnection> {
-      return {
-        async executeQuery<R>(query: CompiledQuery): Promise<QueryResult<R>> {
-          return { rows: execute(query) as R[] };
-        },
-        async *streamQuery<R>(): AsyncIterableIterator<QueryResult<R>> { yield { rows: [] }; },
-      };
-    }
-  }
-  return new Kysely<Record<string, unknown>>({ dialect: {
-    createDriver: () => new RecordingDriver(), createAdapter: () => new MssqlAdapter(),
-    createQueryCompiler: () => new MssqlQueryCompiler(), createIntrospector: (db) => new MssqlIntrospector(db),
-  } });
-}
-
-test("API認証ヘルスはSQL 011・012の両方とGraph取引テーブルの読み取りを必要とする", async (context) => {
+test("API認証ヘルスはSQL 011〜013とGraph取引・購読操作テーブルの読み取りを必要とする", async (context) => {
   let versions = [11];
   let readable = false;
+  let operationReadable = false;
   const database = testDatabase(({ sql }) => {
     if (sql.includes("dbo.portalSchemaVersions")) return versions.map((version) => ({ version }));
     if (sql.includes("dbo.portalSubscriptionGraphFlow")) {
       assert.match(sql, /^SELECT TOP\(0\)/);
       if (!readable) throw new Error("Graph table unavailable");
+    }
+    if (sql.includes("dbo.portalSubscriptionOperation")) {
+      assert.match(sql, /^SELECT TOP\(0\)/);
+      if (!operationReadable) throw new Error("Operation table unavailable");
     }
     return [];
   });
@@ -58,8 +43,12 @@ test("API認証ヘルスはSQL 011・012の両方とGraph取引テーブルの�
   versions = [12];
   await assert.rejects(store.assertReady(), { code: "ApiAuthenticationUnavailable", status: 503 });
   versions = [11, 12];
+  await assert.rejects(store.assertReady(), { code: "ApiAuthenticationUnavailable", status: 503 });
+  versions = [11, 12, 13];
   await assert.rejects(store.assertReady(), /Graph table unavailable/);
   readable = true;
+  await assert.rejects(store.assertReady(), /Operation table unavailable/);
+  operationReadable = true;
   await store.assertReady();
 });
 

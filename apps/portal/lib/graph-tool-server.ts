@@ -5,7 +5,9 @@ import { ApiAuthenticationError, apiAuthenticationFailure, assertGatewayCredenti
   type GatewayActor, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import { decodeApiClaims } from "./api-auth/oauth.ts";
 import type { PortalBearer } from "./api-auth/service.ts";
-import { GRAPH_TOOL_PATH, graphToolCompleteSchema, graphToolInputSchema, graphToolProfileSchema } from "./graph-tool-contracts.ts";
+import { GRAPH_FLOW_HEADER, GRAPH_TOOL_PATH, graphToolCompleteSchema, graphToolInputSchema, graphToolProfileSchema } from "./graph-tool-contracts.ts";
+import { runGraphSubscriptionTrial } from "./graph-subscription-trial.ts";
+import { getSubscriptionGraphStore, type SubscriptionGraphStore } from "./api-auth/subscription-graph-store.ts";
 import { getPublicModelGatewayOrigin } from "./model-public-config.ts";
 
 const responseHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
@@ -21,6 +23,7 @@ export type GraphToolDependencies = {
   resolveBearer?: (request: Request, actor: GatewayActor, origin: string) => Promise<PortalBearer>;
   authorizeBearer?: (credential: GatewayCredential) => Promise<void>;
   readGateway?: () => GraphToolEnvironment;
+  graphStore?: () => Pick<SubscriptionGraphStore, "create" | "claimTrial">;
   fetch?: typeof globalThis.fetch;
 };
 
@@ -87,7 +90,8 @@ async function actor(dependencies: GraphToolDependencies): Promise<GatewayActor 
 }
 
 /** 更新を伴うBFF要求は、認証Cookieに加えて同一Originを必須とします。 */
-async function input(request: Request, dependencies: GraphToolDependencies): Promise<GatewayActor | Response> {
+async function input(request: Request, dependencies: GraphToolDependencies):
+  Promise<(GatewayActor & { authentication: "bearer" | "subscription"; flowId: string | null }) | Response> {
   let origin: string;
   try { origin = new URL(dependencies.readPortalOrigin()).origin; }
   catch { return failure("GatewayNotConfigured", 503); }
@@ -102,12 +106,14 @@ async function input(request: Request, dependencies: GraphToolDependencies): Pro
   if (Number(request.headers.get("content-length") ?? 0) > maximumBodyBytes) return failure("InvalidRequest", 413);
   try {
     const value = await readBody(request.body, maximumBodyBytes);
-    graphToolInputSchema.parse(value);
-    return owner;
+    const { authentication } = graphToolInputSchema.parse(value);
+    const flowId = request.headers.get(GRAPH_FLOW_HEADER);
+    if (flowId !== null && (authentication !== "subscription" || !/^[A-Za-z0-9_-]{43}$/.test(flowId))) return failure("InvalidRequest", 400);
+    return { ...owner, authentication, flowId };
   } catch { return failure("InvalidRequest", 400); }
 }
 
-/** 本人のBearerを固定Graph OBO Gatewayへ送り、追加認証が必要なら構造化した要求を返します。 */
+/** 固定のGraph APIへ、選択した方式に応じて本人のBearerまたは購読と本人接続を送ります。 */
 export async function handleGraphToolProfile(request: Request, dependencies: GraphToolDependencies): Promise<Response> {
   const owner = await input(request, dependencies);
   if (owner instanceof Response) return owner;
@@ -119,7 +125,7 @@ export async function handleGraphToolProfile(request: Request, dependencies: Gra
   try {
     const resolveBearer = dependencies.resolveBearer;
     const credential = await resolveGatewayCredential(request, owner, environment.origin,
-      resolveBearer && (() => resolveBearer(request, owner, environment.origin)));
+      resolveBearer && (() => resolveBearer(request, owner, environment.origin)), owner.authentication);
     const signal = watchGatewayCredential(credential, AbortSignal.any([request.signal, lifetime.signal]));
     const authorize = async () => {
       try { await (dependencies.authorizeBearer ?? assertGatewayCredential)(credential); }
@@ -130,6 +136,18 @@ export async function handleGraphToolProfile(request: Request, dependencies: Gra
       if (signal.aborted) throw new ApiAuthenticationError("ApiAuthenticationRequired", 401);
     };
     await authorize();
+    if (!credential.bearer) {
+      if (!credential.session) return failure("AuthenticationRequired", 401);
+      const result = await runGraphSubscriptionTrial({
+        session: credential.session, flowId: owner.flowId, store: (dependencies.graphStore ?? getSubscriptionGraphStore)(),
+        gateway: {
+          origin: environment.origin, key: credential.value, keyHeader: Object.keys(credential.headers)[0],
+          fetch: dependencies.fetch, signal: AbortSignal.any([signal, AbortSignal.timeout(40_000)]),
+        },
+      });
+      await authorize();
+      return Response.json(result.body, { status: result.status, headers: responseHeaders });
+    }
     let upstream: Response;
     try {
       upstream = await (dependencies.fetch ?? fetch)(new URL(GRAPH_TOOL_PATH, environment.origin), {
