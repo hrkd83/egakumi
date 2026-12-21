@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
@@ -86,4 +87,10 @@ test("引用符付きキーがredactedTextへJSONエスケープされても拒�
   const raw = JSON.stringify({ ...body, redactedText: credential }).replaceAll(credential, unicodeEscaped(credential)); assert.equal(raw.includes(credential), false);
   const response = await handlePiiRedaction(request(), dependencies({ resolveBearer: async () => trialBearer(credential, actor), fetch: async () => new Response(raw, { headers: { "content-type": "application/json" } }) }));
   assert.equal(response.status, 502); assert.deepEqual(await response.json(), { error: { code: "GenerationFailed" } });
+});
+
+test("PIIのマスキングを手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, input, actor, context.fetch!,
+    (incoming, options) => handlePiiRedaction(incoming, { ...context, ...options }));
 });

@@ -1,7 +1,7 @@
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import "server-only";
 import { isAllowedPortalQuery } from "./portal-query.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 import type { GatewayActor } from "./api-auth/gateway-credential.ts";
 import { apiAuthenticationFailure, resolveGatewayCredential, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import type { PortalBearer } from "./api-auth/service.ts";
@@ -26,7 +26,7 @@ function failure(code: ModelGatewayErrorCode, status: number, details: Omit<Text
   return Response.json({ error: { code }, ...details }, { status, headers: responseHeaders });
 }
 
-/** 本人のBearerで、固定PII操作へ一度だけ本文を中継します。 */
+/** 選択した認証方式で、固定PII操作へ一度だけ本文を中継します。 */
 export async function handlePiiRedaction(request: Request, dependencies: PiiGatewayDependencies): Promise<Response> {
   let portalOrigin: string;
   try { portalOrigin = new URL(dependencies.readPortalOrigin()).origin; } catch { return failure("GatewayNotConfigured", 503); }
@@ -53,7 +53,7 @@ export async function handlePiiRedaction(request: Request, dependencies: PiiGate
   } catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -63,8 +63,7 @@ export async function handlePiiRedaction(request: Request, dependencies: PiiGate
   let identifier: string | undefined;
   try {
     const response = await (dependencies.fetch ?? globalThis.fetch)(new URL(PII_API.path, gateway.origin), { method: "POST", redirect: "error", cache: "no-store", signal, headers: { "Content-Type": "application/json", Accept: "application/json", ...credential.headers }, body });
-    const id = response.headers.get("apim-request-id");
-    if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) identifier = id;
+    identifier = gatewayRequestId(response.headers, credential.value);
     const details = identifier ? { requestId: identifier } : {};
     if (!response.ok) {
       await response.body?.cancel();

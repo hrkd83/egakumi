@@ -36,6 +36,8 @@ function redirect(url: URL, correlation: string, seconds: number): Response {
 function returnURL(origin: string, path: string, connected: boolean): URL {
   const result = new URL(safePath(path) ?? "/ja/models", origin);
   result.searchParams.set("api-auth", connected ? "connected" : "failed");
+  // 追加認証の成否を、操作を開始したAPIの試用欄で確認できるようにします。
+  if (result.pathname.split("/").length === 5) result.hash = "try";
   return result;
 }
 

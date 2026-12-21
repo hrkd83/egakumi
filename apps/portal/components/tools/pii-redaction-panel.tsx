@@ -1,5 +1,6 @@
 "use client";
 
+import { tryJsonRequest } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -44,7 +45,7 @@ function CodeBlock({ code, title, dictionary }: { code: string; title: string; d
   return <div className="overflow-hidden rounded-xl border border-border bg-muted/30"><div className="flex items-center justify-between gap-3 border-b border-border bg-white px-4 py-2"><span className="text-sm font-semibold">{title}</span><Button type="button" variant="ghost" size="sm" onClick={copy}>{copied === "complete" ? <Check className="size-4" /> : <Copy className="size-4" />}{copied === "complete" ? dictionary.modelGateway.copied : dictionary.modelGateway.integration.copyCode}</Button></div><pre className="whitespace-pre-wrap break-words p-5 font-mono text-[14px] leading-7"><code>{code}</code></pre>{copied === "failed" && <p role="status" className="px-4 pb-3 text-sm text-destructive">{dictionary.modelGateway.copyFailed}</p>}</div>;
 }
 
-/** PIIマスキングのガイド、固定契約、本人のBearerを使った実行結果を提供します。 */
+/** PIIマスキングのガイド、固定契約、選択した認証方式での実行結果を提供します。 */
 export function PiiRedactionPanel({ dictionary, locale, gatewayOrigin, protocol = "rest" }: { dictionary: Dictionary; locale: Locale; gatewayOrigin: string | null; protocol?: "rest" | "mcp" }) {
   const formId = useFieldIds();
   const [store] = useState(() => createStore<PanelState>(() => ({ input: { ...PII_SAMPLE }, language: "json", tab: "request", loading: false, result: null, failure: null, cancelled: false })));
@@ -59,7 +60,6 @@ export function PiiRedactionPanel({ dictionary, locale, gatewayOrigin, protocol 
 
   /** 編集後の入力は保持し、古い結果は残しません。 */
   function updateInput(patch: Partial<PiiInput>) { store.setState((current) => ({ input: { ...current.input, ...patch }, result: null, failure: null, cancelled: false })); }
-  /** 現在の所属・利用可否を確認してキー候補を再読込します。 */
   /** 本文を一度だけ送信し、公開応答に含まれるマスキング済み結果を表示します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,7 +68,7 @@ export function PiiRedactionPanel({ dictionary, locale, gatewayOrigin, protocol 
     store.setState({ loading: true, result: null, failure: null, cancelled: false, tab: "response" });
     try {
       const signal = controller.signal;
-      const response = await fetch(isMcp ? "/api/tools/pii-mcp" : "/api/tools/pii", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, ...authentication.credential }), signal });
+      const response = await fetch(isMcp ? "/api/tools/pii-mcp" : "/api/tools/pii", tryJsonRequest(authentication.credential, payload, signal));
       const result = await (isMcp ? readPiiMcpResponse(response, signal) : readPiiResponse(response, signal));
       if (!controller.signal.aborted) store.setState({ loading: false, result });
     } catch (error) { if (!controller.signal.aborted) store.setState({ loading: false, failure: error instanceof ModelResponseError ? error.failure : { error: { code: "GenerationFailed" } } }); }
@@ -84,7 +84,7 @@ export function PiiRedactionPanel({ dictionary, locale, gatewayOrigin, protocol 
 
   return <ApiDocumentationLayout locale={locale} value={state.tab} onValueChange={(tab) => store.setState({ tab })} busy={state.loading}
     settings={<form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={() => store.setState({ result: null, failure: null, cancelled: false })} disabled={state.loading} />
 
       <div className="space-y-2"><label htmlFor={formId("pii-language")} className="text-sm font-medium">{pii.language}</label><Input id={formId("pii-language")} list={formId("pii-language-suggestions")} value={state.input.language} disabled={state.loading} onChange={(event) => updateInput({ language: event.target.value })} /><datalist id={formId("pii-language-suggestions")}><option value="ja">{pii.japanese}</option><option value="en">{pii.english}</option></datalist></div>
       <div className="space-y-2"><label htmlFor={formId("pii-text")} className="text-sm font-medium">{pii.text}</label><Textarea id={formId("pii-text")} rows={8} required maxLength={PII_API.maxRequestBytes} disabled={state.loading} value={state.input.text} onChange={(event) => updateInput({ text: event.target.value })} className="bg-white" /><p className="text-sm text-muted-foreground">{pii.bytes}: {new Intl.NumberFormat(locale).format(bytes)} / {new Intl.NumberFormat(locale).format(PII_API.maxRequestBytes)} bytes</p></div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { tryJsonRequest } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -61,17 +62,16 @@ export function ImageGenerationPanel({ models, dictionary, locale, gatewayOrigin
   useEffect(() => () => controller.current?.abort(), []);
   if (!model) return null;
 
-  /** 所属権限が変わった古いキー一覧を使わず、候補を読み直します。 */
   /** パラメーターを更新すると、同じ設定からコード例とJSONを作り直します。 */
   function updateInput(value: Partial<ImageGenerationInput>) { if (value.prompt !== undefined) updateDrafts({ imagePrompt: value.prompt }); const input = { ...store.getState().input, ...value }; rememberSettings("image", scope, input); store.setState({ input, result: null, failure: null, cancelled: false }); }
-  /** 表示したプロンプトと設定を送り、接続先とBearerはサーバーで解決します。 */
+  /** 表示したプロンプトと設定を送り、固定のGatewayへ選択した方式で接続します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (controller.current || !payload || !authentication.credential || !parsed.success) return;
     const abort = new AbortController(); controller.current = abort;
     store.setState({ loading: true, tab: "response", result: null, failure: null, cancelled: false });
     try {
-      const response = await fetch("/api/models/images", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...parsed.data, ...authentication.credential }), signal: abort.signal });
+      const response = await fetch("/api/models/images", tryJsonRequest(authentication.credential, parsed.data, abort.signal));
       const result = await readImageResponse(response, abort.signal);
       if (!abort.signal.aborted) store.setState({ result });
     } catch (error) { if (!abort.signal.aborted) store.setState({ failure: error instanceof ModelResponseError ? error.failure : { error: { code: "GenerationFailed" } } }); }
@@ -89,7 +89,7 @@ export function ImageGenerationPanel({ models, dictionary, locale, gatewayOrigin
     </>}
     settings={
       <form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={() => store.setState({ result: null, failure: null, cancelled: false })} disabled={state.loading} />
 
       <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><label htmlFor={fieldId("image-format")} className="text-sm font-medium">{imageText.format}</label><Select value={state.input.outputFormat} disabled={state.loading} onValueChange={(value) => { if (value === "png" || value === "jpeg") updateInput({ outputFormat: value }); }}><SelectTrigger id={fieldId("image-format")} className="h-10 w-full bg-white text-sm"><SelectValue /></SelectTrigger><SelectContent>{model.formats.map((format) => <SelectItem key={format} value={format}>{format.toUpperCase()}</SelectItem>)}</SelectContent></Select></div></div>
       <div className="grid gap-4 sm:grid-cols-2">{model.operationId === "image-generate" ? <>{([ ["size", imageText.size, model.sizes], ["quality", imageText.quality, model.qualities] ] as const).map(([field, label, choices]) => <div key={field} className="space-y-2"><label htmlFor={fieldId(`image-${field}`)} className="text-sm font-medium">{label}</label><Input id={fieldId(`image-${field}`)} list={fieldId(`image-${field}-choices`)} value={state.input[field]} disabled={state.loading} onChange={(event) => updateInput({ [field]: event.target.value })} className="h-10 bg-white text-sm" /><datalist id={fieldId(`image-${field}-choices`)}>{choices.map((value) => <option key={value} value={value} />)}</datalist></div>)}</> : <>{([ ["width", imageText.width, model.minWidth, model.maxWidth], ["height", imageText.height, model.minHeight, model.maxHeight] ] as const).map(([field, label, min, max]) => <div key={field} className="space-y-2"><label htmlFor={fieldId(`image-${field}`)} className="text-sm font-medium">{label}</label><Input id={fieldId(`image-${field}`)} type="number" min={min} max={max === Number.MAX_SAFE_INTEGER ? undefined : max} step={1} required disabled={state.loading} value={Number.isFinite(state.input[field]) ? state.input[field] : ""} onChange={(event) => updateInput({ [field]: event.target.valueAsNumber })} aria-describedby={fieldId(`image-${field}-range`)} className="h-10 bg-white text-sm" /><p id={fieldId(`image-${field}-range`)} className="text-sm text-muted-foreground">{max === Number.MAX_SAFE_INTEGER ? imageText.providerDimensions : range(min, max)}</p></div>)}</>}</div>

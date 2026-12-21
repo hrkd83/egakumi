@@ -1,7 +1,7 @@
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import "server-only";
 import { isAllowedPortalQuery } from "./portal-query.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 import type { GatewayActor } from "./api-auth/gateway-credential.ts";
 import { apiAuthenticationFailure, resolveGatewayCredential, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import type { PortalBearer } from "./api-auth/service.ts";
@@ -33,7 +33,7 @@ function failure(code: ModelGatewayErrorCode, status: number, details: Omit<Text
 }
 
 /**
- * 本人のBearerを取得し、固定されたリランクAPIへ一度だけ送信します。
+ * 選択した認証方式で、固定されたリランクAPIへ一度だけ送信します。
  * @remarks 失敗時に代替キー・別モデルへ切り替えず、ブラウザーへ秘密値を返しません。
  */
 export async function handleRerank(request: Request, dependencies: RerankGatewayDependencies): Promise<Response> {
@@ -66,7 +66,7 @@ export async function handleRerank(request: Request, dependencies: RerankGateway
   } catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -76,8 +76,7 @@ export async function handleRerank(request: Request, dependencies: RerankGateway
   let identifier: string | undefined;
   try {
     const response = await (dependencies.fetch ?? globalThis.fetch)(new URL(model.path, gateway.origin), { method: "POST", redirect: "error", cache: "no-store", signal, headers: { "Content-Type": "application/json", Accept: "application/json", ...credential.headers }, body });
-    const id = response.headers.get("apim-request-id");
-    if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) identifier = id;
+    identifier = gatewayRequestId(response.headers, credential.value);
     const details = identifier ? { requestId: identifier } : {};
     if (!response.ok) {
       await response.body?.cancel();

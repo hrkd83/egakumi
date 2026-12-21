@@ -2,7 +2,7 @@ import { inspectSpeechUpload } from "./speech-upload.ts";
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import "server-only";
 import { isAllowedPortalQuery } from "./portal-query.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 
 import type { GatewayActor } from "./api-auth/gateway-credential.ts";
 import { apiAuthenticationFailure, gatewayExecutionHeaders, resolveGatewayCredential, type GatewayCredential } from "./api-auth/gateway-credential.ts";
@@ -30,7 +30,7 @@ export type SpeechDependencies = {
 function failure(code: ModelGatewayErrorCode, status: number, details: Omit<TextGenerationFailure, "error"> = {}): Response { return Response.json({ error: { code }, ...details }, { status, headers: responseHeaders }); }
 
 /**
- * 本人のBearer認可を確認し、入力文または検証済みのアップロード音声を1回だけAPIへ送ります。
+ * 選択した認証方式を確認し、入力文または検証済みのアップロード音声を1回だけAPIへ送ります。
  * @remarks 上流のTTSはWAV、Azure STTはWAV本文、OpenAI STTはfileだけのmultipartです。自動再試行はしません。
  */
 export async function handleSpeech(request: Request, dependencies: SpeechDependencies): Promise<Response> {
@@ -84,7 +84,7 @@ export async function handleSpeech(request: Request, dependencies: SpeechDepende
   catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, new URL(endpoint).origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, new URL(endpoint).origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -94,7 +94,7 @@ export async function handleSpeech(request: Request, dependencies: SpeechDepende
   try {
     const upstream = await (dependencies.fetch ?? globalThis.fetch)(endpoint, { method: "POST", redirect: "error", cache: "no-store", signal, body,
       headers: gatewayExecutionHeaders({ ...getSpeechHeaders(model), ...(contentType ? { "Content-Type": contentType } : {}) }, credential) });
-    const identifier = upstream.headers.get("apim-request-id"); if (identifier && /^[a-zA-Z0-9_-]{1,128}$/.test(identifier)) requestId = identifier;
+    requestId = gatewayRequestId(upstream.headers, credential.value);
     const details = requestId ? { requestId } : {};
     if (!upstream.ok) {
       void upstream.body?.cancel().catch(() => undefined);

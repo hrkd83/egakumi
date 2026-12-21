@@ -1,5 +1,6 @@
 "use client";
 
+import { tryJsonRequest } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -43,7 +44,7 @@ function CodeBlock({ code, title, dictionary }: { code: string; title: string; d
   return <div className="overflow-hidden rounded-xl border border-border bg-muted/30"><div className="flex items-center justify-between gap-3 border-b border-border bg-white px-4 py-2"><span className="text-sm font-semibold">{title}</span><Button type="button" variant="ghost" size="sm" onClick={copy}>{copied === "complete" ? <Check className="size-4" /> : <Copy className="size-4" />}{copied === "complete" ? dictionary.modelGateway.copied : dictionary.modelGateway.integration.copyCode}</Button></div><pre className="whitespace-pre-wrap break-words p-5 font-mono text-[14px] leading-7"><code>{code}</code></pre>{copied === "failed" && <p role="status" className="px-4 pb-3 text-sm text-destructive">{dictionary.modelGateway.copyFailed}</p>}</div>;
 }
 
-/** リランクの組み込みガイド、API仕様、本人のBearerによる試用を提供します。 */
+/** リランクの組み込みガイド、API仕様、選択した認証方式での試用を提供します。 */
 export function RerankPanel({ models, dictionary, locale, gatewayOrigin }: { models: RerankModel[]; dictionary: Dictionary; locale: Locale; gatewayOrigin: string | null }) {
   const fieldId = useFieldIds();
   const { scope, initialModel, rememberModel } = useModelSelection("rerank", models);
@@ -65,7 +66,6 @@ export function RerankPanel({ models, dictionary, locale, gatewayOrigin }: { mod
     if (selected) input.topN = Math.min(input.topN, selected.maxTopN, input.documents.length);
     rememberSettings("rerank", scope, input); store.setState({ input, result: null, failure: null, cancelled: false });
   }
-  /** 現在の所属で参照できるキー候補を読み直します。 */
   /** 入力を一度だけBFFへ送り、元文書との対応を検証した結果を表示します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -74,7 +74,7 @@ export function RerankPanel({ models, dictionary, locale, gatewayOrigin }: { mod
     store.setState({ loading: true, result: null, failure: null, cancelled: false, tab: "response" });
     try {
       const signal = controller.signal;
-      const response = await fetch("/api/models/rerank", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...parsed.data, ...authentication.credential }), signal });
+      const response = await fetch("/api/models/rerank", tryJsonRequest(authentication.credential, parsed.data, signal));
       const result = await readRerankResponse(response, signal);
       if (!controller.signal.aborted) store.setState({ loading: false, result });
     } catch (error) { if (!controller.signal.aborted) store.setState({ loading: false, failure: error instanceof ModelResponseError ? error.failure : { error: { code: "GenerationFailed" } } }); }
@@ -92,7 +92,7 @@ export function RerankPanel({ models, dictionary, locale, gatewayOrigin }: { mod
   return <ApiDocumentationLayout locale={locale} value={state.tab} onValueChange={(tab) => store.setState({ tab })} busy={state.loading}
     selection={<div className="max-w-xl space-y-2"><label htmlFor={fieldId("rerank-model")} className="block text-sm font-medium">{text.model}</label><Select value={model.id} disabled={state.loading} onValueChange={(value) => { const selected = models.find((entry) => entry.id === value); if (selected) { rememberModel({ id: selected.id }); updateInput({ modelId: selected.id, topN: Math.min(selected.maxTopN, state.input.documents.length) }); } }}><SelectTrigger id={fieldId("rerank-model")} className="w-full bg-white"><SelectValue /></SelectTrigger><SelectContent>{models.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.label}</SelectItem>)}</SelectContent></Select></div>}
     settings={<form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={() => store.setState({ result: null, failure: null, cancelled: false })} disabled={state.loading} />
 
       <div className="space-y-2"><label htmlFor={fieldId("rerank-query")} className="text-sm font-medium">{rerank.query}</label><Textarea id={fieldId("rerank-query")} rows={3} required maxLength={MAX_RERANK_TEXT_CHARACTERS} disabled={state.loading} value={state.input.query} onChange={(event) => updateInput({ query: event.target.value })} className="bg-white" /></div>
       <div className="space-y-4">{state.input.documents.map((document, index) => <div key={index} className="space-y-2"><div className="flex items-center justify-between gap-2"><label htmlFor={fieldId(`rerank-document-${index}`)} className="text-sm font-medium">{rerank.document} {index + 1}</label><Button type="button" size="sm" variant="ghost" disabled={state.loading || state.input.documents.length <= 1} aria-label={`${rerank.removeDocument} ${index + 1}`} onClick={() => updateInput({ documents: state.input.documents.filter((_, position) => position !== index) })}><Trash2 className="size-4" />{rerank.removeDocument}</Button></div><Textarea id={fieldId(`rerank-document-${index}`)} rows={3} required maxLength={MAX_RERANK_TEXT_CHARACTERS} disabled={state.loading} value={document} onChange={(event) => updateInput({ documents: state.input.documents.map((value, position) => position === index ? event.target.value : value) })} className="bg-white" /></div>)}<Button type="button" variant="outline" size="sm" disabled={state.loading || state.input.documents.length >= model.maxDocuments} onClick={() => updateInput({ documents: [...state.input.documents, ""] })}><Plus className="size-4" />{rerank.addDocument}</Button></div>

@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -160,4 +161,10 @@ test("MCP例は正しい呼び出し封筒と3種のクライアントを提供�
     const source = getPiiMcpIntegrationExample(language, PII_SAMPLE, "https://gateway.example.com");
     assert.match(source, /GATEWAY_ACCESS_TOKEN/); assert.match(source, /pii_redact_text/); assert.match(source, /tools\/pii-v1-mcp\/mcp/);
   }
+});
+
+test("MCPの初期化から終了までを手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies().deps;
+  await checkSubscriptionTrial(request().url, input, actor, context.fetch!,
+    (incoming, options) => handlePiiMcp(incoming, { ...context, ...options }), 5);
 });

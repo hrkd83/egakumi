@@ -1,7 +1,7 @@
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import "server-only";
 import { isAllowedPortalQuery } from "./portal-query.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 import { z } from "zod";
 import { apiAuthenticationFailure, resolveGatewayCredential, type GatewayCredential, assertGatewayCredential } from "./api-auth/gateway-credential.ts";
 import { getModelGatewayEnvironment } from "./model-gateway.ts";
@@ -40,7 +40,7 @@ export async function handlePiiMcp(request: Request, dependencies: PiiGatewayDep
   try { endpoint = getPiiMcpEndpoint((await (dependencies.readGatewayEnvironment ?? getModelGatewayEnvironment)()).origin); } catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, new URL(endpoint).origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, new URL(endpoint).origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -56,7 +56,7 @@ export async function handlePiiMcp(request: Request, dependencies: PiiGatewayDep
     await verifyCredential(credential);
     currentId = message.id ?? null;
     const response = await fetcher(endpoint, { method: "POST", redirect: "error", cache: "no-store", signal, headers: requestHeaders(), body: JSON.stringify(message) });
-    const id = response.headers.get("apim-request-id"); if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) requestId = id;
+    requestId = gatewayRequestId(response.headers, credential.value) ?? requestId;
     if (!response.ok) {
       await response.body?.cancel(); const retry = Number(response.headers.get("retry-after"));
       throw new PiiMcpTransportError(response.status, Number.isInteger(retry) && retry > 0 && retry <= 3600 ? retry : undefined);

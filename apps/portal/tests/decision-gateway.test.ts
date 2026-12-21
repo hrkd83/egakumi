@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
@@ -193,4 +194,10 @@ test("引用符付きキーが回答JSONの値や名前へ反射されても公�
 test("ブラウザーの応答検証も未知のエラー・壊れた成功データを受け付けない", async () => {
   await assert.rejects(() => readDecisionResponse(Response.json({ error: { code: accessToken } }, { status: 500 })), (error: unknown) => error instanceof Error && error.message === "GenerationFailed");
   await assert.rejects(() => readDecisionResponse(Response.json({ model: "broken" })));
+});
+
+test("判断を手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, input, actor, context.fetch!,
+    (incoming, options) => handleDecision(incoming, { ...context, ...options }));
 });

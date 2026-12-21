@@ -12,7 +12,7 @@ import { imageGenerationExecutionSchema, MAX_IMAGE_RESPONSE_BYTES } from "./imag
 import { parseImageGenerationResult } from "./image-response.ts";
 import type { ModelGatewayErrorCode, TextGenerationFailure } from "./model-request.ts";
 import type { ImageGenerationModel } from "./model-types.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
 const paths = { "image-generate": "/models/openai-images/v1/generations", "flux2-generate": "/models/blackforestlabs/v1/flux-2/generations" };
@@ -76,7 +76,7 @@ export async function handleImageGeneration(request: Request, dependencies: Imag
   } catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -87,8 +87,7 @@ export async function handleImageGeneration(request: Request, dependencies: Imag
   let requestId: string | undefined;
   try {
     const upstream = await (dependencies.fetch ?? globalThis.fetch)(new URL(model.path, origin), { method: "POST", redirect: "error", cache: "no-store", signal, body, headers: gatewayExecutionHeaders(getImageGenerationHeaders(), credential) });
-    const identifier = upstream.headers.get("apim-request-id");
-    if (identifier && /^[a-zA-Z0-9_-]{1,128}$/.test(identifier)) requestId = identifier;
+    requestId = gatewayRequestId(upstream.headers, credential.value);
     const details = requestId ? { requestId } : {};
     if (!upstream.ok) {
       void upstream.body?.cancel().catch(() => undefined);

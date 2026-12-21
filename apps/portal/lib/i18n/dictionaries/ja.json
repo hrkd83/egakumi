@@ -1,5 +1,9 @@
 {
   "connectionTest": {
+    "method": "試すときの認証方式",
+    "entra": "Entra アクセストークン",
+    "invalidKey": "購読キーから空白、改行、カンマを取り除き、1件だけ入力してください。",
+    "tryPrivacy": "この API に使えるキーを入力してください。キーはこの画面のメモリ内だけで使い、認証方式を切り替えると消去します。",
     "button": "購読キーをテスト",
     "title": "購読キーの接続テスト",
     "description": "接続先を選び、手元の購読キーで Gateway にリクエストを送信します。",
@@ -169,7 +173,7 @@
       "copyResponse": "受信内容をコピー",
       "contentType": "Content-Type",
       "parametersChanged": "設定を変更したため、前の応答をクリアしました。",
-      "previewNote": "Portalはサーバーから、本人のアクセストークンを付けて公開Gatewayを呼びます。"
+      "previewNote": "Portal は選択した認証方式で公開 Gateway を呼び出します。"
     },
     "errors": {
       "InvalidRequest": "入力内容とモデルの設定を確認してください。",
@@ -180,7 +184,7 @@
       "ApiAuthenticationRequired": "API試用に接続してください。再認証を求められた場合は、Portalと同じMicrosoftアカウントを使ってください。",
       "ApiAuthenticationBusy": "API認証を更新中です。完了後にもう一度実行してください。",
       "ApiAuthenticationUnavailable": "API認証を利用できません。接続設定を確認してください。",
-      "GatewayUnauthorized": "ゲートウェイで認可されませんでした。管理者にお問い合わせください。",
+      "GatewayUnauthorized": "Gateway が要求を拒否しました。選択した認証方式と、対象 API の利用権限を確認してください。",
       "RateLimitExceeded": "利用上限に達しました。少し待ってから再度お試しください。",
       "GatewayTimeout": "応答が時間内に返りませんでした。少し待ってから再度お試しください。",
       "GenerationFailed": "応答を取得できませんでした。少し待つか、別のモデルをお試しください。",

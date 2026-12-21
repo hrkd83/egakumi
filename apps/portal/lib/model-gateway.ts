@@ -11,7 +11,7 @@ import { buildTextGenerationRequest, getTextGenerationHeaders } from "./model-in
 import { textGenerationExecutionSchema, MODEL_MAX_UPSTREAM_JSON_BYTES } from "./model-request.ts";
 import { getPublicModelGatewayOrigin } from "./model-public-config.ts";
 import { relayModelStream } from "./model-stream.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 import type { ModelGatewayErrorCode, TextGenerationFailure, TextGenerationInput, TextGenerationResult } from "./model-request.ts";
 import type { TextGenerationModel } from "./model-types.ts";
 
@@ -103,12 +103,6 @@ function isOutputLimitFailure(value: unknown): boolean {
     && (!("param" in error) || error.param === null);
 }
 
-/** ログの突合に使う識別子だけを、長さと文字種を検証して取り出します。 */
-function requestId(headers: Headers): string | undefined {
-  const value = headers.get("apim-request-id");
-  return value && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
-}
-
 /**
  * 実モデル名と公開API形式で実行先を一意に選びます。
  * @remarks 形式の省略時はOpenAIのResponsesを優先し、それがなければ利用できるChatを使います。
@@ -167,7 +161,7 @@ function generationResult(value: unknown, model: TextGenerationModel, durationMs
 
 /**
  * ログイン済みの同一オリジン要求だけを、登録済みモデルのAPIM操作へ転送します。
- * @remarks Bearerと入力本文はログやエラーに出しません。自動再試行は二重課金を避けるため行いません。
+ * @remarks 認証情報と入力本文はログやエラーに出しません。自動再試行は二重課金を避けるため行いません。
  */
 export async function handleTextGeneration(request: Request, dependencies: ModelGenerationDependencies): Promise<Response> {
   let portalOrigin: string;
@@ -203,7 +197,7 @@ export async function handleTextGeneration(request: Request, dependencies: Model
   catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -220,7 +214,7 @@ export async function handleTextGeneration(request: Request, dependencies: Model
       headers: gatewayExecutionHeaders(getTextGenerationHeaders(input.stream), credential),
       body,
     });
-    identifier = requestId(upstream.headers);
+    identifier = gatewayRequestId(upstream.headers, credential.value);
     const details = identifier ? { requestId: identifier } : {};
     if (!upstream.ok) {
       if (upstream.status === 400 && upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "application/json") {
@@ -246,7 +240,7 @@ export async function handleTextGeneration(request: Request, dependencies: Model
       }
       return new Response(relayModelStream({
         body: upstream.body, operation: model.operationId, signal: watchGatewayCredential(credential, signal), timeoutSignal: timeout,
-        requestSignal: request.signal, abortUpstream: () => upstreamAbort.abort(), requestId: identifier, credential: credential.value,
+        requestSignal: request.signal, abortUpstream: () => upstreamAbort.abort(), requestId: identifier, credential: credential.value, authentication: input.authentication,
       }), { headers: {
         ...responseHeaders, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store, no-transform",
         ...(identifier ? { "apim-request-id": identifier } : {}),
