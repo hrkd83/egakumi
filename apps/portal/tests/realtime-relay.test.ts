@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { trialBearer } from "./helpers/trial-bearer.ts";
 import { createServer } from "node:http";
@@ -46,7 +47,8 @@ test("内部proofは未設定・改変・非ASCIIを拒否し、内部URLの符�
 test("Origin違い・Cookie欠如・query付きWSを、認可と通話生成の前に拒否する", async () => {
   let called = 0; const app = await fixture({ authorize: async () => { called++; return context; } });
   try {
-    for (const [url, headers] of [[app.url, { Origin: "https://other.invalid" }], [app.url, { Cookie: "" }], [`${app.url}?api-key=not-accepted`, {}]] as [string, Record<string, string>][]) {
+    for (const [url, headers] of [[app.url, { Origin: "https://other.invalid" }], [app.url, { Cookie: "" }], [`${app.url}?api-key=not-accepted`, {}],
+      [app.url, { "api-key": key }], [app.url, { Authorization: `Bearer ${key}` }]] as [string, Record<string, string>][]) {
       const ws = client(url, headers); const status = await new Promise<number>((finish) => { ws.on("unexpected-response", (_request, response) => { finish(response.statusCode ?? 0); response.destroy(); ws.terminate(); }); ws.on("error", () => undefined); });
       assert.equal(status, 403);
     }
@@ -116,4 +118,79 @@ test("ブラウザー切断とfront停止の両方で所有通信を取消し、
   const secretApp = await fixture({ runConversation: async (_model, _input, _endpoint, _key, _signal, emit) => { emit({ type: "transcript", role: "output", final: true, text: key }); } });
   try { const ws = client(secretApp.url); const values = collect(ws); await once(ws, "open"); ws.send(JSON.stringify(start)); await once(ws, "close"); assert.ok(!JSON.stringify(values).includes(key)); }
   finally { await secretApp.close(); }
+});
+
+// JSON にするとエスケープされる文字を含め、復号後の値の反射も検査します。
+const subscriptionKey = 'synthetic-realtime-"subscription"-key';
+const subscriptionStart = { ...start, authentication: "subscription", subscriptionKey };
+const subscriber = { ...actor, sessionId: randomUUID() };
+const subscriptionContext: RealtimeRelayContext = { actor: subscriber, model, authentication: "subscription",
+  gatewayOrigin: context.gatewayOrigin, portalOrigin: origin };
+
+test("購読キーと Bearer の混在や未選択を拒否し、接続開始後も認証方式を変更しない", async () => {
+  let authorizations = 0, sessions = 0;
+  const app = await fixture({
+    authorize: async (input) => { authorizations++; return input.authentication === "subscription" ? context : subscriptionContext; },
+    runConversation: async () => { sessions++; },
+  });
+  try {
+    for (const frame of [{ ...start, subscriptionKey }, { ...start, authentication: "subscription" },
+      { ...subscriptionStart, subscriptionKey: "" }, { ...subscriptionStart, subscriptionKey: "left,right" },
+      { ...subscriptionStart, subscriptionKey: "invalid\nheader" }, { ...subscriptionStart, bearer: key },
+      { ...start, authentication: undefined }, subscriptionStart, start]) {
+      const ws = client(app.url);
+      const values = collect(ws);
+      await once(ws, "open");
+      ws.send(JSON.stringify(frame));
+      await once(ws, "close");
+      assert.ok(values.some((event) => event.type === "error"));
+      assert.ok(!JSON.stringify(values).includes(subscriptionKey));
+    }
+    assert.equal(authorizations, 2);
+    assert.equal(sessions, 0);
+  } finally { await app.close(); }
+});
+
+for (const transport of ["websocket", "webrtc"] as const) test(`購読キーで ${transport} を中継し、内部本人確認と応答にキーを含めない`, async () => {
+  const selected = { ...model, transport };
+  let authorized = 0, upstream = 0;
+  const app = await fixture({
+    authorize: async (input) => {
+      assert.equal(input.authentication, "subscription");
+      assert.ok(!JSON.stringify(input).includes(subscriptionKey));
+      authorized++;
+      return { ...subscriptionContext, model: selected };
+    },
+    runConversation: async (_model, input, endpoint, credential, _signal, emit) => {
+      assert.deepEqual(input, { modelId: model.id, maxOutputTokens: 256 });
+      assert.ok(!endpoint.includes(subscriptionKey));
+      assert.equal(credential.bearer, undefined);
+      assert.equal(credential.value, subscriptionKey);
+      assert.deepEqual(credential.headers, { "api-key": subscriptionKey });
+      assert.deepEqual(credential.session, subscriber);
+      upstream++;
+      emit({ type: "transcript", role: "output", final: true, text: subscriptionKey });
+    },
+    runWebRtc: async (request, dependencies) => {
+      assert.ok(!request.url.includes(subscriptionKey));
+      assert.equal(request.headers.get("api-key"), subscriptionKey);
+      assert.equal(request.headers.has("authorization"), false);
+      assert.equal(dependencies.resolveBearer, undefined);
+      assert.deepEqual(await dependencies.readSession(), subscriber);
+      assert.ok(!(await request.text()).includes(subscriptionKey));
+      upstream++;
+      return new Response(`data: ${JSON.stringify({ type: "transcript", role: "output", final: true, text: subscriptionKey })}\n\n`);
+    },
+  });
+  try {
+    const ws = client(app.url);
+    const values = collect(ws);
+    await once(ws, "open");
+    ws.send(JSON.stringify({ ...subscriptionStart, ...(transport === "webrtc" ? { sdp: "synthetic-audio-sdp-offer" } : {}) }));
+    await once(ws, "close");
+    assert.equal(authorized, 1);
+    assert.equal(upstream, 1);
+    assert.ok(!JSON.stringify(values).includes(subscriptionKey));
+    assert.ok(values.some((event) => event.type === "error"));
+  } finally { await app.close(); }
 });

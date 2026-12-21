@@ -2,6 +2,7 @@ import type { Locale } from "./config.ts";
 
 /** 文書解析のモデル選択、ファイル入力と結果表示に使う日本語文言です。 */
 const ja = {
+  pendingKey: "この解析結果を確認するには、同じタブで同じ購読キーを使ってください。認証方式やキーを変更すると、この画面からは確認を再開できません。",
   title: "Document Analysis", intro: "PDFや画像の文字を読み取り、Layoutモデルでは段落・表・文書の構造も抽出します。ファイルを選んで実際の解析結果を確認できます。",
   model: "解析モデル", read: "Read — 文字の読み取り（OCR）", layout: "Layout — 文字・表・文書構造",
   readHelp: "印刷文字・手書き文字とページ上の配置を読み取ります。", layoutHelp: "OCRに加えて、段落・表など文書の構造を取得します。検出内容は文書により異なります。",
@@ -19,6 +20,7 @@ const ja = {
 };
 export type DocumentAnalysisDictionary = typeof ja;
 const en: DocumentAnalysisDictionary = {
+  pendingKey: "Keep this tab open and use the same subscription key to check the result. Changing the key or sign-in method clears the reference to this analysis.",
   title: "Document Analysis", intro: "Read text from PDF files and images. The Layout model also extracts paragraphs, tables, and document structure. Choose a file to inspect a real analysis result.",
   model: "Analysis model", read: "Read — OCR text extraction", layout: "Layout — Text, tables, and structure", readHelp: "Extracts printed and handwritten text with its page placement.", layoutHelp: "Adds paragraphs and tables to OCR. Detected structures depend on the document.",
   file: "Document to analyze", chooseFile: "Choose a file", fileHelp: "PDF / JPEG / PNG / TIFF / BMP / HEIF / DOCX / XLSX / PPTX / HTML · Up to provider and transport limits. URLs are not accepted. All pages are analyzed without truncation.", limits: "Files follow the Azure Document Intelligence 500 MB maximum and transport limits. Accepted capacity and page counts also depend on your Azure pricing tier.",

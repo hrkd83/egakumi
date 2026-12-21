@@ -2,7 +2,7 @@
 
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
-import { waitForDocumentAnalysis, type DocumentAnalysisPending } from "@/lib/document-analysis-client";
+import { submitDocumentAnalysis, waitForDocumentAnalysis, type DocumentAnalysisPending } from "@/lib/document-analysis-client";
 import { useFieldIds } from "@/lib/use-field-ids";
 import { deactivatePanelRequest } from "@/lib/panel-request-lifecycle";
 
@@ -44,11 +44,17 @@ export function DocumentAnalysisPanel({ locale, dictionary, gatewayOrigin }: { l
   const authentication = useTryAuthentication();
   const origin = gatewayOrigin ?? "https://gateway.example.com";
   useEffect(() => () => deactivatePanelRequest(request, (pending) => store.setState({ loading: false, ...(pending ? { cancelled: true } : {}) })), [store]);
+  useEffect(() => authentication.store.subscribe((selection, previous) => {
+    if (selection.revision === previous.revision) return;
+    request.current?.abort();
+    request.current = null;
+    store.setState({ loading: false, pending: null, result: null, failure: null, cancelled: false });
+  }), [authentication.store, store]);
 
   /** 条件を変えたときに以前の解析を消し、別文書の結果との混同を防ぎます。 */
   function update(patch: Partial<DocumentState>) { store.setState({ result: null, failure: null, cancelled: false, pending: null, ...patch }); }
 
-  /** ファイルを送る直前に形式を確認し、秘密値を含めずBFFへ渡します。 */
+  /** 選択した認証方式を、文書の送信から状態確認まで固定します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current || !state.file && !state.pending || !authentication.credential || !gatewayOrigin) return;
@@ -56,13 +62,8 @@ export function DocumentAnalysisPanel({ locale, dictionary, gatewayOrigin }: { l
     store.setState({ loading: true, cancelled: false, failure: null, result: null });
     try {
       const signal = controller.signal;
-      let response: Response;
-      if (state.pending) response = Response.json(state.pending, { status: 202 });
-      else {
-        signal.throwIfAborted();
-        const query = new URLSearchParams({ model: state.model, ...authentication.credential });
-        response = await fetch(`/api/tools/documents?${query}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": state.file!.type }, body: state.file!, signal });
-      }
+      const response = state.pending ? Response.json(state.pending, { status: 202 })
+        : await submitDocumentAnalysis(state.file!, state.model, authentication.credential, signal);
       const result = await waitForDocumentAnalysis(response, state.model, authentication.credential, signal, { onPending: (pending) => { if (!signal.aborted) store.setState({ pending }); } });
       if (!controller.signal.aborted) store.setState({ loading: false, pending: null, result });
     } catch (error) {
@@ -75,6 +76,8 @@ export function DocumentAnalysisPanel({ locale, dictionary, gatewayOrigin }: { l
   }
 
   const settings = <form onSubmit={execute} className="space-y-5">
+    {state.pending && authentication.selection.authentication === "subscription" &&
+      <p className="text-sm leading-7 text-muted-foreground">{text.pendingKey}</p>}
     <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} onDisconnect={() => update({})} />
     <div className="space-y-3"><label htmlFor={formId("document-file")} className="block text-sm font-medium">{text.file}</label><Input id={formId("document-file")} type="file" accept={DOCUMENT_MEDIA_TYPES.join(",")} disabled={state.loading} aria-describedby={formId("document-file-help")} onChange={(event) => {
       const file = event.target.files?.[0] ?? null;

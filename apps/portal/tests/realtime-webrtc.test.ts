@@ -423,3 +423,187 @@ test("Bearerのv4所有チケットでobserverを開き、同じ本人の固定h
   const serialized = JSON.stringify(emitted);
   assert.ok(!serialized.includes(access) && !serialized.includes(signedTicket));
 });
+
+const subscriptionKey = "synthetic-subscription-key-for-realtime";
+const subscriptionSession = { ...actor, sessionId: "11111111-1111-4111-8111-111111111111" };
+const subscriptionHandle = "s".repeat(43);
+const keyHeaders = { "api-key": subscriptionKey };
+const mode = { authentication: "subscription" };
+
+/** 購読で作成した通話用の v3 チケットを模した合成値です。 */
+function subscriptionTicket(extra: Record<string, unknown> = {}): string {
+  const subscriptionId = randomUUID();
+  const payload = { v: 3, subscriptionId, callerId: `subscription:${subscriptionId}`, callId,
+    exp: Math.floor(Date.now() / 1000) + 580, ...extra };
+  return `${Buffer.from(JSON.stringify(payload)).toString("base64url")}.synthetic-signature`;
+}
+
+/** SQL ストアを置き換え、同一セッション・キーの検証と停止の重複抑止を再現します。 */
+function subscriptionFixture() {
+  const ownership = subscriptionTicket();
+  let state: unknown, confirmed = false;
+  const calls = { bearer: 0, create: 0, observer: 0, hangup: 0, automatic: 0, retry: 0 };
+  const context = dependencies({
+    readSession: async () => subscriptionSession,
+    resolveBearer: async () => { calls.bearer++; throw new Error("Unexpected Bearer"); },
+    subscriptionOperations: {
+      sealOperation: async (session, value, kind, data, expiresAt) => {
+        assert.deepEqual(session, subscriptionSession);
+        assert.equal(value, subscriptionKey);
+        assert.equal(kind, "realtime");
+        assert.ok(!JSON.stringify(data).includes(subscriptionKey));
+        assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 590_000);
+        state = data;
+        return subscriptionHandle;
+      },
+      openOperation: async (session, value, kind, handle) => {
+        assert.deepEqual(session, subscriptionSession);
+        assert.equal(value, subscriptionKey);
+        assert.equal(kind, "realtime");
+        assert.equal(handle, subscriptionHandle);
+        return state;
+      },
+      stopRealtimeCall: async (session, value, handle, send, options) => {
+        assert.deepEqual(session, subscriptionSession);
+        assert.equal(value, subscriptionKey);
+        assert.equal(handle, subscriptionHandle);
+        if (options?.cleanup) calls.automatic++; else calls.retry++;
+        confirmed ||= await send();
+        return confirmed;
+      },
+    },
+    fetch: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("api-key"), subscriptionKey);
+      assert.equal(headers.has("authorization"), false);
+      assert.equal(init?.redirect, "error");
+      assert.ok(!String(url).includes(subscriptionKey));
+      if (String(url).endsWith("/hangup")) {
+        assert.equal(String(url), gatewayOrigin + `/models/openai-realtime/v1/calls/${callId}/hangup`);
+        assert.equal(headers.get("X-Core-Call-Ticket"), ownership);
+        assert.equal(init?.body, "{}");
+        assert.equal(init?.signal?.aborted, false);
+        calls.hangup++;
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(String(url), gatewayOrigin + realtime.path);
+      assert.equal(headers.has("X-Core-Call-Ticket"), false);
+      assert.deepEqual(JSON.parse(String(init?.body)), { sdp });
+      calls.create++;
+      return new Response(sdp, { status: 201, headers: {
+        "Content-Type": "application/sdp", "X-Core-Call-Id": callId, "X-Core-Call-Ticket": ownership,
+      } });
+    },
+    connectWebSocket: async (url, headers) => {
+      assert.equal(url, gatewayOrigin.replace("https:", "wss:") + realtime.observer!.path + "?call_id=" + callId);
+      assert.deepEqual(headers, { ...keyHeaders, "X-Core-Call-Ticket": ownership });
+      calls.observer++;
+      return socket([]);
+    },
+  });
+  return { context, calls, ownership };
+}
+
+/** 購読による停止はキーを HTTP ヘッダーにだけ載せます。 */
+function subscriptionStop(body: Record<string, unknown> = {}, headers: Record<string, string> = keyHeaders): Request {
+  return new Request(`${portalOrigin}/api/models/realtime/stop`, { method: "POST", headers: {
+    origin: portalOrigin, "Content-Type": "application/json", ...headers,
+  }, body: JSON.stringify({ handle: `rs.${subscriptionHandle}`, ...mode, ...body }) });
+}
+
+test("購読キーで v3 通話を作成・観測・停止し、再確認で確認済みの停止を再送しない", async () => {
+  const { context, calls, ownership } = subscriptionFixture();
+  const output = await events(await handleRealtimeWebRtc(request(realtime, mode, keyHeaders), context));
+  assert.ok(output.some((event) => event.type === "answer" && event.handle === `rs.${subscriptionHandle}`));
+  assert.ok(output.some((event) => event.type === "complete" && event.stopStatus === "confirmed"));
+  for (const secret of [subscriptionKey, ownership, callId, subscriptionSession.sessionId]) assert.ok(!JSON.stringify(output).includes(secret));
+  const response = await handleRealtimeStop(subscriptionStop(), context);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { stopStatus: "confirmed" });
+  assert.deepEqual(calls, { bearer: 0, create: 1, observer: 1, hangup: 1, automatic: 1, retry: 1 });
+});
+
+test("停止未確認時も同じセッションと購読キーに限り再試行でき、方式の取り違えでは上流へ進まない", async () => {
+  const { context, calls } = subscriptionFixture();
+  const send = context.fetch!;
+  context.fetch = async (url, init) => String(url).endsWith("/hangup") ? new Response(null, { status: 503 }) : send(url, init);
+  const output = await events(await handleRealtimeWebRtc(request(realtime, mode, keyHeaders), context));
+  assert.ok(output.some((event) => event.type === "complete" && event.stopStatus === "unconfirmed" && event.handle === `rs.${subscriptionHandle}`));
+  context.fetch = send;
+  for (const invalid of [
+    subscriptionStop({}, {}), subscriptionStop({}, { "api-key": randomUUID() }),
+    subscriptionStop({}, { ...keyHeaders, Authorization: "Bearer synthetic" }),
+    subscriptionStop({ authentication: "bearer" }, {}), subscriptionStop({ authentication: undefined }, {}),
+    subscriptionStop({ handle: `r2.${subscriptionHandle}` }), subscriptionStop({ handle: "rs." + "x".repeat(43) }),
+    subscriptionStop({ subscriptionKey }),
+  ]) assert.equal((await handleRealtimeStop(invalid, context)).status, 400);
+  assert.equal((await handleRealtimeStop(subscriptionStop(), { ...context, readSession: async () => null })).status, 401);
+  assert.equal((await handleRealtimeStop(subscriptionStop(), { ...context, readSession: async () => ({ ...subscriptionSession, sessionId: "other" }) })).status, 400);
+  assert.equal(calls.hangup, 0);
+  assert.equal((await handleRealtimeStop(subscriptionStop(), context)).status, 200);
+  assert.equal(calls.hangup, 1);
+  assert.equal(calls.bearer, 0);
+});
+
+test("購読キーがない・混在・ログアウトの開始を拒否し、Bearer で代行しない", async () => {
+  const { context, calls } = subscriptionFixture();
+  for (const invalid of [request(realtime, mode), request(realtime, {}, keyHeaders),
+    request(realtime, mode, { ...keyHeaders, authorization: "Bearer synthetic" }),
+    request(realtime, { ...mode, subscriptionKey }, keyHeaders)]) {
+    assert.equal((await handleRealtimeWebRtc(invalid, context)).status, 400);
+  }
+  assert.equal((await handleRealtimeWebRtc(request(realtime, mode, keyHeaders), { ...context, readSession: async () => null })).status, 401);
+  assert.equal(calls.bearer + calls.create + calls.observer + calls.hangup, 0);
+});
+
+test("購読の所有チケットは v3 と購読の整合性を要し、v4 や期限切れの通話を操作しない", async () => {
+  for (const invalid of [ticket(), subscriptionTicket({ callerId: "subscription:other" }),
+    subscriptionTicket({ subscriptionId: "", callerId: "subscription:" }), subscriptionTicket({ exp: 1 })]) {
+    const { context, calls } = subscriptionFixture();
+    const send = context.fetch!;
+    context.fetch = async (url, init) => {
+      const response = await send(url, init);
+      response.headers.set("X-Core-Call-Ticket", invalid);
+      return response;
+    };
+    const output = await events(await handleRealtimeWebRtc(request(realtime, mode, keyHeaders), context));
+    assert.equal(calls.create, 1);
+    assert.equal(calls.bearer + calls.observer + calls.automatic, 0);
+    assert.ok(!output.some((event) => event.type === "answer"));
+    assert.ok(!JSON.stringify(output).includes(invalid));
+  }
+});
+
+test("購読で作成した通話は参照の保存失敗時にも回収し、チケットをブラウザーに返さない", async () => {
+  const { context, calls, ownership } = subscriptionFixture();
+  context.subscriptionOperations!.sealOperation = async () => { throw new Error(subscriptionKey); };
+  const output = await events(await handleRealtimeWebRtc(request(realtime, mode, keyHeaders), context));
+  assert.equal(calls.hangup, 1);
+  assert.equal(calls.observer + calls.bearer, 0);
+  assert.ok(output.some((event) => event.type === "error"));
+  assert.ok(!JSON.stringify(output).includes(ownership));
+  assert.ok(!JSON.stringify(output).includes(subscriptionKey));
+});
+
+test("Live の HTTP と Voice Live の WSS も購読キーだけで SDP を交換する", async () => {
+  const { context, calls } = subscriptionFixture();
+  context.fetch = async (url, init) => {
+    assert.equal(String(url), gatewayOrigin + live.path);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("api-key"), subscriptionKey);
+    assert.equal(headers.has("authorization"), false);
+    assert.ok(!String(init?.body).includes(subscriptionKey));
+    return Response.json({ sessionId: "synthetic", sdp });
+  };
+  context.connectWebSocket = async (url, headers) => {
+    assert.equal(url, gatewayOrigin.replace("https:", "wss:") + voice.path);
+    assert.deepEqual(headers, keyHeaders);
+    return socket([{ type: "rtc.call.sdp.created", sdp_answer: sdp }]);
+  };
+  for (const model of [live, voice]) {
+    const output = await events(await handleRealtimeWebRtc(request(model, mode, keyHeaders), context));
+    assert.ok(output.some((event) => event.type === "answer" && event.sdp === sdp));
+    assert.ok(!JSON.stringify(output).includes(subscriptionKey));
+  }
+  assert.equal(calls.bearer + calls.automatic, 0);
+});

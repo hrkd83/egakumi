@@ -4,7 +4,8 @@ import { z } from "zod";
 import { containsModelCredential } from "./model-credential.ts";
 import { apiAuthenticationFailure, resolveGatewayCredential, type GatewayActor, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import { getPortalApiAuthentication, type PortalApiAuthentication, type PortalBearer } from "./api-auth/service.ts";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields, type TryAuthentication } from "./api-auth/try-credential.ts";
+import { getSubscriptionOperationStore, type SubscriptionOperationStore } from "./api-auth/subscription-operation-store.ts";
 import { getPublicModelGatewayOrigin } from "./model-public-config.ts";
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import { documentOperationStateSchema, type DocumentOperationState } from "./document-operation-handle.ts";
@@ -12,7 +13,7 @@ import { DOCUMENT_MEDIA_TYPES, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_RESULT_BYTES, do
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
 const pollInput = z.strictObject({ handle: z.string().regex(/^[A-Za-z0-9_-]{40,16000}$/) });
-const pollInputSchema = pollInput.extend(tryBearerFields);
+const pollInputSchema = pollInput.extend(tryAuthenticationFields);
 const acceptedSchema = z.object(documentOperationStateSchema.shape).omit({ startedAt: true }).extend({ status: z.literal("running"), requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional() });
 const gatewayErrors: Record<string, { code: DocumentAnalysisErrorCode; status: number }> = {
   DocumentInvalidInput: { code: "InvalidRequest", status: 400 }, DocumentInputTooLarge: { code: "DocumentTooLarge", status: 413 },
@@ -24,8 +25,9 @@ const gatewayErrors: Record<string, { code: DocumentAnalysisErrorCode; status: n
 /** 文書解析の認証・本人への操作参照の束縛・上流通信の境界です。 */
 export type DocumentAnalysisDependencies = {
   readSession: () => Promise<GatewayActor | null>; readPortalOrigin: () => string;
-  readGatewayEnvironment?: () => Promise<{ origin: string }>;
+  readGatewayEnvironment?: () => Promise<{ origin: string; keyHeader?: string }>;
   bearerOperations?: Pick<PortalApiAuthentication, "sealOperation" | "openOperation">;
+  subscriptionOperations?: Pick<SubscriptionOperationStore, "sealOperation" | "openOperation">;
   resolveBearer?: () => Promise<PortalBearer>;
   fetch?: typeof globalThis.fetch; timeoutMs?: number;
 };
@@ -56,18 +58,21 @@ async function authenticated(request: Request, dependencies: DocumentAnalysisDep
 }
 
 /** 接続先は構成済みHTTPS originに限り、ジョブの入力値で変更させません。 */
-async function gatewayOrigin(dependencies: DocumentAnalysisDependencies): Promise<string> {
-  const value = dependencies.readGatewayEnvironment ? (await dependencies.readGatewayEnvironment()).origin : getPublicModelGatewayOrigin();
+async function gatewayEnvironment(dependencies: DocumentAnalysisDependencies) {
+  const configured = await dependencies.readGatewayEnvironment?.();
+  const value = configured ? configured.origin : getPublicModelGatewayOrigin();
   const url = new URL(value ?? "");
   if (url.protocol !== "https:" || url.origin !== value || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Invalid gateway origin");
-  return url.origin;
+  return { origin: url.origin, keyHeader: configured?.keyHeader };
 }
 
-/** 本人のBearerを取得し、固定されたGatewayだけで使います。 */
-async function getCredential(request: Request, actor: GatewayActor, origin: string,
-  dependencies: DocumentAnalysisDependencies): Promise<GatewayCredential | Response> {
+/** 購読キーを使う場合も、本人とPortalセッションを送信前に確定します。 */
+async function getCredential(request: Request, actor: GatewayActor, gateway: Awaited<ReturnType<typeof gatewayEnvironment>>,
+  authentication: TryAuthentication, dependencies: DocumentAnalysisDependencies): Promise<GatewayCredential | Response> {
   try {
-    return await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer);
+    const credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer, authentication, gateway.keyHeader);
+    if (!credential.bearer && !credential.session) return failure("AuthenticationRequired", 401);
+    return credential;
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -77,7 +82,8 @@ async function getCredential(request: Request, actor: GatewayActor, origin: stri
 
 /** Gatewayの受付と完了結果を検証し、操作チケットを本人専用handleへ封印します。 */
 async function gatewayResponse(response: Response, context: { model: "prebuilt-read" | "prebuilt-layout"; startedAt: number; credential: GatewayCredential; signal: AbortSignal; dependencies: DocumentAnalysisDependencies; state?: DocumentOperationState; handle?: string }): Promise<Response> {
-  const id = response.headers.get("apim-request-id"); const requestId = id && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : undefined;
+  const id = response.headers.get("apim-request-id");
+  const requestId = id && /^[A-Za-z0-9_-]{1,128}$/.test(id) && !id.includes(context.credential.value) ? id : undefined;
   const details = requestId ? { requestId } : {};
   if (!response.ok) {
     let code = "";
@@ -95,15 +101,22 @@ async function gatewayResponse(response: Response, context: { model: "prebuilt-r
   if (Number(response.headers.get("content-length") ?? 0) > MAX_DOCUMENT_RESULT_BYTES) { await response.body?.cancel(); return failure("DocumentResultTooLarge", 502, details); }
   const raw = new TextDecoder("utf-8", { fatal: true }).decode(await readDocumentBody(response.body, MAX_DOCUMENT_RESULT_BYTES, context.signal));
   const value: unknown = JSON.parse(raw);
-  if (containsModelCredential(value, context.credential.value, raw)) throw new Error("Credential reflection");
+  if (containsModelCredential(value, context.credential.value, raw) ||
+    (context.state && containsModelCredential(value, context.state.ticket, raw))) throw new Error("Credential reflection");
   if (response.status === 202) {
     let state = context.state; let handle = context.handle;
     if (!state) {
       const accepted = acceptedSchema.parse(value);
       if (accepted.model !== context.model || Date.parse(accepted.expiresAt) <= Date.now()) throw new Error("Invalid document operation");
       state = documentOperationStateSchema.parse({ operationId: accepted.operationId, model: accepted.model, statusPath: accepted.statusPath, ticket: accepted.ticket, expiresAt: accepted.expiresAt, startedAt: context.startedAt });
-      handle = await (context.dependencies.bearerOperations ?? getPortalApiAuthentication())
-        .sealOperation(context.credential.bearer, "document", state.operationId, state, Date.parse(state.expiresAt));
+      const { credential, dependencies } = context;
+      if (credential.bearer) {
+        handle = await (dependencies.bearerOperations ?? getPortalApiAuthentication())
+          .sealOperation(credential.bearer, "document", state.operationId, state, Date.parse(state.expiresAt));
+      } else if (credential.session) {
+        handle = await (dependencies.subscriptionOperations ?? getSubscriptionOperationStore())
+          .sealOperation(credential.session, credential.value, "document", state, Date.parse(state.expiresAt));
+      } else return failure("AuthenticationRequired", 401);
     } else {
       const active = z.object({ operationId: z.uuid(), model: z.enum(["prebuilt-read", "prebuilt-layout"]), status: z.literal("running"), requestId: z.string().optional() }).strict().parse(value);
       if (active.operationId !== state.operationId || active.model !== state.model) throw new Error("Mismatched document operation");
@@ -151,7 +164,7 @@ function documentUploadStream(body: ReadableStream<Uint8Array>, mediaType: strin
   return { stream, state, cancel };
 }
 
-/** raw fileの本文を、本人のBearerで一度だけ転送します。元文書をメモリーへ集約しません。 */
+/** 選んだ認証方式でraw fileを一度だけ転送し、元文書をメモリーへ集約しません。 */
 async function handleRawDocument(request: Request, dependencies: DocumentAnalysisDependencies, actor: GatewayActor, mediaType: string): Promise<Response> {
   const url = new URL(request.url); let input: ReturnType<typeof documentAnalysisInputSchema.parse>;
   try {
@@ -162,8 +175,9 @@ async function handleRawDocument(request: Request, dependencies: DocumentAnalysi
   const length = request.headers.get("content-length");
   if (length !== null && (!Number.isSafeInteger(Number(length)) || Number(length) <= 0)) return failure("InvalidRequest", 400);
   if (Number(length ?? 0) > MAX_DOCUMENT_BYTES) return failure("DocumentTooLarge", 413);
-  let endpoint: string; try { endpoint = getDocumentAnalysisEndpoint(await gatewayOrigin(dependencies), input.model); } catch { return failure("GatewayNotConfigured", 503); }
-  const credential = await getCredential(request, actor, new URL(endpoint).origin, dependencies);
+  let gateway; try { gateway = await gatewayEnvironment(dependencies); } catch { return failure("GatewayNotConfigured", 503); }
+  const endpoint = getDocumentAnalysisEndpoint(gateway.origin, input.model);
+  const credential = await getCredential(request, actor, gateway, input.authentication, dependencies);
   if (credential instanceof Response) return credential;
   const timeout = modelDeadline(dependencies.timeoutMs); const signal = AbortSignal.any([request.signal, timeout]);
   const upload = documentUploadStream(request.body, mediaType, signal);
@@ -200,9 +214,9 @@ export async function handleDocumentAnalysis(request: Request, dependencies: Doc
     bytes = new Uint8Array(await file.arrayBuffer());
     try { mediaType = inspectDocument(bytes, file.type); } catch { return failure("UnsupportedDocument", 400); }
   } catch (error) { return request.signal.aborted ? failure("RequestCancelled", 499) : failure(error instanceof RangeError ? "DocumentTooLarge" : "InvalidRequest", error instanceof RangeError ? 413 : 400); }
-  let endpoint: string;
-  try { endpoint = getDocumentAnalysisEndpoint(await gatewayOrigin(dependencies), input.model); } catch { return failure("GatewayNotConfigured", 503); }
-  const credential = await getCredential(request, actor, new URL(endpoint).origin, dependencies);
+  let gateway; try { gateway = await gatewayEnvironment(dependencies); } catch { return failure("GatewayNotConfigured", 503); }
+  const endpoint = getDocumentAnalysisEndpoint(gateway.origin, input.model);
+  const credential = await getCredential(request, actor, gateway, input.authentication, dependencies);
   if (credential instanceof Response) return credential;
   const timeout = modelDeadline(dependencies.timeoutMs); const signal = AbortSignal.any([request.signal, timeout]);
   try {
@@ -212,7 +226,7 @@ export async function handleDocumentAnalysis(request: Request, dependencies: Doc
   } catch (error) { return failure(request.signal.aborted ? "RequestCancelled" : timeout.aborted ? "DocumentAnalysisTimeout" : error instanceof RangeError ? "DocumentResultTooLarge" : "DocumentAnalysisFailed", request.signal.aborted ? 499 : timeout.aborted ? 504 : 502); }
 }
 
-/** 各状態確認で本人とBearer認可を再確認し、封印した固定パスだけをGatewayへ照会します。 */
+/** 各状態確認で本人と開始時の認証方式を照合し、封印した固定パスだけをGatewayへ照会します。 */
 export async function handleDocumentAnalysisStatus(request: Request, dependencies: DocumentAnalysisDependencies): Promise<Response> {
   const actor = await authenticated(request, dependencies); if (actor instanceof Response) return actor;
   if (request.signal.aborted) return failure("RequestCancelled", 499);
@@ -221,17 +235,22 @@ export async function handleDocumentAnalysisStatus(request: Request, dependencie
   try {
     input = pollInputSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readDocumentBody(request.body, 32_768, request.signal))));
   } catch { return failure("DocumentOperationUnavailable", 403); }
-  let origin: string; try { origin = await gatewayOrigin(dependencies); } catch { return failure("GatewayNotConfigured", 503); }
-  const credential = await getCredential(request, actor, origin, dependencies);
+  let gateway; try { gateway = await gatewayEnvironment(dependencies); } catch { return failure("GatewayNotConfigured", 503); }
+  const credential = await getCredential(request, actor, gateway, input.authentication, dependencies);
   if (credential instanceof Response) return credential;
   try {
-    state = documentOperationStateSchema.parse(await (dependencies.bearerOperations ?? getPortalApiAuthentication())
-      .openOperation(credential.bearer, "document", input.handle));
+    if (credential.bearer) {
+      state = documentOperationStateSchema.parse(await (dependencies.bearerOperations ?? getPortalApiAuthentication())
+        .openOperation(credential.bearer, "document", input.handle));
+    } else if (credential.session) {
+      state = documentOperationStateSchema.parse(await (dependencies.subscriptionOperations ?? getSubscriptionOperationStore())
+        .openOperation(credential.session, credential.value, "document", input.handle));
+    } else return failure("AuthenticationRequired", 401);
     if (Date.parse(state.expiresAt) <= Date.now()) return failure("DocumentOperationExpired", 410);
   } catch { return failure("DocumentOperationUnavailable", 403); }
   const timeout = modelDeadline(dependencies.timeoutMs); const signal = AbortSignal.any([request.signal, timeout]);
   try {
-    const response = await (dependencies.fetch ?? globalThis.fetch)(new URL(state.statusPath, origin), { method: "GET", redirect: "error", cache: "no-store", signal, headers: { Accept: "application/json", ...credential.headers, "X-Core-Document-Ticket": state.ticket } });
+    const response = await (dependencies.fetch ?? globalThis.fetch)(new URL(state.statusPath, gateway.origin), { method: "GET", redirect: "error", cache: "no-store", signal, headers: { Accept: "application/json", ...credential.headers, "X-Core-Document-Ticket": state.ticket } });
     return await gatewayResponse(response, { model: state.model, startedAt: state.startedAt, credential, signal, dependencies, state, handle: input.handle });
   } catch { return failure(request.signal.aborted ? "RequestCancelled" : timeout.aborted ? "DocumentAnalysisTimeout" : "DocumentAnalysisFailed", request.signal.aborted ? 499 : timeout.aborted ? 504 : 502); }
 }

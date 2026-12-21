@@ -12,6 +12,7 @@ import type { RealtimeModel } from "../lib/model-types.ts";
 const portalOrigin = "https://portal.example.invalid", gatewayOrigin = "https://gateway.example.invalid";
 const proof = "a".repeat(64), key = "synthetic-internal-realtime-bearer";
 const actor = { tenantId: randomUUID(), objectId: randomUUID() };
+const sessionId = randomUUID();
 const bearer = trialBearer(key, actor);
 const websocket: RealtimeModel = { id: "synthetic-realtime-ws", label: "Synthetic Realtime", providerId: "openai", provider: "OpenAI",
   family: "realtime", transport: "websocket", apiId: "openai-realtime-ws-v1", operationId: "invoke",
@@ -21,7 +22,7 @@ const webrtc: RealtimeModel = { ...websocket, id: "synthetic-realtime-rtc", tran
   observer: { apiId: "openai-realtime-observer-v1", path: "/models/openai-realtime/v1/observer/" } };
 const start = { type: "start", modelId: websocket.id, authentication: "bearer", maxOutputTokens: 16 };
 
-type Session = { user: { entraTenantId: string; entraObjectId: string; name: string; email: string } } | null;
+type Session = { session: { id: string }; user: { entraTenantId: string; entraObjectId: string; name: string; email: string } } | null;
 type BearerCall = { actor: GatewayActor; origin: string };
 type SessionCall = { headers: Headers; query: { disableCookieCache: boolean; disableRefresh: boolean } };
 
@@ -88,7 +89,7 @@ async function routeFixture() {
     bridge,
     reset() {
       bridge.headers = new Headers(); bridge.connectionCalls = 0; bridge.sessionCalls = []; bridge.bearerCalls = [];
-      bridge.session = { user: { entraTenantId: actor.tenantId, entraObjectId: actor.objectId, name: "Synthetic account", email: "account@example.invalid" } };
+      bridge.session = { session: { id: sessionId }, user: { entraTenantId: actor.tenantId, entraObjectId: actor.objectId, name: "Synthetic account", email: "account@example.invalid" } };
       bridge.sessionError = false; bridge.models = [websocket, webrtc]; bridge.authorize = async () => bearer;
       process.env.PORTAL_REALTIME_INTERNAL_PROOF = proof; process.env.PORTAL_GATEWAY_URL = gatewayOrigin;
     },
@@ -142,8 +143,8 @@ test("内部Realtime認可の実POST配線をRequestから検証し、外部認�
     await t.test("実本人抽出はCookieのない申告・期限切れ・別tenantを拒否し、SQL障害を成功にしない", async () => {
       f.reset(); await emptyFailure(await f.post(request(undefined, { Cookie: "", "X-Entra-Object-Id": randomUUID() })), 401);
       assert.equal(f.bridge.sessionCalls.length, 0);
-      for (const session of [null, { user: { entraTenantId: randomUUID(), entraObjectId: actor.objectId, name: "Other", email: "other@example.invalid" } },
-        { user: { entraTenantId: actor.tenantId, entraObjectId: "", name: "Missing", email: "missing@example.invalid" } }]) {
+      for (const session of [null, { session: { id: sessionId }, user: { entraTenantId: randomUUID(), entraObjectId: actor.objectId, name: "Other", email: "other@example.invalid" } },
+        { session: { id: sessionId }, user: { entraTenantId: actor.tenantId, entraObjectId: "", name: "Missing", email: "missing@example.invalid" } }]) {
         f.reset(); f.bridge.session = session; await emptyFailure(await f.post(request()), 401); assert.equal(f.bridge.bearerCalls.length, 0);
       }
       f.reset(); f.bridge.sessionError = true; await emptyFailure(await f.post(request()), 503); assert.equal(f.bridge.bearerCalls.length, 0);
@@ -187,6 +188,27 @@ test("内部Realtime認可の実POST配線をRequestから検証し、外部認�
         assert.equal(f.bridge.bearerCalls.length, 1);
         assert.equal(f.bridge.bearerCalls[0].actor.objectId, actor.objectId);
         assert.equal(f.bridge.bearerCalls[0].origin, gatewayOrigin);
+      }
+    });
+    await t.test("購読キーの開始では SQL 本人だけを返し、キーと Entra の API 認可を内部口へ渡さない", async () => {
+      for (const model of [websocket, webrtc]) {
+        f.reset();
+        const subscription = { ...start, authentication: "subscription", modelId: model.id,
+          ...(model.transport === "webrtc" ? { sdp: "synthetic-sdp-offer-0000" } : {}) };
+        const body = JSON.stringify(subscription);
+        const response = await f.post(request(body));
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.deepEqual(await response.json(), {
+          actor: { ...actor, sessionId }, authentication: "subscription", model, gatewayOrigin, portalOrigin,
+        });
+        assert.equal(f.bridge.sessionCalls.length, 1);
+        await emptyFailure(await f.post(request(body, { "api-key": key })), 400);
+        await emptyFailure(await f.post(request(body, { authorization: `Bearer ${key}` })), 400);
+        await emptyFailure(await f.post(request(JSON.stringify({ ...subscription, subscriptionKey: key }))), 503);
+        f.bridge.session = null;
+        await emptyFailure(await f.post(request(body)), 401);
+        assert.equal(f.bridge.bearerCalls.length, 0);
       }
     });
     await t.test("認可成功だけがloopback DTOへBearerを返し、申告本人・Cookie・proofは返さない", async () => {

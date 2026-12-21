@@ -6,11 +6,12 @@ import { randomUUID } from "node:crypto";
 import WebSocket, { type RawData } from "ws";
 import { apiAuthenticationFailure, resolveGatewayCredential, watchGatewayCredential, type GatewayActor, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import { getPortalApiAuthentication, type PortalApiAuthentication, type PortalBearer } from "./api-auth/service.ts";
+import { getSubscriptionOperationStore, type SubscriptionOperationStore } from "./api-auth/subscription-operation-store.ts";
 import { getRealtimeModels } from "./model-catalog.ts";
 import { getPublicModelGatewayOrigin } from "./model-public-config.ts";
 import { getTextGenerationEndpoint } from "./model-integration.ts";
 import type { RealtimeModel } from "./model-types.ts";
-import { bearerRealtimeCallSchema, type RealtimeCall } from "./realtime-call-handle.ts";
+import { realtimeCallSchema, type RealtimeCall } from "./realtime-call-handle.ts";
 import { REALTIME_MAX_DURATION_MS, realtimeStopSchema, realtimeStreamEventSchema, realtimeWebRtcExecutionSchema, resolveRealtimeOutputTokens, type RealtimeInput, type RealtimeStreamEvent } from "./realtime-request.ts";
 import { readSpeechBody } from "./speech-response.ts";
 import { REALTIME_CONVERSATION_INSTRUCTIONS as conversationInstructions } from "./realtime-protocol.ts";
@@ -22,13 +23,14 @@ const usageNames = new Set(["input_tokens", "output_tokens", "total_tokens", "in
 
 /** 固定の上流WSSだけへ接続する、テストで差し替え可能な制御チャネルです。 */
 export type RealtimeControlSocket = { send: (value: unknown) => Promise<void>; receive: (signal: AbortSignal) => Promise<unknown>; close: () => Promise<void> };
-/** WebRTC開始・停止の依存です。本人確認・Bearer認可・本文検査を保ち、上流通信だけを差し替えられます。 */
+/** WebRTC開始・停止の依存です。本人確認・認証方式・本文検査を保ち、上流通信だけを差し替えられます。 */
 export type RealtimeWebRtcDependencies = {
   readSession: () => Promise<GatewayActor | null>; readPortalOrigin: () => string;
   readModels?: () => readonly RealtimeModel[] | Promise<readonly RealtimeModel[]>;
   readGatewayEnvironment?: () => Promise<{ origin: string }>;
   resolveBearer?: () => Promise<PortalBearer>;
   bearerOperations?: Pick<PortalApiAuthentication, "sealOperation" | "openOperation" | "stopRealtimeCall">;
+  subscriptionOperations?: Pick<SubscriptionOperationStore, "sealOperation" | "openOperation" | "stopRealtimeCall">;
   fetch?: typeof globalThis.fetch;
   connectWebSocket?: (url: string, headers: Record<string, string>, signal: AbortSignal) => Promise<RealtimeControlSocket>;
   timeoutMs?: number;
@@ -53,7 +55,7 @@ export function validateRealtimeSdp(value: unknown): string {
   return value;
 }
 
-/** 定義と異なるパス・モデル・チケット契約を、Bearerの取得より先に拒否します。 */
+/** 定義と異なるパス・モデル・チケット契約を、資格情報の取得より先に拒否します。 */
 function validateModel(model: RealtimeModel): void {
   if (model.transport !== "webrtc") throw new Error("A WebRTC operation is required");
   const expected = model.family === "realtime" ? ["openai-realtime-control-v1", "/models/openai-realtime/v1/calls", "gpt-realtime-2.1"]
@@ -76,7 +78,7 @@ function voiceLiveOffer(model: RealtimeModel, sdp: string, input: RealtimeInput)
   } };
 }
 
-/** TLS・転送禁止・フレーム上限を固定し、サーバーだけでBearerを付けてWSSを開きます。 */
+/** TLS・転送禁止・フレーム上限を固定し、サーバーで選択した認証ヘッダーを付けてWSSを開きます。 */
 async function openControlSocket(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<RealtimeControlSocket> {
   // 公開APIMはSec-WebSocket-Protocolを返しません。必須でないsubprotocolを要求するとwsが正しい101接続を拒否します。
   const socket = new WebSocket(url, { headers, followRedirects: false, handshakeTimeout: 15_000, maxPayload: 1_048_576, perMessageDeflate: false });
@@ -118,27 +120,32 @@ function credentialFailure(error: unknown): Response {
 }
 
 /** 上流の所有者情報を、期限より長く使える復旧参照にしないための検査です。 */
-function captureCall(response: Response, actor: GatewayActor, modelId: string): RealtimeCall | undefined {
+function captureCall(response: Response, actor: GatewayActor, modelId: string, credential: GatewayCredential): RealtimeCall | undefined {
   const callId = response.headers.get("X-Core-Call-Id") ?? ""; const ticket = response.headers.get("X-Core-Call-Ticket") ?? "";
-  if (!/^[A-Za-z0-9_-]{1,160}$/.test(callId) || !/^[A-Za-z0-9_.-]{1,4096}$/.test(ticket)) return;
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(callId) || ticket.length > 4096 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(ticket)) return;
   try {
     const payload = JSON.parse(Buffer.from(ticket.split(".")[0], "base64url").toString("utf8")); const now = Date.now();
     // APIMとアプリの時計差を許容しても、暗号化参照自体はローカルの590秒以内に制限します。
     // 実際の所有者・期限は、observer／hangupを受けるAPIMが署名とともに検証します。
-    if (payload.v !== 4 || payload.callId !== callId || !Number.isInteger(payload.exp)
+    if (callId.includes(credential.value) || ticket.includes(credential.value) || payload.callId !== callId || !Number.isInteger(payload.exp)
       || payload.exp * 1000 <= now || payload.exp * 1000 > now + 660_000) return;
-    if (payload.subscriptionId !== "" || payload.callerId !== `user:${actor.tenantId}:${actor.objectId}`) return;
+    if (credential.bearer) {
+      if (payload.v !== 4 || payload.subscriptionId !== "" || payload.callerId !== `user:${actor.tenantId}:${actor.objectId}`) return;
+    } else if (payload.v !== 3 || typeof payload.subscriptionId !== "string" || !payload.subscriptionId.trim()
+      || payload.subscriptionId.includes(credential.value)
+      || payload.callerId !== `subscription:${payload.subscriptionId}`) return;
     const call = { modelId, callId, ticket, expiresAt: Math.min(payload.exp * 1000, now + 590_000) };
     return { ...call, version: 2 };
   } catch { return; }
 }
 
 /** 利用者のURLやLocationを追跡せず、固定登録されたhangupへ一度だけ送ります。 */
-async function stopCall(call: RealtimeCall, model: RealtimeModel, origin: string, credential: GatewayCredential, fetcher: typeof globalThis.fetch,
-  bearerOperations?: RealtimeWebRtcDependencies["bearerOperations"]): Promise<boolean> {
+async function stopCall(call: RealtimeCall, model: RealtimeModel, origin: string, credential: GatewayCredential,
+  dependencies: RealtimeWebRtcDependencies, handle: string | undefined, cleanup: boolean): Promise<boolean> {
   try {
     validateModel(model); if (model.family !== "realtime" || !model.hangupPath || call.expiresAt <= Date.now()) return false;
     const endpoint = getTextGenerationEndpoint({ path: model.hangupPath.replace("{callId}", encodeURIComponent(call.callId)) }, origin);
+    const fetcher = dependencies.fetch ?? globalThis.fetch;
     const send = async (headers: Record<string, string>, ticket: string, signal: AbortSignal) => {
       const response = await fetcher(endpoint, { method: "POST", headers: {
         "Content-Type": "application/json", ...headers, "X-Core-Call-Ticket": ticket,
@@ -146,7 +153,19 @@ async function stopCall(call: RealtimeCall, model: RealtimeModel, origin: string
       void response.body?.cancel().catch(() => undefined);
       return response.status === 200 || response.status === 204;
     };
-    return await (bearerOperations ?? getPortalApiAuthentication()).stopRealtimeCall(credential.bearer, call,
+    // 購読キーは SQL へ預けず、切断・取消後も所有チケットの期限内でこの通話だけを停止します。
+    if (!credential.bearer) {
+      if (!credential.session) return false;
+      const hangup = async () => {
+        const remaining = call.expiresAt - Date.now();
+        return remaining > 0 && await send(credential.headers, call.ticket, AbortSignal.timeout(Math.min(12_000, remaining)));
+      };
+      // 通話作成後に参照の保存だけ失敗しても、手元にある所有チケットで必ず回収を試みます。
+      if (!handle) return cleanup && await hangup();
+      return await (dependencies.subscriptionOperations ?? getSubscriptionOperationStore())
+        .stopRealtimeCall(credential.session, credential.value, handle.slice(3), hangup, cleanup ? { cleanup: true } : undefined);
+    }
+    return await (dependencies.bearerOperations ?? getPortalApiAuthentication()).stopRealtimeCall(credential.bearer, call,
       (access, ticket, signal) => send({ Authorization: `Bearer ${access}` }, ticket, signal));
   } catch { return false; }
 }
@@ -156,20 +175,29 @@ export async function handleRealtimeStop(request: Request, dependencies: Realtim
   const actor = await authorize(request, dependencies); if (actor instanceof Response) return actor;
   if (!isAllowedPortalQuery(request)) return failure("InvalidRequest", 400);
   if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") return failure("InvalidRequest", 415);
+  let handle: string;
   let call: RealtimeCall; let model: RealtimeModel; let origin: string; let credential: GatewayCredential;
   try {
     const input = realtimeStopSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readSpeechBody(request.body, 17_000, AbortSignal.any([request.signal, AbortSignal.timeout(10_000)])))));
+    handle = input.handle;
     origin = (dependencies.readGatewayEnvironment ? await dependencies.readGatewayEnvironment() : { origin: getPublicModelGatewayOrigin() ?? "" }).origin;
-    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer);
-    call = bearerRealtimeCallSchema.parse(await (dependencies.bearerOperations ?? getPortalApiAuthentication())
-      .openOperation(credential.bearer, "realtime", input.handle.slice(3)));
+    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer, input.authentication);
+    if (credential.bearer) {
+      if (input.authentication !== "bearer") return failure("InvalidRequest", 400);
+      call = realtimeCallSchema.parse(await (dependencies.bearerOperations ?? getPortalApiAuthentication())
+        .openOperation(credential.bearer, "realtime", input.handle.slice(3)));
+    } else {
+      if (!credential.session || input.authentication !== "subscription") return failure("InvalidRequest", 400);
+      call = realtimeCallSchema.parse(await (dependencies.subscriptionOperations ?? getSubscriptionOperationStore())
+        .openOperation(credential.session, credential.value, "realtime", input.handle.slice(3)));
+    }
     if (call.expiresAt <= Date.now()) return failure("InvalidRequest", 400);
     const selected = (await (dependencies.readModels ?? getRealtimeModels)()).find((entry) => entry.id === call.modelId); if (!selected) throw new Error("Missing model"); model = selected; validateModel(model);
     getTextGenerationEndpoint(model, origin);
   } catch (error) {
     return apiAuthenticationFailure(error) ? credentialFailure(error) : failure("InvalidRequest", 400);
   }
-  const confirmed = await stopCall(call, model, origin, credential, dependencies.fetch ?? globalThis.fetch, dependencies.bearerOperations);
+  const confirmed = await stopCall(call, model, origin, credential, dependencies, handle, false);
   return Response.json({ stopStatus: confirmed ? "confirmed" : "unconfirmed" }, { status: confirmed ? 200 : 502, headers: privateHeaders });
 }
 
@@ -180,6 +208,7 @@ export async function handleRealtimeStop(request: Request, dependencies: Realtim
 export async function handleRealtimeWebRtc(request: Request, dependencies: RealtimeWebRtcDependencies): Promise<Response> {
   const actor = await authorize(request, dependencies); if (actor instanceof Response) return actor;
   if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") return failure("InvalidRequest", 415);
+  if (!isAllowedPortalQuery(request)) return failure("InvalidRequest", 400);
   let input: ReturnType<typeof realtimeWebRtcExecutionSchema.parse>; let model: RealtimeModel; let origin: string; let selectedVoice: string | undefined;
   try {
     if (Number(request.headers.get("content-length") ?? 0) > MAX_BUFFERED_BODY_BYTES) return failure("InvalidRequest", 413);
@@ -195,7 +224,7 @@ export async function handleRealtimeWebRtc(request: Request, dependencies: Realt
   catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, origin, dependencies.resolveBearer, input.authentication);
   } catch (error) { return credentialFailure(error); }
   if (request.signal.aborted) return failure("RequestCancelled", 499);
   const cancelled = new AbortController(); const deadline = AbortSignal.timeout(Math.min(dependencies.timeoutMs ?? REALTIME_MAX_DURATION_MS, REALTIME_MAX_DURATION_MS));
@@ -225,9 +254,15 @@ export async function handleRealtimeWebRtc(request: Request, dependencies: Realt
               body: JSON.stringify(model.family === "realtime" ? { sdp: input.sdp } : { sdp: input.sdp, instructions: conversationInstructions, voice: selectedVoice }), redirect: "error", cache: "no-store", signal });
             upstreamStatus = upstream.status; stage = "validating-answer";
             if (model.family === "realtime") {
-              call = captureCall(upstream, actor, model.id);
+              call = captureCall(upstream, actor, model.id, credential);
               if (call) {
-                handle = `r2.${await (dependencies.bearerOperations ?? getPortalApiAuthentication()).sealOperation(credential.bearer, "realtime", randomUUID(), call, call.expiresAt)}`;
+                if (credential.bearer) {
+                  handle = `r2.${await (dependencies.bearerOperations ?? getPortalApiAuthentication()).sealOperation(credential.bearer, "realtime", randomUUID(), call, call.expiresAt)}`;
+                } else {
+                  if (!credential.session) throw new Error("Missing Portal session");
+                  handle = `rs.${await (dependencies.subscriptionOperations ?? getSubscriptionOperationStore())
+                    .sealOperation(credential.session, credential.value, "realtime", call, call.expiresAt)}`;
+                }
               }
             }
             if (model.family === "realtime" ? upstream.status !== 201 : !upstream.ok) { void upstream.body?.cancel().catch(() => undefined); throw new Error("Gateway session creation failed"); }
@@ -244,6 +279,7 @@ export async function handleRealtimeWebRtc(request: Request, dependencies: Realt
               const value: unknown = JSON.parse(text); if (!value || typeof value !== "object" || Array.isArray(value)
                 || !/^[A-Za-z0-9_-]{1,160}$/.test(String((value as { sessionId?: unknown }).sessionId ?? ""))) throw new Error("Invalid session answer");
               answer = validateRealtimeSdp((value as { sdp?: unknown }).sdp);
+              if (answer.includes(credential.value)) throw new Error("Credential reflected in response");
             }
             emit({ type: "answer", sdp: answer, ...(handle ? { handle } : {}) }); answerSent = true;
           }
@@ -273,7 +309,7 @@ export async function handleRealtimeWebRtc(request: Request, dependencies: Realt
         finally {
           clearInterval(heartbeat); cancelled.abort(); let stopStatus: "confirmed" | "unconfirmed" | "transport-closed" = "transport-closed";
           try { await socket?.close(); } catch { if (model.family !== "realtime") stopStatus = "unconfirmed"; }
-          if (model.family === "realtime") stopStatus = call && await stopCall(call, model, origin, credential, fetcher, dependencies.bearerOperations) ? "confirmed" : createAttempted ? "unconfirmed" : "transport-closed";
+          if (model.family === "realtime") stopStatus = call && await stopCall(call, model, origin, credential, dependencies, handle, true) ? "confirmed" : createAttempted ? "unconfirmed" : "transport-closed";
           if (failed || stopStatus === "unconfirmed") console.warn("Realtime control failed", { family: model.family, stage, upstreamStatus, ownershipCaptured: Boolean(call), answerSent, stopStatus });
           try {
             if (failed) emit({ type: "error", error: { code: deadline.aborted ? "GatewayTimeout" : "GenerationFailed" }, ...(handle && stopStatus !== "confirmed" ? { handle } : {}) });

@@ -1,12 +1,23 @@
 import { z } from "zod";
-import type { TryCredential } from "./api-auth/try-credential.ts";
+import { tryJsonRequest, tryRequestHeaders, type TryCredential } from "./api-auth/try-credential.ts";
 import { readDocumentAnalysisResponse, DocumentAnalysisResponseError, type DocumentAnalysisModel, type DocumentAnalysisResult } from "./document-analysis-contracts.ts";
 
-/** ブラウザーが持つのは本人に束縛された暗号化参照だけで、Gatewayチケットは含みません。 */
+/** ブラウザーには本人に束縛された不透明な参照だけを返します。 */
 export const documentAnalysisPendingSchema = z.object({ operationId: z.uuid(), model: z.enum(["prebuilt-read", "prebuilt-layout"]), status: z.literal("running"), handle: z.string().regex(/^[A-Za-z0-9_-]{40,16000}$/), expiresAt: z.iso.datetime({ offset: true }), retryAfterSeconds: z.number().int().positive().max(86_400), requestId: z.string().optional() }).strict();
 
 /** Portalが保持する本人専用の受付参照と、次回の状態確認間隔です。 */
 export type DocumentAnalysisPending = z.infer<typeof documentAnalysisPendingSchema>;
+
+/** URLにはモデルと認証方式だけを指定し、入力された購読キーは同一オリジンのヘッダーで送ります。 */
+export async function submitDocumentAnalysis(file: File, model: DocumentAnalysisModel, credential: TryCredential,
+  signal: AbortSignal, send: typeof globalThis.fetch = globalThis.fetch): Promise<Response> {
+  signal.throwIfAborted();
+  const query = new URLSearchParams({ model, authentication: credential.authentication });
+  return send(`/api/tools/documents?${query}`, {
+    method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
+    headers: tryRequestHeaders(credential, { "Content-Type": file.type }), body: file, signal,
+  });
+}
 
 /** 利用者が待機を停止したとき、次の照会までの待機もすぐに停止します。 */
 async function pause(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -30,7 +41,8 @@ export async function waitForDocumentAnalysis(response: Response, model: Documen
     if (Date.parse(operation.expiresAt) <= Date.now()) throw new DocumentAnalysisResponseError({ error: { code: "DocumentOperationExpired" } });
     await (dependencies.wait ?? pause)(Math.min(operation.retryAfterSeconds * 1000, Math.max(0, Date.parse(operation.expiresAt) - Date.now())), signal);
     try {
-      current = await (dependencies.fetch ?? globalThis.fetch)("/api/tools/documents/status", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...credential, handle: operation.handle }), signal });
+      current = await (dependencies.fetch ?? globalThis.fetch)("/api/tools/documents/status",
+        tryJsonRequest(credential, { handle: operation.handle }, signal));
     } catch (error) {
       if (signal.aborted || Date.parse(operation.expiresAt) <= Date.now()) throw error;
       current = Response.json({ ...operation, retryAfterSeconds: Math.min(60, operation.retryAfterSeconds * 2) }, { status: 202 });

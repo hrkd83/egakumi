@@ -41,11 +41,13 @@ async function waitFor(check: () => boolean, targets: { target: EventTarget; eve
 
 /**
  * マイクとAIの双方向音声を開始し、利用者が停止するまで複数の発話を継続します。
- * @remarks 会話の録音保存や自動再接続は行いません。キーはBFFで解決し、認証済みPortalの同一オリジンWSだけへ接続します。
+ * @remarks 会話の録音保存や自動再接続は行いません。購読キーは同一オリジンWSの開始と停止再確認に限り使います。
  */
 export async function startRealtimeConversation(options: { model: RealtimeModel; input: RealtimeInput; signal: AbortSignal; onEvent(event: RealtimeStreamEvent): void; onPlaybackBlocked?(blocked: boolean): void } & TryCredential): Promise<RealtimeConversation> {
   const { model, input, signal, onEvent, onPlaybackBlocked } = options;
-  const selection: TryCredential = { authentication: options.authentication };
+  const selection: TryCredential = options.authentication === "subscription"
+    ? { authentication: "subscription", subscriptionKey: options.subscriptionKey }
+    : { authentication: "bearer" };
   signal.throwIfAborted();
   if (!globalThis.navigator?.mediaDevices?.getUserMedia || typeof WebSocket === "undefined" || model.transport === "webrtc" && typeof RTCPeerConnection === "undefined") throw new RealtimeBrowserError("BrowserUnsupported");
   const started = performance.now(); const elapsed = () => Math.max(0, Math.round(performance.now() - started));
@@ -110,7 +112,7 @@ export async function startRealtimeConversation(options: { model: RealtimeModel;
         try { await Promise.race([ack, new Promise<void>((resolve) => { timer = setTimeout(resolve, 8_000); })]); } finally { if (timer) clearTimeout(timer); }
       }
       let stopStatus = serverComplete?.stopStatus ?? (model.family === "realtime" ? "unconfirmed" : "transport-closed");
-      if (handle && stopStatus !== "confirmed") { try { stopStatus = await stopRealtimeBrowser(handle); } catch { stopStatus = "unconfirmed"; } }
+      if (handle && stopStatus !== "confirmed") { try { stopStatus = await stopRealtimeBrowser(handle, selection); } catch { stopStatus = "unconfirmed"; } }
       socket?.close(); control.abort(); finished = true;
       const event: RealtimeCompletion = { type: "complete", durationMs: elapsed(), inputAudioBytes: inputBytes, outputAudioBytes: outputBytes, stopStatus, ...(handle && stopStatus === "unconfirmed" ? { handle } : {}) };
       onEvent(event); resolveComplete(event); return event;

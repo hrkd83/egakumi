@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { trialCredential } from "./helpers/trial-bearer.ts";
 import { EventEmitter } from "node:events";
@@ -73,6 +74,37 @@ test("選択音声をWSS開始設定とRealtimeのDataChannel設定へ反映す�
       assert.equal(model.family === "voice-live" ? session.voice?.name : session.audio?.output.voice, selectedVoice);
       run.send({ type: "stop" }); await run.promise;
     } finally { run.controller.abort(); }
+  }
+});
+
+test("全系列の Gateway WSS で購読キーをヘッダーのみに設定し、混在や送信値の不一致を拒否する", async () => {
+  const value = "synthetic-realtime-key:only";
+  const credential = { value, headers: { "api-key": value } };
+  for (const model of models) {
+    const cancellation = new AbortController();
+    const endpoint = getRealtimeEndpoint(model, gateway);
+    const socket = new FakeSocket();
+    socket.onSend = (frame) => {
+      assert.equal(JSON.stringify(frame).includes(value), false);
+      cancellation.abort();
+    };
+    let connections = 0;
+    await assert.rejects(runRealtimeConversation(model, defaultRealtimeInput(model), endpoint, credential,
+      cancellation.signal, () => undefined, () => () => undefined, { connect: (url, options) => {
+        assert.equal(url, endpoint);
+        assert.equal(url.includes(value), false);
+        assert.equal(options.followRedirects, false);
+        assert.deepEqual(options.headers, { "api-key": value, "User-Agent": "egakumi-portal-realtime/1.0" });
+        connections++;
+        return socket as unknown as WebSocket;
+      } }), /RequestCancelled/);
+    assert.equal(connections, 1);
+    assert.equal(socket.closes, 1);
+  }
+  for (const headers of [{ ...credential.headers, Authorization: "Bearer synthetic" }, { "api-key": randomUUID() }]) {
+    await assert.rejects(runRealtimeConversation(realtime, defaultRealtimeInput(realtime), getRealtimeEndpoint(realtime, gateway),
+      { value, headers }, new AbortController().signal, () => undefined, () => () => undefined,
+      { connect: () => { throw new Error("Unexpected connection"); } }), /InvalidRequest/);
   }
 });
 

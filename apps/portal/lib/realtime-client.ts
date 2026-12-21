@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tryRequestHeaders, type TryCredential } from "./api-auth/try-credential.ts";
 import { ModelResponseError } from "./model-response.ts";
 import { realtimeStreamEventSchema, type RealtimeStreamEvent } from "./realtime-request.ts";
 import { MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
@@ -126,10 +127,11 @@ export function joinRealtimeTranscriptionParagraph(turns: readonly RealtimeTurn[
   return paragraph.trim() ? paragraph : "";
 }
 
-/** 本人に束縛した停止参照だけを使い、制御接続を失った場合の停止を再確認します。 */
-export async function stopRealtimeBrowser(handle: string, signal?: AbortSignal): Promise<"confirmed" | "unconfirmed"> {
+/** 接続開始時と同じ方式で停止を再確認します。購読キーは同一オリジンのヘッダーに限ります。 */
+export async function stopRealtimeBrowser(handle: string, credential: TryCredential, signal?: AbortSignal): Promise<"confirmed" | "unconfirmed"> {
   const bounded = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(8_000)]);
-  const response = await fetch("/api/models/realtime/stop", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ handle }), signal: bounded, keepalive: true });
+  const response = await fetch("/api/models/realtime/stop", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+    headers: tryRequestHeaders(credential, { "Content-Type": "application/json" }), body: JSON.stringify({ handle, authentication: credential.authentication }), signal: bounded, keepalive: true });
   if (!response.ok || !response.body) return "unconfirmed";
   const reader = response.body.getReader(); let body = "", bytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: true }); const abort = () => { void reader.cancel().catch(() => undefined); };
