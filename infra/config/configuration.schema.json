@@ -1129,9 +1129,6 @@
           "backendAudience": {
             "type": "string"
           },
-          "productId": {
-            "type": "string"
-          },
           "apiType": {
             "type": "string"
           },
@@ -1162,7 +1159,7 @@
           "released": {
             "type": "boolean",
             "default": false,
-            "description": "trueのAPIと生成MCPを通常キー用のreleased-apis製品へ関連付けます。省略・falseは検証用製品のみ。falseへ変更したAPIの公開製品との関連はGateway配備時に解除します。"
+            "description": "true の API とその生成 MCP を Released APIs 製品へ関連付けます。省略時と false の場合、Gateway 配備でこの製品との関連を解除します。OAuth による利用範囲は変わりません。"
           }
         },
         "additionalProperties": false

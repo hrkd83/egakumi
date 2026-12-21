@@ -26,13 +26,19 @@ Foundry の `state/foundry-deployment.json` と、Gateway の配備結果で実�
 | 確認範囲 | 合格を判断する操作 |
 | --- | --- |
 | フェデレーション資格情報 | 対象環境のPortalとBrokerのContainer Appに、それぞれの認証専用マネージドIDが割り当てられている。Entraアプリの発行者・サブジェクト・オーディエンスを、共通テナントと各IDのPrincipal IDに照合する |
-| Gateway認証 | 正規の購読キーと、`Gateway.Invoke`を持つ利用者のBearerで、対象APIの実応答を確認する。無効な認証が拒否されることも確認する |
-| Gateway経由のGraph | キー経路でCredential本人確認とGraphのCM接続を確認し、Bearer経路ではAPIアプリを使うOBOで実際に利用者のGraph情報を取得する |
+| APIMの製品と購読 | Developer Portalが無効であること、`core-entra-model-users` が購読不要、`Released APIs` が購読必須であることを確認する。各製品の所属APIを配備定義と照合し、初期構築がアプリ用の購読を作成していないことを確認する |
+| Gateway認証 | `Gateway.Invoke`を持つ利用者のBearerで、対象APIの実応答を確認する。無効な認証が拒否されることも確認する |
+| Gateway経由のGraph | 本人のBearerで呼び、APIアプリを使うOBOで実際に利用者のGraph情報を取得する |
 | Portal認証 | Microsoftサインインとサインアウト、許可されていないテナントの拒否を確認する |
 | PortalでのAPI試用 | API試用が有効な環境で、新しいPortalセッションの初回サインインからそのまま「試す」を実行する。本人のBearerで公開されている JSON・SSE・音声・MCP の代表APIを呼び、Graphで本人プロフィールを確認する。試用の接続情報がない既存セッションや追加認証では、同じアカウントで接続できることを確認する。OAuthの戻り先を照合し、別アカウント・期限切れの取引・ログアウト後の利用が拒否されることを確認する |
-| 例外発行の購読キー | APIMのDeveloper Portalが無効であることを確認する。基盤管理者が検証用の限定スコープで発行したキーで外部クライアントから呼び、対象外APIと停止後の利用が拒否されることを確認する |
-| Portalでの購読キーによるAPI試用 | 各APIの「試す」で購読キーを選び、入力した内容で実行する。Graphは同じ画面で本人認証後の再試行・継続利用・更新、文書は結果取得、音声は通話の停止まで確認する。対象外の購読で拒否され、Entraで再送されないことを確認する。 |
-| Portalでの購読キーの接続テスト | サインイン後に限定スコープのキーを手入力し、Responses または Graph の接続結果を確認する。無効なキーで拒否されること、Graph の `409 ConnectionRequired` が本人接続を必要とする状態として表示されることを確認する。 [Portal認証の受入条件](../testing/portal-authentication-tests.md#認証切替復旧試験) |
+
+購読キーを利用する場合は、管理者が[AzureポータルのAPIMで製品 `Released APIs` に発行した購読](../operations/access-and-keys.md)で、次の項目も確認します。製品内の別APIも同じ購読の対象です。試験用購読の停止は試験終了時に行い、運用中の購読は変更しません。
+
+| 確認範囲 | 合格を判断する操作 |
+| --- | --- |
+| 例外発行の購読キー | 製品内のAPIを呼び、GraphではCredential本人確認とCM接続も確認する。製品外の保護対象APIがあれば拒否を確認する。試験用購読を停止した後は、停止前に利用できたAPIで拒否を確認する |
+| Portalでの購読キーによるAPI試用 | 各APIの「試す」で購読キーを選び、入力した内容で実行する。Graphは同じ画面で本人認証後の再試行・継続利用・更新、文書は結果取得、音声は通話の停止まで確認する。無効なキーで拒否され、Entraで再送されないことを確認する。 |
+| Portalでの購読キーの接続テスト | サインイン後に製品の購読キーを手入力し、Responses または Graph の接続結果を確認する。無効なキーで拒否されること、Graph の `409 ConnectionRequired` が本人接続を必要とする状態として表示されることを確認する。 [Portal認証の受入条件](../testing/portal-authentication-tests.md#認証切替復旧試験) |
 
 対象APIの通常HTTP・SSE・WebSocket・MCPは、使う方式ごとに応答を確認します。 [統合試験の手順](../testing/integration-tests.md) · [Portal認証の試験](../testing/portal-authentication-tests.md)
 

@@ -36,7 +36,7 @@ class InitialTransport(SyntheticTransport):
         for api_id in tuple(self.inventory):
             if not api_id.startswith(self.apim + "/apis/") or "/" in api_id[len(self.apim + "/apis/"):]:
                 continue
-            values = [{"id": self.apim + "/products/tool-users"}]
+            values = [{"id": self.apim + "/products/released-apis"}]
             if api_id in self.members:
                 values.append({"id": self.open_id})
             if self.inventory[api_id + "/products"]["body"]["value"] != values:
@@ -46,11 +46,11 @@ class InitialTransport(SyntheticTransport):
         self.refresh(self.open_id, publication.OPEN_PRODUCT_PROPERTIES)
         self.refresh(self.open_id + "/policies/policy", {"format": "rawxml", "value": publication.OPEN_PRODUCT_POLICY})
         self.refresh(self.open_id + "/apis", value=[])
-        self.refresh(self.apim + "/products/tool-users", {"subscriptionRequired": True})
+        self.refresh(self.apim + "/products/released-apis", {"subscriptionRequired": True})
         for api in self.source["apis"]:
             api_id = self.apim + "/apis/" + api["name"]
             self.refresh(api_id, api["properties"])
-            self.refresh(api_id + "/products", value=[{"id": self.apim + "/products/tool-users"}])
+            self.refresh(api_id + "/products", value=[{"id": self.apim + "/products/released-apis"}])
             self.refresh(api_id + "/operations", value=[{"id": api_id + "/operations/" + name} for name in api["operations"]])
             self.refresh(api_id + "/revisions", value=[{"apiId": "/apis/" + api["name"] + ";rev=1", "apiRevision": "1", "isCurrent": True, "isOnline": True}])
             for kind in ("tools", "schemas"):
@@ -114,7 +114,8 @@ def controller_fixture():
         inventory[apim + "/" + kind] = response(apim + "/" + kind, value=[])
     source = {"schemaVersion": 2, "apis": [], "policies": [], "backends": [], "namedValues": [], "apiChildren": []}
     for api in plan["parameters"]["apiDefinitions"]["value"]:
-        source["apis"].append({"name": api["name"], "operations": ["invoke"], "products": ["tool-users"],
+        api["released"] = True
+        source["apis"].append({"name": api["name"], "operations": ["invoke"], "products": ["released-apis"],
                                "properties": {"type": "http", "path": api["path"], "protocols": ["http", "https"], "subscriptionRequired": True,
                                               "subscriptionKeyParameterNames": {"header": "api-key", "query": "subscription-key"}}})
         source["policies"] += [{"suffix": "/apis/" + api["name"] + suffix, "value": publication.OPEN_PRODUCT_POLICY}
@@ -397,7 +398,7 @@ class BootstrapControllerTests(unittest.TestCase):
     def test_fresh_stage_rejects_owned_case_variant_inventory_before_any_write(self):
         for kind, name in (
                 ("apis", "MODEL;REV=2"),
-                ("products", "TOOL-USERS"),
+                ("products", publication.RELEASED_PRODUCT_ID.upper()),
                 ("products", publication.ENTRA_OPEN_PRODUCT_ID.upper()),
                 ("namedValues", "MODEL-BACKEND-AUDIENCE"),
                 ("namedValues", "MODEL-BACKEND-SECRET"),

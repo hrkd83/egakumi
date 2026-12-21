@@ -58,7 +58,7 @@ Entra設定を持つ構成では、HTTP・WebSocket・MCP・Realtime・CMを含�
 
 ## Productと購読キー
 
-基盤管理者がAzureポータルから例外の購読を作成します。利用範囲はAPIMの購読スコープ、製品とAPIの関連付け、現在の購読状態で決まります。同じ購読の主キーと副キーは、同じ購読IDとリアルタイム音声セッションの所有主体を使います。[購読キーの運用](../../operations/access-and-keys.md)
+初期構築では利用者向けの購読を作成しません。購読キーが必要な場合だけ管理者がAzureポータルのAPIMで製品 `Released APIs` を選んで購読を作成します。利用範囲はAPIMの購読スコープ、製品とAPIの関連付け、現在の購読状態で決まります。同じ購読の主キーと副キーは、同じ購読IDとリアルタイム音声セッションの所有主体を使います。[購読キーの運用](../../operations/access-and-keys.md)
 
 社員経路は既存APIの購読必須設定を変えず、固定ID `core-entra-model-users`・所有marker `core-owned-entra-model-users-v1`の専用open Productへ業務API正本・生成MCP・設定済みCM保護入口を自動的に追加します。CMブラウザー入口は含めません。専用Productは`subscriptionRequired=false`ですが、APIはtrueです。これにより有効キーの標準検証と既存Product policyを維持します。API／all-APIs／serviceキーにProduct policyが適用されない既存仕様も保持します。キーなしでは専用Productのbaseからglobal/APIのJWT検証を継承します。専用Productに所属させるAPI集合は配備処理で自動生成・読戻し照合し、要求ごとのBearer分岐条件には埋め込みません。
 

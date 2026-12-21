@@ -132,7 +132,7 @@ def api_fixture():
     value["apiDefinitions"] = [{
         "name": "models", "displayName": "Approved Models", "path": "models/custom/v1",
         "backendService": "foundryOpenAi", "backendAudience": "https://cognitiveservices.azure.com",
-        "productId": "model-users", "subscriptionKeyHeader": "api-key",
+        "subscriptionKeyHeader": "api-key",
         "operations": [{"name": "responses-create", "displayName": "Create stateless response", "method": "POST", "urlTemplate": "/responses", "templateParameters": []}],
         "authorization": {
             "mode": "subscriptionKey",
@@ -173,7 +173,7 @@ def connection_fixture():
     raw["apiDefinitions"] = [{
         "name": "profile", "displayName": "Registered owner profile", "path": "tools/profile/v1",
         "backendService": "external", "backendUrl": "https://graph.microsoft.com/v1.0", "backendAudience": "https://graph.microsoft.com",
-        "backendAuthentication": {"mode": "none"}, "productId": "profile-users",
+        "backendAuthentication": {"mode": "none"},
         "subscriptionKeyHeader": "api-key",
         "operations": [{"name": "read-profile", "displayName": "Read profile", "method": "GET", "urlTemplate": "/me", "templateParameters": []}],
         "authorization": {"mode": "subscriptionKey",
@@ -190,7 +190,6 @@ def pii_fixture():
     raw["apiDefinitions"] = [{
         "name": "pii-v1", "displayName": "PII redaction", "path": "tools/pii/v1",
         "backendService": "foundryCognitive", "backendAudience": "https://cognitiveservices.azure.com",
-        "productId": "pii-users",
         "subscriptionKeyHeader": "api-key",
         "operations": [{"name": "pii_redact_text", "displayName": "Redact text", "method": "POST", "urlTemplate": "/redact", "templateParameters": []}],
         "authorization": {"mode": "subscriptionKey",

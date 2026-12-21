@@ -15,8 +15,7 @@
 | `A.backendService` | 追加API例ごとに設定 | foundryOpenAi/foundryCognitive/foundryServices/external。外部ツールはexternalを指定。 |
 | `A.backendUrl` | 公式共通URLまたは独立した架空例 | externalのTLS接続先。公開資材へ実環境のURLを転記しない。基盤Foundryは内部生成。 |
 | `A.backendAudience` | 下流ごとの例 | APIMが下流tokenを取得する宛先。 |
-| `A.productId` | 各API例のProduct | 検証用APIM Product。`released-apis`は予約名のためここへ指定しません。契約・配賦先IDとは別。 |
-| `A.released` | 省略時false | 通常キー用`released-apis`製品への所属。生成MCPも同じ状態です。falseへ変更してGateway配備すると通常製品との関連だけを解除し、API本体・検証用所属・購読を保持します。 |
+| `A.released` | 省略時false | `Released APIs`（`released-apis`）への所属。生成MCPも同じ扱いです。falseに変更してGatewayを配備すると、この製品との関連だけを解除します。API本体、OAuth用の所属と購読は維持します。 |
 | `A.subscriptionKeyHeader` | 固定の`api-key` | 内部共通認証と一致させる。公開params/configにヘッダー選択入力は設けない。 |
 | `A.backendHeaders` | 通常{} | 非秘密の固定ヘッダー。鍵やtokenは格納不可。 |
 | `A.operations` | 操作ごとの例 | 公開操作配列。 |
@@ -54,7 +53,9 @@
 
 ## 認証設定と購読
 
-標準AI APIの購読認証・容量設定の抜粋です。ProductにAPIを所属させ、APIM購読のキーをサーバー側へ配布します。キー値はparamsへ記載しません。独自の業務APIでは、その契約と適用先WAFに合わせて容量を指定します。
+旧定義から移行する場合は、各 API の `productId` を削除し、`Released APIs` に含めるものだけ `released: true` を指定します。既存環境では以前の製品と購読が残るため、現在の利用範囲を別途確認してください。
+
+標準AI APIの認可・容量設定の抜粋です。`subscriptionKey` は購読キーが提示されたときにAPIMで検証するための設定です。通常はOAuthのBearerトークンを使います。初期構築で購読キーを発行する設定はありません。必要時は[Azureポータルで購読を作成](../../operations/access-and-keys.md)し、キー値をparamsへ記載しないでください。独自の業務APIでは、その契約と適用先WAFに合わせて容量を指定します。
 
 ```json
 "authorization": {
@@ -65,7 +66,6 @@
 
 | 設定 | 値の入手先・決め方 |
 | --- | --- |
-| `A.productId` | 利用範囲をまとめるAPIM製品ID。例：`model-users` |
 | `__CM_CLIENT_ID__` | CM providerが利用するEntraアプリのApplication（client）ID |
 | `__TENANT_ID__` | CMのOAuth認証先テナント |
 

@@ -66,7 +66,8 @@ def _sources(root, app):
         names = ["Dockerfile", "GatewayAuditRelay.csproj",
                  *(path.name for path in sorted(directory.glob("*.cs")))]
     else:
-        names = ["Dockerfile", "requirements.txt", "index_archive.py"]
+        names = ["Dockerfile", "requirements.txt", "index_archive.py", "parallel_job.py",
+                 "capture_request.py", "response_items.py", "request_history.py", "history_store.py"]
     return [directory / name for name in names]
 
 
@@ -83,7 +84,7 @@ def _build_image(config, outputs, transport, save_json, workspace, repository, a
             check = 'docker run --rm --network none --entrypoint dotnet "$image" --list-runtimes'
         else:
             check = ("docker run --rm --network none --entrypoint python \"$image\" -I -B -c "
-                     "'import ast; import azure.storage.blob; import fastavro; ast.parse(open(\"/app/index_archive.py\").read())'")
+                     "'import azure.storage.blob, fastavro, runpy; runpy.run_path(\"/app/parallel_job.py\")'")
         return image_build.render_private_build_script(
             repository, selected, target, data, source_hash, tag, repository=image_name, marker=MARKER,
             names=[path.name for path in sources], startup_check=check + ' >"$work/startup-check.log" 2>&1')

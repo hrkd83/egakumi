@@ -6,7 +6,6 @@
   "backendService": "foundryServices",
   "foundry": "foundryCreative",
   "backendAudience": "https://cognitiveservices.azure.com",
-  "productId": "model-users",
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {

@@ -244,14 +244,13 @@ class StandardApiTests(unittest.TestCase):
                 result = standard_apis.resolve_publication_configuration(self.raw, self.state)
                 self.assertIs(result["publishApis"], flag)
 
-    def test_api_products_and_mcp_remain_canonical(self):
+    def test_api_releases_and_mcp_remain_canonical(self):
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
         apis = {api["name"]: api for api in result["apiDefinitions"]}
         canonical = {api["name"]: api for path in standard_apis.DEFINITION_FILES
                      for api in [json.loads(path.read_text(encoding="utf-8"))]}
-        self.assertEqual({name: api["productId"] for name, api in apis.items()},
-                         {name: api["productId"] for name, api in canonical.items()})
-        self.assertEqual(apis["graph-profile-v1"]["productId"], "connection-users")
+        self.assertEqual({name: api["released"] for name, api in apis.items()},
+                         {name: api["released"] for name, api in canonical.items()})
         self.assertEqual(apis["pii-v1"]["mcp"]["name"], "pii-v1-mcp")
         self.assertTrue(all(api["released"] is True for api in apis.values()))
 

@@ -54,8 +54,8 @@ URLクエリの観測対象は、HTTPの`operations[].queryObservation`、生成
 
 BicepはHTTPの操作ID辞書`queryObservations`、またはMCPのHTTPメソッドと公開相対path辞書`mcpQueryObservations`を生成します。公開pathと下流サーバーの`uriTemplate`は区別します。[クエリ観測部品](../policies/fragments/request/core-query-observation/README.md)は有無・複数値を記録するためのJSONを作り、拒否modeや共有設定は使いません。観測はキー／Bearer認証やAPI入力検査の代わりにはならず、URI変換・WAFも変更しないため、観測ラベルを付けるだけでqueryが下流へ通るとは扱いません。観測専用化のローカル改修・検証とAzure反映・読戻しは完了しました。キー／BearerのResponses JSON・SSEなど共通処理の限定受入は確認済みですが、観測を含む全入口の受入は未完了です。旧`queryGuard`参照・旧fragment・旧Named Valueは参照消滅を確認して退役し、不在の読戻しも完了しました。現行定義には使いません。
 
-- APIの公開パス、操作、モデル別設定、要求上限、下流接続、製品・購読との関連は、対象APIのJSONで変更します。
-- `released: true`のAPIと生成MCPは、通常キーで使う`released-apis`製品へ関連付けます。省略・`false`は検証用製品のみで、標準19 APIはすべて`true`を明示しています。リリースを取り消す場合は`false`へ変更してGatewayを配備します。`productId`は既存の検証用製品を指定したままにします。
+- APIの公開パス、操作、モデル別設定、要求上限、下流接続、`Released APIs` への所属は、対象APIのJSONで変更します。
+- `released: true` のAPIと生成MCPは、手動発行する購読の対象製品 `Released APIs` に関連付けます。標準19 APIはすべて `true` です。省略・`false` はこの製品の対象外です。製品から外す場合は `false` へ変更してGatewayを配備します。OAuth用の製品への所属はこの設定に依存しません。
 - CM共通定義・ログインセッション設定はconfig、アプリ登録・秘密参照と環境固有のID・公開ホスト名はparamsで管理します。標準Graphは双方の`credentialProviders.graphDelegated`、追加providerは`additional[]`で定義／登録を分けます。APIファイルには、そのAPIが必要とする本人接続の条件だけを持たせます。
 - 共通ポリシーは[../policies/](../policies/)、APIMへ登録する入出力スキーマは[../schemas/](../schemas/)で管理します。
 

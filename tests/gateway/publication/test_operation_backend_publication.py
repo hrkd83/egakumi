@@ -11,7 +11,7 @@ class OperationBackendPublicationTests(unittest.TestCase):
 
     def fixture(self):
         return {"name": "speech", "displayName": "Speech", "serviceClass": "platform", "apiType": "http",
-                "path": "models/speech/v1", "productId": "models", "subscriptionKeyHeader": "Ocp-Apim-Subscription-Key",
+                "path": "models/speech/v1", "subscriptionKeyHeader": "Ocp-Apim-Subscription-Key",
                 "backendService": "external", "backendUrl": "https://tts.example.com",
                 "backendAudience": "https://cognitiveservices.azure.com", "backendAuthentication": {"mode": "speechEntra", "resourceId": "tts-resource"},
                 "backendHeaders": {"X-Upstream": "tts"},

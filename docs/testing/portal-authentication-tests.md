@@ -22,6 +22,8 @@ Graph と Responses では、Gateway が HTTP 401・429・503 を返したとき
 
 ## 認証・切替・復旧試験
 
+標準の接続はOAuthです。購読キーを使う場合は、管理者がAzureポータルのAPIMで[製品 `Released APIs` に発行した試験用購読](../operations/access-and-keys.md)を使います。製品外の保護対象APIがない場合は、製品外へのアクセス拒否を対象外とします。別購読を用意できない場合は、購読間の分離を未確認として記録します。
+
 | 対象 | 合格条件 |
 | --- | --- |
 | ログイン | 専用UAMIから交換用トークンを取得し、共通テナントで認可コードを交換できる。公開HTTPSのcallback、Secure Cookie、認証済み `tid`・`oid` を確認する |

@@ -6,7 +6,6 @@
   "backendService": "external",
   "backendUrl": "https://graph.microsoft.com/v1.0",
   "backendAudience": "https://graph.microsoft.com",
-  "productId": "connection-users",
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {

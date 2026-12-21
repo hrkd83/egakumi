@@ -389,7 +389,7 @@ class Checkpoint:
         self.dirty = False
 
 
-def run(archive, checkpoint, replay_days, max_files, run_seconds, concurrency, now=None):
+def run(archive, checkpoint, replay_days, max_files, run_seconds, concurrency, now=None, *, start_at=None):
     now = datetime.now(UTC) if now is None else now
     start = time.monotonic()
     result = {}
@@ -400,7 +400,11 @@ def run(archive, checkpoint, replay_days, max_files, run_seconds, concurrency, n
     # Capture can backfill shortly before its Event Hubs retention expires.
     # Keep that date reachable while the replay cursor completes a sweep.
     replay_floor = floor(now - timedelta(days=replay_days + REPLAY_SAFETY_DAYS), hour)
-    primary = checkpoint.load("current", now - SCAN_ORIGIN, minute)
+    if start_at is not None:
+        replay_floor = max(replay_floor, floor(start_at, hour))
+    primary = checkpoint.load("current", start_at if start_at is not None else now - SCAN_ORIGIN, minute)
+    if start_at is not None and primary.timestamp < start_at:
+        primary = Cursor(start_at)
     replay = checkpoint.load("replay", replay_floor, hour)
     if replay.timestamp < replay_floor or (replay.timestamp >= replay_end and not replay.marker):
         replay = Cursor(replay_floor)

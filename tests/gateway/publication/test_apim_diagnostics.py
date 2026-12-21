@@ -124,14 +124,15 @@ class ApiPublicationPrerequisiteTests(unittest.TestCase):
     def test_all_product_membership_loops_update_one_binding_at_a_time(self):
         links = {key: item for key, item in self.resources.items()
                  if item["type"] == "Microsoft.ApiManagement/service/products/apis"}
-        self.assertEqual(set(links), {"protectedProductApiLinks", "mcpProductApiLinks", "credentialLoginProductLinks",
-                                     "releasedProductApiLinks", "releasedMcpProductApiLinks"})
-        for name, link in links.items():
+        self.assertEqual(set(links), {"releasedProductApiLinks", "releasedMcpProductApiLinks",
+                                      "credentialLoginProductLink"})
+        for name in ("releasedProductApiLinks", "releasedMcpProductApiLinks"):
             with self.subTest(binding=name):
-                self.assertEqual(link["copy"]["mode"], "serial")
-                self.assertEqual(link["copy"]["batchSize"], 1)
-        # 通常APIと生成MCPが同じProductを使っても、別ループ間で並列追加しない。
-        self.assertIn("protectedProductApiLinks", links["mcpProductApiLinks"]["dependsOn"])
+                self.assertEqual(links[name]["copy"]["mode"], "serial")
+                self.assertEqual(links[name]["copy"]["batchSize"], 1)
+        # 同じ製品を更新する処理の順序を保つ。
+        self.assertIn("releasedProductApiLinks", links["releasedMcpProductApiLinks"]["dependsOn"])
+        self.assertIn("releasedMcpProductApiLinks", links["credentialLoginProductLink"]["dependsOn"])
         # API 登録は共有の全体 policy を上書きしない。
         self.assertFalse(any(resource["type"] == "Microsoft.ApiManagement/service/policies"
                              for resource in self.resources.values()))

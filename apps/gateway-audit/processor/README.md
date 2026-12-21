@@ -24,6 +24,33 @@ Captureは `{Namespace}/{EventHub}/{Year}/{Month}/{Day}/{Hour}/{Minute}/{Second}
 
 ジョブのログには処理件数と走査の遅れを出力します。 `missingCaptureBlob` は一覧取得後に元のBlobを取得できなかった件数です。 `unreadableCaptureBlob` と `invalidAuditRecord` はそれぞれ、読み取れないCapture Blobと解釈できないイベントを示します。索引の走査で確認できる範囲は、Captureに着信して一覧に現れたBlobです。本文の欠落や着信遅延は、中継とEvent Hubsの監視を併用して調査します。
 
+## サービス提供前の単発比較
+
+Azure のリソースや実際の会話データは不要です。依存ライブラリを導入した環境で、次の合成試験を一度実行します。
+
+```sh
+cd apps/gateway-audit/processor
+python3 -B test_history_acceptance.py
+```
+
+同じ合成要求を Capture の Avro から読み、履歴形式に変換し、復元したバイト列を元の要求と比較します。20 ターンの途中に編集・ツール結果・反復を含め、別の監査 ID での再試行も確認します。比較対象は現行の圧縮済み要求本文と、変換後の実体・参照一覧です。応答、索引、Azure の取引料金は含みません。全量の Avro を長期保存し続ける間は、この比較値だけ保存容量が減るわけではありません。
+
+### Azure で保存条件を確認する場合
+
+[保存対象と保持条件](../../../docs/reference/audit/gateway-payload-audit-design.md#responses-要求の保存と復元)のうち、実際の WORM やアクセス権の検証が必要なときに限り、次の開発用資材を使えます。通常構築から呼び出されず、常設の並行稼働は不要です。承認済みの試験範囲に他の要求が混じらない隔離環境を選びます。
+
+1. 選択した環境のロックを取得し、保護した配備記録の `payloadAuditBootstrap.plan` と稼働中の ID、監査用 Storage、Container Apps 環境、Event Hubs を確認します。専用の鍵は暗号学的乱数 32 バイトとし、保護された保管先で復元できるようにします。コマンド引数やログに値を出しません。
+2. 保持ポリシーの読取りに必要な場合に限り、ネットワークのリソースグループで [parallel-network.bicep](../../../infra/modules/audit/parallel-network.bicep) に `plan` を渡します。索引用サブネットから Azure Resource Manager への HTTPS を許可する専用規則です。既存規則の所有と優先度を確認します。
+3. 監査のリソースグループで [parallel.bicep](../../../infra/modules/audit/parallel.bicep) の増分配備計画を確認します。`plan`、`storageAccountName`、索引の `indexDigest`、試験対象の開始時刻を表す UTC の分 `startUtc`、保護した入力から Base64 形式の `historyKey` を渡します。新しいコンテナー `gateway-audit-history` は開発用の Unlocked 22 日です。索引 ID に新コンテナーの Blob 読み書きと、新旧両コンテナーの保持設定の参照を付与します。旧コンテナーへの書き込みは追加しません。既存の同名リソース、保持設定または鍵との不一致を先に解消します。
+4. 標準の手動ジョブは `startUtc` 以降の処理可能な範囲を走査します。終了時刻や監査 ID で限定できないため、対象外の通信が混じる環境では起動しません。合成要求の Capture 着信と 5 分間の待機後に一度起動します。
+5. 原本と `historyVerified`、`historyPending`、`captureFallback`、`historyUnconfirmed` を照合します。処理が正常終了しても対象件数が合わなければ未確認です。未確定や遅着があれば原因を確認し、同じ開始時刻と鍵で再実行します。
+
+個別の合成要求に限定する場合は、保存前に対象時間帯・要求のバイト数・送信時のダイジェストを照合し、一意に特定した要求だけを `RequestHistory.save` に渡します。鍵と保存範囲は `parallel_job.execute` と同じ設定を使います。復元した本文が送信時と一致し、同じ監査 ID で再処理しても実体と参照一覧の件数、ETag、作成日時、サイズが変わらないことを確認します。部分的な処理で Capture 全体の処理済み記録やチェックポイントを更新しません。
+
+新ジョブは 1 要求 16 MiB、4,096 項目までを扱います。先行窓の探索は同じパーティションの当該 UTC 時間帯と直前 3 時間帯に限り、合計 128 ファイルまでです。欠落時は Event Hubs の保持期間中に再実行で照合し、全量の原本を維持します。各 Capture に対応する `.receipt` は、原本の作成日時と変換結果を記録します。`RequestHistory.restore` に監査 ID と終端を含む Capture の作成日時を渡すと、認証済みの参照一覧から監査コピーを復元できます。読戻しは原本を閲覧できる範囲だけで実施し、比較結果に本文や鍵を出しません。
+
+単発試験後は手動ジョブの終了と、原本の受領・保存・索引が継続していることを確認します。既存の保存先、鍵、保持設定を維持し、追加権限と規則は今回作成した範囲を照合してから回収します。開発用の 22 日間は変更を防ぐ保持期間です。`gateway-audit-history` には期限後の自動削除規則がないため、試験データの回収時期と担当を運用記録に残します。
+
 ## 監査IDを指定した連番の照合
 
 1. 監査担当は索引から対象のCapture Blobをすべて選び、必要な分だけ復元します。ダウンロードしたAvroと監査IDを書いた1行のテキストを、チェックアウト直下の `.local/<environment>/evidence/` に置きます。ディレクトリは所有者限定の700、ファイルは600にします。

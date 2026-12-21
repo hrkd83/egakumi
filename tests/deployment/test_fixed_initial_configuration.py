@@ -23,7 +23,6 @@ CORE = REPOSITORY
 
 from deployment.helpers import configuration
 from deployment.helpers.credential_pools import logical_profiles, physical_providers
-from catalog.standard_apis import DEFINITION_FILES, load_api_definitions
 from tests.support.configuration_fixtures import profile_options
 from tests.support.configuration_fixtures import connection_fixture
 
@@ -50,6 +49,10 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.parameters = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))
         self.parameters.pop("capacity")
         self.options = profile_options("prod", CORE)
+        # 独立した options ファイルでは標準プロファイルの SKU・版の解決を行わない。
+        for model in self.options["services"]["modelDeployments"]:
+            model.setdefault("skuName", "GlobalStandard")
+            model.setdefault("modelVersion", "2026-01-01")
         self.parameters["configFile"] = "../shared-options/options.json"
         self.parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
         self.parameters["tenantId"] = "22222222-2222-4222-8222-222222222222"
@@ -85,10 +88,6 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.assertIn(path, message)
         if forbidden_value is not None:
             self.assertNotIn(forbidden_value, message)
-
-    def canonical_products(self):
-        return sorted({api["productId"] for filename in DEFINITION_FILES
-                       for api in load_api_definitions(filename)})
 
     def test_public_sources_normalize_without_reading_referenced_secrets(self):
         self.write_inputs()

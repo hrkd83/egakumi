@@ -1,4 +1,4 @@
-"""通常の購読が利用できるAPIを、明示されたリリース状態だけから決める。"""
+"""必要時に手動発行する Released APIs の購読範囲を、各 API の公開設定から決める。"""
 from __future__ import annotations
 
 import time
@@ -21,7 +21,7 @@ def selected_api_names(definitions, *, released):
 
 
 def reconcile_unreleased_apis(apim_id, definitions, transport, *, sleep=time.sleep, timeout_seconds=60):
-    """増分配備で残る公開製品の所属を解除する。API・検証製品・購読は削除しない。"""
+    """増分配備で残る公開製品の所属を解除する。API・他の製品・購読は削除しない。"""
     removed = []
     product_id = apim_id + "/products/" + RELEASED_PRODUCT_ID
 
@@ -45,7 +45,7 @@ def reconcile_unreleased_apis(apim_id, definitions, transport, *, sleep=time.sle
     for api_name in selected_api_names(definitions, released=False):
         if not has_membership(api_name):
             continue
-        # この製品の関連だけがリリース状態の正本。検証用Productとの関連は維持する。
+        # この製品の関連だけがリリース状態の正本。他の製品との関連は維持する。
         path = product_id + "/apis/" + api_name + "?api-version=" + APIM_API
         response = transport.request("DELETE", path, headers={"If-Match": "*"})
         if response.get("statusCode") not in (200, 202, 204, 404):

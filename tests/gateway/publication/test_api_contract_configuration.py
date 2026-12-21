@@ -17,7 +17,7 @@ def contract():
     return {'name':'openai-inference-v1','displayName':'Inference','serviceClass':'platform',
         'apiType':'http','path':'models/openai/v1','backendService':'foundryOpenAi',
         'backendAudience':'https://cognitiveservices.azure.com',
-        'productId':'model-users','subscriptionKeyHeader':'api-key',
+        'subscriptionKeyHeader':'api-key',
         'operations':[{'name':'chat-completions','displayName':'Chat','method':'POST',
             'urlTemplate':'/chat/completions','templateParameters':[]}],
         'authorization':{'mode':'subscriptionKey',

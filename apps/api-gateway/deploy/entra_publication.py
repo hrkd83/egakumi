@@ -39,6 +39,7 @@ from deployment.helpers.apim_common_authentication import (
     render_common_authentication_fragments,
 )
 from deployment.helpers.apim_samples import SAMPLE_API, is_default_echo_api
+from deployment.helpers.released_apis import RELEASED_PRODUCT_ID
 from deployment.helpers.credential_login import API_ID as CREDENTIAL_LOGIN_API_ID, OPERATIONS as CREDENTIAL_LOGIN_OPERATIONS
 from deployment.helpers.credential_broker_lifecycle import broker_https_ingress
 from deployment.helpers.paths import REPOSITORY
@@ -1236,7 +1237,7 @@ def read_fresh_publication(plan, transport):
         if allowed_backend is None or item["id"].casefold() != allowed_backend.casefold():
             raise ValueError("Existing shared backends require their protected source before initial activation")
         _read(transport, allowed_backend, snapshot)
-    product_names = {api["productId"] for api in definitions} | {ENTRA_OPEN_PRODUCT_ID, "released-apis"}
+    product_names = {ENTRA_OPEN_PRODUCT_ID, RELEASED_PRODUCT_ID}
     named_names = {api["name"] + suffix for api in definitions for suffix in ("-backend-audience", "-backend-secret")}
     for kind, names in (("products", product_names), ("namedValues", named_names)):
         names = {name.casefold() for name in names}
@@ -1388,6 +1389,21 @@ def source_manifest(source, apim_id, api_names, global_policy, *, named_values=N
     return manifest
 
 
+def retain_product_memberships(previous, current):
+    """増分配備では既存の製品関連も残る。前回の保護済みソースからだけ引き継ぐ。
+
+    Released APIs の関連は新しい公開設定に従う。APIM の実測値から期待値を
+    補完せず、既存製品も引き続き read_policy_graph で照合する。
+    """
+    prior = {api["name"]: api["products"] for api in previous["apis"]}
+    result = copy.deepcopy(current)
+    for api in result["apis"]:
+        retained = [name for name in prior.get(api["name"], ())
+                    if name != RELEASED_PRODUCT_ID and name not in api["products"]]
+        api["products"] = retained + api["products"]
+    return result
+
+
 def merge_sources(previous, current):
     """今回指定されない旧対象APIの生成元を保持し、共通fragmentは新しい値で照合する。"""
     if not isinstance(previous, dict) or not isinstance(current, dict):
@@ -1408,7 +1424,7 @@ def merge_sources(previous, current):
                     raise ValueError("The protected source entry is invalid")
                 combined[entry[identity]] = copy.deepcopy(entry)
         result[key] = list(combined.values())
-    return result
+    return retain_product_memberships(previous, result)
 
 
 def complete_named_value_expectations(manifest, plan, transport):

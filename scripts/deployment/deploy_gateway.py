@@ -239,7 +239,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
     current = copy.deepcopy(state)
     current['outputs']['credentialBroker'] = deployed.get('credentialBroker', {})
     refresh(config, current['outputs'], transport)
-    progress('Gateway: API・製品・購読・ポリシーを公開します。', flush=True)
+    progress('Gateway: API・製品・ポリシーを公開します。', flush=True)
     plan = api_publication.prepare_plan(config, current)
     deployment = {'azdUpExecuted': False, 'sqlInitialized': True, 'applicationReady': True,
                   'imageDigest': values['imageDigest'] or None, 'credentialBroker': deployed.get('credentialBroker', {})}

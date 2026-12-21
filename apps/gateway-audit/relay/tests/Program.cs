@@ -3,6 +3,50 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+
+await ForwardingTests.RunAsync();
+
+Check("only the exact Responses POST gets an operation and a recognized leading Codex product hint", () =>
+{
+    const string path = "/models/openai/v1/responses";
+    var request = new DefaultHttpContext().Request;
+    request.Method = HttpMethods.Post;
+    request.Path = path;
+    var feature = request.HttpContext.Features.Get<IHttpRequestFeature>()!;
+    feature.RawTarget = path + "?q=synthetic-query";
+    var operation = new RequestHints("responses-create", null);
+    Equal(operation, RequestHints.From(request, false));
+    foreach (var value in new[] { "other/1.0 codex_cli_rs/1.0", "codex_cli_rs-extra/1.0", "Codex Custom/1.0",
+                 "codex_cli_rs/", "codex-tui", "codex_vscode/1, other/2" })
+    {
+        request.Headers.UserAgent = value;
+        Equal(operation, RequestHints.From(request, false));
+    }
+    request.Headers.UserAgent = new[] { "codex_cli_rs/1", "codex-tui/2" };
+    Equal(operation, RequestHints.From(request, false));
+    foreach (var product in new[] { "codex_cli_rs", "codex-tui", "codex_vscode", "Codex Desktop" })
+    {
+        request.Headers.UserAgent = product + "/1.2.3 (synthetic-platform) other/1.0";
+        Equal(new RequestHints("responses-create", true), RequestHints.From(request, false));
+    }
+    Equal(default(RequestHints), RequestHints.From(request, true));
+    feature.RawTarget = "/models/openai/v1/%72esponses";
+    Equal(default(RequestHints), RequestHints.From(request, false));
+    feature.RawTarget = path;
+    request.PathBase = "/prefix";
+    Equal(default(RequestHints), RequestHints.From(request, false));
+    request.PathBase = "";
+    request.Method = HttpMethods.Get;
+    Equal(default(RequestHints), RequestHints.From(request, false));
+    request.Method = HttpMethods.Post;
+    foreach (var other in new[] { path + "/", path + "/compact", path.ToUpperInvariant(), "/auth/connections" })
+    {
+        feature.RawTarget = other;
+        request.Path = other;
+        Equal(default(RequestHints), RequestHints.From(request, false));
+    }
+});
 
 Check("streamed JSON redacts credentials and preserves business text", () =>
 {

@@ -6,7 +6,6 @@
   "backendService": "foundryOpenAi",
   "foundry": "foundryLanguage",
   "backendAudience": "https://cognitiveservices.azure.com",
-  "productId": "model-users",
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {

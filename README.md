@@ -22,11 +22,11 @@ APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。公開例の`<
 
 共通基盤の構築資材は[infra/](infra/README.md)、証明書Jobと管理VMで実行するスクリプトは[infra/guest/](infra/guest/)にあります。[apps/api-gateway/](apps/api-gateway/README.md)にAPI定義、APIMポリシー、WAFポリシーの設定、Gatewayの配備資材をまとめています。認証窓口のアプリとSQLは[apps/credential-broker/](apps/credential-broker/README.md)にあります。
 
-業務APIの入口は、購読キーを提示した場合はAPIM購読キー、キーなしのBearer要求はEntraユーザートークンにより認可します。不正なキーをBearerで救済しません。Microsoft Graphは、Bearer接続では本人のOBO、例外キー接続では[Credential Managerの本人接続](docs/reference/identity/credential-manager-login.md)を使います。公開APIと配備モデルの正本は [API定義](apps/api-gateway/apis/)と参照configです。[Gatewayの購読キー認証](docs/reference/identity/gateway-authentication.md)を参照してください。
+業務APIの入口は、購読キーを提示した場合はAPIM購読キー、キーなしのBearer要求はEntraユーザートークンにより認可します。不正なキーをBearerで救済しません。Microsoft Graphは、Bearer接続では本人のOBO、例外キー接続では[Credential Managerの本人接続](docs/reference/identity/credential-manager-login.md)を使います。公開APIと配備モデルの正本は [API定義](apps/api-gateway/apis/)と参照configです。[Gatewayの認証と購読キー](docs/reference/identity/gateway-authentication.md)を参照してください。
 
 HTTP・WebSocket・MCP・Realtime・CMを含む業務APIへ、同じURLのEntra Bearer認可を追加する公開資材を実装しています。対象はAPI正本・生成MCP・設定済みCM保護入口から自動生成し、ブラウザーの一時取引認証は専用経路に保持します。この全API対応の変更はAzureへ再配備しておらず、実接続の受入は対象環境ごとに確認します。 [Gatewayの認証契約](docs/reference/identity/gateway-authentication.md)
 
-PortalはEntraサインインと本人のBearerによるAPI試用を提供します。OAuthの `Gateway.Invoke` を標準のクライアント接続とし、必要な場合だけ基盤管理者がAzureポータルでAPIM購読キーを発行します。[購読キーの運用](docs/operations/access-and-keys.md)
+PortalはEntraサインインと本人のBearerによるAPI試用を提供します。標準の接続方式はOAuth（`Gateway.Invoke`）です。初期構築で利用者向け購読キーは発行しません。必要な場合だけ管理者がAzureポータルのAPIMで製品 `Released APIs` の購読を作成します。[購読キーの運用](docs/operations/access-and-keys.md)
 
 ## 新規クローンから構築する
 

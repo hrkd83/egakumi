@@ -2,7 +2,7 @@
 
 初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON、モデル能力表、Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/api-gateway/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
-入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。現行の標準19 APIでは、共通入口の購読キー検証と、個人向けAPIの本人OAuth接続を分けて設計する。
+入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。標準19 APIの接続にはOAuthを推奨する。購読キーを提示した要求は、Bearerの併送時もAPIMの購読で検証する。
 
 ## 現在の公開定義
 
@@ -30,7 +30,7 @@ APIは引き続き、**公開契約 × 公開major version × 通信方式 × �
 | Operation | HTTPメソッドとルートで表す操作 | Chat Completions、Responses、画像生成、画像編集 |
 | 操作設定 | Operationの基本設定とモデル名別の差分。クライアントはモデルを指定する | 出力token項目、モデル別の固定上流URI |
 | モデル配備 | 実行する配備名・選んだ版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
-| Product | APIを提供・購読するまとまり | `released-apis`、`model-users`、`pii-users`、`connection-users` |
+| Product | 認証経路ごとにAPIをまとめる製品 | OAuth用の `core-entra-model-users`、手動発行の購読用の `released-apis` |
 
 OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の掲載候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。操作の基本設定と異なる項目は、API 定義の `modelSettings` に記載する。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
 
@@ -215,12 +215,12 @@ TTSはaudioのAzure Speech、テキストPII分析はlanguageのAzure Language�
 | 場所 | 担当する設定・検証 |
 |---|---|
 | 初期構築 | 購読キーヘッダー、入口経路、Realtime署名鍵等の名前付きの値とCM providerを設定 |
-| API登録時の共通ポリシー | APIM Subscription key、購読ID、信頼した入口経路、要求ID |
+| API登録時の共通ポリシー | EntraのBearerまたはAPIM購読キーと購読ID、信頼した入口経路、要求ID |
 | API・Operation・モデル設定 | 共通のキー／Bearer認証、操作・モデル・本文形式・サイズ・出力上限。CMの接続セッション検査は必要なAPIで設定 |
 | セッション制御 | 検証済みの呼出主体とsession／callの所有関係、ticketの署名・期限 |
 | バックエンド | サービスごとのマネージドID・audience・接続先、CMの委任設定 |
 
-API登録処理が全体ポリシーのXMLとETagを確認し、API登録の成功後に共通キー認可を適用する。通常のキーはリリース済みAPIをまとめた`released-apis`へ所属する。検証用製品はモデル・音声の`model-users`、PII・文書解析の`pii-users`、本人接続の`connection-users`を維持する。本人接続APIは、購読とCMセッションの所有者・接続・期限を照合する。
+API登録処理が全体ポリシーのXMLとETagを確認し、API登録の成功後に共通認可を適用する。標準のOAuthには購読不要の製品を使う。キーが必要な場合だけ管理者が[AzureポータルのAPIMで `Released APIs` の購読を作成](../../operations/access-and-keys.md)する。本人接続APIは、購読とCMセッションの所有者・接続・期限を照合する。
 
 購読キーでGraphなどのCMを使うAPIを呼ぶ場合は、セッション未指定・期限切れ・CM再認証時にHTTP 409 `ConnectionRequired`と認証URL・完了確認用の情報を返す。基盤がMicrosoft認証・CM・SQLを担当し、呼び出しアプリはURL表示・完了確認・利用者ごとのセッション保存・元要求の1回再実行を行う。BearerによるGraph APIはOBOを使う。[本人接続の利用手順](../identity/credential-manager-login.md)
 
@@ -230,7 +230,7 @@ API登録処理が全体ポリシーのXMLとETagを確認し、API登録の成�
 
 ## MCPの呼び出しと本人接続
 
-PIIから生成するMCPは、PIIのREST APIと同じProductの購読キーで利用します。クライアントはサーバー側のMCP SDKでキーをHTTPヘッダーへ付け、`initialize → tools/list → tools/call`を実行します。
+PIIから生成するMCPは、PIIのREST APIと同じくOAuthのBearerトークンで利用します。例外として `Released APIs` の購読キーも利用できます。サーバー側のMCP SDKで選択した認証情報をHTTPヘッダーへ付け、`initialize → tools/list → tools/call` を実行します。
 
 PIIの`tools/call`は、型・必須項目・対応言語・追加項目・要求サイズを入口で検証します。不正な引数は実行せず、HTTP 400とJSON-RPCの`error.code=-32602`で返します。引数自体や本文の個人情報はエラーへ転記しません。
 

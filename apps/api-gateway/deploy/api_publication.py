@@ -7,7 +7,8 @@
 外部バックエンドへの通信は、APIM送信元のHTTPS/FQDN許可だけを既存FW規則へ
 追加する。他のFW規則を削除せず、同時更新はETagで検出する。
 WebSocket APIを公開するときは、既存の監査先を維持して接続ログも有効にする。
-公開成功後、APIMの初期サンプル（Echo API・Starter/Unlimited製品と対応購読）を整理する。
+公開成功後、未使用の初期サンプル（Echo API・Starter/Unlimited製品）を整理する。
+購読は発行しない。既存の購読とその対象は保持する。
 モデル本体の追加・変更、業務APIの削除、コア基盤の再配備、Graph操作は行わない。
 公開設定の成功と実APIの疎通成功は分けて記録する。実行モードはAzure変更を伴い、
 公開後のAPI利用や既存資源の稼働には料金が発生し得る。
@@ -1603,8 +1604,9 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             raise ValueError("Generated publication source must cover exactly the reviewed protected APIs")
         entra_publication.source_manifest(generated_source, plan["apimId"], names, authentication_policy["value"])
     if resume is not None:
-        attempted = entra_publication.source_manifest(generated_source, plan["apimId"], old_names, authentication_policy["previousValue"])
-        preflight_scope_manifest = entra_publication.source_manifest(generated_source, plan["apimId"], new_names, authentication_policy["value"])
+        attempted_source = entra_publication.retain_product_memberships(prior_source, generated_source)
+        attempted = entra_publication.source_manifest(attempted_source, plan["apimId"], old_names, authentication_policy["previousValue"])
+        preflight_scope_manifest = entra_publication.source_manifest(attempted_source, plan["apimId"], new_names, authentication_policy["value"])
         attempted = entra_publication.complete_named_value_expectations(attempted, plan, transport)
         preflight_scope_manifest = entra_publication.complete_named_value_expectations(preflight_scope_manifest, plan, transport)
         native_products = stage_record["nativeProducts"]
@@ -1688,7 +1690,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         browser_snapshot = entra_publication.verify_browser_publication_source(plan, browser_source, stage_transport)
         stage_result.update(browserSource=browser_source or {}, browserSnapshot=browser_snapshot)
         # Incremental配備では消えない関連を、今回明示した未リリースAPIに限って解除する。
-        # API本体・検証用Product・購読は保持し、指定外のAPIへは触れない。
+        # API本体・他の製品・購読は保持し、指定外のAPIへは触れない。
         released_product = reconcile_unreleased_apis(plan["apimId"], parameters["apiDefinitions"], stage_transport, sleep=sleep)
         websocket_diagnostics = enable_websocket_diagnostics(plan, state, stage_transport, sleep=sleep, deadline=deadline)
         # API側のキー必須設定と出力を確認してから全体policyを切り替えます。

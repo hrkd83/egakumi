@@ -19,15 +19,14 @@ class ProductSubscriptionDeploymentTests(unittest.TestCase):
         cls.products = [item for item in (resources.values() if isinstance(resources, dict) else resources)
                         if item["type"] == "Microsoft.ApiManagement/service/products"]
 
-    def test_every_business_product_uses_admin_issued_subscriptions(self):
-        product = self.template['resources']['protectedProducts']
+    def test_released_apis_is_the_only_subscription_product(self):
+        product = self.template['resources']['releasedProduct']
         self.assertEqual([item for item in self.products if item['properties']['subscriptionRequired']], [product])
         props = product["properties"]
+        self.assertEqual(props["displayName"], "Released APIs")
         self.assertTrue(props["subscriptionRequired"])
         self.assertTrue(props["approvalRequired"])
         self.assertEqual(props["state"], "notPublished")
-        self.assertNotIn("tokenEntryProduct", self.template["resources"])
-        self.assertNotIn("tokenEntryApiLinks", self.template["resources"])
 
     def test_employee_product_is_closed_and_omits_subscription_approval(self):
         product = self.template['resources']['entraOpenProduct']
@@ -44,10 +43,10 @@ class ProductSubscriptionDeploymentTests(unittest.TestCase):
         resources = self.template["resources"]
         self.assertTrue(resources["credentialLoginApi"]["properties"]["subscriptionRequired"])
         self.assertFalse(resources["credentialBrowserApi"]["properties"]["subscriptionRequired"])
-        links = resources["credentialLoginProductLinks"]
+        links = resources["credentialLoginProductLink"]
         self.assertIn("credential-manager-login", links["name"])
         self.assertNotIn("credential-manager-browser", links["name"])
-        self.assertIn("protectedProducts", links["dependsOn"])
+        self.assertIn("releasedProduct", links["dependsOn"])
 
 
 if __name__ == "__main__":

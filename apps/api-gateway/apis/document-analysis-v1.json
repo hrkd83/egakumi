@@ -5,7 +5,6 @@
   "path": "tools/documents/v1",
   "backendService": "documentIntelligence",
   "backendAudience": "https://cognitiveservices.azure.com",
-  "productId": "pii-users",
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {

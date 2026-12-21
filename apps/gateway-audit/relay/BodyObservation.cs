@@ -16,6 +16,7 @@ internal sealed class BodyObservation
     private readonly Func<(string? Type, string Encoding)> bodyType;
     private readonly Func<(int? Status, string? ApimId)> responseMetadata;
     private readonly long? requestLength;
+    private readonly RequestHints requestHints;
     private BodySanitizer? sanitizer;
     private IncrementalHash? binaryHash;
     private Encoder? encoder;
@@ -33,11 +34,13 @@ internal sealed class BodyObservation
     private bool finished;
 
     public BodyObservation(IAuditQueue queue, SemaphoreSlim slots, string auditId, string direction,
-        string? traceId, string? contentType, string contentEncoding, long? requestLength, string? bodyExcluded)
+        string? traceId, string? contentType, string contentEncoding, long? requestLength, string? bodyExcluded,
+        RequestHints requestHints = default)
         : this(queue, slots, auditId, direction, traceId, () => (contentType, contentEncoding),
             () => (null, null), bodyExcluded)
     {
         this.requestLength = requestLength;
+        this.requestHints = requestHints;
     }
 
     public BodyObservation(IAuditQueue queue, SemaphoreSlim slots, string auditId, string direction,
@@ -265,7 +268,7 @@ internal sealed class BodyObservation
         if (!queue.TryEnqueue(new("terminal", auditId, direction, sequence, DateTimeOffset.UtcNow,
                 ObservedBytes: observed, CapturedBytes: captured, Complete: fullyCaptured, Reason: reason,
                 StatusCode: status, MediaType: mediaType, AppGatewayTraceId: traceId, ApimRequestId: apimId,
-                BinarySha256: binarySha256)))
+                BinarySha256: binarySha256, OperationId: requestHints.OperationId, CodexClient: requestHints.CodexClient)))
             queue.ReportLoss("capture_terminal_dropped", auditId);
     }
 }

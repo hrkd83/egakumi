@@ -65,7 +65,7 @@ class ApiFoundationProjectionTests(unittest.TestCase):
         raw['apiDefinitions'] = [{
             'name': 'company-tools', 'displayName': 'Company tools', 'apiType': 'mcp', 'path': 'tools/company/v2',
             'backendService': 'external', 'backendUrl': 'https://tools.example.com', 'backendAudience': 'https://tools.example.com',
-            'backendAuthentication': {'mode': 'managedIdentity'}, 'productId': 'company-users',
+            'backendAuthentication': {'mode': 'managedIdentity'},
             'subscriptionKeyHeader': 'api-key',
             'operations': [{'name': 'invoke', 'displayName': 'Invoke', 'method': 'POST', 'urlTemplate': '/', 'templateParameters': []}],
             'authorization': {'mode': 'subscriptionKey', 'operationConstraints': {

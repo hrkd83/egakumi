@@ -14,9 +14,8 @@ def cleanup_candidates(apis):
     """オフライン計画へ候補を載せる。存在や削除可否は実行時にだけ確認する。"""
     api_names = {api["name"].casefold() for api in apis}
     api_names.update(api["mcp"]["name"].casefold() for api in apis if "mcp" in api)
-    product_names = {api.get("productId", "").casefold() for api in apis}
     return {"apiNames": [] if SAMPLE_API in api_names else [SAMPLE_API],
-            "productNames": [name for name in SAMPLE_PRODUCTS if name not in product_names],
+            "productNames": list(SAMPLE_PRODUCTS),
             "subscriptionSelection": "retain-subscribed-samples", "inventoryChecked": False}
 
 
@@ -70,7 +69,7 @@ def is_default_echo_api(body):
 def cleanup_default_samples(apim_id, apis, transport, *, sleep=time.sleep, timeout_seconds=300):
     """既知の初期定義を製品→APIの順で削除し、404まで確認する。
 
-    設定で指定した名前、変更されたEcho、業務APIや購読が付く製品は保持する。
+    設定で指定した API、変更された Echo、業務APIや購読が付く製品は保持する。
     それらを見つけてもAPI公開を止めず、保持理由を結果へ記録する。
     """
     result = {"status": "complete", "deletedApiIds": [], "deletedProductIds": [],
@@ -120,9 +119,6 @@ def cleanup_default_samples(apim_id, apis, transport, *, sleep=time.sleep, timeo
         product_id = apim_id + "/products/" + name
         product = _read(transport, product_id)
         if product["statusCode"] == 404:
-            continue
-        if name not in candidates["productNames"]:
-            skip(product_id, "configured-product")
             continue
         properties = (product.get("body") or {}).get("properties", {})
         links = _items(transport, product_id + "/apis", API_LINK_VERSION)

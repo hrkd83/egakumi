@@ -6,7 +6,6 @@
   "backendService": "foundryCognitive",
   "foundry": "foundryLanguage",
   "backendAudience": "https://cognitiveservices.azure.com",
-  "productId": "pii-users",
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {

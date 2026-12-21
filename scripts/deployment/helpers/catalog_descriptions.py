@@ -11,9 +11,10 @@ import copy
 import re
 from urllib.parse import urlsplit
 
+from .released_apis import RELEASED_PRODUCT_NAME
 
 MAX_DESCRIPTION_LENGTH = 1000
-CATEGORIES = {"model-users": "Model Gateway", "tool-users": "Tool Gateway", "agent-users": "Hosted Agent API"}
+CATEGORIES = {"models": "Model Gateway", "tools": "Tool Gateway", "agents": "Hosted Agent API"}
 SERVICE_CLASSES = {"platform": "初期提供・正式API", "sample": "別配備サンプルAPI"}
 
 
@@ -35,9 +36,15 @@ def _short_list(values, limit=3):
     return shown + (f" ほか{len(unique) - limit}件" if len(unique) > limit else "")
 
 
-def _authentication(api, *, generated_mcp=False):
-    """接続時に必要な購読キーのヘッダー名を示す。"""
-    return f"認証: APIM購読キー。header={api.get('subscriptionKeyHeader', 'api-key')}。"
+def _authentication(config, api):
+    """構成にある認証方式を優先順に示す。生成 MCP も元 API の公開設定に従う。"""
+    methods = []
+    if "entra" in config["gateway"].get("authentication", {}):
+        methods.append("Microsoft Entra ID の OAuth（Bearer）を推奨します。")
+    if api.get("released") is True:
+        header = api.get("subscriptionKeyHeader", "api-key")
+        methods.append(f"必要な場合は {RELEASED_PRODUCT_NAME} の手動発行済み購読キーを {header} ヘッダーで送信します。")
+    return "認証: " + ("".join(methods) or "標準の接続方法は未設定です。")
 
 
 def _endpoint(config, api, *, generated_mcp=False):
@@ -94,7 +101,7 @@ def _models(config, api, *, concise=False):
 def _protocol_note(config, api, *, generated_mcp=False):
     """既存の方式契約を説明し、未測定のICE宛先や利用可能性は付け足さない。"""
     if generated_mcp:
-        return "MCPのtool操作は、このAPIの購読キーと登録済みOperationで認可します。"
+        return "MCP のツールは元 API の登録済み操作だけを呼び出せます。"
     constraints = list(_constraints(api))
     is_webrtc_control = any(item.get("kind") in ("realtimeCreate", "realtimeHangup", "liveCreate") for item in constraints)
     is_voice_live_calls = (api.get("apiType") == "websocket"
@@ -114,9 +121,9 @@ def _protocol_note(config, api, *, generated_mcp=False):
 
 def describe_api(config, api, *, generated_mcp=False):
     """同じ契約から最大1,000文字の説明を作り、元の設定を変更しない。"""
-    category = CATEGORIES.get(api["productId"], "API Gateway")
+    category = CATEGORIES.get(api["path"].partition("/")[0], "API Gateway")
     service_class = api.get("serviceClass", "sample" if api["name"].startswith("sample-") else "platform")
-    category_line = f"区分: {category} / Product={api['productId']}。提供区分: {SERVICE_CLASSES[service_class]}。"
+    category_line = f"区分: {category}。提供区分: {SERVICE_CLASSES[service_class]}。"
     operations = [f"{operation['method']} {operation['urlTemplate']}" for operation in api["operations"]]
     constraints = list(_constraints(api))
     byte_limits = sorted({item["maxRequestBytes"] for item in constraints if "maxRequestBytes" in item and item.get("bodyFormat") != "none"})
@@ -128,7 +135,7 @@ def describe_api(config, api, *, generated_mcp=False):
     if any("dynamic" in item.get("outputTokenLimitKinds", {}).values() for item in constraints):
         limits += "一部モデルの出力枠は振り分け先で変わります。"
     fixed = [category_line, _endpoint(config, api, generated_mcp=generated_mcp),
-             _authentication(api, generated_mcp=generated_mcp),
+             _authentication(config, api),
              _protocol_note(config, api, generated_mcp=generated_mcp)]
     for concise in (False, True):
         # 長いモデル一覧では件数を明示して要約する。接続先や認証条件は切らない。
