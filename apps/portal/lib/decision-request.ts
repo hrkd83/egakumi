@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 import type { DecisionAnswer, DecisionInput, DecisionJson, DecisionModel, DecisionResult } from "./decision-types.ts";
 
 /**
@@ -56,8 +56,8 @@ export const decisionInputSchema = z.object({
   questions: ownDataRecord(question, names).refine((value) => Object.keys(value).length > 0),
 }).strict();
 
-/** 実行要求にだけPortalのBearer認可を示すフィールドを付けます。 */
-export const decisionExecutionSchema = decisionInputSchema.safeExtend(tryBearerFields);
+/** Portalへの実行要求には選択した認証方式を加え、購読キーは専用ヘッダーで渡します。 */
+export const decisionExecutionSchema = decisionInputSchema.safeExtend(tryAuthenticationFields);
 
 const probability = z.number().finite().min(0).max(1);
 const summarySchema = z.object({

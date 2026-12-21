@@ -78,7 +78,8 @@ class PortalImageTests(unittest.TestCase):
         self.assertTrue({'scripts/migrate-auth.ts', 'scripts/auth-migrations.ts',
                          'scripts/auth-runtime-grants.ts', 'scripts/serve-portal.ts'} <= names)
         self.assertEqual({name for name in names if name.startswith('sql/')},
-                         {'sql/001_initial.sql', 'sql/011_api_authentication.sql', 'sql/012_subscription_graph_flow.sql'})
+                         {'sql/001_initial.sql', 'sql/011_api_authentication.sql', 'sql/012_subscription_graph_flow.sql',
+                          'sql/013_subscription_operation.sql'})
 
     def make_source(self, root):
         source = root / 'apps/portal'

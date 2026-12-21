@@ -411,3 +411,48 @@ test("会話画面は両言語が揃い、固定音声テストの説明を残�
 test("リアルタイムの入力エラーは音声と接続の案内にし、通常生成のStream設定を促さない", () => {
   for (const locale of ["ja", "en"] as const) { const dictionary = getRealtimeAudioDictionary(locale); assert.ok(dictionary.InvalidRequest); assert.doesNotMatch(dictionary.InvalidRequest, /Stream/); }
 });
+
+for (const transport of ["websocket", "webrtc"] as const) test(`購読キーは ${transport} の開始時だけ送信し、後続の音声・操作・表示に混ぜない`, async () => {
+  const fixture = installBrowserFixture(transport);
+  const model = { ...rtcModel, transport };
+  const subscriptionKey = "synthetic-subscription-key-for-audio";
+  const events: RealtimeStreamEvent[] = [];
+  const cancellation = new AbortController();
+  try {
+    const conversation = await startRealtimeConversation({ model, input: { modelId: model.id, maxOutputTokens: 256 },
+      authentication: "subscription", subscriptionKey, signal: cancellation.signal, onEvent: (event) => events.push(event) });
+    conversation.cancelResponse();
+    assert.equal((await conversation.stop()).stopStatus, "confirmed");
+    const [start, ...later] = fixture.facts.frames;
+    assert.equal(start.type, "start");
+    assert.equal(start.authentication, "subscription");
+    assert.equal(start.subscriptionKey, subscriptionKey);
+    assert.ok(later.some((event) => event.type === "stop"));
+    assert.ok(!JSON.stringify([later, fixture.facts.dataFrames, events]).includes(subscriptionKey));
+  } finally { cancellation.abort(); fixture.restore(); }
+});
+
+test("WebRTC の切断時は開始時の購読キーと停止参照だけで再確認する", async (t) => {
+  const fixture = installBrowserFixture("webrtc");
+  const subscriptionKey = "synthetic-subscription-key-for-retry";
+  const cancellation = new AbortController();
+  const calls = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/api/models/realtime/stop");
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.keepalive, true);
+    assert.deepEqual(JSON.parse(String(init.body)), { handle: "h".repeat(80), authentication: "subscription" });
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("api-key"), subscriptionKey);
+    assert.equal(headers.has("authorization"), false);
+    return Response.json({ stopStatus: "confirmed" });
+  });
+  try {
+    const conversation = await startRealtimeConversation({ model: rtcModel, input: { modelId: rtcModel.id, maxOutputTokens: 256 },
+      authentication: "subscription", subscriptionKey, signal: cancellation.signal, onEvent: () => undefined });
+    fixture.socket().close();
+    assert.equal((await conversation.completion).stopStatus, "confirmed");
+    assert.equal(calls.mock.callCount(), 1);
+  } finally { cancellation.abort(); fixture.restore(); }
+});

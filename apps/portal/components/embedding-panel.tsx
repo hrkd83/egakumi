@@ -1,5 +1,6 @@
 "use client";
 
+import { tryJsonRequest } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -52,7 +53,7 @@ function EmbeddingCode({ code, title, dictionary }: { code: string; title: strin
 
 const languageNames: Record<IntegrationLanguage, string> = { typescript: "TypeScript", python: "Python", php: "PHP", csharp: "C#", curl: "cURL" };
 
-/** 編集した複数テキストを、本人のBearerで比較する埋め込みガイドです。 */
+/** 編集した複数テキストを、選択した認証方式で比較する埋め込みガイドです。 */
 export function EmbeddingPanel({ models, dictionary, locale, gatewayOrigin }: { models: EmbeddingModel[]; dictionary: Dictionary; locale: Locale; gatewayOrigin: string | null }) {
   const fieldId = useFieldIds();
   const { scope, initialModel, rememberModel } = useModelSelection("embeddings", models);
@@ -76,9 +77,7 @@ export function EmbeddingPanel({ models, dictionary, locale, gatewayOrigin }: { 
   /** オプションの選択とリクエスト例を同じ状態から更新します。 */
   function updateInput(patch: Partial<EmbeddingInput>) { if (patch.texts !== undefined) updateDrafts({ embeddingTexts: patch.texts }); const input = { ...store.getState().input, ...patch }; rememberSettings("embeddings", scope, input); store.setState({ input, result: null, failure: null, cancelled: false }); }
 
-  /** キー候補を取得し直し、古いグループ所属や削除されたキーで実行しないようにします。 */
-
-  /** 編集内容と設定を送り、キーの実値はBFFで解決します。 */
+  /** 編集内容と設定を、選択した認証方式で送信します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (requestRef.current || !model || !parsed.success || !payload || !authentication.credential) return;
@@ -87,7 +86,7 @@ export function EmbeddingPanel({ models, dictionary, locale, gatewayOrigin }: { 
     store.setState({ loading: true, result: null, failure: null, cancelled: false, tab: "response" });
     try {
       const signal = controller.signal;
-      const response = await fetch("/api/models/embeddings", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...parsed.data, ...authentication.credential }), signal });
+      const response = await fetch("/api/models/embeddings", tryJsonRequest(authentication.credential, parsed.data, signal));
       const result = await readEmbeddingResponse(response, signal);
       if (!controller.signal.aborted) store.setState({ loading: false, result });
     } catch (error) { if (!controller.signal.aborted) store.setState({ loading: false, failure: error instanceof ModelResponseError ? error.failure : { error: { code: "GenerationFailed" } } }); }
@@ -108,7 +107,7 @@ export function EmbeddingPanel({ models, dictionary, locale, gatewayOrigin }: { 
     </>}
     settings={
       <form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={() => store.setState({ result: null, failure: null, cancelled: false })} disabled={state.loading} />
 
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <div className="space-y-2"><label htmlFor={fieldId("embedding-dimensions")} className="block text-sm font-medium">{embedding.dimensions}</label><Select value={state.input.dimensions === null ? "default" : String(state.input.dimensions)} disabled={state.loading} onValueChange={(value) => updateInput({ dimensions: value === "default" ? null : Number(value) })}><SelectTrigger id={fieldId("embedding-dimensions")} aria-describedby={fieldId("embedding-dimensions-help")} className="h-10 w-full bg-white text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="default">{embedding.defaultDimensions} ({number.format(getEmbeddingDefaultDimensions(model))})</SelectItem>{getEmbeddingDimensionChoices(model).map((value) => <SelectItem key={value} value={String(value)}>{number.format(value)}</SelectItem>)}</SelectContent></Select></div>

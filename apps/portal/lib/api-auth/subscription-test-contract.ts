@@ -10,7 +10,8 @@ export const subscriptionTestInputSchema = z.union([
 
 export type SubscriptionTestTarget = z.infer<typeof subscriptionTestInputSchema>["target"];
 
-const connectionSchema = z.strictObject({
+/** 本人接続中に元タブへ渡せる案内です。Graph試用と単発の接続テストで共有します。 */
+export const connectionSchema = z.strictObject({
   flowId: flowIdSchema,
   expiresAt: z.number().int().positive(),
   loginUrl: z.string().refine((value) => {

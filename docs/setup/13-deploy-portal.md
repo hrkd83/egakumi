@@ -49,7 +49,7 @@ python3 -B scripts/deployment/lifecycle.py recover-sql-migration \
 
 PortalのサインインはOIDCを使います。API試用が有効な環境では、初回サインインで同意済みの `Gateway.Invoke` も要求し、Gateway向けの試用資格情報を同じ本人のログインセッションに結び付けます。試用の接続情報がない既存セッションや、追加認証が求められた場合は試用画面から接続します。Portalは専用マネージドIDで取得したトークンを、Entraへ提示するクライアントアサーションとして使います。専用DBに利用者とログインセッションを保存し、試用資格情報は専用のKey Vault鍵で暗号化してサーバー内に保持します。文書・音声などの業務本文はPortal DBへ保存しません。 [基盤の本文監査](../reference/audit/request-body-audit.md)
 
-購読キーの接続テストには、サインインした利用者がその場で入力したキーを使います。Portal への共通キーの配備や、Portal の実行 ID への購読キー参照権限の付与は不要です。 [購読キーの接続テスト](../../apps/portal/README.md#購読キーの接続テスト)
+各APIの「試す」で購読キーを選んだ場合と、ヘッダーの単発接続テストには、サインインした利用者がその場で入力したキーを使います。Portal への共通キーの配備や、Portal の実行 ID への購読キー参照権限の付与は不要です。 文書解析と音声通話で使用する [SQL 013](../../apps/portal/sql/013_subscription_operation.sql) を含む移行と実行権限の反映を確認します。 [Portalの操作手順](../../apps/portal/README.md#使い始める)
 
 ## GitHub Actions
 

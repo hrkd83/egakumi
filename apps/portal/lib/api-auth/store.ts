@@ -64,14 +64,16 @@ export class ApiAuthStore {
 
   /** SQLの追加マイグレーションと実行権限を照合します。 */
   async assertReady(): Promise<void> {
-    const { rows } = await sql`SELECT [version] FROM dbo.portalSchemaVersions WHERE [version] IN (11,12)`.execute(this.database);
-    if (rows.length !== 2) throw new ApiAuthenticationError("ApiAuthenticationUnavailable", 503);
+    const { rows } = await sql`SELECT [version] FROM dbo.portalSchemaVersions WHERE [version] IN (11,12,13)`.execute(this.database);
+    if (rows.length !== 3) throw new ApiAuthenticationError("ApiAuthenticationUnavailable", 503);
     await sql`SELECT TOP(0) sessionId,generation,revision FROM dbo.portalApiAuthContext`.execute(this.database);
     await sql`SELECT TOP(0) attemptId,requestCiphertext FROM dbo.portalApiAuthorizationTransaction`.execute(this.database);
     await sql`SELECT TOP(0) operationId,operationCiphertext FROM dbo.portalApiActiveOperation`.execute(this.database);
     await sql`SELECT TOP(0) operationHash,snapshotCiphertext FROM dbo.portalApiCallCleanup`.execute(this.database);
     await sql`SELECT TOP(0) bindingHash,sessionId,challengeCiphertext,expiresAt,leaseId,availableAt
       FROM dbo.portalSubscriptionGraphFlow`.execute(this.database);
+    await sql`SELECT TOP(0) bindingHash,sessionId,operationCiphertext,expiresAt,stopLease,stopLeaseUntil,stopConfirmed
+      FROM dbo.portalSubscriptionOperation`.execute(this.database);
   }
 
   /** 本人の現在の接続とSQL時刻を読み取ります。 */
@@ -296,6 +298,8 @@ export class ApiAuthStore {
   async collectExpired(collectOAuth = true): Promise<void> {
     await sql`IF OBJECT_ID(N'dbo.portalSubscriptionGraphFlow',N'U') IS NOT NULL
       DELETE TOP (64) FROM dbo.portalSubscriptionGraphFlow WHERE expiresAt<=SYSUTCDATETIME()`.execute(this.database);
+    await sql`IF OBJECT_ID(N'dbo.portalSubscriptionOperation',N'U') IS NOT NULL
+      DELETE TOP (64) FROM dbo.portalSubscriptionOperation WHERE expiresAt<=SYSUTCDATETIME()`.execute(this.database);
     if (!collectOAuth) return;
     await sql`DELETE TOP (64) FROM dbo.portalApiAuthorizationTransaction
       WHERE expiresAt<=SYSUTCDATETIME() OR codeExpiresAt<=SYSUTCDATETIME()`.execute(this.database);

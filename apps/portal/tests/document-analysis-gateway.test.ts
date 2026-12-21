@@ -68,6 +68,40 @@ test("期限切れの本人Bearerは上流呼び出しより先に拒否する",
   assert.equal(result.status, 401); assert.deepEqual(await result.json(), { error: { code: "ApiAuthenticationRequired" } }); assert.equal(calls, 0);
 });
 
+test("購読キーの欠落・混在・本文への混入を拒否し、Gatewayの拒否時もBearerで再送しない", async () => {
+  let calls = 0, grants = 0;
+  const session = { ...actor, sessionId: "33333333-3333-4333-8333-333333333333" };
+  const auth = { authentication: "subscription" };
+  const key = { "api-key": secret };
+  const deps = dependencies({
+    readSession: async () => session,
+    readGatewayEnvironment: async () => ({ origin: gateway, keyHeader: "api-key" }),
+    resolveBearer: async () => { grants++; return trialBearer(secret, session); },
+    fetch: async (_url, init) => {
+      calls++;
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("api-key"), secret);
+      assert.equal(headers.has("authorization"), false);
+      return Response.json({ error: { message: secret } }, { status: 403, headers: { "apim-request-id": secret } });
+    },
+  });
+  for (const invalid of [
+    request({ fields: auth }), request({ headers: key }),
+    request({ fields: auth, headers: { ...key, Authorization: "Bearer synthetic" } }),
+    request({ fields: auth, headers: { "api-key": [secret, secret].join(", ") } }),
+    request({ fields: { ...auth, subscriptionKey: secret }, headers: key }),
+    request({ fields: auth, search: "?api-key=synthetic", headers: key }),
+  ]) {
+    assert.equal((await handleDocumentAnalysis(invalid, deps)).status, 400);
+  }
+  assert.equal(calls, 0);
+  const denied = await handleDocumentAnalysis(request({ fields: auth, headers: key }), deps);
+  assert.equal(denied.status, 502);
+  assert.deepEqual(await denied.json(), { error: { code: "GatewayUnauthorized" } });
+  assert.equal(calls, 1);
+  assert.equal(grants, 0);
+});
+
 test("上流エラー・HTML・秘密反射・モデル不一致は生本文や秘密を表示しない", async () => {
   const replies = [new Response(`<html>${secret}</html>`, { headers: { "Content-Type": "text/html" } }), Response.json({ ...native, analyzeResult: { ...native.analyzeResult, content: secret } }), Response.json({ ...native, analyzeResult: { ...native.analyzeResult, modelId: "prebuilt-layout" } }), Response.json({ error: { message: secret } }, { status: 500 })];
   for (const upstream of replies) {

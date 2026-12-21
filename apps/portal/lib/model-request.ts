@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_BUFFERED_BODY_BYTES, MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 import type { TextGenerationModel } from "./model-types.ts";
 
 /** APIごとの出力下限を返します。Responsesは上流契約により16未満を受理しません。 */
@@ -32,8 +32,8 @@ export const textGenerationInputSchema = z.object({
 /** ブラウザーが要求できるモデル名・API形式・文章です。接続先や任意ヘッダーは受け取りません。 */
 export type TextGenerationInput = z.infer<typeof textGenerationInputSchema>;
 
-/** 実行時だけ台帳IDを必須にし、モデルへ送る本文やコード例へ認証情報を混ぜません。 */
-export const textGenerationExecutionSchema = textGenerationInputSchema.safeExtend(tryBearerFields);
+/** Portalへの実行要求には選択した認証方式を加え、購読キーは専用ヘッダーで渡します。 */
+export const textGenerationExecutionSchema = textGenerationInputSchema.safeExtend(tryAuthenticationFields);
 
 /** APIMの応答本文と、表示用に取り出した生成文・使用量です。 */
 export type TextGenerationResult = {

@@ -1,9 +1,10 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
 import { handleSpeech, type SpeechDependencies } from "../lib/speech-gateway.ts";
 import { buildSpeechRequest, defaultSpeechInput, getSpeechEndpoint, getSpeechHeaders, getSpeechIntegrationExample, getSpeechRequestSchema, getSpeechResponseSchema, SAMPLE_SPEECH_TEXT } from "../lib/speech-integration.ts";
-import { MAX_SPEECH_AUDIO_BYTES, MAX_SPEECH_JSON_BYTES, speechInputSchema } from "../lib/speech-request.ts";
+import { MAX_SPEECH_AUDIO_BYTES, speechInputSchema } from "../lib/speech-request.ts";
 import { inspectSpeechWav, parseSpeechTranscript, readSpeechResponse, speechAudioBytes } from "../lib/speech-response.ts";
 import type { SpeechModel } from "../lib/model-types.ts";
 import { AZURE_SPEECH_VOICES, AZURE_SPEECH_VOICE_IDS, AZURE_SPEECH_TTS_VOICES, AZURE_SPEECH_TTS_VOICE_IDS } from "../lib/speech-voices.ts";
@@ -303,4 +304,40 @@ test("ブラウザーの読取りも認可エラー・壊れた音声・中断�
   await assert.rejects(readSpeechResponse(Response.json({ error: { code: secret } }, { status: 500 })), (error: unknown) => error instanceof Error && !error.message.includes(secret));
   const good = await (await handleSpeech(request(), dependencies())).json(); await assert.rejects(readSpeechResponse(Response.json({ ...good, byteLength: 1 })));
   const abort = new AbortController(); const keepAlive = setTimeout(() => abort.abort(), 10); try { await assert.rejects(readSpeechResponse(new Response(new ReadableStream({ start() {} }), { headers: { "Content-Type": "application/json" } }), abort.signal)); } finally { clearTimeout(keepAlive); }
+});
+
+test("音声合成を手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, defaultSpeechInput(tts), actor, context.fetch!,
+    (incoming, options) => handleSpeech(incoming, { ...context, ...options }));
+});
+
+test("文字起こしのmultipartにはキーを入れず、ファイルと選択した方式だけを送る", async () => {
+  const key = "synthetic-audio-key";
+  const file = new File([new Uint8Array(audio).buffer], "synthetic.wav", { type: "audio/wav" });
+  const options = buildSpeechExecutionRequest(openai, defaultSpeechInput(openai),
+    { authentication: "subscription", subscriptionKey: key }, file);
+  const headers = new Headers(options.headers);
+  headers.set("Origin", portalOrigin);
+  const incoming = new Request(request(openai).url, { ...options, headers });
+  assert.equal(headers.get("api-key"), key);
+  assert.equal(incoming.redirect, "error");
+  const form = await incoming.clone().formData();
+  const metadata = String(form.get("input"));
+  assert.equal(metadata.includes(key), false);
+  assert.equal(JSON.parse(metadata).authentication, "subscription");
+  const principal = await dependencies().readSession();
+  assert.ok(principal);
+  const result = await handleSpeech(incoming, dependencies({
+    readSession: async () => ({ ...principal, sessionId: "synthetic-audio-login" }),
+    resolveBearer: async () => { throw new Error("Unexpected Entra request"); },
+    fetch: async (url, init) => {
+      const forwarded = new Request(url, init);
+      assert.equal(forwarded.headers.get("api-key"), key);
+      assert.equal(forwarded.headers.has("authorization"), false);
+      assert.deepEqual([...(await forwarded.formData()).keys()], ["file"]);
+      return Response.json({ text: "Example transcript" });
+    },
+  }));
+  assert.equal(result.status, 200);
 });

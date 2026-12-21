@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_BUFFERED_BODY_BYTES, MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 import { AZURE_SPEECH_TTS_VOICE_IDS } from "./speech-voices.ts";
 
 /** TTS本文の文字数上限です。SSML化後のバイト数もAPIごとに検査します。 */
@@ -18,8 +18,8 @@ export const speechInputSchema = z.object({
 /** Portalの表示設定です。認証情報は含みません。 */
 export type SpeechInput = z.infer<typeof speechInputSchema>;
 
-/** 実行時は固定のBearer認可を指定します。 */
-export const speechExecutionSchema = speechInputSchema.safeExtend(tryBearerFields);
+/** Portalへの実行要求には選択した認証方式を加え、購読キーは専用ヘッダーで渡します。 */
+export const speechExecutionSchema = speechInputSchema.safeExtend(tryAuthenticationFields);
 
 /** 音声・文字起こしを中継する経路と実行環境の技術上限です。 */
 export const MAX_SPEECH_AUDIO_BYTES = MAX_BUFFERED_BODY_BYTES;

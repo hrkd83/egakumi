@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
@@ -57,7 +58,7 @@ function dependencies(overrides: Partial<ImageGenerationDependencies> = {}): Ima
     fetch: async () => Response.json({ created: 1, data: [{ b64_json: png }], usage: { total_tokens: 12 } }, { headers: { "apim-request-id": "image-request-123" } }), ...overrides };
 }
 
-/** 同一オリジンのJSON実行要求です。キー実値はブラウザーから送りません。 */
+/** 同一オリジンのJSON実行要求です。購読キーを本文に含めません。 */
 function request(input: unknown = defaultImageInput(openai), headers: Record<string, string> = {}, signal?: AbortSignal, query = ""): Request {
   return new Request(`${portalOrigin}/api/models/images${query}`, { method: "POST", headers: { origin: portalOrigin, "Content-Type": "application/json", ...headers }, body: JSON.stringify({ authentication: "bearer", ...(input as object) }), signal });
 }
@@ -313,3 +314,9 @@ test("クライアントの画像応答読取りも中断でき、エラー本�
 });
 
 test("画像生成の日本語と英語の案内は同じ項目を持つ", () => { assert.deepEqual(Object.keys(getImageGenerationDictionary("ja")).sort(), Object.keys(getImageGenerationDictionary("en")).sort()); });
+
+test("画像生成を手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, defaultImageInput(openai), actor, context.fetch!,
+    (incoming, options) => handleImageGeneration(incoming, { ...context, ...options }));
+});

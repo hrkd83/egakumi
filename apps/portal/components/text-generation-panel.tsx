@@ -1,5 +1,6 @@
 "use client";
 
+import { tryJsonRequest } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -113,7 +114,7 @@ export function TextGenerationPanel({ models, dictionary, locale, gatewayOrigin 
     updateInput(updateTextModelSelection(input, next));
   }
 
-  /** 表示と同じメッセージ・設定を送り、接続先とBearerはサーバーで解決します。 */
+  /** 表示と同じメッセージ・設定を送り、固定のGatewayへ選択した方式で接続します。 */
   async function execute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (requestRef.current || !model) return;
@@ -125,7 +126,7 @@ export function TextGenerationPanel({ models, dictionary, locale, gatewayOrigin 
     setActiveTab("response");
     begin(input);
     try {
-      const response = await fetch("/api/models/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...parsed.data, ...authentication.credential }), signal: controller.signal });
+      const response = await fetch("/api/models/generate", tryJsonRequest(authentication.credential, parsed.data, controller.signal));
       const received = await readModelResponse(response, model, { onStreamUpdate: (partial) => { if (!controller.signal.aborted) updateResult(partial); } });
       if (!controller.signal.aborted) complete(received);
     } catch (error) {
@@ -167,7 +168,7 @@ export function TextGenerationPanel({ models, dictionary, locale, gatewayOrigin 
     </>}
     settings={
       <form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={resetGeneration} disabled={loading} />
 
       <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
         <div className="space-y-2">

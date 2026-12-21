@@ -25,3 +25,9 @@ export function containsModelCredential(value: unknown, credential: string, raw?
   }
   return false;
 }
+
+/** 応答ヘッダーの照合用IDにも、送信した資格情報が含まれていないことを確認します。 */
+export function gatewayRequestId(headers: Headers, credential: string): string | undefined {
+  const value = headers.get("apim-request-id");
+  return value && /^[a-zA-Z0-9_-]{1,128}$/.test(value) && !value.includes(credential) ? value : undefined;
+}

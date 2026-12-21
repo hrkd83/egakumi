@@ -139,8 +139,6 @@ export function SpeechPanel({ models, dictionary, locale, gatewayOrigin }: { mod
   }
   /** 選択内容を同じ状態へ保存し、組み込み例と実送信を揃えます。 */
   function updateInput(patch: Partial<SpeechInput>) { if (patch.text !== undefined) updateDrafts({ speechText: patch.text }); const input = { ...store.getState().input, ...patch }; clearResult(); rememberSettings("speech", scope, input); store.setState({ input }); }
-  /** 現在の所属で使えるキーを読み直し、古い結果を消します。 */
-
   /** ファイル名だけで判断せず、有限サイズのWAV本文を検査してプレビューに使います。 */
   async function selectAudio(file: File | undefined) {
     clearResult(); const selection = ++fileSelectionRef.current;
@@ -200,7 +198,7 @@ export function SpeechPanel({ models, dictionary, locale, gatewayOrigin }: { mod
     <div className="max-w-xl"><div className="space-y-2"><label htmlFor={fieldId("speech-operation")} className="text-sm font-medium">{speech.operation}</label><Select value={model.id} disabled={state.loading || state.fileChecking} onValueChange={(id) => { const next = models.find((entry) => entry.id === id); if (next) { rememberModel({ id: next.id }); updateInput({ ...defaultSpeechInput(next), text: state.input.text }); } }}><SelectTrigger id={fieldId("speech-operation")} className="h-10 w-full bg-white text-sm"><SelectValue /></SelectTrigger><SelectContent>{models.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.kind === "tts" ? speech.tts : speech.stt}{entry.modelId ? ` · ${entry.modelId}` : ""}</SelectItem>)}</SelectContent></Select></div></div>
   </div>;
   const settings = <form onSubmit={execute} className="space-y-5">
-        <TryAuthenticationControl model={authentication} locale={locale} disabled={state.loading} />
+        <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={clearResult} disabled={state.loading} />
 
 
       {model.kind === "tts" ? <>

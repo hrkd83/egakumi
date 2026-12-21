@@ -1,5 +1,8 @@
-import { graphToolCompleteSchema, graphToolErrorSchema, type GraphToolComplete, type GraphToolFailure } from "../../lib/graph-tool-contracts.ts";
-import type { TryCredential } from "../../lib/api-auth/try-credential.ts";
+import {
+  GRAPH_FLOW_HEADER, graphToolCompleteSchema, graphToolErrorSchema, graphToolPendingSchema, graphToolSignInSchema,
+  type GraphToolFailure, type GraphToolResult,
+} from "../../lib/graph-tool-contracts.ts";
+import { tryRequestHeaders, type TryCredential } from "../../lib/api-auth/try-credential.ts";
 
 /** 画面に公開できる、固定コードのGraph試用エラーです。 */
 export class GraphToolResponseError extends Error {
@@ -7,13 +10,16 @@ export class GraphToolResponseError extends Error {
   constructor(failure: GraphToolFailure) { super(failure.error.code); this.name = "GraphToolResponseError"; this.failure = failure; }
 }
 
-/** Graphの試用は、資格情報の実値を送らず、同じPortalのBFFを呼び出します。 */
-export async function executeGraphTool(credential: TryCredential, signal: AbortSignal): Promise<GraphToolComplete> {
+/** キーを選んだときだけ同一Portalに専用ヘッダーを送り、本人確認の案内は固定Gatewayだけ許可します。 */
+export async function executeGraphTool(credential: TryCredential, signal: AbortSignal, gatewayOrigin?: string,
+  flowId?: string | null): Promise<GraphToolResult> {
   let response: Response;
   try {
     response = await fetch("/api/tools/graph/profile", {
-      method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(credential), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+      method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: tryRequestHeaders(credential, { "Content-Type": "application/json",
+        ...(credential.authentication === "subscription" && flowId ? { [GRAPH_FLOW_HEADER]: flowId } : {}) }),
+      body: JSON.stringify({ authentication: credential.authentication }), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
     });
   } catch (error) {
     if (signal.aborted) throw error;
@@ -23,6 +29,14 @@ export async function executeGraphTool(credential: TryCredential, signal: AbortS
   if (response.status === 200) {
     const parsed = graphToolCompleteSchema.safeParse(raw);
     if (parsed.success) return parsed.data;
+  }
+  if (credential.authentication === "subscription") {
+    if (response.status === 409) {
+      const parsed = graphToolSignInSchema.safeParse(raw);
+      if (parsed.success && new URL(parsed.data.connection.loginUrl).origin === gatewayOrigin &&
+        parsed.data.connection.expiresAt > Date.now()) return parsed.data;
+    }
+    if (response.status === 202 && flowId && graphToolPendingSchema.safeParse(raw).success) return { status: "pending" };
   }
   const parsed = graphToolErrorSchema.safeParse(raw);
   throw new GraphToolResponseError(parsed.success ? parsed.data : { error: { code: response.status === 401 ? "AuthenticationRequired" : "GatewayResponseInvalid" } });

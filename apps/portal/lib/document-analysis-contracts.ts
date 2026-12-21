@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_BUFFERED_BODY_BYTES, MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 import documentContract from "./generated/document-analysis-contract.json" with { type: "json" };
 
 /** 文書ファイルを解析する公開済みのGateway APIです。 */
@@ -16,7 +16,7 @@ export const DOCUMENT_MEDIA_TYPES = ["application/pdf", "image/jpeg", "image/png
 
 /** ブラウザーから受け付ける選択値です。URL・任意ヘッダーは指定できません。 */
 const documentInput = z.strictObject({ model: z.enum(DOCUMENT_MODELS) });
-export const documentAnalysisInputSchema = documentInput.extend(tryBearerFields);
+export const documentAnalysisInputSchema = documentInput.extend(tryAuthenticationFields);
 export type DocumentAnalysisModel = typeof DOCUMENT_MODELS[number];
 export type DocumentAnalysisMediaType = typeof DOCUMENT_MEDIA_TYPES[number];
 

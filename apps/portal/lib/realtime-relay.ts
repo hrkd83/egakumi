@@ -4,13 +4,15 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
 import { z } from "zod";
+import { containsModelCredential } from "./model-credential.ts";
 import { getRealtimeEndpoint } from "./realtime-integration.ts";
 import { runRealtimeConversation, type RealtimeConversationCommand } from "./realtime-gateway.ts";
 import { resolveRealtimeVoice } from "./realtime-voices.ts";
-import { watchGatewayCredential, type GatewayCredential } from "./api-auth/gateway-credential.ts";
+import { tryRequestHeaders } from "./api-auth/try-credential.ts";
+import { resolveGatewayCredential, watchGatewayCredential } from "./api-auth/gateway-credential.ts";
 import { handleRealtimeWebRtc } from "./realtime-webrtc.ts";
 import { realtimeStreamEventSchema, resolveRealtimeOutputTokens, REALTIME_MAX_DURATION_MS, type RealtimeStreamEvent } from "./realtime-request.ts";
-import { REALTIME_RELAY_PATH, realtimeRelayStartSchema, verifyRealtimeInternalProof, type RealtimeRelayContext } from "./realtime-relay-contract.ts";
+import { REALTIME_RELAY_PATH, realtimeRelayAuthorizationSchema, realtimeRelayStartSchema, verifyRealtimeInternalProof, type RealtimeRelayContext } from "./realtime-relay-contract.ts";
 export { REALTIME_RELAY_PATH, realtimeRelayStartSchema, verifyRealtimeInternalProof } from "./realtime-relay-contract.ts";
 export type { RealtimeRelayContext } from "./realtime-relay-contract.ts";
 /** 音声フレームは単一チャンネルのPCM16・24kHzに限ります。 */
@@ -32,7 +34,7 @@ export function isRealtimeInternalPath(rawUrl: string): boolean {
 /** 通信や通話生成を差し替え、外部サービスを呼ばずにrelayの認可と回収を検証できます。 */
 export type RealtimeRelayDependencies = {
   portalOrigin: string; authorizeUrl: string; internalProof: string;
-  authorize?: (input: z.infer<typeof realtimeRelayStartSchema>, cookie: string, signal: AbortSignal) => Promise<RealtimeRelayContext>;
+  authorize?: (input: z.infer<typeof realtimeRelayAuthorizationSchema>, cookie: string, signal: AbortSignal) => Promise<RealtimeRelayContext>;
   runConversation?: typeof runRealtimeConversation; runWebRtc?: typeof handleRealtimeWebRtc;
   firstFrameTimeoutMs?: number; heartbeatMs?: number; maximumDurationMs?: number; maxConnections?: number; stopTimeoutMs?: number;
 };
@@ -62,6 +64,11 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
     const context = JSON.parse(text) as RealtimeRelayContext;
     if (context.portalOrigin !== origin || context.model.id !== input.modelId
       || !z.uuid().safeParse(context.actor.tenantId).success || !z.uuid().safeParse(context.actor.objectId).success) throw new Error("ApiAuthenticationUnavailable");
+    getRealtimeEndpoint(context.model, context.gatewayOrigin);
+    if (input.authentication === "subscription") {
+      if (context.authentication !== "subscription" || "bearer" in context || !z.uuid().safeParse(context.actor.sessionId).success) throw new Error("ApiAuthenticationUnavailable");
+      return context;
+    }
     const bearer = context.bearer;
     if (!bearer || !/^[A-Za-z0-9._~+/\-]{16,16384}={0,2}$/.test(bearer.value) ||
         !Number.isSafeInteger(bearer.generation) || bearer.generation < 0 || !Number.isFinite(bearer.expiresAt) ||
@@ -69,7 +76,7 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
         !z.uuid().safeParse(bearer.binding.sessionId).success ||
         bearer.binding.tenantId !== context.actor.tenantId || bearer.binding.objectId !== context.actor.objectId ||
         !/^[a-f0-9]{64}$/.test(bearer.binding.hash)) throw new Error("ApiAuthenticationUnavailable");
-    getRealtimeEndpoint(context.model, context.gatewayOrigin); return context;
+    return context;
   });
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -78,11 +85,13 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
     const cookie = request.headers.cookie;
     if (shuttingDown || server.clients.size >= connectionLimit || request.url !== REALTIME_RELAY_PATH || request.method !== "GET" || request.headers.origin !== origin || countHeader("origin") !== 1 || countHeader("cookie") !== 1
       || !cookie || cookie.length > 16_384 || !cookie.includes("egakumi.portal") || request.headers["sec-websocket-protocol"]
+      || countHeader("authorization") || countHeader("api-key") || countHeader("ocp-apim-subscription-key")
       || request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin") {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return;
     }
     server.handleUpgrade(request, socket, head, (client) => {
       const cancellation = new AbortController(); let started = false; let stopped = false; let command: ((value: RealtimeConversationCommand) => void) | undefined;
+      let sensitiveValue: string | undefined;
       let context: RealtimeRelayContext | undefined; let alive = true; let work: Promise<void> | undefined;
       let stopDeadline: ReturnType<typeof setTimeout> | undefined;
       let doneResolve: () => void = () => undefined; const done = new Promise<void>((resolve) => { doneResolve = resolve; }); active.set(client, { abort: cancellation, done });
@@ -90,7 +99,7 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
       const emit = (value: RealtimeStreamEvent) => {
         if (client.readyState !== WebSocket.OPEN) return;
         const encoded = JSON.stringify(realtimeStreamEventSchema.parse(value));
-        if (client.bufferedAmount > 1_048_576 || context && encoded.includes(context.bearer.value)) { cancellation.abort(); throw new Error("Stream consumer unavailable"); }
+        if (client.bufferedAmount > 1_048_576 || sensitiveValue && containsModelCredential(value, sensitiveValue, encoded)) { cancellation.abort(); throw new Error("Stream consumer unavailable"); }
         client.send(encoded, (error) => { if (error) cancellation.abort(); });
       };
       const fail = (code: "InvalidRequest" | "GenerationFailed" | "AuthenticationRequired" | "ApiAuthenticationRequired" | "ApiAuthenticationBusy" | "ApiAuthenticationUnavailable" = "GenerationFailed") => { try { emit({ type: "error", error: { code } }); } catch { /* 受信側が遅いときも回収処理を優先します。 */ } cancellation.abort(); };
@@ -102,17 +111,29 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
       client.on("close", () => { clearTimeout(firstFrame); clearTimeout(maximum); clearTimeout(stopDeadline); clearInterval(heartbeat); cancellation.abort(); if (!work) { active.delete(client); doneResolve(); } });
       const execute = async (input: z.infer<typeof realtimeRelayStartSchema>) => {
         try {
-          context = await authorize(input, cookie, cancellation.signal); if (cancellation.signal.aborted) return;
+          // キーはこの接続だけに保持し、本人確認・モデル入力・制御イベントに混ぜません。
+          const authorization = realtimeRelayAuthorizationSchema.parse({ type: input.type, modelId: input.modelId,
+            authentication: input.authentication, maxOutputTokens: input.maxOutputTokens, voice: input.voice, sdp: input.sdp });
+          context = await authorize(authorization, cookie, cancellation.signal); if (cancellation.signal.aborted) return;
           const bearer = context.bearer;
-          const credential: GatewayCredential = { value: bearer.value, headers: { Authorization: `Bearer ${bearer.value}` }, bearer };
+          if (input.authentication === "subscription") {
+            if (context.authentication !== "subscription" || "bearer" in context || !context.actor.sessionId) throw new Error("ApiAuthenticationUnavailable");
+            sensitiveValue = input.subscriptionKey;
+          } else {
+            if (context.authentication === "subscription" || !bearer) throw new Error("ApiAuthenticationUnavailable");
+            sensitiveValue = bearer.value;
+          }
+          const resolveBearer = bearer ? async () => bearer : undefined;
           resolveRealtimeOutputTokens(context.model, input);
           resolveRealtimeVoice(context.model, input);
           if ((context.model.transport === "webrtc") !== Boolean(input.sdp)) throw new Error("InvalidRequest");
+          const request = new Request(`${origin}/api/models/realtime/${context.model.transport}`, { method: "POST",
+            headers: tryRequestHeaders(input, { Origin: origin, "Content-Type": "application/json" }),
+            body: JSON.stringify({ modelId: input.modelId, authentication: input.authentication, maxOutputTokens: input.maxOutputTokens, voice: input.voice, sdp: input.sdp }), signal: cancellation.signal });
           if (context.model.transport === "webrtc") {
-            const response = await (dependencies.runWebRtc ?? handleRealtimeWebRtc)(new Request(`${origin}/api/models/realtime/webrtc`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
-              body: JSON.stringify({ modelId: input.modelId, authentication: input.authentication, maxOutputTokens: input.maxOutputTokens, voice: input.voice, sdp: input.sdp }), signal: cancellation.signal }), {
+            const response = await (dependencies.runWebRtc ?? handleRealtimeWebRtc)(request, {
               readSession: async () => context!.actor, readPortalOrigin: () => origin, readModels: () => [context!.model], readGatewayEnvironment: async () => ({ origin: context!.gatewayOrigin }),
-              resolveBearer: async () => bearer,
+              resolveBearer,
             });
             if (!response.ok || !response.body) throw new Error("GenerationFailed");
             const reader = response.body.getReader(); const decoder = new TextDecoder("utf-8", { fatal: true }); let pending = "";
@@ -120,11 +141,12 @@ export function createRealtimeRelay(dependencies: RealtimeRelayDependencies): { 
               let split: number; while ((split = pending.indexOf("\n\n")) >= 0) { const frame = pending.slice(0, split); pending = pending.slice(split + 2); if (!frame.startsWith("data: ")) throw new Error("Invalid stream frame"); emit(realtimeStreamEventSchema.parse(JSON.parse(frame.slice(6)))); }
             } } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
           } else {
+            const credential = await resolveGatewayCredential(request, context.actor, context.gatewayOrigin, resolveBearer, input.authentication);
             await (dependencies.runConversation ?? runRealtimeConversation)(context.model, { modelId: input.modelId, maxOutputTokens: input.maxOutputTokens, ...(input.voice !== undefined ? { voice: input.voice } : {}) }, getRealtimeEndpoint(context.model, context.gatewayOrigin), credential, watchGatewayCredential(credential, cancellation.signal), emit, (receive) => { command = receive; return () => { command = undefined; }; });
           }
         } catch (error) {
           if (!stopped && client.readyState === WebSocket.OPEN) fail(error instanceof Error && ["InvalidRequest", "AuthenticationRequired", "ApiAuthenticationRequired", "ApiAuthenticationBusy", "ApiAuthenticationUnavailable"].includes(error.message) ? error.message as "InvalidRequest" : "GenerationFailed");
-        } finally { cancellation.abort(); clearTimeout(firstFrame); clearTimeout(maximum); clearTimeout(stopDeadline); clearInterval(heartbeat); context = undefined; closeSoon(); active.delete(client); doneResolve(); }
+        } finally { cancellation.abort(); clearTimeout(firstFrame); clearTimeout(maximum); clearTimeout(stopDeadline); clearInterval(heartbeat); context = undefined; sensitiveValue = undefined; closeSoon(); active.delete(client); doneResolve(); }
       };
       client.on("message", (data: RawData, binary: boolean) => {
         try {

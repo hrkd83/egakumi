@@ -11,7 +11,7 @@ import type { Locale } from "@/lib/i18n/config";
 export type PortalAccount = { name: string; email: string | null };
 
 /** サーバー内の認可でだけ使う、検証済みEntra本人識別子です。 */
-export type PortalPrincipal = PortalAccount & { tenantId: string; objectId: string };
+export type PortalPrincipal = PortalAccount & { sessionId: string; tenantId: string; objectId: string };
 
 /**
  * リクエストのCookieをSQLのセッションと照合し、表示用の本人情報だけを返します。
@@ -25,10 +25,11 @@ export async function readPortalPrincipal(): Promise<PortalPrincipal | null> {
   if (!requestHeaders.get("cookie")?.includes("egakumi.portal")) return null;
   // Server ComponentではCookieを書き換えられないため、有効性の読み取りだけを行います。
   const session = await getAuth().api.getSession({ headers: requestHeaders, query: { disableCookieCache: true, disableRefresh: true } });
-  if (!session) return null;
+  if (!session?.session.id) return null;
   const expectedTenant = getAuthEnvironment().microsoftTenantId.toLowerCase();
   if (session.user.entraTenantId !== expectedTenant || !session.user.entraObjectId) return null;
   return {
+    sessionId: session.session.id,
     tenantId: session.user.entraTenantId,
     objectId: session.user.entraObjectId,
     name: session.user.name,

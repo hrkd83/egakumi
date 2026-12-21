@@ -1,7 +1,7 @@
 import { MAX_BUFFERED_BODY_BYTES, modelDeadline } from "./model-runtime-limits.ts";
 import "server-only";
 import { isAllowedPortalQuery } from "./portal-query.ts";
-import { containsModelCredential } from "./model-credential.ts";
+import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 import type { GatewayActor } from "./api-auth/gateway-credential.ts";
 import { apiAuthenticationFailure, resolveGatewayCredential, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import type { PortalBearer } from "./api-auth/service.ts";
@@ -33,7 +33,7 @@ function failure(code: ModelGatewayErrorCode, status: number, details: Omit<Text
 }
 
 /**
- * 本人のBearerを取得し、意思決定APIへ一度だけ送信します。
+ * 選択した認証方式で、意思決定APIへ一度だけ送信します。
  * @remarks 利用者が任意のURL・ヘッダーを渡す経路はなく、キャンセルを上流へ伝えます。自動再試行は行いません。
  */
 export async function handleDecision(request: Request, dependencies: DecisionGatewayDependencies): Promise<Response> {
@@ -65,7 +65,7 @@ export async function handleDecision(request: Request, dependencies: DecisionGat
   } catch { return failure("GatewayNotConfigured", 503); }
   let credential: GatewayCredential;
   try {
-    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer);
+    credential = await resolveGatewayCredential(request, actor, gateway.origin, dependencies.resolveBearer, input.authentication);
   } catch (error) {
     const apiAuth = apiAuthenticationFailure(error);
     if (apiAuth) return failure(apiAuth.code, apiAuth.status);
@@ -79,8 +79,7 @@ export async function handleDecision(request: Request, dependencies: DecisionGat
       method: "POST", redirect: "error", cache: "no-store", signal,
       headers: { "Content-Type": "application/json", Accept: "application/json", ...credential.headers }, body,
     });
-    const id = response.headers.get("apim-request-id");
-    if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) requestId = id;
+    requestId = gatewayRequestId(response.headers, credential.value);
     const details = requestId ? { requestId } : {};
     if (!response.ok) {
       await response.body?.cancel();

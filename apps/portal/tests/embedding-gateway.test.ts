@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
@@ -221,4 +222,10 @@ test("ブラウザー側は実行結果を再検証し、未知のエラー本�
   await assert.rejects(() => readEmbeddingResponse(Response.json({ error: { code: "private credential detail" } }, { status: 500 })), (error: unknown) => error instanceof Error && error.message === "GenerationFailed");
   await assert.rejects(() => readEmbeddingResponse(Response.json({ model: "broken" })));
   await assert.rejects(() => readEmbeddingResponse(Response.json({ model: "broken", vectorCount: 2, dimensions: 3, vectors: [[1, 2, 3]], durationMs: 0, rawResponse: {} })));
+});
+
+test("埋め込みを手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, input, actor, context.fetch!,
+    (incoming, options) => handleEmbeddings(incoming, { ...context, ...options }));
 });

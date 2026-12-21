@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 
 /** 公開済みPII操作の固定契約です。正本API定義との一致は契約テストで確認します。 */
 export const PII_API = {
@@ -16,8 +16,8 @@ export const piiInputSchema = z.object({
 
 /** 試行画面とコード例で共有する入力です。 */
 export type PiiInput = z.infer<typeof piiInputSchema>;
-/** 実行時のみ、本人Bearerを使う指定を受け取ります。 */
-export const piiExecutionSchema = piiInputSchema.safeExtend(tryBearerFields);
+/** Portalへの実行要求には選択した認証方式を加え、購読キーは専用ヘッダーで渡します。 */
+export const piiExecutionSchema = piiInputSchema.safeExtend(tryAuthenticationFields);
 
 /** Gatewayが公開するマスキング済みの本文と、安全なメタデータだけを許可します。 */
 export const piiResponseSchema = z.object({

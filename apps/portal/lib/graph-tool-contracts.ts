@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { tryCredentialSchema } from "./api-auth/try-credential.ts";
+import { connectionSchema } from "./api-auth/subscription-test-contract.ts";
 
 /** Graph疎通確認で固定して呼び出す、公開済みのGateway APIです。 */
 export const GRAPH_TOOL_PATH = "/tools/graph/v1/me";
@@ -13,8 +14,14 @@ export const GRAPH_TOOL_PROFILE_FIELDS = [
 /** このAPIで取得する属性です。呼び出し側から任意の属性を指定することはできません。 */
 export const GRAPH_TOOL_PROFILE_SELECT = GRAPH_TOOL_PROFILE_FIELDS.join(",");
 
-/** ブラウザーはトークンを含めず、本人のBearer認可を指定します。 */
+/** 本文には認証方式だけを指定し、購読キーと取引IDは専用ヘッダーに分けます。 */
 export const graphToolInputSchema = tryCredentialSchema;
+export const GRAPH_FLOW_HEADER = "X-Portal-Graph-Flow";
+
+/** サインインが必要なときに限り、サーバーで検証した案内を元のタブへ渡します。 */
+export const graphToolSignInSchema = z.strictObject({ status: z.literal("sign_in_required"), connection: connectionSchema });
+export const graphToolPendingSchema = z.strictObject({ status: z.literal("pending") });
+export type GraphToolResult = GraphToolComplete | z.infer<typeof graphToolSignInSchema> | z.infer<typeof graphToolPendingSchema>;
 
 /** Graphの固定 $select に対応する公開項目です。未設定・権限などによる省略とnullを区別せず受け取ります。 */
 export const graphToolProfileSchema = z.object({
@@ -50,7 +57,7 @@ export const graphToolErrorCodeSchema = z.enum([
   "AuthenticationRequired", "AuthenticationUnavailable", "RequestNotAllowed", "InvalidRequest", "GatewayNotConfigured",
   "ApiAuthenticationRequired", "ApiAuthenticationBusy", "ApiAuthenticationUnavailable",
   "GatewayUnavailable", "GatewayResponseInvalid", "GraphAccessDenied",
-  "GraphReauthenticationRequired", "RateLimitExceeded", "ConnectionIdentityMismatch",
+  "GraphReauthenticationRequired", "RateLimitExceeded", "ConnectionIdentityMismatch", "GraphConnectionExpired", "SubscriptionRejected",
 ]);
 
 /** 画面へ返せる失敗コードです。上流の生の例外や詳細は含めません。 */
@@ -60,6 +67,7 @@ export type GraphToolErrorCode = z.infer<typeof graphToolErrorCodeSchema>;
 export const graphToolErrorSchema = z.object({
   error: z.object({ code: graphToolErrorCodeSchema }).strict(),
   requestId: z.string().max(256).optional(),
+  connectionReady: z.literal(true).optional(),
   claims: z.string().max(4_096).regex(/^[A-Za-z0-9_-]+$/).optional(),
 }).strict().refine(({ claims, error }) => claims === undefined || error.code === "GraphReauthenticationRequired");
 

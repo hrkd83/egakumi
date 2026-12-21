@@ -26,6 +26,22 @@ SSEは最初のイベントが全応答終了前に届くかを測り、応答�
 
 ## 確認に使うクライアント
 
+`coverage_client.py verify-tool-turn` は、画像で数えた在庫、本文の予約・発注数、引当可能数、出荷判断をオフラインで採点します。次の例では、画像に描いた青い印と出荷指示から作った正答を、架空の登録記録と照合します。
+
+```sh
+python3 -I -B scripts/validation/coverage_client.py verify-tool-turn
+```
+
+既存記録を使う場合は `--capture <本人専用のJSONファイル>` を指定します。JSONの `thread`、`turn`、`model`、`registration_tool` で対象を選び、`fixtures` に送信した型付き `contentItems` と期待する `expected`（`observed`、`reserved`、`ordered`）を順に入れます。`callbacks` は送信時に記録した `callId`、`tool`、`arguments`、`resultSha256`、`events` は同じスレッドの `session_meta` と対象ターンの公式イベントです。ハッシュの計算と記録例は [照合実装](../../scripts/validation/tool_registration.py) と [架空例を含むCLI](../../scripts/validation/coverage_client.py) を参照してください。
+
+長い会話履歴を測るときは `--require-expected-image-count` を指定し、各票の `expectedImageCount` に試験計画で決めた画像枚数を記録します。本文のみの票は `0`、画像を1枚添える票は `1` です。入力を組み立てる前にこの値を決めておくと、画像が生成段階で欠落して送信記録とイベントの双方から消えた場合も検出できます。フラグを省略すると画像枚数の記録がない既存の票も採点できます。`expectedImageCount` がある票は常に枚数を照合します。登録の所見 `note` は、空白を除いて1文字以上あれば受け付けます。
+
+業務値が同じ登録も、外側のネイティブ呼び出しID、内側のコールバックID、送信・返却した本文と画像の一致で特定します。照合専用のキーを資料本文にもモデルの回答にも含めず、測定器内だけで対応付けるため、マスキング対象の架空の連絡先を資料に残したまま採点できます。コマンドは採点結果だけを表示します。ゲートウェイで適用されたマスク範囲の確認には別途その処理段階の証跡が必要です。
+
+ネイティブの `exec` が処理中のセルIDだけを返した場合は、直後の `wait` が同じセルを待機したことを確認します。コールバックの完了は、最初の呼び出しから最終結果が返るまでのどこでも記録され得ます。その区間で対象のコールバックが1件だけ完了し、返却された資料が画像を含めて一致した場合に採点します。応答時間を比較する場合は、測定側で `verify_tool_turn` に `response_steps` 用の空のリストを渡します。返された `phase` と応答IDを使って待機を挟んだ各応答の時間を別々に記録し、その登録は1応答あたりの性能比較から除きます。次の資料を受け取った後の登録は通常どおり比較できます。別のセルや無関係なモデル応答が間に入ると照合に失敗します。
+
+APIMの回帰テストでは、同じ架空の在庫票を本文のみと画像付きのツール結果で渡します。検出範囲を空にした場合とメール部分だけに指定した場合のそれぞれで、転送する画像・業務値・本文全体を照合します。Azure Languageが実際に返す検出範囲は、実環境で別途確認します。[APIMポリシーのテスト](../../tests/gateway/policies/test_inference_pii_masking.py)
+
 - [統合クライアント](../../scripts/clients/integration_client.py)で採用したHTTP／SSEの方式を選ぶ。
 - [音声クライアント](../../scripts/clients/voice_client.py)と[ブラウザー検証入口](../../scripts/clients/realtime_browser.py)で採用した音声の方式を確認する。
 - [API経路の確認クライアント](../../scripts/validation/coverage_client.py)で監査対象の方式を選ぶ。

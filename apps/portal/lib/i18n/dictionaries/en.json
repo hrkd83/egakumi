@@ -1,5 +1,9 @@
 {
   "connectionTest": {
+    "method": "Authentication for this API",
+    "entra": "Entra access token",
+    "invalidKey": "Enter one key without spaces, line breaks or commas.",
+    "tryPrivacy": "Enter a key for this API. It stays in memory on this screen and is cleared when you switch methods.",
     "button": "Test a subscription key",
     "title": "Test a subscription key",
     "description": "Choose an API and send a request to the Gateway with your subscription key.",
@@ -169,7 +173,7 @@
       "copyResponse": "Copy received data",
       "contentType": "Content-Type",
       "parametersChanged": "Previous response cleared because the settings changed.",
-      "previewNote": "The Portal server calls the public Gateway with the signed-in user’s access token."
+      "previewNote": "The Portal calls the public Gateway using your selected authentication method."
     },
     "errors": {
       "InvalidRequest": "Check your input and model settings.",
@@ -180,7 +184,7 @@
       "ApiAuthenticationRequired": "Connect to try the API. If asked to sign in again, use the Microsoft account you used for the Portal.",
       "ApiAuthenticationBusy": "API authentication is refreshing. Try again when it finishes.",
       "ApiAuthenticationUnavailable": "API authentication is unavailable. Check the API connection.",
-      "GatewayUnauthorized": "The gateway denied this request. Please contact your administrator.",
+      "GatewayUnauthorized": "The Gateway denied this request. Check your authentication method and access to this API.",
       "RateLimitExceeded": "The usage limit was reached. Wait a moment and try again.",
       "GatewayTimeout": "The response timed out. Wait a moment and try again.",
       "GenerationFailed": "Couldn't get a response. Wait a moment or try another model.",

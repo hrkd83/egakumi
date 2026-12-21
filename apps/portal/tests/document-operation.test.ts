@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handleDocumentAnalysis, handleDocumentAnalysisStatus, type DocumentAnalysisDependencies } from "../lib/document-analysis-gateway.ts";
 import { trialBearer } from "./helpers/trial-bearer.ts";
-import { waitForDocumentAnalysis } from "../lib/document-analysis-client.ts";
+import { submitDocumentAnalysis, waitForDocumentAnalysis } from "../lib/document-analysis-client.ts";
+import { SubscriptionOperationStore } from "../lib/api-auth/subscription-operation-store.ts";
+import { testDatabase } from "./helpers/recording-sql.ts";
 import { DOCUMENT_ANALYSIS_API_VERSION } from "../lib/document-analysis-contracts.ts";
 
 const actor = { tenantId: "11111111-1111-4111-8111-111111111111", objectId: "22222222-2222-4222-8222-222222222222" };
@@ -144,4 +146,99 @@ test("500MB超過は同じ小さなチャンクを使った逐次計測でも停
     throw new Error("An oversized upload must fail before completion");
   } }));
   assert.equal(response.status, 413); assert.equal(produced, 501); assert.equal(cancelled, true);
+});
+
+test("購読キーは文書送信と状態確認のヘッダーだけに含め、同一ログインの本人と同じキーだけが結果を取得できる", async (context) => {
+  const person = { ...actor, sessionId: "33333333-3333-4333-8333-333333333333" };
+  const credential = { authentication: "subscription", subscriptionKey: "synthetic-document-subscription-key" } as const;
+  const key = credential.subscriptionKey;
+  const file = new File(["%PDF-1.7\nExample"], "input.pdf", { type: "application/pdf" });
+  let encrypted: Buffer | undefined;
+  const database = testDatabase(({ sql, parameters }) => {
+    if (sql.startsWith("INSERT")) {
+      encrypted = Buffer.from(parameters.find(Buffer.isBuffer)!);
+      return [{}];
+    }
+    return [{ operationCiphertext: encrypted }];
+  });
+  context.after(() => database.destroy());
+  let grants = 0, uploads = 0, checks = 0;
+  const deps = dependencies({
+    readSession: async () => person,
+    readGatewayEnvironment: async () => ({ origin: gateway, keyHeader: "x-test-subscription" }),
+    subscriptionOperations: new SubscriptionOperationStore(database, {
+      gatewayOrigin: gateway, secret: "synthetic-operation-sealing-secret",
+    }),
+    resolveBearer: async () => { grants++; throw new Error("Unexpected Bearer request"); },
+    fetch: async (url, init) => {
+      const forwarded = new Headers(init?.headers);
+      assert.equal(forwarded.get("x-test-subscription"), key);
+      assert.equal(forwarded.has("authorization"), false);
+      assert.equal(forwarded.has("api-key"), false);
+      assert.equal(init?.redirect, "error");
+      if (init?.method === "POST") {
+        uploads++;
+        assert.equal(String(url), gateway + "/tools/documents/v1/analyze?model=prebuilt-read");
+        assert.equal(forwarded.has("X-Core-Document-Ticket"), false);
+        assert.equal(await new Response(init.body).text(), await file.text());
+        return Response.json({ ...state, status: "running" }, { status: 202, headers: { "apim-request-id": key } });
+      }
+      assert.equal(init?.method, "GET");
+      assert.equal(String(url), gateway + state.statusPath);
+      assert.equal(forwarded.get("X-Core-Document-Ticket"), state.ticket);
+      assert.equal(init?.body, undefined);
+      return ++checks === 1 ? Response.json({ operationId: state.operationId, model: state.model, status: "running" }, { status: 202 })
+        : Response.json(native);
+    },
+  });
+  const signal = new AbortController().signal;
+  const submit = await submitDocumentAnalysis(file, state.model, credential, signal, async (url, init) => {
+    assert.equal(url, "/api/tools/documents?model=prebuilt-read&authentication=subscription");
+    assert.equal(init?.redirect, "error");
+    assert.equal(init?.body, file);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("api-key"), key);
+    headers.set("origin", portal);
+    return handleDocumentAnalysis(new Request(portal + url, { ...init, headers }), deps);
+  });
+  assert.equal(submit.status, 202);
+  const pending = await submit.clone().json();
+  assert.match(pending.handle, /^[A-Za-z0-9_-]{43}$/);
+  for (const value of [key, state.ticket, state.statusPath]) assert.equal(JSON.stringify(pending).includes(value), false);
+
+  const check = (value: string, overrides: Partial<DocumentAnalysisDependencies> = {}) => handleDocumentAnalysisStatus(
+    new Request(portal + "/api/tools/documents/status", {
+      method: "POST", headers: { origin: portal, "api-key": value, "Content-Type": "application/json" },
+      body: JSON.stringify({ authentication: "subscription", handle: pending.handle }),
+    }), { ...deps, ...overrides });
+  assert.equal((await check(key, { readSession: async () => null })).status, 401);
+  assert.equal((await check(key, { readSession: async () => ({ ...person, sessionId: person.tenantId }) })).status, 403);
+  assert.equal((await check(key, { readSession: async () => ({ ...person, objectId: person.tenantId }) })).status, 403);
+  assert.equal((await check("different-synthetic-key")).status, 403);
+  assert.equal(checks, 0);
+  assert.equal((await handleDocumentAnalysisStatus(poll(pending.handle), { ...deps, resolveBearer: dependencies().resolveBearer })).status, 403);
+
+  const result = await waitForDocumentAnalysis(submit, state.model, credential, signal, {
+    wait: async () => undefined,
+    fetch: async (url, init) => {
+      assert.equal(url, "/api/tools/documents/status");
+      assert.equal(init?.redirect, "error");
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("api-key"), key);
+      assert.deepEqual(JSON.parse(String(init?.body)), { authentication: "subscription", handle: pending.handle });
+      headers.set("origin", portal);
+      return handleDocumentAnalysisStatus(new Request(portal + url, { ...init, headers }), deps);
+    },
+  });
+  assert.equal(result.content, "Complete document");
+  assert.equal(grants, 0);
+  assert.equal(uploads, 1);
+  assert.equal(checks, 2);
+  for (const reflected of [state.ticket, key]) {
+    const response = await check(key, { fetch: async () => Response.json({
+      ...native, analyzeResult: { ...native.analyzeResult, content: reflected },
+    }) });
+    assert.equal(response.status, 502);
+    assert.equal((await response.text()).includes(reflected), false);
+  }
 });

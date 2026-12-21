@@ -1,9 +1,10 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatModel, compatibleModel, responsesModel, textGenerationModels } from "./helpers/model-fixtures.ts";
 import { getModelGatewayEnvironment, handleTextGeneration } from "../lib/model-gateway.ts";
 import type { ModelGenerationDependencies } from "../lib/model-gateway.ts";
-import { textGenerationInputSchema, MODEL_MAX_UPSTREAM_JSON_BYTES } from "../lib/model-request.ts";
+import { textGenerationInputSchema } from "../lib/model-request.ts";
 import { readModelResponse } from "../lib/model-response.ts";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
 import { SAMPLE_TEXT_PROMPT, getTextGenerationHeaders } from "../lib/model-integration.ts";
@@ -429,4 +430,10 @@ test("不正・過大・JSON以外の400本文は制限して読み、固定の�
     assert.deepEqual(await result.json(), { error: { code: "GenerationFailed" } });
     assert.equal(cancelled, body === "{" ? 0 : 1);
   }
+});
+
+test("文章生成を手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, defaultInput, actor, context.fetch!,
+    (incoming, options) => handleTextGeneration(incoming, { ...context, ...options }));
 });

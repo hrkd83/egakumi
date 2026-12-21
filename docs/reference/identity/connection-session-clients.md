@@ -31,9 +31,9 @@ rotationCommitAttempted          確定要求を送る前に保存する試行�
 
 ## Next.js / Node.js
 
-購読キーで本人接続を継続利用するアプリは、このページの開始・完了確認・更新・失効の契約をバックエンドに実装します。Portalの「試す」は `Gateway.Invoke` を持つ本人のBearerでGraphのOBO経路を使います。
+購読キーで本人接続を継続利用するアプリは、このページの開始・完了確認・更新・失効の契約をバックエンドに実装します。Portalの「試す」でEntraアクセストークンを選ぶと、`Gateway.Invoke` を持つ本人のBearerでGraphのOBO経路を使います。購読キーを選ぶと、同じPortalログイン・同じ試用画面・同じキーで有効な本人接続を再利用します。取引と本人接続をサーバー側で暗号化し、画面には接続セッションや更新候補を返しません。
 
-Portal で手入力する購読キーの接続テストは、単発の Graph 読み取りを確認します。`409 ConnectionRequired` の認証案内を検証し、本人の Portal セッションに取引を保存してからサインインリンクを表示します。完了確認では同じ購読キーを使って取引を照会し、認証した本人と Portal の本人を照合します。取引を一度だけ消費して `/me` を再実行し、プロフィールの ID も照合して結果を表示します。 [Portalの購読キーの接続テスト](../../../apps/portal/README.md#購読キーの接続テスト)
+Portal のヘッダーから開く購読キーの接続テストは、単発の Graph 読み取りを確認します。`409 ConnectionRequired` の認証案内を検証し、本人の Portal セッションに取引を保存してからサインインリンクを表示します。完了確認では同じ購読キーを使って取引を照会し、認証した本人と Portal の本人を照合します。取引を一度だけ消費して `/me` を再実行し、プロフィールの ID も照合して結果を表示します。 [Portalの購読キーの接続テスト](../../../apps/portal/README.md#購読キーの接続テスト)
 
 ## FastAPI / Python
 
@@ -143,4 +143,4 @@ Difyの任意入力`user`、ワークフロー引数、UPN文字列をEntra本�
 | 403`ConnectionClaimsRequired` | 条件付きアクセス要求を無視せず利用停止。CMで扱える範囲を確認し、自動認証ループにしない |
 | 401/403、503等 | 認可失敗・障害を識別し、無条件にログインへ誘導しない |
 
-公開の契約は [本人接続手順](credential-manager-login.md)、実APIM/CMを使う受入条件・結果は [動作テスト仕様書](../../testing/integration-tests.md)を参照する。PortalのGraph試用はBearerのOBOを使う。ここで扱うセッションはCredential Managerを使う業務クライアント向け。
+公開の契約は [本人接続手順](credential-manager-login.md)、実APIM/CMを使う受入条件・結果は [動作テスト仕様書](../../testing/integration-tests.md)を参照する。Portalでは購読キーを選んだGraphの「試す」で、ここで扱う本人接続セッションを使う。

@@ -1,6 +1,6 @@
 import { MAX_RUNTIME_STRING_CHARACTERS } from "./model-runtime-limits.ts";
 import { z } from "zod";
-import { tryBearerFields } from "./api-auth/try-credential.ts";
+import { tryAuthenticationFields } from "./api-auth/try-credential.ts";
 import type { RealtimeModel } from "./model-types.ts";
 
 /** 開始時のモデル・音声・応答上限だけを受け取り、接続先や上流イベントの任意入力を拒否します。 */
@@ -23,13 +23,16 @@ export function resolveRealtimeOutputTokens(model: RealtimeModel, input: Realtim
   if (!upper || typeof input.maxOutputTokens !== "number" || !Number.isInteger(input.maxOutputTokens) || input.maxOutputTokens < 1 || input.maxOutputTokens > upper) throw new Error("InvalidRequest");
   return input.maxOutputTokens;
 }
-/** 実行時は認証方式だけを指定し、本人のBearerはBFFで取得します。 */
-export const realtimeExecutionSchema = realtimeInputSchema.extend(tryBearerFields);
+/** HTTP の本文は認証方式だけを受け取り、購読キーはヘッダーに限定します。 */
+export const realtimeExecutionSchema = realtimeInputSchema.extend(tryAuthenticationFields);
 /** WebRTCはブラウザーが生成した音声専用SDPを追加します。SDPはログへ出しません。 */
 const realTimeOffer = realtimeInputSchema.extend({ sdp: z.string().min(20).max(MAX_RUNTIME_STRING_CHARACTERS) });
-export const realtimeWebRtcExecutionSchema = realTimeOffer.extend(tryBearerFields);
-/** 終了の再確認には、本人に束縛された暗号化参照だけを受け取ります。 */
-export const realtimeStopSchema = z.object({ handle: z.string().regex(/^r2\.[A-Za-z0-9_-]{40,15997}$/) }).strict();
+export const realtimeWebRtcExecutionSchema = realTimeOffer.extend(tryAuthenticationFields);
+/** 停止参照の種類と認証方式を照合します。従来の r2 だけは方式の省略も許可します。 */
+export const realtimeStopSchema = z.union([
+  z.strictObject({ handle: z.string().regex(/^r2\.[A-Za-z0-9_-]{40,15997}$/), authentication: z.literal("bearer").default("bearer") }),
+  z.strictObject({ handle: z.string().regex(/^rs\.[A-Za-z0-9_-]{43}$/), authentication: z.literal("subscription") }),
+]);
 
 /** APIMの10分の所有チケット内で停止を確認するため、会話は最大9分で解放します。 */
 export const REALTIME_MAX_DURATION_MS = 540_000;

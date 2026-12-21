@@ -1,11 +1,13 @@
 import WebSocket, { type ClientOptions, type RawData } from "ws";
 import { getRealtimeEndpoint, validateRealtimeModel } from "./realtime-integration.ts";
+import { containsModelCredential } from "./model-credential.ts";
 import { decodeRealtimeAudio } from "./realtime-audio.ts";
 import { buildRealtimeSessionEvent, RealtimeProtocol } from "./realtime-protocol.ts";
 import { realtimeInputSchema, realtimeStreamEventSchema, resolveRealtimeOutputTokens, REALTIME_MAX_DURATION_MS, type RealtimeInput, type RealtimeStreamEvent } from "./realtime-request.ts";
 import type { ModelGatewayErrorCode } from "./model-request.ts";
 import type { RealtimeModel } from "./model-types.ts";
-import type { GatewayCredential } from "./api-auth/gateway-credential.ts";
+import { subscriptionKeySchema } from "./api-auth/try-credential.ts";
+import { gatewayKeyHeader, type GatewayCredential } from "./api-auth/gateway-credential.ts";
 import { resolveRealtimeVoice } from "./realtime-voices.ts";
 
 /** 認可を終えた接続が受け付ける操作です。上流のイベント・URL・キー実値は受け取りません。 */
@@ -18,7 +20,7 @@ export type RealtimeConversationDiagnostic = {
   family: RealtimeModel["family"]; transport: "websocket"; elapsedMs: number; inputAudioBytes: number;
   frameBytes?: number; availableBytes?: number; bufferedBytes?: number;
 };
-/** 上流接続・単調増加時計・試験用期限を差し替えます。本人のBearer認可はbridgeの接続開始時に行います。 */
+/** 上流接続・単調増加時計・試験用期限を差し替えます。本人確認と認証方式の検査は中継接続の開始時に行います。 */
 export type RealtimeConversationDependencies = { connect?: (url: string, options: ClientOptions) => WebSocket; now?: () => number; timeoutMs?: number; stopTimeoutMs?: number; diagnose?: (value: RealtimeConversationDiagnostic) => void };
 
 const PCM_BYTES_PER_SECOND = 24_000 * 2;
@@ -31,7 +33,7 @@ export class RealtimeConversationError extends Error { readonly code: ModelGatew
 
 /**
  * 認可済みのPortal接続とGateway WSSを中継し、利用者の停止まで複数の発話を扱います。
- * @remarks Nextの内部認可routeで検証したmodel・endpoint・Bearerだけを受け取るサーバー専用処理です。
+ * @remarks Nextの内部認可routeで検証したモデル・接続先と選択済みの認証情報を受け取るサーバー専用処理です。
  * 応答完了ではソケットを閉じません。音声・イベント・時間・送信待ちには明示的な上限を設けます。
  */
 export async function runRealtimeConversation(model: RealtimeModel, input: RealtimeInput, endpoint: string, credential: GatewayCredential,
@@ -42,7 +44,9 @@ export async function runRealtimeConversation(model: RealtimeModel, input: Realt
   resolveRealtimeOutputTokens(model, input);
   resolveRealtimeVoice(model, input);
   const { value: accessToken, headers: header } = credential;
-  const validCredential = /^[A-Za-z0-9._~+/\-]{16,16384}={0,2}$/.test(accessToken);
+  const validCredential = Object.keys(header).length === 1 && (credential.bearer
+    ? /^[A-Za-z0-9._~+/\-]{16,16384}={0,2}$/.test(accessToken) && credential.bearer.value === accessToken && header.Authorization === `Bearer ${accessToken}`
+    : subscriptionKeySchema.safeParse(accessToken).success && credential.headers[gatewayKeyHeader()] === accessToken);
   if (model.transport !== "websocket" || input.modelId !== model.id || getRealtimeEndpoint(model, origin) !== endpoint || !validCredential) throw new RealtimeConversationError("InvalidRequest");
   const now = dependencies.now ?? (() => performance.now());
   const started = now(); const protocol = new RealtimeProtocol(model); const elapsed = () => Math.max(0, Math.round(now() - started));
@@ -125,6 +129,8 @@ export async function runRealtimeConversation(model: RealtimeModel, input: Realt
         if (settled) { socket?.terminate(); return; }
         try {
           const event = buildRealtimeSessionEvent(model, input); if (!event) throw new Error("Missing start event"); send(event);
+          // 開始フレームの送信中に取り消されたときは、回収済みの接続にタイマーを残しません。
+          if (settled) return;
           lastPong = now();
           // マイクをミュート中もproxyのidle期限を越えず、応答不能な接続は回収します。
           heartbeat = setInterval(() => { if (settled) return; try { if (now() - lastPong > 45_000) throw new Error("Missing pong"); if (socket?.readyState === WebSocket.OPEN) socket.ping(); } catch { finish(new RealtimeConversationError("GenerationFailed")); } }, 20_000);
@@ -139,6 +145,7 @@ export async function runRealtimeConversation(model: RealtimeModel, input: Realt
           if (bytes.length > 262144 || bytes.includes(Buffer.from(accessToken))) throw new Error("Unsafe upstream message");
           const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); const wasReady = protocol.ready;
           for (const event of protocol.accept(value, elapsed())) {
+            if (containsModelCredential(event, accessToken)) throw new Error("Unsafe upstream event");
             if (model.family === "transcription" && event.type === "transcript" && event.final) transcriptionPending = Math.max(0, transcriptionPending - 1);
             publish(event);
           }

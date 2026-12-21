@@ -1,5 +1,6 @@
 "use client";
 
+import type { TryCredential } from "@/lib/api-auth/try-credential";
 import { TryAuthenticationControl, useTryAuthentication } from "@/components/try-authentication";
 
 import { useFieldIds } from "@/lib/use-field-ids";
@@ -52,7 +53,9 @@ export function RealtimeAudioPanel({ models, dictionary, locale, gatewayOrigin }
   const savedSettings = usePortalStore((state) => state.modelSettings.realtime[scope]), rememberSettings = usePortalStore((state) => state.setModelSettings);
   const [store] = useState(() => createStore<ConversationState>(() => ({ input: restoreModelSettings("realtime", initialModel ? defaultRealtimeInput(initialModel) : { modelId: "" }, savedSettings, (input) => { if (initialModel) validateRealtimeInput(initialModel, input); }), language: "body", tab: "request", connecting: false, connected: false, stopping: false, muted: false, playbackBlocked: false, turns: [], timeline: [], eventCount: 0, elapsedSeconds: 0, maximumDurationMs: REALTIME_MAX_DURATION_MS, usage: {}, complete: null, failure: null, localFailure: null, turnFailed: false, retrying: false, retryFailed: false, canRetryStop: false })));
   const state = useStore(store);
-  const requestRef = useRef<AbortController | null>(null), conversationRef = useRef<RealtimeConversation | null>(null), stopHandleRef = useRef<string | undefined>(undefined);
+  const requestRef = useRef<AbortController | null>(null), conversationRef = useRef<RealtimeConversation | null>(null);
+  // 制御接続が失われた場合の停止だけに使い、表示用ストアや保存設定へは渡しません。
+  const stopHandleRef = useRef<{ handle: string; credential: TryCredential } | undefined>(undefined);
   const model = models.find((entry) => entry.id === state.input.modelId) ?? models[0];
   const modelChoices = groupRealtimeModels(models), modelChoice = modelChoices.find((choice) => choice.variants.some((entry) => entry.id === model?.id));
   const voiceOptions = model ? getRealtimeVoiceOptions(model) : [];
@@ -65,10 +68,19 @@ export function RealtimeAudioPanel({ models, dictionary, locale, gatewayOrigin }
 
   useEffect(() => {
     /** 表示を離れた場合もマイクを止め、制御接続の終了を要求します。 */
-    function leave() { requestRef.current?.abort(); void conversationRef.current?.stop(); const handle = stopHandleRef.current; if (handle) void stopRealtimeBrowser(handle).catch(() => undefined); }
+    function leave() { requestRef.current?.abort(); void conversationRef.current?.stop(); const pending = stopHandleRef.current; if (pending) void stopRealtimeBrowser(pending.handle, pending.credential).catch(() => undefined); }
     window.addEventListener("pagehide", leave);
     return () => { window.removeEventListener("pagehide", leave); leave(); };
   }, []);
+  useEffect(() => {
+    if (!state.canRetryStop) return;
+    // APIM の所有チケットが必ず期限切れになる時点で再試行用の情報も手放します。
+    const timeout = setTimeout(() => {
+      stopHandleRef.current = undefined;
+      store.setState({ canRetryStop: false });
+    }, 600_000);
+    return () => clearTimeout(timeout);
+  }, [state.canRetryStop, store]);
   useEffect(() => { if (!state.connected) return; const timer = setInterval(() => store.setState((current) => ({ elapsedSeconds: current.elapsedSeconds + 1 })), 1_000); return () => clearInterval(timer); }, [state.connected, store]);
 
   /** 新しい設定に前の会話結果を混ぜません。接続中は設定変更を許可しません。 */
@@ -84,27 +96,28 @@ export function RealtimeAudioPanel({ models, dictionary, locale, gatewayOrigin }
     clearResult(); rememberSettings("realtime", scope, selected.input); store.setState(selected);
   }
   /** 会話の途中経過を採用し、セッションの終了通知だけで停止状態へ移ります。 */
-  function receive(event: RealtimeStreamEvent) {
+  function receive(event: RealtimeStreamEvent, credential: TryCredential) {
     if (event.type === "status") { store.setState({ elapsedSeconds: Math.floor(event.elapsedMs / 1000), ...(event.maximumDurationMs ? { maximumDurationMs: event.maximumDurationMs } : {}), ...(event.stage === "connected" ? { connected: true, connecting: false } : event.stage === "stopping" ? { connected: false, connecting: false, stopping: true } : {}) }); }
     else if (event.type === "transcript") store.setState((current) => ({ turns: appendRealtimeTranscript(current.turns, event) }));
     else if (event.type === "usage") store.setState({ usage: event.values });
     else if (event.type === "event") store.setState((current) => ({ eventCount: current.eventCount + 1, timeline: [...current.timeline.slice(-199), event], ...(event.eventType === "response.failed" ? { turnFailed: true } : event.eventType === "response.created" ? { turnFailed: false } : {}) }));
-    else if (event.type === "error") { if (event.handle) stopHandleRef.current = event.handle; store.setState({ failure: { error: event.error, ...(event.requestId ? { requestId: event.requestId } : {}) } }); }
-    else if (event.type === "complete") { const { handle, ...visible } = event; stopHandleRef.current = event.stopStatus === "confirmed" ? undefined : handle ?? stopHandleRef.current; store.setState({ connected: false, connecting: false, stopping: false, complete: visible, canRetryStop: Boolean(stopHandleRef.current) }); }
+    else if (event.type === "error") { if (event.handle) stopHandleRef.current = { handle: event.handle, credential }; store.setState({ failure: { error: event.error, ...(event.requestId ? { requestId: event.requestId } : {}) } }); }
+    else if (event.type === "complete") { const { handle, ...visible } = event; stopHandleRef.current = event.stopStatus === "confirmed" ? undefined : handle ? { handle, credential } : stopHandleRef.current; store.setState({ connected: false, connecting: false, stopping: false, complete: visible, canRetryStop: Boolean(stopHandleRef.current) }); }
   }
   /** 明示した開始操作でだけマイクを取得し、利用者が停止するまで会話を続けます。 */
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (requestRef.current || stopHandleRef.current || !model || !parsed.success || !valid || !authentication.credential || !gatewayOrigin) return;
+    const credential = authentication.credential;
     clearResult(); const controller = new AbortController(); requestRef.current = controller;
     store.setState({ connecting: true, muted: false, tab: "response" });
     // Activityで非表示でも、自分の実行の終了通知は外部ストアへ反映します。
     const current = () => requestRef.current === controller;
     let stoppingObserved = false, startWaitFinished = false;
     try {
-      const conversation = await startRealtimeConversation({ model, input: parsed.data, ...authentication.credential, signal: controller.signal, onEvent: (value) => {
+      const conversation = await startRealtimeConversation({ model, input: parsed.data, ...credential, signal: controller.signal, onEvent: (value) => {
         if (!current()) return;
         if (value.type === "status" && value.stage === "stopping") stoppingObserved = true;
-        receive(value);
+        receive(value, credential);
         if (value.type === "complete" && startWaitFinished) { requestRef.current = null; conversationRef.current = null; }
       }, onPlaybackBlocked: (playbackBlocked) => { if (current()) store.setState({ playbackBlocked }); } });
       if (!current() || controller.signal.aborted) { await conversation.stop(); return; }
@@ -118,11 +131,24 @@ export function RealtimeAudioPanel({ models, dictionary, locale, gatewayOrigin }
   }
   /** 取消は端末のマイク停止とサーバーの終了確認を同じ操作にまとめます。 */
   function stop() { store.setState({ stopping: true }); if (conversationRef.current) void conversationRef.current.stop(); else requestRef.current?.abort(); }
-  /** 所属とキーの一覧を読み直し、古い実行結果を消します。 */
   /** ミュート中も接続を維持し、利用者の次の発話へ戻れるようにします。 */
   function mute() { const muted = !store.getState().muted; conversationRef.current?.setMuted(muted); store.setState({ muted }); }
   /** 未確認の停止だけを再確認し、会話を自動再開しません。 */
-  async function retryStop() { const handle = stopHandleRef.current; if (!handle) return; store.setState({ retrying: true, retryFailed: false }); try { if (await stopRealtimeBrowser(handle) === "confirmed") { stopHandleRef.current = undefined; const complete = store.getState().complete; store.setState({ canRetryStop: false, ...(complete ? { complete: { ...complete, stopStatus: "confirmed" } } : {}) }); } else store.setState({ retryFailed: true }); } catch { store.setState({ retryFailed: true }); } finally { store.setState({ retrying: false }); } }
+  async function retryStop() {
+    const pending = stopHandleRef.current;
+    if (!pending) return;
+    store.setState({ retrying: true, retryFailed: false });
+    try {
+      const status = await stopRealtimeBrowser(pending.handle, pending.credential);
+      if (pending !== stopHandleRef.current) return;
+      if (status === "confirmed") {
+        stopHandleRef.current = undefined;
+        const complete = store.getState().complete;
+        store.setState({ canRetryStop: false, ...(complete ? { complete: { ...complete, stopStatus: "confirmed" } } : {}) });
+      } else store.setState({ retryFailed: true });
+    } catch { if (pending === stopHandleRef.current) store.setState({ retryFailed: true }); }
+    finally { store.setState({ retrying: false }); }
+  }
 
   if (!model) return null;
   const documentation = {
@@ -145,7 +171,7 @@ export function RealtimeAudioPanel({ models, dictionary, locale, gatewayOrigin }
         <div className="space-y-2"><label htmlFor={fieldId("realtime-transport")} className="text-sm font-medium">{rt.transport}</label><Select value={model.transport} disabled={locked || !modelChoice || modelChoice.variants.length < 2} onValueChange={(transport) => { const next = modelChoice?.variants.find((entry) => entry.transport === transport); if (next) selectModel(next); }}><SelectTrigger id={fieldId("realtime-transport")} className="h-10 w-full bg-white text-sm" aria-describedby={fieldId("realtime-transport-help")}><SelectValue /></SelectTrigger><SelectContent>{modelChoice?.variants.map((entry) => <SelectItem key={entry.id} value={entry.transport}>{entry.transport === "webrtc" ? rt.webrtc : rt.websocket}</SelectItem>)}</SelectContent></Select><p id={fieldId("realtime-transport-help")} className="text-sm leading-5 text-muted-foreground">{rt.transportHelp}</p></div>
       </div></div>;
   const settings = <form id={fieldId("realtime-settings")} onSubmit={start} className="min-w-0 space-y-5">
-      <TryAuthenticationControl model={authentication} locale={locale} disabled={locked} />
+      <TryAuthenticationControl model={authentication} locale={locale} onCredentialChange={clearResult} disabled={locked} />
 
       {voiceOptions.length > 0 && <div className="space-y-2"><label htmlFor={fieldId("realtime-voice")} className="text-sm font-medium">{rt.voice}</label>{model.family === "live" ? <><Input id={fieldId("realtime-voice")} list={fieldId("realtime-voice-suggestions")} value={state.input.voice ?? model.voice} disabled={locked} onChange={(event) => updateInput({ voice: event.target.value })} /><datalist id={fieldId("realtime-voice-suggestions")}>{voiceOptions.map((voice) => <option key={voice.id} value={voice.id} />)}</datalist></> : <Select value={state.input.voice ?? model.voice} disabled={locked || voiceOptions.length < 2} onValueChange={(voice) => { if (voiceOptions.some((option) => option.id === voice)) { updateInput({ voice }); } }}><SelectTrigger id={fieldId("realtime-voice")} className="h-10 w-full bg-white text-sm" aria-describedby={fieldId("realtime-voice-help")}><SelectValue /></SelectTrigger><SelectContent>{voiceOptions.map((voice) => <SelectItem key={voice.id} value={voice.id}>{voice.label[locale]}</SelectItem>)}</SelectContent></Select>}<p id={fieldId("realtime-voice-help")} className="text-sm leading-6 text-muted-foreground">{model.family === "live" || voiceOptions.length > 1 ? rt.voiceHelp : rt.fixedVoice.replace("{voice}", voiceOptions[0].label[locale])}</p></div>}
       {model.maxOutputTokens === null ? <p className="text-sm leading-6 text-muted-foreground">{model.family === "transcription" ? rt.transcriptionTokens : rt.liveTokens}</p> : <div className="space-y-2"><label htmlFor={fieldId("realtime-output-tokens")} className="text-sm font-medium">{rt.maxOutputTokens}</label><Input id={fieldId("realtime-output-tokens")} type="number" min={1} max={maximumOutputTokens} step={1} value={typeof state.input.maxOutputTokens === "number" && Number.isFinite(state.input.maxOutputTokens) ? state.input.maxOutputTokens : ""} aria-describedby={fieldId("realtime-token-range")} disabled={locked || state.input.maxOutputTokens === "model-max"} onChange={(event) => { updateInput({ maxOutputTokens: event.target.valueAsNumber }); }} className="h-10 max-w-60 bg-white text-sm" /><p id={fieldId("realtime-token-range")} className="text-sm text-muted-foreground">{rt.tokenRange.replace("{maximum}", number.format(maximumOutputTokens))}</p><p className="text-sm leading-5 text-muted-foreground">{rt.tokenHelp}</p>{model.supportsMaximumOutput && <div className="space-y-1"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={state.input.maxOutputTokens === "model-max"} disabled={locked} onChange={(event) => { updateInput({ maxOutputTokens: event.target.checked ? "model-max" : maximumOutputTokens }); }} />{rt.modelMaximum.replace("{count}", number.format(model.maxOutputTokens))}</label><p className="text-sm leading-5 text-muted-foreground">{rt.modelMaximumHelp}</p></div>}</div>}

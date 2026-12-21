@@ -1,3 +1,4 @@
+import { checkSubscriptionTrial } from "./helpers/subscription-trial.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiAuthenticationError } from "../lib/api-auth/settings.ts";
@@ -129,4 +130,10 @@ test("ブラウザーの中止をAPIM通信へ伝える", async () => {
   const controller = new AbortController();
   const result = await handleRerank(request(input, {}, controller.signal), dependencies({ fetch: async (_url, options) => { controller.abort(); assert.equal(options?.signal?.aborted, true); throw new Error("cancelled"); } }));
   assert.equal(result.status, 499);
+});
+
+test("リランクを手入力の購読キーで実行し、Bearerを取得しない", async () => {
+  const context = dependencies();
+  await checkSubscriptionTrial(request().url, input, actor, context.fetch!,
+    (incoming, options) => handleRerank(incoming, { ...context, ...options }));
 });
