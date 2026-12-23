@@ -1,0 +1,25 @@
+// Log Analytics のワークスペースで実行。対象の APIM と、取り込みを待った UTC の時間帯を指定する。
+// 要求数のメトリックとログ行数の一致は前提にしない。本文、ヘッダー、識別子は表示しない。
+let apimResourceId = '/subscriptions/REPLACE/resourceGroups/REPLACE/providers/Microsoft.ApiManagement/service/REPLACE';
+let endTime = bin(ago(30m), 1h);
+let startTime = endTime - 24h;
+let metrics = AzureMetrics
+| where TimeGenerated >= startTime and TimeGenerated < endTime and _ResourceId =~ apimResourceId
+| where MetricName =~ 'Requests' and isnotnull(Total)
+| summarize MetricSamples=count(), Requests=sum(Total) by Hour=bin(TimeGenerated, 1h);
+let gateway = ApiManagementGatewayLogs
+| where TimeGenerated >= startTime and TimeGenerated < endTime and _ResourceId =~ apimResourceId
+| summarize GatewayRows=count(), RowsWithId=countif(isnotempty(CorrelationId)) by Hour=bin(TimeGenerated, 1h);
+let llm = ApiManagementGatewayLlmLog
+| where TimeGenerated >= startTime and TimeGenerated < endTime and _ResourceId =~ apimResourceId
+| summarize LlmRows=count() by Hour=bin(TimeGenerated, 1h);
+range Hour from startTime to (endTime - 1h) step 1h
+| join kind=leftouter metrics on Hour
+| join kind=leftouter gateway on Hour
+| join kind=leftouter llm on Hour
+| project Hour, MetricSamples=coalesce(MetricSamples, 0), Requests, GatewayRows=coalesce(GatewayRows, 0),
+    RowsWithId=coalesce(RowsWithId, 0), LlmRows=coalesce(LlmRows, 0)
+| extend Observation=case(MetricSamples == 0, 'NoMetricSamples',
+    Requests > 0 and GatewayRows == 0, 'RequestsWithoutLogs',
+    GatewayRows > 0, 'LogsObserved', 'NoRequestsObserved')
+| order by Hour asc

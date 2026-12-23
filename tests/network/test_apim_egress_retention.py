@@ -41,6 +41,22 @@ class ApimEgressRetentionTests(LifecycleFixture, unittest.TestCase):
             [snapshot["body"]["id"] + "?api-version=2025-01-01" for snapshot in (policy, group)])
         self.assertFalse(transport.mutations())
 
+    def test_monitoring_namespace_requires_explicit_input_and_stays_out_of_business_destinations(self):
+        policy, group = self.snapshots()
+        rules = group["body"]["properties"]["ruleCollections"][0]["rules"]
+        rules.append({**rules[0], "name": "allow-apim-monitor-eventhub",
+                      "targetFqdns": ["synthetic-monitor.example.com"]})
+        transport = ScriptedTransport([policy, group])
+        with self.assertRaisesRegex(lifecycle.DeploymentError, "apimMonitorEventHubNamespace"):
+            lifecycle.discover_existing_apim_egress_fqdns(self.config, transport)
+        self.assertFalse(transport.mutations())
+
+        self.config["network"]["apimMonitorEventHubNamespace"] = "synthetic-monitor"
+        transport = ScriptedTransport([policy, group])
+        self.assertEqual(lifecycle.discover_existing_apim_egress_fqdns(self.config, transport),
+                         ["graph.microsoft.com", "management.azure.com"])
+        self.assertFalse(transport.mutations())
+
     def test_missing_policy_or_missing_published_rule_is_empty(self):
         policy, group = self.snapshots()
         without_rule = copy.deepcopy(group)

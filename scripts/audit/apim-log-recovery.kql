@@ -1,0 +1,25 @@
+// 照会画面の範囲も揃える。復旧後の要求と、復旧前の要求が遅れて届いた分を分ける。
+// 対象は gateway-request のトレースがある行。時刻・ID の不足は新規の成功に数えない。
+let apimResourceId = '/subscriptions/REPLACE/resourceGroups/REPLACE/providers/Microsoft.ApiManagement/service/REPLACE';
+let restoredAt = ago(30m);
+let endTime = now();
+ApiManagementGatewayLogs
+| where _ResourceId =~ apimResourceId and TimeGenerated >= restoredAt and TimeGenerated < endTime
+| project requestId=toguid(CorrelationId), TraceRecords, importedAt=ingestion_time()
+| mv-expand entry=TraceRecords
+| extend record=parse_json(coalesce(tostring(entry.message), tostring(entry.Message)))
+| where tostring(record.event) == 'gateway-request' and tolong(record.schemaVersion) == 1
+| extend received=todatetime(record.requestContext.requestReceivedAt),
+    auditId=toguid(record.requestContext.payloadAuditId),
+    consistent=isnotnull(requestId) and requestId == toguid(record.requestId)
+        and requestId == toguid(record.requestContext.requestId)
+| where isnotnull(requestId)
+| summarize stages=count(), matched=countif(consistent), firstReceived=min(received), lastReceived=max(received),
+    auditIds=make_set(auditId, 2), lastImport=max(importedAt) by requestId
+| extend period=case(stages != matched or firstReceived != lastReceived or array_length(auditIds) > 1, 'Conflict',
+    isnull(firstReceived) or firstReceived >= endTime, 'TimeUnknown',
+    firstReceived < restoredAt, 'EarlierRequest', 'NewRequest')
+| extend seconds=datetime_diff('second', lastImport, firstReceived)
+| summarize Requests=count(), WithSingleAuditId=countif(array_length(auditIds) == 1),
+    MedianDelaySeconds=percentile(seconds, 50), P95DelaySeconds=percentile(seconds, 95) by period
+| order by period asc

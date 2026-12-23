@@ -162,6 +162,8 @@ APIM のレート制限カウンター同期（UDP 4290）と内部キャッシ�
 | <a id="flow-apim-certificate-validation"></a>`FLOW-APIM-CERTIFICATE-VALIDATION` | APIM | Azure基盤の証明書確認互換として維持する7宛先のOCSP/CRL等。7宛先すべてへの実通信発生を意味しない | APIM Internet TCP80/443 |
 | <a id="flow-apim-windows-update"></a>`FLOW-APIM-WINDOWS-UPDATE` | APIM | Windows Update依存 | APIM Internet TCP80/443 |
 | <a id="flow-apim-microsoft-redirect"></a>`FLOW-APIM-MICROSOFT-REDIRECT` | APIM | Microsoftの基盤redirect依存 | APIM Internet TCP80/443 |
+| <a id="flow-apim-monitor-ingestion"></a>`FLOW-APIM-MONITOR-INGESTION` | APIM | Azure Public の監視用共通 FQDN への HTTPS | APIM AzureMonitor または Internet TCP443 |
+| <a id="flow-apim-monitor-eventhub"></a>`FLOW-APIM-MONITOR-EVENTHUB` | APIM | Azure Monitor の標準診断用に確認した単一の Event Hubs 名前空間への HTTPS | APIM Internet TCP443 |
 | <a id="flow-apim-platform-diagnostics"></a>`FLOW-APIM-PLATFORM-DIAGNOSTICS` | APIM | Azure基盤診断先 | APIM Internet TCP443 |
 | <a id="flow-apim-windows-defender"></a>`FLOW-APIM-WINDOWS-DEFENDER` | APIM | Defender基盤更新・配布先 | APIM Internet TCP443 |
 | <a id="flow-apim-portal-diagnostics"></a>`FLOW-APIM-PORTAL-DIAGNOSTICS` | APIM | Microsoft管理Portalの診断先 | APIM Internet TCP443 |

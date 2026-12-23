@@ -30,7 +30,7 @@ NSGの `allow-internet-egress` がTCP80／443を許可していても、Firewall
 | `rcg-credential-broker` | 360 | `credential-broker-azure`（200） | 2 | [credential-broker-network.bicep](../../../infra/modules/network/credential-broker-network.bicep) |
 | `rcg-portal-gateway` | 370 | `portal-gateway`（100） | 1 | [gateway-egress.bicep](../../../apps/portal/deploy/gateway-egress.bicep) |
 | `rcg-acme` | 370 | `acme-controls`（100）、`acme-runtime`（200） | 3 | [certificate-network.bicep](../../../infra/modules/certificates/certificate-network.bicep) |
-| `rcg-egress` | 400 | `allow-apim-egress`（200）、`allow-management-egress`（210）、`allow-build-egress`（220） | 15 | [network.bicep](../../../infra/modules/network/network.bicep) |
+| `rcg-egress` | 400 | `allow-apim-egress`（200）、`allow-management-egress`（210）、`allow-build-egress`（220） | 16（監視用名前空間を指定すると17） | [network.bicep](../../../infra/modules/network/network.bicep) |
 | `rcg-management-tooling` | 410 | `allow-management-tooling`（100） | 1 | [network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep) |
 
 同じFirewall Policyへは、各工程が所有するRCGだけを配備する。`rcg-portal-gateway`と`rcg-acme`はともに370で、対象とする送信元サブネットが異なる。受入では両グループの設定を読み戻し、実際の接続を確認する。
@@ -115,6 +115,8 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 | `allow-apim-certificate-validation` | A・HTTP80、HTTPS443 | `CERT-VALIDATION`（7宛先） | [`FLOW-APIM-CERTIFICATE-VALIDATION`](network-communication-requirements.md#flow-apim-certificate-validation)。証明書chain／失効・PKI確認 | `allow-internet-egress`。証明書購入APIとは別の基盤互換到達性を保持 |
 | `allow-apim-windows-update` | A・HTTP80、HTTPS443 | `APIM-WINDOWS-UPDATE` | [`FLOW-APIM-WINDOWS-UPDATE`](network-communication-requirements.md#flow-apim-windows-update)。APIM管理基盤のWindows配布依存 | `allow-internet-egress`。APIM管理基盤のWindows Update宛先 |
 | `allow-apim-microsoft-redirect` | A・HTTP80、HTTPS443 | `go.microsoft.com` | [`FLOW-APIM-MICROSOFT-REDIRECT`](network-communication-requirements.md#flow-apim-microsoft-redirect)。Microsoft FWLink経由の基盤配布 | `allow-internet-egress`。共通redirect先をWindows updateのwildcard群と分離 |
+| `allow-apim-monitor-ingestion` | A・HTTPS443 | `gcs.prod.warm.ingestion.monitoring.azure.com` | [`FLOW-APIM-MONITOR-INGESTION`](network-communication-requirements.md#flow-apim-monitor-ingestion)。Azure Public の監視用共通宛先 | `allow-monitor-egress` または `allow-internet-egress`。既存の `AzureMonitor` 規則に一致しない場合に単一の FQDN で評価 |
+| `allow-apim-monitor-eventhub` | A・HTTPS443 | `<確認済みの名前空間>.servicebus.windows.net` | [`FLOW-APIM-MONITOR-EVENTHUB`](network-communication-requirements.md#flow-apim-monitor-eventhub)。Azure Monitor が使う Event Hubs | `allow-internet-egress`。環境入力に指定した単一の FQDN に限定 |
 | `allow-apim-platform-diagnostics` | A・HTTPS443 | `APIM-PLATFORM-DIAGNOSTICS` | [`FLOW-APIM-PLATFORM-DIAGNOSTICS`](network-communication-requirements.md#flow-apim-platform-diagnostics)。APIM基盤診断・profiler | `allow-internet-egress`。Defender、Portal診断を別規則へ分離 |
 | `allow-apim-windows-defender` | A・HTTPS443 | `wdcp.microsoft.com`、`wdcpalt.microsoft.com` | [`FLOW-APIM-WINDOWS-DEFENDER`](network-communication-requirements.md#flow-apim-windows-defender)。APIM管理基盤のDefender依存 | `allow-internet-egress`。OS管理基盤の宛先を用途別に記録 |
 | `allow-apim-portal-diagnostics` | A・HTTPS443 | `dc.services.visualstudio.com` | [`FLOW-APIM-PORTAL-DIAGNOSTICS`](network-communication-requirements.md#flow-apim-portal-diagnostics)。既存Portal診断の互換到達性 | `allow-internet-egress`。APIM本体からの必須利用までは保証せず既存許可を保持 |
@@ -123,6 +125,8 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 送信元は全件APIMサブネット。`oneocsp.microsoft.com`の常設基底は同送信元・HTTPS443・TLS inspection無効の証明書確認規則と重なり、外部backendが空のときに許可範囲を広げない。
 
 業務宛先は[firewall_destinations.py](../../../scripts/deployment/helpers/firewall_destinations.py)が検証済みAPI／Operationから取得する。`backendService: external` のHTTPS／WSS443 FQDNを対象とし、IP literal、任意port、資格情報付きURLを許可しない。本人接続機能では選択providerの `identityEndpoint` とARM互換到達性を生成する。公開の自由なFW宛先配列は使わない。API配備による宛先更新は、所属するcollectionや他規則を保持して読戻し・競合検知の対象とする。
+
+Azure Monitor の送信先は、[APIM のネットワーク要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference)と照合する。Event Hubs のリージョン別タグには他のテナントの名前空間も含まれるため、[環境入力](../configuration/parameters.md#apim-の標準診断用の送信先)で名前空間を一つ指定する。送信元は APIM サブネットで、HTTPS443 のみを許可する。本文監査の中継から専用 Private Endpoint に向かう通信は別経路を通る。
 
 ### rcg-egress / allow-management-egress
 
