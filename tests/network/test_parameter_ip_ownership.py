@@ -81,6 +81,20 @@ def load_documents(options, parameters):
 
 
 class ParameterIpOwnershipTests(unittest.TestCase):
+    def test_apim_monitor_namespace_is_a_single_environment_owned_label(self):
+        key = "apimMonitorEventHubNamespace"
+        options, params = custom_documents()
+        options["network"][key] = "synthetic-monitor"
+        with self.assertRaisesRegex(ConfigurationError, "params.network"):
+            load_documents(options, params)
+        options["network"].pop(key)
+        for value in ("", None, ["synthetic-monitor"], "*", "monit", "a" * 51, "1monitor", "Monitor",
+                      "-monitor", "monitor-", "synthetic-monitor\n", "test.example.com",
+                      "https://test.example.com", "*.example.com", "synthetic:443", "synthetic/path"):
+            params["network"][key] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, key):
+                normalize_configuration(load_documents(options, params))
+
     def test_public_samples_keep_only_environment_addresses_as_network_inputs(self):
         """独立した合成IP計画を期待値にし、固定NSG/DNS/NTP設定の再導入を検出する。"""
         for name, octet in (("prod", 40), ("stg", 41), ("dev", 42)):
@@ -254,6 +268,14 @@ class ParameterIpOwnershipTests(unittest.TestCase):
         options_validator = local_schema_validator(schemas["config"])
         self.assertTrue(params_validator.is_valid(parameters), list(params_validator.iter_errors(parameters)))
         self.assertTrue(options_validator.is_valid(options), list(options_validator.iter_errors(options)))
+        for path in ("params/params.schema.json", "infra/config/configuration.schema.json"):
+            document = json.loads((CORE / path).read_text(encoding="utf-8"))
+            field = document["properties"]["network"]["properties"]["apimMonitorEventHubNamespace"]
+            validator = jsonschema.Draft202012Validator(field)
+            for value in ("aaaaa1", "a" * 50, "synthetic-monitor"):
+                self.assertTrue(validator.is_valid(value))
+            for value in (None, "", "a" * 51, "*", "synthetic-monitor\n", "test.example.com", "a-label-"):
+                self.assertFalse(validator.is_valid(value))
         for missing in ("network", "addressSpaces", "subnetPrefixes"):
             value = copy.deepcopy(parameters)
             del (value if missing == "network" else value["network"])[missing]
@@ -577,6 +599,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                     "download.windowsupdate.com", "*.windowsupdate.com", "*.delivery.mp.microsoft.com",
                 ], http_and_https),
                 "allow-apim-microsoft-redirect": (["go.microsoft.com"], http_and_https),
+                "allow-apim-monitor-ingestion": (["gcs.prod.warm.ingestion.monitoring.azure.com"], https),
                 "allow-apim-platform-diagnostics": ([
                     "azurewatsonanalysis-prod.core.windows.net", "*.data.microsoft.com",
                     "azureprofiler.trafficmanager.net", "shavamanifestazurecdnprod1.azureedge.net",
@@ -608,6 +631,30 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                     self.assertCountEqual(rule["targetFqdns"], hosts)
                     self.assertCountEqual(rule["protocols"], protocols)
                     self.assertIs(rule["terminateTLS"], False)
+
+    def test_apim_monitor_eventhub_is_an_optional_exact_https_rule(self):
+        def egress(namespace):
+            options, params = custom_documents()
+            if namespace is not None:
+                params["network"]["apimMonitorEventHubNamespace"] = namespace
+            config = build_bicep_configuration(normalize_configuration(load_documents(options, params)))
+            expression, supplied = self.resolver("network", config)
+            props = self.templates["network"]["resources"]["egressRules"]["properties"]
+            return expression.resolve(props, supplied), config["network"]["subnetPrefixes"]["apim"]
+
+        baseline, _ = egress(None)
+        for namespace in ("synthetic-monitor", "synthetic-rotated"):
+            with self.subTest(namespace=namespace):
+                actual, source = egress(namespace)
+                apim, = [c for c in actual["ruleCollections"] if c["name"] == "allow-apim-egress"]
+                rule, = [r for r in apim["rules"] if r["name"] == "allow-apim-monitor-eventhub"]
+                self.assertEqual(rule, {
+                    "name": "allow-apim-monitor-eventhub", "ruleType": "ApplicationRule",
+                    "sourceAddresses": [source], "protocols": [{"protocolType": "Https", "port": 443}],
+                    "targetFqdns": [f"{namespace}.servicebus.windows.net"], "terminateTLS": False,
+                })
+                apim["rules"].remove(rule)
+                self.assertEqual(actual, baseline)
 
     def test_fixed_dns_and_time_dependencies_are_implemented_without_config_inputs(self):
         options, parameters = custom_documents()

@@ -85,8 +85,8 @@ PARAMETER_KEYS = {
 }
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
 # VNet・Firewall DNSとNSG初期集合はBicep内で固定し、公開入力では変更しません。
-PARAMETER_NETWORK_IP_KEYS = {
-    "addressSpaces", "subnetPrefixes",
+PARAMETER_NETWORK_KEYS = {
+    "addressSpaces", "subnetPrefixes", "apimMonitorEventHubNamespace",
 }
 RETIRED_NETWORK_INPUTS = {
     "clientAddressPrefixes", "certificatePublicProbeEnabled", "dnsServers",
@@ -104,7 +104,7 @@ PARAMETER_SECTION_KEYS = {
     "foundryLocations": set(FOUNDRY_ACCOUNT_KEYS),
     "portal": {"publicHostName", "authentication", "apiAuthentication"},
     "codex": {"clientId"},
-    "network": PARAMETER_NETWORK_IP_KEYS,
+    "network": PARAMETER_NETWORK_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
     "gateway": {"publicHostName", "authentication"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
@@ -126,7 +126,7 @@ PARAMETER_OWNED_PATHS = (
     *((key,) for key in ("schemaVersion", "productName", "environmentName", "subscriptionId", "tenantId",
                          "location", "documentIntelligenceLocation", "foundryLocations", "tags",
                          )),
-    *(("network", key) for key in PARAMETER_NETWORK_IP_KEYS),
+    *(("network", key) for key in PARAMETER_NETWORK_KEYS),
     *(("network", "firewall", key) for key in PARAMETER_FIREWALL_KEYS),
     *((section, key) for section in ("services", "management", "monitoring", "certificate", "portal")
       for key in PARAMETER_SECTION_KEYS[section]),
@@ -402,8 +402,12 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     """
     n = _object(copy.deepcopy(raw), "network", {
         "addressSpaces", "subnetPrefixes", "bgpRoutePropagation", "firewall",
-        "appGatewayZones", "dnsTtl",
+        "appGatewayZones", "dnsTtl", "apimMonitorEventHubNamespace",
     })
+    if "apimMonitorEventHubNamespace" in n:
+        namespace = n["apimMonitorEventHubNamespace"]
+        if not isinstance(namespace, str) or not re.fullmatch(r"[a-z][a-z0-9-]{4,48}[a-z0-9]", namespace):
+            _fail("network.apimMonitorEventHubNamespace", "expected one lowercase Event Hubs namespace without the DNS suffix")
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))

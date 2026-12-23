@@ -75,6 +75,8 @@ var auditSubnetGroups = auditEnabled ? [
 ] : []
 var apimStorageTag = 'Storage.${location}'
 var apimSqlTag = 'Sql.${location}'
+// Azure Public の監視用として確認した単一の名前空間だけを環境入力から受け取る。
+var apimMonitorEventHubNamespace = config.?apimMonitorEventHubNamespace ?? ''
 // Initial VNet and Firewall upstream DNS use Azure-provided resolution.
 var dnsServers = []
 var firewallSettings = config.?firewall ?? {}
@@ -762,7 +764,7 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: [
+        rules: concat([
           {
             name: 'allow-apim-certificate-validation'
             ruleType: 'ApplicationRule'
@@ -786,6 +788,15 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
             sourceAddresses: [subnetPrefixes.apim]
             protocols: [{ protocolType: 'Http', port: 80 }, { protocolType: 'Https', port: 443 }]
             targetFqdns: filter(windowsUpdateFqdns, fqdn => fqdn == 'go.microsoft.com')
+            terminateTLS: false
+          }
+          {
+            // Azure Public の監視用共通 FQDN。AzureMonitor タグの Network Rule が先に評価される。
+            name: 'allow-apim-monitor-ingestion'
+            ruleType: 'ApplicationRule'
+            sourceAddresses: [subnetPrefixes.apim]
+            protocols: [{ protocolType: 'Https', port: 443 }]
+            targetFqdns: ['gcs.prod.warm.ingestion.monitoring.azure.com']
             terminateTLS: false
           }
           {
@@ -829,7 +840,16 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
             targetFqdns: union(['oneocsp.microsoft.com'], generatedApimServiceFqdns)
             terminateTLS: false
           }
-        ]
+        ], empty(apimMonitorEventHubNamespace) ? [] : [
+          {
+            name: 'allow-apim-monitor-eventhub'
+            ruleType: 'ApplicationRule'
+            sourceAddresses: [subnetPrefixes.apim]
+            protocols: [{ protocolType: 'Https', port: 443 }]
+            targetFqdns: ['${apimMonitorEventHubNamespace}.servicebus.windows.net']
+            terminateTLS: false
+          }
+        ])
       }
 
       {

@@ -175,7 +175,12 @@ def discover_existing_apim_egress_fqdns(config: dict, transport: ArmTransport) -
             or not isinstance(collections[0].get("rules"), list)
             or any(not isinstance(item, dict) for item in collections[0]["rules"])):
         raise DeploymentError("Existing API egress collection has a different permission boundary")
-    rules = [item for item in collections[0]["rules"] if item.get("name") == APIM_EGRESS_RULE_NAME]
+    # 基盤の再配備は規則群全体を置換する。監視先は業務用の宛先に取り込まず、環境入力から生成する。
+    current = collections[0]["rules"]
+    if (any(str(item.get("name", "")).casefold() == "allow-apim-monitor-eventhub" for item in current)
+            and not config["network"].get("apimMonitorEventHubNamespace")):
+        raise DeploymentError("Existing APIM monitoring requires network.apimMonitorEventHubNamespace in params")
+    rules = [item for item in current if item.get("name") == APIM_EGRESS_RULE_NAME]
     if not rules:
         return []
     if len(rules) != 1:

@@ -37,7 +37,7 @@ VM ログイン権限と各保守対象の権限を個別に管理します。�
 
 管理 VM で、対象資源のサービス名が選定した Private Endpoint の IP に解決されることを照合します。SQL は TCP 1433、監査 Blob と Key Vault は HTTPS 443 の疎通を確認します。
 
-承認された監査 Blob を取得する場合は、対象ストレージとコンテナーを照合し、Azure CLI で `--auth-mode login` を指定します。出力には、保護された新規ファイルを指定します。 [Azure CLI の Blob データ操作](https://learn.microsoft.com/azure/storage/blobs/authorize-data-operations-cli)
+Gateway の本文監査では、[対象の要求を絞り込む手順](gateway-audit-investigation.md)で、必要な権限と取得範囲を確認します。承認された監査 Blob を取得する場合は、対象ストレージとコンテナーを照合し、Azure CLI で `--auth-mode login` を指定します。出力には、保護された新規ファイルを指定します。 [Azure CLI の Blob データ操作](https://learn.microsoft.com/azure/storage/blobs/authorize-data-operations-cli)
 
 ```powershell
 az storage blob download --auth-mode login --account-name '<AUDIT_STORAGE_ACCOUNT>' --container-name '<AUDIT_CONTAINER>' --name '<BLOB_NAME>' --file '<PROTECTED_OUTPUT_FILE>' --only-show-errors --output none

@@ -131,6 +131,14 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 Windows管理VMへの本人認証、RDP許可と権限回収、復旧の手順は管理VMの運用手順を参照してください。 [Windows管理VMの運用](../../operations/management-vm-access.md)
 
 
+### APIM の標準診断用の送信先
+
+Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference)のうち、共通の監視先を資材で固定します。Azure Monitor が使う Event Hubs の名前空間を確認できた場合は、環境の `params.local.json` に `network.apimMonitorEventHubNamespace` を指定します。英小文字で始まる 6～50 文字の英小文字・数字・ハイフンで、末尾は英小文字または数字にします。URL、サフィックス、ワイルドカードは入力できません。
+
+1. APIM のサブネットからの HTTPS 通信、Azure Monitor の診断設定、対象リージョンの EventHub タグとの対応を確認します。タグだけでは所有者を特定できません。業務 API の接続先と本文監査の中継先を除外し、確認済みの宛先を選びます。Firewall の拒否ログから自動で登録しません。
+2. 構築時に名前空間へ `.servicebus.windows.net` を付け、[監視専用の規則](../architecture/firewall-policy-design.md#rcg-egress--allow-apim-egress)を生成します。初回に未指定ならこの規則を作成しません。既に規則がある環境で入力を省略すると、基盤の再配備は規則を消さないよう事前確認で停止します。
+3. 初回の確認と宛先の変更時は、[標準ログの着信](../../operations/gateway-audit-investigation.md#apim-の標準ログが見つからないとき)を検証します。送信先の変更時は、確認した新しい名前に置き換えて基盤に反映します。
+
 ## 構築時のリソース配置
 
 `<stem>` は `<environmentName>-<productName>`、`<compact>` は `<stem>` からハイフンを除いた値です。

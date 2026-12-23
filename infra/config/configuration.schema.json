@@ -93,6 +93,12 @@
     "network": {
       "type": "object",
       "properties": {
+        "apimMonitorEventHubNamespace": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 50,
+          "pattern": "^[a-z][a-z0-9-]{4,48}[a-z0-9](?![\\s\\S])"
+        },
         "addressSpaces": {
           "type": "array",
           "minItems": 1,
