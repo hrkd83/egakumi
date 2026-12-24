@@ -303,12 +303,14 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.assertEqual(self.ca._deploy.call_args, call("firewall-ca-renewal", "runtime.bicep", **expected))
 
     def test_renewal_cannot_silently_override_the_deployed_notification_path(self):
-        for requested, value in (("live", {}), ("live", {"notificationLive": 1}),
-                                 ("live", {"notificationLive": False}), ("probe", {"notificationLive": True})):
-            with self.subTest(requested=requested, plan=value), self.assertRaisesRegex(
+        for requested, value, observed in (("live", {}, None), ("live", {"notificationLive": 1}, False),
+                                           ("live", {"notificationLive": False}, 0), ("live", {"notificationLive": True}, None),
+                                           ("probe", {"notificationLive": True}, False), ("standby", {}, True)):
+            with self.subTest(requested=requested, plan=value, observed=observed), self.assertRaisesRegex(
                     DeploymentError, "deployed notification phase"):
                 self.ca.config["monitoring"] = {"notificationSettings": {"phase": requested}}
-                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"ingressMonitoringPlan": value})
+                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"ingressMonitoringPlan": value},
+                                       observed_notification_live=observed)
         self.transport.request.assert_not_called()
         self.run.assert_not_called()
 
@@ -334,9 +336,16 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.ca._deploy.assert_called_once()
             self.ca._deploy.reset_mock()
             with patch.dict(self.ca.config, {"monitoring": {"notificationSettings": {"phase": "live"}}}):
-                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {
-                    "gatewayPlan": self.plan, "ingressMonitoringPlan": {"notificationLive": True}})
-            self.assertTrue(self.ca._runtime.call_args.kwargs["notification_live"])
+                for recorded, observed in ((False, False), (False, True), (True, False), (True, True)):
+                    with self.subTest(recorded=recorded, observed=observed):
+                        self.ca._deploy.reset_mock()
+                        self.ca._runtime.reset_mock()
+                        outputs = {"gatewayPlan": self.plan, "ingressMonitoringPlan": {"notificationLive": recorded}}
+                        self.ca.deploy_renewal(tuple(self.image.split("@", 1)), outputs,
+                                               observed_notification_live=observed)
+                        self.ca._runtime.assert_called_once()
+                        self.assertIs(self.ca._runtime.call_args.kwargs["notification_live"], observed)
+                        self.assertIs(outputs["ingressMonitoringPlan"]["notificationLive"], recorded)
             self.assertEqual(self.ca._deploy.call_args.kwargs["portalProbe"], {"host": "portal.example.com", "ip": "192.0.2.5"})
             self.assertEqual(self.ca._runtime.call_args.kwargs["probe"]["portal"], {
                 "url": "https://portal.example.com/api/health", "ip": "192.0.2.5", "subnetPrefix": "192.0.2.0/27",

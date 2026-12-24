@@ -91,6 +91,24 @@ def check_transition(phase, jobs, *, stem):
         _require(trial == "false", "Switch the mail job to the regular queue before live")
 
 
+def deployed(phase, jobs, *, stem, digest=None):
+    """個別配備の完了を照合する。移行前の状態を配備済みと扱わない。"""
+    check_transition(phase, jobs, stem=stem)
+    expected = {"probe": {"mail", "probe"}, "standby": {"mail"},
+                "live": {"notify", "mail"}, "job": {"notify"}}[phase]
+    _require(expected <= set(jobs), "Complete the notification deployment separately")
+    if "mail" in expected:
+        values = _job_values(jobs["mail"], "notification-sender",
+                             ("Schedule",) if phase == "live" else ("Manual",))
+        _require(values["NOTIFICATION_PROBE_ONLY"] == ("true" if phase == "probe" else "false"),
+                 "Complete the notification queue transition")
+    if digest is not None:
+        image = "acr" + stem.replace("-", "") + ".azurecr.io/notification-worker@" + digest
+        for name in expected:
+            _require(jobs[name]["template"]["containers"][0].get("image") == image,
+                     "Check the notification image digest")
+
+
 def _verify_probe_target(config, transport):
     """回収対象の印を上書きする前に、既存の試験資源がこの環境のものかを確認する。"""
     stem = config["resourceStem"]
@@ -114,6 +132,21 @@ def _verify_probe_target(config, transport):
              and props.get("metadata") == {"purpose": "notification-probe"} and props.get("publicAccess") == "None"
              and not props.get("hasImmutabilityPolicy") and not props.get("hasLegalHold"),
              "Do not overwrite an unverified probe container")
+    return trial, producer["properties"].get("principalId")
+
+
+def verify_probe_access(config, transport, assets):
+    """登録用ID、試験コンテナーと割当2件を読み戻す。ジョブの配備結果は deployed で照合する。"""
+    target = _verify_probe_target(config, transport)
+    _require(target and target[1], "Missing probe identity or container")
+    container, principal = target
+    grants, _ = cleanup._notification_iam(config, transport, assets, probe_scope=container, probe_principal=principal)
+    senders = [g["principalId"] for g in grants.values() if cleanup._same(g["scope"], assets[0])]
+    trial = [g["principalId"] for g in grants.values() if cleanup._same(g["scope"], container)]
+    _require(len(senders) == 1 and not cleanup._same(senders[0], principal)
+             and len(trial) == 2 and all(any(cleanup._same(p, value) for value in trial)
+                                         for p in (principal, senders[0])),
+             "Confirm both probe grants and the dedicated sender")
 
 
 def _verify_outbox(config, transport):
@@ -188,5 +221,6 @@ def verify(config, transport):
         states = domain["properties"]["verificationStates"]
         _require(all(states[key]["status"] == "Verified" for key in ("Domain", "SPF", "DKIM", "DKIM2")),
                  "Complete all four DNS checks before continuing")
+        return jobs, assets
     except (cleanup.CleanupError, diagnostics.DiagnosticPreservationError, KeyError, TypeError, AttributeError):
         raise NotificationConflict("Check ownership, DNS and the existing notification deployment") from None

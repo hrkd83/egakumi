@@ -212,7 +212,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ### 通知メール送信用ACA（`mail`）
 
-試験メールの送信から本稼働まで、[送信専用のNSGと対向PEの規則](../../operations/network-security-groups.md#notification-sender-nsg)を使う。`NotificationSenderSubnet` から非公開ACRとキュー用BlobのPEにHTTPSで接続し、公開HTTPSは専用UDRでFirewallへ送る。メール送信と受付結果の照会には[専用ACSの1ホスト](firewall-policy-design.md#rcg-notification-mail)を許可する。監視・試験登録は証明書用のACA環境で動作し、送信専用サブネットを使わない。
+通知設定があれば[第05章](../../setup/05-build-infra.md#notification-foundation)で[送信専用のNSGと対向PEの規則](../../operations/network-security-groups.md#notification-sender-nsg)を用意する。`NotificationSenderSubnet` から非公開ACRとキュー用BlobのPEにHTTPSで接続し、公開HTTPSは専用UDRでFirewallへ送る。メール送信と受付結果の照会には[第08章](../../setup/08-notification-delivery.md#notification-probe)で[専用ACSの1ホスト](firewall-policy-design.md#rcg-notification-acs)を許可する。監視・試験登録は証明書用のACA環境で動作し、送信専用サブネットを使わない。
 
 ### 一時Linuxワーカー（`build`）
 

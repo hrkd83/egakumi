@@ -12,10 +12,18 @@
 2. 今回更新された `.local/<environment>/state/latest.json` を開き、5つのリソースグループ、APIM、App Gateway、Foundry 4つと Document Intelligence 専用リソースを対象環境と照合します。`outputs.foundryProjects` で `proj-<stem>-language`、`proj-<stem>-audio`、`proj-<stem>-creative`、`proj-<stem>-workflow` がそれぞれ用途に対応する Foundry の配下にあることを確認します。 [Foundryとプロジェクトの配置](../operations/foundry.md#foundryとプロジェクトの配置) · [リソース名と論理キー](../reference/configuration/capacity/foundry.md)
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
 4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](17-verify-deployment.md#gatewayとportalの実接続)で確認します。
-5. Portal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。
-6. AzureポータルでAzure Monitorのアクショングループの宛先が確認済みであることを確かめ、標準のテスト通知を送って受信箱への到着を確認します。[第08章の日本語の試験メール](08-notification-delivery.md#notification-probe)は別途確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
+5. 初回はPortal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。既にPortalを配備した環境では、更新前のイメージが維持されていることを確認します。
+6. AzureポータルでAzure Monitorのアクショングループの宛先の確認状況を確かめます。初回と宛先の変更時は標準のテスト通知を送って受信箱への到着を確認します。宛先と経路が同じで受信記録があれば再送は不要です。[第08章の日本語の試験メール](08-notification-delivery.md#notification-probe)は別途確認します。ARMの `status: Enabled` と、受信先の確認・テスト通知の受信結果を区別します。
 7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/06/` に記録します。
 8. Azure ポータルで対象 VNet の **サブネット** を開き、作成された名前と CIDR を[第05章の入力検査](05-build-infra.md#5-1-実行フォルダと入力を確認する)の `subnets` 出力と照合します。
+
+### 通知用ネットワークと引き渡しを確認する
+
+通知を利用する環境では、第05章で作成した次の項目を照合します。
+
+1. `state/latest.json` の `outputs.notificationPlan` にある `mailPrefix` が第04章で指定した `network.subnetPrefixes.mail` の `/27` と一致し、`senderSubnetId` が同じ VNet の `NotificationSenderSubnet` を指していること。
+2. 送信サブネットが Container Apps 環境に委任され、専用 NSG と経路表、Firewall 経由の既定経路、ACR と通知用ストレージへの Private Endpoint 通信、診断設定が構築されていること。既存環境では他のサブネットの範囲と接続先が変わっていないこと。
+3. ネットワークの監視対象に専用 NSG と経路表が含まれること。第08章でリンク済みの専用 ACS への HTTPS 許可を追加します。初回のこの段階では送信環境、送信ジョブ、[試験専用資源](../operations/japanese-monitoring.md#notification-resources)は未作成です。
 
 ### Public IP の診断設定を確認する
 
@@ -82,11 +90,21 @@ python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_
 
 再開時はサービス用リソースグループの所有、初回 CA の記録、稼働中の Firewall Policy、Application Gateway の信頼先を確認します。失敗した定期配備の記録がある場合、対象リソース、イメージ、ルート更新の有効化、権限を追加する対象、検査経路などの入力が一致する場合に限り再配備します。新旧ルートの併用中や以前の設定を確認できない場合は、配備履歴を残したまま[世代交代の状態と必要な権限](../reference/architecture/firewall-ca-lifecycle.md#ルート-ca-の世代交代)を照合します。
 
+## 確認結果を記録する
+
+各結果は実施時刻とともに `.local/<environment>/evidence/06/` に保存します。再適用した場合は、直近の設定変更後の結果を使います。
+
+| 項目 | 完了とする証跡 | 保留時の扱い |
+| --- | --- | --- |
+| 管理 VM | 承認済み経路での実接続と経路外からの拒否を個別に確認。Bastion 使用時は対象の監査ログも照合 | NSG の設定確認だけでは実接続に合格を付けない。本人の次回接続時に照合する |
+| Firewall CA の自動更新を有効にした場合 | 配備後初めての日次実行で有効状態と両方の CA の有効期限を確認 | 実行時刻前は保留にする。署名・適用ジョブの成功と区別し、証明書の強制更新は行わない |
+| 初回の通知基盤 | 共用ネットワーク、配備記録と Azure Monitor 標準メールの受信 | 日本語メールは第08章で別に確認する |
+
 ## 配備記録を次の工程へ引き継ぐ
 
 `azd up` の初回実行と再実行では、Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権などの共用基盤を管理します。第13章の配備端末準備に続く第14章で、同じ環境の最新の `state/latest.json` を使ってモデルを個別配備します。 [第14章のFoundryモデル配備](14-deploy-foundry.md)
 
-初回構築では[第07章](07-notification-dns.md)で送信ドメインのDNSを検証し、[第08章](08-notification-delivery.md#notification-standby)で試験メールの受信、手動待機への切替、試験専用資源の回収を確認してから、[第09章のAPIアプリ登録](09-entra-api.md)へ進みます。第08章の基盤更新で `state/latest.json` も更新されるため、以後は手動待機への切替後の記録をこの章と同じ方法で照合して使います。Azure Monitor標準メールは確認済みの受信結果を利用できます。
+初回構築では[第07章](07-notification-dns.md)で送信ドメインのDNSを検証し、[第08章](08-notification-delivery.md#notification-standby)で試験メールの受信、手動待機への切替、試験専用資源の回収を確認してから、[第09章のAPIアプリ登録](09-entra-api.md)へ進みます。第08章の個別配備は基盤の `state/latest.json` を参照し、通知の記録を `state/operations/` に分けて保存します。基盤の記録は第05章で作成したものを使います。Azure Monitor標準メールは確認済みの受信結果を利用できます。
 
 既存環境で監視通知やFirewall CAを更新した場合は、再配備前に保存した認証用ID、フェデレーション資格情報、Web戻り先を再照合します。一致していれば、第09〜12章のアプリ登録・資格情報の設定をやり直す必要はありません。不一致がある場合は、設定を上書きせず、参照している環境とIDの変更有無を確認します。
 

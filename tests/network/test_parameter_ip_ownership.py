@@ -33,7 +33,8 @@ NETWORK_INPUTS = {
                        "management": "10.40.2.128/26", "bastion": "10.40.2.192/26",
                        "portal": "10.40.3.0/26", "broker": "10.40.3.64/26",
                        "acme": "10.40.3.128/27", "relay": "10.40.3.192/26",
-                       "index": "10.40.3.160/27", "inspection": "10.40.4.0/27", "build": "10.40.4.32/27"},
+                       "index": "10.40.3.160/27", "inspection": "10.40.4.0/27", "build": "10.40.4.32/27",
+                       "mail": "10.40.4.128/27"},
 }
 FIREWALL_INPUTS = {
     "snatPrivateRanges": ["IANAPrivateRanges"],
@@ -453,6 +454,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             ("inspection", "FirewallCaJobSubnet", "inspection"),
             ("bastion", "AzureBastionSubnet", "bastion"),
             ("build", "BuildWorkerSubnet", "build"),
+            ("mail", "NotificationSenderSubnet", "mail"),
         )
         self.assertEqual(len(declared), len(expected))
         self.assertEqual(set(subnets), {name for _, name, _ in expected})
@@ -478,7 +480,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 else:
                     self.assertEqual(subnet["routeTable"]["id"],
                                      "/mock/Microsoft.Network/routeTables/rt-test-fixture-" + suffix)
-                if role in ("portal", "broker", "acme", "relay", "index", "inspection"):
+                if role in ("portal", "broker", "acme", "relay", "index", "inspection", "mail"):
                     self.assertEqual(subnet["delegations"][0]["properties"]["serviceName"],
                                      "Microsoft.App/environments")
         self.assertEqual(subnets["PrivateEndpointSubnet"]["privateEndpointNetworkPolicies"],
@@ -496,13 +498,12 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
         config = self.configuration()
         template = self.templates["network"]
         resources = template["resources"]
+        prefix = config["network"]["subnetPrefixes"].pop("mail")
         previous, parameters = self.resolver("network", config)
         before = previous.resolve(resources["vnet"]["properties"]["subnets"], parameters)
         self.assertFalse(previous.resolve(resources["mailRouteTable"]["condition"], parameters))
         self.assertFalse(previous.resolve(resources["mailRoute"]["condition"], parameters))
-        from deployment.helpers.configuration import _network
-        config["network"]["subnetPrefixes"] = _network(
-            load_documents(*custom_documents())["network"], bastion=True, notification_sender=True)["subnetPrefixes"]
+        config["network"]["subnetPrefixes"]["mail"] = prefix
         current, parameters = self.resolver("network", config)
         after = current.resolve(resources["vnet"]["properties"]["subnets"], parameters)
         self.assertEqual([s for s in after if s["name"] != "NotificationSenderSubnet"], before)

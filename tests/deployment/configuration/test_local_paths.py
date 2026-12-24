@@ -210,6 +210,7 @@ class NotificationPreparationTests(unittest.TestCase):
 
         # 通知設定を持たない既存入力も再生成で補完せず、通知資源の作成を要求しない。
         raw["monitoring"].pop("notificationSettings")
+        raw["network"]["subnetPrefixes"].pop("mail")
         source.write_text(json.dumps(raw), encoding="utf-8")
         self.check_preserved(root, profile, source)
         self.check_arm_inputs(source, {}, rotation=True)
@@ -222,7 +223,7 @@ class NotificationPreparationTests(unittest.TestCase):
         self.assertIs(public["network"]["firewallRootRotationEnabled"], rotation)
         self.assertNotIn("notificationSettings", public["monitoring"])
         self.assertEqual(arm["notificationSettings"]["value"], settings)
-        self.assertEqual("mail" in public["network"]["subnetPrefixes"], settings.get("phase") in ("probe", "standby", "live"))
+        self.assertEqual("mail" in public["network"]["subnetPrefixes"], bool(settings))
 
     def check_preserved(self, root, profile, source):
         before = source.read_bytes()

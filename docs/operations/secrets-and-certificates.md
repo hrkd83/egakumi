@@ -12,7 +12,7 @@
 
 日本語の定期配信への切替前は、証明書 Job の正常終了を知らせる標準メールは `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
 
-[日本語の監視通知](japanese-monitoring.md)は[第08章](../setup/08-notification-delivery.md)で試験メール1通の到着を確認し、`standby` で手動待機して試験専用資源を回収します。アプリ受入後に `live` に進め、対応する標準ルールから同時に切り替えます。定期配信では、日本時間9時30分以降の最初の監視で作成する証明書日報を受信し、公開TLS、中間CA、ルートCAの各期限・更新状況と照合します。通知ジョブの死活監視には独立したAzure Monitorの標準メールを維持します。
+[日本語の監視通知](japanese-monitoring.md)は[第08章](../setup/08-notification-delivery.md)で試験メール1通の到着を確認し、`standby` で手動待機して試験専用資源を回収します。アプリ受入後に `live` で定期配信を開始し、[動作確認後に対象の標準通知を切り替えます](japanese-monitoring.md#notification-cutover)。定期配信では、日本時間9時30分以降の最初の監視で作成する証明書日報を受信し、公開TLS、中間CA、ルートCAの各期限・更新状況と照合します。通知ジョブの死活監視には独立したAzure Monitorの標準メールを維持します。
 
 切替前の標準メールでは以下の個別通知を確認します。
 

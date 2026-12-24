@@ -1,0 +1,496 @@
+"""第08章で既存アラートだけを切り替える。呼出側で環境ロックを保持する。"""
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import re
+import time
+
+from deployment.helpers.notification_preflight import check_transition
+from operations import monitoring
+from operations.common import OperationError, poll_delay
+
+
+_JOB_API = "2025-07-01"
+_TYPES = {
+    "metric": ("ma", "Microsoft.Insights/metricAlerts", monitoring.APIS["metric"]),
+    "log": ("la", "Microsoft.Insights/scheduledQueryRules", monitoring.APIS["log"]),
+    "normal": ("la", "Microsoft.Insights/scheduledQueryRules", "2026-03-01"),
+    "activity": ("ala", "Microsoft.Insights/activityLogAlerts", "2020-10-01"),
+}
+# 通常のログ規則の KQL は PUT しない。固有の集計・条件で規則の取り違えを防ぐ。
+_BASE = {"audit-write-failed": "AuditWriteFailures(StorageBlobLogs", "api-failure-rate": "FailureRate=",
+         "apim-gateway-logs-missing": "MissingIntervals"}
+_PAYLOAD = {"payload-audit-loss": "audit_loss ", "payload-capture-stalled": "| where SaveStopped",
+            "payload-capture-delayed": "| where BacklogDelayed", "payload-capture-failed": "AZMSArchiveLogs",
+            "payload-audit-gap": "let AuditConsole =", "payload-index-stale": "arg_max(TimeGenerated, Lag)",
+            "payload-index-failed": "record.auditIndexFailure"}
+_CERT = {"certificate-worker-failed": "certificate-job-failed", "certificate-worker-stale": "certificate-job:succeeded",
+         "certificate-expiry-near": "certificate-job-expiry-unix:"}
+_CA = "firewall-ca-execution"
+
+
+def _require(ok):
+    if not ok:
+        raise OperationError("Existing notification alert configuration could not be verified")
+
+
+@dataclass(frozen=True, repr=False)
+class _Rule:
+    kind: str
+    key: str
+    scopes: tuple
+    metric: str = ""
+    standard: object = None
+    live: object = None
+
+
+def _activity(subscription, network, storage, groups, services):
+    def field(key, value):
+        return {"field": key, "equals": value}
+
+    def operations(paths):
+        return {"anyOf": [field("operationName", f"{path}/{verb}") for path in paths for verb in ("write", "delete")]}
+
+    admin = field("category", "Administrative")
+    failed = field("status", "Failed")
+    terminal = [admin, {"anyOf": [field("status", "Succeeded"), failed]}]
+    failure = [admin, failed]
+    yield _Rule("activity", "audit-storage-changed", tuple(storage), standard=terminal,
+                live=failure + [field("resourceProvider", "Microsoft.Storage")])
+    paths = ("virtualNetworks", "virtualNetworks/subnets", "networkSecurityGroups",
+             "networkSecurityGroups/securityRules", "routeTables", "routeTables/routes",
+             "azureFirewalls", "firewallPolicies", "firewallPolicies/ruleCollectionGroups")
+    for name, scopes, condition in (
+        ("network-config-changed", network, operations(["Microsoft.Network/" + path for path in paths])),
+        ("access-changed", groups, operations(["Microsoft.Authorization/roleAssignments"])),
+    ):
+        yield _Rule("activity", name, tuple(scopes), standard=terminal + [condition], live=failure + [condition])
+    # 診断設定の削除は標準通知のまま。
+    for name, operation in (
+        ("diagnostic-write", "Microsoft.Insights/diagnosticSettings/write"),
+        ("export-write", "Microsoft.OperationalInsights/workspaces/dataexports/write"),
+        ("export-delete", "Microsoft.OperationalInsights/workspaces/dataexports/delete"),
+    ):
+        op = field("operationName", operation)
+        yield _Rule("activity", "audit-pipeline-changed-" + name, (subscription,),
+                    standard=terminal + [op], live=failure + [op])
+    yield _Rule("activity", "service-health", (subscription,), standard=[field("category", "ServiceHealth")])
+    yield _Rule("activity", "resource-health", tuple(services), standard=[
+        field("category", "ResourceHealth"),
+        {"anyOf": [field("properties.currentHealthStatus", status) for status in ("Unavailable", "Degraded")]},
+    ])
+
+
+def _ca_queries(stem, service_group):
+    names = [f"caj-{stem}-ca-{kind}" if len(f"caj-{stem}-ca-{kind}") <= 31 else f"caj-{stem}-{kind}"
+             for kind in ("applier", "issuer", "scheduler")]
+    jobs = ", ".join(f'"{name}"' for name in names)
+    prefixes = " or ".join(f'JobName startswith "{name}-"' for name in names)
+    where = f"| where JobName in~ ({jobs}) or {prefixes}"
+    system = "\n".join([
+        "ContainerAppSystemLogs", where,
+        '| where Type =~ "Error" or Reason in~ ("Failed", "BackOff", "Unhealthy") or Log has_any ("BackOff", "Failed", "Error")',
+    ])
+    union = "\n".join([
+        "union isfuzzy=true", "  (ContainerAppConsoleLogs", "    " + where,
+        '    | where Log startswith "Firewall CA execution failed." or Log startswith "Firewall CA root expires" or Log contains \'"restored"\'),',
+        f"  ({system})",
+    ])
+    environment = f"{service_group}/providers/Microsoft.App/managedEnvironments/cae-{stem}-firewall-ca"
+    suffix = f'\n| where _ResourceId =~ "{environment}"\n| project TimeGenerated'
+    return union + suffix, system + suffix
+
+
+def _same_scopes(actual, expected):
+    _require(isinstance(actual, (tuple, list)) and actual and
+             sorted(s.casefold() for s in actual) == sorted(s.casefold() for s in expected))
+
+
+def _rules(ctx):
+    config, state = ctx.config, ctx.state
+    saved = state["outputs"]["ingressMonitoringPlan"]
+    stem = config["resourceStem"]
+    monitor, network, service = (monitoring._scope(ctx, layer) for layer in ("monitor", "nw", "svc"))
+    groups = [monitoring._scope(ctx, layer) for layer in ("id", "nw", "monitor", "svc", "maint")]
+    _same_scopes(saved["resourceGroupIds"], groups)
+    _require(saved["resourceStem"] == stem and saved["resourceGroup"] == config["resourceGroupNames"]["monitor"]
+             and saved["apimSkuName"] == config["services"]["apimSkuName"]
+             and saved["enableLogAlerts"] is config["monitoring"]["enableLogAlerts"])
+    workspace = monitoring._expected_scope(ctx, "audit-write-failed")
+    gateway = monitoring._expected_scope(ctx, "agw-unhealthy-backend")
+    firewall = monitoring._expected_scope(ctx, "firewall-unhealthy")
+    apim = state["serviceResourceIds"]["apim"]
+    _require(saved["monitoring"]["workspaceId"] == state["monitoring"]["workspaceId"] == workspace
+             and saved["firewallId"] == firewall and saved["apimId"] == apim
+             and apim.casefold().startswith((service + "/providers/Microsoft.ApiManagement/service/").casefold()))
+    network_scopes = saved["networkResourceIds"]
+    _require(network_scopes and all(s.casefold().startswith((network + "/providers/Microsoft.Network/").casefold())
+                                    for s in network_scopes))
+    yield _Rule("metric", "law-export-failed", (workspace,), "ExportFailed")
+    yield _Rule("metric", "agw-no-healthy-backend", (gateway,), "HealthyHostCount")
+    yield _Rule("metric", "agw-unhealthy-backend", (gateway,), "UnhealthyHostCount")
+    for key in ("firewall-unavailable", "firewall-unhealthy"):
+        yield _Rule("metric", key, (firewall,), "FirewallHealth")
+    if saved["apimSkuName"] == "Premium":
+        yield _Rule("metric", "apim-capacity-high", (apim,), "Capacity")
+    accounts = []
+    labels = {"collectPlatform": "platform", "collectDocumentIntelligence": "document-intelligence"}
+    collectors = saved["storage"].get("collectorKeys", list(labels))
+    _require(labels.keys() <= set(collectors))
+    for key in collectors:
+        label = labels.get(key)
+        if not label:
+            _require(re.fullmatch(r"collectFoundry-[a-z0-9-]+", key))
+            label = "foundry-" + key.removeprefix("collectFoundry-")
+        account = saved["storage"][key]
+        resource = account["id"]
+        _require(resource == state["storage"][key]["id"]
+                 and resource.casefold().startswith((monitor + "/providers/Microsoft.Storage/storageAccounts/").casefold())
+                 and account["blobServiceId"] == resource + "/blobServices/default")
+        accounts.append(resource)
+        yield _Rule("metric", f"audit-{label}-blob-availability", (account["blobServiceId"],), "Availability")
+    subnets = config["network"]["subnetPrefixes"]
+    _require(bool(saved["payloadAuditMonitoring"]) == ("relay" in subnets)
+             and bool(saved["certificateMonitoring"]) == ("acme" in subnets))
+    queries = dict(_BASE)
+    if saved["payloadAuditMonitoring"]:
+        hub = saved["payloadAuditMonitoring"]["eventHubNamespaceId"]
+        _require(hub == monitor + "/providers/Microsoft.EventHub/namespaces/ehns-" + stem + "-audit")
+        yield _Rule("metric", "payload-capture-backlog", (hub,), "CaptureBacklog")
+        queries.update(_PAYLOAD)
+    if saved["certificateMonitoring"]:
+        queries.update(_CERT)
+        yield _Rule("normal", "public-tls-normal", (workspace,))
+    for key, marker in queries.items():
+        yield _Rule("log", key, (workspace,), standard=marker)
+    if "inspection" in subnets:
+        yield _Rule("normal", "firewall-ca-normal", (workspace,))
+        standard, live = _ca_queries(stem, service)
+        yield _Rule("log", _CA, (workspace,), standard=standard, live=live)
+    yield from _activity("/subscriptions/" + config["subscriptionId"], network_scopes, accounts, groups,
+                         [gateway, apim, firewall])
+
+
+def _owned(ctx, body, *, module="monitor"):
+    tags = body["tags"]
+    _require(tags["azd-product"] == ctx.config["productName"]
+             and tags["azd-env-name"] == ctx.config["environmentName"] and tags["module"] == module)
+
+
+def _one(criteria):
+    items = criteria["allOf"]
+    _require(isinstance(items, list) and len(items) == 1)
+    return items[0]
+
+
+def _group_id(ctx, suffix):
+    return (monitoring._scope(ctx, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-"
+            + ctx.config["resourceStem"] + "-" + suffix)
+
+
+def _route(props, kind, group, *, attached, always=False):
+    """一つだけの既知の経路を対象にする。宛先・Webhook の追加は手動差分として止める。"""
+    actions = props["actions"]
+    routes = actions if kind == "metric" else actions["actionGroups"]
+    _require(isinstance(routes, list) and len(routes) <= 1)
+    if routes:
+        if kind in ("metric", "activity"):
+            record = routes[0]
+            _require(all(k == "actionGroupId" or (k.casefold() == "webhookproperties" and v in (None, {}))
+                         for k, v in record.items()))
+            current = record["actionGroupId"]
+        else:
+            current = routes[0]
+        _require(current.casefold() == group.casefold())
+    elif always:
+        _require(False)
+    if not always:
+        if attached and not routes:
+            routes.append({"actionGroupId": group} if kind in ("metric", "activity") else group)
+        elif not attached:
+            routes.clear()
+
+
+def _desired(ctx, rule, body, restore):
+    _owned(ctx, body)
+    desired = monitoring._writable(body, rule.kind)
+    props = desired["properties"]
+    key, kind = rule.key, rule.kind
+    group = _group_id(ctx, "cert" if kind == "normal" else "ops")
+    _same_scopes(props["scopes"], rule.scopes)
+    enabled = key not in ("payload-capture-stalled", "payload-capture-delayed")
+    if kind == "log" and key != _CA and not key.startswith("payload-"):
+        enabled = ctx.config["monitoring"]["enableLogAlerts"]
+    _require(props["enabled"] is enabled)
+    if kind == "activity":
+        condition = props["condition"]
+        _require(set(condition) == {"allOf"} and condition["allOf"] in (rule.standard, rule.live)
+                 and condition["allOf"] is not None)
+        if rule.live is not None:
+            condition["allOf"] = rule.standard if restore else rule.live
+    elif kind == "metric":
+        item = _one(props["criteria"])
+        _require(item["name"] == key and item["criterionType"] == "StaticThresholdCriterion"
+                 and item["metricName"] == rule.metric)
+    else:
+        item = _one(props["criteria"])
+        query = item["query"]
+        _require(isinstance(query, str) and query.strip())
+        if kind == "normal":
+            _require(body["kind"] == "SimpleLogAlert" and "certificate-maintenance:" in query
+                     and props["displayName"] == key.removesuffix("-normal") + " maintenance result")
+        else:
+            _require(body["kind"] == "LogAlert" and item["operator"] == "GreaterThan")
+            if key == _CA:
+                _require(props["displayName"] == "Firewall CA execution failure"
+                         and query.split() in (rule.standard.split(), rule.live.split()))
+                if query.split() != (rule.standard if restore else rule.live).split():
+                    item["query"] = rule.standard if restore else rule.live
+            else:
+                _require(props["displayName"] == key and rule.standard in query)
+    _route(props, kind, group, attached=restore, always=rule.live is not None)
+    return desired
+
+
+@dataclass(frozen=True, repr=False)
+class _Change:
+    rule: _Rule
+    target: str
+    before: dict
+    after: dict
+    etag: str | None
+
+
+@dataclass(frozen=True, repr=False)
+class _Plan:
+    restore: bool
+    rows: tuple
+
+
+def _verify_group(ctx, suffix):
+    identifier = _group_id(ctx, suffix)
+    group = ctx.verify_resource(identifier, monitoring.APIS["recipients"], expected_type="Microsoft.Insights/actionGroups")
+    _owned(ctx, group)
+    props = group["properties"]
+    addresses = ctx.config["monitoring"]["operatorEmailAddresses"]
+    emails = props["emailReceivers"]
+    _require(props["enabled"] is True and addresses and
+             sorted(email["emailAddress"].casefold() for email in emails)
+             == sorted(address.casefold() for address in addresses)
+             and all(email.get("status", "Enabled") == "Enabled" for email in emails)
+             and not any(value for key, value in props.items() if key.endswith("Receivers") and key != "emailReceivers"))
+    return identifier
+
+
+def _health_source(environment, job, container):
+    return "\n".join([
+        "ContainerAppConsoleLogs",
+        f'| where TimeGenerated > ago(15m) and _ResourceId =~ "{environment}"',
+        f'| where ContainerName =~ "{container}" and (JobName =~ "{job}" or JobName startswith "{job}-")',
+    ])
+
+
+def _health_query(source, container):
+    return "\n".join([source,
+                      f'| summarize Failed=countif(Log == "{container}:failed"), Healthy=countif(Log == "{container}:healthy")',
+                      "| where Failed > 0 or Healthy == 0"])
+
+
+def _verify_health_rule(ctx, suffix, group, workspace, query):
+    target = (monitoring._scope(ctx, "monitor") + "/providers/Microsoft.Insights/scheduledQueryRules/la-"
+              + ctx.config["resourceStem"] + "-" + suffix + "-health")
+    _, resource_type, api = _TYPES["log"]
+    body = monitoring._read(ctx, target, api, resource_type)["body"]
+    _owned(ctx, body)
+    props = body["properties"]
+    _same_scopes(props["scopes"], [workspace])
+    _same_scopes(props["actions"]["actionGroups"], [group])
+    criterion = _one(props["criteria"])
+    _require(body["kind"] == "LogAlert" and body["identity"]["type"] == "SystemAssigned"
+             and props["enabled"] is True and props["autoMitigate"] is True and props["severity"] == 1
+             and props["evaluationFrequency"] == "PT5M" and props["windowSize"] == "PT15M"
+             and criterion["query"].replace("\r\n", "\n").strip() == query
+             and criterion["timeAggregation"] == "Count" and criterion["operator"] == "GreaterThan"
+             and criterion["threshold"] == 0 and not criterion.get("dimensions")
+             and criterion["failingPeriods"] == {"numberOfEvaluationPeriods": 1, "minFailingPeriodsToAlert": 1})
+
+
+def _recent_execution(ctx, job_id, minute):
+    """進行中の次回実行を成功扱いせず、直近の完了分と定期実行枠を確認する。"""
+    root = job_id + "/executions"
+    result = ctx.request("GET", root, _JOB_API)
+    page = result["body"]
+    _require(result["statusCode"] == 200 and not page.get("nextLink") and isinstance(page["value"], list))
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=15)
+    completed = []
+    running = []
+    prefix = job_id.rsplit("/", 1)[-1] + "-"
+    for item in page["value"]:
+        props = item["properties"]
+        start = datetime.fromisoformat(props["startTime"].replace("Z", "+00:00"))
+        _require(start.tzinfo is not None)
+        start = start.astimezone(timezone.utc)
+        if start < cutoff:
+            continue
+        name = item["name"]
+        identifier = root + "/" + name
+        _require(start <= now and name.startswith(prefix) and re.fullmatch(r"[a-z0-9-]+", name)
+                 and item.get("id", identifier).casefold() == identifier.casefold())
+        if props["status"] in ("Running", "Processing", "Pending"):
+            running.append(start)
+            continue
+        end = datetime.fromisoformat(props["endTime"].replace("Z", "+00:00"))
+        _require(props["status"] == "Succeeded" and start <= end <= now)
+        completed.append((start, name, props.get("triggerType")))
+    _require(completed and len(running) <= 1 and len({item[0] for item in completed}) == len(completed))
+    start, name, trigger = max(completed, key=lambda item: item[0])
+    _require(not running or (start < running[0] and running[0] > now - timedelta(minutes=5)))
+    # ジョブ定義の triggerType だけでは手動実行も混ざる。実行側に起動元がなければ
+    # CronJob の実行名に入る UTC の分と実際の開始時刻を突き合わせる。
+    if trigger is None:
+        slot = name.removeprefix(prefix)
+        _require(slot.isdigit() and int(slot) % 5 == minute and 0 <= int(start.timestamp() // 60) - int(slot) < 5)
+    else:
+        _require(trigger in ("Schedule", "Scheduled") and start.minute % 5 == minute)
+    return name
+
+
+def _verify_health_counts(ctx, workspace, source, container, execution):
+    # ARM の完了実行と同じ実行の正常ログだけを数える。別の成功や前回の試験で代用しない。
+    query = "\n".join([
+        source,
+        f'| summarize Failed=countif(Log == "{container}:failed"),',
+        f'  Healthy=countif(Log == "{container}:healthy" and (JobName =~ "{execution}" or ContainerGroupName startswith "{execution}-"))',
+    ])
+    result = ctx.request("POST", workspace + "/query", "2017-10-01", body={"query": query})
+    data = result["body"]
+    _require(result["statusCode"] == 200 and not data.get("error") and len(data["tables"]) == 1)
+    table = data["tables"][0]
+    _require([column["name"] for column in table["columns"]] == ["Failed", "Healthy"] and len(table["rows"]) == 1)
+    failed, healthy = table["rows"][0]
+    _require(type(failed) is int and failed == 0 and type(healthy) is int and healthy > 0)
+
+
+def verify_health(ctx):
+    """標準通知を外す前に独立した監視経路、定期実行、正常ログを照合する。受信確認は別途必要。"""
+    try:
+        _require(ctx.config["monitoring"]["notificationSettings"]["phase"] == "live")
+        group = _verify_group(ctx, "notification-health")
+        workspace = monitoring._expected_scope(ctx, "audit-write-failed")
+        _same_scopes([ctx.state["monitoring"]["workspaceId"]], [workspace])
+        service = monitoring._scope(ctx, "svc") + "/providers/Microsoft.App/"
+        stem = ctx.config["resourceStem"]
+        jobs = {}
+        checks = []
+        for key, suffix, env, container, minute, cron in (
+            ("notify", "notification", "certificate", "notification-worker", 0, "*/5 * * * *"),
+            ("mail", "sender", "mail", "notification-sender", 1, "1-59/5 * * * *"),
+        ):
+            name = f"job-{stem}-{key}"
+            job_id = service + "jobs/" + name
+            environment = service + f"managedEnvironments/cae-{stem}-{env}"
+            job = ctx.verify_resource(job_id, _JOB_API, expected_type="Microsoft.App/jobs")
+            _owned(ctx, job, module="monitor" if key == "notify" else "svc")
+            props = jobs[key] = job["properties"]
+            _same_scopes([props["environmentId"]], [environment])
+            config = props["configuration"]
+            _require(config["triggerType"] == "Schedule" and config["scheduleTriggerConfig"]["cronExpression"] == cron)
+            source = _health_source(environment, name, container)
+            _verify_health_rule(ctx, suffix, group, workspace, _health_query(source, container))
+            checks.append((job_id, minute, source, container))
+        check_transition("live", jobs, stem=stem)
+        for job_id, minute, source, container in checks:
+            execution = _recent_execution(ctx, job_id, minute)
+            _verify_health_counts(ctx, workspace, source, container, execution)
+    except (OperationError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+        raise OperationError("Confirm both scheduled notification jobs, their health logs and independent alerts") from None
+
+
+def plan(ctx, *, restore=False):
+    """非公開の全件計画。個別の資源情報は標準出力や公開記録へ渡さない。"""
+    try:
+        settings = ctx.config["monitoring"]
+        _require(type(restore) is bool and (restore or
+                 (settings["notificationSettings"]["phase"] == "live" and settings["enableLogAlerts"] is True)))
+        rules = list(_rules(ctx))
+        _require(len({r.key for r in rules}) == len(rules))
+        for suffix in ("ops", "cert"):
+            _verify_group(ctx, suffix)
+        rows = []
+        for rule in rules:
+            prefix, kind, api = _TYPES[rule.kind]
+            target = (f"{monitoring._scope(ctx, 'monitor')}/providers/{kind}/{prefix}-"
+                      f"{ctx.config['resourceStem']}-{rule.key}")
+            response = monitoring._read(ctx, target, api, kind)
+            current = response["body"]
+            rows.append(_Change(rule, target, monitoring._writable(current, rule.kind),
+                                _desired(ctx, rule, current, restore), monitoring._etag(response)))
+        return _Plan(restore, tuple(rows))
+    except (KeyError, AttributeError, TypeError, ValueError, IndexError):
+        raise OperationError("Invalid existing alert configuration or deployment state") from None
+
+
+def summary(prepared):
+    return {"targeted": len(prepared.rows), "changes": sum(row.before != row.after for row in prepared.rows)}
+
+
+def _matches(actual, expected, kind):
+    """復元時に Azure が足す空の Webhook 属性だけは、属性省略と等価とする。"""
+    if actual == expected:
+        return True
+    if kind not in ("metric", "activity"):
+        return False
+    actual = deepcopy(actual)
+    actions = actual["properties"].get("actions")
+    routes = actions.get("actionGroups") if kind == "activity" and isinstance(actions, dict) else actions
+    if not isinstance(routes, list) or len(routes) != 1 or not isinstance(routes[0], dict):
+        return False
+    route = routes[0]
+    for key in ("webhookProperties", "webHookProperties"):
+        if key in route and route[key] in (None, {}):
+            route.pop(key)
+    return actual == expected
+
+
+def _update(ctx, row):
+    kind = row.rule.kind
+    _, resource_type, api = _TYPES[kind]
+    fresh = monitoring._read(ctx, row.target, api, resource_type)
+    _require(monitoring._writable(fresh["body"], kind) == row.before and monitoring._etag(fresh) == row.etag)
+    # Activity Log は PATCH がタグだけのため、既存設定を保持して PUT する。
+    if kind == "activity":
+        method, body = "PUT", row.after
+    else:
+        field = "criteria" if row.rule.key == _CA else "actions"
+        method, body = "PATCH", {"properties": {field: row.after["properties"][field]}}
+    result = ctx.request(method, row.target, api, body=body, headers={"If-Match": row.etag} if row.etag else None)
+    if result.get("statusCode") not in (200, 201, 202):
+        raise OperationError("Check current alert settings before retrying a rejected change")
+    deadline = time.monotonic() + 120
+    delay = poll_delay(result, default=0)
+    for _ in range(30):
+        if not monitoring._pause(delay, deadline, time.sleep, time.monotonic):
+            break
+        response = monitoring._read(ctx, row.target, api, resource_type, allow_pending=True)
+        current = response["body"]
+        actual = monitoring._writable(current, kind)
+        confirmed = _matches(actual, row.after, kind)
+        _require(confirmed or actual == row.before)
+        if confirmed and current["properties"].get("provisioningState", "Succeeded") == "Succeeded":
+            return
+        delay = poll_delay(response)
+    raise OperationError("Verify alert state before retrying an unconfirmed change")
+
+
+def apply(ctx, prepared, *, delivery_confirmed=False):
+    """配信確認済みの切替、または切戻し。部分適用時は計画を取り直して再開する。"""
+    if not isinstance(prepared, _Plan) or (not prepared.restore and delivery_confirmed is not True):
+        raise OperationError("Confirm delivery before changing standard alert routing")
+    current = plan(ctx, restore=prepared.restore)
+    if current != prepared:
+        raise OperationError("Prepare a new plan after an alert setting change")
+    for row in current.rows:
+        if row.before != row.after:
+            _update(ctx, row)
+    return summary(current)

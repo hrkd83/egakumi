@@ -106,6 +106,34 @@
   "literal_exceptions": [
     {
       "rule": "nonpublic-ip",
+      "value": "10.40.4.128",
+      "reason": "Synthetic notification sender subnet at offset 128 of the fifth public example address space. Restricted to the matching profile and its documentation or contract test.",
+      "paths": [
+        "docs/reference/configuration/parameters.md",
+        "params/prod.example.json",
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.41.4.128",
+      "reason": "Synthetic notification sender subnet at offset 128 of the fifth public example address space. Restricted to the matching profile and its documentation or contract test.",
+      "paths": [
+        "docs/reference/configuration/parameters.md",
+        "params/stg.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.4.128",
+      "reason": "Synthetic notification sender subnet at offset 128 of the fifth public example address space. Restricted to the matching profile and its documentation or contract test.",
+      "paths": [
+        "docs/reference/configuration/parameters.md",
+        "params/dev.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
       "value": "10.40.3.160",
       "reason": "Independently synthesized audit-index subnet in the public VNet example and matching fixtures.",
       "paths": [

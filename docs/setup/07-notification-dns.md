@@ -4,6 +4,8 @@
 
 [第05章](05-build-infra.md#foundation-deployment)の `prepare` で送信ドメインを作成し、[第06章](06-verify-infra.md)で配備結果を確認した後に実施します。Azureの構築担当と公開DNSの管理担当が、以下の4件を登録・検証します。この章ではメール送信を開始しません。
 
+既に4件が検証済みで、同じ専用ACSにリンク済みの場合は、設定と検証結果を照合して既存レコードを維持します。送信用ネットワークの追加だけでDNSの登録やリンクをやり直す必要はありません。[リンク済み環境の更新手順](05-build-infra.md#notification-foundation)
+
 <a id="notification-dns"></a>
 
 ## 7-1. 対象の送信ドメインと公開ゾーンを確認する

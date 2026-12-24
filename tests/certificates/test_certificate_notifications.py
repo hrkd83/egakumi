@@ -99,7 +99,7 @@ class CertificateNotificationTests(unittest.TestCase):
 
     def test_delivery_path_follows_the_deployed_notification_phase(self):
         tls = deployment(self.core, "{0}-tls-notifications'")
-        self.assertTrue(any("-notification-runtime'" in ref for ref in tls["dependsOn"]))
+        self.assertTrue(any("-notification-domain'" in ref for ref in tls["dependsOn"]))
         self.assertEqual(tls["properties"]["parameters"]["notificationLive"]["value"],
                          "[equals(variables('notificationPhase'), 'live')]")
         self.assertIn("'notificationLive', equals(variables('notificationPhase'), 'live')",

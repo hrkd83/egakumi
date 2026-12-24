@@ -3,8 +3,10 @@
 import json
 import re
 import unittest
+from unittest.mock import Mock, patch
 
 from deployment.helpers.paths import ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH
+from operations import link_notification_domain
 from tests.deployment.test_notification_email import EmailExpression
 from tests.support.bicep_helpers import compile_bicep, template_resources
 
@@ -39,9 +41,10 @@ class NotificationRuntimeTests(unittest.TestCase):
         self.assertFalse(self.template.get('outputs'))
         self.assertEqual(self.template['parameters']['settings']['type'], 'secureObject')
         self.assertEqual(self.template['parameters']['contact']['type'], 'secureObject')
-        self.assertEqual(self.phase('prepare'), [self.modules['domain']])
-        self.assertEqual(self.phase('link'), [self.modules['link']])
-        jobs = [r for r in self.resources if r not in (self.modules['domain'], self.modules['link'])]
+        for reserved in ("prepare", "link"):
+            with self.assertRaisesRegex(ValueError, 'notification phase'):
+                self.phase(reserved)
+        jobs = self.resources
         self.assertEqual(self.phase('job'), [r for r in jobs if r != self.modules['sender']])
         self.assertEqual(self.phase('probe'), [self.modules['delivery'], self.modules['sender']])
         self.assertEqual(self.phase('standby'), [self.modules['delivery'], self.modules['sender']])
@@ -54,22 +57,47 @@ class NotificationRuntimeTests(unittest.TestCase):
             self.phase('other')
 
     def test_service_names_are_stable_across_dns_validation_and_scoped_to_subscription(self):
-        prepare = self.modules['domain']['properties']['parameters']
-        arguments = self.modules['link']['properties']['parameters']
-        for key in ('emailServiceName', 'dataLocation', 'domainName', 'tags'):
-            self.assertEqual(prepare[key], arguments[key])
+        foundation = compile_bicep('infra/main.bicep')
+        domain, = [r for r in template_resources(foundation) if "-notification-domain'" in r["name"]]
+        link = compile_bicep('infra/modules/monitoring/notification-email-link.bicep')
+        service, = [r for r in template_resources(link) if r["type"] == "Microsoft.Communication/communicationServices"]
+        sender = self.modules["sender"]["properties"]["template"]
+        grant, = [r for r in template_resources(sender) if "Microsoft.Communication/communicationServices" in r.get("scope", "")]
         max_stem = 'e' * ENVIRONMENT_NAME_MAX_LENGTH + '-' + 'p' * PRODUCT_NAME_MAX_LENGTH
 
-        def names(stem, phase='prepare', scope='synthetic-subscription'):
-            reader = RuntimeExpression('[true()]', self.template['variables'])
-            data = {'settings': {'phase': phase}, 'stem': stem, 'subscriptionScope': scope}
-            return tuple(reader.resolve(arguments[key]['value'], data)
-                         for key in ('emailServiceName', 'communicationServiceName'))
+        def names(stem, scope='synthetic-subscription'):
+            settings = {"phase": "link", "domainName": "alerts.example.com", "dataLocation": "Japan"}
+            params = {"stem": stem, "subscriptionScope": scope, "settings": settings}
+            email = RuntimeExpression('[true()]', {**foundation["variables"], "stem": stem}).resolve(
+                domain["properties"]["parameters"]["emailServiceName"]["value"], params)
+            # 第05章の出力を接続コマンドに渡し、第08章の接続先と送信権限の対象を突き合わせる。
+            prefix = f"/subscriptions/{scope}/resourceGroups/rg-{stem}-monitor/providers/"
+            email_id = prefix + "Microsoft.Communication/emailServices/" + email
+            domain_id = email_id + "/domains/" + settings["domainName"]
+            env, product = stem.split("-", 1)
+            ctx = Mock(config={"environmentName": env, "productName": product})
+            ctx.verify_resource.side_effect = [
+                {"properties": {"provisioningState": "Succeeded"}},
+                {"id": domain_id, "name": settings["domainName"], "type": "Microsoft.Communication/emailServices/domains",
+                 "location": "global", "tags": {"azd-env-name": env, "azd-product": product, "module": "monitor"},
+                 "properties": {"provisioningState": "Succeeded", "domainManagement": "CustomerManaged",
+                                "verificationStates": {key: {"status": "Verified"} for key in link_notification_domain.CHECKS}}},
+            ]
+            with patch.object(link_notification_domain.cleanup, "_notification_mail", return_value=[domain_id, email_id]):
+                values, verified, linked = link_notification_domain._inspect(
+                    ctx, prefix + f"Microsoft.Resources/deployments/{stem}-notification-", settings)
+            self.assertEqual(verified, 4)
+            self.assertFalse(linked)
+            acs = RuntimeExpression('[true()]', link.get("variables", {})).resolve(service["name"], values)
+            reader = RuntimeExpression('[true()]', sender["variables"])
+            self.assertEqual(reader.resolve(grant["scope"], params), (service["type"], acs))
+            self.assertEqual(reader.resolve(sender["variables"]["expectedDomain"], params),
+                             ("Microsoft.Communication/emailServices/domains", email, settings["domainName"]))
+            return email, acs
 
         for stem in ('dev-example', 'stg-example', 'prod-ex-ample', max_stem):
             with self.subTest(stem=stem):
                 email, acs = names(stem)
-                self.assertEqual((email, acs), names(stem, phase='link'))
                 self.assertRegex(email, rf'^email-{stem}-[a-z0-9]{{13}}$')
                 self.assertEqual(acs, 'acs-' + email.removeprefix('email-'))
                 for name in (email, acs):

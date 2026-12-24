@@ -1179,12 +1179,28 @@ def _read_application_infrastructure_checkpoint(config: dict) -> list[dict] | No
         raise DeploymentError("Existing application infrastructure checkpoint is invalid; preserve it and review it before rebuilding") from None
 
 
+def _notification_scope(state):
+    """監視だけの配備記録から再開する間に限り、直前の監視対象を照合に使う。"""
+    outputs = state.get("outputs", {})
+    current = outputs.get("ingressMonitoringPlan")
+    if current == {} and not outputs.get("gateway"):
+        return state.get("previousIngressMonitoringPlan")
+    return current
+
+
 def _save_deployment_state(config: dict, outputs: dict) -> dict:
     """基盤出力を保存し、未回収の管理RGの検証済みcheckpointを維持する。"""
     inventory = _read_application_infrastructure_checkpoint(config)
     state = state_from_outputs(config, outputs)
     if inventory is not None:
         state["applicationInfrastructure"] = inventory
+    # 監視段階の出力はそのまま記録する。中断後の再開に備えて、第08章で
+    # 直接更新したルールの対象範囲を次回の現物照合用に別枠で残す。
+    if (config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
+            and outputs.get("ingressMonitoringPlan") == {} and not outputs.get("gateway")):
+        scope = _notification_scope(_read_core_checkpoint(config) or {})
+        if isinstance(scope, dict) and scope:
+            state["previousIngressMonitoringPlan"] = scope
     if _automatic_foundry(config) and "foundryModels" not in state:
         previous = _read_core_checkpoint(config)
         if previous and "foundryModels" in previous:
@@ -1330,6 +1346,32 @@ def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) ->
         check_region(storage + collector["name"], "2023-05-01", collector["location"], collector["key"])
 
 
+def _observed_notification_live(config, state, workspace, transport) -> bool:
+    """第08章の切替・復元は基盤出力を変えない。環境ロック中に現物で全件の一致を確認する。"""
+    if config.get("monitoring", {}).get("notificationSettings", {}).get("phase") != "live":
+        return False
+    from .helpers import notification_alerts
+    from operations.common import OperationContext, OperationError
+
+    scope = _notification_scope(state)
+    if not isinstance(scope, dict) or not scope:
+        raise DeploymentError("Confirm the monitoring scope before checking notification routing")
+    if scope is not state["outputs"]["ingressMonitoringPlan"]:
+        state = {**state, "outputs": {**state["outputs"], "ingressMonitoringPlan": scope}}
+    current = OperationContext(workspace.params, config, state, workspace, transport)
+    try:
+        counts = notification_alerts.summary(notification_alerts.plan(current))
+    except OperationError:
+        raise DeploymentError("Check current notification routing before redeployment") from None
+    # 切替計画は標準経路・切替済みのどちらかだけを受理し、全ルールが切替時に変化する。
+    if counts["targeted"] > 0:
+        if counts["changes"] == 0:
+            return True
+        if counts["changes"] == counts["targeted"]:
+            return False
+    raise DeploymentError("Complete or restore the partial notification switch before redeployment")
+
+
 def _preprovision(config: dict) -> None:
     """検査→Provider登録→固定名・利用枠確認→監査基盤→コア入力の順に準備する。
 
@@ -1362,10 +1404,17 @@ def _preprovision(config: dict) -> None:
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
     if same_environment or config.get("monitoring", {}).get("notificationSettings", {}).get("phase") not in (None, "prepare"):
-        from .helpers.notification_preflight import NotificationConflict, verify
+        from .helpers.notification_preflight import NotificationConflict, deployed, verify
+        from operations.common import OperationError
         try:
-            verify(config, transport)
-        except NotificationConflict as error:
+            selected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase")
+            snapshot = verify(config, transport)
+            if selected in ("job", "probe", "standby", "live"):
+                # 第05章で第08章のジョブを作成したり、切替前の標準通知を外したりしない。
+                deployed(selected, snapshot[0], stem=config["resourceStem"])
+            if selected == "live" and not _observed_notification_live(config, state, local_paths(config, ROOT), transport):
+                raise DeploymentError("Complete the notification switch before reapplying the foundation")
+        except (NotificationConflict, OperationError) as error:
             raise DeploymentError(str(error)) from None
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     if "relay" in config["network"]["subnetPrefixes"]:
@@ -1649,6 +1698,11 @@ def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root
     context = OperationContext(workspace.params, config, state_from_outputs(config, outputs), workspace, transport)
     try:
         with context.locked():
+            # 再開時も古いコア出力で、復元済みの標準経路を再び外さない。
+            expected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
+            if (outputs["ingressMonitoringPlan"].get("notificationLive", False) is not expected
+                    or expected and not _observed_notification_live(config, context.state, workspace, transport)):
+                raise DeploymentError("Check notification routing before completing the foundation")
             _save_deployment_state(config, outputs)
             dns_path = workspace.state / "public-dns.json"
             dns_path.unlink(missing_ok=True)
@@ -1713,7 +1767,9 @@ def postprovision(config: dict) -> None:
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, credential, firewall_root_ca)
         with lock_environment(workspace):
-            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), outputs)
+            live = _observed_notification_live(config, state_from_outputs(config, outputs), workspace, transport)
+            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), outputs,
+                                                          observed_notification_live=live)
     finally:
         workspace.parameters.unlink(missing_ok=True)
     print(json.dumps({"deployed": True, "publicUrl": outputs["endpoints"]["public"],
@@ -1732,7 +1788,9 @@ def finish_firewall_ca(config):
         prior = _read_core_checkpoint(config)
         if not prior or not prior.get("outputs", {}).get("gateway"):
             raise DeploymentError("Finish the core and Application Gateway deployment before resuming Firewall CA renewal")
-        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), prior["outputs"])
+        live = _observed_notification_live(config, prior, workspace, transport)
+        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), prior["outputs"],
+                                                      observed_notification_live=live)
     print("Firewall CA renewal deployment completed.")
 
 

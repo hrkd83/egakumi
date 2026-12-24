@@ -22,53 +22,48 @@ class MailExpression(RuntimeExpression):
 
 
 class MailPlanTests(unittest.TestCase):
-    def test_delivery_adds_only_one_subnet_without_moving_any_other_allocations(self):
+    def test_all_phases_keep_the_pinned_subnet_without_moving_existing_allocations(self):
         options, params = custom_documents()
         for key in ("acme", "inspection", "build"):
             del params["network"]["subnetPrefixes"][key]
         options["monitoring"]["enableLogAlerts"] = True
-        notification = params["monitoring"]["notificationSettings"]
-        notification["imageDigest"] = "sha256:" + "b" * 64
+        settings = params["monitoring"].pop("notificationSettings")
+        prefix = params["network"]["subnetPrefixes"].pop("mail")
 
-        def prefixes(phase):
-            notification["phase"] = phase
-            config = normalize_configuration(load_documents(options, params))
-            return config["network"]["subnetPrefixes"]
+        def prefixes():
+            return normalize_configuration(load_documents(options, params))["network"]["subnetPrefixes"]
 
-        original = prefixes("job")
-        for phase in ("prepare", "link"):
-            self.assertEqual(prefixes(phase), original)
-        trial = prefixes("probe")
-        self.assertEqual(trial, prefixes("standby"))
-        self.assertEqual(trial, prefixes("live"))
-        mail = ip_network(trial.pop("mail"))
-        self.assertEqual(mail.prefixlen, 27)
-        self.assertEqual(trial, original)
-        for key in original:
-            self.assertFalse(mail.overlaps(ip_network(original[key])))
-        params["network"]["subnetPrefixes"]["mail"] = original["acme"]
+        legacy = prefixes()
+        params["monitoring"]["notificationSettings"] = settings
+        settings["imageDigest"] = "sha256:" + "b" * 64
         with self.assertRaisesRegex(ConfigurationError, "subnetPrefixes.mail"):
-            prefixes("probe")
+            prefixes()
+        old = normalize_configuration(load_documents(options, params), teardown=True)
+        self.assertEqual(old["network"]["subnetPrefixes"], legacy)
+        params["network"]["subnetPrefixes"]["mail"] = prefix
+        for phase in ("prepare", "link", "job", "probe", "standby", "live"):
+            settings["phase"] = phase
+            with self.subTest(phase=phase):
+                self.assertEqual(prefixes(), {**legacy, "mail": prefix})
+        params["network"]["subnetPrefixes"]["mail"] = legacy["acme"]
+        with self.assertRaisesRegex(ConfigurationError, "subnetPrefixes.mail"):
+            prefixes()
 
-    def test_pinned_prefix_requires_unallocated_space_and_sending_mode(self):
-        options, params = custom_documents()
-        network = load_documents(options, params)["network"]
-        generated = _network(network, bastion=True, notification_sender=True)
-        prefix = generated["subnetPrefixes"]["mail"]
-        network["subnetPrefixes"]["mail"] = prefix
-        self.assertEqual(_network(network, bastion=True, notification_sender=True), generated)
+    def test_pinned_prefix_requires_unused_space_and_notification_settings(self):
+        network = load_documents(*custom_documents())["network"]
+        prefix = network["subnetPrefixes"]["mail"]
+        self.assertEqual(_network(network, bastion=True, notification_network=True)["subnetPrefixes"]["mail"], prefix)
         with self.assertRaisesRegex(ConfigurationError, "subnetPrefixes.mail"):
             _network(network, bastion=True)
         for cidr in (str(ip_network(prefix).supernet()), str(next(ip_network(prefix).subnets())),
-                     "192.0.2.0/27", network["subnetPrefixes"]["build"]):
+                     "*********/27", network["subnetPrefixes"]["build"]):
             network["subnetPrefixes"]["mail"] = cidr
             with self.subTest(cidr=cidr), self.assertRaisesRegex(ConfigurationError, "subnetPrefixes.mail"):
-                _network(network, bastion=True, notification_sender=True)
-        # Model a full VNet with one address space for each existing allocation.
-        del network["subnetPrefixes"]["mail"]
-        network["addressSpaces"] = list(network["subnetPrefixes"].values())
+                _network(network, bastion=True, notification_network=True)
+        network["subnetPrefixes"]["mail"] = prefix
+        network["addressSpaces"] = [cidr for key, cidr in network["subnetPrefixes"].items() if key != "mail"]
         with self.assertRaisesRegex(ConfigurationError, "subnetPrefixes.mail"):
-            _network(network, bastion=True, notification_sender=True)
+            _network(network, bastion=True, notification_network=True)
 
 
 class MailNetworkTests(unittest.TestCase):
@@ -78,44 +73,71 @@ class MailNetworkTests(unittest.TestCase):
         cls.entry = root["resources"]["senderNetwork"]
         cls.template = cls.entry["properties"]["template"]
         cls.resources = cls.template["resources"]
+        cls.acs_entry = root["resources"]["senderAcs"]
+        cls.acs_template = cls.acs_entry["properties"]["template"]
 
     def setUp(self):
         self.reader = MailExpression("[true()]", self.template["variables"], functions=self.template["functions"])
         self.params = {
-            "stem": "sample", "monitoringGroup": "rg-sample-monitor", "mailPrefix": "192.0.2.0/27",
-            "subscriptionScope": "synthetic", "nsgNames": {"mail": "mail-sample", "pep": "pep-sample"},
-            "registryCidrs": ["198.51.100.10/32", "198.51.100.11/32"], "blobCidrs": ["198.51.100.12/32"],
+            "stem": "sample", "monitoringGroup": "rg-sample-monitor", "mailPrefix": "*********/27",
+            "firewallPolicyName": "afwp-sample", "subscriptionScope": "synthetic",
+            "nsgNames": {"mail": "mail-sample", "pep": "pep-sample"},
+            "registryCidrs": ["*************/32", "*************/32"], "blobCidrs": ["*************/32"],
         }
-        self.acs = self.reader.resolve(self.resources["acs"]["name"], self.params)
-        self.service = {"hostName": self.acs + ".communication.azure.com", "disableLocalAuth": True,
-                        "linkedDomains": ["alerts.example.com"]}
-        self.params["__references"] = {"acs": self.service}
 
     def resolve(self, value, index=0):
         return self.reader.resolve(value, self.params, index)
 
-    def test_sender_requires_the_dedicated_host_and_private_network(self):
-        self.assertFalse(self.reader.resolve(self.entry["condition"], {"notificationMonitoringGroup": ""}))
-        self.assertTrue(self.reader.resolve(self.entry["condition"], {"notificationMonitoringGroup": "rg-sample-monitor"}))
-        self.assertEqual(self.resolve(self.resources["acs"]["resourceGroup"]), self.params["monitoringGroup"])
+    def test_foundation_requires_only_the_pinned_subnet_and_platform_dependencies(self):
+        for present in (True, False):
+            values = {"subnetPrefixes": {"mail": self.params["mailPrefix"]} if present else {}}
+            self.assertEqual(self.reader.resolve(self.entry["condition"], values), present)
+        self.assertIn("senderAcs", self.entry["dependsOn"])
+        self.assertEqual(self.resolve(self.resources["firewallRules"]["name"]).split("/")[-1], "rcg-notification-mail")
         firewall = self.resources["firewallRules"]["properties"]
-        control, platform, email = self.resolve(firewall["ruleCollections"])
+        self.assertEqual(firewall["priority"], 380)
+        control, platform = self.resolve(firewall["ruleCollections"])
         self.assertEqual([rule["destinationAddresses"] for rule in control["rules"]], [["AzureMonitor"], ["AzureActiveDirectory"]])
-        for rule in control["rules"] + platform["rules"] + email["rules"]:
+        for rule in control["rules"] + platform["rules"]:
             self.assertEqual(rule["sourceAddresses"], [self.params["mailPrefix"]])
-        for rule in platform["rules"] + email["rules"]:
+        for rule in platform["rules"]:
             self.assertEqual(rule["protocols"], [{"protocolType": "Https", "port": 443}])
-        self.assertFalse(any("communication.azure.com" in fqdn for rule in platform["rules"] for fqdn in rule["targetFqdns"]))
-        self.assertEqual(email["rules"][0]["targetFqdns"], [self.service["hostName"]])
-        rule, = firewall["ruleCollections"][2]["rules"]
-        self.service["hostName"] = self.acs + ".japan.communication.azure.com"
-        self.assertEqual(self.resolve(rule["targetFqdns"]), [self.service["hostName"]])
+            self.assertFalse(any("communication.azure.com" in fqdn for fqdn in rule["targetFqdns"]))
+
+    def test_linked_acs_rule_is_independent_and_scoped_to_the_dedicated_host(self):
+        self.assertFalse(self.reader.resolve(self.acs_entry["condition"], {"notificationMonitoringGroup": ""}))
+        self.assertTrue(self.reader.resolve(self.acs_entry["condition"], {"notificationMonitoringGroup": "rg-sample-monitor"}))
+        resources = self.acs_template["resources"]
+        self.reader = MailExpression("[true()]", self.acs_template["variables"], functions=self.acs_template.get("functions", []))
+        self.assertEqual(self.resolve(resources["acs"]["resourceGroup"]), self.params["monitoringGroup"])
+        acs = self.resolve(resources["acs"]["name"])
+        service = {"hostName": acs + ".communication.azure.com", "disableLocalAuth": True,
+                   "linkedDomains": ["alerts.example.com"]}
+        self.assertEqual(self.resolve(resources["mailSubnet"]["name"]), "vnet-sample/NotificationSenderSubnet")
+        subnet = {"addressPrefix": self.params["mailPrefix"], "defaultOutboundAccess": False}
+        self.params["__references"] = {"acs": service, "mailSubnet": subnet}
+        firewall = resources["firewallRules"]
+        self.assertEqual(self.resolve(firewall["name"]).split("/")[-1], "rcg-notification-acs")
+        self.assertEqual(firewall["properties"]["priority"], 381)
+        email, = firewall["properties"]["ruleCollections"]
+        rule, = email["rules"]
+        self.assertEqual(self.resolve(rule["sourceAddresses"]), [self.params["mailPrefix"]])
+        self.assertEqual(rule["protocols"], [{"protocolType": "Https", "port": 443}])
+        self.assertIs(rule["terminateTLS"], False)
+        self.assertEqual(self.resolve(rule["targetFqdns"]), [service["hostName"]])
+        service["hostName"] = acs + ".japan.communication.azure.com"
+        self.assertEqual(self.resolve(rule["targetFqdns"]), [service["hostName"]])
+        for changed in ({"addressPrefix": "***********/27"}, {"defaultOutboundAccess": True}):
+            self.params["__references"]["mailSubnet"] = {**subnet, **changed}
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "dedicated notification"):
+                self.resolve(rule["targetFqdns"])
+        self.params["__references"]["mailSubnet"] = subnet
         for changed in ({"disableLocalAuth": False}, {"linkedDomains": []}, {"linkedDomains": ["first", "other"]},
-                        {"hostName": self.acs + ".*.communication.azure.com"},
-                        {"hostName": self.acs + ".a.b.communication.azure.com"},
+                        {"hostName": acs + ".*.communication.azure.com"},
+                        {"hostName": acs + ".a.b.communication.azure.com"},
                         {"hostName": "other.communication.azure.com"},
-                        {"hostName": self.service["hostName"] + ".invalid"}):
-            self.params["__references"]["acs"] = {**self.service, **changed}
+                        {"hostName": service["hostName"] + ".invalid"}):
+            self.params["__references"]["acs"] = {**service, **changed}
             with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "dedicated notification"):
                 self.resolve(rule["targetFqdns"])
 

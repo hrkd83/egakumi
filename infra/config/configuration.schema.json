@@ -5,6 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "allOf": [
+    { "$ref": "../../params/params.schema.json#/$defs/notificationNetwork" },
     {
       "if": { "not": { "required": ["capacityProfile"] } },
       "then": {
@@ -173,7 +174,7 @@
             "mail": {
               "type": "string",
               "pattern": "^[0-9]{1,3}(?:[.][0-9]{1,3}){3}/27$",
-              "description": "メール送信用の専用サブネット。probe、standby、live で省略時は使用していない /27 を割り当てます。"
+              "description": "通知設定がある場合は初回構築から送信専用の /27 を明示します。既存環境では他の割当を動かさず、配備済みの送信サブネットがあれば同じ値を使います。"
             },
             "build": {
               "type": "string",

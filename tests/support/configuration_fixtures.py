@@ -69,6 +69,11 @@ def public_fixture(profile="dev"):
     return parameters, options
 
 
+def mail_subnet():
+    """汎用試験のVNetと同じ公開例から通知サブネットを取得する。"""
+    return public_parameters("prod")["network"]["subnetPrefixes"]["mail"]
+
+
 def fixture():
     """設定試験で使う最小の独立した設定を作る。呼出元が変更しても公開サンプルは書き換えない。"""
     value = configuration.load_configuration_source(CORE / "params/dev.example.json")
@@ -86,6 +91,7 @@ def fixture():
     value["portal"]["publicHostName"] = reference["portal"]["publicHostName"]
     # 通知設定のない既存環境を基本とし、通知の試験では対象ドメインを明示する。
     value["monitoring"].pop("notificationSettings")
+    value["network"]["subnetPrefixes"].pop("mail")
     # 同じ合成入力で撤去・purgeの分岐も独立して試験できるよう、保護設定を明示します。
     value["monitoring"].update(auditStorageSku="Standard_LRS", auditImmutabilityMode="Disabled",
                                auditRetentionDays=2557)
