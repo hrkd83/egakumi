@@ -14,7 +14,7 @@
 
 Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[通知の配備・受信確認](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md#日本語の定期配信に切り替える)でアプリの受入確認後に日本語の定期配信へ切り替えます。
+初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[通知の配備・受信確認](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md#日本語の定期配信に切り替える)でアプリの受入確認後に日本語の定期配信を開始します。配信確認後に[標準通知を切り替えます](../setup/08-notification-delivery.md#notification-switch)。
 
 構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
 

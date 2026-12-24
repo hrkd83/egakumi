@@ -18,7 +18,7 @@
 
 1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、共通のテナントと構築対象を確認します。
 2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼び、公開入口と本文監査を仕上げます。SQLユーザーとスキーマはGateway・Portalの配備工程で準備します。
-   [基盤の配備結果](../docs/setup/06-verify-infra.md)を照合し、[送信ドメインのDNS検証](../docs/setup/07-notification-dns.md)と[通知の配備・試験メールの受信確認](../docs/setup/08-notification-delivery.md)を行います。試験専用資源を回収し、送信ジョブは手動待機にします。
+   [基盤の配備結果](../docs/setup/06-verify-infra.md)を照合し、[送信ドメインのDNS検証](../docs/setup/07-notification-dns.md)と[通知の配備・試験メールの受信確認](../docs/setup/08-notification-delivery.md)を行います。[通知の個別配備](deployment/deploy_notification.py)で第05章のネットワークと配備記録を使います。受信確認後に送信ジョブを手動待機にして、試験専用資源を回収します。
 3. [APIのEntraアプリ登録](../docs/setup/09-entra-api.md)から順に進め、[Graph用アプリとAPIMの本人接続を準備](../docs/setup/12-entra-graph.md)します。
 4. [配備端末の準備](../docs/setup/13-prepare-management-vm.md)で、DBA本人の認証、保護ファイルとSQL Private Endpointへの接続を確認します。
 5. [Foundryモデルの個別配備](../docs/setup/14-deploy-foundry.md)で `apps/foundry/deploy.py` の計画を確認し、`--apply` で反映します。

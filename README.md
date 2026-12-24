@@ -30,7 +30,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。基盤構築後、第06〜08章で配備結果と日本語の試験メールを確認します。第09〜12章でEntraアプリを登録し、第13章で管理VMを準備します。第14章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/14-deploy-foundry.md)
+**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。第05章で通知用の専用サブネットと通信経路も作成します。第06章の確認と第07章のDNS検証後、第08章で通知を個別配備します。第09〜12章でEntraアプリを登録し、第13章で管理VMを準備します。第14章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/14-deploy-foundry.md)
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
 | 07 | [送信ドメインのDNSを検証](docs/setup/07-notification-dns.md) | 公開DNSで所有権・SPF・DKIM 2件を登録し、4件の検証結果を確認 |
-| 08 | [通知を配備して受信を確認](docs/setup/08-notification-delivery.md) | 専用ACSのリンクと試験メール1通の受信を確認し、手動待機に切り替えて試験専用資源を回収 |
+| 08 | [通知を配備して受信を確認](docs/setup/08-notification-delivery.md) | 専用ACSをリンクし、`deploy_notification.py` で個別配備。試験メール1通の受信を確認し、手動待機に切り替えて試験専用資源を回収 |
 | 09 | [egakumi-apiを登録](docs/setup/09-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
 | 10 | [egakumi-credentialを登録](docs/setup/10-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 11 | [egakumi-portalを新規登録](docs/setup/11-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid5
 
+from tests.support.configuration_fixtures import mail_subnet
 from tests.support.cleanup_fixtures import CleanupFixture, FakeTransport, cleanup
 from operations import cleanup_notification_probe as probe_cli
 
@@ -43,6 +44,7 @@ def guid(*parts):
 class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        self.raw['network']['subnetPrefixes']['mail'] = mail_subnet()
         self.raw['monitoring']['notificationSettings'] = {
             'phase': 'prepare', 'dataLocation': 'Japan', 'domainName': 'alerts.example.com',
         }
@@ -210,6 +212,14 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
         self.pre(transport)
         self.assertEqual([call['id'] for call in transport.mutations()], [self.acs, self.domain, self.email])
 
+    def test_old_params_without_a_mail_subnet_still_allow_owned_teardown(self):
+        del self.raw['network']['subnetPrefixes']['mail']
+        self.config_path.write_text(json.dumps(self.raw), encoding='utf-8')
+        transport = self.transport()
+        result = self.pre(transport)
+        self.assertEqual(result['notifications']['communication'], [self.acs, self.domain, self.email])
+        self.assertIn(self.subnet, transport.resources)
+
     def test_prepare_only_is_supported_without_link_or_iam(self):
         transport = self.transport()
         del transport.resources[self.acs], transport.resources[self.deployment + 'link']
@@ -305,6 +315,19 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
     def cleanup_probe(self, transport, **kwargs):
         options = {'queue_empty': True, 'delivery_confirmed': True, 'max_checks': 2, 'wait_seconds': 0}
         return cleanup.cleanup_notification_probe(self.configuration, transport, **{**options, **kwargs})
+
+    def test_probe_access_requires_both_assignments_before_reporting_success(self):
+        from deployment.helpers.notification_preflight import NotificationConflict, verify_probe_access
+        transport = self.standby()
+        self.configuration['monitoring']['notificationSettings']['phase'] = 'probe'
+        assets = [self.acs, self.domain, self.email]
+        verify_probe_access(self.configuration, transport, assets)
+        for path in [self.probe, *self.probe_grants, self.acs_grant]:
+            resource = transport.resources.pop(path)
+            with self.subTest(path=path), self.assertRaises(NotificationConflict):
+                verify_probe_access(self.configuration, transport, assets)
+            transport.resources[path] = resource
+        self.assertFalse(transport.mutations())
 
     def test_standby_removes_only_probe_resources_and_can_resume(self):
         transport = self.standby()

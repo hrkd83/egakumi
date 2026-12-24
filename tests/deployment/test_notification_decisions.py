@@ -7,11 +7,14 @@ from pathlib import Path
 import re
 import sys
 import unittest
+
+from tests.support.configuration_fixtures import mail_subnet
 from unittest.mock import Mock, patch
 from uuid import UUID
 
 BASE = Path(__file__).resolve().parents[2]
 with patch.object(sys, "path", [str(BASE / "apps/notification-worker"), str(BASE / "scripts/operations"), *sys.path]):
+    import activity  # delivery.render imports this worker dependency when composing the message.
     import certificates
     import delivery
     import mailer
@@ -57,6 +60,7 @@ class NotificationInputTests(unittest.TestCase):
                    NOTIFICATION_MODE="send", NOTIFICATION_PROBE_ONLY="false", NOTIFICATION_DOMAIN="alerts.example.com",
                    NOTIFICATION_ACS_HOST="synthetic." + mailer.ACS_AUDIENCE.split("/")[2])
         config = fixture()
+        config["network"]["subnetPrefixes"]["mail"] = mail_subnet()
         config["monitoring"]["enableLogAlerts"] = True
         for case, addresses, valid in recipient_cases():
             with self.subTest(case=case, component="sender"):
@@ -88,6 +92,7 @@ class NotificationInputTests(unittest.TestCase):
         for phase in (None, "prepare", "link", "job"):
             with self.subTest(phase=phase):
                 if phase:
+                    config["network"]["subnetPrefixes"]["mail"] = mail_subnet()
                     config["monitoring"]["notificationSettings"] = {**parameters(), "phase": phase}
                 self.assertEqual(normalize_configuration(config)["monitoring"]["operatorEmailAddresses"], addresses)
 
@@ -149,13 +154,18 @@ class NotificationInputTests(unittest.TestCase):
                     config = copy.deepcopy(source)
                     settings = {**parameters(), "phase": phase}
                     config["monitoring"]["notificationSettings"] = settings
-                    if phase in ("probe", "standby", "live"):
-                        config["network"]["subnetPrefixes"]["mail"] = "192.0.2.0/27"
-                        validator.validate(config)
-                        config["network"]["subnetPrefixes"]["mail"] = "192.0.2.0/28"
-                        self.assertFalse(validator.is_valid(config))
-                        del config["network"]["subnetPrefixes"]["mail"]
+                    prefixes = config["network"]["subnetPrefixes"]
+                    prefixes.pop("mail", None)
+                    self.assertFalse(validator.is_valid(config))
+                    prefixes["mail"] = mail_subnet().replace("/27", "/28")
+                    self.assertFalse(validator.is_valid(config))
+                    prefixes["mail"] = mail_subnet()
                     validator.validate(config)
+                    without_settings = copy.deepcopy(config)
+                    del without_settings["monitoring"]["notificationSettings"]
+                    self.assertFalse(validator.is_valid(without_settings))
+                    del without_settings["network"]["subnetPrefixes"]["mail"]
+                    validator.validate(without_settings)
                     for case, addresses, valid in recipient_cases():
                         # Draft 2020-12 uniqueItems compares exact values. Python checks casefold duplicates.
                         if case == "casefold" or (phase not in ("probe", "standby", "live") and case != "fifty-one"):
@@ -176,6 +186,7 @@ class NotificationInputTests(unittest.TestCase):
         for phase in ("prepare", "link", "job", "probe", "standby", "live"):
             with self.subTest(phase=phase):
                 config = fixture()
+                config["network"]["subnetPrefixes"]["mail"] = mail_subnet()
                 settings = {**parameters(), "phase": phase, "senderUsername": "monitor"}
                 if phase in ("prepare", "link"):
                     del settings["imageDigest"]
@@ -189,7 +200,7 @@ class NotificationInputTests(unittest.TestCase):
                                  config["monitoring"]["operatorEmailAddresses"])
                 self.assertNotIn("notificationSettings", public["monitoring"])
                 self.assertNotIn("operatorEmailAddresses", public["monitoring"])
-                self.assertEqual("mail" in public["network"]["subnetPrefixes"], phase in ("probe", "standby", "live"))
+                self.assertEqual(public["network"]["subnetPrefixes"]["mail"], config["network"]["subnetPrefixes"]["mail"])
 
     def test_phase_digest_log_dependencies_and_untrusted_inputs(self):
         domains = ["api.example.com", "portal.example.com"]

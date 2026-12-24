@@ -14,6 +14,8 @@
 
 Firewall CA 用の `/27` はVNetの空き範囲から自動で割り当てます。IP計画で配置先を固定する場合は、下の検査を実行する前に、その範囲を指定してください。 [Firewall CA用サブネットの任意指定](../reference/architecture/firewall-ca-lifecycle.md#初回発行)
 
+日本語の監視通知を使う場合、送信専用の `NotificationSenderSubnet` には `network.subnetPrefixes.mail` に明示した `/27` を使います。Firewall CA用とは別の範囲を確保します。[既存の割り当ての照合](04-params.md#notification-existing-network)
+
 構築中にAzure DNS、ACME、非公開ACR、Key Vaultへ到達できる経路を確保します。 [基盤の通信要件](../reference/architecture/network-communication-requirements.md)
 
 ```sh
@@ -41,6 +43,8 @@ python -B scripts/deployment/lifecycle.py validate
 `valid: true` と、出力された5つのリソースグループ名が構築対象の環境名・製品名に対応していることを確認します。続けて、第04章で記入したDNS用サブスクリプション、検証専用ゾーン、UAMIとCNAMEの宛先を控えと照合します。 [DNSの入力項目](04-params.md#証明書検証の公開dns設定)
 
 検証出力の `subnets` には、params の `network.subnetPrefixes` のキーごとに、Azure に作成されるサブネット名 `name` と CIDR `addressPrefix` が表示されます。名称は対応表、CIDR は決定した IP 計画と照合します。 [サブネット名と params のキーの対応表](../reference/configuration/parameters.md#公開例のvnet割り当て)
+
+再配備時は、VNetのアドレス空間と既存の全サブネットの名前・CIDRをAzureの現状と照合します。新たに `mail` を追加する場合も、ほかのサブネットのアドレスは変更しません。
 
 ## 5-2. Azure CLIとazdの両方へログインする
 
@@ -93,9 +97,27 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 ## 5-4. azd upを実行する
 
-初回は、[第04章](04-params.md)の送信ドメインと保管地域を確認し、`monitoring.notificationSettings.phase` を `prepare` にします。既存環境の再配備時は通知の配備状況と入力を照合し、[第08章](08-notification-delivery.md)の段階を維持します。既存の入力に通知設定がない場合は、通知を導入する際に[第04章の手順](04-params.md#日本語の監視メールの構築入力を設定する)で追記します。
+<a id="notification-foundation"></a>
+
+### 通知の共用基盤と既存環境の更新
+
+初回は[第04章](04-params.md)で送信ドメイン、保管地域と `network.subnetPrefixes.mail` を確認し、`monitoring.notificationSettings.phase` を `prepare` にします。この段階で専用の Email Communication Services と送信ドメインを登録します。
+
+`monitoring.notificationSettings` を指定した環境では、段階にかかわらず、この章で送信用のサブネット、NSG、ルート、実行環境の通信経路を用意します。[第08章](08-notification-delivery.md)では、リンク先の専用ACS 1ホストへのFirewall許可を追加し、通知ジョブを配備します。**この章を再実行しても、試験専用のジョブ、ID、コンテナー、権限割当は再作成されません。**
+
+**専用ACSにリンク済みで試験前の環境**では、`phase` を `link` に保ちます。[既存の割り当て](04-params.md#notification-existing-network)と新しい入力を照合し、VNetと全サブネットの既存アドレスを維持します。送信経路または[基盤の出力](../../infra/main.bicep) `notificationPlan` がない旧構成では、同じ環境でこの章の `azd up` を1回実行して差分を適用します。既に送信用のサブネットがあれば、同じ `/27` を使います。
+
+[第06章](06-verify-infra.md)で更新後の基盤と `notificationPlan` を照合します。DNS検証、ACSリンク、イメージの取り込みが済んでいれば、結果を確認して[8-3](08-notification-delivery.md#notification-probe)へ進みます。
+
+**再適用は共用基盤全体に影響します。** [実行前後の処理](../../scripts/deployment/lifecycle.py)は監視・監査、証明書、Application Gatewayや公開DNSも対象とし、期限切れのビルド用資源、残ったCapture用一時権限、Firewall CA初回発行用のジョブ・ID・権限も自動回収します。既存の運用資源が維持されることを確認し、意図しない削除、置換、手動設定の上書きがあれば止めてください。
+
+既に送信ジョブがある場合は現在の段階を維持します。**`phase` が `live` の場合、対象の標準通知がすべて切替済みであることが再適用の条件です。** [第08章での切替](08-notification-delivery.md#notification-switch)を終える前や、標準通知の復元中・復元後は、通知経路を意図せず変えないよう事前検査で停止します。再適用のためだけに段階を戻したり、未確認のまま通知を切り替えたりしないでください。
+
+通知設定のない既存環境には、導入時に[第04章の手順](04-params.md#日本語の監視メールの構築入力を設定する)で通知設定と送信用のアドレス範囲を追記します。
 
 通知用のサービス名は[命名規則](../reference/configuration/parameters.md#通知用のサービス名)に従いBicepが生成します。既存の同名資源がある場合は、この環境の通知専用であることを確認します。共用ACSなどと名前が衝突する場合は、既存の設定を上書きせず、配備を止めて所有関係を確認します。
+
+### 基盤全体の変更範囲を確認する
 
 Entra アプリを登録済みの環境に再適用する場合は、同じ環境、APIM インスタンス、公開ホスト名を維持します。先行配備で基盤の記録が更新されるため、実行前に [3件の認証用 ID と APIM のフェデレーション設定](../operations/portal-authentication.md)を保護領域に記録します。再配備の前後で [第12章の照合](12-entra-graph.md)と Web 戻り先の比較を行います。既存のマネージド ID が見つからない場合は、同名で作り直す前に停止してください。再作成すると Principal ID が変わります。
 

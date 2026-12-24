@@ -1,4 +1,4 @@
-// DNS 準備、接続、読取試行、手動の配送試験、送信待機、定期監視を段階的に配備する。
+// 第08章で個別配備する監視・送信ジョブ。DNSの準備とリンクは各専用資材で行う。
 targetScope = 'resourceGroup'
 
 param stem string
@@ -18,39 +18,12 @@ param storageAccountName string
 param targets object
 param senderSubnetId string = ''
 
-var phase = contains(['prepare', 'link', 'job', 'probe', 'standby', 'live'], settings.phase)
+var phase = contains(['job', 'probe', 'standby', 'live'], settings.phase)
   ? settings.phase
   : fail('A valid notification phase is required.')
-// 同一環境の再配備と DNS 検証後のリンクで、同じ通知専用サービスを参照する。
-var serviceSuffix = uniqueString(subscription().id, stem, 'notification')
 var jobPhase = contains(['job', 'live'], phase)
 var senderPhase = contains(['probe', 'standby', 'live'], phase)
 var jobName = 'job-${stem}-notify'
-var username = settings.?senderUsername ?? 'DoNotReply'
-
-// 作成と既存参照は別の ARM テンプレートで評価し、同じ ID の二重宣言を避ける。
-var emailServiceName = 'email-${stem}-${serviceSuffix}'
-module domain 'notification-email.bicep' = if (phase == 'prepare') {
-  name: '${stem}-notification-domain'
-  params: {
-    emailServiceName: emailServiceName
-    dataLocation: settings.dataLocation
-    domainName: settings.domainName
-    tags: tags
-  }
-}
-
-module link 'notification-email-link.bicep' = if (phase == 'link') {
-  name: '${stem}-notification-link'
-  params: {
-    emailServiceName: emailServiceName
-    communicationServiceName: 'acs-${stem}-${serviceSuffix}'
-    dataLocation: settings.dataLocation
-    domainName: settings.domainName
-    senderUsername: username
-    tags: tags
-  }
-}
 
 resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (jobPhase) {
   name: 'id-${stem}-notify'

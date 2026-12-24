@@ -53,10 +53,10 @@ Gateway／Portalの配備成功記録がなくても、固定IDと実資源の�
      --new-apim-instance
    ```
 
-3. 日本語の監視通知を再構築する場合は、専用ACSとジョブを含めて旧環境が撤去済みであることを確認する。残っていれば移行を止め、所有と稼働状況を照合する。撤去済みなら[第04章](../setup/04-params.md#日本語の監視メールの構築入力を設定する)に従って `monitoring.notificationSettings.phase` を `prepare` に設定する。以前に `network.subnetPrefixes.mail` を固定していた場合は値を保護領域に控え、初回入力から外して `probe` で再指定する。
+3. 日本語の監視通知を再構築する場合は、専用ACSとジョブを含めて旧環境が撤去済みであることを確認する。残っていれば移行を止め、所有と稼働状況を照合する。撤去済みなら[第04章](../setup/04-params.md#日本語の監視メールの構築入力を設定する)に従って `monitoring.notificationSettings.phase` を `prepare` に設定する。初回入力から `network.subnetPrefixes.mail` に送信専用の `/27` を明示する。以前の割り当てが引き続き使用できる場合は同じ範囲を指定する。
 4. 同じ環境で[基盤構築](../setup/05-build-infra.md)を実行し、[第06章](../setup/06-verify-infra.md)で新しいマネージドIDとAPIMの配備結果を照合する。日本語の監視通知を再構築する場合は、[第07章](../setup/07-notification-dns.md)で今回のDNS検証情報を照合し、[第08章](../setup/08-notification-delivery.md#notification-standby)の手動待機と試験専用資源の回収まで進める。
 5. [第09章](../setup/09-entra-api.md)から[第12章](../setup/12-entra-graph.md)に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/12-entra-graph.md#12-1-構築担当が登録に使う値を確認する)へ置き換える。[第13章](../setup/13-prepare-management-vm.md)で配備端末を確認する。新しい基盤の配備記録を使って[第14章でFoundryモデルを配備](../setup/14-deploy-foundry.md)し、Gateway と Portal の順にアプリを配備する。アプリごとの配備でSQLユーザーとスキーマを初期化する。 [Gateway配備](../setup/15-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/16-deploy-portal.md)
-6. [第17章](../setup/17-verify-deployment.md)でアプリの受入確認を行う。日本語の監視通知を再構築した場合は、[定期配信への切替](../setup/08-notification-delivery.md#notification-live)と受信確認を行い、更新後の入力と配備記録を保管する。
+6. [第17章](../setup/17-verify-deployment.md)でアプリの受入確認を行う。日本語の監視通知を再構築した場合は、[定期配信の開始](../setup/08-notification-delivery.md#notification-live)と受信確認を済ませてから[標準通知を切り替え](../setup/08-notification-delivery.md#notification-switch)、更新後の入力と配備記録を保管する。
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 

@@ -842,6 +842,28 @@ class FixedNsgValidationTests(unittest.TestCase):
             self.assertEqual(route["destinationAddressPrefix"], [blob + "/32"])
             self.assertEqual(route["destinationPortRange"], ["443"])
 
+    def test_mail_foundation_requires_full_network_before_the_sender_environment(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes']['mail'] = '192.0.2.128/27'
+        fixture = MemoryTransport(config)
+        environment = next(key for key in fixture.resources
+                           if '/managedEnvironments/' in key and key.endswith('-mail'))
+        del fixture.resources[environment]
+        for phase in ('prepare', 'link', 'job', 'probe', 'standby', 'live'):
+            config['monitoring'] = {'notificationSettings': {'phase': phase}}
+            with self.subTest(phase=phase):
+                if phase in ('prepare', 'link', 'job'):
+                    nsg.verify_fixed_nsg_after_deployment(config, fixture)
+                else:
+                    with self.assertRaises(nsg.FixedNsgError):
+                        nsg.verify_fixed_nsg_after_deployment(config, fixture)
+        config['monitoring']['notificationSettings']['phase'] = 'prepare'
+        properties = fixture.resources[fixture.nsg_id('pep')]['properties']
+        properties['securityRules'] = [rule for rule in properties['securityRules']
+                                       if rule['name'] != 'allow-mail-private-https-ingress']
+        with self.assertRaises(nsg.FixedNsgError):
+            nsg.verify_fixed_nsg_after_deployment(config, fixture)
+
     def test_mail_addition_is_resumable_and_requires_dedicated_private_aca_and_routes(self):
         config = fixture_config()
         old = MemoryTransport(config)

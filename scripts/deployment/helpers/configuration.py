@@ -443,7 +443,7 @@ def _principals(value: Any, path: str) -> list[dict]:
     return result
 
 
-def _network(raw: Any, *, bastion: bool, notification_sender: bool = False) -> dict:
+def _network(raw: Any, *, bastion: bool, notification_network: bool = False, teardown: bool = False) -> dict:
     """VNet・サブネット・NSG・ルート・FW設定を検査し、省略可能な標準値を補う。
 
     アドレス範囲の包含と重なり、ゾーン、DNS、Premiumの検査設定など、
@@ -462,8 +462,11 @@ def _network(raw: Any, *, bastion: bool, notification_sender: bool = False) -> d
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", {*subnet_kinds, "mail"})
-    if "mail" in prefixes and not notification_sender:
-        _fail("network.subnetPrefixes.mail", "only probe, standby and live use the dedicated notification subnet")
+    if "mail" in prefixes and not notification_network:
+        _fail("network.subnetPrefixes.mail", "requires monitoring.notificationSettings")
+    # 旧入力の撤去では新規CIDRを要求せず、既存資源の所有・関連付けを撤去処理で照合する。
+    if notification_network and not teardown and "mail" not in prefixes:
+        _fail("network.subnetPrefixes.mail", "specify the dedicated /27 before provisioning notifications")
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
@@ -485,18 +488,7 @@ def _network(raw: Any, *, bastion: bool, notification_sender: bool = False) -> d
     if any(left.overlaps(right) for i, left in enumerate(subnet_networks) for right in subnet_networks[i + 1:]):
         _fail("network.subnetPrefixes", "subnets overlap")
     automatic = ("acme", "broker", "bastion", "inspection", "build") if bastion else ("acme", "broker", "inspection", "build")
-    # Keep previous automatic assignments stable, even when mail is explicitly pinned.
-    if notification_sender:
-        automatic += ("mail",)
     for key in automatic:
-        if key == "mail" and key in prefixes:
-            path = "network.subnetPrefixes.mail"
-            subnet = ipaddress.ip_network(_cidrs([prefixes[key]], path, minimum=1)[0])
-            if (subnet.prefixlen != 27 or not any(subnet.subnet_of(space) for space in networks)
-                    or any(subnet.overlaps(used) for used in subnet_networks)):
-                _fail(path, "requires an unused /27 inside the VNet without moving existing subnets")
-            subnet_networks.append(subnet)
-            continue
         if key in prefixes:
             continue
         maximum_prefix = 26 if key == "bastion" else 27
@@ -517,6 +509,13 @@ def _network(raw: Any, *, bastion: bool, notification_sender: bool = False) -> d
         selected = next(block.subnets(new_prefix=prefix_len))
         subnet_networks.append(selected)
         prefixes[key] = str(selected)
+    # 確定済みの自動割当をずらさないよう、通知用の明示値を最後に検証する。
+    if "mail" in prefixes:
+        path = "network.subnetPrefixes.mail"
+        subnet = ipaddress.ip_network(_cidrs([prefixes["mail"]], path, minimum=1)[0])
+        if (subnet.prefixlen != 27 or not any(subnet.subnet_of(space) for space in networks)
+                or any(subnet.overlaps(used) for used in subnet_networks)):
+            _fail(path, "requires an unused /27 inside the VNet without moving existing subnets")
     # 公開設定ではtrue=伝播、false=非伝播と読む。ARMのdisable指定への反転は
     # Bicep側で行い、利用者が否定の否定を読み解く必要をなくす。
     routes = _object(n.get("bgpRoutePropagation", {}), "network.bgpRoutePropagation", {"agw", "apim", "management"})
@@ -1233,7 +1232,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     notifications = c.get("monitoring", {}).get("notificationSettings") if isinstance(c.get("monitoring"), dict) else None
     notification_sender = isinstance(notifications, dict) and notifications.get("phase") in NOTIFICATION_SENDER_PHASES
     c["network"] = _network(c.get("network"), bastion=access_mode == "bastion",
-                            notification_sender=notification_sender)
+                            notification_network=isinstance(notifications, dict), teardown=teardown)
     profile = c.get("capacityProfile")
     audit_subnets = c["network"]["subnetPrefixes"]
     if "capacityProfile" in c:

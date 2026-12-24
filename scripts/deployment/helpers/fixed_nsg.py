@@ -570,11 +570,16 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         checked = [_address(v, prefixes['apim']) for v in addresses]
         if len(set(checked)) != len(checked): raise FixedNsgError('The owned APIM address inventory is ambiguous')
         ips['apim'] = checked[0]
+    # 送信環境の作成前もサブネット・経路・NSGは必須。既に環境があれば同じ条件で検証する。
+    phase = config.get('monitoring', {}).get('notificationSettings', {}).get('phase')
     for key, suffix in ACA_ENVIRONMENT_SUFFIXES.items():
         if key not in subnet_groups or not required('ips', key): continue
         # Use the API that returns publicNetworkAccess for internal ACA environments.
         environment = _read(config, transport, service_prefix + 'Microsoft.App/managedEnvironments/cae-' + stem + suffix,
-                            'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API)
+                            'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API,
+                            required=key != 'mail' or phase not in ('prepare', 'link', 'job'))
+        if environment is None:
+            continue
         configuration = environment['properties'].get('vnetConfiguration')
         if (not isinstance(configuration, dict) or configuration.get('internal') is not True
                 or str(configuration.get('infrastructureSubnetId', '')).casefold() != subnet_ids[key].casefold()):

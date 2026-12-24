@@ -91,8 +91,8 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 ## 日本語の定期配信に切り替える
 
 1. GatewayとPortalの受入確認を終えたら、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)の結果を照合します。試験メールの再送は不要です。
-2. [第08章の定期配信の開始手順](08-notification-delivery.md#notification-live)に戻り、対応する標準ルールの切替と日本語の定期配信の開始を同時に行います。[独立した死活監視などの標準メール](../operations/japanese-monitoring.md#二重送信の防止)は維持します。
-3. この章に戻り、更新後の `params.local.json` と `state/latest.json`、Azure上の対象と稼働状況を照合します。切替結果と未確認事項を `.local/<environment>/evidence/17/` に記録し、[構築記録の保管](#構築記録を保管する)へ進みます。
+2. [第08章の定期配信の開始手順](08-notification-delivery.md#notification-live)に戻り、`live` で監視と送信を開始します。両ジョブの稼働と運用メールの受信を確認した後に、[対象の標準通知を切り替えます](08-notification-delivery.md#notification-switch)。[独立した死活監視などの標準メール](../operations/japanese-monitoring.md#二重送信の防止)は維持します。
+3. この章に戻り、更新後の `params.local.json`、基盤配備時の `state/latest.json`、通知の配備記録、Azure上の対象と稼働状況を照合します。切替結果と未確認事項を `.local/<environment>/evidence/17/` に記録し、[構築記録の保管](#構築記録を保管する)へ進みます。
 
 ## 構築記録を保管する
 

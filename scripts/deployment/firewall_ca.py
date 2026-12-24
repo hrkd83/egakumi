@@ -648,13 +648,17 @@ class FirewallCa:
             time.sleep(5)
         raise DeploymentError("Firewall CA resource deletion could not be confirmed")
 
-    def deploy_renewal(self, image, outputs):
-        # A later renewal-only deployment must use the delivery path from the deployed core.
+    def deploy_renewal(self, image, outputs, *, observed_notification_live=None):
+        # 第08章は配備済みのルールを直接切替・復元する。コア配備時点の値だけで通知を外さない。
         plan = outputs.get("ingressMonitoringPlan", {})
-        notification_live = plan.get("notificationLive", False) if isinstance(plan, dict) else None
+        recorded = plan.get("notificationLive", False) if isinstance(plan, dict) else None
         requested = self.config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
-        if type(notification_live) is not bool or notification_live != requested:
+        if not requested and observed_notification_live is None:
+            observed_notification_live = False
+        if (type(recorded) is not bool or type(observed_notification_live) is not bool
+                or not requested and (recorded or observed_notification_live)):
             raise DeploymentError("Confirm the deployed notification phase before deploying Firewall CA renewal")
+        notification_live = observed_notification_live
         rotate = _rotation_enabled(self.config, image[1])
         previous_runtime = self._renewal_receipt(image[1], resume=True)
         bootstrap = self._deployment("firewall-ca-bootstrap")

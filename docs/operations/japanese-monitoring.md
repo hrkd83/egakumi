@@ -1,6 +1,6 @@
 # 日本語の監視通知を準備・検証する
 
-**試験が終わるまでは Azure Monitor の標準メールを維持します。** [第08章](../setup/08-notification-delivery.md)で試験メールを1通確認し、試験専用の資源を回収します。アプリの受入確認後に `live` へ進み、日本語で配信する事象を標準メールの対象から外します。実環境での送受信と切替結果は導入先ごとに検証してください。以下の件名、文面、時刻、件数は架空の例です。
+**日本語の定期配信を確認するまでは Azure Monitor の標準メールを維持します。** [第08章](../setup/08-notification-delivery.md)で試験メールを1通受信し、試験専用の資源を回収します。アプリの受入確認後は `live` で定期配信を開始し、動作を確認してから標準通知を切り替えます。実際の送受信と切替結果は導入先ごとに検証してください。以下の件名、文面、時刻、件数は架空の例です。
 
 ## 日本語メールの設計
 
@@ -51,7 +51,7 @@
 
 ## 二重送信の防止
 
-| 事象 | 定期配信開始後の通知 |
+| 事象 | 標準通知の切替後に使う経路 |
 | --- | --- |
 | 権限付与・ネットワーク・監査保護・転送設定の変更成功 | 監視ジョブが対象と変更内容を判定し、重要な差分だけ日本語で通知。通常の再配備は監査ログに残す |
 | 管理操作の失敗、診断設定の削除 | 標準メール。診断設定の削除はログ転送自体が止まる恐れがあるため、成功時もこの経路だけを使う |
@@ -81,13 +81,52 @@
 
 ## 段階的な導入
 
-初回の `monitoring.notificationSettings.phase` は `prepare` です。既存のparamsに `monitoring.notificationSettings` がなければ、再配備しても通知用の追加資源は作成されません。移行時に[第04章](../setup/04-params.md)で設定を追記します。
+初回の `monitoring.notificationSettings.phase` は `prepare` です。既存のparamsに `monitoring.notificationSettings` がなければ、再配備しても通知用の追加資源は作成されません。移行時は[第04章](../setup/04-params.md#notification-existing-network)で通知設定と `network.subnetPrefixes.mail` の `/27` を併せて指定します。
 
 1. [構築入力](../../params/params.schema.json)の `monitoring.operatorEmailAddresses` に受信合意済みの宛先を設定します。対象の所有・利用料金・送信枠・IAMを確認し、変更承認を得ます。
 2. 送信ドメインを導入先の値に置き換え、共通の保管地域を確認します。通知用の両サービス名は[Bicepが生成](../reference/configuration/parameters.md#通知用のサービス名)します。`prepare` で専用の Email Communication Services と送信ドメインを作成します。Gateway と Portal の共通の親にある `alerts.example.com` のような専用サブドメインを使い、既存の Web、メール、ACME 検証用の設定を維持します。
 3. [ACS の手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)に従い、承認された DNS 変更として所有権の TXT、SPF、DKIM の2レコードを登録・検証します。`link` は全検証の完了を条件に専用 ACS にリンクします。既定の送信名は DoNotReply です。名前が既存の共用 ACS と衝突した場合は上書きせず、配備を停止します。
 4. [第08章のイメージ取り込み](../setup/08-notification-delivery.md#notification-image)で審査済みの版を非公開レジストリの `notification-worker` へ取り込みます。公開 TLS Job と Firewall CA Job も日次記録に対応する版を使います。[ルートCAの自動更新](../reference/architecture/firewall-ca-lifecycle.md)は既定で無効です。専用の権限とイメージの確認が必要です。
-5. 初回は `link` から `probe`、`standby` の順に進み、アプリの受入確認後に `live` へ切り替えます。送信しない読取試行 `job` は独立した検証用で、初回手順には含めません。既に試行中の環境は、対象と実行履歴を確認し、試行の停止と撤去を終えてから `probe` を開始します。段階だけを変更しても、増分配備では以前のジョブが残ります。
+5. 初回は `link` から `probe`、`standby` の順に進み、アプリの受入確認後に `live` を配備します。送信を伴わない読取試行 `job` は初回手順に含めません。試行中の場合は実行履歴を確認し、試行の停止と撤去を終えてから `probe` を開始します。入力の段階だけを変更しても、増分配備では以前のジョブが残ります。
+
+<a id="notification-resources"></a>
+
+## 通常運用に残す資源と試験後に削除する資源
+
+### 通常運用に残す資源
+
+[第05章](../setup/05-build-infra.md)は共用基盤を用意します。8-3から8-5でジョブを配備するときは、[通知専用コマンド](../../scripts/deployment/deploy_notification.py)から監視用リソースグループの[通知モジュール](../../infra/modules/monitoring/notification-runtime.bicep)を増分配備します。同じ名前の資源は更新されるため、再実行前にも対象の環境と変更計画を確認します。
+
+| 初回の作成・変更 | 資源と用途 | 構築資材 |
+| --- | --- | --- |
+| 第05章 | `NotificationSenderSubnet`、NSG、ルート、実行環境の通信経路、ACRとBlobへの閉域接続。監視・試験登録は既存の証明書用実行環境を共有 | [ネットワーク](../../infra/modules/network/network.bicep)・[送信経路](../../infra/modules/network/notification-network.bicep)・[証明書用経路](../../infra/modules/certificates/certificate-network.bicep) |
+| 第05章 `prepare` → 第07章 → 8-1 `link` | Email Communication Services と専用ドメインを作成し、公開DNSで検証後、専用ACSにリンク。公開DNSのレコードは別管理 | [登録](../../infra/modules/monitoring/notification-email.bicep)・[DNS検証](../setup/07-notification-dns.md)・[リンク](../../infra/modules/monitoring/notification-email-link.bicep) |
+| 8-2 | 非公開ACRの `notification-worker` イメージ。取り込み時だけ許可した例外は取り込み後に解除 | [取り込み処理](../../scripts/operations/import_notification_image.py) |
+| 8-3 `probe` | リンク済みACSへのHTTPS許可、送信ID `id-<stem>-notify-send` と専用ACSへの権限、死活監視の通知先 `ag-<stem>-notification-health` | [Firewall規則](../../infra/modules/network/notification-acs.bicep)・[送信ID](../../infra/modules/monitoring/notification-sender.bicep)・[通知先](../../infra/modules/monitoring/notification-delivery.bicep) |
+| 8-3 `probe` → 8-4 `standby` | 送信環境 `cae-<stem>-mail`、診断設定、送信ジョブ `job-<stem>-mail`、イメージ取得用 `id-<stem>-mail-pull` と権限、Blob用カスタムロール定義を維持。待機時に通常用コンテナー `notification-outbox` と送信IDの割当を作成 | [送信ジョブ](../../infra/modules/monitoring/notification-sender-job.bicep) |
+| 8-5 `live` | 監視ジョブ `job-<stem>-notify`、実行・イメージ取得用ID、監視状態用コンテナー `notifications`、通常用キューへの登録権限、ログとメトリックの参照権限、両ジョブの死活監視。既存の送信ジョブを定期実行に変更 | [監視処理](../../infra/modules/monitoring/notification-runtime.bicep)・[監視ジョブ](../../infra/modules/monitoring/notification-job.bicep)・[ネットワークのメトリック](../../infra/modules/monitoring/notification-network-metrics.bicep)・[送信処理](../../infra/modules/monitoring/notification-sender.bicep) |
+
+### 8-3の `probe` でだけ作成し、8-4で回収する資源
+
+配備計画の `probeResources` は試験資源を作成・更新する段階かどうかを示します。`probe` の適用時に試験用コンテナーを作成し、登録ジョブの手動起動で初めて `queue.json` に試験メッセージを書き込みます。`standby` で `probeResources=false` になっても試験資源は残ります。
+
+次の表は[試験専用の回収コマンド](../../scripts/operations/cleanup_notification_probe.py)が[回収処理](../../scripts/deployment/helpers/cleanup.py)で削除する順序です。全件が存在する初回の件数を示します。
+
+| 順序 | 削除対象 | 作成元 |
+| --- | --- | --- |
+| 1 | サービス用リソースグループの登録ジョブ `job-<stem>-probe`。証明書用の実行環境は維持 | [登録ジョブ](../../infra/modules/monitoring/notification-sender-job.bicep) |
+| 2 | 試験コンテナーに対する登録IDと送信IDのロール割当各1件。通常配信でも使うロール定義と送信IDは維持 | [Blob権限](../../infra/modules/monitoring/notification-sender-job.bicep) |
+| 3 | 証明書用ストレージ内の `notification-probe` コンテナー全体。**`queue.json` 以外のデータがあればそれも削除されます** | [コンテナー](../../infra/modules/monitoring/notification-sender-job.bicep)・[試験キューの書き込み](../../apps/notification-worker/delivery.py) |
+| 4 | 監視用リソースグループの登録ID `id-<stem>-notify-probe`。管理対象5グループに追加の権限割当があれば回収を停止 | [登録ID](../../infra/modules/monitoring/notification-sender.bicep) |
+
+### 再実行時の判断
+
+- **第05章を再実行する場合**　試験資源は配備対象外です。回収した資源も再作成されません。リンク済みで試験前の旧構成で送信経路または `notificationPlan` が不足する場合は、`link` を維持して[第05章の基盤更新](../setup/05-build-infra.md#notification-foundation)を1回行い、送信経路と `notificationPlan` を準備します。試験の再開や回収には第08章の専用コマンドを使います。
+- **`probe` の途中で失敗した場合**　[配備前検査](../../scripts/deployment/helpers/notification_preflight.py)で所有と用途を確認し、同じ段階で計画を確認します。再配備により不足資源が作成されることがあります。既存の試験キューの内容と実行履歴を確認し、送信済みか不明な場合は試験を再登録しません。
+- **`standby` へ移行した場合**　送信ジョブは通常用キューに切り替わります。試験資源は残るので、[8-4の回収](../setup/08-notification-delivery.md#notification-standby)を別途実行します。回収中断時は同じ段階で残存資源と権限を確認し、回収コマンドを再実行します。既に削除済みの件数は今回の削除件数に含まれません。
+- **回収後**　`standby` の再配備と `live` の配備では試験資源を再作成しません。試験資源が残る場合は `live` への移行を止めます。通常配信のジョブがある状態で `probe` に戻すことはできません。
+
+試験資源の回収に環境全体の[撤去手順](teardown.md)を使わないでください。全体撤去は通常用の送信環境や専用ACS、登録ドメインも対象です。
 
 <a id="notification-probe"></a>
 
@@ -99,8 +138,35 @@
 4. 対象の実行履歴と `ContainerAppConsoleLogs` で、ACS の受付 `notification-sender:accepted`、送信処理成功 `notification-sender:succeeded` を別々に確認します。受信箱で件名「【配信テスト】【環境表示】日本語の監視通知」、日本語の本文、試験時刻を照合します。`notification-sender:healthy` はジョブの正常終了を示し、空のキューでも記録されます。
 5. 失敗や結果不明の場合は新しい試験を登録せず、送信ジョブのログと [送信待ちの記録](../../apps/notification-worker/delivery.py)を確認します。送信前に処理IDと送信意図を保存します。送信結果が不明な場合、次回の送信ジョブは同じIDの状態を照会します。失敗・取消が確定した通知は原因調査の対象です。試験キューへの登録は初回だけに限り、配達後に同じ登録ジョブが起動されても追加しません。
 
-## 配信開始前に残る確認
+試験送信が成功すると、[送信処理](../../apps/notification-worker/mailer.py)は試験キューの `messages` から処理済みの1件を取り除きます。重複登録を防ぐ `receipt` は残ります。承認済みの読取経路で `notification-probe/queue.json` を確認する場合は、`messages` が空であることを確認します。未処理や結果不明の通知が残っている、または状態が分からない場合は回収しません。
 
-試験メールの受信後は[手動待機と試験資源の回収](../setup/08-notification-delivery.md#notification-standby)を実施します。アプリの受入確認後に `live` へ進みます。監視ジョブ `job-<stem>-notify` が5分ごとに評価し、送信ジョブ `job-<stem>-mail` は1分ずらして5分ごとに実行します。両ジョブの実行履歴と、障害発生、継続、復旧、日報、送信失敗時の標準メールを個別に確認します。
+<a id="notification-cutover"></a>
 
-稼働後の切り戻しでは監視ジョブのスケジュール停止、未送信分の確認、標準通知の復元が必要です。既存ジョブを残したままの逆方向の変更は配備前に停止します。
+## 定期配信の確認と標準通知の切替
+
+試験メールの受信後は[手動待機と試験資源の回収](../setup/08-notification-delivery.md#notification-standby)を済ませます。[第17章](../setup/17-verify-deployment.md)のアプリ受入確認後に[8-5の定期配信](../setup/08-notification-delivery.md#notification-live)を開始します。初回の `live` 配備と標準通知の切替は別の操作です。両経路が有効な間は、同じ事象の通知が重なることがあります。
+
+1. 監視ジョブ `job-<stem>-notify` が5分ごとに評価し、送信ジョブ `job-<stem>-mail` が1分ずらして5分ごとに実行されることを履歴とログで確認します。[切替前の検査](../../scripts/deployment/helpers/notification_alerts.py)では直近15分について、両ジョブの完了した定期実行と、その実行の正常ログを照合します。失敗記録が残る場合や、実行履歴とログを対応付けられない場合は調査します。
+2. 運用メールについて、送信の成功と受信箱への到着を照合します。定期ジョブの成功だけでは未着を検出できません。証明書日報を使う場合は、各証明書の残日数、更新状況と配信時刻を照合します。
+3. 死活監視用アクショングループの受信先と標準メールの経路を確認します。異常の発生・継続・復旧、送信失敗時の通知については、それぞれの結果を区別して記録します。未確認の結果を合格扱いにしません。
+4. 問題がなければ[8-5の切替計画と適用](../setup/08-notification-delivery.md#notification-switch)へ進みます。対象の[標準ルール](../../infra/modules/monitoring/monitoring-bindings.bicep)、[公開TLS](../../infra/modules/monitoring/certificate-notifications.bicep)、[Firewall CA](../../infra/modules/firewall-ca/monitoring.bicep)の通知先や判定条件を照合し、[両経路の分担](#二重送信の防止)を確認します。
+
+### 標準通知を復元する
+
+切替が途中で止まった場合は対象ごとの反映状況を確認します。変更はルールごとに適用されます。切替を続ける場合も復元する場合も、計画を取り直して残りの変更件数を確認します。日本語の配信を継続できないときは、`live` のまま次のコマンドで復元計画を確認します。
+
+```powershell
+python -B scripts/deployment/deploy_notification.py --config "$env:DEPLOY_PARAMS_FILE" --restore-alerts
+```
+
+`status=planned`、`action=restore`、対象件数 `targeted` と変更件数 `changes` を確認してから復元を適用します。
+
+```powershell
+python -B scripts/deployment/deploy_notification.py --config "$env:DEPLOY_PARAMS_FILE" --restore-alerts --execute
+```
+
+適用結果 `status=applied` の `changes` は適用前に数えた件数です。復元計画を取り直し、`changes=0` と標準通知の条件、送信先、実際の受信を確認します。
+
+標準通知を復元しても日本語の定期ジョブは停止しません。配信を止める場合は、監視・送信の両ジョブのスケジュールと未送信分を別途確認します。入力の段階を戻す操作や試験資源の回収では停止できません。
+
+`live` での[第05章の基盤再適用](../setup/05-build-infra.md#notification-foundation)は、すべての対象ルールが日本語通知へ切替済みの場合に限ります。復元中・復元後に基盤を再適用しようとすると、事前検査で停止します。日本語の定期配信を再確認できるまで標準通知を維持します。

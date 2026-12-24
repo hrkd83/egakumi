@@ -207,9 +207,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
 
     def test_notification_targets_use_subscription_and_owning_resource_group(self):
         template = self.templates["main"]
-        runtime, = [item for item in resources(template)
-                    if item["type"] == "Microsoft.Resources/deployments" and "notification-runtime" in item["name"]]
-        targets = runtime["properties"]["parameters"]["targets"]["value"]
+        targets = template["outputs"]["notificationPlan"]["value"]
         # サブスクリプション配備の resourceId は第1引数をサブスクリプションIDとして扱う。
         for key, group, resource_type, name in (
             ("gateway", "nw", "Microsoft.Network/applicationGateways", "agw-{0}"),
@@ -263,7 +261,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertTrue(groups)
         for group in groups:
             self.assertIs(group["properties"]["enabled"], True)
-        runtime, = [r for r in resources(template) if "-notification-runtime'" in r.get("name", "")]
+        domain, = [r for r in resources(template) if "-notification-domain'" in r.get("name", "")]
         for phase in ("monitoring", "core"):
             for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
                 with self.subTest(phase=phase, stage=stage):
@@ -272,11 +270,13 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                         settings["imageDigest"] = "sha256:" + "a" * 64
                     data = {**params, "phase": phase, "notificationSettings": settings}
                     self.assertEqual(expression(template).resolve(stage_expr, data), stage)
-                    self.assertIs(expression(template).resolve(runtime["condition"], data),
-                                  phase == "core" and bool(stage))
-        args = runtime["properties"]["parameters"]
-        self.assertEqual(args["settings"]["value"], "[parameters('notificationSettings')]")
-        self.assertEqual(args["contact"]["value"], "[parameters('certificateNotificationContact')]")
+                    self.assertIs(expression(template).resolve(domain["condition"], data),
+                                  phase == "core" and stage == "prepare")
+        args = domain["properties"]["parameters"]
+        self.assertEqual(set(args), {"emailServiceName", "domainName", "dataLocation", "tags"})
+        self.assertIn("uniqueString(subscription().id, variables('stem'), 'notification')", args["emailServiceName"]["value"])
+        self.assertIn("notificationPlan", template["outputs"])
+        self.assertNotIn("parameters('certificateNotificationContact')", json.dumps(template["outputs"]))
         self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
         params["configuration"]["monitoring"]["enableLogAlerts"] = False
         for stage in ("job", "probe", "standby", "live"):
@@ -287,25 +287,24 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             else:
                 self.assertEqual(expression(template).resolve(stage_expr, params), stage)
 
-    def test_notification_mail_routing_is_scoped_to_delivery_phases(self):
+    def test_only_delivery_enables_acs_while_foundation_sets_up_the_subnet(self):
         main = self.templates["main"]
         network, = [r["properties"] for r in resources(main) if "-certificate-network'" in r.get("name", "")]
-        runtime, = [r["properties"] for r in resources(main) if "-notification-runtime'" in r.get("name", "")]
-        deployment = "/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-dev-example-nw/Microsoft.Resources/deployments/dev-example-network"
+        plan = main["outputs"]["notificationPlan"]["value"]
+        for token in ("senderSubnetId", "outputs.subnetIds.value.mail", "mailPrefix", "outputs.subnetPrefixes.value.mail",
+                      "firewallPolicyName", "targets", "environmentId", "registryServer"):
+            self.assertIn(token, plan)
         for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
             with self.subTest(stage=stage):
                 mail = stage in ("probe", "standby", "live")
                 values = {
                     "configuration": {"environmentName": "dev", "productName": "example", "monitoring": {"enableLogAlerts": True}},
                     "notificationSettings": {"phase": stage, "imageDigest": "sha256:" + "1" * 64} if stage else {},
-                    "__references": {deployment: {"outputs": {"subnetIds": {"value": {"mail": "mail-subnet"}}}}} if mail else {},
                 }
-                self.assertEqual(expression(main).resolve(runtime["parameters"]["senderSubnetId"], values),
-                                 {"value": "mail-subnet" if mail else ""})
                 self.assertEqual(expression(main).resolve(network["parameters"]["notificationMonitoringGroup"], values),
                                  {"value": "rg-dev-example-monitor" if mail else ""})
 
-    def test_notification_job_checks_only_gateway_and_portal_tls_including_rehearsal(self):
+    def test_notification_foundation_allows_only_gateway_and_portal_tls(self):
         main = self.templates["main"]
         network, = [r["properties"] for r in resources(main) if "-certificate-network'" in r.get("name", "")]
         module = network["template"]
@@ -332,7 +331,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                     "name": "allow-notification-tls-check", "ruleType": "ApplicationRule", "terminateTLS": False,
                     "sourceAddresses": ["sample-source"], "protocols": [{"protocolType": "Https", "port": 443}],
                     "targetFqdns": domains,
-                }] if phase in ("job", "live") else [])
+                }] if phase else [])
                 self.assertEqual(render(hosts), expected)
         for invalid in ([domains[0]], [domains[0], domains[0]], ["*.example.com", domains[1]],
                         [domains[0], "https://portal.example.com/path"], [domains[0], "portal.example.com:8888"]):

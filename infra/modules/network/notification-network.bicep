@@ -1,10 +1,7 @@
-// 監視用の証明書サブネットと経路を共有しない。送信側のデータ経路は ACR と Blob の PE、
-// メール側の経路はリンク済みの専用 ACS だけに限定する。
+// 第05章は既存PEとACA基盤の経路を設定する。送信先のACSはリンク後に別途許可する。
 targetScope = 'resourceGroup'
 import { acaPlatformNetworkRules, acaPlatformApplicationRules } from './aca-platform-firewall-rules.bicep'
 
-param stem string
-param monitoringGroup string
 param firewallPolicyName string
 param mailPrefix string
 param nsgNames object
@@ -13,26 +10,6 @@ param registryCidrs array
 @minLength(1)
 param blobCidrs array
 
-var suffix = uniqueString(subscription().id, stem, 'notification')
-resource acs 'Microsoft.Communication/communicationServices@2026-03-18' existing = {
-  scope: resourceGroup(monitoringGroup)
-  name: 'acs-${stem}-${suffix}'
-}
-
-// リージョン名を含む形式にも対応。任意のホスト名を入力する項目は設けない。
-var observedHost = toLower(acs.properties.hostName ?? '')
-var labels = split(observedHost, '.')
-var region = length(labels) == 5 ? labels[1] : ''
-var validRegion = !empty(region) && length(region) <= 63 && !startsWith(region, '-') && !endsWith(region, '-') && empty(filter(range(0, length(region)), i => !contains('abcdefghijklmnopqrstuvwxyz0123456789-', substring(region, i, 1))))
-var expectedHost = validRegion ? '${acs.name}.${region}.communication.azure.com' : '${acs.name}.communication.azure.com'
-var approved = [
-  monitoringGroup == 'rg-${stem}-monitor'
-  observedHost == expectedHost
-  acs.properties.disableLocalAuth == true
-  length(acs.properties.linkedDomains ?? []) == 1
-  endsWith(mailPrefix, '/27')
-]
-var serviceHost = contains(approved, false) ? fail('Verify the dedicated notification host and private sender subnet.') : observedHost
 var addresses = {
   'subnet:mail': [mailPrefix]
   'ips:registry': registryCidrs
@@ -83,20 +60,6 @@ resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
         rules: acaPlatformApplicationRules([mailPrefix], split(az.environment().authentication.loginEndpoint, '/')[2])
-      }
-      {
-        name: 'mail-acs-https'
-        priority: 300
-        ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
-        action: { type: 'Allow' }
-        rules: [{
-          name: 'allow-notification-acs-email-https'
-          ruleType: 'ApplicationRule'
-          sourceAddresses: [mailPrefix]
-          protocols: [{ protocolType: 'Https', port: 443 }]
-          targetFqdns: [serviceHost]
-          terminateTLS: false
-        }]
       }
     ]
   }

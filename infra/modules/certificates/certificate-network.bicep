@@ -50,19 +50,29 @@ var blobCidrs = map(blobPe.outputs.privateIps, ip => '${ip}/32')
 var regionalRegistryStorage = 'Storage.${replace(location, ' ', '')}'
 var certificateDestinations = union(vaultCidrs, blobCidrs, map(registryPrivateIps, ip => '${ip}/32'))
 
-// 既存 PE のアドレスだけを共有。証明書や Key Vault への許可は送信元に渡さない。
-module senderNetwork '../network/notification-network.bicep' = if (!empty(notificationMonitoringGroup)) {
-  name: '${stem}-notification-sender-network'
+// 稼働中の送信環境を再配備する場合は、旧規則からACS許可を外す前に新しい許可を確立する。
+module senderAcs '../network/notification-acs.bicep' = if (!empty(notificationMonitoringGroup)) {
+  name: '${stem}-notification-acs'
   params: {
     stem: stem
     monitoringGroup: notificationMonitoringGroup
+    firewallPolicyName: firewallPolicyName
+    mailPrefix: subnetPrefixes.mail
+  }
+  dependsOn: [firewallRules]
+}
+
+// 既存PEのうちACRと証明書Blobだけを通知用に共有する。初回構築ではACSに依存しない。
+module senderNetwork '../network/notification-network.bicep' = if (contains(subnetPrefixes, 'mail')) {
+  name: '${stem}-notification-sender-network'
+  params: {
     firewallPolicyName: firewallPolicyName
     mailPrefix: subnetPrefixes.mail
     nsgNames: nsgNames
     registryCidrs: map(registryPrivateIps, ip => '${ip}/32')
     blobCidrs: blobCidrs
   }
-  dependsOn: [firewallRules, sharedRulesOnNsg]
+  dependsOn: [firewallRules, sharedRulesOnNsg, senderAcs]
 }
 
 func prefixProperties(sources array, destinations array) object => union(

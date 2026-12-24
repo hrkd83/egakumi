@@ -729,7 +729,7 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
     // 配信切替前のジョブでも、Gateway・Portal が実際に返す公開証明書を照合する。
     notificationMonitoringGroup: notificationSending ? monitorGroup.name : ''
-    notificationTlsHosts: contains(['job', 'live'], notificationPhase) ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
+    notificationTlsHosts: !empty(notificationPhase) ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
   }
   dependsOn: [portalNetworkBindings, credentialNetwork, auditPrivateDnsLink]
 }
@@ -860,51 +860,60 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 // Firewall CA は別の配備段階で起動される。runtime.bicep と同じ ACA ジョブの長さ制約を適用する。
 var notificationCaJobs = map(['scheduler', 'issuer', 'applier'], kind => length('caj-${stem}-ca-${kind}') <= 31 ? 'caj-${stem}-ca-${kind}' : 'caj-${stem}-${kind}')
-module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if (deployCore && !empty(notificationPhase)) {
-  name: '${stem}-notification-runtime'
+// 第05章はドメイン準備まで。第08章の通知ジョブや試験資源を全体再配備で作り直さない。
+module notificationDomain 'modules/monitoring/notification-email.bicep' = if (deployCore && notificationPhase == 'prepare') {
+  name: '${stem}-notification-domain'
   scope: monitorGroup
   params: {
-    stem: stem
-    location: location
+    emailServiceName: 'email-${stem}-${uniqueString(subscription().id, stem, 'notification')}'
+    dataLocation: notificationSettings.dataLocation
+    domainName: notificationSettings.domainName
     tags: moduleTags.monitor
-    profile: capacityProfile
-    settings: notificationSettings
-    senderSubnetId: notificationSending ? network!.outputs.subnetIds.mail : ''
-    contact: certificateNotificationContact
-    serviceGroupName: svcGroup.name
-    environmentId: certificateEnvironment!.outputs.id
-    registryServer: portalRegistry!.outputs.server
-    registryName: portalRegistry!.outputs.name
-    networkGroupName: nwGroup.name
-    storageAccountName: certificateStorage!.outputs.storageAccountName
-    targets: union({
-      gateway: resourceId(subscription().subscriptionId, nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
-      gatewayPublicHost: gatewayConfig.publicHostName
-      portalPublicHost: portalConfig.publicHostName
-      firewall: network!.outputs.firewallId
-      apim: services!.outputs.serviceResourceIds.apim
-      apimPremium: servicesConfig.apimSkuName == 'Premium'
-      appi: monitoring.outputs.monitoring.appInsightsId
-      workspace: monitoring.outputs.monitoring.workspaceId
-      auditPlatform: auditStorage.collectPlatform.id
-      auditDocument: auditStorage.collectDocumentIntelligence.id
-      auditFoundry: map(monitoring.outputs.additionalStorage, entry => entry.value.id)
-      certificateEnvironment: certificateEnvironment!.outputs.id
-      certificateJobName: certificateJobName
-      regions: union([location, documentIntelligenceLocation], map(foundryAuditCollectors, entry => entry.location))
-      resourceGroups: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
-    }, contains(configuration.network.subnetPrefixes, 'inspection') ? {
-      firewallEnvironment: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
-      firewallJobs: notificationCaJobs
-    } : {}, payloadAuditEnabled ? {
-      payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
-      payloadAppName: payloadEnvironment!.outputs.plan.appName
-      payloadIndexEnvironment: payloadEnvironment!.outputs.plan.indexEnvironmentId
-      payloadIndexJobName: payloadEnvironment!.outputs.plan.jobName
-      payloadEventHub: payloadEventHubs!.outputs.namespaceId
-    } : {})
   }
 }
+
+// 第08章へ引き渡す共用基盤の出力。宛先・送信元設定・秘密は含めない。
+output notificationPlan object = deployCore && !empty(notificationPhase) ? {
+  stem: stem
+  location: location
+  tags: moduleTags.monitor
+  profile: capacityProfile
+  senderSubnetId: network!.outputs.subnetIds.mail
+  mailPrefix: network!.outputs.subnetPrefixes.mail
+  firewallPolicyName: network!.outputs.firewallPolicyName
+  serviceGroupName: svcGroup.name
+  environmentId: certificateEnvironment!.outputs.id
+  registryServer: portalRegistry!.outputs.server
+  registryName: portalRegistry!.outputs.name
+  networkGroupName: nwGroup.name
+  storageAccountName: certificateStorage!.outputs.storageAccountName
+  targets: union({
+    gateway: resourceId(subscription().subscriptionId, nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
+    gatewayPublicHost: gatewayConfig.publicHostName
+    portalPublicHost: portalConfig.publicHostName
+    firewall: network!.outputs.firewallId
+    apim: services!.outputs.serviceResourceIds.apim
+    apimPremium: servicesConfig.apimSkuName == 'Premium'
+    appi: monitoring.outputs.monitoring.appInsightsId
+    workspace: monitoring.outputs.monitoring.workspaceId
+    auditPlatform: auditStorage.collectPlatform.id
+    auditDocument: auditStorage.collectDocumentIntelligence.id
+    auditFoundry: map(monitoring.outputs.additionalStorage, entry => entry.value.id)
+    certificateEnvironment: certificateEnvironment!.outputs.id
+    certificateJobName: certificateJobName
+    regions: union([location, documentIntelligenceLocation], map(foundryAuditCollectors, entry => entry.location))
+    resourceGroups: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
+  }, contains(configuration.network.subnetPrefixes, 'inspection') ? {
+    firewallEnvironment: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
+    firewallJobs: notificationCaJobs
+  } : {}, payloadAuditEnabled ? {
+    payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
+    payloadAppName: payloadEnvironment!.outputs.plan.appName
+    payloadIndexEnvironment: payloadEnvironment!.outputs.plan.indexEnvironmentId
+    payloadIndexJobName: payloadEnvironment!.outputs.plan.jobName
+    payloadEventHub: payloadEventHubs!.outputs.namespaceId
+  } : {})
+} : {}
 
 module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore) {
   name: '${stem}-tls-notifications'
@@ -924,7 +933,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
       '${certificateJobName}': ['tls-check-confirmed', 'tls-version-published']
     }
   }
-  dependsOn: [notificationRuntime]
+  dependsOn: [notificationDomain]
 }
 
 output ingressMonitoringPlan object = deployCore ? {

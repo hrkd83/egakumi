@@ -291,7 +291,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ## 通知メール送信用ACA（`mail`）
 
-[第08章](../setup/08-notification-delivery.md)の `probe`、`standby`、`live` で `NotificationSenderSubnet` に `nsg-<stem>-mail` と `rt-<stem>-mail` を関連付ける。試験専用資源を回収した後も通常の送信経路を維持する。
+`monitoring.notificationSettings` がある場合は、[第05章](../setup/05-build-infra.md#notification-foundation)で `network.subnetPrefixes.mail` に明示した `/27` の `NotificationSenderSubnet` に `nsg-<stem>-mail` と `rt-<stem>-mail` を関連付ける。[8-3](../setup/08-notification-delivery.md#notification-probe)でリンク済みの専用ACSへのFirewall許可を追加する。試験資源の回収後も通常の送信経路を維持する。
 
 | 方向 | 優先度 | 規則 | 接続先と用途 |
 | --- | --- | --- | --- |
@@ -301,7 +301,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 送信 | 326 | `allow-firewall-routed-https-egress` | Internet宛TCP 443をFirewallへ転送。ACA基盤の依存先と専用ACSのホスト名をFirewallで制限 |
 | 受信・送信 | 4096 | `deny-any-ingress`、`deny-any-egress` | それ以外の新規接続を拒否 |
 
-[通知用NSGの正本](../../infra/modules/network/nsg/mail-rules.json) · [Firewallの規則](../reference/architecture/firewall-policy-design.md#rcg-notification-mail)
+[通知用NSGの正本](../../infra/modules/network/nsg/mail-rules.json) · [実行環境のFirewall規則](../reference/architecture/firewall-policy-design.md#rcg-notification-mail) · [専用ACSへのFirewall規則](../reference/architecture/firewall-policy-design.md#rcg-notification-acs)
 
 ## 一時Linuxワーカー（`build`）
 

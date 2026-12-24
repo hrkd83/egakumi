@@ -8,7 +8,7 @@ APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`�
 
 ## 構築｜登録に使う値を確認する
 
-初回構築では、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)を終えてから進みます。第09〜12章で参照する基盤の配備記録は、手動待機への切替後の `state/latest.json` です。[第06章](06-verify-infra.md#verify-infra)の手順で対象環境と各IDを照合します。
+初回構築では、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)を終えてから進みます。第09〜12章で参照する基盤の配備記録は、[第05章](05-build-infra.md)で作成・更新した `state/latest.json` です。[第06章](06-verify-infra.md#verify-infra)の手順で対象環境と各IDを照合します。
 
 | 入力 | 確認元 |
 | --- | --- |
