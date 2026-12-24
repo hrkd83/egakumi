@@ -1,0 +1,39 @@
+name: Publish notification worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and publish reviewed worker files
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository }}-notification-worker
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            printf 'Select the exact default branch to publish the notification worker.\n' >&2
+            exit 1
+          fi
+          context="$(mktemp -d)"
+          install -m 644 apps/notification-worker/Dockerfile "$context/Dockerfile"
+          install -m 644 apps/notification-worker/{worker,delivery,certificates,activity,platform_health}.py "$context/"
+          install -m 644 scripts/operations/firewall_ca_shared.py "$context/"
+          install -m 644 infra/modules/monitoring/{audit-write-failures,apim-gateway-logs-missing,payload-audit-gap,payload-capture-progress,payload-index-failed}.kql "$context/"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --platform linux/amd64 --tag "$IMAGE:$GITHUB_SHA" "$context"
+          docker run --rm --entrypoint python "$IMAGE:$GITHUB_SHA" -B -c "import worker"
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          printf 'notification worker image: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"

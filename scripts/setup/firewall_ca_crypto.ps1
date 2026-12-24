@@ -154,16 +154,18 @@ namespace Egakumi.FirewallCa
             if (notBefore < root.NotBefore.ToUniversalTime())
                 notBefore = root.NotBefore.ToUniversalTime();
 
-            DateTimeOffset notAfter = now.AddDays(ReadInt(input, "validityDays", 730, 366, 36500));
-            DateTimeOffset rootLimit = root.NotAfter.ToUniversalTime().AddSeconds(-1);
-            if (notAfter > rootLimit)
-                notAfter = rootLimit;
-            if (notAfter < now.AddDays(365).AddSeconds(1))
-                throw new CertificateToolException("The root certificate expires too soon to issue a valid intermediate CA.");
+            // X.509 validity is encoded with whole-second precision. Never shorten an
+            // intermediate to fit an expiring root or silently accept a different profile.
+            const int intermediateDays = 730;
+            ReadInt(input, "validityDays", intermediateDays, intermediateDays, intermediateDays);
+            DateTimeOffset issuedAt = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds());
+            DateTimeOffset notAfter = issuedAt.AddDays(intermediateDays);
+            if (notAfter > root.NotAfter.ToUniversalTime().AddSeconds(-1))
+                throw new CertificateToolException("The root cannot cover a full 730-day intermediate CA.");
 
             X509Certificate2 certificate = request.Create(
                 root.SubjectName, signer, notBefore, notAfter, NewSerialNumber());
-            CheckIntermediate(root, certificate, now, 365);
+            CheckIntermediate(root, certificate, issuedAt, intermediateDays);
             return certificate;
         }
 

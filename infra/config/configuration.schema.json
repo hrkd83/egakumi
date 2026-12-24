@@ -93,6 +93,10 @@
     "network": {
       "type": "object",
       "properties": {
+        "firewallRootRotationEnabled": {
+          "type": "boolean",
+          "default": false
+        },
         "apimMonitorEventHubNamespace": {
           "type": "string",
           "minLength": 6,
@@ -773,6 +777,8 @@
             "archiveAfterTierChangeDays": { "type": "integer", "minimum": 1, "maximum": 146000 }
           }
         },
+        "japaneseNotificationsEnabled": { "type": "boolean", "const": false, "description": "閉域での配送経路を確認するまでは標準メールを維持します。" },
+        "notificationSettings": { "$ref": "params.schema.json#/properties/monitoring/properties/notificationSettings" },
         "operatorEmailAddresses": {
           "type": "array",
           "minItems": 1,

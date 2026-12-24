@@ -20,12 +20,14 @@ from uuid import UUID
 if __package__:
     from .firewall_ca_shared import (
         AzureHttp, SLOT_NAMES, SharedStateError, authorization, certificate_entry,
-        rehearsal_is_current, renewal_reason, validate_state,
+        rehearsal_is_current, renewal_reason, validate_state, effective_trust, rotation_time,
+        ROOT_FIELDS, ROOT_OVERLAP, ROOT_RENEWAL_DAYS,
     )
 else:
     from firewall_ca_shared import (
         AzureHttp, SLOT_NAMES, SharedStateError, authorization, certificate_entry,
-        rehearsal_is_current, renewal_reason, validate_state,
+        rehearsal_is_current, renewal_reason, validate_state, effective_trust, rotation_time,
+        ROOT_FIELDS, ROOT_OVERLAP, ROOT_RENEWAL_DAYS,
     )
 
 
@@ -207,6 +209,8 @@ class _ApplyContext:
         self.ids = (policy, trust["firewallId"])
         self.appgw = trust["appGatewayId"]
         self.probe_target = None
+        self.portal_target = None
+        self.gateway_roots = {CERTIFICATE_NAME: trust["rootCaData"]}
         self.root = base64.b64decode(trust["rootCaData"], validate=True)
         if not _same(trust["rootSha256"], hashlib.sha256(self.root).hexdigest()):
             raise ApplyError("The public root differs from the immutable trust fingerprint")
@@ -220,9 +224,14 @@ class _ApplyContext:
         context.load_verify_locations(cadata=self.root)
         return context
 
-    def _arm(self, method, uri, body=None, *, timeout=25):
+    def _arm(self, method, uri, body=None, *, timeout=25, if_match=None):
         try:
             request_headers = {**authorization(self.token(ARM_AUDIENCE)), "Content-Type": "application/json"}
+            if if_match is not None:
+                if (method != "PUT" or uri != f"{ARM_ORIGIN}{self.appgw}?api-version={NETWORK_API}"
+                        or if_match.strip(' W/"') in ("", "*") or "," in if_match):
+                    raise _PolicyWriteNotAccepted("Invalid Gateway precondition")
+                request_headers["If-Match"] = if_match
         except (SharedStateError, KeyError, TypeError, ValueError):
             if method != "PUT":
                 raise
@@ -309,16 +318,17 @@ class _ApplyContext:
         return _json(body, "Key Vault")
 
 
-def _backend_targets(ctx):
-    appgw = ctx.verify_resource(ctx.appgw, NETWORK_API, "Microsoft.Network/applicationGateways", optional=True)
+def _backend_targets(ctx, appgw=None):
+    if appgw is None:
+        appgw = ctx.verify_resource(ctx.appgw, NETWORK_API, "Microsoft.Network/applicationGateways", optional=True)
     if appgw is None or appgw["properties"].get("provisioningState") in {"Creating", "Updating"}:
         return None
     properties = appgw["properties"]
     if properties.get("provisioningState") != "Succeeded":
         raise ApplyError("The owned App Gateway has an unresolved provisioning state")
-    roots = [item["properties"]["data"] for item in properties["trustedRootCertificates"]
-             if item.get("name") == CERTIFICATE_NAME]
-    if roots != [ctx.trust["rootCaData"]]:
+    roots = properties["trustedRootCertificates"]
+    if (len(roots) != len(ctx.gateway_roots)
+            or {r["name"]: r["properties"]["data"] for r in roots} != ctx.gateway_roots):
         raise ApplyError("App Gateway trusts different certificate data")
     targets = {}
     for role in ("apim", "portal"):
@@ -332,7 +342,7 @@ def _backend_targets(ctx):
         if len(pools) != 1 or len(settings) != 1 or len(probes) != 1:
             raise ApplyError("An inspected backend does not have an unambiguous TLS configuration")
         setting, probe = settings[0], probes[0]
-        root_id = f"{ctx.appgw}/trustedRootCertificates/{CERTIFICATE_NAME}".casefold()
+        root_ids = sorted(f"{ctx.appgw}/trustedRootCertificates/{name}".casefold() for name in ctx.gateway_roots)
         if role == "portal":
             path, status_codes = "/api/health", ["200"]
         elif ctx.trust["auditEnabled"]:
@@ -345,15 +355,16 @@ def _backend_targets(ctx):
                 or not setting.get("hostName") or not _same(probe.get("host"), setting["hostName"])
                 or setting.get("pickHostNameFromBackendAddress", False) is not False
                 or not _same(setting.get("probe", {}).get("id"), probe_id)
-                or [item["id"].casefold() for item in setting.get("trustedRootCertificates", [])] != [root_id]
+                or sorted(item["id"].casefold() for item in setting.get("trustedRootCertificates", [])) != root_ids
                 or any(setting.get(key, True) is not True for key in ("validateCertChainAndExpiry", "validateSNI"))):
             raise ApplyError("An inspected backend does not match the trusted HTTPS contract")
         addresses = pools[0]["properties"]["backendAddresses"]
         hosts = {address.get("ipAddress") or address.get("fqdn") for address in addresses}
         if not hosts or None in hosts or len(hosts) != len(addresses):
             raise ApplyError("An inspected backend does not have unambiguous addresses")
-        if role == "apim" and ctx.probe_target is not None:
-            hostname, ip, _, _ = ctx.probe_target
+        target = ctx.probe_target if role == "apim" else ctx.portal_target
+        if target is not None:
+            hostname, ip, _, _ = target
             if hosts != {ip} or not _same(setting.get("hostName"), hostname):
                 raise ApplyError("The configured probe no longer selects the exact App Gateway API backend")
         targets[(pool_id.casefold(), setting_id.casefold())] = hosts
@@ -436,7 +447,7 @@ def _read_slot(ctx, entry, *, minimum_days=0):
     return der, attrs
 
 
-def _probe_address(probe_target, audit_enabled):
+def _probe_address(probe_target, audit_enabled, *, portal=False):
     if probe_target is None:
         return None
     if (not isinstance(probe_target, dict)
@@ -456,6 +467,8 @@ def _probe_address(probe_target, audit_enabled):
     expected = expected_body.encode() if expected_body is not None else None
     host = parsed.hostname
     path = "/__egakumi_audit_health" if audit_enabled else "/status-0123456789abcdef"
+    if portal:
+        path = "/api/health"
     if (parsed.scheme != "https" or not host or port not in (None, 443) or parsed.username is not None
             or parsed.password is not None or parsed.query or parsed.fragment
             or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])", host)
@@ -561,11 +574,23 @@ def _finish(lease, snapshot, state):
     doc = snapshot.document
     changed = {"active": doc["candidate"], "previous": doc["active"]} if state == "rotated" else {}
     active = changed.get("active", doc["active"])
+    rotation = doc.get("rootRotation")
+    if rotation:
+        if rotation["phase"] != "trusted":
+            raise ApplyError("Root trust must have been verified before the Policy switch")
+        if state == "rotated":
+            old = effective_trust(doc, doc["trust"])
+            changed.update(activeRoot=rotation["nextRoot"], rootRotation={
+                **rotation, "phase": "observing", "switchedAt": _utc_now().isoformat(),
+                "oldRoot": {field: old[field] for field in ROOT_FIELDS},
+            })
+        else:
+            changed["rootRotation"] = {**rotation, "phase": "reverting"}
     lease.replace(snapshot, {**doc, **changed, "candidate": None, "candidateRehearsal": None,
                              "pending": None, "request": None,
                              "lastRotation": {"status": state, "utc": _utc_now().isoformat(),
                                               "activeSecretId": active["secretId"]}})
-    return {"status": state}
+    return {"status": "root-observing" if rotation and state == "rotated" else state}
 
 
 def _retire_rehearsal_candidate(ctx, lease, snapshot):
@@ -603,7 +628,7 @@ def _restore(ctx, lease, snapshot, source, desired, rules, backends, old_der, ne
     return _finish(lease, snapshot, "restored")
 
 
-def _run_apply(ctx, lease, snapshot, backends, verify_peer, *, rehearsal=None):
+def _run_apply(ctx, lease, snapshot, backends, verify_peer, *, rehearsal=None, next_ctx=None):
     doc = snapshot.document
     active, candidate = doc["active"], doc["candidate"]
     before = _policy(ctx, *ctx.ids)
@@ -618,11 +643,12 @@ def _run_apply(ctx, lease, snapshot, backends, verify_peer, *, rehearsal=None):
     pending = _receipt(doc, active, candidate, policy_snapshot, backend_snapshot)
     old_der, attributes = _read_slot(ctx, active)
     marker = doc.get("candidateRehearsal")
-    if pending is None:
+    if pending is None and next_ctx is None:
         reason = renewal_reason(doc, attributes, ctx.trust, rehearsal=rehearsal, now=_utc_now())
         if reason is None or (marker is None and reason != "expiry"):
             return {"status": "renewal-not-due"}
-    new_der, _ = _read_slot(ctx, candidate, minimum_days=MINIMUM_CA_DAYS if pending is None else 0)
+    selected = next_ctx or ctx
+    new_der, _ = _read_slot(selected, candidate, minimum_days=MINIMUM_CA_DAYS if pending is None else 0)
     if pending is None:
         if not _expect_policy(before, source, rules, _etag(before)):
             raise ApplyError("The live Policy does not match the committed active slot")
@@ -658,14 +684,170 @@ def _run_apply(ctx, lease, snapshot, backends, verify_peer, *, rehearsal=None):
     elif not _expect_policy(before, desired, rules, pending["candidateEtag"]):
         raise ApplyError("The observed candidate changed while rotation was interrupted")
     try:
-        _wait_live(ctx, lease, backends, new_der, old_der, verify_peer, propagation=True)
+        _wait_live(selected, lease, backends, new_der, old_der, verify_peer, propagation=True)
     except ApplyError:
         return _restore(ctx, lease, snapshot, source, desired, rules, backends, old_der, new_der, verify_peer)
-    actual_der, _ = _read_slot(ctx, candidate)
+    actual_der, _ = _read_slot(selected, candidate)
     if (actual_der != new_der or _backend_targets(ctx) != backends
             or not _expect_policy(_policy(ctx, *ctx.ids), desired, rules, pending["candidateEtag"])):
         raise ApplyError("The chosen Policy or certificate changed before the shared record could be committed")
     return _finish(lease, snapshot, "rotated")
+
+
+def _gateway_body(resource):
+    """Preserve writable settings, including WAF bindings and rewrite rules, in memory only."""
+    if __package__:
+        from deployment.helpers.gateway_payload import writable_gateway
+    else:
+        from gateway_payload import writable_gateway
+    body = writable_gateway(resource)
+    identity = body["identity"]
+    if identity["type"] != "UserAssigned" or len(identity["userAssignedIdentities"]) != 1:
+        raise ApplyError("Unexpected Gateway certificate identity")
+    props = body["properties"]
+    for collection in props.values():
+        if not isinstance(collection, list):
+            continue
+        for item in collection:
+            if not isinstance(item, dict) or "properties" not in item:
+                continue
+            for key in ("id", "etag", "type"):
+                item.pop(key, None)
+    for cert in props["sslCertificates"]:
+        if not cert["properties"].get("keyVaultSecretId"):
+            raise ApplyError("Gateway TLS certificates must use Key Vault references")
+    return body
+
+
+def _owned_gateway(ctx):
+    gw = ctx.verify_resource(ctx.appgw, NETWORK_API, "Microsoft.Network/applicationGateways")
+    if (not _same(gw.get("location"), ctx.trust["location"])
+            or any(gw.get("tags", {}).get(tag) != ctx.trust[key] for tag, key in
+                   (("azd-product", "productName"), ("azd-env-name", "environmentName")))
+            or len(gw["properties"]["backendHttpSettingsCollection"]) != 2):
+        raise ApplyError("The Gateway ownership or backend configuration changed")
+    _etag(gw)
+    return gw
+
+
+def _gateway_update(ctx, before, roots):
+    desired = _gateway_body(before)
+    props = desired["properties"]
+    props["trustedRootCertificates"] = [
+        {"name": name, "properties": {"data": data}} for name, data in roots.items()]
+    for setting in props["backendHttpSettingsCollection"]:
+        setting["properties"]["trustedRootCertificates"] = [
+            {"id": f"{ctx.appgw}/trustedRootCertificates/{name}"} for name in roots]
+    return desired
+
+
+def _checked_today(requests, doc, current_time):
+    switched = rotation_time(doc["rootRotation"]["switchedAt"])
+    if current_time - switched < ROOT_OVERLAP or requests is None:
+        return False
+    record = requests.read(missing_ok=True)
+    if record is None:
+        return False
+    check = record.document
+    if (not isinstance(check, dict) or set(check) != {"rootCheck", "activeSecretId", "checkedAt"}
+            or check.get("rootCheck") != doc["activeRoot"]["rootSha256"]
+            or check.get("activeSecretId") != doc["active"]["secretId"]):
+        return False
+    checked = rotation_time(check.get("checkedAt"))
+    jst = timezone(timedelta(hours=9))
+    return (switched < checked <= current_time and current_time - checked <= timedelta(days=1)
+            and checked.astimezone(jst).date() > switched.astimezone(jst).date())
+
+
+def _change_roots(ctx, lease, snapshot, peer, before_roots, after_roots, phase):
+    """Submit once. A later execution must observe the exact result, even after a lost response."""
+    doc = snapshot.document
+    rotation = doc["rootRotation"]
+    receipt = rotation.get("gatewayWrite")
+    gw = _owned_gateway(ctx)
+    if gw["properties"]["provisioningState"] in ("Creating", "Updating"):
+        return {"status": "root-waiting-for-gateway"}
+    ctx.gateway_roots = after_roots if receipt else before_roots
+    if receipt and _fingerprint(_gateway_body(gw)) != receipt["after"]:
+        raise ApplyError("The Gateway update remains uncertain. Do not replay it")
+    targets = _backend_targets(ctx, gw)
+    policy = _policy(ctx, *ctx.ids)
+    if not targets or not _healthy_policy(policy) or not _same(_pin(policy), doc["active"]["secretId"]):
+        raise ApplyError("Root trust requires the confirmed active Firewall Policy")
+    active, _ = _read_slot(ctx, doc["active"])
+    _wait_live(ctx, lease, targets, active, b"", peer)
+    observed = _owned_gateway(ctx)
+    if (_etag(gw) != _etag(observed) or _gateway_body(gw) != _gateway_body(observed)
+            or _backend_targets(ctx, observed) != targets or not _expect_policy(
+                _policy(ctx, *ctx.ids), _update_body(policy), _rule_ids(policy), _etag(policy))):
+        raise ApplyError("The Gateway or Firewall Policy changed during the chain checks")
+    lease.verify_held()
+    if receipt:
+        updated = {**doc}
+        if phase == "retiring":
+            del updated["rootRotation"]
+            updated["lastRootRotation"] = {"status": "completed", "utc": _utc_now().isoformat()}
+            outcome = "completed"
+        else:
+            outcome = "trusted" if phase == "installing" else "restored"
+            updated["rootRotation"] = {**rotation, "phase": outcome}
+            del updated["rootRotation"]["gatewayWrite"]
+        lease.replace(snapshot, updated)
+        return {"status": "root-" + outcome}
+    desired = _gateway_update(ctx, gw, after_roots)
+    receipt = {"before": _fingerprint(_gateway_body(gw)), "after": _fingerprint(desired)}
+    pending = {**rotation, "phase": phase, "gatewayWrite": receipt}
+    saved = lease.replace(snapshot, {**doc, "rootRotation": pending})
+    lease.verify_held()
+    try:
+        response = ctx._arm("PUT", f"{ARM_ORIGIN}{ctx.appgw}?api-version={NETWORK_API}", desired, if_match=_etag(gw))
+        if response["statusCode"] in (401, 403, 412, 429):
+            raise _PolicyWriteNotAccepted("The Gateway update was rejected")
+    except _PolicyWriteNotAccepted:
+        lease.replace(saved, doc)
+        raise
+    if response["statusCode"] not in (200, 201, 202):
+        raise ApplyError("The Gateway update has no confirmed result")
+    return {"status": "root-" + phase}
+
+
+def _rotate_root(ctx, lease, snapshot, requests, peer, verify_root):
+    doc = snapshot.document
+    rotation = doc["rootRotation"]
+    phase = rotation["phase"]
+    if phase in ("creating", "key-created", "issued", "restored"):
+        return {"status": "root-" + phase}
+    if verify_root is None:
+        raise ApplyError("The pinned root key must be independently confirmed")
+    nxt = rotation["nextRoot"]
+    old = rotation.get("oldRoot", ctx.trust)
+    original = {CERTIFICATE_NAME: old["rootCaData"]}
+    dual = {**original, CERTIFICATE_NAME + "-next": nxt["rootCaData"]}
+    if phase in ("reverting", "rollback"):
+        return _change_roots(ctx, lease, snapshot, peer, dual, original, "rollback")
+    if phase in ("observing", "retiring"):
+        if phase == "observing" and not _checked_today(requests, doc, _utc_now()):
+            return {"status": "root-observing"}
+        active, _ = _read_slot(ctx, doc["active"])
+        verify_root(ctx.trust, active)
+        return _change_roots(ctx, lease, snapshot, peer, dual, {CERTIFICATE_NAME: nxt["rootCaData"]}, "retiring")
+    selected = _ApplyContext({**ctx.trust, **nxt}, ctx.token, ctx.http)
+    selected.probe_target, selected.portal_target = ctx.probe_target, ctx.portal_target
+    new_der, _ = _read_slot(selected, doc["candidate"], minimum_days=0 if doc["pending"] else MINIMUM_CA_DAYS)
+    verify_root(selected.trust, new_der)
+    if not doc["pending"]:
+        expiry = datetime.fromtimestamp(ssl.cert_time_to_seconds(ctx.ssl_context().get_ca_certs()[0]["notAfter"]),
+                                        timezone.utc)
+        remaining = expiry - _utc_now()
+        if not timedelta(0) < remaining <= timedelta(days=ROOT_RENEWAL_DAYS):
+            raise ApplyError("Root rotation is outside the permitted renewal window")
+    if phase in ("staged", "installing"):
+        return _change_roots(ctx, lease, snapshot, peer, original, dual, "installing")
+    ctx.gateway_roots = selected.gateway_roots = dual
+    targets = _backend_targets(ctx, _owned_gateway(ctx))
+    if targets is None:
+        return {"status": "root-waiting-for-gateway"}
+    return _run_apply(ctx, lease, snapshot, targets, peer, next_ctx=selected)
 
 
 def require_live_active_policy(expected_trust, active, *, token, http=None):
@@ -698,23 +880,35 @@ def require_live_active_policy(expected_trust, active, *, token, http=None):
         raise ApplyError("The active certificate could not be verified against the live Policy") from None
 
 
-def apply_candidate(state, expected_trust, *, token, probe_target=None, rehearsal=None, http=None, verify_peer=None):
+def apply_candidate(state, expected_trust, *, token, probe_target=None, rehearsal=None, http=None, verify_peer=None,
+                    root_enabled=False, requests=None, verify_root=None):
     """Apply one staged candidate under the shared lease, without replaying unknown writes."""
     try:
         initial = validate_state(state.read().document, expected_trust)
-        if initial["active"] is None or initial["candidate"] is None:
+        if initial["active"] is None or (initial["candidate"] is None and not initial.get("rootRotation")):
             return {"status": "idle"}
-        ctx = _ApplyContext(expected_trust, token, http or AzureHttp())
         target = _probe_address(probe_target, expected_trust["auditEnabled"])
-        ctx.probe_target = target
         if verify_peer is None and target is None and initial.get("candidateRehearsal") is None:
             return {"status": "waiting-for-inspected-probe"}
         peer = verify_peer or (lambda context, selected, excluded: _probe_peer(context, selected, excluded, target))
         with state.lease() as lease:
             snapshot = lease.read()
             doc = validate_state(snapshot.document, expected_trust)
-            if doc["active"] is None or doc["candidate"] is None:
+            if doc["active"] is None or (doc["candidate"] is None and not doc.get("rootRotation")):
                 return {"status": "idle"}
+            ctx = _ApplyContext(effective_trust(doc, expected_trust), token, http or AzureHttp())
+            ctx.probe_target = target
+            if doc.get("rootRotation"):
+                if not root_enabled:
+                    raise ApplyError("Root rotation is disabled while a transition is pending")
+                ctx.portal_target = _probe_address((probe_target or {}).get("portal"), False, portal=True)
+                if verify_peer is None:
+                    if target is None or ctx.portal_target is None:
+                        return {"status": "waiting-for-inspected-probe"}
+                    def peer(context, selected, excluded):
+                        return all(_probe_peer(context, selected, excluded, endpoint)
+                                   for endpoint in (target, ctx.portal_target))
+                return _rotate_root(ctx, lease, snapshot, requests, peer, verify_root)
             marker = doc.get("candidateRehearsal")
             if doc["pending"] is None and marker is not None and not rehearsal_is_current(
                 expected_trust, rehearsal, marker,

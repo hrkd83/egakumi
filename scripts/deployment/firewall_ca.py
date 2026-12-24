@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass
 from hashlib import sha256
 import ipaddress
 import json
 import re
+import ssl
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -19,6 +21,7 @@ from .helpers.key_vault_naming import intermediate_ca_vault_name, root_ca_vault_
 from .helpers.portal_gateway import gateway_id
 from .helpers.subnet_names import subnet_resource_id
 from .helpers.tags import resource_tags
+from .helpers.waf_names import POLICY_KEYS, policy_id
 
 GROUP_API = "2022-09-01"
 DEPLOYMENT_API = "2022-09-01"
@@ -32,7 +35,21 @@ ARTIFACT = "ghcr.io/hrkd83/egakumi-firewall-ca"
 WORKER_IMAGE_DIGEST = "sha256:29b7e7e11e4ee38b2bb7c436904fcdf20ef9f72525e69e03cc12bb89cac319d2"
 
 
-def selected_image():
+# A released image must be explicitly reviewed and pinned before enabling its additional permissions.
+ROOT_ROTATION_DIGESTS: frozenset[str] = frozenset()
+
+
+def _rotation_enabled(config, digest):
+    enabled = config.get("network", {}).get("firewallRootRotationEnabled", False)
+    if type(enabled) is not bool:
+        raise DeploymentError("network.firewallRootRotationEnabled must be a boolean")
+    if enabled and (digest != WORKER_IMAGE_DIGEST or digest not in ROOT_ROTATION_DIGESTS):
+        raise DeploymentError("Root rotation requires an approved Firewall CA job image digest")
+    return enabled
+
+
+def selected_image(config=None):
+    _rotation_enabled(config or {}, WORKER_IMAGE_DIGEST)
     return f"{ARTIFACT}@{WORKER_IMAGE_DIGEST}", WORKER_IMAGE_DIGEST
 
 
@@ -53,6 +70,24 @@ def _deployment_outputs(properties):
     ):
         raise DeploymentError("Firewall CA deployment returned invalid outputs")
     return {key: output["value"] for key, output in outputs.items()}
+
+
+@dataclass(frozen=True, repr=False)
+class _FailedRenewal:
+    parameters: dict
+
+    def require_matching_inputs(self, expected):
+        # ARM omits secure values. Rebuild caTrust only from the validated initial receipt.
+        saved = self.parameters
+        if (set(saved) - {"caTrust"} != set(expected) - {"caTrust"}
+                or any(not isinstance(item, dict) for item in saved.values())):
+            raise DeploymentError("Cannot confirm the failed Firewall CA renewal parameters")
+        for name, item in saved.items():
+            if name == "caTrust" and "value" not in item and str(item.get("type")).casefold() == "secureobject":
+                continue
+            if ("value" not in item or type(item["value"]) is not type(expected[name])
+                    or item["value"] != expected[name]):
+                raise DeploymentError("The failed Firewall CA renewal used different parameters")
 
 
 class FirewallCa:
@@ -99,12 +134,19 @@ class FirewallCa:
 
     def _deployment(self, name, *, subscription=False):
         scope = self.subscription_id if subscription else self.group_id
-        item = self._arm("GET", f"{scope}/providers/Microsoft.Resources/deployments/{name}",
-                         DEPLOYMENT_API, ok=(200, 404))
+        resource = f"{scope}/providers/Microsoft.Resources/deployments/{name}"
+        item = self._arm("GET", resource, DEPLOYMENT_API, ok=(200, 404))
         if item["statusCode"] == 404:
             return None
         properties = item.get("properties", {})
         if properties.get("provisioningState") != "Succeeded":
+            if name == "firewall-ca-renewal":
+                if (properties.get("provisioningState") in ("Failed", "Canceled")
+                        and str(item.get("id")).casefold() == resource.casefold()
+                        and properties.get("mode") == "Incremental"
+                        and isinstance(properties.get("parameters"), dict)):
+                    return _FailedRenewal(properties["parameters"])
+                raise DeploymentError("The existing Firewall CA runtime deployment is unresolved")
             return None
         return _deployment_outputs(properties)
 
@@ -161,18 +203,26 @@ class FirewallCa:
             raise DeploymentError("Firewall CA dependencies do not match the shared environment resources")
         return {key: dependencies[key] for key in expected} | {"idResourceGroup": self.id_group}
 
-    def _runtime(self, dependencies, name, phase, image, trust, *, nonce="", probe=None, rehearsal=None):
-        return self._deploy(name, "runtime.bicep",
-                            **self._shared_arguments(dependencies),
-                            location=self.config["location"], resourceStem=self.stem, ownershipTags=self.tags,
-                            phase=phase, workerImage=image, caTrust=trust, bootstrapNonce=nonce,
-                            firewallPolicyResourceId=self.policy_id, firewallResourceId=self.firewall_id,
-                            appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {},
-                            rehearsal=rehearsal or {},
-                            operationsActionGroupResourceId=(
-                                f"{self.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.stem}-ops"
-                                if phase == "runtime" else ""
-                            ))
+    def _runtime(self, dependencies, name, phase, image, trust, **options):
+        params = self._runtime_inputs(dependencies, phase, image, trust, **options)
+        return self._deploy(name, "runtime.bicep", **params)
+
+    def _runtime_inputs(self, dependencies, phase, image, trust, *, nonce="", probe=None, rehearsal=None,
+                        gateway_waf_policies=()):
+        rotate = phase == "runtime" and _rotation_enabled(self.config, image.rsplit("@", 1)[-1])
+        return dict(
+            **self._shared_arguments(dependencies),
+            location=self.config["location"], resourceStem=self.stem, ownershipTags=self.tags,
+            phase=phase, workerImage=image, caTrust=trust, bootstrapNonce=nonce,
+            firewallPolicyResourceId=self.policy_id, firewallResourceId=self.firewall_id,
+            appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {}, rehearsal=rehearsal or {},
+            rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [],
+            japaneseNotificationsEnabled=(phase == "runtime" and
+                self.config.get("monitoring", {}).get("japaneseNotificationsEnabled", False)),
+            operationsActionGroupResourceId=(
+                f"{self.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.stem}-ops"
+                if phase == "runtime" else ""
+            ))
 
     def _registry_properties(self, dependencies):
         registry_id = self._shared_arguments(dependencies)["certificateRegistryId"]
@@ -366,8 +416,9 @@ class FirewallCa:
             existingRouteTableNames=[name for name in (f"rt-{self.stem}-inspection",) if existing("routeTables", name)],
         )["dependencies"]
 
-    def prepare(self, image, diagnostics):
+    def prepare(self, image, diagnostics, *, initial_role_retry=None):
         source, digest = image
+        previous_runtime = self._renewal_receipt(digest)
         if not self._get_group():
             raise DeploymentError("Create the shared resource groups before Firewall CA provisioning")
         dependencies = self._prerequisites(diagnostics)
@@ -384,6 +435,8 @@ class FirewallCa:
             raise DeploymentError(str(error)) from None
         previous = self._deployment(INITIAL_REFERENCE)
         if previous is None or "trust" not in previous["reference"]:
+            if previous_runtime is not None:
+                raise DeploymentError("Initial trust cannot be recreated for an existing Firewall CA runtime")
             self._deploy("firewall-ca-private-links", "private-endpoints.bicep", group=self.nw_group,
                          resourceStem=self.stem, location=self.config["location"], ownershipTags={**self.tags, "module": "nw"},
                          rootVaultResourceId=bootstrap["rootVaultResourceId"],
@@ -409,13 +462,135 @@ class FirewallCa:
         self._cleanup_bootstrap(bootstrap)
         policy = self._arm("GET", self.policy_id, NETWORK_API, ok=(200, 404))
         create = policy["statusCode"] == 404
-        if create and self._deployment("firewall-ca-renewal") is not None:
+        if create and previous_runtime is not None:
             raise DeploymentError("The CA state belongs to a previously provisioned Firewall. Preserve it and use a new deployment environment.")
         if not create:
-            self._live_pin(policy, seed)
-        return {"managedIdentityResourceId": seed["firewallIdentityResourceId"], "rootCaData": trust["rootCaData"],
+            active = self._live_pin(policy, seed)
+        public_root = self.ingress_root(trust["rootCaData"], allow_new=previous_runtime is None,
+                                        initial_role_retry=initial_role_retry)
+        return {"managedIdentityResourceId": seed["firewallIdentityResourceId"], "rootCaData": public_root,
                 "intermediateCaSecretId": active["secretId"], "intermediateCaName": SLOT_NAMES[active["slot"]],
                 "createPolicy": create}
+
+    def _renewal_receipt(self, digest, *, resume=False):
+        rotate = _rotation_enabled(self.config, digest)
+        previous = self._deployment("firewall-ca-renewal")
+        if isinstance(previous, _FailedRenewal):
+            if not resume:
+                raise DeploymentError("Resume the failed Firewall CA runtime with finish-firewall-ca")
+            return previous
+        if previous and previous.get("rootRotationActive") and not rotate:
+            raise DeploymentError("Confirm the live CA generation and retire the additional IAM grants before disabling root rotation")
+        return previous
+
+    def _owned_gateway(self, *, allow_new=False, initial_role_retry=None):
+        gateway = self._arm("GET", self.app_gateway_id, NETWORK_API, ok=(200, 404))
+        if allow_new and gateway["statusCode"] == 404:
+            return None
+        status = gateway.get("properties", {}).get("provisioningState")
+        if (str(gateway.get("id")).casefold() != self.app_gateway_id.casefold()
+                or str(gateway.get("type")).casefold() != "microsoft.network/applicationgateways"
+                or str(gateway.get("location")).casefold() != self.config["location"].casefold()
+                or any((gateway.get("tags") or {}).get(key) != self.tags[key] for key in ("azd-product", "azd-env-name"))
+                or (status != "Succeeded" and not (status == "Failed" and allow_new and initial_role_retry))):
+            raise DeploymentError("The existing gateway ownership or readiness cannot be confirmed")
+        if status == "Failed":
+            identity = self.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + self.stem + "-certificate"
+            assigned = gateway.get("identity", {}).get("userAssignedIdentities") or {}
+            certificates = gateway["properties"].get("sslCertificates") or []
+            if (str(initial_role_retry.get("certificateIdentityId")).casefold() != identity.casefold()
+                    or {key.casefold() for key in assigned} != {identity.casefold()}
+                    or not initial_role_retry.get("keyVaultCertificateSecretId")
+                    or len(certificates) != 1
+                    or certificates[0].get("properties", {}).get("keyVaultSecretId")
+                    != initial_role_retry["keyVaultCertificateSecretId"]):
+                raise DeploymentError("The failed initial Gateway certificate binding is unconfirmed")
+        return gateway
+
+    def ingress_root(self, prepared_root, *, allow_new=None, initial_role_retry=None):
+        """Preserve the live single root, including on retries with old generated parameters."""
+        if allow_new is None:
+            allow_new = self._renewal_receipt(WORKER_IMAGE_DIGEST) is None
+        gateway = self._owned_gateway(allow_new=allow_new, initial_role_retry=initial_role_retry)
+        if gateway is None:
+            return prepared_root
+        current = self._gateway_root(gateway)
+        if gateway["properties"]["provisioningState"] == "Failed" and current != prepared_root:
+            raise DeploymentError("The failed initial Gateway does not trust the prepared root")
+        return current
+
+    def _gateway_root(self, gateway):
+        expected = (self.app_gateway_id + "/trustedRootCertificates/firewall-inspection-root").casefold()
+        try:
+            props = gateway["properties"]
+            root, = props["trustedRootCertificates"]
+            data = root["properties"]["data"]
+            if (root["name"] != "firewall-inspection-root" or root["id"].casefold() != expected
+                    or root["properties"].get("keyVaultSecretId") or not isinstance(data, str)):
+                raise ValueError()
+            der = base64.b64decode(data, validate=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_verify_locations(cadata=der)
+            if (not der or context.get_ca_certs(binary_form=True) != [der]
+                    or base64.b64encode(der).decode("ascii") != data):
+                raise ValueError()
+            settings = props["backendHttpSettingsCollection"]
+            if sorted(item["name"] for item in settings) != ["behttp-apim", "behttp-portal"]:
+                raise ValueError()
+            for item in settings:
+                backend = item["properties"]
+                if (backend.get("protocol") != "Https" or backend.get("port") != 443
+                        or any(backend.get(k, True) is not True for k in ("validateCertChainAndExpiry", "validateSNI"))
+                        or [ref["id"].casefold() for ref in backend["trustedRootCertificates"]] != [expected]):
+                    raise ValueError()
+        except (KeyError, AttributeError, TypeError, OSError, ValueError):
+            raise DeploymentError("Cannot redeploy during a root transition or with unconfirmed gateway trust") from None
+        return data
+
+    def _gateway_waf_policies(self, plan):
+        """Only previously attached, locally owned WAF policies may receive linked-resource permissions."""
+        expected_identity = self.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + self.stem + "-certificate"
+        expected_ip = self.nw + "/providers/Microsoft.Network/publicIPAddresses/pip-agw-" + self.stem
+        expected_subnet = subnet_resource_id(self.config, "agw")
+        gateway = self._owned_gateway()
+        self._gateway_root(gateway)
+        props = gateway["properties"]
+        try:
+            ip_config, = props["gatewayIPConfigurations"]
+            frontend, = props["frontendIPConfigurations"]
+            if (set(k.casefold() for k in gateway["identity"]["userAssignedIdentities"]) != {expected_identity.casefold()}
+                    or ip_config["properties"]["subnet"]["id"].casefold() != expected_subnet.casefold()
+                    or frontend["properties"]["publicIPAddress"]["id"].casefold() != expected_ip.casefold()
+                    or any(plan[name].casefold() != value.casefold() for name, value in (
+                        ("subnetId", expected_subnet), ("publicIpId", expected_ip), ("certificateIdentityId", expected_identity)))):
+                raise ValueError()
+            portal, = (item["properties"] for item in props["backendHttpSettingsCollection"]
+                       if item["name"] == "behttp-portal")
+            pool, = (item["properties"] for item in props["backendAddressPools"] if item["name"] == "bepool-portal")
+            peer, = pool["backendAddresses"]
+            if (portal["hostName"].casefold() != plan["portalBackendHost"].casefold()
+                    or peer["ipAddress"] != plan["portalBackendIp"]):
+                raise ValueError()
+            ids = (policy_id(self.config, key) for key in POLICY_KEYS)
+            allowed = {identifier.casefold(): identifier.rsplit("/", 1)[1] for identifier in ids}
+            policies = set()
+
+            def collect(value):
+                if isinstance(value, list):
+                    for child in value:
+                        collect(child)
+                elif isinstance(value, dict):
+                    if "firewallPolicy" in value:
+                        policies.add(allowed[value["firewallPolicy"]["id"].casefold()])
+                    for child in value.values():
+                        collect(child)
+
+            collect(props)
+            if (plan["skuName"] == "WAF_v2") != bool(policies):
+                raise ValueError()
+        except (KeyError, AttributeError, TypeError, ValueError):
+            raise DeploymentError("Unexpected Gateway identity, subnet, frontend IP, Portal or WAF binding") from None
+        return sorted(policies)
 
     def _live_pin(self, policy, seed):
         props = policy["properties"]
@@ -429,6 +604,7 @@ class FirewallCa:
                 or not slot or not re.fullmatch(re.escape(f"{url}/secrets/{SLOT_NAMES[slot]}/") + r"[0-9a-f]{32}",
                                                 ca.get("keyVaultSecretId", ""))):
             raise DeploymentError("The existing live Firewall Policy does not use the owned A/B CA")
+        return {"slot": slot, "secretId": ca["keyVaultSecretId"]}
 
     def _cleanup_bootstrap(self, bootstrap):
         ready = self._deployment("firewall-ca-first-job")
@@ -469,9 +645,12 @@ class FirewallCa:
         raise DeploymentError("Firewall CA resource deletion could not be confirmed")
 
     def deploy_renewal(self, image, outputs):
+        rotate = _rotation_enabled(self.config, image[1])
+        previous_runtime = self._renewal_receipt(image[1], resume=True)
         bootstrap = self._deployment("firewall-ca-bootstrap")
         dependencies = self._prerequisites()
-        self._verify_shared_services(dependencies)
+        if not isinstance(previous_runtime, _FailedRenewal):
+            self._verify_shared_services(dependencies)
         reference = self._deployment(INITIAL_REFERENCE)
         if not bootstrap or not reference:
             raise DeploymentError("Initial Firewall CA setup is required before deploying renewal")
@@ -489,17 +668,43 @@ class FirewallCa:
                 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", host)
                 or ipaddress.IPv4Address(ip) not in backend_network):
             raise DeploymentError("Firewall CA probe is outside the expected private backend")
+        portal_probe = {}
+        gateway_waf_policies = []
+        if rotate:
+            portal_host, portal_ip = plan["portalBackendHost"], plan["portalBackendIp"]
+            portal_network = ipaddress.IPv4Network(subnets["portal"])
+            if (not isinstance(portal_host, str) or len(portal_host) > 253
+                    or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", portal_host)
+                    or ipaddress.IPv4Address(portal_ip) not in portal_network):
+                raise DeploymentError("Firewall CA Portal probe is outside the expected private backend")
+            portal_probe = {"host": portal_host, "ip": portal_ip}
+            gateway_waf_policies = self._gateway_waf_policies(plan)
         firewall = self._arm("GET", self.firewall_id, NETWORK_API)
         firewall_ip, = (item["properties"]["privateIPAddress"] for item in firewall["properties"]["ipConfigurations"])
+        probe = {"url": "https://" + host + path, "ip": ip, "subnetPrefix": str(backend_network),
+                 "expectedBody": "" if trust["auditEnabled"] else None}
+        if rotate:
+            probe["portal"] = {"url": "https://" + portal_host + "/api/health",
+                               "ip": portal_ip, "subnetPrefix": str(portal_network)}
+        image_ref = f"{bootstrap['registryLoginServer']}/firewall-ca@{image[1]}"
+        if isinstance(previous_runtime, _FailedRenewal):
+            if not self._get_group():
+                raise DeploymentError("Cannot resume Firewall CA renewal without the owned service group")
+            if not rotate:
+                self._gateway_root(self._owned_gateway())
+            previous_runtime.require_matching_inputs(self._runtime_inputs(
+                dependencies, "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
+                gateway_waf_policies=gateway_waf_policies))
+            self._verify_shared_services(dependencies)
+            previous_runtime = None  # A failed deployment does not prove that its image is present.
         self._deploy("firewall-ca-probe", "probe.bicep", group=self.nw_group,
                      firewallPolicyId=self.policy_id, firewallIp=firewall_ip,
                      workerRouteTableId=dependencies["workerRouteTableResourceId"],
                      workerNsgId=dependencies["workerNetworkSecurityGroupResourceId"],
-                     workerSubnetPrefix=dependencies["workerSubnetPrefix"], probeIp=ip, probeHost=host, probePath=path)
-        probe = {"url": "https://" + host + path, "ip": ip, "subnetPrefix": str(backend_network),
-                 "expectedBody": "" if trust["auditEnabled"] else None}
-        known = (self._deployment("firewall-ca-renewal"), self._deployment("firewall-ca-first-job"))
-        image_ref = f"{bootstrap['registryLoginServer']}/firewall-ca@{image[1]}"
+                     workerSubnetPrefix=dependencies["workerSubnetPrefix"], probeIp=ip, probeHost=host, probePath=path,
+                     portalProbe=portal_probe)
+        known = (previous_runtime, self._deployment("firewall-ca-first-job"))
         if not any(item and item.get("image") == image_ref for item in known):
             image_ref = self._import(dependencies, *image)
-        self._runtime(dependencies, "firewall-ca-renewal", "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal)
+        self._runtime(dependencies, "firewall-ca-renewal", "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
+                      gateway_waf_policies=gateway_waf_policies)

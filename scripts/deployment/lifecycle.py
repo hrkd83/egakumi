@@ -191,7 +191,8 @@ def require_core_appgw_ready(config, transport):
                 or (gateway.get("tags") or {}).get("azd-product") != config["productName"]
                 or gateway.get("properties", {}).get("provisioningState") not in ("Creating", "Updating", "Failed")):
             raise
-        return {"newGateway": True, "certificateReleasePending": True}
+        return {"newGateway": True, "certificateReleasePending": True,
+                "initialRoleRetry": _initial_gateway_retry(config, observed, plan, monitoring)}
 
 
 def require_certificate_registry_ready(config, transport):
@@ -218,13 +219,14 @@ def require_certificate_registry_ready(config, transport):
         raise DeploymentError(str(error)) from None
 
 
-def verify_core_network_before_deployment(config: dict, transport) -> None:
+def verify_core_network_before_deployment(config: dict, transport) -> dict | None:
     """App GatewayのHTTPS構成と既存の固定NSGを確認する。"""
-    require_core_appgw_ready(config, transport)
+    gateway = require_core_appgw_ready(config, transport)
     try:
         verify_fixed_nsg_before_deployment(config, transport)
     except FixedNsgError as error:
         raise DeploymentError(str(error)) from None
+    return gateway.get("initialRoleRetry")
 
 
 def verify_core_network_after_deployment(config: dict, transport) -> None:
@@ -460,6 +462,8 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
               "existingApimCustomProperties": copy.deepcopy(existing_apim_custom_properties or {}),
               "existingPortalApp": existing_portal_app,
               "existingWorkspaceDataCollectionRuleResourceId": existing_workspace_privacy_dcr_id}
+    if config["monitoring"].get("notificationSettings"):
+        values["notificationSettings"] = copy.deepcopy(config["monitoring"]["notificationSettings"])
     return arm_parameter_document(values)
 
 
@@ -847,7 +851,11 @@ def register_providers(config: dict) -> dict:
 
     # Provider登録の待機上限であり、環境の寿命や自動撤去を制御する時間ではない。
     deadline = time.monotonic() + 1800
-    initial = {namespace: provider_state(namespace, "provider-show") for namespace in PROVIDERS}
+    required = PROVIDERS
+    settings = config.get("monitoring", {}).get("notificationSettings", {})
+    if settings.get("phase") in ("prepare", "link"):
+        required += ("Microsoft.Communication",)
+    initial = {namespace: provider_state(namespace, "provider-show") for namespace in required}
     pending = {namespace: state for namespace, state in initial.items() if state != "Registered"}
     requested = []
     while pending:
@@ -864,7 +872,7 @@ def register_providers(config: dict) -> dict:
             time.sleep(10)
     ensure_host_encryption(config)
     return {"initialStates": initial, "registrationRequested": requested,
-            "verifiedRegistered": list(PROVIDERS),
+            "verifiedRegistered": list(required),
             "hostEncryptionPrepared": True}
 
 
@@ -1327,7 +1335,7 @@ def _preprovision(config: dict) -> None:
     if same_environment and state.get("outputs", {}).get("auditEvidence"):
         raise DeploymentError("Use a new environment for the standard audit deployment. Preserve the previous deployment and its retained evidence.")
     local_preflight(config)
-    firewall_ca_image = selected_firewall_ca_image()
+    firewall_ca_image = selected_firewall_ca_image(config)
     # 第2段階: ログイン先・固定名・残り利用枠を読取で確認する。
     # 誤ったテナントや不足した利用枠へ構築を開始しない。
     azure_preflight(config)
@@ -1447,9 +1455,10 @@ def _preprovision(config: dict) -> None:
     configure_app_insights_cap(config, outputs)
     # 第5段階: 最後にコア構築用のsecure入力を生成する。通常のazd provisionへ
     # 引き渡し、成功後またはhook失敗時にこの生成ファイルを回収する。
-    verify_core_network_before_deployment(config, transport)
+    initial_role_retry = verify_core_network_before_deployment(config, transport)
     core_diagnostics = prepare_diagnostic_settings(config, transport, "core")
-    secrets["firewallTlsInspection"] = _firewall_ca(config, transport).prepare(firewall_ca_image, core_diagnostics)
+    secrets["firewallTlsInspection"] = _firewall_ca(config, transport).prepare(
+        firewall_ca_image, core_diagnostics, initial_role_retry=initial_role_retry)
     existing_nsg_names = discover_existing_network_security_groups(config, transport)
     existing_routes = discover_existing_route_table_routes(config, transport)
     existing_apim_custom_properties = {}
@@ -1504,6 +1513,20 @@ def public_ingress_deployment_id(config):
             f"{config['resourceStem']}-public-ingress")
 
 
+def _initial_gateway_retry(config, deployment, plan, monitoring):
+    """Only the original, owned request may retry a failed initial certificate role assignment."""
+    props = deployment.get("properties", {})
+    saved = props.get("parameters") or {}
+    if (str(deployment.get("id")).casefold() == public_ingress_deployment_id(config).casefold()
+            and (deployment.get("tags") or {}).get("azd-env-name") == config["environmentName"]
+            and props.get("provisioningState") == "Failed" and props.get("mode") == "Incremental"
+            and waiting_for_appgw_certificate_role(props.get("error"))
+            and saved.get("gatewayPlan", {}).get("value") == plan
+            and saved.get("ingressMonitoringPlan", {}).get("value") == monitoring):
+        return plan
+    return None
+
+
 def deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca, *, sleep=time.sleep, clock=time.monotonic):
     """証明書ゲート後に、AppGWと公開入口に従属する監視だけを配備する。"""
     if not isinstance(l7_secret, str) or not re.fullmatch(r"[a-f0-9]{128}", l7_secret):
@@ -1527,8 +1550,18 @@ def deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_c
     current = existing.get("properties", {})
     if initial["statusCode"] == 200 and str(existing.get("id", "")).casefold() != resource.casefold():
         raise DeploymentError("Public ingress deployment returned another resource")
+
+    def submit(operation, deployment, *, retry=False):
+        # Initial certificate issuance and DNS work may have outlived a CA rotation.
+        plan = _initial_gateway_retry(config, deployment, gateway_plan, monitoring_plan)
+        if retry and not plan:
+            raise DeploymentError("Cannot confirm the original Gateway certificate role request")
+        current_root = _firewall_ca(config, transport).ingress_root(firewall_root_ca, initial_role_retry=plan)
+        body["properties"]["parameters"]["firewallRootCaData"]["value"] = current_root
+        require_success(transport.request("PUT", path, body=body), operation, allowed=(200, 201, 202))
+
     if initial["statusCode"] == 404 or current.get("provisioningState") in ("Succeeded", "Failed", "Canceled"):
-        require_success(transport.request("PUT", path, body=body), "Deploy public ingress", allowed=(200, 201, 202))
+        submit("Deploy public ingress", existing)
     else:
         recorded = current.get("parameters") or {}
         if (recorded.get("gatewayPlan", {}).get("value") != gateway_plan
@@ -1555,8 +1588,8 @@ def deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_c
                 and waiting_for_appgw_certificate_role(props.get("error"))):
             role_retries += 1
             sleep(30)
-            require_success(transport.request("PUT", path, body=body), "Retry public ingress certificate access",
-                            allowed=(200, 201, 202))
+            latest = require_success(transport.request("GET", path), "Confirm failed public ingress deployment")
+            submit("Retry public ingress certificate access", latest, retry=True)
             continue
         if status in ("Failed", "Canceled", "Deleted"):
             raise DeploymentError("Public ingress deployment did not succeed")
@@ -1663,7 +1696,7 @@ def postprovision(config: dict) -> None:
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, credential, firewall_root_ca)
         with lock_environment(workspace):
-            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), outputs)
+            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), outputs)
     finally:
         workspace.parameters.unlink(missing_ok=True)
     print(json.dumps({"deployed": True, "publicUrl": outputs["endpoints"]["public"],
@@ -1682,7 +1715,7 @@ def finish_firewall_ca(config):
         prior = _read_core_checkpoint(config)
         if not prior or not prior.get("outputs", {}).get("gateway"):
             raise DeploymentError("Finish the core and Application Gateway deployment before resuming Firewall CA renewal")
-        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(), prior["outputs"])
+        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), prior["outputs"])
     print("Firewall CA renewal deployment completed.")
 
 

@@ -10,6 +10,9 @@ param probeIp string
 param probeHost string
 @allowed(['/__egakumi_audit_health', '/status-0123456789abcdef'])
 param probePath string
+param portalProbe object = {}
+
+var probePortal = !empty(portalProbe)
 
 var probePrefix = '${probeIp}/32'
 
@@ -40,7 +43,7 @@ resource inspectionProbeRules 'Microsoft.Network/firewallPolicies/ruleCollection
         ruleType: 'ApplicationRule'
         sourceAddresses: [workerSubnetPrefix]
         protocols: [{ protocolType: 'Https', port: 443 }]
-        targetUrls: ['${probeHost}${probePath}']
+        targetUrls: concat(['${probeHost}${probePath}'], probePortal ? ['${portalProbe.host}/api/health'] : [])
         terminateTLS: true
       }]
     }]
@@ -73,4 +76,31 @@ resource probeOutbound 'Microsoft.Network/networkSecurityGroups/securityRules@20
     destinationPortRange: '443'
   }
   dependsOn: [probeRoute]
+}
+
+resource portalProbeRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = if (probePortal) {
+  parent: workerRouteTable
+  name: 'firewall-ca-portal-health'
+  properties: {
+    addressPrefix: '${portalProbe.ip}/32'
+    nextHopType: 'VirtualAppliance'
+    nextHopIpAddress: firewallIp
+  }
+  dependsOn: [inspectionProbeRules]
+}
+
+resource portalProbeOutbound 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01' = if (probePortal) {
+  parent: workerNsg
+  name: 'allow-firewall-ca-portal-health'
+  properties: {
+    priority: 131
+    direction: 'Outbound'
+    access: 'Allow'
+    protocol: 'Tcp'
+    sourceAddressPrefix: workerSubnetPrefix
+    sourcePortRange: '*'
+    destinationAddressPrefix: '${portalProbe.ip}/32'
+    destinationPortRange: '443'
+  }
+  dependsOn: [portalProbeRoute]
 }

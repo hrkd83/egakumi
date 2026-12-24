@@ -10,7 +10,9 @@
 
 ## 証明書 Job の正常通知を確認する
 
-正常通知は `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
+従来の通知経路を使う環境では、正常通知は `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
+
+[日本語の監視通知](japanese-monitoring.md)は送信しない試行段階です。`monitoring.japaneseNotificationsEnabled` は `false` のままにして、以下の個別通知を確認します。
 
 | 実行 | 正常通知の内容 |
 | --- | --- |
@@ -19,7 +21,7 @@
 | Firewall CA の署名 Job | 発行した中間 CA を Key Vault で検証し、適用候補として記録した結果 |
 | Firewall CA の適用 Job | Firewall Policy の切り替え後に検査経路とバックエンドの正常性を確認し、稼働中参照を確定した結果 |
 
-Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態はログに記録されます。公開 TLS の登録通知が確認する範囲は Key Vault までです。Application Gateway の公開 HTTPS 配信は後述の手順で照合できます。正常通知のルールは公開 TLS と Firewall CA に各1件あり、どちらも Azure Monitor の1分間隔のログ通知として課金されます。 [Azure Monitor の個別ログ通知](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)
+Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態はログに記録されます。公開 TLS の登録通知が確認する範囲は Key Vault までです。Application Gateway の公開 HTTPS 配信は後述の手順で照合できます。従来の正常通知のルールは公開 TLS と Firewall CA に各1件あり、どちらも Azure Monitor の1分間隔のログ通知として課金されます。 [Azure Monitor の個別ログ通知](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)
 
 ## TLS証明書を更新し、公開HTTPSまで確認する
 
@@ -91,4 +93,25 @@ Azure ポータルで既存の `law-<stem>` Log Analytics ワークスペース�
 
 管理者が切り替え対象の Firewall Policy を編集する場合は、更新 Job の実行中でないことを確認します。Blob リースは Job 同士の処理を調整します。Azure ポータルや他のデプロイの Policy 書き込みには別の排他が必要です。通常の証明書更新は AZD と構築端末の保護 params に依存しません。
 
-日次 Job はルート CA の残り有効期間が485日以下の場合も通知します。ルート CA 自体を更新する場合は信頼の変更として扱い、新旧ルートの信頼配備、中間 CA の切り替え、バックエンド検証、旧ルートの信頼回収を計画します。
+### ルート CA の自動更新を有効にする前に
+
+ルート CA の自動更新は開発中で、既定は無効です。対象環境で対応イメージ、権限、ジョブ設定を確認するまで、自動更新を前提にしないでください。[設計と各段階の確認条件](../reference/architecture/firewall-ca-lifecycle.md#ルート-ca-の世代交代)を参照してください。
+
+1. [公開ワークフロー](../../.github/workflows/firewall-ca-image.yml)で対応するイメージを公開し、取得可能なことを確認します。レビュー済みのダイジェストを[配備資材](../../scripts/deployment/firewall_ca.py)の `WORKER_IMAGE_DIGEST` と `ROOT_ROTATION_DIGESTS` に登録します。対応イメージ未登録の状態での有効化は拒否されます。
+2. 対象環境の管理者と、署名 Job の鍵版作成、適用 Job の署名鍵公開部分・日次確認記録の読取、Application Gateway の書込と関連付けの権限を確認し、追加の承認を受けます。Portal 側の固定ヘルスチェックへの検査経路も確認します。
+3. 対象環境の稼働中のルート CA の期限を確認します。残り910日以下なら、有効化後の最初の署名 Job から切り替えが始まる可能性があります。新旧ルートの併用中は基盤を再配備せず、進行中の更新を先に照合します。
+4. 承認した環境の保護された params で `network.firewallRootRotationEnabled` を `true` に指定し、[第05章](../setup/05-build-infra.md)に沿って定期 Job へ反映します。配備出力 `rootRotationActive`、各 Job の設定、日次 Job の記録 `rootRotationEnabled` を照合します。
+
+**世代交代の受入試験**は、検証用の環境で有効化した後に行います。更新条件を満たすルート CA を使い、API・Portal の両経路で新しいチェーンと HTTPS 通信を確認します。切り替えから24時間以上経過し、翌日以降の日次確認が成功してから旧信頼を解除し、両経路を再確認します。切り戻しも別に検証します。本番の稼働証明書の期限は試験用に変更しません。
+
+### ルート CA の更新を監視する
+
+日次 Job はルート CA と稼働中の中間 CA について、それぞれ `expiryStatus` と `expiresUnix` を記録します。期限を取得できない場合は `unknown` として調査します。日次 Job の記録自体がない場合も正常とは判断できません。
+
+- **自動更新が有効**な環境では、署名 Job はルート CA の残り910日以下で新しいルートの発行を開始できます。未着手の中間 CA 更新も新ルートでの発行にまとめます。切り替え後は24時間以上、旧ルートも信頼します。日本時間で切り替えの翌日以降に同じ世代の日次確認が成功し、両バックエンドの実通信を確認できるまで旧信頼の解除を待ちます。`root-completed` と記録された世代を照合し、Gateway の信頼先が新ルート1件になっていることを確認します。
+- **残り850日以下で警告、790日以下で重大**となります。新しい中間 CA の発行に必要な期間を確保できる目安までそれぞれ約120日、約60日あります。自動更新が有効なら処理の進捗を調べ、異常が続く場合は原因を調査します。自動更新が無効なら移行計画と権限の準備状況を確認します。
+- **730日間の有効期間を確保できない場合**は旧ルートでの中間 CA 発行を止めます。中間 CA の期限よりルート CA の期限が1秒以上後になる必要があります。稼働中の証明書は元の期限まで有効です。発行が止まったときは新ルートの発行状況、稼働中の中間 CA の残り日数、保留中の CSR と署名・結合の記録を確認してください。
+- **切り戻し**が発生したら、旧 Policy と実通信が復旧したこと、新しい信頼の解除が完了したことを確認します。`root-restored` は更新未完了を表します。原因調査と再開方法の確認が必要です。
+- **応答不明**の場合、同じ鍵作成、Policy 更新、Gateway 更新の再送は避けます。保護された状態の処理段階を読み、対象の鍵バージョン、現在の Policy、Gateway の信頼先、Azure の操作履歴を照合します。状態 Blob は削除しません。
+
+新旧の信頼が併存する間は、別作業による Application Gateway の再配備を避けます。自動更新を無効化する場合は進行中の更新と有効な世代を確認し、追加した権限と検査経路の回収を個別に計画してください。増分配備で `false` を指定しても残存権限が自動で消える保証はないため、有効化済みの配備記録があるときは単純な切り替えを停止します。

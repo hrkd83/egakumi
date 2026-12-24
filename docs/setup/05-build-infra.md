@@ -91,11 +91,15 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 ## 5-4. azd upを実行する
 
+Entra アプリを登録済みの環境に再適用する場合は、同じ環境、APIM インスタンス、公開ホスト名を維持します。先行配備で基盤の記録が更新されるため、実行前に [3件の認証用 ID と APIM のフェデレーション設定](../operations/portal-authentication.md)を保護領域に記録します。再配備の前後で [第09章の照合](09-entra-graph.md)と Web 戻り先の比較を行います。既存のマネージド ID が見つからない場合は、同名で作り直す前に停止してください。再作成すると Principal ID が変わります。
+
 この章で PII 入力マスキングの検査記録を保持する Cosmos DB と Private Endpoint を作成します。Broker の実行 ID が検査記録を読み書きし、Azure Language でテキストを検査できる権限も基盤で準備します。既存環境へ初めてこの方式を適用する場合は、同じ環境の基盤をこの章で更新し、更新後の配備記録を使って第12章の Broker、APIM ポリシーの順に反映します。 [第12章の Gateway 配備](12-deploy-gateway.md) · [検査記録の内容](../../apps/credential-broker/README.md#piiの検査記録)
 
 Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを `cosno-<stem>-pii`、そのデータベースを `cosmos-<stem>-masking` と命名します。検査記録を保存するコンテナー名は `receipts` です。 [Azure リソース名の推奨される省略形](https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations#databases)
 
-`azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
+`azd up` は、資材に固定されたコンテナーイメージを GitHub Container Registry から Azure の非公開 ACR に取り込み、Firewall の TLS 検査用 CA 証明書の初回発行と中間 CA の定期更新に使います。 [配置と構築順序](../reference/architecture/firewall-ca-lifecycle.md)
+
+ルート CA の自動更新は既定で無効です。[第04章](04-params.md)で対応版と追加権限を確認して `network.firewallRootRotationEnabled` を `true` にした場合、Application Gateway と公開 DNS の構築後、定期ジョブを配備する段階で有効になります。初回発行ジョブでは世代交代を行いません。
 
 証明書と本文監査の専用イメージは、専用サブネットの短命LinuxビルドVMから非公開ACRに登録します。GatewayとPortalのイメージもそれぞれの配備時にこの方式で登録します。Linux上でビルドとローカルイメージIDの照合を済ませてから、その試行専用のマネージドIDにリポジトリを限定した一時書き込み権限を付与します。配備主体には対象ビルド資源の作成・削除、対象サブネットへの接続、`rg-<stem>-id` での試行専用IDの作成・割り当て・削除、条件付きロールの作成・回収が必要です。Firewall CAイメージの取り込みには対象ACRの `Microsoft.ContainerRegistry/registries/importImage/action` が必要です。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 
@@ -165,6 +169,12 @@ Azure ポータルで下表のリソースを開き、**監視** → **診断設
 | `rg-<stem>-svc` | `kv-<stem>-rca` | `AuditEvent` |
 | `rg-<stem>-svc` | `kv-<stem>-ica` | `AuditEvent` |
 
+### ルート CA の自動更新を選択した場合の確認
+
+1. `firewall-ca-renewal` の配備成功と、出力 `rootRotationActive` が `true` であることを確認します。日次・署名・適用ジョブのイメージがすべて確認済みの版で、`EGAKUMI_CA_ROOT_ROTATION` が `true` になっていることを照合します。
+2. 次回の日次ジョブで `rootRotationEnabled` が `true` であり、稼働中のルート CA と中間 CA の期限を取得できたことを確認します。有効なルート CA の残りが910日を超えていれば、切り替えは始まりません。
+3. [世代交代の受入試験](../operations/secrets-and-certificates.md#ルート-ca-の自動更新を有効にする前に)は有効化の確認と分けて記録します。中間 CA の短サイクル試験ではルート CA の更新開始日は変わりません。
+
 ### 管理経路を確認する
 
 `management.accessMode=bastion` の場合は、`state/latest.json` の `outputs.managementBastion` を使い、AzureポータルでBastionの配備成功と Basic SKU、専用サブネットとその NSG、Standard SKU の静的 Public IP の関連付けを照合します。Bastion の利用者向け HTTPS 443 の許可元が、第04章で設定した CIDR と一致することを確認します。Azure が必要とするサービス通信は Bastion の NSG で許可します。診断設定で `BastionAuditLogs` の送信先が監査用 Log Analytics ワークスペースであることも確認します。 [Bastion の NSG 要件](https://learn.microsoft.com/azure/bastion/bastion-nsg) · [Bastion の監査ログ](https://learn.microsoft.com/azure/bastion/diagnostic-logs)
@@ -180,6 +190,18 @@ Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可さ�
 1. `state/latest.json` の `outputs.payloadAuditBootstrap` に中継と索引Jobの配備結果があることと、App Gatewayが監査中継の実プローブを `Healthy` と確認してから公開DNSを登録したことを確認します。
 2. Event HubsでCaptureが有効になり、プラットフォーム監査Storageの `gateway-audit-payload` コンテナーが保存先、`id-<stem>-audit-capture` が実行用マネージドIDに設定されていることを確認します。このIDにコンテナー限定で割り当てた `Storage Blob Data Contributor` を稼働中の書き込みに使います。
 3. `state/payload-audit-capture.json` と今回の構築ログで、Capture の配備結果を確認します。一時付与した場合は `state/capture-deployment-role.json` で、該当する割り当てが Azure 上から削除されたことを確認します。
+
+### 日本語の監視メールを準備する（任意）
+
+[第04章](04-params.md)で通知用の設定を追加した場合だけ実施します。各段階で `monitoring.japaneseNotificationsEnabled` を `false` に保ち、5-5で確認したAzure Monitorの標準メールを継続します。
+
+1. **送信ドメインを確認する**　`monitoring.notificationSettings.phase` を `prepare` にして5-4を実行した後、Azureポータルで通知専用のEmail Communication Servicesを開き、[第02章](02-public-dns.md)で決めた送信ドメインを確認します。
+2. **公開DNSで検証する**　公開ゾーンの管理者が、対象ドメインの画面に表示された名前と値で所有権確認用TXTを登録し、所有権を検証します。続けてSPF用TXTとDKIM用CNAME 2件を登録し、検証します。同じ名前のTXTは既存の値を保持してレコードセットに追加し、SPFの定義は重複させません。 [独自ドメインの検証手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)
+3. **専用ACSにリンクする**　`Domain`、`SPF`、`DKIM`、`DKIM2` がすべて `Verified` になったら、`phase` を `link` に変更します。同じ環境で入力検査と5-4を再実行し、専用ACSに検証済みのドメインがリンクされたことを確認します。
+4. **日本語メールを送信せずに試行する**　Application Gatewayが構築済みで、ログ監視が有効なことを確認します。[通知用イメージ](../../.github/workflows/notification-image.yml)を非公開ACRの `notification-worker` に登録し、照合済みのダイジェストを `imageDigest` に指定します。`phase` を `job` に変更して、入力検査と5-4を再実行します。
+5. **試行結果を確認する**　通知ジョブのログで `notification-worker:healthy` を確認します。試行の範囲は監視データの取得と文面の生成までです。ジョブの失敗や停止は専用のアクショングループ `ag-<stem>-notification-health` が標準メールで通知するため、こちらも通知先の確認を済ませます。
+
+ACSの公開エンドポイントへの送信は許可していません。現行の資材は日本語メールの有効化を入力検査で拒否します。通信経路と権限の確認、受信試験、切り替えの条件は[日本語の監視通知の運用手順](../operations/japanese-monitoring.md)を参照してください。
 
 ## 失敗した場合
 
@@ -202,11 +224,13 @@ Firewall CA の初回 Job で停止した場合は、対象の Job の実行履�
 
 ### Firewall CA の定期更新の配備を再開する
 
-コア、Application Gateway、公開 DNS の構築後に定期 Job の配備だけ失敗した場合は、原因を解消し、同じイメージと構築環境を選択して次を実行します。
+コア、Application Gateway、公開 DNS の構築後に Firewall CA の定期 Job の配備だけが停止した場合は、配備履歴で原因を確認します。処理中は完了を待ちます。失敗またはキャンセルで終了した場合は、原因を解消して、同じ環境の保護された入力・配備記録と同じイメージで次を実行します。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_PARAMS_FILE"
 ```
+
+再開時はサービス用リソースグループの所有、初回 CA の記録、稼働中の Firewall Policy、Application Gateway の信頼先を確認します。失敗した定期配備の記録がある場合、対象リソース、イメージ、ルート更新の有効化、権限を追加する対象、検査経路などの入力が一致する場合に限り再配備します。新旧ルートの併用中や以前の設定を確認できない場合は、配備履歴を残したまま[世代交代の状態と必要な権限](../reference/architecture/firewall-ca-lifecycle.md#ルート-ca-の世代交代)を照合します。
 
 ## Foundryモデルの配備へ引き継ぐ
 

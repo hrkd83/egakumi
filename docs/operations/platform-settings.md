@@ -112,7 +112,9 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
 
 ## 監視通知先・条件を更新し、ログを点検する
 
-異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
+[日本語の監視通知](japanese-monitoring.md)は送信しない試行段階です。標準メールを維持し、試行時は専用の死活監視と通知先も確認します。以下のコマンドで標準メールの宛先を変更しても、死活監視の宛先は構築入力で別途管理します。
+
+既定では異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
 両グループの構築時の宛先は `monitoring.operatorEmailAddresses` から設定する。
  [監視の関連付け](../../infra/modules/monitoring/monitoring-bindings.bicep) · [証明書 Job の正常通知](secrets-and-certificates.md#証明書-job-の正常通知を確認する)
 

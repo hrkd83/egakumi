@@ -80,6 +80,9 @@ class CertificateJobWorkerTests(unittest.TestCase):
                 self.outcome = outcome
                 self.assertEqual(self.run_job(), "succeeded")
                 output.assert_any_call(f"certificate-maintenance:{outcome}", flush=True)
+                leaf = base64.b64decode(self.result["publicCertificate"])
+                output.assert_any_call(json.dumps({"scheduledTlsExpiry": self.result["expires"],
+                                                   "publicLeafSha256": hashlib.sha256(leaf).hexdigest()}), flush=True)
 
     def test_scheduled_failure_and_manual_success_do_not_emit_normal_notification(self):
         with patch("builtins.print") as output:

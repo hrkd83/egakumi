@@ -14,16 +14,18 @@ from tests.support.bicep_helpers import compile_bicep
 
 
 def reference_counts(fixtures, advance_ms):
-    """単純な列挙で初期化の存在を判定するfixture用oracle（配備コードではない）。"""
+    """単純な列挙で初期化・競合後の再開を判定するfixture用oracle（配備コードではない）。"""
     now = EVALUATION_TIME + timedelta(milliseconds=advance_ms)
     mature_end = now - timedelta(seconds=5)
     mature_start = mature_end - timedelta(minutes=15)
+    conflict_end = now - timedelta(minutes=5)
+    conflict_start = conflict_end - timedelta(minutes=15)
     allowed_accounts = {account.casefold() for account in ACCOUNTS}
     writes = []
     for case in fixtures:
         for event in case['events']:
             timestamp = EVALUATION_TIME + timedelta(milliseconds=event['offsetMs'])
-            if (event['availableAfterMs'] <= advance_ms and mature_start <= timestamp <= now
+            if (event['availableAfterMs'] <= advance_ms and conflict_start <= timestamp <= now
                     and event['AccountName'].casefold() in allowed_accounts
                     and event['OperationName'] in {'PutBlob', 'AppendBlock', 'PutBlock', 'PutBlockList'}):
                 writes.append({**event, 'timestamp': timestamp})
@@ -34,8 +36,19 @@ def reference_counts(fixtures, advance_ms):
         key = failure['AccountName'].casefold(), failure['Uri'].split('?', 1)[0]
         candidate = (failure['OperationName'], failure['StatusCode'], failure['StatusText']) == (
             'AppendBlock', '404', 'BlobNotFound') and all(key)
-        if candidate:
-            if failure['timestamp'] > mature_end:
+        conflict = (failure['OperationName'], failure['StatusCode'], failure['StatusText']) == (
+            'PutBlob', '409', 'BlobAlreadyExists') and all(key)
+        if conflict:
+            if failure['timestamp'] > conflict_end:
+                continue
+            deadline = failure['timestamp'] + timedelta(minutes=5)
+            if any(event['OperationName'] == 'AppendBlock' and event['StatusCode'] == '201'
+                   and failure['timestamp'] < event['timestamp'] <= deadline
+                   and (event['AccountName'].casefold(), event['Uri'].split('?', 1)[0]) == key
+                   for event in writes):
+                continue
+        elif candidate:
+            if not mature_start <= failure['timestamp'] <= mature_end:
                 continue
             deadline = failure['timestamp'] + timedelta(seconds=5)
             same_blob_successes = [event for event in writes
@@ -70,7 +83,10 @@ class AuditWriteQueryTests(unittest.TestCase):
     def test_fixture_contains_exact_time_account_path_and_recovery_boundaries(self):
         by_name = {case['name']: case for case in self.fixtures}
         self.assertEqual(len(by_name), len(self.fixtures))
-        self.assertEqual(len(by_name), 28)
+        self.assertEqual(len(by_name), 42)
+        self.assertEqual(by_name['conflict-window-start']['events'][0]['offsetMs'], -1200000)
+        self.assertEqual(by_name['conflict-pending']['expected'], 0)
+        self.assertEqual(by_name['conflict-pending']['nextExpected'], 1)
         self.assertEqual(by_name['exact-five-seconds']['events'][-1]['offsetMs'], -5000)
         self.assertEqual(by_name['five-seconds-plus-one-ms']['events'][-1]['offsetMs'], -4999)
         self.assertEqual(by_name['mature-window-start']['events'][0]['offsetMs'], -905000)
@@ -112,7 +128,7 @@ class AuditWriteQueryTests(unittest.TestCase):
     def test_supported_outer_range_is_the_smallest_covering_the_internal_window(self):
         # ScheduledQueryRules validates this discrete service contract beyond the ARM schema.
         supported_minutes = (5, 10, 15, 30, 45, 60, 120, 180, 240, 300, 360, 720, 1440, 2880)
-        required = timedelta(minutes=15, seconds=5)
+        required = timedelta(minutes=20)
         minimum = min(value for value in supported_minutes if timedelta(minutes=value) >= required)
         definition = next(row for row in self.compiled['variables']['baseQueryDefinitions']
                           if row['key'] == 'audit-write-failed')

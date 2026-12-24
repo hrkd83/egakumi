@@ -198,6 +198,167 @@ class MemoryState:
         return self.read()
 
 
+class RootTransitionTests(unittest.TestCase):
+    def setUp(self):
+        import base64
+        import hashlib
+
+        def root(label):
+            return {"rootCaData": base64.b64encode(label.encode()).decode(),
+                    "rootKeyId": VAULT + "/keys/firewall-inspection-root-ca/" + label * 32,
+                    "rootSha256": hashlib.sha256(label.encode()).hexdigest()}
+
+        self.previous, self.next = root("a"), root("b")
+        self.trust = {**TRUST, "rootVaultUrl": VAULT, **self.previous}
+        self.rotation = {"phase": "staged", "startedAt": CLOCK.isoformat(), "nextRoot": self.next,
+                         "keyId": self.next["rootKeyId"]}
+        self.doc = {**staged(), "trust": self.trust, "rootRotation": self.rotation, "request": None}
+        self.state = MemoryState(self.doc)
+        self.requests = Mock()
+        self.requests.read.return_value = None
+        self.old, self.new = Mock(trust=self.trust), Mock(trust={**self.trust, **self.next})
+        self.old.ssl_context.return_value.get_ca_certs.return_value = [
+            {"notAfter": (CLOCK + timedelta(days=910)).strftime("%b %d %H:%M:%S %Y GMT")}]
+        self.clock = CLOCK
+        self.gateway = {
+            "etag": "fixture", "identity": {"type": "UserAssigned", "userAssignedIdentities": {"test": {}}},
+            "properties": {"provisioningState": "Succeeded", "sslCertificates": [
+                {"properties": {"keyVaultSecretId": "fixture", "publicCertData": "public"}}],
+                "firewallPolicy": {"id": "waf"}, "rewriteRuleSets": [{"name": "retain"}],
+                "trustedRootCertificates": [{"name": apply.CERTIFICATE_NAME,
+                                              "properties": {"data": self.previous["rootCaData"]}}],
+                "backendHttpSettingsCollection": [{"properties": {}} for _ in range(2)]}}
+        self.policy = {"properties": {"provisioningState": "Succeeded",
+                                      "transportSecurity": {"certificateAuthority": {
+                                          "name": shared.SLOT_NAMES["a"], "keyVaultSecretId": OLD["secretId"]}}},
+                       "identity": self.gateway["identity"], "etag": "before"}
+        self.old.appgw = self.new.appgw = "/synthetic/gateway"
+        self.old.ids = self.new.ids = ("/synthetic/policy", "/synthetic/firewall")
+        self.old._arm.side_effect = self.new._arm.side_effect = self.write_gateway
+        self.check = Mock()
+        self.targets = {("pool", "setting"): {"backend.example.com"}}
+        for symbol, fn in {
+            "_utc_now": lambda: self.clock,
+            "_ApplyContext": lambda trust, *_: self.new if trust["rootKeyId"] == self.next["rootKeyId"] else self.old,
+            "_owned_gateway": lambda *_: copy.deepcopy(self.gateway),
+            "_backend_targets": lambda *_: self.targets,
+            "_policy": lambda *_: copy.deepcopy(self.policy),
+            "_write": self.write_policy,
+            "_wait_live": self.check,
+            "_healthy_backends": lambda *_: True,
+            "_read_slot": self.read_slot,
+        }.items():
+            replacement = patch.object(apply, symbol, side_effect=fn)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+
+    def write_gateway(self, method, url, data, *, if_match):
+        self.assertEqual(if_match, self.gateway["etag"])
+        self.assertEqual(method, "PUT")
+        self.assertEqual(data["properties"]["firewallPolicy"], {"id": "waf"})
+        self.assertEqual(data["properties"]["rewriteRuleSets"], [{"name": "retain"}])
+        roots = data["properties"]["trustedRootCertificates"]
+        for setting in data["properties"]["backendHttpSettingsCollection"]:
+            self.assertEqual(len(setting["properties"]["trustedRootCertificates"]), len(roots))
+        self.gateway = copy.deepcopy(data)
+        for root in self.gateway["properties"]["trustedRootCertificates"]:
+            root["properties"]["backendHttpSettings"] = [{"id": "fixture"}]
+            root["properties"]["provisioningState"] = "Succeeded"
+        self.gateway.update(etag="updated")
+        self.gateway["properties"]["provisioningState"] = "Succeeded"
+        return {"statusCode": 202}
+
+    def write_policy(self, ctx, identifier, data):
+        self.policy = {**copy.deepcopy(data), "etag": "changed"}
+        self.policy["properties"]["provisioningState"] = "Succeeded"
+
+    def read_slot(self, ctx, entry, **kwargs):
+        self.assertIs(ctx, self.old if entry == OLD else self.new)
+        return entry["slot"].encode(), {}
+
+    def step(self, enabled=True):
+        outcome = apply.apply_candidate(self.state, self.trust, token=Mock(), verify_peer=Mock(),
+                                        root_enabled=enabled, requests=self.requests, verify_root=Mock())
+        shared.validate_state(self.state.read().document, self.trust)
+        return outcome["status"]
+
+    def switch(self):
+        self.assertEqual(self.step(), "root-installing")
+        self.assertEqual(self.step(), "root-trusted")
+        self.assertEqual(self.step(), "root-observing")
+        self.assertEqual(len(self.gateway["properties"]["trustedRootCertificates"]), 2)
+        self.assertEqual(self.state.read().document["activeRoot"], self.next)
+        self.assertIs(self.check.call_args.args[0], self.new)
+
+    def test_requires_overlap_daily_proof_matching_both_versions_and_final_live_probe(self):
+        self.switch()
+        receipt = {"rootCheck": self.next["rootSha256"], "activeSecretId": NEW["secretId"],
+                   "checkedAt": (CLOCK + timedelta(hours=20)).isoformat()}
+        self.requests.read.return_value = shared.Snapshot(receipt, "fixture")
+        self.clock += timedelta(hours=23)
+        self.assertEqual(self.step(), "root-observing")
+        self.clock += timedelta(hours=1)
+        for field, invalid in (("rootCheck", "x"), ("activeSecretId", OLD["secretId"]),
+                               ("checkedAt", CLOCK.isoformat()), ("checkedAt", (self.clock + timedelta(1)).isoformat())):
+            self.requests.read.return_value = shared.Snapshot({**receipt, field: invalid}, "other")
+            self.assertEqual(self.step(), "root-observing")
+        self.requests.read.return_value = shared.Snapshot(receipt, "fixture")
+        self.check.side_effect = apply.ApplyError("Portal unavailable")
+        with self.assertRaises(apply.ApplyError):
+            self.step()
+        self.new._arm.assert_not_called()
+        self.check.side_effect = None
+        self.assertEqual(self.step(), "root-retiring")
+        self.assertEqual(self.step(), "root-completed")
+        self.assertEqual(self.step(), "idle")
+        doc = self.state.read().document
+        self.assertEqual(doc["trust"], self.trust)
+        self.assertEqual(shared.effective_trust(doc, self.trust)["rootKeyId"], self.next["rootKeyId"])
+        self.assertEqual(doc["previous"], OLD)
+        self.assertEqual(doc["lastRotation"]["status"], "rotated")
+        self.assertEqual(apply._gateway_body(self.gateway)["properties"]["trustedRootCertificates"],
+                         [{"name": apply.CERTIFICATE_NAME, "properties": {"data": self.next["rootCaData"]}}])
+
+    def test_no_replay_after_unknown_gateway_result_or_unrelated_change(self):
+        self.old._arm.side_effect = OSError()
+        with self.assertRaises(apply.ApplyError):
+            self.step()
+        with self.assertRaisesRegex(apply.ApplyError, "uncertain"):
+            self.step()
+        self.old._arm.assert_called_once()
+        self.write_gateway(*self.old._arm.call_args.args, **self.old._arm.call_args.kwargs)
+        self.gateway["properties"]["firewallPolicy"]["id"] = "different"
+        with self.assertRaisesRegex(apply.ApplyError, "uncertain"):
+            self.step()
+        self.old._arm.assert_called_once()
+
+    def test_failed_switch_restores_old_pin_and_only_removes_new_trust(self):
+        self.step()
+        self.step()
+        def verify(ctx, *args, **kwargs):
+            if ctx is self.new:
+                raise apply.ApplyError("new chain not visible")
+        self.check.side_effect = verify
+        self.assertEqual(self.step(), "restored")
+        self.assertEqual(self.step(), "root-rollback")
+        self.assertEqual(self.step(), "root-restored")
+        self.assertEqual(self.state.read().document["active"], OLD)
+        self.assertEqual(apply._pin(self.policy), OLD["secretId"])
+        self.assertEqual(self.gateway["properties"]["trustedRootCertificates"][0]["properties"]["data"],
+                         self.previous["rootCaData"])
+
+    def test_reject_early_rotation_disabled_flag_and_changed_key(self):
+        with self.assertRaises(apply.ApplyError):
+            self.step(enabled=False)
+        self.clock -= timedelta(1)
+        with self.assertRaises(apply.ApplyError):
+            self.step()
+        for updates in ({"phase": "unknown"}, {"keyId": self.previous["rootKeyId"]}, {"startedAt": "bad"}):
+            with self.assertRaises(shared.SharedStateError):
+                shared.validate_state({**self.doc, "rootRotation": {**self.rotation, **updates}}, self.trust)
+        self.old._arm.assert_not_called()
+
+
 class BackendHealthTests(unittest.TestCase):
     def setUp(self):
         self.subscription = "00000000-0000-0000-0000-000000000000"

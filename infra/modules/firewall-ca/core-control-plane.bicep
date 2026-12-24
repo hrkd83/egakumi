@@ -3,6 +3,9 @@ targetScope = 'resourceGroup'
 @allowed(['firewallPolicy', 'firewall', 'applicationGateway', 'firewallIdentity'])
 param resourceKind string
 param resourceName string
+param rootRotationEnabled bool
+param resourceStem string
+param gatewayWafPolicyNames string[]
 param applierPrincipalId string
 param schedulerPrincipalId string
 param issuerPrincipalId string
@@ -15,7 +18,10 @@ resource firewallIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023
 var applierActions = {
   firewallPolicy: ['Microsoft.Network/firewallPolicies/read', 'Microsoft.Network/firewallPolicies/write']
   firewall: ['Microsoft.Network/azureFirewalls/read']
-  applicationGateway: ['Microsoft.Network/applicationGateways/read', 'Microsoft.Network/applicationGateways/backendhealth/action']
+  applicationGateway: concat([
+    'Microsoft.Network/applicationGateways/read'
+    'Microsoft.Network/applicationGateways/backendhealth/action'
+  ], rootRotationEnabled ? ['Microsoft.Network/applicationGateways/write'] : [])
   firewallIdentity: []
 }
 
@@ -24,7 +30,7 @@ resource applierRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (
   properties: {
     type: 'CustomRole'
     roleName: 'Firewall CA applier ${resourceKind} ${resourceName}'
-    description: 'Inspect the selected resource or update only the selected Firewall Policy.'
+    description: 'Inspect the selected resource and update the Firewall Policy or approved Application Gateway.'
     assignableScopes: [resourceGroup().id]
     permissions: [{ actions: applierActions[resourceKind] }]
   }
@@ -71,6 +77,75 @@ resource firewallIdentityOperator 'Microsoft.Authorization/roleAssignments@2022-
     roleDefinitionId: managedIdentityOperatorRoleId
   }
 }
+
+// A Gateway PUT resubmits its identity, subnet, frontend IP and attached WAF policies.
+// Grant the corresponding linked-resource permissions at those exact scopes only.
+var configureGatewayLinks = rootRotationEnabled && resourceKind == 'applicationGateway'
+var subnetNames = loadJsonContent('../network/subnet-names.json')
+resource gatewayIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  name: 'id-${resourceStem}-certificate'
+}
+resource gatewayIdentityOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rootRotationEnabled && resourceKind == 'firewallIdentity') {
+  name: guid(gatewayIdentity.id, applierPrincipalId, managedIdentityOperatorRoleId)
+  scope: gatewayIdentity
+  properties: {
+    principalId: applierPrincipalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: managedIdentityOperatorRoleId
+  }
+}
+resource gatewayNetwork 'Microsoft.Network/virtualNetworks@2025-01-01' existing = {
+  name: 'vnet-${resourceStem}'
+}
+resource gatewaySubnet 'Microsoft.Network/virtualNetworks/subnets@2025-01-01' existing = {
+  parent: gatewayNetwork
+  name: subnetNames.agw
+}
+resource gatewayPublicIp 'Microsoft.Network/publicIPAddresses@2025-01-01' existing = {
+  name: 'pip-agw-${resourceStem}'
+}
+resource gatewayWaf 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies@2025-01-01' existing = [for policy in gatewayWafPolicyNames: {
+  name: policy
+}]
+resource gatewayLinkRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (configureGatewayLinks) {
+  name: guid(applicationGateway.id, 'firewall-ca-linked-resources')
+  properties: {
+    type: 'CustomRole'
+    roleName: 'Firewall CA Gateway linked resources ${resourceName}'
+    description: 'Keep existing Gateway subnet, frontend IP and WAF bindings during a trust update.'
+    assignableScopes: [resourceGroup().id]
+    permissions: [{
+      actions: [
+        'Microsoft.Network/virtualNetworks/subnets/read'
+        'Microsoft.Network/virtualNetworks/subnets/join/action'
+        'Microsoft.Network/publicIPAddresses/read'
+        'Microsoft.Network/publicIPAddresses/join/action'
+        'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/read'
+        'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/join/action'
+      ]
+    }]
+  }
+}
+var gatewayLinkProperties = {
+  principalId: applierPrincipalId
+  principalType: 'ServicePrincipal'
+  roleDefinitionId: gatewayLinkRole!.id
+}
+resource gatewaySubnetJoin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (configureGatewayLinks) {
+  name: guid(gatewaySubnet.id, applierPrincipalId, gatewayLinkRole!.id)
+  scope: gatewaySubnet
+  properties: gatewayLinkProperties
+}
+resource gatewayPublicIpJoin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (configureGatewayLinks) {
+  name: guid(gatewayPublicIp.id, applierPrincipalId, gatewayLinkRole!.id)
+  scope: gatewayPublicIp
+  properties: gatewayLinkProperties
+}
+resource gatewayWafJoins 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (_, i) in gatewayWafPolicyNames: if (configureGatewayLinks) {
+  name: guid(gatewayWaf[i].id, applierPrincipalId, gatewayLinkRole!.id)
+  scope: gatewayWaf[i]
+  properties: gatewayLinkProperties
+}]
 
 resource policyReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (resourceKind == 'firewallPolicy') {
   name: guid(resourceGroup().id, resourceName, 'firewall-ca-policy-reader')

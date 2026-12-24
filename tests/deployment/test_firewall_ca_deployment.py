@@ -1,11 +1,15 @@
 """Verify Firewall CA deployment responses and rehearsal configuration."""
 
+import base64
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, call, patch
 
 from deployment.arm_response import DeploymentError
-from deployment.firewall_ca import FirewallCa, rehearsal_policy
+from deployment import firewall_ca
+from deployment.firewall_ca import FirewallCa, rehearsal_policy, selected_image
+from deployment.helpers.subnet_names import subnet_resource_id
+from deployment.helpers.waf_names import policy_id
 
 
 class DeploymentOutputsTests(unittest.TestCase):
@@ -111,6 +115,216 @@ class DeploymentOutputsTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(DeploymentError, "did not match the started attempt"):
             self.ca._run_bootstrap(self.job, self.image, self.nonce)
+
+    def enable_approved_rotation(self):
+        self.ca.config.setdefault("network", {})["firewallRootRotationEnabled"] = True
+        digest = self.image.split("@")[1]
+        self.enterContext(patch.object(firewall_ca, "WORKER_IMAGE_DIGEST", digest))
+        self.enterContext(patch.object(firewall_ca, "ROOT_ROTATION_DIGESTS", frozenset({digest})))
+
+    def gateway_fixture(self):
+        self.ca.config.update(location="example", services={"apimInstanceId": "abc123"})
+        subnet = subnet_resource_id(self.ca.config, "agw")
+        ip = self.ca.nw + "/providers/Microsoft.Network/publicIPAddresses/pip-agw-dev-example"
+        identity = self.ca.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-example-certificate"
+        root = self.ca.app_gateway_id + "/trustedRootCertificates/firewall-inspection-root"
+        self.data = base64.b64encode(b"synthetic-current").decode()
+        context = self.enterContext(patch.object(firewall_ca.ssl, "SSLContext"))
+        context.return_value.get_ca_certs.return_value = [b"synthetic-current"]
+        self.plan = {"skuName": "WAF_v2", "subnetId": subnet, "publicIpId": ip,
+                     "certificateIdentityId": identity, "portalBackendHost": "portal.example.com",
+                     "portalBackendIp": "192.0.2.5"}
+        self.gateway = {
+            "id": self.ca.app_gateway_id, "location": "example", "tags": self.ca.tags,
+            "type": "Microsoft.Network/applicationGateways", "identity": {"userAssignedIdentities": {identity: {}}},
+            "properties": {
+                "provisioningState": "Succeeded", "firewallPolicy": {"id": policy_id(self.ca.config, "g-base")},
+                "gatewayIPConfigurations": [{"properties": {"subnet": {"id": subnet}}}],
+                "frontendIPConfigurations": [{"properties": {"publicIPAddress": {"id": ip}}}],
+                "httpListeners": [{"properties": {"firewallPolicy": {"id": policy_id(self.ca.config, "p-base")}}}],
+                "trustedRootCertificates": [{"name": "firewall-inspection-root", "id": root,
+                                             "properties": {"data": self.data}}],
+                "backendAddressPools": [{"name": "bepool-portal", "properties": {
+                    "backendAddresses": [{"ipAddress": self.plan["portalBackendIp"]}],
+                }}],
+                "backendHttpSettingsCollection": [
+                    {"name": "behttp-" + name, "properties": {
+                        "hostName": name + ".example.com", "protocol": "Https", "port": 443,
+                        "trustedRootCertificates": [{"id": root}],
+                    }} for name in ("apim", "portal")
+                ],
+            },
+        }
+        self.transport.request.return_value = {"statusCode": 200, "body": self.gateway}
+
+    def test_root_feature_uses_only_explicit_approval_and_pinned_compatible_image(self):
+        self.ca.config.update(location="example", monitoring={"japaneseNotificationsEnabled": True})
+        with patch.object(self.ca, "_deploy") as deploy, patch.object(self.ca, "_shared_arguments", return_value={}):
+            self.ca._runtime({}, "synthetic", "runtime", self.image, {})
+            self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
+            self.assertTrue(deploy.call_args.kwargs["japaneseNotificationsEnabled"])
+            self.ca.config["network"] = {"firewallRootRotationEnabled": "true"}
+            with self.assertRaisesRegex(DeploymentError, "boolean"):
+                selected_image(self.ca.config)
+            self.ca.config["network"]["firewallRootRotationEnabled"] = True
+            with patch.object(firewall_ca, "ROOT_ROTATION_DIGESTS", frozenset()), self.assertRaisesRegex(
+                    DeploymentError, "approved"):
+                selected_image(self.ca.config)
+            self.enable_approved_rotation()
+            self.ca._runtime({}, "synthetic", "runtime", self.image, {}, gateway_waf_policies=["example"])
+            self.assertTrue(deploy.call_args.kwargs["rootRotationEnabled"])
+            self.assertEqual(deploy.call_args.kwargs["gatewayWafPolicyNames"], ["example"])
+            self.ca._runtime({}, "synthetic", "bootstrap", self.image, {})
+            self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
+            self.assertFalse(deploy.call_args.kwargs["japaneseNotificationsEnabled"])
+            with self.assertRaisesRegex(DeploymentError, "approved"):
+                self.ca._runtime({}, "synthetic", "runtime", self.image + "0", {})
+
+    def test_redeploy_preserves_the_single_current_root_and_blocks_partial_rotation(self):
+        self.gateway_fixture()
+        self.assertEqual(self.ca.ingress_root("initial", allow_new=False), self.data)
+        props = self.gateway["properties"]
+        props["trustedRootCertificates"].append({"name": "firewall-inspection-root-next"})
+        with self.assertRaisesRegex(DeploymentError, "transition"):
+            self.ca.ingress_root("initial", allow_new=True)
+        props["trustedRootCertificates"].pop()
+        props["backendHttpSettingsCollection"][1]["properties"]["trustedRootCertificates"] = []
+        with self.assertRaisesRegex(DeploymentError, "unconfirmed"):
+            self.ca.ingress_root("initial", allow_new=False)
+        props["provisioningState"] = "Updating"
+        with self.assertRaisesRegex(DeploymentError, "readiness"):
+            self.ca.ingress_root("initial", allow_new=True)
+
+    def test_redeploy_missing_gateway_is_allowed_only_before_runtime_exists(self):
+        self.transport.request.return_value = {"statusCode": 404, "body": {}}
+        with patch.object(self.ca, "_deployment", return_value=None):
+            self.assertEqual(self.ca.ingress_root("initial"), "initial")
+        with patch.object(self.ca, "_deployment", return_value={"image": self.image}):
+            with self.assertRaisesRegex(DeploymentError, "readiness"):
+                self.ca.ingress_root("initial")
+        with patch.object(self.ca, "_deployment", return_value={"rootRotationActive": True}):
+            with self.assertRaisesRegex(DeploymentError, "IAM"):
+                self.ca.ingress_root("initial")
+
+    def test_gateway_links_include_only_owned_and_attached_resources(self):
+        self.gateway_fixture()
+        self.assertEqual(self.ca._gateway_waf_policies(self.plan), ["wafpol-g-base-abc123", "wafpol-p-base-abc123"])
+        for field in ("certificateIdentityId", "subnetId", "publicIpId", "portalBackendHost", "portalBackendIp"):
+            with self.subTest(field=field), self.assertRaisesRegex(DeploymentError, "binding"):
+                self.ca._gateway_waf_policies({**self.plan, field: "other"})
+        self.gateway["properties"]["httpListeners"][0]["properties"]["firewallPolicy"]["id"] += "-other"
+        with self.assertRaisesRegex(DeploymentError, "binding"):
+            self.ca._gateway_waf_policies(self.plan)
+
+    def test_only_first_gateway_role_retry_can_preserve_confirmed_failed_gateway(self):
+        self.gateway_fixture()
+        self.plan["keyVaultCertificateSecretId"] = "https://vault.example.com/secrets/tls/"
+        props = self.gateway["properties"]
+        props.update(provisioningState="Failed", sslCertificates=[
+            {"properties": {"keyVaultSecretId": self.plan["keyVaultCertificateSecretId"]}}])
+        self.assertEqual(self.ca.ingress_root(self.data, allow_new=True, initial_role_retry=self.plan), self.data)
+        for initial, plan, root in ((False, self.plan, self.data), (True, None, self.data),
+                                    (True, self.plan, "other"), (True, {**self.plan, "certificateIdentityId": "other"}, self.data),
+                                    (True, {**self.plan, "keyVaultCertificateSecretId": "other"}, self.data)):
+            with self.assertRaises(DeploymentError):
+                self.ca.ingress_root(root, allow_new=initial, initial_role_retry=plan)
+        props["provisioningState"] = "Updating"
+        with self.assertRaisesRegex(DeploymentError, "readiness"):
+            self.ca.ingress_root(self.data, allow_new=True, initial_role_retry=self.plan)
+        props["provisioningState"] = "Failed"
+        props["trustedRootCertificates"].append({"name": "unexpected"})
+        with self.assertRaisesRegex(DeploymentError, "transition"):
+            self.ca.ingress_root(self.data, allow_new=True, initial_role_retry=self.plan)
+
+    def test_only_confirmed_terminal_renewal_can_enter_dedicated_recovery(self):
+        resource = self.ca.group_id + "/providers/Microsoft.Resources/deployments/firewall-ca-renewal"
+        properties = {"mode": "Incremental", "provisioningState": "Failed", "parameters": {}}
+        self.transport.request.return_value = {"statusCode": 200, "body": {"id": resource, "properties": properties}}
+        with self.assertRaisesRegex(DeploymentError, "finish-firewall-ca"):
+            self.ca._renewal_receipt(self.image, resume=False)
+        for status in ("Failed", "Canceled"):
+            properties["provisioningState"] = status
+            self.assertIsInstance(self.ca._renewal_receipt(self.image, resume=True), firewall_ca._FailedRenewal)
+        for status, mode, target in (("Running", "Incremental", resource), ("Failed", "Complete", resource),
+                                      ("Failed", "Incremental", resource + "-other")):
+            properties.update(provisioningState=status, mode=mode)
+            self.transport.request.return_value["body"]["id"] = target
+            with self.assertRaisesRegex(DeploymentError, "unresolved"):
+                self.ca._renewal_receipt(self.image, resume=True)
+
+    def test_failed_renewal_checks_inputs_before_registry_or_probe_changes(self):
+        self.gateway_fixture()
+        self.enable_approved_rotation()
+        self.ca.config["network"]["subnetPrefixes"] = {"apim": "198.51.100.0/27", "portal": "192.0.2.0/27"}
+        self.plan.update(apimHostName="apim.example.com", apimPrivateIp="198.51.100.4")
+        trust = {"auditEnabled": False}
+        dependencies = {"workerNetworkSecurityGroupResourceId": "fixture-nsg", "workerRouteTableResourceId": "fixture-route",
+                        "workerSubnetPrefix": "203.0.113.0/27"}
+        saved = {}
+        deployments = {"firewall-ca-bootstrap": {"registryLoginServer": "registry.example.com"},
+                       "firewall-ca-initial-reference": {"reference": {}},
+                       "firewall-ca-renewal": firewall_ca._FailedRenewal(saved)}
+        with patch.multiple(
+            self.ca, _deployment=Mock(side_effect=deployments.get), _get_group=Mock(return_value=True),
+            _verify_shared_services=Mock(), _shared_arguments=Mock(return_value={}), _seed=Mock(),
+            _prerequisites=Mock(return_value=dependencies), _verify_initial=Mock(return_value=(trust, None)),
+            _live_pin=Mock(), _owned_gateway=Mock(return_value=self.gateway),
+            _arm=Mock(return_value={"properties": {"ipConfigurations": [{"properties": {"privateIPAddress": "203.0.113.5"}}]}}),
+            _deploy=Mock(), _import=Mock(return_value=self.image),
+        ):
+            expected = self.ca._runtime_inputs(
+                dependencies, "runtime", self.image, trust,
+                probe={"url": "https://apim.example.com/status-0123456789abcdef",
+                       "ip": self.plan["apimPrivateIp"], "subnetPrefix": "198.51.100.0/27", "expectedBody": None,
+                       "portal": {"url": "https://portal.example.com/api/health", "ip": self.plan["portalBackendIp"],
+                                  "subnetPrefix": "192.0.2.0/27"}},
+                gateway_waf_policies=self.ca._gateway_waf_policies(self.plan))
+            saved.update({key: {"value": value} for key, value in expected.items()})
+            saved["caTrust"] = {"type": "SecureObject"}
+            args = tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan}
+            for field, value in (("rootRotationEnabled", False), ("rootRotationEnabled", 1),
+                                 ("ownershipTags", {}), ("appGatewayResourceId", "other"),
+                                 ("gatewayWafPolicyNames", []), ("workerImage", "other"),
+                                 ("probeTarget", {}), ("caTrust", {"auditEnabled": True})):
+                with self.subTest(field=field), patch.dict(saved, {field: {"value": value}}), self.assertRaises(DeploymentError):
+                    self.ca.deploy_renewal(*args)
+            with patch.dict(saved, clear=True), self.assertRaises(DeploymentError):
+                self.ca.deploy_renewal(*args)
+            with patch.object(self.ca, "_get_group", return_value=False), self.assertRaises(DeploymentError):
+                self.ca.deploy_renewal(*args)
+            self.ca._verify_shared_services.assert_not_called()
+            self.ca._import.assert_not_called()
+            self.ca._deploy.assert_not_called()
+            self.ca.deploy_renewal(*args)
+            self.ca._import.assert_called_once()
+            self.assertEqual(self.ca._deploy.call_args, call("firewall-ca-renewal", "runtime.bicep", **expected))
+
+    def test_enabled_root_renewal_binds_portal_probe_to_the_owned_private_backend(self):
+        self.gateway_fixture()
+        self.enable_approved_rotation()
+        self.ca.config["network"]["subnetPrefixes"] = {"apim": "198.51.100.0/27", "portal": "192.0.2.0/27"}
+        self.plan.update(apimHostName="apim.example.com", apimPrivateIp="198.51.100.6")
+        deployments = {"firewall-ca-bootstrap": {"registryLoginServer": "registry.example.com"},
+                       "firewall-ca-initial-reference": {"reference": {}}, "firewall-ca-first-job": {"image": self.image}}
+        with patch.multiple(
+            self.ca, _deployment=Mock(side_effect=deployments.get), _verify_shared_services=Mock(), _seed=Mock(),
+            _prerequisites=Mock(return_value={"workerNetworkSecurityGroupResourceId": "fixture-nsg",
+                                             "workerRouteTableResourceId": "fixture-route",
+                                             "workerSubnetPrefix": "203.0.113.0/27"}),
+            _verify_initial=Mock(return_value=({"auditEnabled": False}, None)), _live_pin=Mock(),
+            _owned_gateway=Mock(return_value=self.gateway),
+            _arm=Mock(return_value={"properties": {"ipConfigurations": [{"properties": {"privateIPAddress": "203.0.113.5"}}]}}),
+            _deploy=Mock(), _runtime=Mock(),
+        ):
+            self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan})
+            self.assertEqual(self.ca._deploy.call_args.kwargs["portalProbe"], {"host": "portal.example.com", "ip": "192.0.2.5"})
+            self.assertEqual(self.ca._runtime.call_args.kwargs["probe"]["portal"], {
+                "url": "https://portal.example.com/api/health", "ip": "192.0.2.5", "subnetPrefix": "192.0.2.0/27",
+            })
+            self.plan["portalBackendIp"] = "198.51.100.6"
+            with self.assertRaisesRegex(DeploymentError, "Portal probe"):
+                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan})
+            self.ca._deploy.assert_called_once()
 
     def test_renewal_probe_uses_the_relay_or_apim_subnet(self):
         self.ca.config["network"] = {"subnetPrefixes": {

@@ -10,6 +10,9 @@ param configuration object
 @description('証明書の定期確認と更新が正常に終わったときの通知先。')
 @secure()
 param certificateNotificationContact object
+@description('日本語通知の専用設定。配信前の準備では標準メールを停止しません。')
+@secure()
+param notificationSettings object = {}
 @allowed(['monitoring', 'core'])
 @description('監視保存先の準備と共用基盤の配備を分ける内部パラメーター。どちらも azd up の中で実行します。')
 param phase string = 'core'
@@ -80,6 +83,20 @@ var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').pro
 var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
+var notificationCutover = monitoringConfig.?japaneseNotificationsEnabled ?? false
+var notificationPhase = empty(notificationSettings)
+  ? ''
+  : contains(['prepare', 'link', 'job'], notificationSettings.?phase ?? '')
+    ? notificationSettings.phase
+    : fail('Choose a valid notification phase.')
+var notificationDigest = notificationSettings.?imageDigest ?? ''
+var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && (monitoringConfig.?enableLogAlerts ?? false)
+// 配信先への接続を準備するまでは照合のみ行い、既存の標準メールを維持する。
+var japaneseNotificationsEnabled = notificationCutover
+  ? fail('Keep standard email enabled until the delivery route is available.')
+  : notificationPhase == 'job' && !notificationJobReady
+    ? fail('Enable log monitoring and supply a pinned image for the notification job.')
+    : false
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
@@ -194,6 +211,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact
+    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
@@ -711,6 +729,8 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     vaultPrivateDnsZoneId: network!.outputs.privateDnsZoneIds.keyVault
     blobPrivateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
+    // 配信切替前のジョブでも、Gateway・Portal が実際に返す公開証明書を照合する。
+    notificationTlsHosts: notificationPhase == 'job' ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
   }
   dependsOn: [portalNetworkBindings, credentialNetwork, auditPrivateDnsLink]
 }
@@ -839,6 +859,54 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
   keyVaultCertificateSecretId: certificateSecretUri
   certificateIdentityId: identity.outputs.id
 }) : {}
+// Firewall CA は別の配備段階で起動される。runtime.bicep と同じ ACA ジョブの長さ制約を適用する。
+var notificationCaJobs = map(['scheduler', 'issuer', 'applier'], kind => length('caj-${stem}-ca-${kind}') <= 31 ? 'caj-${stem}-ca-${kind}' : 'caj-${stem}-${kind}')
+module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if (deployCore && !empty(notificationSettings)) {
+  name: '${stem}-notification-runtime'
+  scope: monitorGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.monitor
+    profile: capacityProfile
+    enabled: japaneseNotificationsEnabled
+    settings: notificationSettings
+    contact: certificateNotificationContact
+    serviceGroupName: svcGroup.name
+    environmentId: certificateEnvironment!.outputs.id
+    registryServer: portalRegistry!.outputs.server
+    registryName: portalRegistry!.outputs.name
+    networkGroupName: nwGroup.name
+    storageAccountName: certificateStorage!.outputs.storageAccountName
+    targets: union({
+      gateway: resourceId(nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
+      gatewayPublicHost: gatewayConfig.publicHostName
+      portalPublicHost: portalConfig.publicHostName
+      firewall: network!.outputs.firewallId
+      apim: services!.outputs.serviceResourceIds.apim
+      apimPremium: servicesConfig.apimSkuName == 'Premium'
+      appi: monitoring.outputs.monitoring.appInsightsId
+      workspace: monitoring.outputs.monitoring.workspaceId
+      auditPlatform: auditStorage.collectPlatform.id
+      auditDocument: auditStorage.collectDocumentIntelligence.id
+      auditFoundry: map(monitoring.outputs.additionalStorage, entry => entry.value.id)
+      certificateEnvironment: certificateEnvironment!.outputs.id
+      certificateJobName: certificateJobName
+      regions: union([location, documentIntelligenceLocation], map(foundryAuditCollectors, entry => entry.location))
+      resourceGroups: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
+    }, contains(configuration.network.subnetPrefixes, 'inspection') ? {
+      firewallEnvironment: resourceId(svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
+      firewallJobs: notificationCaJobs
+    } : {}, payloadAuditEnabled ? {
+      payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
+      payloadAppName: payloadEnvironment!.outputs.plan.appName
+      payloadIndexEnvironment: payloadEnvironment!.outputs.plan.indexEnvironmentId
+      payloadIndexJobName: payloadEnvironment!.outputs.plan.jobName
+      payloadEventHub: payloadEventHubs!.outputs.namespaceId
+    } : {})
+  }
+}
+
 module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore) {
   name: '${stem}-tls-notifications'
   scope: monitorGroup
@@ -849,6 +917,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
     workspaceName: monitoring.outputs.monitoring.workspaceName
     actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
     notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
+    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     certificateType: 'public-tls'
     environmentResourceId: certificateEnvironment!.outputs.id
     workerContainerName: 'certificate-worker'
@@ -870,16 +939,22 @@ output ingressMonitoringPlan object = deployCore ? {
   networkResourceIds: network!.outputs.monitoredResourceIds
   resourceGroupIds: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
   enableLogAlerts: monitoringConfig.enableLogAlerts
+  japaneseNotificationsEnabled: japaneseNotificationsEnabled
   apimSkuName: servicesConfig.apimSkuName
   appInsightsIngestionWarningGb: monitoringConfig.appInsightsIngestionWarningGb
   telemetryPublisherPrincipalIds: [services!.outputs.principalIds.project]
   payloadAuditMonitoring: payloadAuditEnabled ? {
-    environmentName: payloadEnvironment!.outputs.plan.environmentName
-    indexEnvironmentName: payloadEnvironment!.outputs.plan.indexEnvironmentName
+    environmentId: payloadEnvironment!.outputs.plan.environmentId
+    appName: payloadEnvironment!.outputs.plan.appName
+    indexEnvironmentId: payloadEnvironment!.outputs.plan.indexEnvironmentId
     indexJobName: payloadEnvironment!.outputs.plan.jobName
     eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
   } : {}
-  certificateMonitoring: { environmentName: certificateEnvironment!.outputs.name, jobName: certificateJobName, checkEveryHours: certConfig.checkEveryHours }
+  certificateMonitoring: {
+    environmentId: certificateEnvironment!.outputs.id
+    jobName: certificateJobName
+    checkEveryHours: certConfig.checkEveryHours
+  }
 } : {}
 output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
   resourceGroup: svcGroup.name

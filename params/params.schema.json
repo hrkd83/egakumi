@@ -230,6 +230,23 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "japaneseNotificationsEnabled": { "type": "boolean", "const": false, "description": "閉域での配送経路を確認するまでは標準メールを維持します。" },
+        "notificationSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["phase", "emailServiceName", "communicationServiceName", "dataLocation", "domainName"],
+          "if": { "properties": { "phase": { "const": "job" } } },
+          "then": { "required": ["imageDigest"] },
+          "properties": {
+            "phase": { "enum": ["prepare", "link", "job"] },
+            "emailServiceName": { "type": "string", "minLength": 1, "maxLength": 63 },
+            "communicationServiceName": { "type": "string", "minLength": 1, "maxLength": 63 },
+            "dataLocation": { "type": "string", "minLength": 1 },
+            "domainName": { "type": "string", "format": "hostname" },
+            "senderUsername": { "type": "string", "maxLength": 64 },
+            "imageDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+          }
+        },
         "operatorEmailAddresses": {
           "type": "array",
           "minItems": 1,
@@ -292,12 +309,17 @@
     "network": {
       "type": "object",
       "additionalProperties": false,
-      "description": "環境ごとのIP計画と、必要な場合はAPIM標準診断用のEvent Hubs名前空間を指定します。",
+      "description": "環境ごとのIP計画、APIM標準診断の送信先、FirewallルートCA更新の有効化を指定します。",
       "required": [
         "addressSpaces",
         "subnetPrefixes"
       ],
       "properties": {
+        "firewallRootRotationEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "新しいCAジョブの配備と、署名鍵の版作成、App Gateway更新、関連リソースの参照・関連付け権限の追加を承認した環境でのみ有効化します。"
+        },
         "apimMonitorEventHubNamespace": {
           "type": "string",
           "minLength": 6,

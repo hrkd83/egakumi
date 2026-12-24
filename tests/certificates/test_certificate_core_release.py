@@ -132,6 +132,47 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         self.assertFalse(lifecycle.waiting_for_appgw_certificate_role(
             {"code": "DeploymentFailed", "details": [role, invalid]}))
 
+    def test_role_retry_rechecks_the_original_ingress_before_resubmitting(self):
+        plan = {'keyVaultCertificateSecretId': self.outputs['certificateBootstrap']['certificateSecretUri'],
+                'publicIpId': 'fixture', 'publicIpAddress': '*********'}
+        self.outputs['gatewayPlan'] = plan
+        gateway = {**self.gateway, 'publicIpId': plan['publicIpId'], 'publicIp': plan['publicIpAddress']}
+        target = lifecycle.public_ingress_deployment_id(self.config)
+        failed = {'id': target, 'tags': {'azd-env-name': self.config['environmentName']}, 'properties': {
+            'mode': 'Incremental', 'provisioningState': 'Failed',
+            'error': {'code': 'UserAssignedIdentityDoesNotHaveGetPermissionOnKeyVault'},
+            'parameters': {'gatewayPlan': {'value': plan}, 'ingressMonitoringPlan': {'value': {}}}}}
+        succeeded = {'id': target, 'properties': {'provisioningState': 'Succeeded',
+                                                  'outputs': {'gateway': {'value': gateway}}}}
+        alternatives = [
+            {**failed, 'id': target + '-other'},
+            {**failed, 'tags': {'azd-env-name': 'other'}},
+            *[{**failed, 'properties': {**failed['properties'], **change}} for change in (
+                {'mode': 'Complete'}, {'provisioningState': 'Running'},
+                {'error': {'code': 'KeyVaultHasRestrictedAccess'}}, {'parameters': {}},
+                {'parameters': {**failed['properties']['parameters'], 'gatewayPlan': {'value': {}}}},
+                {'parameters': {**failed['properties']['parameters'], 'ingressMonitoringPlan': {'value': {'other': True}}}},
+            )],
+        ]
+        for current in (failed, *alternatives):
+            transport = mock.Mock()
+            transport.request.side_effect = [
+                {'statusCode': 404}, {'statusCode': 202}, {'statusCode': 200, 'body': failed},
+                {'statusCode': 200, 'body': current}, {'statusCode': 202}, {'statusCode': 200, 'body': succeeded},
+            ]
+            with self.subTest(same=current is failed), mock.patch.object(lifecycle, 'run', return_value={}), \
+                 mock.patch.object(lifecycle, '_firewall_ca') as ca:
+                ca.return_value.ingress_root.return_value = 'initial'
+                args = self.config, self.outputs, transport, 'a' * 128, 'initial'
+                if current is failed:
+                    self.assertEqual(lifecycle.deploy_public_ingress(*args, sleep=mock.Mock()), gateway)
+                    self.assertEqual(ca.return_value.ingress_root.call_args, mock.call('initial', initial_role_retry=plan))
+                else:
+                    with self.assertRaisesRegex(lifecycle.DeploymentError, 'original Gateway'):
+                        lifecycle.deploy_public_ingress(*args, sleep=mock.Mock())
+                writes = [call for call in transport.request.call_args_list if call.args[0] == 'PUT']
+                self.assertEqual(len(writes), 2 if current is failed else 1)
+
     def test_only_owned_provisional_ingress_can_resume_the_native_hook(self):
         config, outputs = self.config, self.outputs
         state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'resourceGroupNames')}
@@ -156,6 +197,11 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             transport = mock.Mock()
             transport.request.side_effect = [{'statusCode': 200, 'body': operation}, {'statusCode': 200, 'body': appgw}]
             self.assertTrue(lifecycle.require_core_appgw_ready(config, transport)['certificateReleasePending'])
+            operation['properties'].update(mode='Incremental',
+                                           error={'code': 'UserAssignedIdentityDoesNotHaveGetPermissionOnKeyVault'})
+            transport.request.side_effect = [{'statusCode': 200, 'body': operation}, {'statusCode': 200, 'body': appgw}]
+            with mock.patch.object(lifecycle, 'verify_fixed_nsg_before_deployment'):
+                self.assertEqual(lifecycle.verify_core_network_before_deployment(config, transport), outputs['gatewayPlan'])
             appgw['tags']['azd-product'] = 'another-product'
             transport.request.side_effect = [{'statusCode': 200, 'body': operation}, {'statusCode': 200, 'body': appgw}]
             with self.assertRaisesRegex(ValueError, 'TLS gate'):

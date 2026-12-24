@@ -286,6 +286,10 @@ def run(env):
         if scheduled and 24 % interval:
             origin.write_json(schedule_name, {"checkedAt": int(time.time())})
         if scheduled:
+            # Internal monitoring compares the public leaf on both HTTPS listeners.
+            leaf = base64.b64decode(result["publicCertificate"], validate=True)
+            print(json.dumps({"scheduledTlsExpiry": result["expires"],
+                              "publicLeafSha256": hashlib.sha256(leaf).hexdigest()}), flush=True)
             print(f"certificate-maintenance:{outcome}", flush=True)
         return "succeeded"
 
