@@ -31,12 +31,14 @@ APP_API = "2025-01-01"
 PURPOSE = "firewall-tls-inspection-ca"
 INITIAL_REFERENCE = "firewall-ca-initial-reference"
 ARTIFACT = "ghcr.io/hrkd83/egakumi-firewall-ca"
-# Publish Firewall CA worker: https://github.com/hrkd83/egakumi/actions/runs/47052296492
-WORKER_IMAGE_DIGEST = "sha256:29b7e7e11e4ee38b2bb7c436904fcdf20ef9f72525e69e03cc12bb89cac319d2"
+# Publish Firewall CA worker: https://github.com/hrkd83/egakumi/actions/runs/51480438827
+WORKER_IMAGE_DIGEST = "sha256:2172977829032f61109733d74e073082c9c0b8d75235f22726861a1a4f62a7ea"
 
 
 # A released image must be explicitly reviewed and pinned before enabling its additional permissions.
-ROOT_ROTATION_DIGESTS: frozenset[str] = frozenset()
+ROOT_ROTATION_DIGESTS: frozenset[str] = frozenset({
+    "sha256:2172977829032f61109733d74e073082c9c0b8d75235f22726861a1a4f62a7ea",
+})
 
 
 def _rotation_enabled(config, digest):

@@ -99,6 +99,22 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 
 公開ゾーンとACME検証専用ゾーンは同じDNS用Subscriptionに置きます。DNS用UAMIの作成先Subscriptionは別にできます。DNS用SubscriptionとDNS用UAMIは、証明書Jobと同じAzure基盤側テナントを使います。公開名は1-4で決め、ゾーン・委任と権限スコープは[第02章](02-public-dns.md)・[第03章](03-dns-identity.md)で照合します。
 
+### 日本語の監視メールとFirewall CAの更新に必要な準備
+
+日本語の監視メールを導入する構成では、次の順に進めます。この章では担当と利用条件を確認します。Azureの登録やDNSへの書き込みは行いません。
+
+| 章 | 確認・作業 |
+| --- | --- |
+| 01 | Azure構築担当が [ACS Email](https://learn.microsoft.com/azure/communication-services/quickstarts/email/create-email-communication-resource) の新規利用可否、保管地域、料金、送信枠、`Microsoft.Communication` の登録権限を確認する。公開DNSの担当と、通知を受信する担当を決める |
+| [02](02-public-dns.md) | GatewayとPortalの共通の親ドメインで、通知専用の `alerts` とその配下に競合がないことを確認する |
+| [03](03-dns-identity.md) | ACME用のマネージドIDの権限を維持する。通知用のTXTとCNAMEを登録できる公開ゾーンの担当を確認する |
+| [04](04-params.md) | 専用のサービス名、保管地域、送信ドメイン、受信先を保護された入力に設定し、`prepare` を指定する |
+| [05](05-build-infra.md#notification-dns) | サービスと送信ドメインの作成後に所有権TXTを検証し、続いてSPFとDKIM 2件を検証する。`link` で専用ACSに接続し、`job` で送信せずに判定と文面生成を試す |
+
+試行中はAzure Monitorの標準メールを継続します。通知用のEntraアプリ登録や既存アプリのフェデレーション資格情報の変更は不要です。日本語メールの実送信は未実装です。[配信開始前に残る確認](../operations/japanese-monitoring.md#配信開始前に残る確認)を参照してください。
+
+FirewallのルートCAを自動更新する構成では、[署名・適用ジョブに追加する権限](../reference/architecture/firewall-ca-lifecycle.md#job-と権限)とAPI・Portalの確認経路を事前に確認します。適用ジョブには対象のApplication Gateway全体への書き込み権限が必要です。通知用DNSの検証とCAの自動更新は独立しています。
+
 ## 1-4. 導入先の値を決める
 
 次の変数はすべて導入先の値に置き換えます。製品名と環境名は資源名に使うため、組織内で既存資源と重複しない組み合わせを選びます。

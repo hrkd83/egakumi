@@ -80,11 +80,11 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ルート CA の自動更新も導入する環境だけ、[対応イメージの登録と権限の確認](../operations/secrets-and-certificates.md#ルート-ca-の自動更新を有効にする前に)を済ませてから `true` を指定します。対応版の登録がない状態で `true` にすると、配備は停止します。入力検査の成功だけでは有効化を確認できません。
 
-### 日本語の監視メールを準備する場合（任意）
+### 日本語の監視メールの構築入力を設定する
 
-標準のAzure Monitorメールを使う場合は、`monitoring.operatorEmailAddresses` に宛先を設定し、`monitoring.notificationSettings` は省略します。日本語通知を準備する場合も、`monitoring.japaneseNotificationsEnabled` は既定の `false` のままにして標準メールを維持します。
+日本語の監視メールを導入する構成では、[第05章の5-6](05-build-infra.md#notification-dns)までの準備と試行が必要です。`monitoring.operatorEmailAddresses` に宛先を設定し、`monitoring.japaneseNotificationsEnabled` は既定の `false` のままにして、試行中もAzure Monitorの標準メールを維持します。
 
-準備する場合だけ、保護されたparamsの `monitoring.notificationSettings` に次の項目を設定します。
+保護されたparamsの `monitoring.notificationSettings` に次の項目を設定します。標準メールのみで運用する構成では、このオブジェクトを省略できます。
 
 | 項目 | 設定する値 |
 | --- | --- |

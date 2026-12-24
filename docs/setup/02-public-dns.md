@@ -103,10 +103,10 @@ _acme-challenge.gateway.example.com. 3600 IN CNAME gateway.acme-validation.examp
 
 両ゾーンが属するDNS用サブスクリプションのID、両ゾーンの完全なリソースID、GatewayとPortalのCNAMEの宛先FQDN、外部照会の結果を保護記録に保存します。第03章では両ゾーンのリソースIDを使って権限を照合します。
 
-### 日本語の監視メール用に送信ドメインを決める（任意）
+### 日本語の監視メール用に送信ドメインを決める
 
-日本語通知を準備する場合は、GatewayとPortalの共通の親ドメインで、Web公開名やACME検証名と重ならない送信専用の `alerts` サブドメインを使います。第1節の例では `alerts.example.com` です。既存のWeb、メール、ACME検証用の設定は変更しません。
+日本語の監視メールを導入する構成では、この確認が必要です。GatewayとPortalの共通の親ドメインで、Web公開名やACME検証名と重ならない送信専用の `alerts` サブドメインを使います。第1節の例では `alerts.example.com` です。既存のWeb、メール、ACME検証用の設定は変更しません。
 
-この章では名前の競合を確認し、送信ドメインを[第04章](04-params.md)の入力用に控えます。メール用のDNSレコードは[第05章](05-build-infra.md)の `prepare` 後に、Azureが提示する名前と値で登録します。
+この章では送信名とその配下の既存レコード、ワイルドカード、子ゾーンへの委任の有無を確認し、送信ドメインを[第04章](04-params.md)の入力用に控えます。**メール用のDNSレコードを登録するのは[第05章の5-6](05-build-infra.md#notification-dns)です。** `prepare` の完了後にAzureが提示する名前と値を使います。
 
 次：[03. DNS用マネージドIDの準備](03-dns-identity.md)
