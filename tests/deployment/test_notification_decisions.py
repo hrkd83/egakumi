@@ -23,8 +23,7 @@ TTL = {"tls": EPOCH + 45 * 86400, "root": EPOCH + 1600 * 86400, "intermediate": 
 
 
 def parameters():
-    return {"phase": "job", "emailServiceName": "synthetic-email", "communicationServiceName": "synthetic-mail",
-            "dataLocation": "Japan", "domainName": "alerts.example.com", "imageDigest": "sha256:" + "a" * 64}
+    return {"phase": "job", "dataLocation": "Japan", "domainName": "alerts.example.com", "imageDigest": "sha256:" + "a" * 64}
 
 
 class NotificationInputTests(unittest.TestCase):
@@ -47,7 +46,7 @@ class NotificationInputTests(unittest.TestCase):
 
     def test_preparation_and_read_only_rehearsal(self):
         hosts = ["api.example.com", "portal.example.com"]
-        values = {"notificationSettings": parameters(), "enableLogAlerts": True, "japaneseNotificationsEnabled": False}
+        values = {"notificationSettings": parameters(), "enableLogAlerts": True}
         _notification_settings({}, hosts)
         _notification_settings(values, hosts)
         for phase in ("prepare", "link"):
@@ -58,9 +57,8 @@ class NotificationInputTests(unittest.TestCase):
                          {"phase": "invalid"}, {"unexpected": "field"}):
             with self.subTest(mismatch=mismatch), self.assertRaises(ValueError):
                 _notification_settings({**values, "notificationSettings": {**parameters(), **mismatch}}, hosts)
-        for bad in ({"japaneseNotificationsEnabled": True}, {"enableLogAlerts": False}):
-            with self.assertRaises(ValueError):
-                _notification_settings({**values, **bad}, hosts)
+        with self.assertRaisesRegex(ValueError, "log monitoring"):
+            _notification_settings({**values, "enableLogAlerts": False}, hosts)
 
 
 class MessageTests(unittest.TestCase):

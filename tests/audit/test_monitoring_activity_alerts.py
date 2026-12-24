@@ -170,22 +170,18 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                 for clause in expected:
                     self.assertIn(clause, rule["query"])
 
-    def test_delivery_switch_preserves_detection_and_separates_immediate_outages(self):
-        self.assertIs(self.template["parameters"]["japaneseNotificationsEnabled"]["defaultValue"], False)
+    def test_standard_email_stays_enabled_and_outages_have_shorter_windows(self):
         group = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/actionGroups")
+        self.assertIs(group["properties"]["enabled"], True)
         metrics = {row["key"]: row for row in self.variables["metrics"]}
-        for switched in (False, True):
-            params = {"japaneseNotificationsEnabled": switched}
-            evaluate = lambda value: PolicyExpression(value, self.variables).evaluate(params)
-            self.assertIs(evaluate(group["properties"]["enabled"]), not switched)
-            for key, metric in (("agw-no-healthy-backend", "HealthyHostCount"),
-                                ("firewall-unavailable", "FirewallHealth")):
-                rule = metrics[key]
-                self.assertEqual((rule["metricName"], rule["operator"], rule["threshold"], rule["window"],
-                                  rule["frequency"], rule["severity"]),
-                                 (metric, "LessThanOrEqual", 0, "PT1M", "PT1M", 1))
-            for key in ("agw-unhealthy-backend", "firewall-unhealthy"):
-                self.assertEqual(evaluate(metrics[key]["window"]), "PT1M" if switched else "PT5M")
+        for key, metric in (("agw-no-healthy-backend", "HealthyHostCount"),
+                            ("firewall-unavailable", "FirewallHealth")):
+            rule = metrics[key]
+            self.assertEqual((rule["metricName"], rule["operator"], rule["threshold"], rule["window"],
+                              rule["frequency"], rule["severity"]),
+                             (metric, "LessThanOrEqual", 0, "PT1M", "PT1M", 1))
+        for key in ("agw-unhealthy-backend", "firewall-unhealthy"):
+            self.assertEqual(metrics[key]["window"], "PT5M")
 
     def test_capture_backlog_alert_uses_one_delivery_path_at_a_time(self):
         metrics = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/metricAlerts")
@@ -198,21 +194,16 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                           rule["threshold"], rule["window"], rule["frequency"], rule["severity"]),
                          ("payload-capture-backlog", "/synthetic/events", "CaptureBacklog", "Minimum",
                           "GreaterThan", 0, "PT30M", "PT5M", 3))
-        for switched in (False, True):
-            for log_alerts in (False, True):
-                params.update(japaneseNotificationsEnabled=switched, enableLogAlerts=log_alerts)
-                for resource, variable, cases in [
-                    (metrics, "metricDefinitions", [(rule["key"], not switched), ("firewall-unhealthy", True)]),
-                    (logs, "queryDefinitions", [("payload-capture-stalled", switched),
-                                                ("payload-capture-delayed", switched),
-                                                ("payload-capture-failed", True), ("payload-audit-gap", True),
-                                                ("apim-gateway-logs-missing", log_alerts)]),
-                ]:
-                    reader = PolicyExpression(resource["properties"]["enabled"], self.variables,
-                                              cache={variable: [{"key": key} for key, _ in cases]})
-                    for index, (key, expected) in enumerate(cases):
-                        with self.subTest(switched=switched, logs=log_alerts, key=key):
-                            self.assertIs(reader.evaluate(params, index), expected)
+        self.assertIs(metrics["properties"]["enabled"], True)
+        for log_alerts in (False, True):
+            cases = [("payload-capture-stalled", False), ("payload-capture-delayed", False),
+                     ("payload-capture-failed", True), ("payload-audit-gap", True),
+                     ("apim-gateway-logs-missing", log_alerts)]
+            reader = PolicyExpression(logs["properties"]["enabled"], self.variables,
+                                      cache={"queryDefinitions": [{"key": key} for key, _ in cases]})
+            for index, (key, expected) in enumerate(cases):
+                with self.subTest(logs=log_alerts, key=key):
+                    self.assertIs(reader.evaluate({**params, "enableLogAlerts": log_alerts}, index), expected)
 
     def test_log_query_union_uses_parenthesized_empty_inputs(self):
         rendered = json.dumps(self.variables)

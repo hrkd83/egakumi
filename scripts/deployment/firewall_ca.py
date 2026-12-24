@@ -219,8 +219,6 @@ class FirewallCa:
             firewallPolicyResourceId=self.policy_id, firewallResourceId=self.firewall_id,
             appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {}, rehearsal=rehearsal or {},
             rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [],
-            japaneseNotificationsEnabled=(phase == "runtime" and
-                self.config.get("monitoring", {}).get("japaneseNotificationsEnabled", False)),
             operationsActionGroupResourceId=(
                 f"{self.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.stem}-ops"
                 if phase == "runtime" else ""

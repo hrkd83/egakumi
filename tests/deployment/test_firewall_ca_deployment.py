@@ -158,11 +158,12 @@ class DeploymentOutputsTests(unittest.TestCase):
         self.transport.request.return_value = {"statusCode": 200, "body": self.gateway}
 
     def test_root_feature_uses_only_explicit_approval_and_pinned_compatible_image(self):
-        self.ca.config.update(location="example", monitoring={"japaneseNotificationsEnabled": True})
+        self.ca.config.update(location="example")
         with patch.object(self.ca, "_deploy") as deploy, patch.object(self.ca, "_shared_arguments", return_value={}):
             self.ca._runtime({}, "synthetic", "runtime", self.image, {})
             self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
-            self.assertTrue(deploy.call_args.kwargs["japaneseNotificationsEnabled"])
+            self.assertEqual(deploy.call_args.kwargs["operationsActionGroupResourceId"],
+                             f"{self.ca.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.ca.stem}-ops")
             self.ca.config["network"] = {"firewallRootRotationEnabled": "true"}
             with self.assertRaisesRegex(DeploymentError, "boolean"):
                 selected_image(self.ca.config)
@@ -176,7 +177,7 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.assertEqual(deploy.call_args.kwargs["gatewayWafPolicyNames"], ["example"])
             self.ca._runtime({}, "synthetic", "bootstrap", self.image, {})
             self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
-            self.assertFalse(deploy.call_args.kwargs["japaneseNotificationsEnabled"])
+            self.assertEqual(deploy.call_args.kwargs["operationsActionGroupResourceId"], "")
             with self.assertRaisesRegex(DeploymentError, "approved"):
                 self.ca._runtime({}, "synthetic", "runtime", self.image + "0", {})
 

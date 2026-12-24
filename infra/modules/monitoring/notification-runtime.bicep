@@ -5,7 +5,6 @@ param stem string
 param location string
 param tags object
 param profile string
-param enabled bool
 @secure()
 param settings object
 @secure()
@@ -18,9 +17,11 @@ param registryName string
 param storageAccountName string
 param targets object
 
-var phase = contains(['prepare', 'link', 'job'], settings.phase) && !enabled
+var phase = contains(['prepare', 'link', 'job'], settings.phase)
   ? settings.phase
   : fail('A valid notification phase is required. Only a rehearsal is permitted with the private delivery policy.')
+// 同一環境の再配備と DNS 検証後のリンクで、同じ通知専用サービスを参照する。
+var serviceSuffix = uniqueString(subscription().id, stem, 'notification')
 var jobPhase = phase == 'job'
 var jobName = 'job-${stem}-notify'
 var username = settings.?senderUsername ?? 'DoNotReply'
@@ -29,8 +30,8 @@ module domain 'notification-email.bicep' = if (!jobPhase) {
   name: '${stem}-notification-domain'
   params: {
     phase: phase
-    emailServiceName: settings.emailServiceName
-    communicationServiceName: settings.communicationServiceName
+    emailServiceName: 'email-${stem}-${serviceSuffix}'
+    communicationServiceName: 'acs-${stem}-${serviceSuffix}'
     dataLocation: settings.dataLocation
     domainName: settings.domainName
     senderUsername: username
@@ -153,7 +154,6 @@ module worker 'notification-job.bicep' = if (jobPhase) {
     location: location
     tags: tags
     profile: profile
-    enabled: enabled
     environmentId: environmentId
     registryServer: registryServer
     registryName: registryName

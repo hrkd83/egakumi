@@ -84,6 +84,8 @@ def fixture():
         value["network"]["firewall"].pop(key, None)
     value["gateway"]["publicHostName"] = reference["gateway"]["publicHostName"]
     value["portal"]["publicHostName"] = reference["portal"]["publicHostName"]
+    # 通知設定のない既存環境を基本とし、通知の試験では対象ドメインを明示する。
+    value["monitoring"].pop("notificationSettings")
     # 同じ合成入力で撤去・purgeの分岐も独立して試験できるよう、保護設定を明示します。
     value["monitoring"].update(auditStorageSku="Standard_LRS", auditImmutabilityMode="Disabled",
                                auditRetentionDays=2557)

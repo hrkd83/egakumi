@@ -101,15 +101,15 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 
 ### 日本語の監視メールとFirewall CAの更新に必要な準備
 
-日本語の監視メールを導入する構成では、次の順に進めます。この章では担当と利用条件を確認します。Azureの登録やDNSへの書き込みは行いません。
+新規構築では、日本語の監視通知を次の順に準備します。この章では担当者と利用条件を確認します。Azureの登録やDNSへの書き込みは行いません。
 
 | 章 | 確認・作業 |
 | --- | --- |
 | 01 | Azure構築担当が [ACS Email](https://learn.microsoft.com/azure/communication-services/quickstarts/email/create-email-communication-resource) の新規利用可否、保管地域、料金、送信枠、`Microsoft.Communication` の登録権限を確認する。公開DNSの担当と、通知を受信する担当を決める |
 | [02](02-public-dns.md) | GatewayとPortalの共通の親ドメインで、通知専用の `alerts` とその配下に競合がないことを確認する |
 | [03](03-dns-identity.md) | ACME用のマネージドIDの権限を維持する。通知用のTXTとCNAMEを登録できる公開ゾーンの担当を確認する |
-| [04](04-params.md) | 専用のサービス名、保管地域、送信ドメイン、受信先を保護された入力に設定し、`prepare` を指定する |
-| [05](05-build-infra.md#notification-dns) | サービスと送信ドメインの作成後に所有権TXTを検証し、続いてSPFとDKIM 2件を検証する。`link` で専用ACSに接続し、`job` で送信せずに判定と文面生成を試す |
+| [04](04-params.md) | 保護された入力で送信ドメイン、保管地域、受信先を確認し、`phase` を `prepare` にする。通知用のサービス名はBicepが生成する |
+| [05](05-build-infra.md#notification-dns) | 送信ドメインの作成後に所有権TXT、SPF、DKIM 2件を検証する。`link` で専用ACSに接続し、`job` で送信せずに判定と文面生成を試す |
 
 試行中はAzure Monitorの標準メールを継続します。通知用のEntraアプリ登録や既存アプリのフェデレーション資格情報の変更は不要です。日本語メールの実送信は未実装です。[配信開始前に残る確認](../operations/japanese-monitoring.md#配信開始前に残る確認)を参照してください。
 
@@ -171,6 +171,8 @@ $env:WORKFORCE_CONFIG = $env:DEPLOY_PARAMS_FILE
 ```
 
 初回の準備コマンドは、英小文字・数字の6文字からなる`services.apimInstanceId`をparamsへ保存します。同じコマンドで再開すると、生成済みの識別子を含む既存のparamsを保持します。
+
+3つの公開ひな型と初回生成時の設定では、`monitoring.notificationSettings.phase` は `prepare`、`network.firewallRootRotationEnabled` は `false` です。[第04章](04-params.md)で送信ドメインの架空例を導入先の値に置き換え、保管地域を確認します。既存のparamsに通知設定がなければ、移行時に手動で追記します。
 
 | 保存先 | 用途 |
 | --- | --- |

@@ -44,6 +44,7 @@ class CertificateNotificationTests(unittest.TestCase):
                       ["notificationIdentityId"]["value"])
 
         template = monitoring["properties"]["template"]
+        self.assertIs(template["resources"]["certificateActionGroup"]["properties"]["enabled"], True)
         grant = template["resources"]["certificateNotificationReaders"]
         self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
         self.assertEqual(grant["scope"], "[resourceId('Microsoft.OperationalInsights/workspaces', "
@@ -77,8 +78,7 @@ class CertificateNotificationTests(unittest.TestCase):
             with self.subTest(name=module["name"]):
                 alert, = resources_in(module["properties"]["template"])
                 self.assertEqual(alert["kind"], "SimpleLogAlert")
-                self.assertEqual(alert["properties"]["enabled"], "[not(parameters('japaneseNotificationsEnabled'))]")
-                self.assertIs(module["properties"]["template"]["parameters"]["japaneseNotificationsEnabled"]["defaultValue"], False)
+                self.assertIs(alert["properties"]["enabled"], True)
                 self.assertEqual(alert["identity"], {
                     "type": "UserAssigned",
                     "userAssignedIdentities": {"[format('{0}', parameters('notificationIdentityId'))]": {}},

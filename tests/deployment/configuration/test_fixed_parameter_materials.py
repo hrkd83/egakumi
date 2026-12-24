@@ -226,38 +226,35 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         template = self.templates["main"]
         self.assertEqual(template["parameters"]["notificationSettings"]["type"], "secureObject")
         params = {"configuration": {"monitoring": {"enableLogAlerts": True}}, "notificationSettings": {}}
-        enabled = "[variables('japaneseNotificationsEnabled')]"
-        self.assertIs(expression(template).resolve(enabled, params), False)
-        for phase in ("monitoring", "core"):
-            for stage in ("prepare", "link", "job"):
-                with self.subTest(phase=phase, stage=stage):
-                    data = copy.deepcopy(params)
-                    data["phase"] = phase
-                    data["notificationSettings"] = {"phase": stage, "imageDigest": "sha256:" + "a" * 64}
-                    self.assertIs(expression(template).resolve(enabled, data), False)
-                    data["configuration"]["monitoring"]["japaneseNotificationsEnabled"] = True
-                    with self.assertRaisesRegex(ValueError, "standard email"):
-                        expression(template).resolve(enabled, data)
+        stage_expr = "[variables('notificationPhase')]"
         with self.assertRaisesRegex(ValueError, "notification phase"):
-            expression(template).resolve(enabled, {**params, "notificationSettings": {"phase": "unknown"}})
+            expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "unknown"}})
         for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"}):
             with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
-                expression(template).resolve(enabled, {**params, "notificationSettings": {"phase": "job", **partial}})
-        cert_group = next(r for r in resources(self.templates["monitoring"]) if r["type"] == "Microsoft.Insights/actionGroups")
-        for active in (True, False):
-            standard = expression(self.templates["monitoring"]).resolve(
-                cert_group["properties"]["enabled"], {"japaneseNotificationsEnabled": active})
-            self.assertIs(standard, not active)
+                expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "job", **partial}})
+        groups = [r for r in resources(self.templates["monitoring"]) if r["type"] == "Microsoft.Insights/actionGroups"]
+        self.assertTrue(groups)
+        for group in groups:
+            self.assertIs(group["properties"]["enabled"], True)
         runtime, = [r for r in resources(template) if "-notification-runtime'" in r.get("name", "")]
+        for phase in ("monitoring", "core"):
+            for stage in ("", "prepare", "link", "job"):
+                with self.subTest(phase=phase, stage=stage):
+                    settings = {"phase": stage} if stage else {}
+                    if stage == "job":
+                        settings["imageDigest"] = "sha256:" + "a" * 64
+                    data = {**params, "phase": phase, "notificationSettings": settings}
+                    self.assertEqual(expression(template).resolve(stage_expr, data), stage)
+                    self.assertIs(expression(template).resolve(runtime["condition"], data),
+                                  phase == "core" and stage in ("prepare", "link", "job"))
         args = runtime["properties"]["parameters"]
         self.assertEqual(args["settings"]["value"], "[parameters('notificationSettings')]")
         self.assertEqual(args["contact"]["value"], "[parameters('certificateNotificationContact')]")
-        self.assertEqual(args["enabled"]["value"], enabled)
         self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
         params["notificationSettings"] = {"phase": "job", "imageDigest": "sha256:" + "a" * 64}
         params["configuration"]["monitoring"]["enableLogAlerts"] = False
         with self.assertRaisesRegex(ValueError, "notification job"):
-            expression(template).resolve(enabled, params)
+            expression(template).resolve(stage_expr, params)
 
     def test_notification_job_checks_only_gateway_and_portal_tls_including_rehearsal(self):
         main = self.templates["main"]
@@ -278,7 +275,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             with self.subTest(phase=phase):
                 inputs = {
                     "configuration": {"gateway": {"publicHostName": domains[0]}, "portal": {"publicHostName": domains[1]},
-                                      "monitoring": {"enableLogAlerts": True, "japaneseNotificationsEnabled": False}},
+                                      "monitoring": {"enableLogAlerts": True}},
                     "notificationSettings": {"phase": phase, "imageDigest": "sha256:" + "a" * 64} if phase else {},
                 }
                 hosts = expression(main).resolve(network["parameters"]["notificationTlsHosts"], inputs)["value"]

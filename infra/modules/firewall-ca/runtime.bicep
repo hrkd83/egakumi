@@ -25,7 +25,6 @@ param rehearsal object = {}
 param rootRotationEnabled bool = false
 param gatewayWafPolicyNames string[] = []
 param operationsActionGroupResourceId string = ''
-param japaneseNotificationsEnabled bool = false
 
 var isBootstrap = phase == 'bootstrap'
 var rotateRoot = !isBootstrap && rootRotationEnabled
@@ -383,7 +382,6 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
     notificationIdentityId: caAlertIdentity.id
-    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     environmentResourceId: environment.id
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }

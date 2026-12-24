@@ -29,6 +29,7 @@
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
+| `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
 | `services.publisherName` | 独立した架空例`Example Corporation` | API提供組織・部門・運用チームの表示名 |
 | `services.publisherEmail` | `example.com`の架空メール | APIM発行者連絡先 |
 | `services.apimInstanceId` | 初回prepare生成、6文字 | APIM・用途別WAF・戻り先・所有確認で保持 |
@@ -41,6 +42,9 @@
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
 | `management.rdpSourceCidrs` | `private` は既存踏み台の承認済みIPv4 CIDR、`bastion` は空配列 | Windows管理VMへのRDP送信元 |
 | `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitor通知先 |
+| `monitoring.notificationSettings.phase` | 初回は `prepare` | 通知用の構築段階。DNS検証後に `link`、送信を伴わない試行時に `job` へ進める |
+| `monitoring.notificationSettings.dataLocation` | 公開例は `Japan` | 両サービス共通のデータ保管地域 |
+| `monitoring.notificationSettings.domainName` | GatewayとPortalの共通の親ドメインに `alerts.` を付けたFQDN | 通知専用の送信ドメイン |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
@@ -50,6 +54,31 @@
 | `tags` | 任意の文字列map。公開例は空 | タグ対応リソースに追加するタグ。APIMの上限15個のうち4個を資材が設定するため、追加は最大11個 |
 | `portal.publicHostName` | `portal.example.com`の架空例 | Portal公開DNS名 |
 | `portal.authentication.clientId` | Portalアプリの非ゼロClient ID。基盤構築後に設定 | Portal専用のEntraアプリ。UAMIのClient IDとは区別する |
+
+## 通知用の公開例
+
+公開ひな型と初回生成時の設定には、通知用の3項目と `network.firewallRootRotationEnabled`（既定は `false`）が含まれます。次の送信ドメインは架空例です。[第04章](../../setup/04-params.md)で導入先の値に置き換えます。
+
+| ひな型 | `phase` | `dataLocation` | `domainName` |
+| --- | --- | --- | --- |
+| `prod` | `prepare` | `Japan` | `alerts.example.com` |
+| `stg` | `prepare` | `Japan` | `alerts.stg.example.com` |
+| `dev` | `prepare` | `Japan` | `alerts.dev.example.com` |
+
+`senderUsername` の既定は `DoNotReply`、`imageDigest` は `job` で必須です。既存のparamsに `monitoring.notificationSettings` がない場合は、移行時に手動で追記するまで通知用の追加資源を作成しません。
+
+## 通知用のサービス名
+
+Bicepは Email Communication Services に `email-<environmentName>-<productName>-<suffix>`、Azure Communication Services に `acs-<environmentName>-<productName>-<suffix>` を使います。`acs` は [Azure Cloud Adoption Framework の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations)です。Email Communication Services は一覧に略称がないため、このリポジトリでは `email` を使います。
+
+`<stem>` は `<environmentName>-<productName>`、`<suffix>` は `uniqueString(subscription().id, stem, 'notification')` が返す[固定長の13文字](https://learn.microsoft.com/azure/azure-resource-manager/bicep/bicep-functions-string#uniquestring)です。サブスクリプション、環境名、製品名が同じなら再配備でも両サービス名は変わりません。名前の一意性は保証されないため、[第05章](../../setup/05-build-infra.md)で同名資源の有無と所有関係を確認します。
+
+両サービスの名前は英小文字・数字・内部ハイフンだけを使います。環境名4文字、製品名12文字、区切り3文字、末尾13文字に各接頭辞を加えた最大長は次のとおりです。
+
+| サービス | Azure の文字数制限 | 生成名の最大長 |
+| --- | --- | --- |
+| [Email Communication Services](https://learn.microsoft.com/azure/templates/microsoft.communication/2026-03-18/emailservices) | 1～63文字 | 37文字 |
+| [Azure Communication Services](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftcommunication) | 1～63文字 | 35文字 |
 
 ## Foundryを複数リージョンに配置する例
 
@@ -290,6 +319,8 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `appi-<stem>` | Application Insights | `rg-<stem>-monitor` |
 | `dcr-<stem>-windows` | Windowsイベントと性能値のデータ収集ルール | `rg-<stem>-monitor` |
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
+| `email-<stem>-<suffix>` | 通知専用の Email Communication Services | `rg-<stem>-monitor` |
+| `acs-<stem>-<suffix>` | 通知専用の Azure Communication Services | `rg-<stem>-monitor` |
 | `ag-<stem>-ops` | 運用アラートの通知先 | `rg-<stem>-monitor` |
 | `ag-<stem>-cert` | 証明書アラートの通知先 | `rg-<stem>-monitor` |
 | `export-<stem>-audit` | Log Analytics監査ログの長期保管向け転送設定 | `rg-<stem>-monitor` |

@@ -82,16 +82,21 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ### 日本語の監視メールの構築入力を設定する
 
-日本語の監視メールを導入する構成では、[第05章の5-6](05-build-infra.md#notification-dns)までの準備と試行が必要です。`monitoring.operatorEmailAddresses` に宛先を設定し、`monitoring.japaneseNotificationsEnabled` は既定の `false` のままにして、試行中もAzure Monitorの標準メールを維持します。
+新規構築では日本語の監視通知を準備します。言語の選択は不要です。`monitoring.operatorEmailAddresses` に通知先を設定します。日本語メールの実送信は未実装のため、構築資材はAzure Monitorの標準メールを有効に保ちます。
 
-保護されたparamsの `monitoring.notificationSettings` に次の項目を設定します。標準メールのみで運用する構成では、このオブジェクトを省略できます。
+**新規構築**では `monitoring.notificationSettings` の3項目を確認します。`phase` は初期値の `prepare` のままにし、`dataLocation` は両サービス共通の保管地域に設定します。`domainName` の[架空例](../reference/configuration/parameters.md#通知用の公開例)を第02章で決めた送信ドメインに置き換えます。通知用の2つのサービス名は[Bicepが自動生成](../reference/configuration/parameters.md#通知用のサービス名)するため、入力は不要です。
+
+**既存環境を移行する場合**は、通知用資源の作成状況を先に確認します。準備コマンドは既存のparamsを上書きしません。
+
+- 通知用資源が未作成なら、旧設定の `monitoring.japaneseNotificationsEnabled` と `notificationSettings` 内の `emailServiceName`、`communicationServiceName` が残っていれば削除し、上記3項目を設定します。`monitoring.notificationSettings` を省略した既存環境では、再配備しても通知用資源を追加しません。
+- 手動で命名した通知用資源がある場合、自動生成名への移行は行われません。送信ドメインの重複登録を防ぐため、既存の名前とリンク先を確認し、移行方法を決めてから入力を変更します。
 
 | 項目 | 設定する値 |
 | --- | --- |
-| `phase` | 初回は `prepare`。[第05章](05-build-infra.md)でDNS検証後に `link` へ進む |
-| `emailServiceName`、`communicationServiceName` | 通知専用に新しく作るEmail Communication ServicesとAzure Communication Services（ACS）の名前。既存の共用資源は指定しない |
+| `phase` | `prepare` で送信ドメインを作成し、[第05章の5-6](05-build-infra.md#notification-dns)でDNS検証後に `link`、通知ジョブの試行時に `job` へ進む |
 | `dataLocation` | 両サービスで共通のデータ保管地域 |
 | `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
+| `imageDigest` | `job` に進むときに照合済みの通知用イメージのダイジェストを追加する |
 
 送信名は `senderUsername` を省略すると `DoNotReply` になります。各段階で入力を変更したら、次節の検査を実行します。
 
@@ -107,6 +112,7 @@ python3 -B scripts/deployment/helpers/configuration.py validate --config "$DEPLO
 
 - 導入先ID・公開名・IP計画・連絡先・DNS用ID・ACME検証専用ゾーン・チャレンジ用CNAMEの宛先・SQL管理者グループを保護paramsに設定した。
 - 初回生成済みAPIM IDが6文字で、未解決マーカーが残っていない。
+- 新規構築では送信ドメインと保管地域を確認し、`phase` が `prepare` であることを確認した。
 - 標準configと容量を確認し、ローカルの設定検査が成功した。
 
 次：[05. 基盤を構築する](05-build-infra.md)

@@ -21,6 +21,8 @@ CORE = REPOSITORY
 SCRIPTS = CORE / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from deployment.helpers.paths import private_parent
+from deployment.helpers.powershell_runtime import locate_powershell
+from deployment.helpers.private_permissions import check_private_permissions
 SUBSCRIPTION = "11111111-1111-4111-8111-111111111111"
 TENANT = "99999999-9999-4999-8999-999999999999"
 CONNECTION = "44444444-4444-4444-8444-444444444444"
@@ -50,9 +52,15 @@ class SplitCliTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(CORE / relative, target)
         self.options = profile_options("dev", CORE)
+        # 独立した options ファイルでは標準プロファイルの SKU・版の解決を行わない。
+        for model in self.options["services"]["modelDeployments"]:
+            model.setdefault("skuName", "GlobalStandard")
+            model.setdefault("modelVersion", "2026-01-01")
         self.options["monitoring"]["auditImmutabilityMode"] = "Locked"
         self.parameters = json.loads((CORE / "params/dev.example.json").read_text())
         self.parameters.pop("capacity")
+        self.parameters["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.1/32"])
+        self.parameters["network"]["subnetPrefixes"].pop("bastion", None)
         bind_credential_fixture_id(self.parameters)
         self.parameters.update(environmentName="test", subscriptionId=SUBSCRIPTION, tenantId=TENANT,
                                configFile="../../platform/config/options.json")
@@ -70,10 +78,13 @@ class SplitCliTests(unittest.TestCase):
         self.source.chmod(0o600)
 
     def run_cli(self, script, *arguments):
-        result = subprocess.run([sys.executable, str(self.root / "scripts" / script), *map(str, arguments)],
+        environment = {"PATH": str(self.root / "no-external-tools"), "PYTHONDONTWRITEBYTECODE": "1"}
+        if os.name == "nt":
+            # Windows の保護出力だけに必要な ACL 検査用の実行ファイルを明示する。
+            environment.update(WORKFORCE_PWSH=locate_powershell(), SystemRoot=os.environ["SystemRoot"])
+        result = subprocess.run([sys.executable, "-B", str(self.root / "scripts" / script), *map(str, arguments)],
                                 cwd=self.root, capture_output=True, text=True,
-                                env={"PATH": str(self.root / "no-external-tools"),
-                                     "PYTHONDONTWRITEBYTECODE": "1"}, timeout=30)
+                                env=environment, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
@@ -86,7 +97,9 @@ class SplitCliTests(unittest.TestCase):
     def test_bicep_render_omits_loader_metadata_and_local_input_paths(self):
         output = self.output_directory / "arm.json"
         self.run_cli("deployment/helpers/configuration.py", "render", "--config", self.source, "--output", output)
-        rendered = json.loads(output.read_text())
+        check_private_permissions(output)
+        rendered = json.loads(output.read_text(encoding="utf-8"))
+        self.assertNotIn("notificationSettings", rendered["monitoring"])
         self.assertNotIn("configFile", rendered)
         self.assertNotIn("$schema", rendered)
         self.assertEqual(rendered["management"]["imageReference"]["publisher"], "MicrosoftWindowsServer")
@@ -97,7 +110,7 @@ class SplitCliTests(unittest.TestCase):
         self.assertEqual(rendered["credentialProviders"][0]["oauthTenantId"], TENANT)
         self.assertNotIn("nonexistent-protected", json.dumps(rendered))
         self.assertEqual(rendered["services"]["modelDeployments"],
-                         profile_options("dev", CORE)["services"]["modelDeployments"])
+                         self.options["services"]["modelDeployments"])
 
 
 if __name__ == "__main__":
