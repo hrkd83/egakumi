@@ -77,6 +77,8 @@ class CertificateNotificationTests(unittest.TestCase):
             with self.subTest(name=module["name"]):
                 alert, = resources_in(module["properties"]["template"])
                 self.assertEqual(alert["kind"], "SimpleLogAlert")
+                self.assertEqual(alert["properties"]["enabled"], "[not(parameters('japaneseNotificationsEnabled'))]")
+                self.assertIs(module["properties"]["template"]["parameters"]["japaneseNotificationsEnabled"]["defaultValue"], False)
                 self.assertEqual(alert["identity"], {
                     "type": "UserAssigned",
                     "userAssignedIdentities": {"[format('{0}', parameters('notificationIdentityId'))]": {}},

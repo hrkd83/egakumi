@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 from http.client import IncompleteRead
+import base64
+import hashlib
 import json
 import re
 import socket
@@ -209,6 +211,105 @@ def new_state(expected_trust):
             "candidateRehearsal": None, "pending": None, "request": None, "issuance": None}
 
 
+ROOT_FIELDS = ("rootCaData", "rootKeyId", "rootSha256")
+INTERMEDIATE_DAYS = 730
+ROOT_RENEWAL_DAYS = INTERMEDIATE_DAYS + 180
+ROOT_WARNING_DAYS = INTERMEDIATE_DAYS + 120
+ROOT_CRITICAL_DAYS = INTERMEDIATE_DAYS + 60
+ROOT_OVERLAP = timedelta(days=1)
+
+
+def _root_pin(bootstrap, pin):
+    """Only allow a new version of the same non-exportable signing key."""
+    vault = bootstrap.get("rootVaultUrl")
+    if (not isinstance(vault, str) or not VAULT_ORIGIN_PATTERN.fullmatch(vault)
+            or not isinstance(pin, str) or not re.fullmatch(
+                re.escape(vault + "/keys/firewall-inspection-root-ca/") + "[a-f0-9]{32}", pin)):
+        raise SharedStateError("The root version does not belong to the configured signing key")
+
+
+def root_metadata(bootstrap, metadata):
+    if not isinstance(metadata, dict) or set(metadata) != set(ROOT_FIELDS):
+        raise SharedStateError("Invalid public root metadata")
+    _root_pin(bootstrap, metadata["rootKeyId"])
+    try:
+        der = base64.b64decode(metadata["rootCaData"], validate=True)
+    except (TypeError, ValueError):
+        raise SharedStateError("Invalid public root encoding") from None
+    if (not der or len(der) > 16384 or base64.b64encode(der).decode() != metadata["rootCaData"]
+            or hashlib.sha256(der).hexdigest() != metadata["rootSha256"]):
+        raise SharedStateError("The root differs from the recorded fingerprint")
+    return metadata
+
+
+def effective_trust(document, bootstrap_trust):
+    """Retain the initial ownership record. Only the active public root may change."""
+    if document.get("trust") != bootstrap_trust:
+        raise SharedStateError("The original trust record changed")
+    if "activeRoot" not in document:
+        return bootstrap_trust
+    return {**bootstrap_trust, **root_metadata(bootstrap_trust, document["activeRoot"])}
+
+
+def rotation_time(value):
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        raise SharedStateError("Invalid root rotation timestamp") from None
+    if result.utcoffset() != timedelta(0):
+        raise SharedStateError("The root rotation timestamp must be in UTC")
+    return result
+
+
+def _check_rotation(document, bootstrap):
+    current = effective_trust(document, bootstrap)
+    rotation = document.get("rootRotation")
+    if rotation is None:
+        return
+    if not document.get("active") or not isinstance(rotation, dict):
+        raise SharedStateError("A root rotation needs an active CA")
+    phase = rotation.get("phase")
+    if phase not in ("creating", "key-created", "issued", "staged", "installing", "trusted",
+                     "observing", "retiring", "reverting", "restored", "rollback"):
+        raise SharedStateError("Unknown root rotation phase")
+    started = rotation_time(rotation.get("startedAt"))
+    switched = phase in ("observing", "retiring")
+    fields = {"phase", "startedAt"}
+    if phase != "creating":
+        fields.add("keyId")
+        _root_pin(bootstrap, rotation.get("keyId"))
+        if not switched and rotation["keyId"] == current["rootKeyId"]:
+            raise SharedStateError("Root renewal requires a fresh key version")
+    if phase not in ("creating", "key-created"):
+        fields.add("nextRoot")
+        nxt = root_metadata(bootstrap, rotation.get("nextRoot"))
+        if nxt["rootKeyId"] != rotation["keyId"]:
+            raise SharedStateError("The new root was not issued for the recorded version")
+        if switched:
+            fields.update(("oldRoot", "switchedAt"))
+            old = root_metadata(bootstrap, rotation.get("oldRoot"))
+            if document.get("activeRoot") != nxt or rotation_time(rotation.get("switchedAt")) < started:
+                raise SharedStateError("Root activation was not confirmed")
+        else:
+            old = current
+        if old["rootKeyId"] == nxt["rootKeyId"] or old["rootSha256"] == nxt["rootSha256"]:
+            raise SharedStateError("The two root generations must be different")
+    if phase in ("installing", "retiring", "rollback"):
+        fields.add("gatewayWrite")
+        write = rotation.get("gatewayWrite")
+        if (not isinstance(write, dict) or set(write) != {"before", "after"}
+                or any(not isinstance(v, str) or not _DIGEST.fullmatch(v) for v in write.values())):
+            raise SharedStateError("Invalid gateway update receipt")
+    request = document.get("request")
+    if (set(rotation) != fields or document.get("candidateRehearsal") is not None
+            or (phase == "issued") != (request is not None)
+            or (request is not None and (not request or "rehearsal" in request))
+            or (phase in ("staged", "installing", "trusted")) != bool(document.get("candidate"))
+            or (document.get("pending") is not None and (not document["pending"] or phase != "trusted"))
+            or (document.get("issuance") is not None and (not document["issuance"] or phase != "issued"))):
+        raise SharedStateError("The root transition and the intermediate state disagree")
+
+
 def validate_state(document, expected_trust):
     """Bind shared metadata to bootstrap trust and check the two possible certificate slots."""
     if (not isinstance(document, dict) or type(document.get("schema")) is not int
@@ -235,6 +336,7 @@ def validate_state(document, expected_trust):
         raise SharedStateError("The Firewall CA renewal request has an invalid shape")
     if document.get("issuance") is not None and not isinstance(document["issuance"], dict):
         raise SharedStateError("The Firewall CA issuance receipt has an invalid shape")
+    _check_rotation(document, expected_trust)
     return document
 
 

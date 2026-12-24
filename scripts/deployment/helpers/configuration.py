@@ -86,7 +86,7 @@ PARAMETER_KEYS = {
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
 # VNet・Firewall DNSとNSG初期集合はBicep内で固定し、公開入力では変更しません。
 PARAMETER_NETWORK_KEYS = {
-    "addressSpaces", "subnetPrefixes", "apimMonitorEventHubNamespace",
+    "addressSpaces", "subnetPrefixes", "apimMonitorEventHubNamespace", "firewallRootRotationEnabled",
 }
 RETIRED_NETWORK_INPUTS = {
     "clientAddressPrefixes", "certificatePublicProbeEnabled", "dnsServers",
@@ -109,7 +109,7 @@ PARAMETER_SECTION_KEYS = {
     "gateway": {"publicHostName", "authentication"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
-    "monitoring": {"operatorEmailAddresses"},
+    "monitoring": {"operatorEmailAddresses", "notificationSettings", "japaneseNotificationsEnabled"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
                     "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
 }
@@ -340,6 +340,36 @@ def _host(value: Any, path: str) -> str:
     return value
 
 
+def _notification_settings(monitoring, hosts):
+    """Validate staged preparation without disabling the standard email groups."""
+    enabled = _bool(monitoring.get("japaneseNotificationsEnabled", False), "monitoring.japaneseNotificationsEnabled")
+    path = "monitoring.notificationSettings"
+    if "notificationSettings" not in monitoring and not enabled:
+        return
+    settings = _object(monitoring.get("notificationSettings"), path, {
+        "phase", "emailServiceName", "communicationServiceName", "dataLocation", "domainName",
+        "senderUsername", "imageDigest",
+    })
+    phase = _choice(settings.get("phase"), path + ".phase", ("prepare", "link", "job"))
+    if enabled:
+        _fail(path, "keep standard notifications enabled until a private mail route is available")
+    if phase == "job" and not monitoring.get("enableLogAlerts"):
+        _fail(path, "the notification rehearsal requires log monitoring")
+    for name in ("emailServiceName", "communicationServiceName"):
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", _string(settings.get(name), path + "." + name)):
+            _fail(path + "." + name, "must identify the dedicated communication service")
+    _string(settings.get("dataLocation"), path + ".dataLocation", maximum=64)
+    address = _host(settings.get("domainName"), path + ".domainName")
+    if address in hosts or any(address != "alerts." + value.partition(".")[2] for value in hosts):
+        _fail(path + ".domainName", "use the dedicated alerts subdomain of the common Gateway and Portal parent")
+    settings["domainName"] = address
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", _string(settings.get("senderUsername", "DoNotReply"), path)):
+        _fail(path + ".senderUsername", "use a single verified sender name")
+    if phase == "job" or "imageDigest" in settings:
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings.get("imageDigest"), path + ".imageDigest")):
+            _fail(path + ".imageDigest", "select an immutable reviewed worker image")
+
+
 def _https(value: Any, path: str) -> str:
     """資格情報・クエリ・XMLを混ぜ込めないHTTPS URLを受け取る。"""
     value = _string(value, path)
@@ -402,8 +432,10 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     """
     n = _object(copy.deepcopy(raw), "network", {
         "addressSpaces", "subnetPrefixes", "bgpRoutePropagation", "firewall",
-        "appGatewayZones", "dnsTtl", "apimMonitorEventHubNamespace",
+        "appGatewayZones", "dnsTtl", "apimMonitorEventHubNamespace", "firewallRootRotationEnabled",
     })
+    if "firewallRootRotationEnabled" in n:
+        _bool(n["firewallRootRotationEnabled"], "network.firewallRootRotationEnabled")
     if "apimMonitorEventHubNamespace" in n:
         namespace = n["apimMonitorEventHubNamespace"]
         if not isinstance(namespace, str) or not re.fullmatch(r"[a-z][a-z0-9-]{4,48}[a-z0-9]", namespace):
@@ -1327,6 +1359,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         "retentionInDays", "workspaceDailyQuotaGb", "auditStorageSku", "auditAllowedIpAddresses",
         "auditImmutabilityMode", "auditRetentionDays", "auditPayloadTiers", "operatorEmailAddresses",
         "appInsightsDailyCapGb", "appInsightsIngestionWarningGb", "enableLogAlerts", "auditReaders",
+        "notificationSettings", "japaneseNotificationsEnabled",
     })
     _integer(mon.setdefault("retentionInDays", 90), "monitoring.retentionInDays", 90, 730)
     _integer(mon.setdefault("workspaceDailyQuotaGb", -1), "monitoring.workspaceDailyQuotaGb", -1, 100000)
@@ -1391,6 +1424,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     cert = c.get("certificate")
     validate_supported_certificate(cert)
     public_hosts = [g["publicHostName"], portal_host]
+    _notification_settings(mon, public_hosts)
     domain_names = _strings(cert.get("domainNames", public_hosts), "certificate.domainNames", minimum=1)
     if len(domain_names) != 2 or {name.lower() for name in domain_names} != set(public_hosts):
         _fail("certificate.domainNames", "must match the two public Gateway and Portal hostnames")
@@ -1845,6 +1879,7 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     """
     _reject_ignored_material_overrides(configuration)
     result = copy.deepcopy(configuration)
+    result.get("monitoring", {}).pop("notificationSettings", None)
     network = result.get("network", {})
     firewall = network.get("firewall", {})
     firewall.pop("idpsPrivateRanges", None)

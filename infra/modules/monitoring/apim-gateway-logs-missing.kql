@@ -1,0 +1,17 @@
+// Examine closed five-minute intervals after the 30-minute delivery allowance.
+// Look back over three intervals to tolerate late metric samples. Do not compare
+// request and log counts one-to-one, or classify an absent sample as traffic.
+let cutoff = bin(ago(30m), 5m);
+let fromTime = cutoff - 15m;
+let traffic = union isfuzzy=true AzureMetrics, (datatable(TimeGenerated:datetime, _ResourceId:string, MetricName:string, Total:real)[])
+| where _ResourceId =~ ApiResource and TimeGenerated >= fromTime and TimeGenerated < cutoff
+| where MetricName =~ 'Requests' and Total > 0
+| summarize Requests=sum(Total) by Slot=bin(TimeGenerated, 5m);
+let arrivals = union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string)[])
+| where _ResourceId =~ ApiResource and TimeGenerated >= fromTime and TimeGenerated < cutoff
+| project Slot=bin(TimeGenerated, 5m)
+| distinct Slot;
+traffic
+| join kind=leftanti arrivals on Slot
+| summarize MissingIntervals=count(), RequestsWithoutLogs=sum(Requests)
+| where MissingIntervals > 0

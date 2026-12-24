@@ -28,6 +28,7 @@ jobs:
           fi
           context="$(mktemp -d)"
           install -m 644 apps/firewall-ca/Dockerfile "$context/Dockerfile"
+          install -m 644 scripts/deployment/helpers/gateway_payload.py "$context/"
           install -m 644 scripts/operations/firewall_ca_worker.py scripts/operations/firewall_ca_shared.py scripts/operations/firewall_ca_apply.py scripts/setup/firewall_ca_crypto.ps1 "$context/"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker build --platform linux/amd64 --tag "$IMAGE:$GITHUB_SHA" "$context"

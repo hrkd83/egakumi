@@ -1,0 +1,13 @@
+// Require actual samples for every interval. Missing telemetry cannot prove
+// zero throughput. A cleared backlog breaks the continuous wait.
+let endTime = bin(now(), 5m);
+union isfuzzy=true AzureMetrics, (datatable(TimeGenerated:datetime, _ResourceId:string, MetricName:string, Minimum:real, Average:real, Maximum:real, Total:real)[])
+| where _ResourceId =~ CaptureResource and TimeGenerated >= endTime - 90m and TimeGenerated < endTime
+| where MetricName in~ ("CaptureBacklog", "CapturedMessages", "CapturedBytes")
+| summarize Pending=minif(coalesce(Minimum, Average, Maximum, Total), MetricName =~ "CaptureBacklog"),
+    Saved=maxif(coalesce(Total, Maximum, Average, Minimum), MetricName in~ ("CapturedMessages", "CapturedBytes"))
+    by Slot=bin(TimeGenerated, 5m)
+| summarize WaitingIntervals=countif(Pending > 0),
+    Cleared=countif(Slot == endTime - 5m and Pending == 0 and Saved > 0) > 0,
+    StoppedIntervals=countif(Slot >= endTime - 15m and Pending > 0 and Saved == 0)
+| extend SaveStopped=StoppedIntervals == 3, BacklogDelayed=WaitingIntervals == 18

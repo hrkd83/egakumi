@@ -74,6 +74,27 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 宛先FQDNは[第02章](02-public-dns.md)で照合した2件を、末尾のドットを省いて記入します。入力した値を控えと照合し、ファイルを保存します。
 
+### Firewall のルート CA を自動更新する場合（任意）
+
+`network.firewallRootRotationEnabled` の既定値は `false` です。省略しても初回のルート CA 発行と中間 CA の定期更新は行います。
+
+ルート CA の自動更新も導入する環境だけ、[対応イメージの登録と権限の確認](../operations/secrets-and-certificates.md#ルート-ca-の自動更新を有効にする前に)を済ませてから `true` を指定します。対応版の登録がない状態で `true` にすると、配備は停止します。入力検査の成功だけでは有効化を確認できません。
+
+### 日本語の監視メールを準備する場合（任意）
+
+標準のAzure Monitorメールを使う場合は、`monitoring.operatorEmailAddresses` に宛先を設定し、`monitoring.notificationSettings` は省略します。日本語通知を準備する場合も、`monitoring.japaneseNotificationsEnabled` は既定の `false` のままにして標準メールを維持します。
+
+準備する場合だけ、保護されたparamsの `monitoring.notificationSettings` に次の項目を設定します。
+
+| 項目 | 設定する値 |
+| --- | --- |
+| `phase` | 初回は `prepare`。[第05章](05-build-infra.md)でDNS検証後に `link` へ進む |
+| `emailServiceName`、`communicationServiceName` | 通知専用に新しく作るEmail Communication ServicesとAzure Communication Services（ACS）の名前。既存の共用資源は指定しない |
+| `dataLocation` | 両サービスで共通のデータ保管地域 |
+| `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
+
+送信名は `senderUsername` を省略すると `DoNotReply` になります。各段階で入力を変更したら、次節の検査を実行します。
+
 ## 4-3. ローカルで設定を検査する
 
 ```sh

@@ -6,6 +6,7 @@ param tags object
 param workspaceName string
 param actionGroupId string
 param notificationIdentityId string
+param japaneseNotificationsEnabled bool = false
 param certificateType string
 param environmentResourceId string
 param workerContainerName string
@@ -39,7 +40,7 @@ resource notification 'Microsoft.Insights/scheduledQueryRules@2026-03-01' = {
   properties: {
     displayName: '${certificateType} maintenance result'
     description: 'Informational result of scheduled certificate maintenance'
-    enabled: true
+    enabled: !japaneseNotificationsEnabled
     autoMitigate: false
     severity: 4
     scopes: [workspace.id]

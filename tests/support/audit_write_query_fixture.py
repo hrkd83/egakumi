@@ -19,7 +19,7 @@ FIELDS = ['TimeGenerated', '_ResourceId', 'AccountName', 'OperationName', 'Statu
 
 
 def cases():
-    """個別の期待値を持つ13系統の境界・負例。識別子は独立した架空値。"""
+    """初期化と競合の境界・負例。識別子は独立した架空値。"""
     result = []
 
     def case(name, expected, changes=(), *, failed_at=-10000, status='404', text='BlobNotFound',
@@ -73,6 +73,24 @@ def cases():
          {'StatusCode': '403', 'StatusText': 'AuthorizationFailure'})])
     case('same-blob-later-unrecovered', 1, recovered + [(2000, 'AppendBlock',
          {'StatusCode': '404', 'StatusText': 'BlobNotFound'})])
+    conflict = dict(status='409', text='BlobAlreadyExists', operation='PutBlob')
+    case('conflict-pending', 0, failed_at=-299999, next_expected=1, **conflict)
+    case('conflict-mature', 1, failed_at=-300000, **conflict)
+    case('conflict-window-start', 1, failed_at=-1200000, next_expected=0, **conflict)
+    case('conflict-before-window', 0, failed_at=-1200001, **conflict)
+    case('conflict-exact-five-minutes', 0, [(300000, 'AppendBlock', {})], failed_at=-310000, **conflict)
+    case('conflict-late', 1, [(300001, 'AppendBlock', {})], failed_at=-310000, **conflict)
+    case('conflict-same-time', 1, [(0, 'AppendBlock', {})], failed_at=-310000, **conflict)
+    case('conflict-other-account', 1, [(1, 'AppendBlock', {'AccountName': ACCOUNTS[1]})],
+         failed_at=-310000, **conflict)
+    case('conflict-other-path', 1, [(1, 'AppendBlock', {'Uri': 'https://storage.example.invalid/audit/other'})],
+         failed_at=-310000, **conflict)
+    case('conflict-other-operation', 1, [(1, 'PutBlob', {})], failed_at=-310000, **conflict)
+    case('conflict-wrong-status', 1, [(1, 'AppendBlock', {'StatusCode': '202'})], failed_at=-310000, **conflict)
+    case('conflict-forbidden-survives', 1, [(0, 'PutBlob', {'StatusCode': '403', 'StatusText': 'AuthorizationFailure'}),
+         (1, 'AppendBlock', {})], failed_at=-310000, **conflict)
+    case('conflict-unknown-immediate', 1, failed_at=-1000, status='409', text='LeaseAlreadyPresent', operation='PutBlob')
+    case('conflict-empty-uri-immediate', 1, failed_at=-1000, uri='', **conflict)
     return result
 
 

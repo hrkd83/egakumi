@@ -163,6 +163,23 @@ class PublicSampleTests(unittest.TestCase):
                 self.assertEqual(options["network"]["firewall"]["idpsMode"], "Deny")
                 self.assertEqual(actual["network"]["firewall"]["idpsMode"], "Deny")
 
+    def test_root_rotation_requires_an_environment_specific_boolean(self):
+        path = "firewallRootRotationEnabled"
+        self.assertIn(("network", path), configuration.PARAMETER_OWNED_PATHS)
+        for schema in ("params", "configuration"):
+            flag = read_schema(schema)["properties"]["network"]["properties"][path]
+            self.assertEqual(flag["type"], "boolean")
+            self.assertIs(flag["default"], False)
+        for value in (True, False, 1, "true", None):
+            raw = fixture()
+            raw["network"][path] = value
+            with self.subTest(value=value):
+                if isinstance(value, bool):
+                    self.assertIs(configuration.normalize_configuration(raw)["network"][path], value)
+                else:
+                    with self.assertRaisesRegex(configuration.ConfigurationError, path):
+                        configuration.normalize_configuration(raw)
+
     def test_network_defaults_match_current_firewall_and_monitoring_parameters(self):
         expected_signature_overrides = [
             {"id": "2867361", "mode": "Alert"},

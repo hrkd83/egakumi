@@ -28,6 +28,8 @@ param resourceGroupIds array
 param operatorEmailAddresses array
 @description('クエリによるログアラートを有効にするか。評価時の追加費用にも関わります。')
 param enableLogAlerts bool = false
+@description('配信確認後に切替。監視は続け、標準のメールアクションだけを停止します。')
+param japaneseNotificationsEnabled bool = false
 @description('APIM の SKU。Premium は本番構成、Developer は SLA のない検証向け構成です。')
 param apimSkuName string = 'Premium'
 @description('Application Insights の24時間取り込み量を警告する GB 閾値。')
@@ -67,7 +69,7 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   tags: tags
   properties: {
     groupShortName: take(resourceStem, 12)
-    enabled: true
+    enabled: !japaneseNotificationsEnabled
     emailReceivers: [for (address, i) in operatorEmailAddresses: {
       name: 'operator-${i}'
       emailAddress: address
@@ -110,6 +112,21 @@ var metrics = [
     dimensions: [{ name: 'LogAnalyticsDataExportRuleName', operator: 'Include', values: [monitoring.auditExportName] }]
   }
   {
+    key: 'agw-no-healthy-backend'
+    scope: appGatewayId
+    resourceType: 'Microsoft.Network/applicationGateways'
+    region: location
+    namespace: 'Microsoft.Network/applicationGateways'
+    metricName: 'HealthyHostCount'
+    aggregation: 'Average'
+    operator: 'LessThanOrEqual'
+    threshold: 0
+    window: 'PT1M'
+    frequency: 'PT1M'
+    severity: 1
+    dimensions: [{ name: 'BackendSettingsPool', operator: 'Include', values: ['*'] }]
+  }
+  {
     key: 'agw-unhealthy-backend'
     scope: appGatewayId
     resourceType: 'Microsoft.Network/applicationGateways'
@@ -119,10 +136,25 @@ var metrics = [
     aggregation: 'Average'
     operator: 'GreaterThan'
     threshold: 0
-    window: 'PT5M'
+    window: japaneseNotificationsEnabled ? 'PT1M' : 'PT5M'
     frequency: 'PT1M'
     severity: 2
     dimensions: [{ name: 'BackendSettingsPool', operator: 'Include', values: ['*'] }]
+  }
+  {
+    key: 'firewall-unavailable'
+    scope: firewallId
+    resourceType: 'Microsoft.Network/azureFirewalls'
+    region: location
+    namespace: 'Microsoft.Network/azureFirewalls'
+    metricName: 'FirewallHealth'
+    aggregation: 'Average'
+    operator: 'LessThanOrEqual'
+    threshold: 0
+    window: 'PT1M'
+    frequency: 'PT1M'
+    severity: 1
+    dimensions: []
   }
   {
     key: 'firewall-unhealthy'
@@ -134,13 +166,14 @@ var metrics = [
     aggregation: 'Average'
     operator: 'LessThan'
     threshold: 100
-    window: 'PT5M'
+    window: japaneseNotificationsEnabled ? 'PT1M' : 'PT5M'
     frequency: 'PT1M'
     severity: 1
     dimensions: []
   }
 ]
 var payloadAuditEnabled = !empty(payloadAuditMonitoring)
+// 標準メールの間は既存の直接監視を維持し、ログ転送の遅延・停止に影響されないようにする。
 var captureBacklogMetrics = payloadAuditEnabled ? [{
   key: 'payload-capture-backlog'
   scope: payloadAuditMonitoring.eventHubNamespaceId
@@ -179,7 +212,7 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
   tags: tags
   properties: {
     description: definition.key
-    enabled: true
+    enabled: definition.key != 'payload-capture-backlog' || !japaneseNotificationsEnabled
     autoMitigate: true
     severity: definition.severity
     scopes: [definition.scope]
@@ -208,20 +241,37 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
 var auditCollectorNames = map(auditCollectorKeys, key => storage[key].name)
 var auditWriteQuery = '${loadTextContent('./audit-write-failures.kql')}\nAuditWriteFailures(StorageBlobLogs, now(), dynamic(${string(auditCollectorNames)}))'
 var ingestionQuery = 'union isfuzzy=true AppRequests, AppDependencies, AppExceptions, AppTraces, AppEvents, AppMetrics, AppPageViews, AppBrowserTimings, AppAvailabilityResults, AppGenAIContent\n| where TimeGenerated > ago(24h)\n| where _ResourceId =~ "${monitoring.appInsightsId}"\n| where _IsBillable == "true"\n| summarize IngestedGB = sum(_BilledSize) / 1000000000.0'
-var failureRateQuery = 'union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:int)[])\n| where TimeGenerated > ago(15m)\n| where _ResourceId =~ "${apimId}"\n| summarize Requests=count(), Failures=countif(ResponseCode between (500 .. 599))\n| where Requests >= 100\n| extend FailureRate=100.0 * Failures / Requests'
+var failureRateQuery = 'union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:int)[])\n| where TimeGenerated > ago(15m)\n| where _ResourceId =~ "${apimId}"\n| summarize Requests=count(), Failures=countif(ResponseCode between (500 .. 599))\n| where Requests >= 100 or (Failures >= 3 and 2 * Failures >= Requests)\n| extend FailureRate=100.0 * Failures / Requests'
+var gatewayLogDeliveryQuery = 'let ApiResource = "${apimId}";\n${loadTextContent('./apim-gateway-logs-missing.kql')}'
 var certificateMonitoringEnabled = !empty(certificateMonitoring)
 // During a first deployment, the log table may not have materialized. An empty
 // typed input keeps the startup and missing-worker queries evaluable.
-var certificateLogs = certificateMonitoringEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, JobName:string, Log:string, EnvironmentName:string)[])\n| where EnvironmentName =~ "${certificateMonitoring.environmentName}" and (JobName =~ "${certificateMonitoring.jobName}" or JobName startswith "${certificateMonitoring.jobName}-")' : ''
+// ACA の診断設定を持つ環境のリソース ID と、その環境内の対象コンテナで絞る。
+// JobName はジョブ名、またはジョブ名に実行ごとの接尾辞が付いた名前になる。
+var certificateLogs = certificateMonitoringEnabled ? join([
+  'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ContainerName:string, JobName:string, Log:string)[])'
+  '| where _ResourceId =~ "${certificateMonitoring.environmentId}" and ContainerName =~ "certificate-worker"'
+  '| where JobName =~ "${certificateMonitoring.jobName}" or JobName startswith "${certificateMonitoring.jobName}-"'
+], '\n') : ''
 var certificateStaleHours = certificateMonitoringEnabled ? min(48, 2 * certificateMonitoring.checkEveryHours + 2) : 48
 var baseQueryDefinitions = [
-  // The service accepts discrete query ranges; PT30M is the first covering 15m + 5s.
+  // PT30M is the smallest supported range covering a 15m window plus the 5m conflict allowance.
   { key: 'audit-write-failed', query: auditWriteQuery, range: 'PT30M', aggregation: 'Count', measure: '', threshold: 0, severity: 2 }
   { key: 'appi-ingestion-high', query: ingestionQuery, range: 'P1D', aggregation: 'Maximum', measure: 'IngestedGB', threshold: appInsightsIngestionWarningGb, severity: 3 }
   { key: 'api-failure-rate', query: failureRateQuery, range: 'PT15M', aggregation: 'Maximum', measure: 'FailureRate', threshold: 5, severity: 2 }
+  { key: 'apim-gateway-logs-missing', query: gatewayLogDeliveryQuery, range: 'PT1H', aggregation: 'Count', measure: '', threshold: 0, severity: 2 }
 ]
-var payloadAuditLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string)[])\n| where EnvironmentName =~ "${payloadAuditMonitoring.environmentName}"' : ''
-var payloadIndexLogs = payloadAuditEnabled ? 'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, Log:string, EnvironmentName:string, JobName:string)[])\n| where EnvironmentName =~ "${payloadAuditMonitoring.indexEnvironmentName}" and (JobName =~ "${payloadAuditMonitoring.indexJobName}" or JobName startswith "${payloadAuditMonitoring.indexJobName}-")' : ''
+var payloadAuditLogs = payloadAuditEnabled ? join([
+  'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ContainerName:string, ContainerAppName:string, Log:string)[])'
+  '| where _ResourceId =~ "${payloadAuditMonitoring.environmentId}" and ContainerName =~ "relay"'
+  '| where ContainerAppName =~ "${payloadAuditMonitoring.appName}"'
+], '\n') : ''
+var payloadIndexLogs = payloadAuditEnabled ? join([
+  'union isfuzzy=true ContainerAppConsoleLogs, (datatable(TimeGenerated:datetime, _ResourceId:string, ContainerName:string, JobName:string, ContainerGroupName:string, Log:string)[])'
+  '| where _ResourceId =~ "${payloadAuditMonitoring.indexEnvironmentId}" and ContainerName =~ "indexer"'
+  '| where JobName =~ "${payloadAuditMonitoring.indexJobName}" or JobName startswith "${payloadAuditMonitoring.indexJobName}-"'
+], '\n') : ''
+var captureProgress = payloadAuditEnabled ? 'let CaptureResource = "${payloadAuditMonitoring.eventHubNamespaceId}";\n${loadTextContent('./payload-capture-progress.kql')}' : ''
 var payloadAuditQueries = payloadAuditEnabled ? [
   {
     key: 'payload-audit-loss'
@@ -231,6 +281,24 @@ var payloadAuditQueries = payloadAuditEnabled ? [
     measure: ''
     threshold: 0
     severity: 1
+  }
+  {
+    key: 'payload-capture-stalled'
+    query: '${captureProgress}\n| where SaveStopped'
+    range: 'PT2H'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 1
+  }
+  {
+    key: 'payload-capture-delayed'
+    query: '${captureProgress}\n| where BacklogDelayed and not(SaveStopped)'
+    range: 'PT2H'
+    aggregation: 'Count'
+    measure: ''
+    threshold: 0
+    severity: 3
   }
   {
     key: 'payload-capture-failed'
@@ -252,7 +320,7 @@ var payloadAuditQueries = payloadAuditEnabled ? [
   }
   {
     key: 'payload-index-stale'
-    query: '${payloadIndexLogs}\n| where TimeGenerated > ago(30m)\n| extend record = parse_json(Log)\n| summarize Runs = countif(isnotnull(toint(record.primaryLagSeconds))), Lag = max(toint(record.primaryLagSeconds))\n| where Runs == 0 or Lag > 1800'
+    query: '${payloadIndexLogs}\n| where TimeGenerated > ago(30m)\n| extend Lag = toint(parse_json(Log).primaryLagSeconds)\n| where isnotnull(Lag)\n| summarize arg_max(TimeGenerated, Lag)\n| where isnull(Lag) or Lag > 1800'
     range: 'PT30M'
     aggregation: 'Count'
     measure: ''
@@ -261,7 +329,7 @@ var payloadAuditQueries = payloadAuditEnabled ? [
   }
   {
     key: 'payload-index-failed'
-    query: '${payloadIndexLogs}\n| extend record = parse_json(Log)\n| where toint(record.auditIndexFailure) > 0 or toint(record.missingCaptureBlob) > 0 or toint(record.unreadableCaptureBlob) > 0 or toint(record.invalidAuditRecord) > 0'
+    query: '${payloadIndexLogs}\n${loadTextContent('./payload-index-failed.kql')}'
     range: 'PT30M'
     aggregation: 'Count'
     measure: ''
@@ -307,7 +375,10 @@ resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for de
   identity: { type: 'SystemAssigned' }
   properties: {
     displayName: definition.key
-    enabled: enableLogAlerts || startsWith(definition.key, 'payload-')
+    // 滞留の直接監視と同時に発報させない。保存自体のエラーは常に別の監視を継続する。
+    enabled: contains(['payload-capture-stalled', 'payload-capture-delayed'], definition.key)
+      ? japaneseNotificationsEnabled
+      : enableLogAlerts || startsWith(definition.key, 'payload-')
     autoMitigate: true
     severity: definition.severity
     scopes: [workspace.id]
@@ -402,10 +473,10 @@ var activityDefinitions = concat([
     scopes: [appGatewayId, apimId, firewallId]
     conditions: [
       { field: 'category', equals: 'ResourceHealth' }
-      { anyOf: [
+      { anyOf: concat([
         { field: 'properties.currentHealthStatus', equals: 'Unavailable' }
         { field: 'properties.currentHealthStatus', equals: 'Degraded' }
-      ] }
+      ], japaneseNotificationsEnabled ? [{ field: 'properties.currentHealthStatus', equals: 'Available' }] : []) }
     ]
   }
 ])

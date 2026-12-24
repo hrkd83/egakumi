@@ -200,6 +200,8 @@ def operate(context, action: str, *, action_group: str | None = None,
         regional_archive = next((archive for archive in foundry_audit_collectors(context.config)
                                  if rule == f"audit-foundry-{archive['role']}-{archive['location']}-blob-availability"), None)
     if action == "recipients":
+        if context.config["monitoring"].get("japaneseNotificationsEnabled", False) is not False:
+            raise OperationError("Update the delivery configuration instead of the inactive standard mail groups")
         if action_group not in (None, "ops", "cert") or any(v is not None for v in (rule_kind, rule, threshold)):
             raise OperationError("Select an owned recipient group without alert condition options")
         kind, target, resource_type = action, group_prefix + (action_group or "ops"), "Microsoft.Insights/actionGroups"
@@ -219,6 +221,8 @@ def operate(context, action: str, *, action_group: str | None = None,
     before = _writable(value, kind)
     desired = copy.deepcopy(before)
     if action == "recipients":
+        if before["properties"].get("enabled") is not True:
+            raise OperationError("The standard mail group must be active before updating its addresses")
         old = before["properties"].get("emailReceivers")
         if not isinstance(old, list):
             raise OperationError("Existing email recipients could not be verified")

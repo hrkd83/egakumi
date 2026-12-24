@@ -36,10 +36,13 @@ Job 名が31文字を超える場合は該当名の `-ca` を省きます。専�
 | 中間 CA B | `firewall-inspection-ca-b` | `CN=Firewall Inspection CA B` | RSA 4096、critical `CA:TRUE, pathLen=1`、critical `KeyCertSign`、上のルートで署名 |
 
 ルート公開証明書、鍵のバージョン、選択中・発行済みのスロット、切り替えの途中状態は専用のプライベート Blob に保持します。初回の公開証明書と参照は Azure の配備記録にも保持します。コア構築は Firewall Policy に A の名前とバージョン付き Secret URI を設定し、Application Gateway にルート公開証明書を設定します。再配備では既存 Policy の親リソースを書き換えず、CA の切り替え権限を専用 Job に集約します。
+再配備の準備時と公開入口の配備要求の直前に、稼働中の Application Gateway が信頼する単一のルートと、API・Portal 両方の HTTPS 設定がそのルートを参照することを確認し、現在の公開証明書を引き継ぎます。移行中で新旧2件が存在する場合、Gateway が更新中の場合、所有や参照を確認できない場合は再配備を止めます。
 
 ## 定期更新
 
-1. 日次のスケジューラー Job が中間 CA の残り有効期間を調べ、90日以下で更新を依頼します。短サイクル検証を行う環境では、設定した更新間隔を過ぎた時点でも更新を依頼します。
+新しく発行する中間 CA の期限は発行時刻から730日後です。署名に使うルート CA は中間 CA より1秒以上長く有効である必要があります。新規の証明書署名要求（CSR）を作る前と実際の署名時にこれを確認し、期間を確保できなければ発行を止めます。稼働中の証明書の期限は変えません。既に発行された候補を新たに適用し始める際には、従来どおり残り365日以上を求めます。進行中の切り替えや切り戻しは、対象の版と現在の有効性を確認して再開します。
+
+1. 日次のスケジューラー Job がルート CA と中間 CA の期限を個別に調べ、中間 CA の残りが90日以下で更新を依頼します。短サイクル検証を行う環境では、設定した更新間隔を過ぎた時点でも更新を依頼します。
 2. 署名 Job は実際の Firewall Policy と Azure Blob の稼働中参照を確認します。A が稼働中なら B、B が稼働中なら A で Key Vault 内に新しい鍵と CSR を生成します。署名後に CSR と鍵の組、拡張、ルートへのチェーンを照合し、署名済み証明書を同じ中間 Vault 内で PFX に結合します。
 3. 適用 Job は Firewall Policy の論理名とバージョン付き URI をまとめて候補へ切り替えます。プライベートの検査経路で新しく張った HTTPS 接続の証明書チェーンと Application Gateway のバックエンドの正常性を照合します。検証中は旧側の名前・バージョンを保持します。
 4. 確認できた候補を Azure Blob の稼働中参照に記録します。検証に失敗したときは、対象設定が処理中に変わっておらず旧版が有効な場合に切り戻し、旧側の実通信を確認します。
@@ -54,19 +57,47 @@ A → B の例では `certificateAuthority.name` が `firewall-inspection-ca-b`�
 
 隔離試験で1つの証明書名に新旧2バージョンを置くと、Firewall Policy が旧 URI を返していても、実際の TLS で新版が提示されました。別名 A/B を使った切り替えと切り戻しでは、試験中の新規・既存接続で通信断を観測しませんでした。異なる環境・トラフィック条件での切り替えと、無人 Job 全体の動作は実環境で別途確認します。 [Azure Firewall が求める中間 CA の条件](https://learn.microsoft.com/en-us/azure/firewall/premium-certificates#intermediate-ca-certificate-requirements)
 
+## ルート CA の世代交代
+
+**開発中の機能で、既定は無効です。** 構築資材の有効化には、対応イメージの公開とダイジェストの承認、対象環境の権限追加の承認が必要です。従来イメージのまま有効化すると構築を停止します。通常の中間 CA 更新とルート CA の世代交代は別々に判定します。短サイクル検証でもルート CA の更新開始日を早めません。
+
+初回の署名鍵とルートの情報を含む `trust` は保持します。切り替え後は `activeRoot` が示す公開証明書、鍵のバージョン、証明書の SHA-256 を使います。更新の途中状態 `rootRotation` は中間 CA と同じ状態 Blob に記録し、署名 Job と適用 Job は同じ Blob リースを使用します。
+
+ルート CA は標準で5年有効です。730日間有効な中間 CA を発行できる期限に対し、約180日、120日、60日の余裕を設け、全環境でルート CA の残り910日以下を自動更新の開始条件、850日以下を警告、790日以下を重大とします。判定は秒単位の有効期限で行います。
+
+| 段階 | 遷移条件と処理 |
+| --- | --- |
+| `creating` → `key-created` | 署名 Job が有効な現行ルートの残り910日以下を確認します。中間 CA の発行に未着手の依頼は、短サイクル検証も含め新ルートでの発行にまとめます。既に開始した発行や切り替えは先に照合します。現在の Policy と稼働中の証明書を確認してから、同じ非エクスポート鍵名に新しいバージョンを作ります。送信前に作成開始を記録し、作成応答からバージョンを確定します。 |
+| `issued` → `staged` | 確定した鍵の版で新しいルート CA を自己署名し、同じ版で非稼働スロットの中間 CA を発行します。適用 Job は署名鍵の公開部分と証明書チェーンの一致を独立に検証します。 |
+| `installing` → `trusted` | Application Gateway の信頼先に新ルートを追加し、API と Portal の両バックエンドで新旧のルートを信頼する状態を確認します。旧ルートはまだ有効です。 |
+| `observing` | Firewall Policy を切り替え、API と Portal の新規 HTTPS 接続、提示されたチェーン、両バックエンドの正常性を確認してから新世代を稼働中として記録します。 |
+| `retiring` → `completed` | 切り替えから24時間以上経過し、日本時間で翌日以降かつ直近24時間以内に日次 Job が同じ新ルートと稼働中の中間 CA を確認した場合に進みます。実通信を確認し、Gateway の旧ルート信頼を外し、再確認して完了記録 `lastRootRotation` を残します。Vault 内の旧鍵版と旧証明書は削除しません。 |
+| `reverting` → `rollback` → `restored` | 新しいチェーンを確認できず、安全に切り戻せる場合は旧 Policy と実通信を復元し、Gateway から新ルートの信頼を外します。更新は未完了です。自動再発行を停止し、原因調査を待ちます。 |
+
+日次 Job の確認結果は依頼用 Blob に、新ルートの指紋、稼働中の中間 CA の Secret バージョン付き URI、確認時刻の組で記録します。確認結果の欠落や不一致があれば、新旧の信頼を保持します。
+
 ## Job と権限
 
 | 実行主体 | 権限 |
 | --- | --- |
-| 日次スケジューラー | 中間 CA の公開メタデータと状態の読取、専用の依頼 Blob への書込 |
+| 日次スケジューラー | 対象 Firewall Policy、中間 CA の公開メタデータと状態の読取、専用の依頼 Blob への書込 |
 | 署名 Job | ルート鍵1件の読取・署名、中間 Vault の Certificates Get・Create、対象 Firewall Policy の読取、状態 Blob の読取・書込 |
 | 適用 Job | 中間 CA の公開メタデータ、対象 Firewall と Application Gateway の読取・バックエンド正常性の確認、対象 Firewall Policy の更新、状態 Blob の読取・書込 |
 | Firewall 専用マネージド ID | 専用中間 Vault から PFX を取得するための Secrets Get・List |
 | ACA イメージプル専用 ID | 共通 ACR のプル |
 
-ルート鍵は非エクスポートですが、署名 Job の権限を不正利用されると、その鍵で署名される可能性があります。適用 Job の権限を不正利用されると、対象 Policy の CA 以外の設定にも影響が及ぶ可能性があります。Azure RBAC では Firewall Policy の書き込み対象をプロパティ単位に制限できません。Job の起動権限から実行構成を上書きできるため、スケジューラーに他の Job の起動権限は付けません。 [Container Apps Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs) · [Firewall Policy の更新 API](https://learn.microsoft.com/en-us/rest/api/firewall/firewall-policies)
+ルート CA の自動更新を有効にする場合は、次の権限を追加します。設定は[定期実行の資材](../../../infra/modules/firewall-ca/runtime.bicep)と[対象リソースごとの権限](../../../infra/modules/firewall-ca/core-control-plane.bicep)で確認できます。
+
+- 署名 Job には専用ルート鍵名に限って新バージョンを作成する権限を追加します。
+- 適用 Job には同じ鍵名の公開鍵読取、依頼用コンテナーの読取、対象 Application Gateway の書込を追加します。Gateway の更新で再指定する証明書用 ID の割り当てと、登録済みのサブネット、公開 IP、関連付け済みの自環境の WAF ポリシーへの参照・関連付けも対象です。
+
+ルート鍵は非エクスポートですが、署名 Job の権限を不正利用されると、その鍵で署名される可能性があります。適用 Job の権限を不正利用されると、対象 Policy や書込を許可した Gateway の CA 以外の設定にも影響が及ぶ可能性があります。Azure RBAC では Firewall Policy や Application Gateway の書き込み対象をプロパティ単位に制限できません。Job の起動権限から実行構成を上書きできるため、スケジューラーに他の Job の起動権限は付けません。 [Container Apps Jobs](https://learn.microsoft.com/en-us/azure/container-apps/jobs) · [Firewall Policy の更新 API](https://learn.microsoft.com/en-us/rest/api/firewall/firewall-policies)
 
 CA 用 Job の Azure API、Vault、Blob、ACR への経路は対象 Firewall の検査経路から独立させます。切り替え確認の HTTPS だけ、選択したプライベートバックエンドの固定パスへ対象 Firewall を経由させます。通常更新時の状態と操作は Azure にあり、運用担当者が構築端末の params を受け渡す必要はありません。 [運用時の確認](../../operations/secrets-and-certificates.md#firewallのtls検査用caを監視更新する)
+
+[検査経路](../../../infra/modules/firewall-ca/probe.bicep)は API 側の監査中継のヘルスチェックまたは APIM の状態確認に加え、自動更新有効時には Portal の `/api/health` を対象にします。Portal の内部 IP だけを対象とする /32 の経路と TCP 443 の NSG 許可、検査対象のホスト名とパスを限定した Firewall の HTTPS 許可を使います。
+
+合成応答による状態遷移の単体試験と Bicep のコンパイルを行っています。実環境での権限の有効性、Azure の更新処理、両経路での切り替え・切り戻し、翌日確認から旧信頼解除までの継続動作は別途検証が必要です。
 
 ## 共用リソースの境界
 

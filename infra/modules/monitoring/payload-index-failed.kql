@@ -1,0 +1,18 @@
+// Deduplicate repeated terminal logs from a single execution. A successful
+// execution between two failures breaks their sequence. Skip overlap messages.
+| extend record = parse_json(Log)
+| extend DataError = coalesce(toint(record.missingCaptureBlob), 0) > 0
+        or coalesce(toint(record.unreadableCaptureBlob), 0) > 0
+        or coalesce(toint(record.invalidAuditRecord), 0) > 0,
+    Failed = coalesce(toint(record.auditIndexFailure), 0) > 0,
+    Completed = isnotnull(toint(record.primaryLagSeconds))
+| where DataError or Failed or Completed
+// If an execution cannot be identified, keep the failure visible.
+| extend UnidentifiedFailure = Failed and isempty(ContainerGroupName)
+| summarize DataErrors=countif(DataError), Unidentified=countif(UnidentifiedFailure),
+    arg_max(TimeGenerated, Failed) by ContainerGroupName
+| sort by TimeGenerated asc
+| extend ConsecutiveFailure = Failed and prev(Failed, 1, false)
+| summarize RecordErrors=sum(DataErrors), UnidentifiedFailures=sum(Unidentified),
+    RepeatedFailures=countif(ConsecutiveFailure)
+| where RecordErrors > 0 or UnidentifiedFailures > 0 or RepeatedFailures > 0

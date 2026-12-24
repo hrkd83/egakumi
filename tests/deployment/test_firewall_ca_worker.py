@@ -1,6 +1,6 @@
 """Exercise the A/B certificate state machine with synthetic Key Vault responses."""
 import base64
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
@@ -68,6 +68,8 @@ class IssuanceTests(unittest.TestCase):
         self.vault.certificate.side_effect = lambda slot, **kwargs: self.vaults.get(slot)
         self.vault.pinned_certificate.side_effect = lambda entry: self.vaults[entry["slot"]]
         self.policy = Mock()
+        self.expiries = {self.trust["rootCaData"]: NOW + timedelta(days=1825)}
+        self.enterContext(patch.object(worker, "_root_expiry", side_effect=self.expiries.get))
 
     def setup_request(self, *, slot, previous=False):
         certificate = signed_cert(slot, "1", b"synthetic-one")
@@ -134,10 +136,10 @@ class IssuanceTests(unittest.TestCase):
         self.vault.request.side_effect = request
         return cert
 
-    def issue(self, requests, *, first_run=False, rehearsal=None, now=NOW):
+    def issue(self, requests, *, first_run=False, rehearsal=None, now=NOW, root_enabled=False):
         return worker.issue(self.state, self.trust, self.root, self.vault, now=now, rehearsal=rehearsal,
                             first_run=first_run, requests=requests, verify_policy=self.policy,
-                            clock_sleep=Mock())
+                            clock_sleep=Mock(), root_enabled=root_enabled)
 
     def dev_rehearsal(self):
         self.trust = {**self.trust, "capacityProfile": "dev", "environmentName": "dev"}
@@ -442,6 +444,63 @@ class IssuanceTests(unittest.TestCase):
         self.state.document["request"] = request
         self.assertEqual(worker.schedule(self.state, requests, self.trust, self.vault, now=NOW), "renewal-in-progress")
 
+    def test_scheduler_tracks_active_expiry_while_issuing_a_different_certificate(self):
+        requests = self.setup_request(slot="b", previous=True)
+        active = self.state.document["active"]
+        self.state.document["request"] = requests.document
+        self.vaults["a"]["attributes"]["exp"] = EXPIRY + 60
+        with redirect_stdout(StringIO()) as logs:
+            outcome = worker.schedule(self.state, requests, self.trust, self.vault, now=NOW)
+        self.assertEqual(outcome, "renewal-in-progress")
+        self.vault.pinned_certificate.assert_called_once_with(active)
+        self.assertEqual(json.loads(logs.getvalue().splitlines()[1]), {
+            "firewallCa": "intermediate", "expiryStatus": "near-expiry", "expiresUnix": EXPIRY,
+        })
+
+    def test_scheduler_cannot_report_last_committed_slot_as_live_if_policy_moved(self):
+        requests = self.setup_request(slot="a", previous=True)
+        self.state.document.update(candidate=self.state.document["slots"]["b"], pending={"phase": "apply-requested"})
+        with (patch.object(worker, "require_live_active_policy", side_effect=SharedStateError("unconfirmed")) as check,
+              redirect_stdout(StringIO()) as logs, self.assertRaises(SharedStateError)):
+            worker.schedule(self.state, requests, self.trust, self.vault, now=NOW)
+        check.assert_called_once_with(self.trust, self.state.document["active"], token=worker.managed_identity_token)
+        self.vault.pinned_certificate.assert_not_called()
+        self.assertEqual(json.loads(logs.getvalue().splitlines()[1]), {
+            "firewallCa": "intermediate", "expiryStatus": "unknown", "expiresUnix": None,
+        })
+
+    def test_scheduler_missing_active_expiry_reports_unknown_without_queuing_or_exposing_values(self):
+        self.setup_request(slot="a")
+        for value in (None, True, -2, 2**64, "private-test-value"):
+            self.vaults["a"]["attributes"]["exp"] = value
+            requests = Mock()
+            with self.subTest(value=value), redirect_stdout(StringIO()) as logs, self.assertRaises(SharedStateError):
+                worker.schedule(self.state, requests, self.trust, self.vault, now=NOW)
+            requests.initialize.assert_not_called()
+            self.assertEqual(json.loads(logs.getvalue().splitlines()[1]), {
+                "firewallCa": "intermediate", "expiryStatus": "unknown", "expiresUnix": None,
+            })
+
+    def test_scheduler_reports_active_expiry_independently_of_unreadable_root(self):
+        self.expiries.clear()
+        requests = self.setup_request(slot="a")
+        self.state.document["request"] = requests.document
+        env = {"EGAKUMI_CA_TRUST_JSON": json.dumps(self.trust),
+               "EGAKUMI_CA_STATE_URL": "state", "EGAKUMI_CA_REQUEST_URL": "request"}
+        with (patch.object(worker.sys, "argv", ["worker", "scheduler"]),
+              patch.dict(worker.os.environ, env, clear=True),
+              patch.object(worker, "BlobState", side_effect=[self.state, requests]),
+              patch.object(worker, "Vault", return_value=self.vault),
+              redirect_stdout(StringIO()) as logs, redirect_stderr(StringIO()) as warnings):
+            worker.main()
+        self.assertEqual([json.loads(line) for line in logs.getvalue().splitlines()], [
+            {"firewallCa": "root", "rootRotationEnabled": False, "expiryStatus": "unknown", "expiresUnix": None},
+            {"firewallCa": "intermediate", "expiryStatus": "near-expiry", "expiresUnix": EXPIRY},
+            {"renewalCheck": "renewal-in-progress", "rootRotationEnabled": False},
+        ])
+        self.assertEqual(warnings.getvalue().strip(),
+                         'Firewall CA execution failed. {"mode":"scheduler","operation":"root-expiry-unavailable"}')
+
     def test_accepted_key_vault_merge_can_reconcile_after_mode_removal(self):
         rehearsal = self.dev_rehearsal()
         requests = Memory(worker._request_for(self.state.document["active"], rehearsal=rehearsal))
@@ -456,6 +515,287 @@ class IssuanceTests(unittest.TestCase):
             "GET", f"certificates/{SLOT_NAMES['b']}/pending", missing=True, pending_id="3" * 32,
         )
         self.assertEqual(self.state.document["candidateRehearsal"], rehearsal)
+
+    def prepare_root_rotation(self, *, lose_merge_reply=False):
+        self.setup_request(slot="a")
+        self.vaults["a"]["attributes"]["exp"] = int((NOW + timedelta(days=500)).timestamp())
+        origin = VAULT.replace("example-vault", "example-root")
+        key_base = f"{origin}/keys/{worker.ROOT_KEY}/"
+        self.trust.update(rootVaultUrl=origin, rootKeyId=key_base + "1" * 32,
+                          rootSha256=worker.certificate_digest(self.trust["rootCaData"]))
+        self.old_root = {name: self.trust[name] for name in ("rootCaData", "rootKeyId", "rootSha256")}
+        self.root = worker.Vault(origin, Mock(return_value="synthetic"))
+        self.bundle = {
+            "key": {"kid": key_base + "2" * 32, "kty": "RSA", "key_ops": ["sign"],
+                    "n": base64.b64encode(b"x" * 512).decode(), "e": "AQAB"},
+            "attributes": {"enabled": True, "exportable": False},
+        }
+        self.root.request = Mock(return_value=self.bundle)
+        public_root = base64.b64encode(b"synthetic-new-root").decode()
+        self.next_root = {"rootCaData": public_root, "rootKeyId": self.bundle["key"]["kid"],
+                          "rootSha256": worker.certificate_digest(public_root)}
+        self.expiries[self.trust["rootCaData"]] = NOW + timedelta(days=910)
+        self.expiries[public_root] = NOW + timedelta(days=1825)
+        self.new_cert = self.mock_issuance("b", lose_merge_reply=lose_merge_reply)
+        self.new_cert["attributes"]["exp"] = int((NOW + timedelta(days=730)).timestamp())
+
+        def crypto(mode, payload, token=None):
+            if mode == "verify":
+                return {"valid": True}
+            self.assertEqual(payload["keyId"], self.next_root["rootKeyId"])
+            if mode == "root":
+                self.assertEqual(self.state.document["rootRotation"]["phase"], "key-created")
+                return {"certificate": public_root}
+            self.assertEqual(mode, "intermediate")
+            self.assertEqual(payload["validityDays"], 730)
+            self.assertEqual(self.state.document["rootRotation"]["phase"], "issued")
+            self.assertEqual(payload["rootCertificate"], public_root)
+            return {"certificate": self.new_cert["cer"]}
+
+        self.crypto = self.enterContext(patch.object(worker, "_crypto", side_effect=crypto))
+        self.queue = Mock()
+        self.queue.read.return_value = None
+
+    def test_root_rotation_stages_new_chain_only_when_enabled_and_due(self):
+        self.prepare_root_rotation()
+        self.assertFalse(self.issue(self.queue))
+        self.assertFalse(self.issue(self.queue, now=NOW - timedelta(seconds=1), root_enabled=True))
+        self.root.request.assert_not_called()
+        self.policy.assert_not_called()
+        with redirect_stdout(StringIO()) as logs:
+            self.assertTrue(self.issue(self.queue, root_enabled=True))
+            self.assertFalse(self.issue(self.queue, root_enabled=True))
+        self.assertEqual([json.loads(line) for line in logs.getvalue().splitlines()], [
+            {"rootRotation": "key-created"}, {"rootRotation": "issued"}, {"rootRotation": "staged"},
+        ])
+        document = self.state.document
+        self.assertEqual(document["rootRotation"], {
+            "phase": "staged", "keyId": self.next_root["rootKeyId"], "startedAt": NOW.isoformat(),
+            "nextRoot": self.next_root,
+        })
+        self.assertEqual(document["active"]["slot"], "a")
+        self.assertEqual(document["candidate"], worker._entry("b", self.new_cert))
+        self.assertIsNone(document["candidateRehearsal"])
+        self.assertEqual(document["trust"]["rootKeyId"], self.old_root["rootKeyId"])
+        self.assertIsNone(document.get("activeRoot"))
+        self.assertTrue(all(call.args[0]["rootKeyId"] == self.old_root["rootKeyId"]
+                            for call in self.policy.call_args_list))
+        create, pinned_root, pinned_child = self.root.request.call_args_list
+        self.assertEqual(create.args, ("POST", f"keys/{worker.ROOT_KEY}/create", {
+            "kty": "RSA", "key_size": 4096, "key_ops": ["sign"],
+            "attributes": {"enabled": True, "exportable": False},
+        }))
+        for read in (pinned_root, pinned_child):
+            self.assertEqual(read.args, ("GET", f"keys/{worker.ROOT_KEY}/" + "2" * 32))
+        self.assertEqual([call.args[1]["rootCertificate"] for call in self.crypto.call_args_list
+                          if call.args[0] == "verify"], [self.old_root["rootCaData"],
+                                                        self.next_root["rootCaData"], self.next_root["rootCaData"]])
+
+    def test_applier_reads_pinned_public_key_and_verifies_the_selected_chain(self):
+        self.prepare_root_rotation()
+        trust = {**self.trust, **self.next_root}
+        with patch.object(worker, "Vault", return_value=self.root) as vault:
+            worker._verify_root_key(trust, b"new-der")
+        vault.assert_called_once_with(trust["rootVaultUrl"], worker.managed_identity_token)
+        self.root.request.assert_called_once_with("GET", f"keys/{worker.ROOT_KEY}/" + "2" * 32, missing=False)
+        self.crypto.assert_called_once_with("verify", {
+            "rootCertificate": trust["rootCaData"], "certificate": base64.b64encode(b"new-der").decode(),
+            "minimumRemainingDays": 0, "rootKey": {"modulus": self.bundle["key"]["n"], "exponent": "AQAB"},
+        })
+
+    def test_root_rotation_stops_on_policy_mismatch_before_creating_a_key(self):
+        self.prepare_root_rotation()
+        self.policy.side_effect = SharedStateError("policy mismatch")
+        with self.assertRaisesRegex(SharedStateError, "policy mismatch"):
+            self.issue(self.queue, root_enabled=True)
+        self.assertIsNone(self.state.document.get("rootRotation"))
+        self.root.request.assert_not_called()
+
+    def test_root_rotation_replaces_queued_rehearsal_with_a_single_new_chain(self):
+        self.prepare_root_rotation()
+        self.trust.update(capacityProfile="dev", environmentName="dev")
+        self.vaults["a"]["attributes"]["created"] = int((NOW - timedelta(days=4)).timestamp())
+        rehearsal = {"intervalDays": 3}
+        request = worker._request_for(self.state.document["active"], rehearsal=rehearsal)
+        self.queue.read.return_value = Snapshot(request, '"sample"')
+        self.assertTrue(self.issue(self.queue, root_enabled=True, rehearsal=rehearsal))
+        self.assertFalse(self.issue(self.queue, root_enabled=True, rehearsal=rehearsal))
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "staged")
+        self.assertIsNone(self.state.document["candidateRehearsal"])
+        self.assertNotEqual(self.state.document["lastRequestId"], request["id"])
+        self.assertEqual([call.args[0] for call in self.crypto.call_args_list if call.args[0] != "verify"],
+                         ["root", "intermediate"])
+
+    def test_root_covers_reserved_but_unstarted_expiry_request_after_a_known_rejection(self):
+        self.prepare_root_rotation()
+        self.vaults["a"]["attributes"]["exp"] = EXPIRY
+        request = worker._request_for(self.state.document["active"])
+        self.state.document["request"] = request
+        self.root.request.side_effect = worker._VaultResponseError("vault-key-create", status=429)
+        with self.assertRaises(AzureRequestError):
+            self.issue(self.queue, root_enabled=True)
+        self.assertEqual(self.state.document["request"], request)
+        self.assertIsNone(self.state.document.get("rootRotation"))
+        self.root.request.side_effect = None
+        self.assertTrue(self.issue(self.queue, root_enabled=True))
+        self.assertIsNone(self.state.document["request"])
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "staged")
+        self.assertNotEqual(self.state.document["lastRequestId"], request["id"])
+
+    def test_short_old_root_cannot_start_csr_but_enabled_renewal_can_issue_new_chain(self):
+        self.prepare_root_rotation()
+        self.vaults["a"]["attributes"]["exp"] = EXPIRY
+        request = worker._request_for(self.state.document["active"])
+        self.queue.read.return_value = Snapshot(request, '"sample"')
+        for days in (730, 729, 500):
+            self.expiries[self.trust["rootCaData"]] = NOW + timedelta(days=days)
+            with self.subTest(days=days), self.assertRaisesRegex(SharedStateError, "730-day"):
+                self.issue(self.queue)
+            self.assertIsNone(self.state.document["issuance"])
+            self.vault.request.assert_not_called()
+            self.crypto.assert_not_called()
+        self.assertTrue(self.issue(self.queue, root_enabled=True))
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "staged")
+
+    def test_exact_full_lifetime_plus_one_second_allows_issuance(self):
+        public = self.trust["rootCaData"]
+        self.expiries[public] = NOW.replace(microsecond=0) + timedelta(days=730, seconds=1)
+        worker._require_issuer_lifetime(public, NOW)
+        self.expiries[public] -= timedelta(seconds=1)
+        with self.assertRaisesRegex(SharedStateError, "730-day"):
+            worker._require_issuer_lifetime(public, NOW)
+
+    def test_inflight_merge_resumes_even_if_the_old_root_can_no_longer_issue(self):
+        self.prepare_root_rotation(lose_merge_reply=True)
+        self.vaults["a"]["attributes"]["exp"] = EXPIRY
+        request = worker._request_for(self.state.document["active"])
+        self.queue.read.return_value = Snapshot(request, '"sample"')
+        with (patch.object(worker, "_signing_key", return_value={}) as sign,
+              patch.object(worker, "_crypto", return_value={"certificate": self.new_cert["cer"]})):
+            with self.assertRaisesRegex(SharedStateError, "lost response"):
+                self.issue(self.queue, now=NOW - timedelta(seconds=1), root_enabled=True)
+            sign.assert_called_once_with(self.root, self.trust)
+            self.assertEqual(self.state.document["issuance"]["phase"], "merge-requested")
+            self.expiries[self.trust["rootCaData"]] = NOW + timedelta(days=500)
+            self.vault.request.reset_mock()
+            self.assertTrue(self.issue(self.queue, root_enabled=True))
+            self.assertTrue(all(call.args[0] == "GET" for call in self.vault.request.call_args_list))
+        self.assertIsNone(self.state.document.get("rootRotation"))
+        self.assertEqual(self.state.document["lastRequestId"], request["id"])
+        self.root.request.assert_not_called()
+
+    def test_retired_rehearsal_marker_cannot_block_a_new_root_forever(self):
+        self.prepare_root_rotation()
+        obsolete = worker._request_for(self.state.document["active"], rehearsal={"intervalDays": 3})
+        self.queue.read.return_value = Snapshot(obsolete, '"sample"')
+        self.assertTrue(self.issue(self.queue, root_enabled=True))
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "staged")
+        self.assertIsNone(self.state.document["candidateRehearsal"])
+
+    def test_root_unknown_key_create_is_never_replayed_or_recovered_from_latest(self):
+        self.prepare_root_rotation()
+        self.root.request.side_effect = SharedStateError("lost response")
+        with self.assertRaisesRegex(SharedStateError, "lost response"):
+            self.issue(self.queue, root_enabled=True)
+        self.assertEqual(self.state.document["rootRotation"], {"phase": "creating", "startedAt": NOW.isoformat()})
+        with self.assertRaisesRegex(SharedStateError, "unknown"):
+            self.issue(self.queue, root_enabled=True)
+        self.root.request.assert_called_once()
+        self.vault.request.assert_not_called()
+
+    def test_rejected_root_create_can_retry_but_returning_active_key_cannot(self):
+        self.prepare_root_rotation()
+        self.root.request.side_effect = worker._VaultResponseError("vault-key-create", status=429)
+        with self.assertRaises(AzureRequestError):
+            self.issue(self.queue, root_enabled=True)
+        self.assertIsNone(self.state.document.get("rootRotation"))
+        self.root.request.side_effect = None
+        self.bundle["key"]["kid"] = self.trust["rootKeyId"]
+        with self.assertRaisesRegex(SharedStateError, "fresh root"):
+            self.issue(self.queue, root_enabled=True)
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "creating")
+        self.vault.request.assert_not_called()
+
+    def test_root_resume_after_signing_interruption_reuses_only_the_pinned_key(self):
+        self.prepare_root_rotation()
+        with (patch.object(worker, "_issue_root", side_effect=SharedStateError("interruption")),
+              self.assertRaisesRegex(SharedStateError, "interruption")):
+            self.issue(self.queue, root_enabled=True)
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "key-created")
+        self.root.request.reset_mock()
+        with self.assertRaisesRegex(SharedStateError, "disabled"):
+            self.issue(self.queue)
+        self.root.request.assert_not_called()
+        self.assertTrue(self.issue(self.queue, root_enabled=True))
+        self.assertEqual([call.args[0] for call in self.root.request.call_args_list], ["GET", "GET"])
+
+    def test_root_resume_after_intermediate_merge_stages_without_recreating_either_key(self):
+        self.prepare_root_rotation(lose_merge_reply=True)
+        with self.assertRaisesRegex(SharedStateError, "lost response"):
+            self.issue(self.queue, root_enabled=True)
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "issued")
+        self.root.request.reset_mock()
+        self.vault.request.reset_mock()
+        self.assertTrue(self.issue(self.queue, root_enabled=True))
+        self.root.request.assert_not_called()
+        self.assertTrue(all(call.args[0] == "GET" for call in self.vault.request.call_args_list))
+        self.assertEqual(self.state.document["rootRotation"]["phase"], "staged")
+
+    def observing_root(self):
+        self.prepare_root_rotation()
+        self.issue(self.queue, root_enabled=True)
+        doc = self.state.document
+        doc.update(activeRoot=self.next_root, previous=doc["active"], active=doc["candidate"], candidate=None)
+        doc["rootRotation"].update(phase="observing", oldRoot=self.old_root,
+                                   switchedAt=(NOW + timedelta(minutes=5)).isoformat())
+        self.daily = NOW + timedelta(days=1)
+
+    def test_root_daily_check_binds_current_policy_certificate_and_root(self):
+        self.observing_root()
+        self.assertFalse(self.issue(self.queue, root_enabled=True))
+        with (patch.object(worker, "require_live_active_policy") as policy,
+              redirect_stdout(StringIO()) as logs):
+            self.assertEqual(worker.schedule(self.state, self.queue, self.trust, self.vault,
+                                             now=self.daily, root_enabled=True), "root-observing")
+        self.assertEqual(policy.call_args.args, ({**self.trust, **self.next_root}, self.state.document["active"]))
+        receipt = {"activeSecretId": self.new_cert["sid"], "checkedAt": self.daily.isoformat(),
+                   "rootCheck": self.next_root["rootSha256"]}
+        self.queue.initialize.assert_called_once_with(receipt)
+        lines = [json.loads(line) for line in logs.getvalue().splitlines()]
+        self.assertEqual(lines[0]["expiresUnix"], int(self.expiries[self.next_root["rootCaData"]].timestamp()))
+        self.assertIs(lines[0]["rootRotationEnabled"], True)
+        self.assertEqual(lines[1]["expiresUnix"], self.new_cert["attributes"]["exp"])
+        self.assertEqual(lines[2], {"rootRotation": "daily-checked"})
+        self.state.document["rootRotation"] = None
+        records = Memory(receipt)
+        records.initialize = Mock(side_effect=SharedStateConflict())
+        self.assertFalse(self.issue(records, root_enabled=True))
+        self.new_cert["attributes"]["exp"] = EXPIRY
+        with patch.object(worker, "require_live_active_policy"):
+            self.assertEqual(worker.schedule(self.state, records, self.trust, self.vault,
+                                             now=self.daily, root_enabled=True), "renewal-requested")
+        self.assertEqual(records.document["slot"], "a")
+        self.assertNotIn("rootCheck", records.document)
+
+    def test_root_daily_check_fails_closed_on_policy_mismatch_unhealthy_chain_or_queued_renewal(self):
+        self.observing_root()
+        with patch.object(worker, "require_live_active_policy") as policy:
+            policy.side_effect = SharedStateError("wrong policy")
+            with self.assertRaisesRegex(SharedStateError, "wrong policy"):
+                worker.schedule(self.state, self.queue, self.trust, self.vault, now=self.daily, root_enabled=True)
+            policy.side_effect = None
+            before = self.new_cert["attributes"]["exp"]
+            self.new_cert["attributes"]["exp"] = EXPIRY
+            with self.assertRaisesRegex(SharedStateError, "not healthy"):
+                worker.schedule(self.state, self.queue, self.trust, self.vault, now=self.daily, root_enabled=True)
+            self.queue.initialize.assert_not_called()
+            self.new_cert["attributes"]["exp"] = before
+            queued = worker._request_for(self.state.document["active"])
+            requests = Memory(queued)
+            requests.initialize = Mock(side_effect=SharedStateConflict())
+            with self.assertRaisesRegex(SharedStateError, "queued renewal"):
+                worker.schedule(self.state, requests, self.trust, self.vault, now=self.daily, root_enabled=True)
+            self.assertEqual(requests.document, queued)
 
 
 class ErrorDiagnosticsTests(unittest.TestCase):
@@ -519,6 +859,32 @@ class InitialReceiptTests(unittest.TestCase):
 
 
 class CertificateProfileTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ is required")
+    def test_issuer_refuses_to_shorten_a_730_day_intermediate(self):
+        script = Path(__file__).with_name("firewall_ca_lifetime.ps1")
+        result = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script),
+                                 "-SyntheticVault", VAULT],
+                                capture_output=True, timeout=90)
+        self.assertEqual(result.returncode, 0, "The offline intermediate lifetime check failed")
+
+    def test_root_expiry_utc_and_warning_boundaries(self):
+        end = datetime(2032, 1, 1, 1, 2, 3, tzinfo=timezone.utc)
+        public = base64.b64encode(b"synthetic-public-root").decode()
+        for remaining, status in ((851, "valid"), (850, "near-expiry"), (1, "near-expiry"), (0, "expired")):
+            with (self.subTest(remaining=remaining), patch.object(worker.ssl, "SSLContext") as context,
+                  redirect_stdout(StringIO()) as logs):
+                context.return_value.get_ca_certs.side_effect = [
+                    [b"synthetic-public-root"], [{"notAfter": "Jan  1 01:02:03 2032 GMT"}],
+                ]
+                healthy = worker.check_root_expiry(public, now=end - timedelta(days=remaining))
+                self.assertEqual(healthy, status == "valid")
+                first, *rest = logs.getvalue().splitlines()
+                self.assertEqual(json.loads(first), {
+                    "firewallCa": "root", "rootRotationEnabled": False,
+                    "expiryStatus": status, "expiresUnix": int(end.timestamp()),
+                })
+                self.assertEqual(rest, [] if healthy else ["Firewall CA root expires within 850 days."])
+
     def test_azure_accepted_path_length_profile_and_zero_rejection(self):
         openssl = shutil.which("openssl")
         if not openssl or not shutil.which("pwsh"):
@@ -546,6 +912,11 @@ class CertificateProfileTests(unittest.TestCase):
             encoded_csr = base64.b64encode(csr_der).decode()
             run("x509", "-in", "root.pem", "-outform", "DER", "-out", "root.der")
             pin = base64.b64encode((root / "root.der").read_bytes()).decode()
+            with redirect_stdout(StringIO()) as logs:
+                self.assertFalse(worker.check_root_expiry(pin))
+            details = json.loads(logs.getvalue().splitlines()[0])
+            self.assertEqual(details["expiryStatus"], "near-expiry")
+            self.assertGreater(details["expiresUnix"], int(NOW.timestamp()))
             for length in (1, 0):
                 (root / "extensions.cnf").write_text(
                     f"basicConstraints=critical,CA:TRUE,pathlen:{length}\n"

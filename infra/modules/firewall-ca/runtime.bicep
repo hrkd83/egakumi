@@ -22,9 +22,13 @@ param firewallResourceId string = ''
 param appGatewayResourceId string = ''
 param probeTarget object = {}
 param rehearsal object = {}
+param rootRotationEnabled bool = false
+param gatewayWafPolicyNames string[] = []
 param operationsActionGroupResourceId string = ''
+param japaneseNotificationsEnabled bool = false
 
 var isBootstrap = phase == 'bootstrap'
+var rotateRoot = !isBootstrap && rootRotationEnabled
 var stateContainerName = 'firewall-ca'
 var bootstrapIdentityName = 'id-${resourceStem}-ca-bootstrap'
 
@@ -90,9 +94,9 @@ resource rootSignerRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   properties: {
     type: 'CustomRole'
     roleName: 'Firewall CA ${phase} signer ${resourceGroup().name}'
-    description: 'Read the signing key metadata and sign CA certificates. Initial setup also creates the key.'
+    description: 'Sign CA certificates. Only the bootstrap job or an approved renewal job may create a key version.'
     assignableScopes: [resourceGroup().id]
-    permissions: [{ dataActions: isBootstrap ? concat(rootSigningActions, ['Microsoft.KeyVault/vaults/keys/create/action']) : rootSigningActions }]
+    permissions: [{ dataActions: (isBootstrap || rotateRoot) ? concat(rootSigningActions, ['Microsoft.KeyVault/vaults/keys/create/action']) : rootSigningActions }]
   }
 }
 
@@ -226,6 +230,37 @@ resource issuerRequestAssignment 'Microsoft.Authorization/roleAssignments@2022-0
   }
 }
 
+resource applierRequestAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rotateRoot) {
+  name: guid(requestContainer.id, workers[2].id, stateReadRole!.id)
+  scope: requestContainer
+  properties: {
+    principalId: workers[2].properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: stateReadRole!.id
+  }
+}
+
+resource rootPublicKeyReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (rotateRoot) {
+  name: guid(rootKey.id, 'firewall-ca-public-key-reader')
+  properties: {
+    type: 'CustomRole'
+    roleName: 'Firewall CA public key reader ${resourceGroup().name}'
+    description: 'Verify the selected public signing key without signing privileges.'
+    assignableScopes: [resourceGroup().id]
+    permissions: [{ dataActions: ['Microsoft.KeyVault/vaults/keys/read'] }]
+  }
+}
+
+resource rootPublicKeyAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rotateRoot) {
+  name: guid(rootKey.id, workers[2].id, rootPublicKeyReader!.id)
+  scope: rootKey
+  properties: {
+    principalId: workers[2].properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: rootPublicKeyReader!.id
+  }
+}
+
 var targets = [
   { kind: 'firewallPolicy', id: firewallPolicyResourceId }
   { kind: 'firewall', id: firewallResourceId }
@@ -239,6 +274,9 @@ module corePermissions './core-control-plane.bicep' = [for target in targets: if
   params: {
     resourceKind: target.kind
     resourceName: last(split(target.id, '/'))
+    rootRotationEnabled: rotateRoot
+    resourceStem: resourceStem
+    gatewayWafPolicyNames: gatewayWafPolicyNames
     schedulerPrincipalId: workers[0].properties.principalId
     issuerPrincipalId: workers[1].properties.principalId
     applierPrincipalId: workers[2].properties.principalId
@@ -317,16 +355,17 @@ resource scheduledJobs 'Microsoft.App/jobs@2025-01-01' = [for (kind, index) in w
         env: concat(commonEnvironment, [
           { name: 'AZURE_CLIENT_ID', value: workers[index].properties.clientId }
           { name: 'EGAKUMI_CA_REHEARSAL_JSON', value: string(rehearsal) }
+          { name: 'EGAKUMI_CA_ROOT_ROTATION', value: string(rotateRoot) }
         ], kind == 'applier' ? [
           { name: 'EGAKUMI_CA_PROBE_JSON', value: string(probeTarget) }
-        ] : [
+        ] : [], (kind != 'applier' || rotateRoot) ? [
           { name: 'EGAKUMI_CA_REQUEST_URL', value: '${stateStorage.properties.primaryEndpoints.blob}${requestContainer.name}/request.json' }
-        ])
+        ] : [])
         resources: { cpu: json('0.5'), memory: '1Gi' }
       }]
     }
   }
-  dependsOn: [workerStateAssignments, schedulerRequestAssignment, issuerRequestAssignment, issuerSigningAssignment, corePermissions, monitor]
+  dependsOn: [workerStateAssignments, schedulerRequestAssignment, issuerRequestAssignment, issuerSigningAssignment, applierRequestAssignment, rootPublicKeyAssignment, corePermissions, monitor]
 }]
 
 var workspaceIdParts = split(logAnalyticsResourceId, '/')
@@ -344,6 +383,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
     notificationIdentityId: caAlertIdentity.id
+    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     environmentResourceId: environment.id
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }
@@ -351,6 +391,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
 
 output bootstrapJobResourceId string = isBootstrap ? bootstrapJob!.id : ''
 output image string = workerImage
+output rootRotationActive bool = rotateRoot
 output bootstrapIdentityResourceId string = bootstrapIdentity.id
 output bootstrapIdentityPrincipalId string = bootstrapIdentity.principalId
 output bootstrapSignerRoleDefinitionId string = isBootstrap ? rootSignerRole.id : ''

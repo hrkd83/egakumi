@@ -17,6 +17,7 @@ ARM_REQUIRED_OBJECTS = {"configuration", "certificateNotificationContact"}
 
 # infra/main.bicepの省略可能な入力と同じ既定値。bridgeとの一致は合成テストで検査する。
 ARM_PARAMETER_DEFAULTS = {
+    "notificationSettings": {},
     "phase": "core",
     "managementAdminPassword": "",
     "firewallTlsInspection": {},

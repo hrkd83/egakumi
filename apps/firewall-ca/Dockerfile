@@ -6,7 +6,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home --no-log-init ca-worker
 WORKDIR /app
-COPY firewall_ca_worker.py firewall_ca_shared.py firewall_ca_apply.py firewall_ca_crypto.ps1 ./
+COPY firewall_ca_worker.py firewall_ca_shared.py firewall_ca_apply.py firewall_ca_crypto.ps1 gateway_payload.py ./
 ENV PYTHONDONTWRITEBYTECODE=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 POWERSHELL_TELEMETRY_OPTOUT=1
 USER 10001
 ENTRYPOINT ["python", "-B", "/app/firewall_ca_worker.py"]

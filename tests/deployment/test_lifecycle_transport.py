@@ -292,6 +292,18 @@ class ProviderRegistrationTests(unittest.TestCase):
                     sleep.assert_called_once_with(10)
                     self.assert_provider_commands_only(run.call_args_list)
 
+    def test_domain_setup_checks_communication_registration_only_when_needed(self):
+        for phase in ("prepare", "link", "job"):
+            config = {**self.config, "monitoring": {"notificationSettings": {"phase": phase}}}
+            with self.subTest(phase=phase), mock.patch.object(
+                lifecycle, "run", return_value={"registrationState": "Registered"}
+            ) as run, mock.patch.object(lifecycle, "ensure_host_encryption"):
+                result = lifecycle.register_providers(config)
+                checked = [call.args[0][call.args[0].index("--namespace") + 1] for call in run.call_args_list]
+                self.assertEqual(result["verifiedRegistered"], checked)
+                self.assertEqual(checked.count("Microsoft.Communication"), int(phase in ("prepare", "link")))
+                self.assertEqual(result["registrationRequested"], [])
+
     def test_both_missing_providers_register_once_then_read_completion(self):
         counts = {namespace: 0 for namespace in ("Microsoft.Network", "Microsoft.Compute")}
         def command(arguments):

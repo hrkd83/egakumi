@@ -14,6 +14,9 @@ param storageAccountId string
 param vaultPrivateDnsZoneId string
 param blobPrivateDnsZoneId string
 param acmeIssuerHost string
+@description('通知ジョブが公開証明書を照合する Gateway と Portal の FQDN。')
+@maxLength(2)
+param notificationTlsHosts string[] = []
 
 module tlsVaultPe '../network/service-private-endpoint.bicep' = {
   name: '${stem}-public-tls-private-link'
@@ -124,6 +127,16 @@ resource deny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01'
 
 // The UDR sends every public destination through Azure Firewall. The NSG's
 // HTTPS allowance does not bypass this fixed service-tag and FQDN policy.
+var invalidHostTokens = ['*', '/', ':', '@', '?', '#', '\\', '%', ' ', '..']
+var invalidTlsHosts = filter(notificationTlsHosts, domain => empty(domain) || !contains(domain, '.') || !empty(filter(invalidHostTokens, token => contains(domain, token))))
+var notificationRules = empty(notificationTlsHosts) ? [] : [{
+  name: 'allow-notification-tls-check'
+  ruleType: 'ApplicationRule'
+  sourceAddresses: [subnetPrefixes.acme]
+  protocols: [{ protocolType: 'Https', port: 443 }]
+  targetFqdns: length(union([], notificationTlsHosts)) == 2 && empty(invalidTlsHosts) ? notificationTlsHosts : fail('Use exact Gateway and Portal hostnames.')
+  terminateTLS: false
+}]
 resource policy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
 resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   parent: policy
@@ -150,7 +163,7 @@ resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: [
+        rules: concat([
           {
             name: 'allow-acme-issuers'
             ruleType: 'ApplicationRule'
@@ -167,7 +180,7 @@ resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
             targetFqdns: ['packages.aks.azure.com', 'acs-mirror.azureedge.net', '*.identity.azure.net']
             terminateTLS: false
           }
-        ]
+        ], notificationRules)
       }
     ]
   }
