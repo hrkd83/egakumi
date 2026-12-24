@@ -39,14 +39,25 @@ class NotificationRuntimeTests(unittest.TestCase):
         self.assertFalse(self.template.get('outputs'))
         self.assertEqual(self.template['parameters']['settings']['type'], 'secureObject')
         self.assertEqual(self.template['parameters']['contact']['type'], 'secureObject')
-        for phase in ['prepare', 'link']:
-            self.assertEqual(self.phase(phase), [self.modules['domain']])
-        self.assertEqual(self.phase('job'), [r for r in self.resources if r != self.modules['domain']])
+        self.assertEqual(self.phase('prepare'), [self.modules['domain']])
+        self.assertEqual(self.phase('link'), [self.modules['link']])
+        jobs = [r for r in self.resources if r not in (self.modules['domain'], self.modules['link'])]
+        self.assertEqual(self.phase('job'), [r for r in jobs if r != self.modules['sender']])
+        self.assertEqual(self.phase('probe'), [self.modules['delivery'], self.modules['sender']])
+        self.assertEqual(self.phase('standby'), [self.modules['delivery'], self.modules['sender']])
+        self.assertEqual(self.phase('live'), jobs)
+        self.assertEqual(self.template['parameters']['senderSubnetId']['defaultValue'], '')
+        self.assertEqual(self.modules['sender']['properties']['parameters']['senderSubnetId']['value'],
+                         "[parameters('senderSubnetId')]")
+        self.assertTrue(any('-notification-sender' in item for item in self.modules['job']['dependsOn']))
         with self.assertRaisesRegex(ValueError, 'notification phase'):
             self.phase('other')
 
     def test_service_names_are_stable_across_dns_validation_and_scoped_to_subscription(self):
-        arguments = self.modules['domain']['properties']['parameters']
+        prepare = self.modules['domain']['properties']['parameters']
+        arguments = self.modules['link']['properties']['parameters']
+        for key in ('emailServiceName', 'dataLocation', 'domainName', 'tags'):
+            self.assertEqual(prepare[key], arguments[key])
         max_stem = 'e' * ENVIRONMENT_NAME_MAX_LENGTH + '-' + 'p' * PRODUCT_NAME_MAX_LENGTH
 
         def names(stem, phase='prepare', scope='synthetic-subscription'):
@@ -79,21 +90,32 @@ class NotificationRuntimeTests(unittest.TestCase):
         targets = {'workspace': 'workspace-example', 'apimPremium': False}
         args = {'stem': 'sample', 'imageDigest': 'sha256:' + '0' * 64, 'registryServer': 'registry.example.com',
                 'storageAccountName': 'example', 'identity': {'clientId': '<JOB_CLIENT_ID>'}, 'targets': targets,
-                'profile': 'dev', 'monitoringGroupName': 'group-example'}
+                'profile': 'dev', 'monitoringGroupName': 'group-example', 'live': False}
         self.assertEqual(reader.resolve(container['image'], args),
                          'registry.example.com/notification-worker@' + args['imageDigest'])
         env = {v['name']: v for v in reader.resolve(container['env'], args)}
         self.assertEqual(env['NOTIFICATION_STATE_URL']['value'],
                          'https://example.blob.storage.example.com/notifications/state.json')
         self.assertEqual(env['NOTIFICATION_ENABLED']['value'], 'false')
+        self.assertEqual(env['NOTIFICATION_MODE']['value'], 'trial')
+        self.assertNotIn('NOTIFICATION_OUTBOX_URL', env)
         self.assertEqual(env['AZURE_CLIENT_ID']['value'], '<JOB_CLIENT_ID>')
         self.assertEqual(json.loads(env['NOTIFICATION_TARGETS']['value']), targets)
+        live = {v['name']: v for v in reader.resolve(container['env'], {**args, 'live': True})}
+        self.assertEqual(live['NOTIFICATION_MODE']['value'], 'monitor')
+        self.assertEqual(live['NOTIFICATION_ENABLED']['value'], 'true')
+        self.assertEqual(live['NOTIFICATION_OUTBOX_URL']['value'],
+                         'https://example.blob.storage.example.com/notification-outbox/queue.json')
+        self.assertFalse({'NOTIFICATION_ACS_HOST', 'NOTIFICATION_RECIPIENTS'} & set(live))
 
     def test_state_identity_and_pull_identity_are_isolated(self):
         self.assertEqual(self.jobs['container']['properties'], {'publicAccess': 'None'})
         grant = self.jobs['stateGrant']
         self.assertIn("'default', 'notifications'", grant['scope'])
-        self.assertEqual(grant['properties']['roleDefinitionId'], "[variables('stateReaderRoleId')]")
+        self.assertEqual(grant['properties']['roleDefinitionId'], "[variables('stateRoleId')]")
+        self.assertEqual(self.job['variables']['stateRoleId'],
+                         "[if(parameters('live'), resourceId('Microsoft.Authorization/roleDefinitions', "
+                         "guid(resourceGroup().id, 'notification-outbox')), variables('stateReaderRoleId'))]")
         self.assertEqual(self.job['variables']['stateReaderRoleId'],
                          "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', "
                          "'2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')]")
@@ -129,6 +151,9 @@ class NotificationRuntimeTests(unittest.TestCase):
     def test_workspace_table_access_follows_the_active_queries(self):
         logs, health = [r['properties'] for r in self.resources if r['type'].endswith('/roleAssignments')
                         and r['properties'].get('conditionVersion') == '2.0']
+        self.assertEqual(logs['roleDefinitionId'], health['roleDefinitionId'])
+        self.assertEqual(self.modules['sender']['properties']['parameters']['readerRoleId']['value'],
+                         health['roleDefinitionId'])
         standard = {
             'AzureActivity', 'AzureMetrics', 'ApiManagementGatewayLogs', 'ContainerAppConsoleLogs', 'StorageBlobLogs',
             'AppRequests', 'AppDependencies', 'AppExceptions', 'AppTraces', 'AppEvents',

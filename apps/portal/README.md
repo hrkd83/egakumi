@@ -65,7 +65,7 @@ API試用が有効な環境では、Portalのサインイン時に同じ本人�
 
 ## Azureへ導入・更新する
 
-新規導入は基盤、Entraのフェデレーション資格情報登録、Foundryモデル、Gateway、Portalの順です。Portal配備では管理VMでイメージを作り、文書解析・通話の暗号化された操作情報を扱う [SQL 013](sql/013_subscription_operation.sql) を含むSQL初期化ジョブの完了後に認証と試用のContainer Appを配備します。 [Portal配備手順](../../docs/setup/13-deploy-portal.md)
+新規導入は基盤、Entraのフェデレーション資格情報登録、Foundryモデル、Gateway、Portalの順です。Portal配備では管理VMでイメージを作り、文書解析・通話の暗号化された操作情報を扱う [SQL 013](sql/013_subscription_operation.sql) を含むSQL初期化ジョブの完了後に認証と試用のContainer Appを配備します。 [Portal配備手順](../../docs/setup/16-deploy-portal.md)
 
 更新・再試行は構築に使用したparamsとstateで、リポジトリのルートから計画を確認して実行します。
 

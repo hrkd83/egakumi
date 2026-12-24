@@ -1,6 +1,6 @@
 # 標準configのリファレンス
 
-Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/08-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
+Portal認証とGateway OBOは基盤で作成した用途別マネージドIDのフェデレーション資格情報を使います。PortalアプリのClient IDは初期構築後に登録してから入力します。 [構築順序](../../setup/11-entra-portal.md) · [フェデレーションの運用](../../operations/portal-authentication.md)
 
 [初回構築の手順](../../../README.md#新規クローンから構築する) · [環境別params](../../setup/04-params.md)
 

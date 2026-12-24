@@ -229,18 +229,19 @@
     "monitoring": {
       "type": "object",
       "additionalProperties": false,
+      "allOf": [{ "$ref": "#/$defs/notificationRecipientLimits" }],
       "properties": {
         "notificationSettings": {
           "type": "object",
           "additionalProperties": false,
           "required": ["phase", "dataLocation", "domainName"],
-          "if": { "properties": { "phase": { "const": "job" } } },
+          "if": { "properties": { "phase": { "enum": ["job", "probe", "standby", "live"] } } },
           "then": { "required": ["imageDigest"] },
           "properties": {
             "phase": {
-              "enum": ["prepare", "link", "job"],
+              "enum": ["prepare", "link", "job", "probe", "standby", "live"],
               "default": "prepare",
-              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。job は送信しない試行です。"
+              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。job は送信しない試行、probe は手動の試験送信、standby は手動待機、live は定期監視と送信です。"
             },
             "dataLocation": { "type": "string", "minLength": 1, "maxLength": 64 },
             "domainName": { "type": "string", "format": "hostname", "pattern": "^[Aa][Ll][Ee][Rr][Tt][Ss]\\." },
@@ -396,6 +397,11 @@
                 "10.40.2.128/26"
               ]
             },
+            "mail": {
+              "type": "string",
+              "pattern": "^[0-9]{1,3}(?:[.][0-9]{1,3}){3}/27$",
+              "description": "probe、standby、live の送信専用サブネット。省略時は空き範囲から /27 を割り当てます。"
+            },
             "build": {
               "type": "string",
               "description": "短命LinuxビルドVM用の専用サブネット。省略時は空き範囲から/27を割り当てます。",
@@ -524,6 +530,29 @@
     }
   },
   "$defs": {
+    "notificationRecipientLimits": {
+      "if": {
+        "required": ["notificationSettings"],
+        "properties": {
+          "notificationSettings": {
+            "required": ["phase"],
+            "properties": { "phase": { "enum": ["probe", "standby", "live"] } }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operatorEmailAddresses": {
+            "description": "ToとBccを合わせて50件までです。配備前の入力検査では大文字・小文字の違いだけの重複も拒否します。",
+            "maxItems": 50,
+            "items": {
+              "maxLength": 254,
+              "pattern": "^[A-Za-z0-9_+%-]+(?:\\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?![\\s\\S])"
+            }
+          }
+        }
+      }
+    },
     "capacity": {
       "type": "object",
       "additionalProperties": false,

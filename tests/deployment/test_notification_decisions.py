@@ -2,7 +2,9 @@
 from contextlib import contextmanager
 import copy
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -12,6 +14,7 @@ BASE = Path(__file__).resolve().parents[2]
 with patch.object(sys, "path", [str(BASE / "apps/notification-worker"), str(BASE / "scripts/operations"), *sys.path]):
     import certificates
     import delivery
+    import mailer
     import platform_health
     import firewall_ca_shared
 from deployment.helpers.configuration import _notification_settings
@@ -26,39 +29,190 @@ def parameters():
     return {"phase": "job", "dataLocation": "Japan", "domainName": "alerts.example.com", "imageDigest": "sha256:" + "a" * 64}
 
 
+def recipient_cases():
+    """配信処理、構築入力、スキーマで同じ合成宛先を検査する。"""
+    domain = ".".join(("a" * 63, "b" * 63, "c" * 50, "example.com"))
+    group = [f"notify-{i}@example.com" for i in range(50)]
+    yield "one", ["A_b.+%12-@A-1.Example.COM"], True
+    yield "fifty", group, True
+    yield "254", ["n" * 63 + "@" + domain], True
+    yield "empty", [], False
+    yield "fifty-one", [*group, "extra@example.com"], False
+    yield "255", ["n" * 64 + "@" + domain], False
+    yield "duplicate", [group[0], group[0]], False
+    yield "casefold", [group[0], group[0].upper()], False
+    for invalid in (None, ".a@example.com", "a..b@example.com", "a.@example.com", "a!b@example.com",
+                    "a@example", "a@-x.example.com", "a@x-.example.com", "a@x_y.example.com",
+                    "a@" + "x" * 64 + ".example.com", "\u212a@example.com", "a@example.com\n"):
+        yield "format", [group[0], invalid], False
+
+
 class NotificationInputTests(unittest.TestCase):
-    def test_settings_schema_is_resolved_offline_and_only_passed_as_secure_input(self):
-        from tests.support.schema_helpers import local_schema_validator, read_schema
+    def test_recipient_contract_matches_sender_and_preserves_order(self):
         from tests.support.configuration_fixtures import fixture
-        from deployment.helpers.configuration import build_bicep_configuration, normalize_configuration
+        from deployment.helpers.configuration import normalize_configuration
+
+        env = dict(AZURE_CLIENT_ID=str(UUID(int=1)), IDENTITY_ENDPOINT="http://localhost/identity",
+                   IDENTITY_HEADER="synthetic", NOTIFICATION_PROFILE="dev", NOTIFICATION_ENABLED="true",
+                   NOTIFICATION_MODE="send", NOTIFICATION_PROBE_ONLY="false", NOTIFICATION_DOMAIN="alerts.example.com",
+                   NOTIFICATION_ACS_HOST="synthetic." + mailer.ACS_AUDIENCE.split("/")[2])
+        config = fixture()
+        config["monitoring"]["enableLogAlerts"] = True
+        for case, addresses, valid in recipient_cases():
+            with self.subTest(case=case, component="sender"):
+                env["NOTIFICATION_RECIPIENTS"] = json.dumps(addresses)
+                if valid:
+                    self.assertEqual(mailer.Sender(env).addresses, [{"address": a} for a in addresses])
+                else:
+                    with self.assertRaisesRegex(ValueError, "Invalid delivery configuration"):
+                        mailer.Sender(env)
+            for phase in ("probe", "standby", "live"):
+                with self.subTest(phase=phase, case=case):
+                    config["monitoring"].update(notificationSettings={**parameters(), "phase": phase},
+                                                operatorEmailAddresses=addresses)
+                    if valid:
+                        normalized = normalize_configuration(config)
+                        self.assertEqual(normalized["monitoring"]["operatorEmailAddresses"], addresses)
+                    else:
+                        with self.assertRaisesRegex(ValueError, r"monitoring\.operatorEmailAddresses") as error:
+                            normalize_configuration(config)
+                        self.assertNotIn("@", str(error.exception))
+
+    def test_sender_limits_do_not_change_standard_monitoring_inputs(self):
+        from tests.support.configuration_fixtures import fixture
+        from deployment.helpers.configuration import normalize_configuration
+
+        config = fixture()
+        addresses = [f"ops-{i}@example.com" for i in range(50)] + ["OPS-1@example.com", "a!b@example.com"]
+        config["monitoring"].update(enableLogAlerts=True, operatorEmailAddresses=addresses)
+        for phase in (None, "prepare", "link", "job"):
+            with self.subTest(phase=phase):
+                if phase:
+                    config["monitoring"]["notificationSettings"] = {**parameters(), "phase": phase}
+                self.assertEqual(normalize_configuration(config)["monitoring"]["operatorEmailAddresses"], addresses)
+
+    def test_both_schemas_share_the_conditional_recipient_limits(self):
+        from deployment.helpers.configuration import NOTIFICATION_SENDER_PHASES
+        from tests.support.schema_helpers import read_schema
+
+        public = read_schema("params")
+        reference = "#/$defs/notificationRecipientLimits"
+        for schema, prefix in ((public, ""), (read_schema("configuration"), "../../params/params.schema.json")):
+            monitoring = schema["properties"]["monitoring"]
+            self.assertIn({"$ref": prefix + reference}, monitoring["allOf"])
+            self.assertTrue(monitoring["properties"]["operatorEmailAddresses"]["uniqueItems"])
+        limits = public["$defs"]["notificationRecipientLimits"]
+        self.assertIn("notificationSettings", limits["if"]["required"])
+        condition = limits["if"]["properties"]["notificationSettings"]
+        self.assertCountEqual(condition["properties"]["phase"]["enum"], NOTIFICATION_SENDER_PHASES)
+        addresses = limits["then"]["properties"]["operatorEmailAddresses"]
+        self.assertEqual(addresses["maxItems"], 50)
+        self.assertEqual(addresses["items"]["maxLength"], 254)
+        pattern = re.compile(addresses["items"]["pattern"])
+        for case, values, valid in recipient_cases():
+            if case in ("one", "254", "format"):
+                with self.subTest(case=case):
+                    self.assertEqual(all(isinstance(v, str) and pattern.search(v) for v in values), valid)
+
+    def test_phase_and_network_schema_contracts_match_the_composed_configuration(self):
+        from tests.support.schema_helpers import read_schema
+        from deployment.helpers.configuration import NOTIFICATION_PHASES
+
+        public = read_schema("params")["properties"]
+        composed = read_schema("configuration")["properties"]
+        settings = public["monitoring"]["properties"]["notificationSettings"]
+        reference = composed["monitoring"]["properties"]["notificationSettings"]["$ref"]
+        self.assertEqual(reference, "../../params/params.schema.json#/properties/monitoring/properties/notificationSettings")
+        self.assertCountEqual(settings["properties"]["phase"]["enum"], NOTIFICATION_PHASES)
+        self.assertCountEqual(settings["if"]["properties"]["phase"]["enum"], ["job", "probe", "standby", "live"])
+        self.assertIn("imageDigest", settings["then"]["required"])
+        self.assertFalse(settings["additionalProperties"])
+        for schema in (public, composed):
+            prefixes = schema["network"]["properties"]["subnetPrefixes"]
+            self.assertNotIn("mail", prefixes["required"])
+            pattern = prefixes["properties"]["mail"]["pattern"]
+            self.assertRegex("192.0.2.0/27", pattern)
+            for invalid in ("192.0.2.0/26", "192.0.2.0/28", "192.0.2.0/27/27"):
+                self.assertNotRegex(invalid, pattern)
+
+    def test_settings_schema_is_resolved_offline_for_public_and_composed_inputs(self):
+        from tests.support.schema_helpers import local_schema_validator, read_schema
+        from tests.support.configuration_fixtures import fixture, public_parameters
         try:
             import jsonschema
         except ImportError:
             self.skipTest("Integration schema dependencies are unavailable")
-        settings = parameters()
-        config = fixture()
-        config['monitoring']['enableLogAlerts'] = True
-        config["monitoring"]["notificationSettings"] = settings
-        local_schema_validator(read_schema("configuration")).validate(config)
-        config = normalize_configuration(config)
-        self.assertNotIn("notificationSettings", build_bicep_configuration(config)["monitoring"])
-        self.assertEqual(config["monitoring"]["notificationSettings"], settings)
+        for name, source in (("configuration", fixture()), ("params", public_parameters("prod"))):
+            validator = local_schema_validator(read_schema(name))
+            for phase in ("prepare", "link", "job", "probe", "standby", "live"):
+                with self.subTest(name=name, phase=phase):
+                    config = copy.deepcopy(source)
+                    settings = {**parameters(), "phase": phase}
+                    config["monitoring"]["notificationSettings"] = settings
+                    if phase in ("probe", "standby", "live"):
+                        config["network"]["subnetPrefixes"]["mail"] = "192.0.2.0/27"
+                        validator.validate(config)
+                        config["network"]["subnetPrefixes"]["mail"] = "192.0.2.0/28"
+                        self.assertFalse(validator.is_valid(config))
+                        del config["network"]["subnetPrefixes"]["mail"]
+                    validator.validate(config)
+                    for case, addresses, valid in recipient_cases():
+                        # Draft 2020-12 uniqueItems compares exact values. Python checks casefold duplicates.
+                        if case == "casefold" or (phase not in ("probe", "standby", "live") and case != "fifty-one"):
+                            continue
+                        with self.subTest(case=case):
+                            monitor = {**config["monitoring"], "operatorEmailAddresses": addresses}
+                            self.assertEqual(validator.is_valid({**config, "monitoring": monitor}),
+                                             valid or phase not in ("probe", "standby", "live"))
+                    settings["imageDigest"] = "sha256:" + "g" * 64
+                    self.assertFalse(validator.is_valid(config))
+                    del settings["imageDigest"]
+                    self.assertEqual(validator.is_valid(config), phase in ("prepare", "link"))
 
-    def test_preparation_and_read_only_rehearsal(self):
-        hosts = ["api.example.com", "portal.example.com"]
-        values = {"notificationSettings": parameters(), "enableLogAlerts": True}
-        _notification_settings({}, hosts)
-        _notification_settings(values, hosts)
-        for phase in ("prepare", "link"):
+    def test_notification_settings_and_addresses_are_kept_out_of_public_parameters(self):
+        from tests.support.configuration_fixtures import fixture
+        from deployment.helpers.configuration import normalize_configuration
+        from deployment.lifecycle import parameters as arm_parameters
+        for phase in ("prepare", "link", "job", "probe", "standby", "live"):
+            with self.subTest(phase=phase):
+                config = fixture()
+                settings = {**parameters(), "phase": phase, "senderUsername": "monitor"}
+                if phase in ("prepare", "link"):
+                    del settings["imageDigest"]
+                config["monitoring"].update(notificationSettings=settings, enableLogAlerts=phase in ("job", "live"))
+                result = normalize_configuration(config)
+                self.assertEqual(result["monitoring"]["notificationSettings"], settings)
+                values = arm_parameters(result, "core")["parameters"]
+                public = values["configuration"]["value"]
+                self.assertEqual(values["notificationSettings"]["value"], settings)
+                self.assertEqual(values["certificateNotificationContact"]["value"]["operatorEmailAddresses"],
+                                 config["monitoring"]["operatorEmailAddresses"])
+                self.assertNotIn("notificationSettings", public["monitoring"])
+                self.assertNotIn("operatorEmailAddresses", public["monitoring"])
+                self.assertEqual("mail" in public["network"]["subnetPrefixes"], phase in ("probe", "standby", "live"))
+
+    def test_phase_digest_log_dependencies_and_untrusted_inputs(self):
+        domains = ["api.example.com", "portal.example.com"]
+        _notification_settings({}, domains)
+        for phase in ("job", "probe", "standby", "live"):
             settings = {**parameters(), "phase": phase}
+            values = {"notificationSettings": settings, "enableLogAlerts": True}
+            _notification_settings(values, domains)
+            if phase in ("job", "live"):
+                with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "log monitoring"):
+                    _notification_settings({**values, "enableLogAlerts": False}, domains)
+            else:
+                _notification_settings({"notificationSettings": settings}, domains)
+            for mismatch in ({"domainName": domains[0]}, {"domainName": "alerts.other.example.com"},
+                             {"imageDigest": "latest"}, {"imageDigest": "sha256:" + "A" * 64},
+                             {"phase": "invalid"}, {"body": "test"}, {"subject": "test"},
+                             {"recipients": ["ops@example.com"]}, {"acsHost": "other.example.com"},
+                             {"senderUsername": "ops@example.com"}):
+                with self.subTest(phase=phase, mismatch=mismatch), self.assertRaises(ValueError):
+                    _notification_settings({**values, "notificationSettings": {**settings, **mismatch}}, domains)
             del settings["imageDigest"]
-            _notification_settings({"notificationSettings": settings}, hosts)
-        for mismatch in ({"domainName": hosts[0]}, {"imageDigest": "latest"},
-                         {"phase": "invalid"}, {"unexpected": "field"}):
-            with self.subTest(mismatch=mismatch), self.assertRaises(ValueError):
-                _notification_settings({**values, "notificationSettings": {**parameters(), **mismatch}}, hosts)
-        with self.assertRaisesRegex(ValueError, "log monitoring"):
-            _notification_settings({**values, "enableLogAlerts": False}, hosts)
+            with self.subTest(phase=phase), self.assertRaises(ValueError):
+                _notification_settings(values, domains)
 
 
 class MessageTests(unittest.TestCase):
@@ -142,7 +296,7 @@ class MessageTests(unittest.TestCase):
         self.assertTrue({"ca-job", "tls-job", "tls-missing"} <=
                         {m["key"] for m in notices if m["severity"] == "重大"})
 
-    def test_retry_reuses_operation_id(self):
+    def test_retry_after_ack_loss_does_not_enqueue_the_same_batch_again(self):
         class Memory:
             record = {"schema": 1}
             def read(self, **kwargs):
@@ -158,15 +312,25 @@ class MessageTests(unittest.TestCase):
             def replace(self, snapshot, data):
                 self.record = copy.deepcopy(data)
                 return self.read()
-        store = Memory()
-        sender = Mock(profile="stg", current=CHECK)
-        sender.send.side_effect = [TimeoutError(), None]
-        with patch.dict(sys.modules, {"firewall_ca_shared": firewall_ca_shared}):
-            with self.assertRaises(TimeoutError):
-                delivery.dispatch(store, sender, lambda *_: ([], ("確認不能", "結果未着"), []))
-            delivery.dispatch(store, sender, lambda *_: ([], ("確認不能", "結果未着"), []))
-        self.assertEqual(*sender.send.call_args_list)
-        self.assertFalse(store.record["outbox"])
+        store, queue = Memory(), Memory()
+        queue.record = {"schema": 1, "messages": [], "receipt": None}
+        service = Mock(profile="stg", current=CHECK)
+        collect = Mock(return_value=([], certificates.UNAVAILABLE, []))
+        enqueue = delivery.enqueue
+
+        def lost_ack(*args):
+            enqueue(*args)
+            raise TimeoutError()
+
+        with patch.object(delivery, "enqueue", side_effect=lost_ack), self.assertRaises(TimeoutError):
+            delivery.publish(store, queue, service, collect)
+        pending, = store.record["outbox"]
+        self.assertEqual(queue.record["messages"], [pending])
+        # The sender may already have completed while the observation receipt was missing.
+        queue.record["messages"].clear()
+        delivery.publish(store, queue, service, collect)
+        self.assertFalse(queue.record["messages"])
+        self.assertNotIn("outbox", store.record)
 
 
 class WorkerTests(unittest.TestCase):
@@ -239,6 +403,21 @@ class WorkerTests(unittest.TestCase):
 
 
 class ObservationTests(unittest.TestCase):
+    def test_recoveries_for_different_relay_errors_identify_the_recovered_reason(self):
+        service = Mock()
+        targets = {key: "synthetic" for key in ("gateway", "apim", "payloadEventHub", "payloadIndexEnvironment",
+                   "payloadIndexJobName", "payloadEnvironment", "payloadAppName")}
+        state = {"losses": ["loss-capture_queue_full", "loss-other"]}
+        service.logs.side_effect = [[], [{"Accepted": True}], [], [{"SaveStopped": False, "BacklogDelayed": False}],
+                                    [], []]
+        results = [entry for entry in platform_health.payload(service, targets, state) if entry["key"].startswith("loss-")]
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(entry["severity"] == "復旧" for entry in results))
+        self.assertEqual(len({entry["detail"] for entry in results}), 2)
+        for entry in results:
+            mail = delivery.render(delivery.record(EPOCH, entry["kind"], entry["fields"], "復旧"), "dev")
+            self.assertIn(entry["detail"], mail["body"])
+
     def test_api_recovers_on_late_ingestion_without_new_requests(self):
         service, state = Mock(), {}
         idle = [dict(total=0, errors=0, good=0, latest=None)]

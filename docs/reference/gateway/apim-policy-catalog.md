@@ -14,7 +14,7 @@ Graphと文書解析を含む標準19 API、生成MCP、CM補助APIの登録資�
 
 Bearer認可は全業務API、生成MCP、保護されたCM共通APIを対象にする。認証用テナント、API audience、v2トークン、委任スコープ`Gateway.Invoke`を検証し、クライアントアプリIDによる許可リストは設けない。CMのブラウザー用サインイン開始・コールバックは、取引stateやCookieを照合する補助経路として別に扱う。
 
-API登録処理は、APIの配備成功を確認してから共通ポリシーを適用し、読み直して照合する。`azd up`で共通基盤を準備し、第11章でFoundryモデルを個別配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でCM provider・認証窓口・名前付きの値・APIを設定する。続いてPortalを個別配備する。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md)
+API登録処理は、APIの配備成功を確認してから共通ポリシーを適用し、読み直して照合する。`azd up`で共通基盤を準備し、第14章でFoundryモデルを個別配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でCM provider・認証窓口・名前付きの値・APIを設定する。続いてPortalを個別配備する。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md)
 
 ## 監査と診断
 
@@ -32,7 +32,7 @@ APIM診断の入出力本文設定は0バイトとする。HTTP・SSEの本文�
 
 ## 保存した生成元の確認
 
-現在の資材で配備したAPIを更新するときは、配備と対応する生成元を照合する。保存した記録と実資源が一致しない場合は更新前に停止する。 [Gateway配備](../../setup/12-deploy-gateway.md)
+現在の資材で配備したAPIを更新するときは、配備と対応する生成元を照合する。保存した記録と実資源が一致しない場合は更新前に停止する。 [Gateway配備](../../setup/15-deploy-gateway.md)
 
 ## 全体で共通のポリシー
 

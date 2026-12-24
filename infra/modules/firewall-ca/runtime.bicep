@@ -25,6 +25,7 @@ param rehearsal object = {}
 param rootRotationEnabled bool = false
 param gatewayWafPolicyNames string[] = []
 param operationsActionGroupResourceId string = ''
+param notificationLive bool = false
 
 var isBootstrap = phase == 'bootstrap'
 var rotateRoot = !isBootstrap && rootRotationEnabled
@@ -354,7 +355,8 @@ resource scheduledJobs 'Microsoft.App/jobs@2025-01-01' = [for (kind, index) in w
         env: concat(commonEnvironment, [
           { name: 'AZURE_CLIENT_ID', value: workers[index].properties.clientId }
           { name: 'EGAKUMI_CA_REHEARSAL_JSON', value: string(rehearsal) }
-          { name: 'EGAKUMI_CA_ROOT_ROTATION', value: string(rotateRoot) }
+          // ARM の string(bool) は True / False を返す。ジョブは小文字の true だけを有効とする。
+          { name: 'EGAKUMI_CA_ROOT_ROTATION', value: rotateRoot ? 'true' : 'false' }
         ], kind == 'applier' ? [
           { name: 'EGAKUMI_CA_PROBE_JSON', value: string(probeTarget) }
         ] : [], (kind != 'applier' || rotateRoot) ? [
@@ -381,6 +383,7 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     ownershipTags: union(ownershipTags, { module: 'monitor' })
     workspaceName: last(workspaceIdParts)
     operationsActionGroupResourceId: operationsActionGroupResourceId
+    notificationLive: notificationLive
     notificationIdentityId: caAlertIdentity.id
     environmentResourceId: environment.id
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))

@@ -243,6 +243,8 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("fw-metrics", firewall, "Microsoft.Network/azureFirewalls", "2025-01-01", f"diag-{stem}-fw-metrics", metrics=["AllMetrics"])
     payload_audit = "relay" in config["network"].get("subnetPrefixes", {})
     nsg_suffixes = ("agw", "apim", "pep", "management", "build", "portal", "broker", "acme")
+    if "mail" in config["network"].get("subnetPrefixes", {}):
+        nsg_suffixes += ("mail",)
     public_ips = {"afw": f"pip-afw-{stem}", "agw": f"pip-agw-{stem}",
                   "apim": f"pip-{apim_name(config)}-management", "firewall-ca": f"pip-{stem}-firewall-ca-egress"}
     if config.get("management", {}).get("accessMode") == "bastion":

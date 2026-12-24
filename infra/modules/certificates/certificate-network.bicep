@@ -17,6 +17,8 @@ param acmeIssuerHost string
 @description('通知ジョブが公開証明書を照合する Gateway と Portal の FQDN。')
 @maxLength(2)
 param notificationTlsHosts string[] = []
+@description('送信する段階でのみ、リンク済みの通知専用 ACS を所有する監視 RG を指定する。')
+param notificationMonitoringGroup string = ''
 
 module tlsVaultPe '../network/service-private-endpoint.bicep' = {
   name: '${stem}-public-tls-private-link'
@@ -47,6 +49,21 @@ var vaultCidrs = map(tlsVaultPe.outputs.privateIps, ip => '${ip}/32')
 var blobCidrs = map(blobPe.outputs.privateIps, ip => '${ip}/32')
 var regionalRegistryStorage = 'Storage.${replace(location, ' ', '')}'
 var certificateDestinations = union(vaultCidrs, blobCidrs, map(registryPrivateIps, ip => '${ip}/32'))
+
+// 既存 PE のアドレスだけを共有。証明書や Key Vault への許可は送信元に渡さない。
+module senderNetwork '../network/notification-network.bicep' = if (!empty(notificationMonitoringGroup)) {
+  name: '${stem}-notification-sender-network'
+  params: {
+    stem: stem
+    monitoringGroup: notificationMonitoringGroup
+    firewallPolicyName: firewallPolicyName
+    mailPrefix: subnetPrefixes.mail
+    nsgNames: nsgNames
+    registryCidrs: map(registryPrivateIps, ip => '${ip}/32')
+    blobCidrs: blobCidrs
+  }
+  dependsOn: [firewallRules, sharedRulesOnNsg]
+}
 
 func prefixProperties(sources array, destinations array) object => union(
   length(sources) == 1 ? { sourceAddressPrefix: sources[0] } : { sourceAddressPrefixes: sources },

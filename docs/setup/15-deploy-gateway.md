@@ -1,8 +1,8 @@
-# 12. Gatewayを個別配備する
+# 15. Gatewayを個別配備する
 
-前：[11. Foundryモデルを個別配備](11-deploy-foundry.md) · [README](../../README.md) · 次：[13. Portalの個別配備](13-deploy-portal.md)
+前：[14. Foundryモデルを個別配備](14-deploy-foundry.md) · [README](../../README.md) · 次：[16. Portalの個別配備](16-deploy-portal.md)
 
-第11章で確認した Foundry の配備結果を使って Gateway の公開対象を決める。基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
+第14章で確認した Foundry の配備結果を使って Gateway の公開対象を決める。基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
 | `apps` 配下の資材 | Gateway個別配備での役割 |
 | --- | --- |
@@ -11,11 +11,11 @@
 
 対応表をAzure SQLで管理し、同じ本人には同じCM接続を再利用する。クライアントは論理名`graph-delegated`を指定し、基盤が設定されたプールから割当先を選ぶ。共通configの初期`pool.count=12`・`pool.capacity=8000`を使い、内部の物理名`graph-delegated-a`〜`graph-delegated-l`を保持する。UPNは表示と初期命名に使い、本人確認にはEntraのテナントID・オブジェクトIDを使う。
 
-本書は[第04章](04-params.md)で用意し、第06〜09章でアプリ登録情報を追記した`DEPLOY_PARAMS_FILE`と、第1章で決めた`DEPLOY_ENVIRONMENT`を使う。
+本書は[第04章](04-params.md)で用意し、第09〜12章でアプリ登録情報を追記した`DEPLOY_PARAMS_FILE`と、第01章で決めた`DEPLOY_ENVIRONMENT`を使う。
 
 ## 1. APIMとEntraの引き継ぎを確認する
 
-[第09章](09-entra-graph.md)でAPIMプロバイダーの準備と[Entraの照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
+[第12章](12-entra-graph.md)でAPIMプロバイダーの準備と[Entraの照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
 
 ## 2. 本人接続の設定を確認する
 
@@ -31,7 +31,7 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 [基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、対象SQLサーバー・`credentials` DB・Private Endpoint・マネージドIDが揃っていることを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
 
-Gateway の実行端末に、第11章で確認した `state/foundry-deployment.json` が揃っていることを確認する。 [Foundryの配備記録と引き継ぎ](11-deploy-foundry.md#11-3-配備記録を確認して引き継ぐ)
+Gateway の実行端末に、第14章で確認した `state/foundry-deployment.json` が揃っていることを確認する。 [Foundryの配備記録と引き継ぎ](14-deploy-foundry.md#14-3-配備記録を確認して引き継ぐ)
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
@@ -43,7 +43,7 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`�
 
 共有SQLの接続ポリシーはProxy固定、Private Endpointへの通信はTCP1433とする。[Proxyを採用する理由](../reference/architecture/sql-connectivity.md)に、ネットワークの制限、Portalが同じSQL接続を保持する理由、ライブラリの対応範囲と性能上のトレードオフを記載する。
 
-初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。[第10章の配備準備](10-prepare-management-vm.md)で確認した管理VMまたは承認済みの配備端末を使う。DBA本人のAzure CLIセッション、対象リソースへの配備権限、`pyodbc`、Microsoft ODBC Driver 18 for SQL Serverを確認する。同じ端末からPrivate DNSで対象SQL Private Endpointを解決し、暗号化されたSQL接続が成立することを確認してから反映する。
+初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。[第13章の配備準備](13-prepare-management-vm.md)で確認した管理VMまたは承認済みの配備端末を使う。DBA本人のAzure CLIセッション、対象リソースへの配備権限、`pyodbc`、Microsoft ODBC Driver 18 for SQL Serverを確認する。同じ端末からPrivate DNSで対象SQL Private Endpointを解決し、暗号化されたSQL接続が成立することを確認してから反映する。
 
 ## 4. Gatewayを配備する
 
@@ -58,7 +58,7 @@ python3 scripts/deployment/deploy_gateway.py \
   --execute
 ```
 
-WindowsのPowerShellから実行する場合は、第10章で準備したチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
+WindowsのPowerShellから実行する場合は、第13章で準備したチェックアウトと保護paramsを確認し、DBA本人のAzure CLIセッションで同じコマンドを使います。
 
 ```powershell
 python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE"
@@ -70,7 +70,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 
 1. 共通基盤を照合し、認証窓口の公開ソースだけをビルド入力にまとめる。
 2. 専用サブネットに一時LinuxビルドVMを作成し、対象リポジトリにだけ書き込めるIDで非公開ACRに登録する。実際のdigestを取得し、そのVMと一時権限を回収する。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
-3. 基盤のDBとマネージドIDを参照し、第09章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
+3. 基盤のDBとマネージドIDを参照し、第12章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
 4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
 5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup probe は `/health/pii-masking-v2` で Cosmos DB のコンテナーメタデータを取得し、パーティションキー `/pk` を照合する。Responses の PII マスキングを公開する前に、配備処理が Container App のテンプレートと稼働中の正常なリビジョンの両方で v2 の起動プローブを確認する。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
 6. API・バックエンド・ポリシー、OAuth用の購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs` を登録する。利用者向けの購読キーは発行しない。必要な診断ログと初期サンプルの整理も行う。

@@ -1,0 +1,108 @@
+{
+  "groups": {
+    "mail": {
+      "allow-aca-health-ingress": {
+        "priority": 320,
+        "direction": "Inbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["tag:AzureLoadBalancer"],
+        "destination": ["subnet:mail"],
+        "destinationPorts": ["30000-32767"]
+      },
+      "allow-aca-internal-ingress": {
+        "priority": 321,
+        "direction": "Inbound",
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["subnet:mail"],
+        "destinationPorts": ["*"]
+      },
+      "allow-private-https-egress": {
+        "priority": 220,
+        "direction": "Outbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["ips:registry", "ips:certificateBlob"],
+        "destinationPorts": ["443"]
+      },
+      "allow-aca-internal-egress": {
+        "priority": 320,
+        "direction": "Outbound",
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["subnet:mail"],
+        "destinationPorts": ["*"]
+      },
+      "allow-entra-egress": {
+        "priority": 321,
+        "direction": "Outbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["tag:AzureActiveDirectory"],
+        "destinationPorts": ["443"]
+      },
+      "allow-monitor-egress": {
+        "priority": 322,
+        "direction": "Outbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["tag:AzureMonitor"],
+        "destinationPorts": ["443"]
+      },
+      "allow-firewall-routed-https-egress": {
+        "priority": 326,
+        "direction": "Outbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["tag:Internet"],
+        "destinationPorts": ["443"]
+      },
+      "deny-any-ingress": {
+        "priority": 4096,
+        "direction": "Inbound",
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      },
+      "deny-any-egress": {
+        "priority": 4096,
+        "direction": "Outbound",
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": ["literal:*"],
+        "destination": ["literal:*"],
+        "destinationPorts": ["*"]
+      }
+    },
+    "pep": {
+      "allow-mail-private-https-ingress": {
+        "priority": 242,
+        "direction": "Inbound",
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": ["subnet:mail"],
+        "destination": ["ips:registry", "ips:certificateBlob"],
+        "destinationPorts": ["443"]
+      }
+    }
+  }
+}

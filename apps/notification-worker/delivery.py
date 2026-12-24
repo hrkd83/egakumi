@@ -1,25 +1,101 @@
 """Format only allow-listed messages and persist independent incident and delivery records."""
-from datetime import timedelta, timezone
-from uuid import uuid4
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from math import isfinite
+from uuid import UUID, uuid4
+
+from firewall_ca_shared import SharedStateConflict
 
 JST = timezone(timedelta(hours=9))
 LEVELS = {"緊急": 4, "重大": 3, "警告": 2, "お知らせ": 1, "復旧": 0}
 PROFILES = {"prod": "本番", "stg": "検証", "dev": "開発"}
 
 
-def signal(key, title, detail, action, severity, *, event=False):
-    return dict(key=key, title=title, detail=detail, action=action, severity=severity, event=event)
+def signal(key, title, detail, action, severity, *, event=False, kind=None, fields=None):
+    return dict(key=key, title=title, detail=detail, action=action, severity=severity, event=event, kind=kind, fields=fields)
 
 
-def _queue(state, subject, body):
+def _mail(subject, body):
     if len(subject) > 160 or len(body) > 4000 or any(ch in subject for ch in "\r\n"):
         raise ValueError("Invalid mail format")
-    state.setdefault("outbox", []).append({
-        "notificationId": str(uuid4()), "subject": subject, "body": body,
-    })
+    return {"subject": subject, "body": body}
 
 
-def plan(state, profile, current, signals, daily=None):
+def _alert(env, local, label, elapsed, title, detail, action):
+    body = [detail, action]
+    if elapsed is not None:
+        body.append(f"検知から {elapsed} 分")
+    body.append(local.strftime("確認時刻　%Y年%m月%d日 %H時%M分（日本時間）"))
+    return _mail(f"【{label}】【{env}】{title}", "\n".join(filter(None, body)))
+
+
+def _daily(env, local, report):
+    status, body = report[:2]
+    return _mail(f"【証明書日報・{status}】【{env}】{local.month}月{local.day}日の有効期限と更新状況", body)
+
+
+def record(stamp, kind, fields=None, level=None, elapsed=None, repeat=None):
+    return {"notificationId": str(uuid4()), "at": stamp, "kind": kind, "fields": fields,
+            "level": level, "elapsed": elapsed, "repeat": repeat, "state": "new"}
+
+
+def _identifier(value):
+    if not isinstance(value, str) or str(UUID(value)) != value or UUID(value).version != 4:
+        raise ValueError("Invalid delivery identifier")
+
+
+def render(message, profile):
+    """Accept only enum values, observed times and numeric measurements from the private handoff."""
+    import activity
+    import certificates
+    import platform_health
+    if (not isinstance(message, dict) or message.keys() != {
+            "notificationId", "at", "kind", "fields", "level", "elapsed", "repeat", "state"}
+            or message["state"] not in ("new", "submitted", "failed")
+            or type(message["at"]) is not int or not 0 < message["at"] < 2**33
+            or not isinstance(message["kind"], str)):
+        raise ValueError("Invalid notification record")
+    _identifier(message["notificationId"])
+    env = PROFILES[profile]
+    local = datetime.fromtimestamp(message["at"], JST)
+    kind, fields = message["kind"], message["fields"]
+    level, elapsed, repeat = message["level"], message["elapsed"], message["repeat"]
+    if kind in ("probe", "daily"):
+        if level is not None or elapsed is not None or repeat is not None:
+            raise ValueError("Unexpected report metadata")
+        if kind == "daily":
+            report = certificates.UNAVAILABLE if fields is None else certificates.replay(local, fields)[1]
+            return _daily(env, local, report)
+        if fields is not None:
+            raise ValueError("Unexpected probe data")
+        return _mail(f"【配信テスト】【{env}】日本語の監視通知",
+                     "監視ジョブからのテストメールです。障害をお知らせするものではありません。\n"
+                     "件名と本文が日本語で表示されることをご確認ください。\n"
+                     + local.strftime("試験時刻　%Y年%m月%d日 %H時%M分（日本時間）"))
+    if (level not in LEVELS or (elapsed is not None and (type(elapsed) is not int or not 0 <= elapsed <= 10_000_000))
+            or (repeat is not None and (elapsed is None or level == "復旧" or repeat not in LEVELS
+                                        or LEVELS[repeat] < LEVELS[level]))):
+        raise ValueError("Invalid incident status")
+    family, code = kind.split(".")
+    if family == "certificate":
+        if code.startswith("expiry-"):
+            entries, _ = certificates.replay(local, fields)
+            item, = [i for i in entries if i["key"] == code]
+            content = item["title"], item["detail"], item["action"]
+        else:
+            if not isinstance(fields, dict):
+                raise ValueError("Invalid certificate fields")
+            content = certificates.describe(code, level, fields)
+    else:
+        if (not isinstance(fields, list) or len(fields) > 3
+                or any(type(n) not in (float, int) or not 0 <= n <= 2**53 or not isfinite(n) for n in fields)):
+            raise ValueError("Invalid measurements")
+        module = {"platform": platform_health, "activity": activity}[family]
+        content = module.describe(code, level, fields)
+    return _alert(env, local, "継続・" + repeat if repeat else level, elapsed, *content)
+
+
+def plan(state, profile, current, signals, daily=None, *, structured=False):
     """A missing observation never confirms recovery. An event has no recovery lifecycle."""
     env = PROFILES[profile]
     stamp = int(current.timestamp())
@@ -53,42 +129,99 @@ def plan(state, profile, current, signals, daily=None):
             incidents[key] = {"level": level if not previous or escalation else previous["level"],
                               "start": previous["start"] if previous else stamp,
                               "next": stamp + (86400 if previous and not escalation else 3600)}
-        subject = f"【{label}】【{env}】{item['title']}"
-        body = [item["detail"], item["action"]]
-        if previous and not item.get("event"):
-            body.append(f"検知から {(stamp - previous['start']) // 60} 分")
-        body.append(local.strftime("確認時刻　%Y年%m月%d日 %H時%M分（日本時間）"))
-        _queue(state, subject, "\n".join(filter(None, body)))
+        elapsed = (stamp - previous["start"]) // 60 if previous and not item.get("event") else None
+        if structured:
+            repeat = previous["level"] if label != level else None
+            notice = record(stamp, item["kind"], item["fields"], level, elapsed, repeat)
+        else:
+            notice = _alert(env, local, label, elapsed, item["title"], item["detail"], item["action"])
+        state.setdefault("outbox", []).append(notice)
     if daily and (local.hour, local.minute) >= (9, 30) and state.get("daily") != date:
-        status, body = daily
-        _queue(state, f"【証明書日報・{status}】【{env}】{local.month}月{local.day}日の有効期限と更新状況", body)
+        notice = record(stamp, "daily", daily[2]) if structured else _daily(env, local, daily)
+        state.setdefault("outbox", []).append(notice)
         state["daily"] = date
 
 
-def dispatch(store, client, collect):
-    """Save before submission, keep the same operation ID across transport failures."""
-    from firewall_ca_shared import SharedStateConflict
+@contextmanager
+def locked(store, initial):
     if store.read(missing_ok=True) is None:
         try:
-            store.initialize({"schema": 1})
+            store.initialize({"schema": 1, **initial})
         except SharedStateConflict:
             pass
     with store.lease() as lease:
         snapshot = lease.read()
+        if type(snapshot.document.get("schema")) is not int or snapshot.document["schema"] != 1:
+            raise ValueError("Unexpected state schema")
+        yield lease, snapshot
+
+
+@contextmanager
+def queue(store, profile):
+    with locked(store, {"messages": [], "receipt": None}) as (lease, snapshot):
+        data = snapshot.document
+        if set(data) != {"schema", "messages", "receipt"} or not isinstance(data["messages"], list):
+            raise ValueError("Invalid delivery queue")
+        if data["receipt"] is not None:
+            _identifier(data["receipt"])
+        seen = set()
+        for message in data["messages"]:
+            render(message, profile)
+            if message["notificationId"] in seen:
+                raise ValueError("Duplicate notification")
+            seen.add(message["notificationId"])
+        yield lease, snapshot
+
+
+def enqueue(store, profile, messages, receipt=None, *, single_probe=False):
+    if not messages:
+        raise ValueError("Missing outgoing notifications")
+    identifiers = set()
+    for item in messages:
+        render(item, profile)
+        if (item["state"] != "new" or (item["kind"] == "probe") != single_probe
+                or item["notificationId"] in identifiers):
+            raise ValueError("Invalid outgoing message")
+        identifiers.add(item["notificationId"])
+    with queue(store, profile) as (lease, snapshot):
+        data = snapshot.document
+        if single_probe:
+            if len(messages) != 1 or messages[0]["kind"] != "probe" or receipt is not None:
+                raise ValueError("Only a single test message is allowed")
+            if data["messages"] or data["receipt"] is not None:
+                raise ValueError("This test queue already accepted a message")
+            receipt = messages[0]["notificationId"]
+        if receipt is not None:
+            _identifier(receipt)
+            if receipt == data["receipt"]:
+                return
+            data["receipt"] = receipt
+        # Validate the entire handoff before persisting it. A duplicate ID or
+        # leftover probe would otherwise make every subsequent drain fail.
+        if any(item["notificationId"] in identifiers or item["kind"] == "probe" for item in data["messages"]):
+            raise ValueError("Unexpected notification already in queue")
+        data["messages"].extend(messages)
+        lease.replace(snapshot, data)
+
+
+def publish(store, outbox, client, collect):
+    """Persist the observation and batch together, then recover an interrupted handoff by receipt."""
+    with locked(store, {}) as (lease, snapshot):
         state = snapshot.document
-        if state.get("schema") != 1:
-            raise ValueError("Unknown delivery state")
-        def drain(current):
-            while state.get("outbox"):
+
+        def flush(current):
+            if state.get("outbox"):
                 lease.verify_held()
-                client.send(state["outbox"][0])
-                state["outbox"].pop(0)
-                current = lease.replace(current, state)
+                enqueue(outbox, client.profile, state["outbox"], state["receipt"])
+                del state["outbox"], state["receipt"]
+                return lease.replace(current, state)
             return current
-        snapshot = drain(snapshot)
+
+        snapshot = flush(snapshot)
         signals, daily, failures = collect(client, state)
-        plan(state, client.profile, client.current, signals, daily)
-        snapshot = lease.replace(snapshot, state)
-        drain(snapshot)
+        plan(state, client.profile, client.current, signals, daily, structured=True)
+        if state.get("outbox"):
+            state["receipt"] = str(uuid4())
+        flush(lease.replace(snapshot, state))
         if failures:
             raise RuntimeError("Incomplete observations")

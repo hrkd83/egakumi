@@ -5,6 +5,7 @@ param resourceStem string
 param tags object
 param workspaceName string
 param actionGroupId string
+param notificationLive bool = false
 param notificationIdentityId string
 param certificateType string
 param environmentResourceId string
@@ -45,7 +46,8 @@ resource notification 'Microsoft.Insights/scheduledQueryRules@2026-03-01' = {
     scopes: [workspace.id]
     criteria: { allOf: [{ query: query }] }
     actions: {
-      actionGroups: [actionGroupId]
+      // 判定と履歴は残し、日報を配信する間は正常終了ごとのメールだけを外す。
+      actionGroups: notificationLive ? [] : [actionGroupId]
       actionProperties: { 'Email.Subject': '[証明書の正常通知] ${resourceStem} / ${certificateType}' }
     }
   }

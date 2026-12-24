@@ -18,11 +18,12 @@
 
 1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、共通のテナントと構築対象を確認します。
 2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼び、公開入口と本文監査を仕上げます。SQLユーザーとスキーマはGateway・Portalの配備工程で準備します。
-3. [APIのEntraアプリ登録](../docs/setup/06-entra-api.md)から順に進め、[Graph用アプリとAPIMの本人接続を準備](../docs/setup/09-entra-graph.md)します。
-4. [配備端末の準備](../docs/setup/10-prepare-management-vm.md)で、DBA本人の認証、保護ファイルとSQL Private Endpointへの接続を確認します。
-5. [Foundryモデルの個別配備](../docs/setup/11-deploy-foundry.md)で `apps/foundry/deploy.py` の計画を確認し、`--apply` で反映します。
-6. [Gateway](../docs/setup/12-deploy-gateway.md)、[Portal](../docs/setup/13-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
-7. [受入確認](../docs/setup/14-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。
+   [基盤の配備結果](../docs/setup/06-verify-infra.md)を照合し、[送信ドメインのDNS検証](../docs/setup/07-notification-dns.md)と[通知の配備・試験メールの受信確認](../docs/setup/08-notification-delivery.md)を行います。試験専用資源を回収し、送信ジョブは手動待機にします。
+3. [APIのEntraアプリ登録](../docs/setup/09-entra-api.md)から順に進め、[Graph用アプリとAPIMの本人接続を準備](../docs/setup/12-entra-graph.md)します。
+4. [配備端末の準備](../docs/setup/13-prepare-management-vm.md)で、DBA本人の認証、保護ファイルとSQL Private Endpointへの接続を確認します。
+5. [Foundryモデルの個別配備](../docs/setup/14-deploy-foundry.md)で `apps/foundry/deploy.py` の計画を確認し、`--apply` で反映します。
+6. [Gateway](../docs/setup/15-deploy-gateway.md)、[Portal](../docs/setup/16-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
+7. [受入確認](../docs/setup/17-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。確認後に[日本語の定期配信へ切り替えます](../docs/setup/08-notification-delivery.md#notification-live)。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"

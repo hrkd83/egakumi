@@ -162,6 +162,7 @@ class DeploymentOutputsTests(unittest.TestCase):
         with patch.object(self.ca, "_deploy") as deploy, patch.object(self.ca, "_shared_arguments", return_value={}):
             self.ca._runtime({}, "synthetic", "runtime", self.image, {})
             self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
+            self.assertFalse(deploy.call_args.kwargs["notificationLive"])
             self.assertEqual(deploy.call_args.kwargs["operationsActionGroupResourceId"],
                              f"{self.ca.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.ca.stem}-ops")
             self.ca.config["network"] = {"firewallRootRotationEnabled": "true"}
@@ -284,6 +285,7 @@ class DeploymentOutputsTests(unittest.TestCase):
             saved["caTrust"] = {"type": "SecureObject"}
             args = tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan}
             for field, value in (("rootRotationEnabled", False), ("rootRotationEnabled", 1),
+                                 ("notificationLive", True), ("notificationLive", 0),
                                  ("ownershipTags", {}), ("appGatewayResourceId", "other"),
                                  ("gatewayWafPolicyNames", []), ("workerImage", "other"),
                                  ("probeTarget", {}), ("caTrust", {"auditEnabled": True})):
@@ -299,6 +301,16 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.ca.deploy_renewal(*args)
             self.ca._import.assert_called_once()
             self.assertEqual(self.ca._deploy.call_args, call("firewall-ca-renewal", "runtime.bicep", **expected))
+
+    def test_renewal_cannot_silently_override_the_deployed_notification_path(self):
+        for requested, value in (("live", {}), ("live", {"notificationLive": 1}),
+                                 ("live", {"notificationLive": False}), ("probe", {"notificationLive": True})):
+            with self.subTest(requested=requested, plan=value), self.assertRaisesRegex(
+                    DeploymentError, "deployed notification phase"):
+                self.ca.config["monitoring"] = {"notificationSettings": {"phase": requested}}
+                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"ingressMonitoringPlan": value})
+        self.transport.request.assert_not_called()
+        self.run.assert_not_called()
 
     def test_enabled_root_renewal_binds_portal_probe_to_the_owned_private_backend(self):
         self.gateway_fixture()
@@ -318,6 +330,13 @@ class DeploymentOutputsTests(unittest.TestCase):
             _deploy=Mock(), _runtime=Mock(),
         ):
             self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan})
+            self.assertFalse(self.ca._runtime.call_args.kwargs["notification_live"])
+            self.ca._deploy.assert_called_once()
+            self.ca._deploy.reset_mock()
+            with patch.dict(self.ca.config, {"monitoring": {"notificationSettings": {"phase": "live"}}}):
+                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {
+                    "gatewayPlan": self.plan, "ingressMonitoringPlan": {"notificationLive": True}})
+            self.assertTrue(self.ca._runtime.call_args.kwargs["notification_live"])
             self.assertEqual(self.ca._deploy.call_args.kwargs["portalProbe"], {"host": "portal.example.com", "ip": "192.0.2.5"})
             self.assertEqual(self.ca._runtime.call_args.kwargs["probe"]["portal"], {
                 "url": "https://portal.example.com/api/health", "ip": "192.0.2.5", "subnetPrefix": "192.0.2.0/27",

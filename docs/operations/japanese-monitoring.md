@@ -1,6 +1,6 @@
 # 日本語の監視通知を準備・検証する
 
-**現在配信するのは Azure Monitor の標準メールです。** 新規構築では日本語の監視通知を必ず準備します。言語の選択は不要です。日本語メールの実送信は未実装のため、通知ジョブではデータ取得、判定、文面生成までを試行します。以下の件名、文面、時刻、件数は設計を示す架空の例です。
+**試験が終わるまでは Azure Monitor の標準メールを維持します。** [第08章](../setup/08-notification-delivery.md)で試験メールを1通確認し、試験専用の資源を回収します。アプリの受入確認後に `live` へ進み、日本語で配信する事象を標準メールの対象から外します。実環境での送受信と切替結果は導入先ごとに検証してください。以下の件名、文面、時刻、件数は架空の例です。
 
 ## 日本語メールの設計
 
@@ -49,25 +49,35 @@
 
 試行ジョブの日次取り込み量は通常の計測9表からの推計です。生成 AI 本文の `AppGenAIContent` は閲覧権限と集計の対象外で、実際の課金対象量との差が生じることがあります。APIM ログの標準アラートが自動解消した場合は、新しい取り込みを確認してから復旧と判断します。
 
+## 二重送信の防止
+
+| 事象 | 定期配信開始後の通知 |
+| --- | --- |
+| 権限付与・ネットワーク・監査保護・転送設定の変更成功 | 監視ジョブが対象と変更内容を判定し、重要な差分だけ日本語で通知。通常の再配備は監査ログに残す |
+| 管理操作の失敗、診断設定の削除 | 標準メール。診断設定の削除はログ転送自体が止まる恐れがあるため、成功時もこの経路だけを使う |
+| Gateway・Firewall・APIM の稼働、監査保存、証明書、関連する Azure 障害 | 日本語の異常・復旧通知と証明書日報。対応する標準ルールのメール送信を外す |
+| 通知ジョブ・送信ジョブの死活、Firewall CA の実行基盤エラー、24時間の取り込み総量 | 標準メール。取り込み総量は日本語通知の日次上限比率と集計対象・期間が異なる |
+
+監視ジョブは同じ障害の状態と配信済みの日報の日付を保存します。送信キューには登録済みの処理IDを残し、登録後に応答が途切れても同じ一括登録を繰り返しません。送信ジョブはBlobのリースを取得し、ACSへの送信前に処理IDと送信意図を記録します。結果不明時は同じIDの状態だけを照会します。ACSが受理していない可能性も残るため、未着なら送信結果を調査します。受信箱への配達回数を保証する仕組みではありません。
+
 ## 通信と認証の範囲
 
 | 経路 | 接続と権限 |
 | --- | --- |
-| 実行・イメージ取得 | 証明書用の内部 VNet 環境で Container Apps Job を実行します。外部からの起動 URL はありません。イメージ取得専用のマネージド ID で、Private Endpoint 経由の ACR から対象リポジトリだけを読み取ります。 |
-| 判定と状態 | 実行用のマネージド ID で、必要な監視テーブル、リソース別のメトリック、取り込み上限、Private Endpoint 経由の通知専用 Blob コンテナーを読み取ります。試行では状態を書き換えません。 |
-| 管理 API と公開 TLS 確認 | Azure 管理 API への監視照会には既存の許可経路を使います。公開先の証明書は Gateway と Portal の2つのホストに限って Firewall 経由の HTTPS 接続で照合し、メール本文やトークンを渡しません。これらの確認は公開エンドポイントを利用します。 |
-| メール | 日本語文面は試行中のジョブ内だけで生成し、ログにも出しません。Logic Apps、通知用の Entra アプリ登録、接続文字列は不要です。専用 ACS のローカル認証は無効にし、送信のための公開 API 許可や送信権限を追加しません。 |
-| 死活監視 | ジョブの失敗または直近15分の正常記録なしを5分ごとに判定します。独立した標準メールで通知し、監視ジョブの停止時も機能する構成です。 |
+| 実行・イメージ取得 | 監視と試験登録は証明書用の内部環境、送信は専用サブネットの内部環境で実行します。外部からの起動URLはありません。イメージ取得専用のマネージドIDで、Private Endpoint 経由の ACR から `notification-worker` だけを読み取ります。 |
+| 判定と状態 | 監視IDは対象のログ・メトリック・取り込み上限を読み取ります。`job` は状態を読むだけです。`live` では専用 Blob で監視状態を更新し、送信待ちの通知を登録します。 |
+| 送信待ちの受け渡し | Private Endpoint 経由の Blob を使います。試験専用IDは `notification-probe/queue.json`、本監視IDは `notification-outbox/queue.json` に登録します。送信ジョブは段階に対応するキューを読み書きします。Blob のリースで同時更新を防ぎます。 |
+| 管理APIと公開TLS | 監視照会は Azure 管理 API への既存の許可経路を使います。公開証明書の照合は Gateway と Portal の2ホストに限り、Firewall 経由の HTTPS で行います。メール本文やトークンを渡しません。 |
+| メール | 送信ジョブだけが専用 ACS の公開 API に接続します。監視・試験登録IDには ACS の送信権限を付けず、送信IDには監視ログの参照権限を付けません。 |
+| 死活監視 | 定期ジョブの失敗と直近15分の正常記録の欠落を5分ごとに検査し、専用アクショングループから標準メールで通知します。手動試験の実行履歴と受信は都度確認します。 |
 
-[ACS のセキュリティ基準](https://learn.microsoft.com/security/benchmark/azure/baselines/azure-communication-services-security-baseline)と [Private Link 対応サービス](https://learn.microsoft.com/azure/private-link/availability)では、ACS Email 送信 API に Private Endpoint を使えることを確認できません。独自ドメインの検証やマネージド ID 認証では通信経路は閉域になりません。
+### ACS Email の送信経路と権限
 
-### ACS Email の配送設計（未実装）
+**送信と送信結果の照会には公開 API への例外が必要です。** [ACS のセキュリティ基準](https://learn.microsoft.com/security/benchmark/azure/baselines/azure-communication-services-security-baseline)と [Private Link 対応サービス](https://learn.microsoft.com/azure/private-link/availability)では、ACS Email 送信 API の Private Endpoint 対応を確認できません。送信元ドメインの認証と通信経路の制限は別々に確認します。
 
-日本語メールを配信する場合は、送信専用ジョブから通知専用 ACS への送信と送信結果の照会に限って公開 API を使う方針です。外部からの受信口は設けません。以下の条件を確認するまでは標準メールを継続します。
-
-- **監視と送信の分離**　監視ジョブには ACS の権限を与えず、送信ジョブには監視ログの参照権限を与えません。専用の非公開 Blob を介して通知の種類、重大度、時刻、残日数、件数などの決められた項目を渡します。送信ジョブが入力を検証し、固定の日本語テンプレートと承認済みの宛先を使います。要求本文、ログ原文、任意の URL やメールアドレスは受け取りません。
-- **通信の制限**　送信ジョブの通信元を他のジョブと分離し、Firewall で専用 ACS のホスト名1件への HTTPS 443 だけをメール用に許可します。接続先は配備時に固定し、別ホストへの転送を拒否します。FQDN の制限だけではメールの宛先を制限できません。
-- **認証と権限**　[マネージド ID で認証](https://learn.microsoft.com/azure/communication-services/concepts/authentication)し、ACS のローカル認証を無効にします。[公開されている操作一覧](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration#microsoftcommunication)からは、メール送信だけに限定した権限を確認できていません。専用 ACS 1件の範囲で必要な権限を実証します。設定変更を伴う権限が必要なら、影響と承認を確認するまで付与しません。
+- **通信の制限**　送信環境の `NotificationSenderSubnet` から、メール用の通信先として専用 ACS のホスト名1件への HTTPS 443 を Firewall で許可します。送信ジョブは配備時に確認したホストを使用し、別ホストへの転送を拒否します。
+- **内容と宛先**　監視ジョブは種類、重大度、時刻、残日数、件数などの決められた項目を渡します。[送信処理](../../apps/notification-worker/mailer.py)で内容を検証し、固定の日本語テンプレートと配備時に指定した宛先を使います。要求本文、ログ原文、任意のURLや宛先をキューに渡しません。
+- **認証と権限**　専用 ACS のローカル認証を無効にし、[マネージド ID で認証](https://learn.microsoft.com/azure/communication-services/concepts/authentication)します。[公開されている操作一覧](https://learn.microsoft.com/azure/role-based-access-control/permissions/integration#microsoftcommunication)では送信専用の権限を確認できていません。[送信資材](../../infra/modules/monitoring/notification-sender.bicep)で専用ACS 1件に限り、送信IDに読み書きを付与します。書き込みは設定変更も許すので、専用IDと専用ACSを他用途と共有しません。送信に必要な権限の充足は受信試験で確認します。
 
 ## 段階的な導入
 
@@ -76,11 +86,21 @@
 1. [構築入力](../../params/params.schema.json)の `monitoring.operatorEmailAddresses` に受信合意済みの宛先を設定します。対象の所有・利用料金・送信枠・IAMを確認し、変更承認を得ます。
 2. 送信ドメインを導入先の値に置き換え、共通の保管地域を確認します。通知用の両サービス名は[Bicepが生成](../reference/configuration/parameters.md#通知用のサービス名)します。`prepare` で専用の Email Communication Services と送信ドメインを作成します。Gateway と Portal の共通の親にある `alerts.example.com` のような専用サブドメインを使い、既存の Web、メール、ACME 検証用の設定を維持します。
 3. [ACS の手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)に従い、承認された DNS 変更として所有権の TXT、SPF、DKIM の2レコードを登録・検証します。`link` は全検証の完了を条件に専用 ACS にリンクします。既定の送信名は DoNotReply です。名前が既存の共用 ACS と衝突した場合は上書きせず、配備を停止します。
-4. [通知用イメージのビルド](../../.github/workflows/notification-image.yml)で審査済みの版を発行し、非公開レジストリの `notification-worker` へ取り込みます。公開 TLS Job と Firewall CA Job も日次記録に対応する版を使います。[ルートCAの自動更新](../reference/architecture/firewall-ca-lifecycle.md)は既定で無効です。専用の権限とイメージの確認が必要です。
-5. Gateway の構築とログ監視の有効化を確認し、`phase` を `job` にして `imageDigest` に照合済みのダイジェストを追加します。[第05章](../setup/05-build-infra.md)の手順で実行します。`notification-worker:healthy` は試行が完了したことだけを表します。個々の監視対象の正常性、複数回にまたがる復旧、メール到着の証明には使えません。
+4. [第08章のイメージ取り込み](../setup/08-notification-delivery.md#notification-image)で審査済みの版を非公開レジストリの `notification-worker` へ取り込みます。公開 TLS Job と Firewall CA Job も日次記録に対応する版を使います。[ルートCAの自動更新](../reference/architecture/firewall-ca-lifecycle.md)は既定で無効です。専用の権限とイメージの確認が必要です。
+5. 初回は `link` から `probe`、`standby` の順に進み、アプリの受入確認後に `live` へ切り替えます。送信しない読取試行 `job` は独立した検証用で、初回手順には含めません。既に試行中の環境は、対象と実行履歴を確認し、試行の停止と撤去を終えてから `probe` を開始します。段階だけを変更しても、増分配備では以前のジョブが残ります。
+
+<a id="notification-probe"></a>
+
+## 試験メールを1通だけ確認する
+
+1. `monitoring.operatorEmailAddresses` の全件について試験送信の合意を確認します。試験メール1通を先頭の宛先に送り、2件目以降は Bcc に設定します。送信元ドメイン、専用の通信経路、ACS の権限について承認を確認できるまでは `link` のままにします。
+2. `phase` を `probe` に変更して[8-3](../setup/08-notification-delivery.md#notification-probe)に従って配備します。サービス用リソースグループの `job-<stem>-probe` と `job-<stem>-mail` がともに手動起動で、試験用キューを参照していることを照合します。
+3. 実行中や未確認の試験がないことを確認し、Azure ポータルで `job-<stem>-probe` を1回開始します。実行成功と `notification-worker:probe-queued` を確認したら、`job-<stem>-mail` を1回開始します。イメージ、実行引数、環境変数は上書きしません。
+4. 対象の実行履歴と `ContainerAppConsoleLogs` で、ACS の受付 `notification-sender:accepted`、送信処理成功 `notification-sender:succeeded` を別々に確認します。受信箱で件名「【配信テスト】【環境表示】日本語の監視通知」、日本語の本文、試験時刻を照合します。`notification-sender:healthy` はジョブの正常終了を示し、空のキューでも記録されます。
+5. 失敗や結果不明の場合は新しい試験を登録せず、送信ジョブのログと [送信待ちの記録](../../apps/notification-worker/delivery.py)を確認します。送信前に処理IDと送信意図を保存します。送信結果が不明な場合、次回の送信ジョブは同じIDの状態を照会します。失敗・取消が確定した通知は原因調査の対象です。試験キューへの登録は初回だけに限り、配達後に同じ登録ジョブが起動されても追加しません。
 
 ## 配信開始前に残る確認
 
-- 送信元は検証済みドメインに固定します。認証、送信権限、通信元と宛先の制限、本文の項目を確認します。
-- [送信待ちの管理](../../apps/notification-worker/delivery.py)は合成試験用の実装です。実配信時は専用 Blob で排他し、送信前に通知 ID と再送待ちを記録し、結果不明時は同じ ID を使用します。試行中は送信権限、書き込み権限を付与しません。
-- 配送処理の実装後、発生、継続、復旧、日報、再試行、配信失敗時の標準メールを確認します。サービスの受付、送信処理の成功、受信箱への到着は分けて照合します。既存の標準通知の停止は受入完了後の別作業です。
+試験メールの受信後は[手動待機と試験資源の回収](../setup/08-notification-delivery.md#notification-standby)を実施します。アプリの受入確認後に `live` へ進みます。監視ジョブ `job-<stem>-notify` が5分ごとに評価し、送信ジョブ `job-<stem>-mail` は1分ずらして5分ごとに実行します。両ジョブの実行履歴と、障害発生、継続、復旧、日報、送信失敗時の標準メールを個別に確認します。
+
+稼働後の切り戻しでは監視ジョブのスケジュール停止、未送信分の確認、標準通知の復元が必要です。既存ジョブを残したままの逆方向の変更は配備前に停止します。

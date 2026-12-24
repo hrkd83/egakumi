@@ -11,8 +11,67 @@ import math
 from datetime import datetime, timedelta, timezone
 
 
-def _item(key, title, detail, action, severity="重大", event=False):
-    return dict(key=key, title=title, detail=detail, action=action, severity=severity, event=event)
+_CHANGES = {
+    "grant": ("管理権限の変更", "重要な管理権限が付与・変更されました。"),
+    "revoke": ("管理権限の変更", "重要な管理権限が削除されました。"),
+    "role": ("ロール割り当ての変更", "以前に記録したロールと異なる権限への変更を検出しました。"),
+    "tables": ("監査データのエクスポート", "監査テーブルの転送対象が減少しました。"),
+    "export-disabled": ("監査データのエクスポート", "監査テーブルの転送が停止されました。"),
+    "diagnostics-disabled": ("診断設定の変更", "診断ログとメトリックの収集が停止されました。"),
+    "archive-deleted": ("監査ストレージの削除", "監査用の保存先または保護ポリシーが削除されました。"),
+    "archive-public": ("監査ストレージの公開設定", "外部からのアクセスを許可する設定を検出しました。"),
+    "retention": ("監査データの保護設定", "保存期間が短縮されました。"),
+    "protection": ("監査データの保護設定", "共有キーの有効化または保護の無効化を検出しました。"),
+    "network-deleted": ("ネットワーク構成の削除", "経路や通信制御に関わるリソースが削除されました。"),
+    "network-public": ("ネットワークの公開範囲", "インターネットとの広範囲な通信を許可する設定を検出しました。"),
+}
+for _prefix, _title in (("export", "監査データのエクスポート"), ("diagnostics", "診断設定の変更")):
+    _CHANGES[_prefix + "-deleted"] = _title, "転送設定が削除されました。"
+    _CHANGES[_prefix + "-target"] = _title, "監査データの転送先が変更されました。"
+
+_HEALTH = {"gateway": "Application Gateway の稼働状況", "firewall": "Azure Firewall の稼働状況",
+           "apim": "API Management の稼働状況", "service": "Azure サービス障害", "action": "Azure からの対応依頼"}
+_TRANSFERS = {"law-export-failed": "監査ログのエクスポート", "payload-capture-failed": "監査データの保存"}
+
+
+def describe(kind, level, fields):
+    if kind == "ingestion":
+        cap, size, reset_epoch = fields
+        threshold = 100 if level == "重大" else 80
+        reset = datetime.fromtimestamp(reset_epoch, timezone(timedelta(hours=9)))
+        used = size / 1_000_000_000
+        detail = (f"日次上限 {cap:g} GB に対して推定 {used:.2f} GB（{int(100 * used / cap)}%）を取り込みました。"
+                  f"次のリセットは {reset:%m月%d日 %H時}（日本時間）です。")
+        return f"Application Insights の日次上限の{threshold}%に到達", detail, "ログの増加要因と収集漏れを確認してください。"
+    if kind in _TRANSFERS:
+        immediate, = fields
+        if level == "復旧":
+            return _TRANSFERS[kind], "失敗後に保存が再開しました。", "未保存のデータが残っていないか確認してください。"
+        reason = "保存エラーを検出しました。" if immediate else "15分以上、保存再開を確認できません。"
+        return _TRANSFERS[kind], reason, "転送先の状態、書き込み権限、通信経路を確認してください。"
+    if fields:
+        raise ValueError("Unexpected activity measurements")
+    if kind in _CHANGES:
+        return *_CHANGES[kind], "変更の承認記録と現在の設定を確認してください。"
+    if kind == "maintenance":
+        return "Azure の計画メンテナンス", "利用中のサービスと地域が対象です。", "予定日時と影響範囲を Azure の正常性画面で確認してください。"
+    target, status = kind.split("-")
+    title = _HEALTH[target]
+    if status == "Available":
+        return title, "正常に戻ったことを確認しました。", "影響が解消したことを確認してください。"
+    if status not in ("Unavailable", "Degraded"):
+        raise ValueError("Invalid health state")
+    if target in ("service", "action"):
+        detail = "利用中のサービスに対応依頼があります。" if target == "action" else "利用中のサービスと地域に影響する事象が発生しています。"
+        return title, detail, "Azure の正常性画面で影響と対応期限を確認してください。"
+    detail = "利用できません。" if status == "Unavailable" else "性能が低下しています。"
+    return title, detail, "Azure の正常性画面で影響範囲を確認してください。"
+
+
+def _item(key, kind, severity="重大", *fields, event=False):
+    title, detail, action = describe(kind, severity, fields)
+    return dict(key=key, title=title, detail=detail, action=action, severity=severity, event=event,
+                kind="activity." + kind, fields=list(fields))
 
 
 def _digest(value):
@@ -34,14 +93,6 @@ def _time(value):
         return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
     except ValueError:
         return None
-
-
-def _signal(key, title, status, action):
-    if status == "Available":
-        return _item(key, title, "正常に戻ったことを確認しました。", "影響が解消したことを確認してください。", "復旧")
-    if status in ("Unavailable", "Degraded"):
-        return _item(key, title, "利用できません。" if status == "Unavailable" else "性能が低下しています。", action)
-    return None
 
 
 # 役割を名前だけで識別しない。Azure の組み込み管理ロールの公開 ID。
@@ -130,14 +181,14 @@ def _pipeline(row, previous, export):
             removed = set(previous.get("tables", [])) - set(current)
             previous["tables"] = current
             if removed or not current:
-                return "監査テーブルの転送対象が減少しました。"
+                return "tables"
         if row.get("Enabled") is False:
-            return "監査テーブルの転送が停止されました。"
+            return "export-disabled"
     else:
         supplied = [row[k] for k in ("Logs", "Metrics") if isinstance(row.get(k), list)]
         if supplied and not any(_obj(v).get("enabled") is True for values in supplied for v in values):
-            return "診断ログとメトリックの収集が停止されました。"
-    return "監査データの転送先が変更されました。" if changed else None
+            return "diagnostics-disabled"
+    return ("export-target" if export else "diagnostics-target") if changed else None
 
 
 def _any_network(value):
@@ -160,39 +211,41 @@ def _administrative(row, previous, is_archive):
             previous["critical"] = role in _PRIVILEGED
             previous["role"] = _digest(role)
         if critical:
-            return "管理権限の変更", "重要な管理権限が削除されました。" if deleted else "重要な管理権限が付与・変更されました。"
+            return "revoke" if deleted else "grant"
         if substituted and not deleted:
-            return "ロール割り当ての変更", "以前に記録したロールと異なる権限への変更を検出しました。"
+            return "role"
     if operation.startswith("microsoft.insights/diagnosticsettings/") or operation.endswith(("/dataexports/write", "/dataexports/delete")):
         export = "/dataexports/" in operation
-        detail = "転送設定が削除されました。" if deleted else _pipeline(row, previous, export)
-        if detail:
-            return ("監査データのエクスポート" if export else "診断設定の変更"), detail
+        if deleted:
+            # AzureActivity 自体が停止し得る診断設定の削除は標準通知だけに任せる。
+            return "export-deleted" if export else None
+        return _pipeline(row, previous, export)
     if is_archive and operation.startswith("microsoft.storage/storageaccounts/"):
-        if deleted and operation.endswith(("/storageaccounts/delete", "/containers/delete", "/immutabilitypolicies/delete")):
-            return "監査ストレージの削除", "監査用の保存先または保護ポリシーが削除されました。"
+        if deleted and operation.endswith(("/storageaccounts/delete", "/blobservices/delete", "/containers/delete",
+                                           "/immutabilitypolicies/delete", "/managementpolicies/delete")):
+            return "archive-deleted"
         if row.get("PublicBlob") or row.get("PublicAccess") in ("Blob", "Container") or (
             row.get("PublicNetwork") == "Enabled" and row.get("DefaultAccess") == "Allow"
         ):
-            return "監査ストレージの公開設定", "外部からのアクセスを許可する設定を検出しました。"
+            return "archive-public"
         days = row.get("Retention")
         if type(days) is int:
             shorter = previous.get("retention", days) > days
             previous["retention"] = days
             if shorter:
-                return "監査データの保護設定", "保存期間が短縮されました。"
+                return "retention"
         if row.get("SharedKey") is True or row.get("Protection") == "Disabled":
-            return "監査データの保護設定", "共有キーの有効化または保護の無効化を検出しました。"
+            return "protection"
     if operation.startswith("microsoft.network/"):
         if deleted and operation.split("/")[-2] in {
             "virtualnetworks", "subnets", "networksecuritygroups", "securityrules", "routetables", "routes",
             "azurefirewalls", "firewallpolicies", "rulecollectiongroups", "applicationgateways",
         }:
-            return "ネットワーク構成の削除", "経路や通信制御に関わるリソースが削除されました。"
+            return "network-deleted"
         if ((row.get("Access") == "Allow" and row.get("Direction") == "Inbound"
              and (row.get("Source") in {"*", "Internet"} or _any_network(row.get("Source"))))
             or (row.get("NextHop") == "Internet" and _any_network(row.get("Prefix")))):
-            return "ネットワークの公開範囲", "インターネットとの広範囲な通信を許可する設定を検出しました。"
+            return "network-public"
     return None
 
 
@@ -200,9 +253,7 @@ def _activity(api, state, clock):
     targets = api.targets
     groups = [r.casefold() + "/" for r in targets.get("resourceGroups", [])]
     storage = [targets.get("auditPlatform"), targets.get("auditDocument"), *targets.get("auditFoundry", [])]
-    health = {targets[k].casefold(): (k, name) for k, name in (
-        ("gateway", "Application Gateway"), ("firewall", "Azure Firewall"), ("apim", "API Management")
-    ) if targets.get(k)}
+    health = {targets[k].casefold(): k for k in ("gateway", "firewall", "apim") if targets.get(k)}
     changes = state.setdefault("changes", {})
     signals = state.setdefault("health", {})
     previous = _time(state.get("lastCheck")) or clock - timedelta(minutes=10)
@@ -228,15 +279,14 @@ def _activity(api, state, clock):
             remembered["configuration"] = configuration
             if finding:
                 event = _digest([target, row.get("EventDataId"), timestamp.isoformat()])
-                result.append(_item("change-" + event, *finding, "変更の承認記録と現在の設定を確認してください。", event=True))
+                result.append(_item("change-" + event, finding, event=True))
             remembered["time"] = timestamp.isoformat()
             continue
         if category == "resourcehealth" and target in health:
-            kind, name = health[target]
-            key, title, status = "resource-" + kind, name + " の稼働状況", row.get("Health")
+            key, status = "resource-" + health[target], row.get("Health")
             incident = "resource"
         elif category == "servicehealth" and row.get("Tracking"):
-            key, title = "service-" + _digest(row["Tracking"]), "Azure サービス障害"
+            key = "service-" + _digest(row["Tracking"])
             if key not in signals and not _relevant(row.get("Services"), targets.get("regions", [])):
                 continue
             incident = signals.get(key, {}).get("incident") or row.get("Incident")
@@ -246,11 +296,8 @@ def _activity(api, state, clock):
                       "InProgress": "Degraded", "Scheduled": "Degraded", "Completed": "Available"}.get(row.get("Status"))
             if incident in ("Maintenance", "PlannedMaintenance"):
                 if status == "Degraded":
-                    result.append(_item(key, "Azure の計画メンテナンス", "利用中のサービスと地域が対象です。",
-                                        "予定日時と影響範囲を Azure の正常性画面で確認してください。", "お知らせ", event=True))
+                    result.append(_item(key, "maintenance", "お知らせ", event=True))
                 continue
-            if incident == "ActionRequired":
-                title = "Azure からの対応依頼"
         else:
             continue
         if status not in ("Unavailable", "Degraded", "Available"):
@@ -258,7 +305,7 @@ def _activity(api, state, clock):
         old = signals.get(key, {})
         if timestamp >= (_time(old.get("time")) or datetime.min.replace(tzinfo=timezone.utc)):
             since = old.get("since") if old.get("status") == status else None
-            signals[key] = dict(title=title, status=status, time=timestamp.isoformat(), incident=incident,
+            signals[key] = dict(status=status, time=timestamp.isoformat(), incident=incident,
                                 since=since or timestamp.isoformat())
     state["lastCheck"] = clock.isoformat()
     for key, current in list(signals.items()):
@@ -268,21 +315,15 @@ def _activity(api, state, clock):
         status, incident = current["status"], current["incident"]
         if incident == "resource" and status == "Degraded" and clock - _time(current["since"]) < timedelta(minutes=10):
             continue
-        if incident != "resource" and status != "Available":
-            action = "Azure の正常性画面で影響と対応期限を確認してください。"
-            detail = "利用中のサービスに対応依頼があります。" if incident == "ActionRequired" else "利用中のサービスと地域に影響する事象が発生しています。"
-            signal = _item(key, current["title"], detail, action)
-        else:
-            signal = _signal(key, current["title"], status, "Azure の正常性画面で影響範囲を確認してください。")
-        if signal:
-            result.append(signal)
+        kind = key.removeprefix("resource-") if incident == "resource" else "action" if incident == "ActionRequired" else "service"
+        result.append(_item(key, kind + "-" + status, "復旧" if status == "Available" else "重大"))
     for key, previous in list(changes.items()):
         if _time(previous["time"]) < clock - timedelta(days=60):
             del changes[key]
     return result
 
 
-def _transfer(state, key, title, failure, progress, clock, immediate=False):
+def _transfer(state, key, failure, progress, clock, immediate=False, *, grace=False):
     """失敗の有効期限では復旧させず、最後の失敗後に保存を確認した場合だけ復旧させる。"""
     current = state.setdefault(key, {})
     latest = _time(current.get("last"))
@@ -292,14 +333,20 @@ def _transfer(state, key, title, failure, progress, clock, immediate=False):
         current["immediate"] = immediate or current.get("immediate", False)
         latest = failure
     if progress and latest and progress > latest:
+        if grace and clock - latest < timedelta(minutes=15):
+            # Remember the recurrence even when a successful sample follows
+            # immediately. The next response can contain fewer observations.
+            return []
         current.clear()
-        return [_item(key, title, "失敗後に保存が再開しました。", "未保存のデータが残っていないか確認してください。", "復旧")]
+        current["confirmed"] = progress.isoformat()
+        return [_item(key, key, "復旧", 0)]
+    if progress and not latest and progress > (_time(current.get("confirmed")) or datetime.min.replace(tzinfo=timezone.utc)):
+        current["confirmed"] = progress.isoformat()
     first = _time(current.get("first"))
     if first and (current.get("immediate") or clock - first >= timedelta(minutes=15)):
         if not failure and not progress:
             return []
-        reason = "保存エラーを検出しました。" if current.get("immediate") else "15分以上、保存再開を確認できません。"
-        return [_item(key, title, reason, "転送先の状態、書き込み権限、通信経路を確認してください。")]
+        return [_item(key, key, "重大", int(current.get("immediate", False)))]
     return []
 
 
@@ -311,8 +358,10 @@ def _export(api, state, clock):
         points = api.series(workspace, metric, 30, "Total", dimension="LogAnalyticsDataExportRuleName")
         return points.get("export-" + api.stem + "-audit", [])
 
+    key = "law-export-failed"
+    prior = state.get(key, {})
     errors = samples("ExportFailed")
-    if not any(v and v > 0 for v in errors) and not state.get("law-export-failed"):
+    if not any(v and v > 0 for v in errors) and not prior.get("last"):
         return []
     saved = samples("RecordsExported")
     # 一番新しい時刻から、再開前の連続失敗をたどる。メトリックは1分刻み。
@@ -320,18 +369,22 @@ def _export(api, state, clock):
         return [clock.replace(second=0, microsecond=0) - timedelta(minutes=i + 2)
                 for i, value in enumerate(reversed(values)) if value is not None and value > 0]
     failed, progressed = observed(errors), observed(saved)
+    confirmed = _time(prior.get("confirmed"))
+    if confirmed:
+        failed = [at for at in failed if at >= confirmed]
     success = progressed[0] if progressed else None
     failures = [v for v in failed if not success or v >= success]
-    key = "law-export-failed"
-    last = failed[0] if failed else _time(state.get(key, {}).get("last"))
-    if success and last and success > last and clock - last < timedelta(minutes=15):
+    if failed and not failures and not prior.get("last"):
+        # A completed transient failure predating the first observation
+        # cannot open a new incident when the success sample drops out.
+        state[key] = {"confirmed": success.isoformat()}
         return []
     if failures:
         prior = state.setdefault(key, {})
         if success and (_time(prior.get("last")) or success) < success:
             prior.clear()
         prior.setdefault("first", failures[-1].isoformat())
-    return _transfer(state, key, "監査ログのエクスポート", failed[0] if failed else None, success, clock)
+    return _transfer(state, key, failed[0] if failed else None, success, clock, grace=True)
 
 
 def _capture(api, state, clock):
@@ -358,13 +411,18 @@ failures
         return []
     row = rows[0]
     failure, urgent, progress = (_time(row.get(k)) for k in ("LatestFailure", "Urgent", "Saved"))
+    confirmed = _time(state.get("payload-capture-failed", {}).get("confirmed"))
+    if confirmed and failure and failure < confirmed:
+        failure = None
     if failure:
         prior = state.setdefault("payload-capture-failed", {})
         if progress and (_time(prior.get("last")) or progress) < progress:
             prior.clear()
-        prior.setdefault("first", (_time(row.get("FirstFailure")) or failure).isoformat())
-    return _transfer(state, "payload-capture-failed", "監査データの保存", failure, progress, clock,
-                     urgent is not None and (not progress or urgent >= progress))
+        first = _time(row.get("FirstFailure")) or failure
+        prior.setdefault("first", (failure if confirmed and first < confirmed else first).isoformat())
+    return _transfer(state, "payload-capture-failed", failure, progress, clock,
+                     urgent is not None and (not progress or urgent >= progress)
+                     and (not confirmed or urgent >= confirmed))
 
 
 def _ingestion(api, clock):
@@ -397,21 +455,29 @@ def _ingestion(api, clock):
     if percent < 80:
         return []
     threshold, severity = (100, "重大") if percent >= 100 else (80, "警告")
-    reset = (start + timedelta(days=1)).astimezone(timezone(timedelta(hours=9)))
-    detail = (f"日次上限 {cap:g} GB に対して推定 {used:.2f} GB（{int(percent)}%）を取り込みました。"
-              f"次のリセットは {reset:%m月%d日 %H時}（日本時間）です。")
     key = f"appi-ingestion-{start:%Y%m%d%H}-{threshold}"
-    return [_item(key, f"Application Insights の日次上限の{threshold}%に到達", detail,
-                  "ログの増加要因と収集漏れを確認してください。", severity, event=True)]
+    return [_item(key, "ingestion", severity, cap, size, int((start + timedelta(days=1)).timestamp()), event=True)]
 
 
-def evaluate(client, state, now):
-    """一度の評価に必要な範囲だけを取得する。API エラー時は呼び出し元が再試行する。"""
-    clock = now.astimezone(timezone.utc)
-    original = state
-    state = copy.deepcopy(original)
-    result = (_activity(client, state, clock) + _export(client, state, clock)
-            + _capture(client, state, clock) + _ingestion(client, clock))
-    original.clear()
-    original.update(state)
+def evaluate(api, state, current, *, failures=None):
+    """取得失敗した観測だけを次回に残す。呼び出し元が部分結果を扱わない場合は全体を保留する。"""
+    clock = current.astimezone(timezone.utc)
+    result, staged = [], state.copy()
+    for check, keys in ((_activity, ("changes", "health")), (_export, ("law-export-failed",)),
+                        (_capture, ("payload-capture-failed",)), (_ingestion, ())):
+        candidate = staged.copy()
+        for key in keys:
+            if key in candidate:
+                candidate[key] = copy.deepcopy(candidate[key])
+        try:
+            observations = check(api, candidate, clock) if keys else check(api, clock)
+        except Exception:
+            if failures is None:
+                raise
+            failures.append("activity")
+            continue
+        result.extend(observations)
+        staged = candidate
+    state.clear()
+    state.update(staged)
     return result

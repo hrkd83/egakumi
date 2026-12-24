@@ -30,6 +30,7 @@ NSGの `allow-internet-egress` がTCP80／443を許可していても、Firewall
 | `rcg-credential-broker` | 360 | `credential-broker-azure`（200） | 2 | [credential-broker-network.bicep](../../../infra/modules/network/credential-broker-network.bicep) |
 | `rcg-portal-gateway` | 370 | `portal-gateway`（100） | 1 | [gateway-egress.bicep](../../../apps/portal/deploy/gateway-egress.bicep) |
 | `rcg-acme` | 370 | `acme-controls`（100）、`acme-runtime`（200） | 3 | [certificate-network.bicep](../../../infra/modules/certificates/certificate-network.bicep) |
+| `rcg-notification-mail` | 380 | `mail-aca-platform-network`（100）、`mail-aca-platform-https`（200）、`mail-acs-https`（300） | 6 | [notification-network.bicep](../../../infra/modules/network/notification-network.bicep) |
 | `rcg-egress` | 400 | `allow-apim-egress`（200）、`allow-management-egress`（210）、`allow-build-egress`（220） | 16（監視用名前空間を指定すると17） | [network.bicep](../../../infra/modules/network/network.bicep) |
 | `rcg-management-tooling` | 410 | `allow-management-tooling`（100） | 1 | [network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep) |
 
@@ -107,6 +108,12 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 | `allow-aca-appgw-https` | A・HTTPS443 | ACA → 構築Gatewayの公開Host | [`FLOW-ACA-APPGW`](network-communication-requirements.md#flow-aca-appgw)。Portalのサーバー処理による公開Gateway API呼出し | ACA `allow-agw-https-egress`、AppGW `allow-firewall-public-https-ingress`。外向きFW経由・公開IPへのSNATを含む公開入口経路 |
 
 宛先は同じ構築のGateway originからhostnameだけを取得する。任意の利用者指定Hostを許可する入力ではない。AppGWの検査付きbackend用HTTPS443と、Portalから公開Gatewayへ接続するHTTPS443は別の区間である。
+
+### rcg-notification-mail
+
+[通知用の送信環境](../../setup/08-notification-delivery.md#notification-image)を配備する `probe`、`standby`、`live` で使う。送信元は `NotificationSenderSubnet` の `/27` に限定する。`mail-aca-platform-network` と `mail-aca-platform-https` は[ACA共通の5規則](../../../infra/modules/network/aca-platform-firewall-rules.bicep)を使う。
+
+`mail-acs-https` の `allow-notification-acs-email-https` は、[メール送信と結果照会](network-communication-requirements.md#flow-notification-acs-email)に必要なHTTPS 443を許可する。送信先は専用ACSから読み取って検証した1ホストで、`terminateTLS` は `false`。送信ドメインのDNS名とACSのAPIホスト名は用途が異なる。非公開ACRと送信待ちのBlobには[Private Endpoint](../../operations/network-security-groups.md#notification-sender-nsg)経由で直接接続する。
 
 ### rcg-egress / allow-apim-egress
 

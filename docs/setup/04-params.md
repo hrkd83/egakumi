@@ -82,7 +82,7 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ### 日本語の監視メールの構築入力を設定する
 
-新規構築では日本語の監視通知を準備します。言語の選択は不要です。`monitoring.operatorEmailAddresses` に通知先を設定します。日本語メールの実送信は未実装のため、構築資材はAzure Monitorの標準メールを有効に保ちます。
+新規構築では日本語の監視通知を準備します。言語の選択は不要です。`monitoring.operatorEmailAddresses` に、試験メールと定期配信の受信に合意した宛先を設定します。日本語メールは先頭の宛先がTo、2件目以降がBccです。`probe`、`standby`、`live` では[宛先の入力条件](../reference/configuration/parameters.md#notification-addresses)に従い、ToとBccの合計を50件以下にします。Azure Monitorの標準メールは、[日本語の定期配信への切替](08-notification-delivery.md#notification-live)まで維持します。通知ジョブの死活監視には切替後も標準メールを使います。
 
 **新規構築**では `monitoring.notificationSettings` の3項目を確認します。`phase` は初期値の `prepare` のままにし、`dataLocation` は両サービス共通の保管地域に設定します。`domainName` の[架空例](../reference/configuration/parameters.md#通知用の公開例)を第02章で決めた送信ドメインに置き換えます。通知用の2つのサービス名は[Bicepが自動生成](../reference/configuration/parameters.md#通知用のサービス名)するため、入力は不要です。
 
@@ -93,12 +93,16 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 | 項目 | 設定する値 |
 | --- | --- |
-| `phase` | `prepare` で送信ドメインを作成し、[第05章の5-6](05-build-infra.md#notification-dns)でDNS検証後に `link`、通知ジョブの試行時に `job` へ進む |
+| `phase` | `prepare` で送信ドメインを作成し、[第07章](07-notification-dns.md)でDNSを検証する。[第08章](08-notification-delivery.md)で `link` により専用ACSに接続し、`probe` で試験メール1通の受信を確認する。`standby` で手動待機し、アプリの受入確認後に `live` で定期配信する。初回構築では `job` を挟まない |
 | `dataLocation` | 両サービスで共通のデータ保管地域 |
 | `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
-| `imageDigest` | `job` に進むときに照合済みの通知用イメージのダイジェストを追加する |
+| `imageDigest` | `job`、`probe`、`standby`、`live` で必須。非公開ACRの `notification-worker` と照合したイメージのダイジェストを指定する |
 
-送信名は `senderUsername` を省略すると `DoNotReply` になります。各段階で入力を変更したら、次節の検査を実行します。
+送信名は `senderUsername` を省略すると `DoNotReply` になります。`live` ではログ監視を有効にします。
+
+`job` は送信を伴わない独立した試行です。ログ監視を有効にし、専用ACSへのリンクを確認した環境で使います。試行の監視ジョブが残っている間は、[配備前の検査](../../scripts/deployment/helpers/notification_preflight.py)が `probe` への移行を拒否します。送信環境を作成した後も `job` には戻しません。
+
+`probe`、`standby`、`live` では、送信専用の `NotificationSenderSubnet` に既存VNet内の未使用の `/27` を割り当てます。既存サブネットの割り当てを維持した上で空き範囲から自動選択します。固定する場合はこの3段階に限り、`network.subnetPrefixes.mail` に重複しない `/27` を指定します。送信の通信経路とACSの権限を確認し、各段階で入力を変更したら次節の検査を実行します。
 
 ## 4-3. ローカルで設定を検査する
 

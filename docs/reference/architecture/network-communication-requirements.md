@@ -176,6 +176,7 @@ APIM のレート制限カウンター同期（UDP 4290）と内部キャッシ�
 | <a id="flow-build-linux-packages"></a>`FLOW-BUILD-LINUX-PACKAGES` | 一時Linuxワーカー | Ubuntuと基盤パッケージ取得 | build Internet TCP80/443 |
 | <a id="flow-build-image-dependencies"></a>`FLOW-BUILD-IMAGE-DEPENDENCIES` | 一時Linuxワーカー | GitHub、Node/npm、MCR、Docker、Debian、PyPIなどの配布先 | build Internet TCP443 |
 | <a id="flow-mgmt-approved-services"></a>`FLOW-MGMT-APPROVED-SERVICES` | 管理VM | 構築公開Hostと資材に定義した保守・配布先のFQDN | 管理VM Internet TCP443 |
+| <a id="flow-notification-acs-email"></a>`FLOW-NOTIFICATION-ACS-EMAIL` | `NotificationSenderSubnet` | [送信ジョブ](../../setup/08-notification-delivery.md#notification-probe)が専用ACSの1ホストにメールを送信し、受付結果を照会する。監視ジョブと試験登録ジョブにはこの許可を付けない | [送信専用NSG](../../operations/network-security-groups.md#notification-sender-nsg)のInternet TCP443と[FirewallのFQDN規則](firewall-policy-design.md#rcg-notification-mail) |
 
 CA検証、OS更新、build、外部backendの通信は該当処理を使用する際に発生する。APIMの標準ロガーはAzure Monitorを使用する。本文イベントのEvent Hubs配送は中継が担う。 [Classic APIMのリージョン別サービスタグと任意機能](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#regional-service-tags)
 

@@ -84,14 +84,18 @@ var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
 var notificationDigest = notificationSettings.?imageDigest ?? ''
-var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && (monitoringConfig.?enableLogAlerts ?? false)
+var digestHex = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && empty(reduce(digestHex, skip(notificationDigest, 7), (rest, digit) => replace(rest, digit, '')))
 var notificationPhase = empty(notificationSettings)
   ? ''
-  : !contains(['prepare', 'link', 'job'], notificationSettings.?phase ?? '')
+  : !contains(['prepare', 'link', 'job', 'probe', 'standby', 'live'], notificationSettings.?phase ?? '')
     ? fail('Choose a valid notification phase.')
-    : notificationSettings.phase == 'job' && !notificationJobReady
-      ? fail('Enable log monitoring and supply a pinned image for the notification job.')
-      : notificationSettings.phase
+    : contains(['job', 'probe', 'standby', 'live'], notificationSettings.phase) && !notificationJobReady
+      ? fail('Supply a pinned image for the notification job.')
+      : contains(['job', 'live'], notificationSettings.phase) && !(monitoringConfig.?enableLogAlerts ?? false)
+        ? fail('Enable log monitoring for the notification job.')
+        : notificationSettings.phase
+var notificationSending = contains(['probe', 'standby', 'live'], notificationPhase)
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
@@ -724,7 +728,8 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     blobPrivateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
     // 配信切替前のジョブでも、Gateway・Portal が実際に返す公開証明書を照合する。
-    notificationTlsHosts: notificationPhase == 'job' ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
+    notificationMonitoringGroup: notificationSending ? monitorGroup.name : ''
+    notificationTlsHosts: contains(['job', 'live'], notificationPhase) ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
   }
   dependsOn: [portalNetworkBindings, credentialNetwork, auditPrivateDnsLink]
 }
@@ -864,6 +869,7 @@ module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if 
     tags: moduleTags.monitor
     profile: capacityProfile
     settings: notificationSettings
+    senderSubnetId: notificationSending ? network!.outputs.subnetIds.mail : ''
     contact: certificateNotificationContact
     serviceGroupName: svcGroup.name
     environmentId: certificateEnvironment!.outputs.id
@@ -872,7 +878,7 @@ module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if 
     networkGroupName: nwGroup.name
     storageAccountName: certificateStorage!.outputs.storageAccountName
     targets: union({
-      gateway: resourceId(nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
+      gateway: resourceId(subscription().subscriptionId, nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
       gatewayPublicHost: gatewayConfig.publicHostName
       portalPublicHost: portalConfig.publicHostName
       firewall: network!.outputs.firewallId
@@ -888,7 +894,7 @@ module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if 
       regions: union([location, documentIntelligenceLocation], map(foundryAuditCollectors, entry => entry.location))
       resourceGroups: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
     }, contains(configuration.network.subnetPrefixes, 'inspection') ? {
-      firewallEnvironment: resourceId(svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
+      firewallEnvironment: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
       firewallJobs: notificationCaJobs
     } : {}, payloadAuditEnabled ? {
       payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
@@ -910,6 +916,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
     workspaceName: monitoring.outputs.monitoring.workspaceName
     actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
     notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
+    notificationLive: notificationPhase == 'live'
     certificateType: 'public-tls'
     environmentResourceId: certificateEnvironment!.outputs.id
     workerContainerName: 'certificate-worker'
@@ -917,9 +924,11 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
       '${certificateJobName}': ['tls-check-confirmed', 'tls-version-published']
     }
   }
+  dependsOn: [notificationRuntime]
 }
 
 output ingressMonitoringPlan object = deployCore ? {
+  notificationLive: notificationPhase == 'live'
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location

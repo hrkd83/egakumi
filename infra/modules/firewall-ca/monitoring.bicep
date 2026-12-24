@@ -5,6 +5,7 @@ param resourceStem string
 param ownershipTags object
 param workspaceName string
 param operationsActionGroupResourceId string
+param notificationLive bool = false
 param notificationIdentityId string
 param environmentResourceId string
 param scheduledJobNames object
@@ -15,14 +16,21 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' exis
 
 var jobNames = map(items(scheduledJobNames), job => job.value)
 var scopeScheduledJobs = 'where JobName in~ (${join(map(jobNames, name => '"${name}"'), ', ')}) or ${join(map(jobNames, name => 'JobName startswith "${name}-"'), ' or ')}'
-var failureQuery = join([
+// コンソールの更新失敗・期限・切り戻しは日本語通知で扱う。ジョブを起動できない場合は標準を残す。
+var systemFailures = join([
+  'ContainerAppSystemLogs'
+  '| ${scopeScheduledJobs}'
+  '| where Type =~ "Error" or Reason in~ ("Failed", "BackOff", "Unhealthy") or Log has_any ("BackOff", "Failed", "Error")'
+], '\n')
+var executionFailures = notificationLive ? systemFailures : join([
   'union isfuzzy=true'
   '  (ContainerAppConsoleLogs'
   '    | ${scopeScheduledJobs}'
   '    | where Log startswith "Firewall CA execution failed." or Log startswith "Firewall CA root expires" or Log contains \'"restored"\'),'
-  '  (ContainerAppSystemLogs'
-  '    | ${scopeScheduledJobs}'
-  '    | where Type =~ "Error" or Reason in~ ("Failed", "BackOff", "Unhealthy") or Log has_any ("BackOff", "Failed", "Error"))'
+  '  (${systemFailures})'
+], '\n')
+var failureQuery = join([
+  executionFailures
   '| where _ResourceId =~ "${environmentResourceId}"'
   '| project TimeGenerated'
 ], '\n')
@@ -77,6 +85,7 @@ module certificateNotifications '../monitoring/certificate-notifications.bicep' 
     tags: ownershipTags
     workspaceName: workspaceName
     actionGroupId: certificateActionGroup.id
+    notificationLive: notificationLive
     notificationIdentityId: notificationIdentityId
     certificateType: 'firewall-ca'
     environmentResourceId: environmentResourceId

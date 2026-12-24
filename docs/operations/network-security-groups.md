@@ -2,7 +2,7 @@
 
 [共通確認](common.md) · [基盤設定](platform-settings.md) · [NSG設計・通信対応](../reference/architecture/network-security-design.md) · [非NSG通信](../reference/architecture/platform-communications.md)
 
-AppGW、APIM、Private Endpoint、Windows管理VM、一時Linuxワーカー、Portal用ACA、Broker用ACA、証明書用ACA、監査中継用ACA、監査索引用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
+AppGW、APIM、Private Endpoint、Windows管理VM、一時Linuxワーカー、Portal用ACA、Broker用ACA、証明書用ACA、監査中継用ACA、監査索引用ACA、通知メール送信用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
 サブネットの設定キーとAzureポータル上の名前は、対応表で確認できます。 [サブネット名の対応表](../reference/configuration/parameters.md#サブネットと配置先)
 
 - 120から: クライアント要求から発生する通信。
@@ -35,6 +35,7 @@ AppGWの公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サー
 | [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP・監査用ACAの終端拒否 |
 | [credential-broker-network.bicep](../../infra/modules/network/credential-broker-network.bicep) | 共有SQL全PE IP・APIMからPortal／Brokerそれぞれの内部VIPへの許可 |
 | [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS用Key Vault、証明書の状態保存BlobのPE間の許可 |
+| [notification-network.bicep](../../infra/modules/network/notification-network.bicep) | 通知メール送信用ACA、ACRと送信待ちBlobのPE、送信用のFirewall規則 |
 
 ## AppGW（agw）
 
@@ -286,6 +287,22 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 340 | `allow-firewall-routed-public-https-egress` | 監査用ACAサブネットCIDR | `Internet`タグ | TCP／443 | `N-AUDIT-OUT-HTTPS` |
 | 4096 | `deny-any-egress` | Any | Any | Any／Any | `N-AUDIT-OUT-TERMINAL` |
 
+<a id="notification-sender-nsg"></a>
+
+## 通知メール送信用ACA（`mail`）
+
+[第08章](../setup/08-notification-delivery.md)の `probe`、`standby`、`live` で `NotificationSenderSubnet` に `nsg-<stem>-mail` と `rt-<stem>-mail` を関連付ける。試験専用資源を回収した後も通常の送信経路を維持する。
+
+| 方向 | 優先度 | 規則 | 接続先と用途 |
+| --- | --- | --- | --- |
+| 受信 | 320、321 | `allow-aca-health-ingress`、`allow-aca-internal-ingress` | Azure Load Balancerの正常性プローブとサブネット内の基盤通信 |
+| 送信 | 220 | `allow-private-https-egress` | ACRのレジストリとデータ、送信待ちBlobの各PEへのTCP 443。対向PEの受信は優先度242の `allow-mail-private-https-ingress` |
+| 送信 | 320、321、322 | `allow-aca-internal-egress`、`allow-entra-egress`、`allow-monitor-egress` | サブネット内の基盤通信、Entra IDとAzure MonitorへのTCP 443 |
+| 送信 | 326 | `allow-firewall-routed-https-egress` | Internet宛TCP 443をFirewallへ転送。ACA基盤の依存先と専用ACSのホスト名をFirewallで制限 |
+| 受信・送信 | 4096 | `deny-any-ingress`、`deny-any-egress` | それ以外の新規接続を拒否 |
+
+[通知用NSGの正本](../../infra/modules/network/nsg/mail-rules.json) · [Firewallの規則](../reference/architecture/firewall-policy-design.md#rcg-notification-mail)
+
 ## 一時Linuxワーカー（`build`）
 
 | 方向 | 優先度 | 規則 | 宛先 | プロトコル／宛先ポート |
@@ -310,7 +327,7 @@ NSGはstatefulなので、受信で許可した接続の応答のための逆方
 
 AppGWのAzureLoadBalancer受信は、送信元タグ以外をAnyとする。APIMのAzureLoadBalancer受信は、基盤の正常性プローブ用のTCP 6390と、個別マシンの正常性監視用のTCP 6391に限定する。 [Classic APIMの必要なポート](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-reference#required-ports)
 全NSGの受信末尾にDenyを置く。
-APIM、管理VM、一時Linuxワーカー、Portal・Broker・証明書・本文監査の各ACAの送信末尾にもDenyを置く。AppGWとPEの送信末尾には置かない。
+APIM、管理VM、一時Linuxワーカー、Portal・Broker・証明書・本文監査・通知メール送信の各ACAの送信末尾にもDenyを置く。AppGWとPEの送信末尾には置かない。
 
 標準AppGW v2はInternet向け送信包括許可を必要とするため、既定Outbound許可を維持する。
 AppGWの3件の明示送信Allowは通信設計の記録でもあり、これらだけで送信範囲を限定したとは解釈しない。
@@ -337,7 +354,7 @@ DHCP、host time等を通常NSGのAllowへ置き換えない。[非NSG通信と�
 
 初回構築とGateway・Portalの個別配備が完了したら、公開入口を制限する環境ではAzureポータルでApp GatewayサブネットのNSGを開く。受信規則 `allow-client-http-ingress` と `allow-client-https-ingress` の送信元を、環境で許可するIPv4 CIDRに変更する。許可範囲には利用者、配備runner、公開ヘルスを確認する端末の送信元を含める。プロキシやNATを経由する場合は、App Gatewayから見える外向きIPv4アドレスを使う。
 
-基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/14-verify-deployment.md#gatewayとportalの実接続)
+基盤Firewallの公開IPからのHTTPS、`GatewayManager` と `AzureLoadBalancer` の許可を維持する。変更後は許可範囲内外からHTTPとHTTPSの応答を確認し、許可範囲内でPortalのサインインとGatewayのAPI応答を確認する。 [初回構築の受入](../setup/17-verify-deployment.md#gatewayとportalの実接続)
 
 制限後に `azd up` または `azd provision` で共用基盤を再配備すると、現行の固定規則との差を検出して基盤配備前に停止する。再配備が必要な場合は、手動変更の扱いを運用担当者が確認する。
 

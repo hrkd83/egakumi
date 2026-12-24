@@ -1,6 +1,6 @@
 # Windows 管理VMに保守担当者本人で接続する
 
-管理 VM は Windows Server で稼働し、プライベート IP と `AADLoginForWindows` 拡張を使います。独立 VNet の標準経路は、Azure ポータルから Azure Bastion Basic を経由する Microsoft Entra ID の RDP 接続です。会社の承認済みプライベート経路から接続する構成も選べます。 [構築時の接続確認](../setup/05-build-infra.md#管理経路を確認する)
+管理 VM は Windows Server で稼働し、プライベート IP と `AADLoginForWindows` 拡張を使います。独立 VNet の標準経路は、Azure ポータルから Azure Bastion Basic を経由する Microsoft Entra ID の RDP 接続です。会社の承認済みプライベート経路から接続する構成も選べます。 [構築時の接続確認](../setup/06-verify-infra.md#管理経路を確認する)
 
 ## 事前確認
 
@@ -18,20 +18,20 @@
 
 ## 管理 VM から配備する
 
-初回は[第10章の配備端末の準備](../setup/10-prepare-management-vm.md)を済ませます。更新時は次の順で進めます。手元と管理 VM のロックは独立しています。同じ環境への書き込みは一度に一台に絞り、担当を切り替えるときに進行中の操作を確認します。
+初回は[第13章の配備端末の準備](../setup/13-prepare-management-vm.md)を済ませます。更新時は次の順で進めます。手元と管理 VM のロックは独立しています。同じ環境への書き込みは一度に一台に絞り、担当を切り替えるときに進行中の操作を確認します。
 
 | 順序 | 場所 | 作業と確認 |
 | --- | --- | --- |
 | 1 | 手元 | [対象環境と記録](common.md)を照合し、配備するコンポーネント、承認済みのコミット、稼働中の版、復旧に使う記録を確定する。 |
 | 2 | 管理 VM | [本人接続](#付与と接続)を確認し、下記の手順で公開資材を更新する。構築時のチェックアウトと同じ環境の保護記録を使う。 |
-| 3 | 管理 VM | [配備前確認](../setup/10-prepare-management-vm.md#10-4-配備前確認を行う)に従い、VM 内で Azure CLI の本人認証、対象 SQL の Private Endpoint、ODBC Driver 18 と `pyodbc`、対象 DB での `dbo` 接続を確認する。 |
+| 3 | 管理 VM | [配備前確認](../setup/13-prepare-management-vm.md#13-4-配備前確認を行う)に従い、VM 内で Azure CLI の本人認証、対象 SQL の Private Endpoint、ODBC Driver 18 と `pyodbc`、対象 DB での `dbo` 接続を確認する。 |
 | 4 | 管理 VM | [個別配備](deployment.md#同じ環境を更新する)の計画を確認し、同じ対象と引数に `--execute` を追加して一度だけ実行する。Windows では配備用の Python を使う。 |
 | 5 | 管理 VM と Azure | 今回の配備記録と Azure のジョブ・稼働版を照合する。続けて[動作テスト](../testing/integration-tests.md)と[回収](#回収と実環境での確認)を行う。 |
 
 ### 公開資材と保護ファイルの受け渡し
 
 - **公開資材**　検査済みの変更をマージし、VM のリポジトリ直下で `git status --short --untracked-files=all`、`git branch --show-current`、`git remote get-url origin` を確認します。変更がなく、現在のブランチが `main` で `origin` が承認済みの取得元と一致したら `git fetch origin main --no-tags` を実行します。`git rev-parse FETCH_HEAD` と `git rev-parse origin/main` がどちらも予定した完全なコミット ID と一致することを確認します。`git merge --ff-only '<TARGET_COMMIT>'` の `<TARGET_COMMIT>` を照合済みの完全な ID に置き換えて実行し、`git rev-parse HEAD` と作業ツリーを再確認します。違いがあれば変更を残したまま停止します。
-- **保護ファイル**　[第10章の引き継ぎ](../setup/10-prepare-management-vm.md#10-3-配備入力と記録を引き継ぐ)で対象と受け渡し経路を選びます。既存の Portal 認証鍵を使う場合は `state/portal-api-auth-key.json` が必要です。記録がなければ元の端末か保管先で照合し、承認済みの経路で復元します。鍵の再作成や別環境の記録の流用はしません。
+- **保護ファイル**　[第13章の引き継ぎ](../setup/13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)で対象と受け渡し経路を選びます。既存の Portal 認証鍵を使う場合は `state/portal-api-auth-key.json` が必要です。記録がなければ元の端末か保管先で照合し、承認済みの経路で復元します。鍵の再作成や別環境の記録の流用はしません。
 - **Bastion のクリップボード**　公開コミット ID などの短い非秘密テキストに限ります。上部のクリップボードを開き、編集欄に入力して **OK** で確定します。開き直して照合し、VM 内のテキストエディターでも一致を確認します。古い内容が残ったら実行を止めます。配備処理が起動時にクリップボードを読み直す方式は避けます。
 
 ### 配備の起動と分担
@@ -50,10 +50,10 @@
 | --- | --- |
 | Bastion が黒画面、`ConnectionBusy`、`ConnectionUnavailable` | 既存の接続タブと対象 VM の状態を確認する。表示だけの問題は再描画を試す。実行中の接続を残し、重複接続や配備の再実行を避ける。 |
 | 配備前の照合で停止 | 不一致を解消し、計画からやり直す。保護記録やロックファイルを削除して進めない。 |
-| 実行中の切断や SQL の失敗 | 配備履歴と SQL ジョブを照合し、実行中なら待つ。一時権限の回収が未確認なら [Gateway](../setup/12-deploy-gateway.md) または [Portal](../setup/13-deploy-portal.md) の復旧手順を使い、[停止した工程から再開](deployment.md#アプリ配備の途中で失敗した場合)する。 |
+| 実行中の切断や SQL の失敗 | 配備履歴と SQL ジョブを照合し、実行中なら待つ。一時権限の回収が未確認なら [Gateway](../setup/15-deploy-gateway.md) または [Portal](../setup/16-deploy-portal.md) の復旧手順を使い、[停止した工程から再開](deployment.md#アプリ配備の途中で失敗した場合)する。 |
 | 配備終了 | 今回の終了結果・配備記録、必要な SQL 移行と一時権限回収、稼働中のイメージと正常性を照合する。Portal では公開ヘルスと、API 試用が有効な場合は認証ヘルスも確認する。業務 API の試験結果は別に記録する。 |
 
-終了時は[配備記録を保護して引き継ぎ](../setup/10-prepare-management-vm.md#既存の承認済み経路で引き継ぐ)、今回の作業用ウィンドウを閉じます。一時ファイルの場所とハッシュ、Run Command の対象と名前を照合し、今回作成したものだけを回収します。使用中のため残ったものは保護された作業記録に残し、使用終了後に再確認します。
+終了時は[配備記録を保護して引き継ぎ](../setup/13-prepare-management-vm.md#既存の承認済み経路で引き継ぐ)、今回の作業用ウィンドウを閉じます。一時ファイルの場所とハッシュ、Run Command の対象と名前を照合し、今回作成したものだけを回収します。使用中のため残ったものは保護された作業記録に残し、使用終了後に再確認します。
 
 ## 回収と実環境での確認
 

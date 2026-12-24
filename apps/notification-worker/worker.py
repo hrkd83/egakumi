@@ -1,6 +1,5 @@
 """One bounded, managed-identity execution of the Japanese monitoring job."""
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -13,8 +12,9 @@ from uuid import UUID
 
 sys.dont_write_bytecode = True
 
-from firewall_ca_shared import AzureHttp, BlobState, STORAGE_AUDIENCE, authorization
-from delivery import PROFILES, plan
+from firewall_ca_shared import BlobState, STORAGE_AUDIENCE, authorization
+from delivery import enqueue, plan, publish, record
+import mailer
 import activity
 import certificates
 import platform_health
@@ -24,25 +24,18 @@ ARM = "https://management.azure.com"
 API = ARM + "/"
 
 
-class Client:
+class Client(mailer.Identity):
+    audiences = (API, STORAGE_AUDIENCE)
+
     def __init__(self, env):
-        self.current = datetime.now(timezone.utc)
-        self.http, self.tokens = AzureHttp(), {}
+        super().__init__(env)
         self.subscription = str(UUID(env["NOTIFICATION_SUBSCRIPTION_ID"]))
         self.group = env["NOTIFICATION_RESOURCE_GROUP"]
         self.stem = env["NOTIFICATION_STEM"]
-        self.profile = env["NOTIFICATION_PROFILE"]
         self.workspace = env["NOTIFICATION_WORKSPACE_ID"]
         self.targets = json.loads(env["NOTIFICATION_TARGETS"])
-        self.identifier = str(UUID(env["AZURE_CLIENT_ID"]))
-        self.identity = env["IDENTITY_ENDPOINT"]
-        self.header = env["IDENTITY_HEADER"]
-        self.enabled = env["NOTIFICATION_ENABLED"]
-        endpoint = urlsplit(self.identity)
-        if (self.enabled != "false" or self.profile not in PROFILES
-                or endpoint.scheme != "http" or endpoint.query or endpoint.fragment or endpoint.username
-                or endpoint.password or not endpoint.path or not self.header
-                or (endpoint.hostname != "localhost" and not ipaddress.ip_address(endpoint.hostname).is_loopback)
+        if ((env.get("NOTIFICATION_MODE", "trial"), env["NOTIFICATION_ENABLED"]) not in
+                (("trial", "false"), ("monitor", "true"))
                 or not re.fullmatch(r"[a-z0-9-]{1,64}", self.stem)
                 or not re.fullmatch(r"[a-zA-Z0-9_.-]+", self.group)):
             raise ValueError("Unexpected delivery configuration")
@@ -60,18 +53,6 @@ class Client:
     def in_scope(self, path):
         return (path.lower().startswith("/subscriptions/" + self.subscription + "/resourcegroups/")
                 and re.fullmatch(r"/[a-zA-Z0-9_.()/\-]+", path) and ".." not in path and "//" not in path)
-
-    def token(self, audience):
-        if audience not in (API, STORAGE_AUDIENCE):
-            raise ValueError("Unexpected audience")
-        if audience not in self.tokens:
-            query = urlencode({"resource": audience, "client_id": self.identifier, "api-version": "2019-08-01"})
-            code, _, raw = self.http.request("GET", self.identity + "?" + query,
-                                            headers={"X-IDENTITY-HEADER": self.header}, timeout=6)
-            if code != 200:
-                raise RuntimeError("Identity unavailable")
-            self.tokens[audience] = json.loads(raw)["access_token"]
-        return self.tokens[audience]
 
     def request(self, url, audience, body=None):
         if audience != API or not url.startswith(API):
@@ -150,7 +131,7 @@ def collect(client, state):
     events, daily, errors = [], None, []
     for module in (certificates, platform_health, activity):
         try:
-            options = {"failures": errors} if module is platform_health else {}
+            options = {"failures": errors} if module in (platform_health, activity) else {}
             result = module.evaluate(client, state.setdefault(module.__name__, {}), client.current, **options)
             if module is certificates:
                 result, daily = result
@@ -158,14 +139,45 @@ def collect(client, state):
         except Exception:
             errors.append(module.__name__)
             if module is certificates:
-                daily = ("確認不能", "証明書の期限と更新状況を取得できません。監視ジョブとログ経路をご確認ください。")
+                daily = certificates.UNAVAILABLE
     return events, daily, errors
 
 
+def _queue(env, identity):
+    url = env["NOTIFICATION_OUTBOX_URL"]
+    probe = env["NOTIFICATION_MODE"] == "probe" or getattr(identity, "probe_only", False) is True
+    container = "notification-probe" if probe else "notification-outbox"
+    endpoint = urlsplit(url)
+    if (not re.fullmatch(r"[a-z0-9]{3,24}\.blob\.core\.windows\.net", endpoint.netloc)
+            or url != f"https://{endpoint.netloc}/{container}/queue.json"):
+        raise ValueError("Unexpected handoff URL")
+    return BlobState(url, token=lambda: identity.token(STORAGE_AUDIENCE))
+
+
 def run(env):
+    mode = env.get("NOTIFICATION_MODE", "trial")
+    if mode in ("send", "probe"):
+        if env["NOTIFICATION_ENABLED"] != "true":
+            raise ValueError("Disabled delivery mode")
+        if mode == "send":
+            sender = mailer.Sender(env)
+            mailer.drain(_queue(env, sender), sender)
+        else:
+            identity = mailer.Identity(env)
+            enqueue(_queue(env, identity), identity.profile,
+                    [record(int(identity.current.timestamp()), "probe")], single_probe=True)
+            print("notification-worker:probe-queued", flush=True)
+        return
     client = Client(env)
-    store = BlobState(env["NOTIFICATION_STATE_URL"], token=lambda: client.token(STORAGE_AUDIENCE))
-    # Rehearse with an ephemeral state. Never advance the production outbox or mark a message sent.
+    url = env["NOTIFICATION_STATE_URL"]
+    store = BlobState(url, token=lambda: client.token(STORAGE_AUDIENCE))
+    if mode == "monitor":
+        outbox = _queue(env, client)
+        if url.removesuffix("/notifications/state.json") + "/notification-outbox/queue.json" != env["NOTIFICATION_OUTBOX_URL"]:
+            raise ValueError("Unexpected observation store")
+        publish(store, outbox, client, collect)
+        return
+    # The default rehearsal is read-only. It never touches the delivery queue.
     store.read(missing_ok=True)
     signals, daily, failures = collect(client, {})
     plan({}, client.profile, client.current, signals, daily)
@@ -174,9 +186,10 @@ def run(env):
 
 
 if __name__ == "__main__":
+    job = "notification-sender" if os.environ.get("NOTIFICATION_MODE") == "send" else "notification-worker"
     try:
         run(os.environ)
     except Exception:
-        print("notification-worker:failed", flush=True)
+        print(job + ":failed", flush=True)
         raise SystemExit(1) from None
-    print("notification-worker:healthy", flush=True)
+    print(job + ":healthy", flush=True)

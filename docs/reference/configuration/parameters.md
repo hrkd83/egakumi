@@ -29,6 +29,7 @@
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
+| `network.subnetPrefixes.mail` | `probe`、`standby`、`live` で指定可能。VNet内の未使用の `/27` | 送信専用の `NotificationSenderSubnet`。省略時は空き範囲から自動割り当て |
 | `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
 | `services.publisherName` | 独立した架空例`Example Corporation` | API提供組織・部門・運用チームの表示名 |
 | `services.publisherEmail` | `example.com`の架空メール | APIM発行者連絡先 |
@@ -41,10 +42,11 @@
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
 | `management.rdpSourceCidrs` | `private` は既存踏み台の承認済みIPv4 CIDR、`bastion` は空配列 | Windows管理VMへのRDP送信元 |
-| `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitor通知先 |
-| `monitoring.notificationSettings.phase` | 初回は `prepare` | 通知用の構築段階。DNS検証後に `link`、送信を伴わない試行時に `job` へ進める |
+| `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitorの通知先と日本語メールの宛先（1件目はTo、2件目以降はBcc） |
+| `monitoring.notificationSettings.phase` | 初回は `prepare` | [DNS検証](../../setup/07-notification-dns.md)後に `link` で接続し、[配備手順](../../setup/08-notification-delivery.md)の `probe` で試験、`standby` で手動待機、アプリ受入後に `live` で定期配信。`job` は[送信を伴わない独立した試行](../../setup/04-params.md#日本語の監視メールの構築入力を設定する)専用 |
 | `monitoring.notificationSettings.dataLocation` | 公開例は `Japan` | 両サービス共通のデータ保管地域 |
 | `monitoring.notificationSettings.domainName` | GatewayとPortalの共通の親ドメインに `alerts.` を付けたFQDN | 通知専用の送信ドメイン |
+| `monitoring.notificationSettings.imageDigest` | `job`、`probe`、`standby`、`live` で必須 | 非公開ACRの通知用イメージと照合したダイジェスト |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
@@ -65,7 +67,15 @@
 | `stg` | `prepare` | `Japan` | `alerts.stg.example.com` |
 | `dev` | `prepare` | `Japan` | `alerts.dev.example.com` |
 
-`senderUsername` の既定は `DoNotReply`、`imageDigest` は `job` で必須です。既存のparamsに `monitoring.notificationSettings` がない場合は、移行時に手動で追記するまで通知用の追加資源を作成しません。
+`senderUsername` の既定は `DoNotReply`、`imageDigest` は `job`、`probe`、`standby`、`live` で必須です。既存のparamsに `monitoring.notificationSettings` がない場合は、移行時に手動で追記するまで通知用の追加資源を作成しません。
+
+<a id="notification-addresses"></a>
+
+### 日本語メールの宛先
+
+`probe`、`standby`、`live` での `monitoring.operatorEmailAddresses` は、ToとBccを合わせて1～50件、各254文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。入力順は維持されます。
+
+表示名や空白を付けず、メールアドレスだけを指定します。`@` の前は半角英数字と `_`、`+`、`%`、`-` を使い、途中はピリオド1個で区切れます。ドメインにはピリオドが必要です。各ラベルは半角英数字とハイフンで1～63文字、先頭と末尾は半角英数字です。架空の入力例は `ops+alerts@example.com` です。
 
 ## 通知用のサービス名
 
@@ -134,7 +144,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 5 | `inspection` | `10.40.4.0/27` | `FirewallCaJobSubnet` |
 | 5 | `build` | `10.40.4.32/27` | `BuildWorkerSubnet` |
 
-各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
+送信環境を配備する `probe`、`standby`、`live` では、上表に加えて `mail`（`NotificationSenderSubnet`）用の `/27` を確保します。各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
 標準構成の `azd up` は、次の内部ACA環境をそれぞれ専用の委任サブネットに作成します。`<stem>` は `<environmentName>-<productName>` です。
 
@@ -146,6 +156,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
 | 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
+| 通知メール送信（`probe`、`standby`、`live`） | `cae-<stem>-mail` | `NotificationSenderSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
@@ -321,6 +332,15 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
 | `email-<stem>-<suffix>` | 通知専用の Email Communication Services | `rg-<stem>-monitor` |
 | `acs-<stem>-<suffix>` | 通知専用の Azure Communication Services | `rg-<stem>-monitor` |
+| `ag-<stem>-notification-health` | 通知ジョブの死活監視用の独立した標準メール | `rg-<stem>-monitor` |
+| `job-<stem>-notify` | 通知の判定・文面の試行または定期監視 | `rg-<stem>-svc` |
+| `job-<stem>-probe` | 手動試験専用のメール登録 | `rg-<stem>-svc` |
+| `job-<stem>-mail` | 通知メールの送信 | `rg-<stem>-svc` |
+| `id-<stem>-notify` | 監視ジョブ用マネージドID | `rg-<stem>-monitor` |
+| `id-<stem>-notify-probe` | 試験メールの登録専用マネージドID | `rg-<stem>-monitor` |
+| `id-<stem>-notify-send` | メール送信用マネージドID | `rg-<stem>-monitor` |
+| `id-<stem>-notify-pull` | 監視ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
+| `id-<stem>-mail-pull` | 試験登録・送信ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
 | `ag-<stem>-ops` | 運用アラートの通知先 | `rg-<stem>-monitor` |
 | `ag-<stem>-cert` | 証明書アラートの通知先 | `rg-<stem>-monitor` |
 | `export-<stem>-audit` | Log Analytics監査ログの長期保管向け転送設定 | `rg-<stem>-monitor` |

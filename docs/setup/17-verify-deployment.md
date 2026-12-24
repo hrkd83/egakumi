@@ -1,10 +1,10 @@
-# 14. 初回構築の受入を確認する
+# 17. 初回構築の受入を確認する
 
-前：[13. Portalを配備](13-deploy-portal.md) · [README](../../README.md)
+前：[16. Portalを配備](16-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[4アプリのフェデレーション資格情報の照合](09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](11-deploy-foundry.md)、[Gateway配備](12-deploy-gateway.md)、[Portal配備](13-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[通知メールの手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
-公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](10-prepare-management-vm.md)
+公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](13-prepare-management-vm.md)
 
 ## 配備結果・公開DNS・TLS
 
@@ -57,7 +57,7 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 | Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。App Gatewayの証明書参照が公開TLS用Vaultを指していることも確認する。 |
 | 通常HTTP・長時間SSE | 代表 API で合成入力と実際に返った JSON を記録する。SSE を公開している場合は、標準 HTTPS 443 の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |
 | Event Hubsから監査Blobへの保存 | 一時付与のStorage権限を回収した状態で、Event Hubs Captureが`plat`の`gateway-audit-payload`へAvroを書き込み、索引Jobの結果から対象Blobを特定できる。APIM・App Gatewayの相関情報と監査 ID を照合し、合成 JSON の入出力を読み戻す。SSE を公開している場合は、配信の内容・連番・終端も読み戻す。合成の資格情報が保管内容や監視ログに残らず、対象プロファイルの保持設定が適用されている。 |
-| 同じ環境での再開 | [基盤構築の再開手順](05-build-infra.md#本文監査の初回構築)に沿って配備し、既存のPE、Vault、APIMの参照と公開HTTPSを維持できる。既存のSecretを使う再実行で不要なSecretの版を作成しない。 |
+| 同じ環境での再開 | [基盤構築の再開手順](06-verify-infra.md#失敗した場合)に沿って配備し、既存のPE、Vault、APIMの参照と公開HTTPSを維持できる。既存のSecretを使う再実行で不要なSecretの版を作成しない。 |
 
 本文と接続の保護証跡は`.local/<environment>/evidence/`へ保存します。試験本文には合成データを使います。 [ネットワークの受入条件](../testing/network-security-validation.md#実環境の受入確認) · [本文監査の受入条件](../reference/audit/gateway-payload-audit-design.md#受入条件)
 
@@ -86,11 +86,17 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 
 ## 監視・保守の受入
 
-- 通知先を使う場合は初回確認とテスト通知の受信を確認します。証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
+- [第06章のAzure Monitor標準メール](06-verify-infra.md#verify-infra)と[第08章の日本語の試験メール](08-notification-delivery.md#notification-probe)の受信結果をそれぞれ照合します。証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
+
+## 日本語の定期配信に切り替える
+
+1. GatewayとPortalの受入確認を終えたら、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)の結果を照合します。試験メールの再送は不要です。
+2. [第08章の定期配信の開始手順](08-notification-delivery.md#notification-live)に戻り、対応する標準ルールの切替と日本語の定期配信の開始を同時に行います。[独立した死活監視などの標準メール](../operations/japanese-monitoring.md#二重送信の防止)は維持します。
+3. この章に戻り、更新後の `params.local.json` と `state/latest.json`、Azure上の対象と稼働状況を照合します。切替結果と未確認事項を `.local/<environment>/evidence/17/` に記録し、[構築記録の保管](#構築記録を保管する)へ進みます。
 
 ## 構築記録を保管する
 
-構築の最後に、**ローカルPCと管理VMの両方**で作成した `.local/<environment>/` の記録を確認し、両端末を失っても復元できる保管先に保存します。Gitからクローンし直してもこれらの記録は戻りません。管理VMで作成した記録は、[第10章の手順](10-prepare-management-vm.md#10-3-配備入力と記録を引き継ぐ)で一時権限の回収前に確保します。
+構築の最後に、**ローカルPCと管理VMの両方**で作成した `.local/<environment>/` の記録を確認し、両端末を失っても復元できる保管先に保存します。Gitからクローンし直してもこれらの記録は戻りません。管理VMで作成した記録は、[第13章の手順](13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)で一時権限の回収前に確保します。
 
 1. **両端末の記録を照合します。** 配備と記録の更新が終わったことを確認し、テナント、サブスクリプション、配備先を照合します。同名のファイルで内容が異なる場合は両方を残し、配備履歴と稼働中のリソースから現行版を特定します。更新日時だけで上書きしません。
 2. **保管するファイルを選びます。** 次の表に沿って、環境ごとに承認済みの経路で個別に保管します。`.local/` 全体の同期・一括転送は行いません。
@@ -108,7 +114,7 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 
 配備記録の保管先の例です。専用ストレージアカウントのパブリックネットワークアクセスを無効にし、管理VMから Private Endpoint 経由で接続します。Microsoft Entra ID と Azure RBAC を使い、参照に必要な読み取り権限を対象環境のコンテナーに限定します。書き込みは保管を担当する人に限り、上位のスコープから余分な権限を継承していないことも確認します。
 
-配備記録のコンテナーには秘密入力や未確認のログを置きません。再配備時は必要なファイルだけを選び、[第10章の手順](10-prepare-management-vm.md#10-3-配備入力と記録を引き継ぐ)に従って管理VMの同じ環境の保護領域へ戻します。
+配備記録のコンテナーには秘密入力や未確認のログを置きません。再配備時は必要なファイルだけを選び、[第13章の手順](13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)に従って管理VMの同じ環境の保護領域へ戻します。
 
 ## 構築後の運用へ進む
 
