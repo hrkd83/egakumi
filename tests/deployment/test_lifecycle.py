@@ -648,6 +648,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.complete_nsg.assert_not_called()
 
     def test_new_build_and_https_reup_check_backend_before_staging_and_core_inputs(self):
+        notification_check = self.enterContext(mock.patch("deployment.helpers.notification_preflight.verify"))
         for existing in (False, True):
             events = []
             if existing:
@@ -680,8 +681,10 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.assertEqual(json.loads(self.paths.parameters.read_text(encoding="utf-8"))['parameters']['phase']['value'], 'core')
             self.assertFalse(transport.mutations())
             self.assertEqual(transport.responses, [])
+            self.assertEqual(notification_check.call_count, int(existing))
 
     def test_backend_tls_drift_stops_preprovision_without_changing_core_state(self):
+        self.enterContext(mock.patch("deployment.helpers.notification_preflight.verify"))
         lifecycle.protected_json(self.paths.parameters, {'parameters': 'PRIVATE_INPUT_FIXTURE'})
         prior = lifecycle._save_deployment_state(self.config, self.outputs())
         self.backend_tls_gate.side_effect = ValueError('Backend TLS verification failed')

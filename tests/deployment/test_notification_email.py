@@ -22,26 +22,39 @@ class EmailExpression(PolicyExpression):
 class NotificationEmailTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.template = compile_bicep('infra/modules/monitoring/notification-email.bicep')
+        cls.prepare = compile_bicep('infra/modules/monitoring/notification-email.bicep')
+        cls.link = compile_bicep('infra/modules/monitoring/notification-email-link.bicep')
 
     def setUp(self):
         self.states = {name: {'status': 'Verified'} for name in ('Domain', 'SPF', 'DKIM', 'DKIM2')}
         self.domain = {'domainManagement': 'CustomerManaged', 'verificationStates': self.states}
-        self.references = {'registeredEmail': {'dataLocation': 'Japan'}, 'registeredDomain': self.domain}
+        self.references = {
+            ('Microsoft.Communication/emailServices', 'email-example'): {'dataLocation': 'Japan'},
+            ('Microsoft.Communication/emailServices/domains', 'email-example', 'alerts.example.com'): self.domain,
+        }
 
-    def render(self, **values):
-        params = {k: v['defaultValue'] for k, v in self.template['parameters'].items() if 'defaultValue' in v}
+    def render(self, phase='prepare', **values):
+        template = {'prepare': self.prepare, 'link': self.link}[phase]
+        params = {k: v['defaultValue'] for k, v in template['parameters'].items() if 'defaultValue' in v}
         params.update(emailServiceName='email-example', communicationServiceName='acs-example',
                       dataLocation='Japan', domainName='alerts.example.com')
         params.update(values)
-        reader = EmailExpression('[true()]', self.template.get('variables', {}))
+        reader = EmailExpression('[true()]', template.get('variables', {}))
         return {r['type'].split('/', 1)[1]: reader.resolve(r, params)
-                for r in template_resources(self.template)
+                for r in template_resources(template)
                 if not r.get('existing') and reader.resolve(r.get('condition', True), params)}
 
+    def test_only_prepare_defines_the_service_and_domain_once(self):
+        for phase, template in [('prepare', self.prepare), ('link', self.link)]:
+            with self.subTest(phase=phase):
+                self.assertFalse(template.get('outputs'))
+                for kind in ('emailServices', 'emailServices/domains'):
+                    # ARM は existing 宣言も含め、条件評価の前に同じ ID の重複を拒否する。
+                    definitions = [r for r in template_resources(template)
+                                   if r['type'] == 'Microsoft.Communication/' + kind]
+                    self.assertEqual(len(definitions), 1 if phase == 'prepare' else 0)
+
     def test_prepare_only_registers_the_customer_domain(self):
-        self.assertFalse(self.template.get('outputs'))
-        self.assertEqual(set(self.template['parameters']['phase']['allowedValues']), {'prepare', 'link'})
         resources = self.render(__references={})
         self.assertEqual(set(resources), {'emailServices', 'emailServices/domains'})
         domain = resources['emailServices/domains']
@@ -77,11 +90,12 @@ class NotificationEmailTests(unittest.TestCase):
         self.assertEqual(mail['properties']['linkedDomains'],
                          [('Microsoft.Communication/emailServices/domains', 'email-example', 'alerts.example.com')])
         self.assertTrue(mail['properties']['disableLocalAuth'])
-        self.assertEqual(self.template['parameters']['senderUsername']['defaultValue'], 'DoNotReply')
+        self.assertEqual(self.link['parameters']['senderUsername']['defaultValue'], 'DoNotReply')
 
     def test_additional_sender_requires_successful_link(self):
         resources = self.render(phase='link', senderUsername='ops', __references=self.references)
         sender = resources['emailServices/domains/senderUsernames']
         self.assertEqual(sender['name'], 'email-example/alerts.example.com/ops')
         self.assertEqual(sender['properties']['username'], 'ops')
-        self.assertIn('mail', sender['dependsOn'])
+        self.assertEqual(sender['dependsOn'],
+                         [('Microsoft.Communication/communicationServices', 'acs-example')])

@@ -129,6 +129,6 @@ az role assignment create \
 
 UAMIの完全なリソースIDとプリンシパルID、検証専用ゾーンへのロール割り当ての確認結果を保護記録に保存します。
 
-日本語の監視通知のためにDNS用UAMIの権限を追加する必要はありません。送信ドメインのDNSレコードは[第05章の5-6](05-build-infra.md#notification-dns)で公開ゾーンの管理者が登録します。通知には専用のマネージドIDを使い、通知用のEntraアプリ登録は追加しません。
+日本語の監視通知のためにDNS用UAMIの権限を追加する必要はありません。送信ドメインのDNSレコードは[第07章](07-notification-dns.md)で公開ゾーンの管理者が登録します。通知には専用のマネージドIDを使い、通知用のEntraアプリ登録は追加しません。
 
 [ユーザー割り当てIDの作成](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/manage-user-assigned-managed-identities-azure-portal)

@@ -28,6 +28,8 @@ param resourceGroupIds array
 param operatorEmailAddresses array
 @description('クエリによるログアラートを有効にするか。評価時の追加費用にも関わります。')
 param enableLogAlerts bool = false
+@description('日本語の定期監視・送信を配備した場合だけ、同じ事象の標準メールを外します。')
+param notificationLive bool = false
 @description('APIM の SKU。Premium は本番構成、Developer は SLA のない検証向け構成です。')
 param apimSkuName string = 'Premium'
 @description('Application Insights の24時間取り込み量を警告する GB 閾値。')
@@ -203,6 +205,12 @@ var metricDefinitions = concat(metrics, auditCollectorMetrics, captureBacklogMet
   dimensions: [{ name: 'Location', operator: 'Include', values: ['*'] }]
 }] : [])
 
+// ジョブが扱うものだけを明示。規則自体と標準の通知先は残し、増分配備で接続を切り替える。
+var workerMetrics = concat([
+  'law-export-failed', 'agw-no-healthy-backend', 'agw-unhealthy-backend'
+  'firewall-unavailable', 'firewall-unhealthy', 'apim-capacity-high', 'payload-capture-backlog'
+], map(auditCollectorMetrics, item => item.key))
+
 // 数値指標の閾値を監視し、障害や負荷上昇を通知します。
 resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for definition in metricDefinitions: {
   name: 'ma-${resourceStem}-${definition.key}'
@@ -231,7 +239,7 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
         dimensions: definition.dimensions
       }]
     }
-    actions: [{ actionGroupId: actionGroup.id }]
+    actions: notificationLive && contains(workerMetrics, definition.key) ? [] : [{ actionGroupId: actionGroup.id }]
   }
 }]
 
@@ -364,6 +372,14 @@ var queryDefinitions = concat(baseQueryDefinitions, payloadAuditQueries, certifi
     severity: 2
   }
 ] : [])
+// AppGenAIContent を含む24時間の固定しきい値は、ジョブの日次上限推計と別の監視。
+var workerQueries = [
+  'audit-write-failed', 'api-failure-rate', 'apim-gateway-logs-missing'
+  'payload-audit-loss', 'payload-capture-stalled', 'payload-capture-delayed', 'payload-capture-failed'
+  'payload-audit-gap', 'payload-index-stale', 'payload-index-failed'
+  'certificate-worker-failed', 'certificate-worker-stale', 'certificate-expiry-near'
+]
+
 // ログの条件に合う事象を定期評価。実行 ID を使ってクエリを認証します。
 resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for definition in queryDefinitions: {
   name: 'la-${resourceStem}-${definition.key}'
@@ -393,7 +409,9 @@ resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for de
         failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
       }, empty(definition.measure) ? {} : { metricMeasureColumn: definition.measure })]
     }
-    actions: { actionGroups: [actionGroup.id] }
+    actions: {
+      actionGroups: notificationLive && contains(workerQueries, definition.key) ? [] : [actionGroup.id]
+    }
   }
 }]
 
@@ -413,6 +431,13 @@ var terminalAdministrative = [
   { field: 'category', equals: 'Administrative' }
   { anyOf: [{ field: 'status', equals: 'Succeeded' }, { field: 'status', equals: 'Failed' }] }
 ]
+var failedAdministrative = [
+  { field: 'category', equals: 'Administrative' }
+  { field: 'status', equals: 'Failed' }
+]
+// 配信開始前は転送の停止・公開範囲の変更などの成功も標準メールで受ける。
+// 配信開始後は成功した変更をジョブが判定し、操作失敗を標準メールに残す。
+var protectedAdministrative = notificationLive ? failedAdministrative : terminalAdministrative
 var pipelineOperations = [
   { key: 'diagnostic-write', operationName: 'Microsoft.Insights/diagnosticSettings/write' }
   { key: 'diagnostic-delete', operationName: 'Microsoft.Insights/diagnosticSettings/delete' }
@@ -420,13 +445,16 @@ var pipelineOperations = [
   { key: 'export-delete', operationName: 'Microsoft.OperationalInsights/workspaces/dataexports/delete' }
 ]
 // サブスクリプション全体の Administrative 通知は、操作名を allOf の直下で限定します。
-// 操作ごとに分けることで、成功した変更と失敗した変更の両方を残し、条件の曖昧な広域通知を避けます。
+// 診断設定の削除は AzureActivity への転送自体を止め得るので、常に独立した標準通知を残す。
 // 公式の Administrative テンプレートと同じ operationName equals の構造を使います。
 // https://learn.microsoft.com/azure/azure-monitor/alerts/resource-manager-alerts-activity-log
 var pipelineActivityDefinitions = [for operation in pipelineOperations: {
   key: 'audit-pipeline-changed-${operation.key}'
   scopes: [subscription().id]
-  conditions: concat(terminalAdministrative, [{ field: 'operationName', equals: operation.operationName }])
+  conditions: concat(
+    operation.key == 'diagnostic-delete' ? terminalAdministrative : protectedAdministrative,
+    [{ field: 'operationName', equals: operation.operationName }]
+  )
 }]
 var networkOperations = [
   'Microsoft.Network/virtualNetworks/write', 'Microsoft.Network/virtualNetworks/delete'
@@ -443,18 +471,18 @@ var activityDefinitions = concat([
   {
     key: 'audit-storage-changed'
     scopes: map(auditCollectorKeys, key => storage[key].id)
-    conditions: terminalAdministrative
+    conditions: notificationLive ? concat(failedAdministrative, [{ field: 'resourceProvider', equals: 'Microsoft.Storage' }]) : terminalAdministrative
   }
 ], pipelineActivityDefinitions, [
   {
     key: 'network-config-changed'
     scopes: networkResourceIds
-    conditions: concat(terminalAdministrative, [{ anyOf: map(networkOperations, operation => { field: 'operationName', equals: operation }) }])
+    conditions: concat(protectedAdministrative, [{ anyOf: map(networkOperations, operation => { field: 'operationName', equals: operation }) }])
   }
   {
     key: 'access-changed'
     scopes: resourceGroupIds
-    conditions: concat(terminalAdministrative, [{ anyOf: [
+    conditions: concat(protectedAdministrative, [{ anyOf: [
       { field: 'operationName', equals: 'Microsoft.Authorization/roleAssignments/write' }
       { field: 'operationName', equals: 'Microsoft.Authorization/roleAssignments/delete' }
     ] }])
@@ -486,6 +514,10 @@ resource activityAlerts 'Microsoft.Insights/activityLogAlerts@2020-10-01' = [for
     enabled: true
     scopes: definition.scopes
     condition: { allOf: definition.conditions }
-    actions: { actionGroups: [{ actionGroupId: actionGroup.id }] }
+    actions: {
+      actionGroups: notificationLive && contains(['resource-health', 'service-health'], definition.key)
+        ? []
+        : [{ actionGroupId: actionGroup.id }]
+    }
   }
 }]

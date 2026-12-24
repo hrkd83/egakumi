@@ -18,6 +18,13 @@ class MaterialExpression(PolicyExpression):
         tree = self.tree if tree is None else tree
         if tree[0] == "call":
             _, name, arguments = tree
+            if name == "skip":
+                text, count = [self.evaluate(parameters, index, item, bindings) for item in arguments]
+                return text[count:]
+            if name == "subscription":
+                return {"subscriptionId": "<AZURE_SUBSCRIPTION_ID>"}
+            if name == "extensionResourceId":
+                return "/".join(self.evaluate(parameters, index, item, bindings) for item in arguments)
             if name == "fail":
                 raise ValueError(self.evaluate(parameters, index, arguments[0], bindings))
             if name in {"shallowMerge", "toLower", "concat", "resourceId", "subscriptionResourceId"}:
@@ -198,6 +205,24 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             roles.setdefault(item["principalId"], set()).add(item["roleDefinitionId"].split("/")[-1])
         self.assertEqual(roles, expected)
 
+    def test_notification_targets_use_subscription_and_owning_resource_group(self):
+        template = self.templates["main"]
+        runtime, = [item for item in resources(template)
+                    if item["type"] == "Microsoft.Resources/deployments" and "notification-runtime" in item["name"]]
+        targets = runtime["properties"]["parameters"]["targets"]["value"]
+        # サブスクリプション配備の resourceId は第1引数をサブスクリプションIDとして扱う。
+        for key, group, resource_type, name in (
+            ("gateway", "nw", "Microsoft.Network/applicationGateways", "agw-{0}"),
+            ("firewallEnvironment", "svc", "Microsoft.App/managedEnvironments", "cae-{0}-firewall-ca"),
+        ):
+            with self.subTest(target=key):
+                self.assertIn(
+                    f"'{key}', resourceId(subscription().subscriptionId, "
+                    f"format('rg-{{0}}-{group}', variables('stem')), "
+                    f"'{resource_type}', format('{name}', variables('stem')))",
+                    targets,
+                )
+
     def test_manual_maintenance_exposes_scopes_without_assigning_audit_reader_to_vm(self):
         template = self.templates["main"]
         supplied = template["outputs"]["ingressMonitoringPlan"]["value"]
@@ -222,39 +247,63 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertRegex(tls, r"'environmentId', reference\(.*?-certificate-environment'.*?\)\.outputs\.id\.value")
         self.assertIn("'jobName', variables('certificateJobName')", tls)
 
-    def test_notification_rehearsal_preserves_standard_mail_and_keeps_settings_secure(self):
+    def test_notification_phases_require_explicit_images_and_keep_settings_secure(self):
         template = self.templates["main"]
         self.assertEqual(template["parameters"]["notificationSettings"]["type"], "secureObject")
         params = {"configuration": {"monitoring": {"enableLogAlerts": True}}, "notificationSettings": {}}
         stage_expr = "[variables('notificationPhase')]"
         with self.assertRaisesRegex(ValueError, "notification phase"):
             expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "unknown"}})
-        for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"}):
-            with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
-                expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "job", **partial}})
+        for stage in ("job", "probe", "standby", "live"):
+            for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"},
+                            {"imageDigest": "sha256:" + "z" * 64}):
+                with self.subTest(stage=stage, partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
+                    expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": stage, **partial}})
         groups = [r for r in resources(self.templates["monitoring"]) if r["type"] == "Microsoft.Insights/actionGroups"]
         self.assertTrue(groups)
         for group in groups:
             self.assertIs(group["properties"]["enabled"], True)
         runtime, = [r for r in resources(template) if "-notification-runtime'" in r.get("name", "")]
         for phase in ("monitoring", "core"):
-            for stage in ("", "prepare", "link", "job"):
+            for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
                 with self.subTest(phase=phase, stage=stage):
                     settings = {"phase": stage} if stage else {}
-                    if stage == "job":
+                    if stage in ("job", "probe", "standby", "live"):
                         settings["imageDigest"] = "sha256:" + "a" * 64
                     data = {**params, "phase": phase, "notificationSettings": settings}
                     self.assertEqual(expression(template).resolve(stage_expr, data), stage)
                     self.assertIs(expression(template).resolve(runtime["condition"], data),
-                                  phase == "core" and stage in ("prepare", "link", "job"))
+                                  phase == "core" and bool(stage))
         args = runtime["properties"]["parameters"]
         self.assertEqual(args["settings"]["value"], "[parameters('notificationSettings')]")
         self.assertEqual(args["contact"]["value"], "[parameters('certificateNotificationContact')]")
         self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
-        params["notificationSettings"] = {"phase": "job", "imageDigest": "sha256:" + "a" * 64}
         params["configuration"]["monitoring"]["enableLogAlerts"] = False
-        with self.assertRaisesRegex(ValueError, "notification job"):
-            expression(template).resolve(stage_expr, params)
+        for stage in ("job", "probe", "standby", "live"):
+            params["notificationSettings"] = {"phase": stage, "imageDigest": "sha256:" + "a" * 64}
+            if stage in ("job", "live"):
+                with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "log monitoring"):
+                    expression(template).resolve(stage_expr, params)
+            else:
+                self.assertEqual(expression(template).resolve(stage_expr, params), stage)
+
+    def test_notification_mail_routing_is_scoped_to_delivery_phases(self):
+        main = self.templates["main"]
+        network, = [r["properties"] for r in resources(main) if "-certificate-network'" in r.get("name", "")]
+        runtime, = [r["properties"] for r in resources(main) if "-notification-runtime'" in r.get("name", "")]
+        deployment = "/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-dev-example-nw/Microsoft.Resources/deployments/dev-example-network"
+        for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
+            with self.subTest(stage=stage):
+                mail = stage in ("probe", "standby", "live")
+                values = {
+                    "configuration": {"environmentName": "dev", "productName": "example", "monitoring": {"enableLogAlerts": True}},
+                    "notificationSettings": {"phase": stage, "imageDigest": "sha256:" + "1" * 64} if stage else {},
+                    "__references": {deployment: {"outputs": {"subnetIds": {"value": {"mail": "mail-subnet"}}}}} if mail else {},
+                }
+                self.assertEqual(expression(main).resolve(runtime["parameters"]["senderSubnetId"], values),
+                                 {"value": "mail-subnet" if mail else ""})
+                self.assertEqual(expression(main).resolve(network["parameters"]["notificationMonitoringGroup"], values),
+                                 {"value": "rg-dev-example-monitor" if mail else ""})
 
     def test_notification_job_checks_only_gateway_and_portal_tls_including_rehearsal(self):
         main = self.templates["main"]
@@ -271,7 +320,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             })
 
         standard = render([])
-        for phase in ("", "prepare", "link", "job"):
+        for phase in ("", "prepare", "link", "job", "probe", "standby", "live"):
             with self.subTest(phase=phase):
                 inputs = {
                     "configuration": {"gateway": {"publicHostName": domains[0]}, "portal": {"publicHostName": domains[1]},
@@ -283,7 +332,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                     "name": "allow-notification-tls-check", "ruleType": "ApplicationRule", "terminateTLS": False,
                     "sourceAddresses": ["sample-source"], "protocols": [{"protocolType": "Https", "port": 443}],
                     "targetFqdns": domains,
-                }] if phase == "job" else [])
+                }] if phase in ("job", "live") else [])
                 self.assertEqual(render(hosts), expected)
         for invalid in ([domains[0]], [domains[0], domains[0]], ["*.example.com", domains[1]],
                         [domains[0], "https://portal.example.com/path"], [domains[0], "portal.example.com:8888"]):

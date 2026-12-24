@@ -178,7 +178,7 @@ Pythonのdocstring、PowerShellのhelp、Bicepの入力説明、policy XMLとshe
 
 `infra/`は共通基盤です。Gatewayは`apps/api-gateway/`と`apps/credential-broker/`の資材を統合配備し、Portalは`apps/portal/`から配備します。[infra/guest/](infra/guest/)には証明書Jobのワーカー、Windows管理VMの初期設定、一時Linux VMで実行する共通ビルド処理を置きます。BrokerとPortalのイメージ構築の入口は各アプリの`deploy/build-image.sh`です。初回の`azd up`はAPIM、共通SQLサーバー、ネットワーク、Private Endpoint、ACA環境、非公開ACRを用意します。`azd provision`も同じ基盤の構築工程を実行し、`postprovision`で認証用公開証明書2枚と入口設定を確認します。証明書のEntra登録とPortalアプリの登録後にGatewayを配備し、APIと製品の登録が成功したらPortalを配備します。
 
-初回構築では[空環境からの構築手順](docs/setup/05-build-infra.md)に沿って段階的に行います。標準APIは[API正本](apps/api-gateway/apis/)から解決します。[環境別params](docs/setup/04-params.md)には環境固有の入力を置きます。基盤に必要なWAF・監査ログの情報も同じ正本から準備します。環境別endpointを解決したAPI配列をparamsへ書き戻しません。
+初回構築では[手順一覧](README.md#新規クローンから構築する)に沿って、[共用基盤の構築](docs/setup/05-build-infra.md)、[結果の照合](docs/setup/06-verify-infra.md)、[送信ドメインのDNS検証](docs/setup/07-notification-dns.md)、[通知の配備・受信確認](docs/setup/08-notification-delivery.md)を行ってからEntraアプリの登録に進みます。標準APIは[API正本](apps/api-gateway/apis/)から解決します。[環境別params](docs/setup/04-params.md)には環境固有の入力を置きます。基盤に必要なWAF・監査ログの情報も同じ正本から準備します。環境別endpointを解決したAPI配列をparamsへ書き戻しません。
 
 構築済み環境の更新・途中失敗からの再開では、同じparamsと基盤の配備記録 `.local/<environment>/state/latest.json`を使ってGateway／Portalの個別コマンドを実行できます。アプリの更新だけで基盤の再構築は不要です。既存CLIを別プロセスで呼び、今回の終了コードで後続工程へ進むため、以前の成功記録を今回の成功と扱いません。
 

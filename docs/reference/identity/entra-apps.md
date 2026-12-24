@@ -9,7 +9,7 @@
 | `egakumi-credential` | Credential Brokerがブラウザーで利用者本人を確認する | `/auth/connections/browser/identity-callback`をWeb戻り先に設定し、`openid profile`の同意と本人確認専用マネージドIDのフェデレーション資格情報を登録します。`gateway.authentication.credentialLogin.identity.clientId` にClient IDを指定します。 |
 | `egakumi-portal` | Portalへのログインと、画面からのBearer API試用 | Web戻り先は `/api/auth/callback/microsoft` と `/api/api-auth/callback` です。OIDCと `Gateway.Invoke` の委任許可を設定し、基盤のPortal認証専用マネージドIDのフェデレーション資格情報を登録します。 `portal.authentication.clientId` にPortalアプリのClient IDを指定します。 |
 
-設定は[第06章のAPI](../../setup/06-entra-api.md)、[第07章のCredential](../../setup/07-entra-credential.md)、[第08章のPortal](../../setup/08-entra-portal.md)、[第09章のGraph用アプリ](../../setup/09-entra-graph.md)に従います。
+設定は[第09章のAPI](../../setup/09-entra-api.md)、[第10章のCredential](../../setup/10-entra-credential.md)、[第11章のPortal](../../setup/11-entra-portal.md)、[第12章のGraph用アプリ](../../setup/12-entra-graph.md)に従います。
 
 ## Gatewayの利用者認可
 
@@ -25,10 +25,10 @@ Portalは前者を含むBearer試用を提供します。購読キーの例外�
 ## 構築と受入
 
 1. 公開DNS・DNS用ID・paramsを準備し、`azd up` でAPIM、DB、OBO・Credential・Portal認証の専用マネージドIDを作成します。 [基盤の構築](../../setup/05-build-infra.md)
-2. 第05章の基盤配備が完了したら、Entra担当がAPI・Credential・Portal・Graphを順に登録します。 [SQLの基盤準備](../../setup/05-build-infra.md#sqlの基盤を準備する) · [Graph用アプリの登録](../../setup/09-entra-graph.md)
-3. 構築担当がGraph用アプリのClient IDでAPIMプロバイダーを準備します。Entra担当が`egakumi-graph`へ資格情報を登録し、APIMとEntraアプリを読み取れる担当が4アプリのフェデレーションを照合します。 [APIMのプロバイダー準備](../../setup/09-entra-graph.md#9-3-構築担当がapimプロバイダーを準備する) · [Graph用の資格情報登録](../../setup/09-entra-graph.md#9-4-entra担当がフェデレーション資格情報を登録する) · [設定の照合](../../setup/09-entra-graph.md#9-5-照合担当がentraとapimの設定を確認する)
-4. Foundryモデルを個別配備し、配備記録を確認してからGateway、Portalの順に配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md) · [Gatewayの配備](../../setup/12-deploy-gateway.md#4-gatewayを配備する) · [Portalの配備](../../setup/13-deploy-portal.md)
-5. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/14-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
+2. [基盤構築の結果](../../setup/06-verify-infra.md)、[第07章のDNS検証](../../setup/07-notification-dns.md)、[第08章の通知準備](../../setup/08-notification-delivery.md#notification-standby)を確認したら、Entra担当がAPI・Credential・Portal・Graphを順に登録します。 [SQLの基盤準備](../../setup/05-build-infra.md#sqlの基盤を準備する) · [Graph用アプリの登録](../../setup/12-entra-graph.md)
+3. 構築担当がGraph用アプリのClient IDでAPIMプロバイダーを準備します。Entra担当が`egakumi-graph`へ資格情報を登録し、APIMとEntraアプリを読み取れる担当が4アプリのフェデレーションを照合します。 [APIMのプロバイダー準備](../../setup/12-entra-graph.md#12-3-構築担当がapimプロバイダーを準備する) · [Graph用の資格情報登録](../../setup/12-entra-graph.md#12-4-entra担当がフェデレーション資格情報を登録する) · [設定の照合](../../setup/12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)
+4. Foundryモデルを個別配備し、配備記録を確認してからGateway、Portalの順に配備します。GatewayではBrokerと本人接続、APIとポリシーを確認します。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md) · [Gatewayの配備](../../setup/15-deploy-gateway.md#4-gatewayを配備する) · [Portalの配備](../../setup/16-deploy-portal.md)
+5. PortalへのログインとAPI試用、Graph OBO、購読キーとCredential Manager本人接続を確認します。テナント・audience・委任scopeが正しくないトークンや、他の本人接続セッションを拒否することも確認します。 [配備後の受入](../../setup/17-verify-deployment.md) · [実経路試験](../../testing/integration-tests.md)
 
 CodexをOAuthクライアントとして使う場合は、共用基盤の配備後に利用者側でアプリを別途登録します。 [CodexのGateway OAuth手順](../../tips/codex-gateway-oauth.md)
 

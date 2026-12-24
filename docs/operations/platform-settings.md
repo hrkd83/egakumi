@@ -112,9 +112,11 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
 
 ## 監視通知先・条件を更新し、ログを点検する
 
-[日本語の監視通知](japanese-monitoring.md)は送信しない試行段階です。標準メールを維持し、試行時は専用の死活監視と通知先も確認します。以下のコマンドで標準メールの宛先を変更しても、死活監視の宛先は構築入力で別途管理します。
+[日本語の監視通知](japanese-monitoring.md)は、[第08章](../setup/08-notification-delivery.md)で試験メール1通の受信を確認し、`standby` で手動待機して試験専用資源を回収します。アプリ受入後、`live` での定期配信開始と同時に対応する標準ルールを切り替えます。`job` は[独立した試行](../setup/04-params.md#日本語の監視メールの構築入力を設定する)専用です。送信ジョブのある環境を `job` に変更すると配備前の検査で停止します。
 
-既定では異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
+以下のコマンドは標準メールの対象グループの宛先や監視条件を変更します。日本語メールの宛先と定期ジョブの死活監視用 `ag-<stem>-notification-health` の宛先は構築入力で管理します。標準メールの宛先を変更したときは、両方の宛先も確認します。
+
+切替前の標準メールでは、異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
 両グループの構築時の宛先は `monitoring.operatorEmailAddresses` から設定する。
  [監視の関連付け](../../infra/modules/monitoring/monitoring-bindings.bicep) · [証明書 Job の正常通知](secrets-and-certificates.md#証明書-job-の正常通知を確認する)
 

@@ -4,7 +4,7 @@ APIM経由で本人接続を管理する内部FastAPIサービスです。MSAL�
 
 Broker本体、SQL初期化ジョブ、定期照合ジョブは、基盤が準備する専用サブネットの内部CAE（`cae-${stem}-broker`）に配置します。APIMは専用CAEの既定ドメインへ直接HTTPSで接続します。アプリの`external: true`は内部CAEのプライベートロードバランサーに発行するための設定で、Broker用NSGがAPIMサブネットを許可します。ブラウザーの本人接続とcallbackは引き続き公開GatewayのURLを使います。 [Azure Container Appsのingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress)
 
-基盤・SQLの準備とEntraのフェデレーション資格情報の登録後、Gatewayの個別配備でBrokerを用意します。初回配備・更新はリポジトリのルートから`python3 -B scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute`を実行します。管理VMでのイメージ作成と非公開ACR登録、Broker本体と照合ジョブ、APIMのAPI登録を行います。`--execute`なしではローカル計画を作ります。 [Gateway配備手順](../../docs/setup/12-deploy-gateway.md) · [CM共通接続手順](../../docs/reference/identity/credential-manager-login.md)
+基盤・SQLの準備とEntraのフェデレーション資格情報の登録後、Gatewayの個別配備でBrokerを用意します。初回配備・更新はリポジトリのルートから`python3 -B scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute`を実行します。管理VMでのイメージ作成と非公開ACR登録、Broker本体と照合ジョブ、APIMのAPI登録を行います。`--execute`なしではローカル計画を作ります。 [Gateway配備手順](../../docs/setup/15-deploy-gateway.md) · [CM共通接続手順](../../docs/reference/identity/credential-manager-login.md)
 
 Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に実環境のドメイン、サブネット、既存のアプリとジョブの所属を照合します。
 
@@ -32,7 +32,7 @@ DB の読み取りに失敗した場合や記録の認証コード・検出範�
 
 - `BROKER_PUBLIC_ORIGIN`: GatewayのHTTPS origin。
 - `BROKER_SHARED_KEY`: APIMと共有する32バイト以上の専用秘密。Key Vaultの参照から設定します。
-- `PII_COSMOS_ENDPOINT`、`PII_COSMOS_DATABASE`、`PII_COSMOS_CONTAINER`、`PII_LANGUAGE_ENDPOINT` は第05章の基盤出力から第12章の配備で設定します。データへの接続には Broker の実行 ID を使います。
+- `PII_COSMOS_ENDPOINT`、`PII_COSMOS_DATABASE`、`PII_COSMOS_CONTAINER`、`PII_LANGUAGE_ENDPOINT` は第05章の基盤出力から第15章の配備で設定します。データへの接続には Broker の実行 ID を使います。
 - `BROKER_PROFILES_JSON`: 論理プロファイルごとのtenantId、CredentialアプリのclientId、identityEndpoint、identityIdProperty、poolsのJSON。未設定の本人接続には空オブジェクトを渡します。
 - `BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID`: Credentialの認可コード交換に使う専用UAMIのClient ID。Credentialアプリのフェデレーション資格情報には同じUAMIのPrincipal IDを登録します。
 - `AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`APIM_NAME`、`APIM_PRINCIPAL_ID`、`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`: 接続先APIMとbrokerのマネージドID。

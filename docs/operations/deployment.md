@@ -12,9 +12,11 @@
 | Portalのみ | `python3 -B scripts/operations/release.py --component portal --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | 両アプリを順に更新 | `python3 -B scripts/operations/release.py --component all --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`でGateway→Portalを実行 |
 
-Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/12-deploy-gateway.md) · [Portal配備](../setup/13-deploy-portal.md)
+Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進め、[第11章のFoundry配備](../setup/11-deploy-foundry.md)でモデルを配備します。構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
+初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[通知の配備・受信確認](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md#日本語の定期配信に切り替える)でアプリの受入確認後に日本語の定期配信へ切り替えます。
+
+構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
 
 従来の基盤でモデルも配備した環境では、Foundry の個別配備記録を作るまで従来の `state/latest.json` にあるモデル一覧を参照できます。個別配備へ移行するときは、Foundry の計画で既存配備の扱いと増枠を確認して反映し、その記録で Gateway と Portal を更新します。
 
@@ -59,7 +61,7 @@ python3 -B scripts/operations/broker_cm_update.py \
 python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
 ```
 
-日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare` または `link` の場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/05-build-infra.md#notification-dns)
+日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare`、`link`、`probe`、`standby`、`live` のいずれかの場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/07-notification-dns.md)
 
 一時LinuxワーカーとWindows管理VMのホスト暗号化に使う `Microsoft.Compute/EncryptionAtHost` は、`azd up` の `preprovision` が登録状態を確認して必要時に登録し、Computeプロバイダーに反映します。待機が合計30分を超えた場合や権限不足で止まった場合は、対象サブスクリプションの機能とプロバイダーの登録状態を確認します。
 

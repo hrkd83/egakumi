@@ -254,7 +254,7 @@ APIMのnative REST-backed MCPは、REST側の上流エラーを`content[].text`�
 | 6 | 接続クライアントの確認 | profileヘッダーなしのモデル選択と新しい音声イベントを扱うクライアントから受入 |
 | 7 | ローカル試験・Azureでの受入 | 件数・モデル対応・権限・通常／SSE／音声の正常終端を確認し、APIMへ公開 |
 
-`azd up`で共通基盤を準備し、第11章でFoundryモデルを配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でDB・Brokerを準備し、API・Operation・バックエンド・Product・ポリシーを登録する。個別更新も同じ`deploy_gateway.py`を使う。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md)
+`azd up`で共通基盤を準備し、第14章でFoundryモデルを配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でDB・Brokerを準備し、API・Operation・バックエンド・Product・ポリシーを登録する。個別更新も同じ`deploy_gateway.py`を使う。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md)
 
 ## 受入条件
 

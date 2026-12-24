@@ -1,11 +1,13 @@
 """環境別運用領域の分離、上書き防止、権限とbridge準備の失敗時回収を検証する。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,8 @@ from unittest import mock
 from deployment import lifecycle
 from deployment.helpers.azd_parameters import complete_arm_parameters
 from deployment.helpers.paths import LocalPaths, configuration_path, local_paths, private_output, private_parent
+from deployment.helpers.powershell_runtime import locate_powershell
+from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.configuration import (
     load_configuration, load_configuration_source, normalize_configuration, require_bastion_client_sources,
 )
@@ -21,12 +25,46 @@ from tests.support.configuration_fixtures import fixture, public_parameters
 from setup import prepare_local_environment
 
 
+def _isolated_environment():
+    """Windowsでは実際のACL検査に必要なPowerShellだけを明示して環境を隔離する。"""
+    values = {}
+    if os.name == "nt":
+        values.update(WORKFORCE_PWSH=locate_powershell(), SystemRoot=os.environ["SystemRoot"])
+    return mock.patch.dict(os.environ, values, clear=True)
+
+
+@contextmanager
+def _directory_link(link, target):
+    """Windowsでシンボリックリンクの特権がない場合も実際の再解析ポイントで検査する。"""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        if os.name != "nt" or error.winerror != 1314:
+            raise
+        env = dict(os.environ, EGAKUMI_TEST_LINK=str(link), EGAKUMI_TEST_TARGET=str(target))
+        result = subprocess.run(
+            [locate_powershell(), "-NoProfile", "-NonInteractive", "-Command",
+             "New-Item -ItemType Junction -Path $env:EGAKUMI_TEST_LINK "
+             "-Value $env:EGAKUMI_TEST_TARGET -ErrorAction Stop | Out-Null"],
+            env=env, capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        if result.returncode:
+            raise AssertionError("Synthetic junction creation failed")
+        remove = link.rmdir
+    else:
+        remove = link.unlink
+    try:
+        yield
+    finally:
+        remove()
+
+
 class LocalPathsTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        self.environment = mock.patch.dict(os.environ, {}, clear=True)
+        self.environment = _isolated_environment()
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -38,7 +76,10 @@ class LocalPathsTests(unittest.TestCase):
             target.write_text(name)
             self.assertEqual(target.read_text(), name)
             for folder in (self.root / ".local", paths.root, paths.secrets, paths.state, paths.parameters.parent):
-                self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+                if os.name == "nt":
+                    check_private_permissions(folder, directory=True)
+                else:
+                    self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
         self.assertNotEqual(LocalPaths(self.root, "alfa").parameters, LocalPaths(self.root, "beta").parameters)
         with self.assertRaises(ValueError):
             LocalPaths(self.root, "alfa").checked(LocalPaths(self.root, "beta").state / "latest.json")
@@ -52,15 +93,14 @@ class LocalPathsTests(unittest.TestCase):
     def test_runtime_roots_and_nested_paths_cannot_be_symlinks(self):
         other = self.root / "other"
         other.mkdir()
-        (self.root / ".local").symlink_to(other, target_is_directory=True)
-        with self.assertRaises(ValueError):
-            LocalPaths(self.root, "test")
-        (self.root / ".local").unlink()
+        with _directory_link(self.root / ".local", other):
+            with self.assertRaises(ValueError):
+                LocalPaths(self.root, "test")
         paths = LocalPaths(self.root, "test")
         paths.ensure()
-        (paths.state / "linked").symlink_to(other, target_is_directory=True)
-        with self.assertRaises(ValueError):
-            paths.checked(paths.state / "linked" / "file.json")
+        with _directory_link(paths.state / "linked", other):
+            with self.assertRaises(ValueError):
+                paths.checked(paths.state / "linked" / "file.json")
         self.assertEqual(list(other.iterdir()), [])
 
     def test_explicit_external_outputs_are_allowed_but_external_links_are_rejected(self):
@@ -68,9 +108,9 @@ class LocalPathsTests(unittest.TestCase):
             external = Path(directory).resolve()
             target = external / "runtime-output.json"
             self.assertEqual(private_output(target, self.root), target)
-            (external / "linked").symlink_to(self.root, target_is_directory=True)
-            with self.assertRaises(ValueError):
-                private_output(external / "linked/.local/alfa/runtime-output.json", self.root)
+            with _directory_link(external / "linked", self.root):
+                with self.assertRaises(ValueError):
+                    private_output(external / "linked/.local/alfa/runtime-output.json", self.root)
 
     @unittest.skipUnless(sys.platform == "darwin" and Path("/tmp").is_symlink()
                          and Path("/tmp").resolve() == Path("/private/tmp"),
@@ -158,14 +198,14 @@ class NotificationPreparationTests(unittest.TestCase):
         for role in ("gateway", "portal"):
             raw[role]["publicHostName"] = f"{role}.{parent}"
         settings["domainName"] = f"alerts.{parent}"
-        for phase in ("prepare", "link", "job"):
+        for phase in ("prepare", "link", "job", "probe", "standby", "live"):
             with self.subTest(phase=phase):
                 settings["phase"] = phase
-                if phase == "job":
+                if phase in ("job", "probe", "standby", "live"):
                     settings["imageDigest"] = "sha256:" + "a" * 64
                     raw["network"]["firewallRootRotationEnabled"] = True
                 source.write_text(json.dumps(raw), encoding="utf-8")
-                self.check_arm_inputs(source, settings, rotation=phase == "job")
+                self.check_arm_inputs(source, settings, rotation=phase in ("job", "probe", "standby", "live"))
         self.check_preserved(root, profile, source)
 
         # 通知設定を持たない既存入力も再生成で補完せず、通知資源の作成を要求しない。
@@ -182,6 +222,7 @@ class NotificationPreparationTests(unittest.TestCase):
         self.assertIs(public["network"]["firewallRootRotationEnabled"], rotation)
         self.assertNotIn("notificationSettings", public["monitoring"])
         self.assertEqual(arm["notificationSettings"]["value"], settings)
+        self.assertEqual("mail" in public["network"]["subnetPrefixes"], settings.get("phase") in ("probe", "standby", "live"))
 
     def check_preserved(self, root, profile, source):
         before = source.read_bytes()
@@ -197,7 +238,7 @@ class LocalPreparationTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        environment = mock.patch.dict(os.environ, {}, clear=True)
+        environment = _isolated_environment()
         environment.start()
         self.addCleanup(environment.stop)
         _copy_preparation_inputs(self.root)
@@ -218,13 +259,18 @@ class LocalPreparationTests(unittest.TestCase):
         public = json.loads((self.root / "params/dev.example.json").read_text(encoding="utf-8"))
         self.assertEqual(raw["capacity"], public["capacity"])
         normalized = load_configuration_source(paths.params)
-        self.assertEqual(stat.S_IMODE(paths.params.stat().st_mode), 0o600)
+        if os.name == "nt":
+            check_private_permissions(paths.params)
+        else:
+            self.assertEqual(stat.S_IMODE(paths.params.stat().st_mode), 0o600)
         raw["productName"] = "synth-prod"
         raw["capacity"]["applicationGateway"]["maxInstances"] = 3
         paths.params.write_text(json.dumps(raw))
         expected = load_configuration_source(paths.params)
         self.assertEqual(expected["gateway"]["autoscaleMaxCapacity"], 3)
-        with mock.patch.object(prepare_local_environment, "generate_apim_instance_id") as generate:
+        with mock.patch.object(prepare_local_environment, "generate_apim_instance_id") as generate, \
+             mock.patch.object(prepare_local_environment, "protect_new_path",
+                               side_effect=AssertionError("Existing file must remain untouched")):
             content = paths.params.read_bytes()
             repeated = prepare_local_environment.prepare("alfa", "dev", self.root)
             self.assertEqual(repeated["status"], "existing-input-preserved")

@@ -109,9 +109,14 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 | [02](02-public-dns.md) | GatewayとPortalの共通の親ドメインで、通知専用の `alerts` とその配下に競合がないことを確認する |
 | [03](03-dns-identity.md) | ACME用のマネージドIDの権限を維持する。通知用のTXTとCNAMEを登録できる公開ゾーンの担当を確認する |
 | [04](04-params.md) | 保護された入力で送信ドメイン、保管地域、受信先を確認し、`phase` を `prepare` にする。通知用のサービス名はBicepが生成する |
-| [05](05-build-infra.md#notification-dns) | 送信ドメインの作成後に所有権TXT、SPF、DKIM 2件を検証する。`link` で専用ACSに接続し、`job` で送信せずに判定と文面生成を試す |
+| [05](05-build-infra.md) · [06](06-verify-infra.md) | `prepare` で送信ドメインを作成し、共用基盤の配備結果と標準メールの受信を確認する |
+| [07](07-notification-dns.md) | 公開DNSに所有権確認とSPFのTXT、DKIMのCNAME 2件を登録し、4件を検証する |
+| [08](08-notification-delivery.md) | `link` で専用ACSに接続し、`probe` で試験メール1通の受信を確認する。`standby` で手動待機して試験専用資源を回収する |
+| [17](17-verify-deployment.md) | アプリの受入確認後に[第08章の切替手順](08-notification-delivery.md#notification-live)へ戻り、`live` で日本語の定期配信を開始する |
 
-試行中はAzure Monitorの標準メールを継続します。通知用のEntraアプリ登録や既存アプリのフェデレーション資格情報の変更は不要です。日本語メールの実送信は未実装です。[配信開始前に残る確認](../operations/japanese-monitoring.md#配信開始前に残る確認)を参照してください。
+送信専用の環境を置くため、既存VNet内に未使用の `/27` を確保します。ACRと通知用BlobはPrivate Endpoint経由です。メール送信と結果照会には送信専用サブネットから専用ACSの1ホストへの公開HTTPS通信が必要です。通信と送信用マネージドIDの権限を確認できるまでは試験メールを送信しません。通知用のEntraアプリ登録や既存のフェデレーション資格情報の変更は不要です。
+
+[試験メールの受信確認](08-notification-delivery.md#notification-probe)の間はAzure Monitorの標準メールを維持します。定期配信の開始と同時に対応する標準ルールを切り替え、通知ジョブの死活監視には引き続き独立した標準メールを使います。
 
 FirewallのルートCAを自動更新する構成では、[署名・適用ジョブに追加する権限](../reference/architecture/firewall-ca-lifecycle.md#job-と権限)とAPI・Portalの確認経路を事前に確認します。適用ジョブには対象のApplication Gateway全体への書き込み権限が必要です。通知用DNSの検証とCAの自動更新は独立しています。
 

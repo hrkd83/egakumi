@@ -1,10 +1,10 @@
 # TIPS: Foundryモデルを配備・更新する
 
-初回構築では[第11章のFoundry配備](../setup/11-deploy-foundry.md)に従ってモデルを配備します。この TIPS は、第05章で作成した4つの Foundry アカウントでのモデル選定、追加、増枠、版変更、終了を扱います。配備済み環境でも、基盤と同じ保護 params と `state/latest.json` を使います。 [共用基盤の構築](../setup/05-build-infra.md) · [対象環境と記録の照合](../operations/common.md#対象環境と記録を確認する)
+初回構築では[第14章のFoundry配備](../setup/14-deploy-foundry.md)に従ってモデルを配備します。この TIPS は、第05章で作成した4つの Foundry アカウントでのモデル選定、追加、増枠、版変更、終了を扱います。配備済み環境でも、基盤と同じ保護 params と `state/latest.json` を使います。 [共用基盤の構築](../setup/05-build-infra.md) · [対象環境と記録の照合](../operations/common.md#対象環境と記録を確認する)
 
 ## 計画と配備
 
-基盤を構築したクローンのルートで、Azure CLI の認証先と Foundry の対象サブスクリプション・リージョンを照合します。第05章の基盤配備が成功し、対象4アカウントがその環境の配備記録に揃っていることを確認します。計画にはモデルとクォータの読み取り権限、反映には対象モデル配備の書き込み権限も必要です。 [基盤構築の完了確認](../setup/05-build-infra.md#5-5-基盤構築の完了を確認する)
+基盤を構築したクローンのルートで、Azure CLI の認証先と Foundry の対象サブスクリプション・リージョンを照合します。第05章の基盤配備が成功し、対象4アカウントがその環境の配備記録に揃っていることを確認します。計画にはモデルとクォータの読み取り権限、反映には対象モデル配備の書き込み権限も必要です。 [基盤構築の完了確認](../setup/06-verify-infra.md#verify-infra)
 
 次のうち、先に1行目を実行して対象、作成・増枠の予定、配備を見送る候補と理由を確認します。次に `--apply` を付けて反映します。計画時の Azure 操作は読み取りです。
 
@@ -30,7 +30,7 @@ python -I -B apps/foundry/deploy.py --environment $env:DEPLOY_ENVIRONMENT --appl
 
 同じローカル環境の処理は `.operations.lock` で調整します。別環境やポータルから同じ利用枠を操作すると残量が変わるので、同じ枠を使う担当者と反映順を合わせます。
 
-終了コード `0` と、今回の `.local/<environment>/state/foundry-deployment.json` が `status: deployed` であることを確認します。`foundryModels` の配備先・配備名・版・SKU・容量と、`skippedFoundryModels` の見送り候補と理由を確認します。Gateway と Portal は、確認できた配備を使って公開対象を選びます。公開 API の利用可否は両アプリの配備後に合成入力で確認します。 [Gateway配備](../setup/12-deploy-gateway.md) · [Portal配備](../setup/13-deploy-portal.md) · [初回構築の受入](../setup/14-verify-deployment.md)
+終了コード `0` と、今回の `.local/<environment>/state/foundry-deployment.json` が `status: deployed` であることを確認します。`foundryModels` の配備先・配備名・版・SKU・容量と、`skippedFoundryModels` の見送り候補と理由を確認します。Gateway と Portal は、確認できた配備を使って公開対象を選びます。公開 API の利用可否は両アプリの配備後に合成入力で確認します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md) · [初回構築の受入](../setup/17-verify-deployment.md)
 
 ## 版の更新と配備の終了
 

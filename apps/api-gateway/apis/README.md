@@ -36,7 +36,7 @@ OpenAIの`api-version`例外とCohere Embedのquery禁止を、この入力検�
 
 ## モデルを追加する
 
-Foundry の配備候補は `apps/foundry/models.json` で管理します。Gateway の公開計画と Portal の掲載・試用には、操作ごとの候補と、同じ Foundry アカウントの検証済み配備記録を使います。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [Foundryモデルの個別配備](../../../docs/setup/11-deploy-foundry.md)
+Foundry の配備候補は `apps/foundry/models.json` で管理します。Gateway の公開計画と Portal の掲載・試用には、操作ごとの候補と、同じ Foundry アカウントの検証済み配備記録を使います。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [Foundryモデルの個別配備](../../../docs/setup/14-deploy-foundry.md)
 
 Chat Completions と Responses の候補を増やすときは、`model-capabilities.json` の `entries` に対応する操作と配備名を記載します。操作の基本設定で呼べるモデルは、このフォルダーの JSON に名前を追記する必要がありません。 [モデル能力表](../model-capabilities.json) · [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
 

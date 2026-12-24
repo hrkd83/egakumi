@@ -3,9 +3,11 @@
 | やりたいこと | 参照先 |
 | --- | --- |
 | 空のAzure環境から構築する | [初回構築の手順一覧](../README.md#新規クローンから構築する) |
+| 共用基盤を構築・確認する | [05. 基盤構築](setup/05-build-infra.md) · [06. 構築結果の確認と再開](setup/06-verify-infra.md) |
+| 日本語の監視メールを準備する | [07. 送信ドメインのDNS検証](setup/07-notification-dns.md) · [08. 通知の配備・受信確認・切替](setup/08-notification-delivery.md) |
 | 構築・通信・認証・APIを確認する | [テストと受入](testing/README.md) |
 | 配備後に更新・保守・復旧する | [運用手順](operations/README.md) |
-| Foundryのモデルを配備・更新する | [初回の個別配備](setup/11-deploy-foundry.md) · [運用TIPS](tips/foundry-model-deployment.md) |
+| Foundryのモデルを配備・更新する | [初回の個別配備](setup/14-deploy-foundry.md) · [運用TIPS](tips/foundry-model-deployment.md) |
 | 設計や設定値を調べる | [仕様と構成のリファレンス](reference/README.md) |
 | 受入後に企業ハブへ接続する | [ハブ＆スポーク接続の任意手順](tips/hub-spoke.md) |
 | Bastion から本人の Entra ID で管理 VM へ接続する | [Bastion の Entra RDP](tips/bastion-entra-rdp.md) |

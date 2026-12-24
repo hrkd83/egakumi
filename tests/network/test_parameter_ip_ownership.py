@@ -327,6 +327,9 @@ class NetworkArmExpression(ArmExpression):
         if tree[0] != "call":
             return super().evaluate(parameters, index, tree, bindings)
         _, name, arguments = tree
+        if name == "endsWith":
+            value, suffix = [self.evaluate(parameters, index, item, bindings) for item in arguments]
+            return value.endswith(suffix)
         if name == "parameters":
             key = self.evaluate(parameters, index, arguments[0], bindings)
             default = self.template.get("parameters", {}).get(key, {})
@@ -488,6 +491,35 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 self.assertTrue(any(reserved.subnet_of(ip_network(space)) for space in address_spaces))
                 self.assertFalse(any(reserved.overlaps(ip_network(subnet["addressPrefix"]))
                                      for subnet in subnets.values()))
+
+    def test_sender_subnet_is_private_delegated_and_uses_its_own_firewall_default(self):
+        config = self.configuration()
+        template = self.templates["network"]
+        resources = template["resources"]
+        previous, parameters = self.resolver("network", config)
+        before = previous.resolve(resources["vnet"]["properties"]["subnets"], parameters)
+        self.assertFalse(previous.resolve(resources["mailRouteTable"]["condition"], parameters))
+        self.assertFalse(previous.resolve(resources["mailRoute"]["condition"], parameters))
+        from deployment.helpers.configuration import _network
+        config["network"]["subnetPrefixes"] = _network(
+            load_documents(*custom_documents())["network"], bastion=True, notification_sender=True)["subnetPrefixes"]
+        current, parameters = self.resolver("network", config)
+        after = current.resolve(resources["vnet"]["properties"]["subnets"], parameters)
+        self.assertEqual([s for s in after if s["name"] != "NotificationSenderSubnet"], before)
+        sender, = [s["properties"] for s in after if s["name"] == "NotificationSenderSubnet"]
+        self.assertEqual(sender["addressPrefix"], config["network"]["subnetPrefixes"]["mail"])
+        self.assertEqual(sender["delegations"][0]["properties"]["serviceName"], "Microsoft.App/environments")
+        self.assertFalse(sender["defaultOutboundAccess"])
+        self.assertTrue(sender["routeTable"]["id"].endswith("/rt-test-fixture-mail"))
+        self.assertTrue(sender["networkSecurityGroup"]["id"].endswith("/nsg-test-fixture-mail"))
+        self.assertTrue(current.resolve(resources["mailRouteTable"]["condition"], parameters))
+        self.assertTrue(current.resolve(resources["mailRoute"]["condition"], parameters))
+        self.assertTrue(resources["mailRouteTable"]["properties"]["disableBgpRoutePropagation"])
+        route = resources["mailRoute"]["properties"]
+        self.assertEqual(route["addressPrefix"], "0.0.0.0/0")
+        self.assertEqual(route["nextHopType"], "VirtualAppliance")
+        self.assertIn("reference('firewall')", route["nextHopIpAddress"])
+        self.assertTrue(current.resolve(template["outputs"]["subnetIds"]["value"], parameters)["mail"].endswith("/NotificationSenderSubnet"))
 
     def test_firewall_and_its_public_ip_default_to_azure_zone_allocation(self):
         config = self.configuration()

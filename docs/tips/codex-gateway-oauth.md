@@ -1,18 +1,18 @@
 # TIPS: CodexをAIゲートウェイにOAuthで接続する
 
-基盤の初回構築と受入が済んだ環境で、CodexをGateway OAuthで接続する任意手順です。EntraでCodex用のアプリを登録し、Azureポータルで接続先を確認してから、利用端末に設定します。各操作に必要な権限があれば、同じ担当者が記載順に進められます。 [初回構築の受入](../setup/14-verify-deployment.md)
+基盤の初回構築と受入が済んだ環境で、CodexをGateway OAuthで接続する任意手順です。EntraでCodex用のアプリを登録し、Azureポータルで接続先を確認してから、利用端末に設定します。各操作に必要な権限があれば、同じ担当者が記載順に進められます。 [初回構築の受入](../setup/17-verify-deployment.md)
 
 公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
-入力のPIIマスキングを使うには、第05章の検査記録用 Cosmos DB と第12章の Broker・APIM ポリシーを配備し、Broker が検査記録を照合でき、新しい文章を Azure Language Text PII で検査できることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+入力のPIIマスキングを使うには、第05章の検査記録用 Cosmos DB と第15章の Broker・APIM ポリシーを配備し、Broker が検査記録を照合でき、新しい文章を Azure Language Text PII で検査できることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
-この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/12-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
+この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 
 ## 1. EntraでCodex専用アプリを登録する
 
 ### アプリを作成してWebブラウザーの戻り先を登録する
 
-Azureポータルで、第06章で `egakumi-api` を登録した認証用テナントを選びます。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次の値を設定します。画像をクリックすると原寸で開けます。 [第06章のAPIアプリ登録](../setup/06-entra-api.md)
+Azureポータルで、第09章で `egakumi-api` を登録した認証用テナントを選びます。「Microsoft Entra ID」→「アプリの登録」→「新規登録」を開き、次の値を設定します。画像をクリックすると原寸で開けます。 [第09章のAPIアプリ登録](../setup/09-entra-api.md)
 
 | 入力欄 | 設定 |
 | --- | --- |
@@ -45,12 +45,12 @@ Microsoftプラットフォームポリシーへの同意が表示された場�
 
 [![パブリック クライアント フローを許可する設定が無効であることを確認する画面](../images/tips/codex-gateway-oauth/06-public-flows-off.png)](../images/tips/codex-gateway-oauth/06-public-flows-off.png)
 
-「暗黙的な許可およびハイブリッド フロー」のアクセストークンとIDトークンの発行は無効にします。画面に項目が表示されない場合は、マニフェストの `web.implicitGrantSettings` で `enableAccessTokenIssuance` と `enableIdTokenIssuance` が `false` であることを確認します。アクセストークンのバージョンは [第06章のAPIアプリ側の設定](../setup/06-entra-api.md#4-v2アクセストークンを要求する)を使います。
+「暗黙的な許可およびハイブリッド フロー」のアクセストークンとIDトークンの発行は無効にします。画面に項目が表示されない場合は、マニフェストの `web.implicitGrantSettings` で `enableAccessTokenIssuance` と `enableIdTokenIssuance` が `false` であることを確認します。アクセストークンのバージョンは [第09章のAPIアプリ側の設定](../setup/09-entra-api.md#4-v2アクセストークンを要求する)を使います。
 
 ### Gatewayの委任アクセス許可を追加し、管理者同意を確認する
 
 1. `egakumi-codex` の「APIのアクセス許可」に既定のMicrosoft Graph `User.Read` が表示されていれば、該当行のメニューから削除します。
-2. 「アクセス許可の追加」→「所属する組織で使用している API」を開きます。フィルターに第06章で控えたAPIアプリのClient IDを入力し、一致した `egakumi-api` の行を選びます。
+2. 「アクセス許可の追加」→「所属する組織で使用している API」を開きます。フィルターに第09章で控えたAPIアプリのClient IDを入力し、一致した `egakumi-api` の行を選びます。
 
    [![egakumi-apiをClient IDで絞り込んで選択する画面](../images/tips/codex-gateway-oauth/07-api-by-client-id.png)](../images/tips/codex-gateway-oauth/07-api-by-client-id.png)
 

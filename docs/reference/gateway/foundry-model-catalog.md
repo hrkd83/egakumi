@@ -29,7 +29,7 @@ OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。G
 
 ### モデル配備後のAPI公開
 
-`azd up` で4つの Foundry アカウントを準備する。第11章で、提供が確認できたモデルを各アカウントに配備する。Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `di-<stem>` が提供する事前構築済みモデルを呼ぶ。 [Foundryモデルの個別配備](../../setup/11-deploy-foundry.md) · [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
+`azd up` で4つの Foundry アカウントを準備する。第14章で、提供が確認できたモデルを各アカウントに配備する。Gateway 個別配備で確認済みモデルの API を公開し、続いて Portal を個別配備する。文書解析は `di-<stem>` が提供する事前構築済みモデルを呼ぶ。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md) · [標準API一覧](api-contracts.md) · [リソースの配置](../configuration/capacity/foundry.md)
 次のモデルは、それぞれ異なる公開契約で扱う。実環境への公開時は、モデル別の要求・応答と上流到達を受入する。
 
 | 対象 | API登録時に確認する内容 |

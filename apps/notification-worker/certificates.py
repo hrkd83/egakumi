@@ -28,7 +28,81 @@ def _action(kind, enabled):
     return "自動更新の設定を確認できません。日次処理と設定をご確認ください。"
 
 
+def _issue(key, level, **fields):
+    return signal(key, *describe(key, level, fields), level, kind="certificate." + key, fields=fields)
+
+
+def _flags(enabled, phase):
+    if ((enabled is not None and type(enabled) is not bool)
+            or (phase is not None and phase != "not-due" and phase not in PHASES)):
+        raise ValueError("Unknown certificate status")
+
+
+def describe(kind, level, fields):
+    """Rebuild each certificate operation notice from an enum and bounded measurements."""
+    recovered = level == "復旧"
+    if kind == "ca-job":
+        if set(fields) != {"phase", "stalled", "enabled"} or type(fields["stalled"]) is not bool:
+            raise ValueError("Unexpected certificate status")
+        enabled, phase = fields["enabled"], fields["phase"]
+        _flags(enabled, phase)
+        if recovered:
+            return "Firewallの証明書更新が完了", PHASES[phase], ""
+        detail = "更新が予定時間内に進んでいません。" if fields["stalled"] else "更新が完了していません。"
+        action = _action("root", enabled) if phase in ("reverting", "rollback", "restored") else AUTO
+        return "Firewallの証明書更新に要確認", detail + PHASES.get(phase, ""), action
+    if kind == "tls-job" and not recovered:
+        if set(fields) != {"errors"} or type(fields["errors"]) is not int or not 1 <= fields["errors"] <= 100000:
+            raise ValueError("Invalid certificate failure count")
+        return "公開TLSの自動更新に失敗", f"更新処理が{fields['errors']}回連続で失敗しています。", AUTO
+    if fields != {}:
+        raise ValueError("Unexpected certificate fields")
+    if kind == "tls-live":
+        if recovered:
+            return "公開TLSの配信を確認", "両方の公開先で配信中の証明書が発行記録と一致しました。", ""
+        return "公開TLSの配信を確認できません", "発行済みの証明書を両方の公開先で確認できていません。", AUTO
+    if kind == "tls-job":
+        return "公開TLSの更新処理が正常化", "更新結果と配信中の証明書を確認しました。", ""
+    if kind == "tls-missing":
+        if recovered:
+            return "公開TLSの定期確認が再開", "成功記録と配信を確認しました。", ""
+        return "公開TLSの定期確認が未着", "予定時刻から75分以上、成功記録が届いていません。", "確認ジョブとログ配送を調査してください。"
+    if kind == "ca-check":
+        if recovered:
+            return "Firewallの証明書確認が再開", "両方の期限と設定を確認しました。", ""
+        return "Firewallの証明書確認が未完了", "本日の有効期限または更新設定を確認できません。", "日次ジョブとログ配送をご確認ください。"
+    raise ValueError("Unknown certificate notice")
+
+
+def replay(current, fields):
+    """Re-evaluate dates at the observation time even when delivery was delayed."""
+    if not isinstance(fields, dict) or set(fields) != {"checks", "enabled", "phase", "live", "inspected", "issues"}:
+        raise ValueError("Unexpected certificate report")
+    _flags(fields["enabled"], fields["phase"])
+    checks = fields["checks"]
+    if (not isinstance(checks, dict) or not checks.keys() <= NAMES.keys()
+            or any(v is not None and (type(v) is not int or not 0 <= v < 4102444800) for v in checks.values())
+            or (fields["live"] is not None and type(fields["live"]) is not bool)
+            or type(fields["inspected"]) is not bool
+            or not isinstance(fields["issues"], list) or len(fields["issues"]) > 5):
+        raise ValueError("Invalid certificate measurements")
+    issues = []
+    for issue in fields["issues"]:
+        if (not isinstance(issue, dict) or set(issue) != {"key", "level", "fields"}
+                or issue["level"] not in ("警告", "重大") or not isinstance(issue["fields"], dict)):
+            raise ValueError("Invalid certificate issue")
+        issues.append(_issue(issue["key"], issue["level"], **issue["fields"]))
+    return summarize(current, checks, fields["enabled"], fields["phase"], tls_live=fields["live"],
+                     issues=issues, inspected=fields["inspected"])
+
+
+UNAVAILABLE = ("確認不能", "証明書の期限と更新状況を取得できません。監視ジョブとログ経路をご確認ください。", None)
+
+
 def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, inspected=True):
+    report = {"checks": checks, "enabled": enabled, "phase": phase, "live": tls_live, "inspected": inspected,
+              "issues": [{"key": i["key"], "level": i["severity"], "fields": i["fields"]}
+                         for i in issues or [] if i["severity"] != "復旧"]}
     notices = list(issues or [])
     lines, labels = [], []
     progress = PHASES.get(phase)
@@ -78,7 +152,7 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
                                   title + ("の期限に余裕が戻りました" if severity == "復旧" else " " + remaining),
                                   line + ("。現在は" + progress + "です。" if progress and kind != "tls" else ""),
                                   "更新後の有効期限を確認しました。" if severity == "復旧" else _action(kind, enabled),
-                                  severity))
+                                  severity, kind="certificate.expiry-" + kind, fields=report))
     if progress:
         lines.append("更新状況　" + progress)
     if any(i["severity"] not in ("復旧", "お知らせ") for i in notices):
@@ -91,7 +165,7 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
         lines.append(_action("root", enabled) if enabled is None or
                      (enabled is False and checks.get("root") and
                       checks["root"] <= current.timestamp() + ROOT_WARNING_DAYS * 86400) else AUTO)
-    return notices, (status, "\n".join(lines))
+    return notices, (status, "\n".join(lines), report)
 
 
 def evaluate(client, state, current):
@@ -160,26 +234,22 @@ ContainerAppConsoleLogs
         key = "tlsMismatchSince"
         if live:
             state.pop(key, None)
-            issues.append(signal("tls-live", "公開TLSの配信を確認", "両方の公開先で配信中の証明書が発行記録と一致しました。", "", "復旧"))
+            issues.append(_issue("tls-live", "復旧"))
         elif stamp - state.setdefault(key, stamp) >= 3600:
-            issues.append(signal("tls-live", "公開TLSの配信を確認できません", "発行済みの証明書を両方の公開先で確認できていません。", AUTO, "重大"))
+            issues.append(_issue("tls-live", "重大"))
     if tls_errors:
         serious = tls_errors >= 2 or (checks.get("tls") or stamp + 15 * 86400) <= stamp + 14 * 86400
-        issues.append(signal("tls-job", "公開TLSの自動更新に失敗", f"更新処理が{tls_errors}回連続で失敗しています。",
-                             AUTO, "重大" if serious else "警告"))
+        issues.append(_issue("tls-job", "重大" if serious else "警告", errors=tls_errors))
     elif fresh and live:
-        issues.append(signal("tls-job", "公開TLSの更新処理が正常化", "更新結果と配信中の証明書を確認しました。", "", "復旧"))
+        issues.append(_issue("tls-job", "復旧"))
     if not fresh:
         missed = newest.get("tls", 0) < tls_limit - 43200
-        issues.append(signal("tls-missing", "公開TLSの定期確認が未着", "予定時刻から75分以上、成功記録が届いていません。",
-                             "確認ジョブとログ配送を調査してください。", "重大" if missed else "警告"))
+        issues.append(_issue("tls-missing", "重大" if missed else "警告"))
     elif live:
-        issues.append(signal("tls-missing", "公開TLSの定期確認が再開", "成功記録と配信を確認しました。", "", "復旧"))
+        issues.append(_issue("tls-missing", "復旧"))
     if ca and stamp >= ca_limit + 1800:
         known = all(checks.get(k) for k in ("root", "intermediate")) and enabled is not None
-        issues.append(signal("ca-check", "Firewallの証明書確認" + ("が再開" if known else "が未完了"),
-                             "両方の期限と設定を確認しました。" if known else "本日の有効期限または更新設定を確認できません。",
-                             "" if known else "日次ジョブとログ配送をご確認ください。", "復旧" if known else "警告"))
+        issues.append(_issue("ca-check", "復旧" if known else "警告"))
     if phase in ("completed", "rotated"):
         state.pop("pending", None)
     elif phase in PHASES:
@@ -194,11 +264,9 @@ ContainerAppConsoleLogs
     if failed or stalled or phase in ("restored", "rollback", "reverting"):
         severity = ("警告" if client.profile in ("dev", "stg") and (checks.get("intermediate") or 0) > stamp + 90 * 86400
                     and phase not in ("restored", "reverting", "rollback") else "重大")
-        detail = "更新が予定時間内に進んでいません。" if stalled else "更新が完了していません。"
-        issues.append(signal("ca-job", "Firewallの証明書更新に要確認", detail + PHASES.get(phase, ""),
-                             _action("root", enabled) if phase in ("reverting", "rollback", "restored") else AUTO, severity))
+        issues.append(_issue("ca-job", severity, phase=phase, enabled=enabled, stalled=bool(stalled)))
     elif phase in ("completed", "rotated"):
-        issues.append(signal("ca-job", "Firewallの証明書更新が完了", PHASES[phase], "", "復旧"))
+        issues.append(_issue("ca-job", "復旧", phase=phase, enabled=enabled, stalled=False))
     if newest.get("tls", 0) < int(tls_slot.timestamp()) and stamp < int(tls_slot.timestamp()) + 4500:
         checks.pop("tls", None)
     return summarize(current, checks, enabled, phase, tls_live=live, issues=issues, inspected=bool(ca))

@@ -20,6 +20,7 @@ if __package__ in (None, ""):
 
 from deployment.helpers.apim_naming import apim_instance_id, generate_apim_instance_id
 from deployment.helpers.apim_generations import assert_preparation_available, prepare_next_instance
+from deployment.helpers.private_permissions import protect_new_path
 from deployment.helpers.paths import (
     LocalPaths, REPOSITORY, STANDARD_CONFIG_DIRECTORY, STANDARD_CONFIG_PROFILES, private_parent,
 )
@@ -60,6 +61,9 @@ def prepare(environment: str, profile: str, repository: Path = REPOSITORY, *, ne
     target = private_parent(paths.params, paths.repository)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        # Windowsでは作成モードだけでACLを制限できない。新規の空ファイルだけを書き込み前に保護する。
+        if os.name == "nt":
+            protect_new_path(target)
         json.dump(document, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
     return {"status": "created", "parameters": str(target.relative_to(paths.repository)),

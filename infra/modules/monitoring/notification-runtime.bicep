@@ -1,4 +1,4 @@
-// 既存基盤を利用し、DNS 検証・送信しない試行を別々の段階で受け入れる。
+// DNS 準備、接続、読取試行、手動の配送試験、送信待機、定期監視を段階的に配備する。
 targetScope = 'resourceGroup'
 
 param stem string
@@ -16,21 +16,34 @@ param registryServer string
 param registryName string
 param storageAccountName string
 param targets object
+param senderSubnetId string = ''
 
-var phase = contains(['prepare', 'link', 'job'], settings.phase)
+var phase = contains(['prepare', 'link', 'job', 'probe', 'standby', 'live'], settings.phase)
   ? settings.phase
-  : fail('A valid notification phase is required. Only a rehearsal is permitted with the private delivery policy.')
+  : fail('A valid notification phase is required.')
 // 同一環境の再配備と DNS 検証後のリンクで、同じ通知専用サービスを参照する。
 var serviceSuffix = uniqueString(subscription().id, stem, 'notification')
-var jobPhase = phase == 'job'
+var jobPhase = contains(['job', 'live'], phase)
+var senderPhase = contains(['probe', 'standby', 'live'], phase)
 var jobName = 'job-${stem}-notify'
 var username = settings.?senderUsername ?? 'DoNotReply'
 
-module domain 'notification-email.bicep' = if (!jobPhase) {
+// 作成と既存参照は別の ARM テンプレートで評価し、同じ ID の二重宣言を避ける。
+var emailServiceName = 'email-${stem}-${serviceSuffix}'
+module domain 'notification-email.bicep' = if (phase == 'prepare') {
   name: '${stem}-notification-domain'
   params: {
-    phase: phase
-    emailServiceName: 'email-${stem}-${serviceSuffix}'
+    emailServiceName: emailServiceName
+    dataLocation: settings.dataLocation
+    domainName: settings.domainName
+    tags: tags
+  }
+}
+
+module link 'notification-email-link.bicep' = if (phase == 'link') {
+  name: '${stem}-notification-link'
+  params: {
+    emailServiceName: emailServiceName
     communicationServiceName: 'acs-${stem}-${serviceSuffix}'
     dataLocation: settings.dataLocation
     domainName: settings.domainName
@@ -45,13 +58,32 @@ resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = 
   tags: tags
 }
 
-module delivery 'notification-delivery.bicep' = if (jobPhase) {
+module delivery 'notification-delivery.bicep' = if (jobPhase || senderPhase) {
   name: '${stem}-notification-delivery'
   params: {
     stem: stem
     tags: tags
     contact: contact
   }
+}
+
+// 試験は専用の手動ジョブで固定メッセージだけを登録する。監視 ID とログ権限は不要。
+module sender 'notification-sender.bicep' = if (senderPhase) {
+  name: '${stem}-notification-sender'
+  params: {
+    stem: stem
+    location: location
+    tags: tags
+    profile: profile
+    serviceGroupName: serviceGroupName
+    storageAccountName: storageAccountName
+    registryName: registryName
+    senderSubnetId: senderSubnetId
+    readerRoleId: readerRoleId
+    settings: settings
+    contact: contact
+  }
+  dependsOn: [delivery, caller]
 }
 
 // データの読み取りはジョブが集計するテーブルだけに限定する。死活判定の実行 ID は分離する。
@@ -167,8 +199,9 @@ module worker 'notification-job.bicep' = if (jobPhase) {
     metricRoleId: metrics!.id
     targets: targets
     imageDigest: settings.?imageDigest ?? ''
+    live: phase == 'live'
   }
-  dependsOn: [delivery, jobLogs, network, billingGrant, workspaceMetrics, storageMetrics]
+  dependsOn: [delivery, sender, jobLogs, network, billingGrant, workspaceMetrics, storageMetrics]
 }
 
 // 未受信も検知する。スケジュール停止やイメージ取得失敗でもジョブ自身に通知を依存させない。

@@ -61,6 +61,9 @@ def fixture_bindings(config):
     sources = nsg._rdp_sources(config, bindings['subnets'])
     if sources:
         bindings['cidrs'] = {'rdpSources': sources}
+    if 'mail' in bindings['subnets']:
+        bindings['ips']['mail'] = str(ip_network(bindings['subnets']['mail'])[4])
+        bindings['ipSets']['certificateBlob'] = [str(ip_network(bindings['subnets']['pep'])[24])]
     if 'inspection' in bindings['subnets']:
         pep = ip_network(bindings['subnets']['pep'])
         for key, offset in (('firewallRootVault', 22), ('firewallIntermediateVault', 23), ('certificateBlob', 24)):
@@ -111,6 +114,9 @@ class MemoryTransport:
         has_audit = 'relay' in self.prefixes
         has_ca = 'inspection' in self.prefixes
         has_build = 'build' in self.prefixes
+        has_mail = 'mail' in self.prefixes
+        if has_mail:
+            subnet_names['mail'] = 'NotificationSenderSubnet'
         if has_audit:
             subnet_names['relay'] = 'AuditRelaySubnet'
             subnet_names['index'] = 'AuditIndexSubnet'
@@ -127,9 +133,11 @@ class MemoryTransport:
             properties = {'addressPrefix': self.prefixes[key]}
             if key == 'pep':
                 properties['privateEndpointNetworkPolicies'] = 'NetworkSecurityGroupEnabled'
-            if key in ('portal', 'broker', 'relay', 'index', 'build'):
+            if key in ('portal', 'broker', 'relay', 'index', 'build', 'mail'):
                 route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + nsg.SUFFIXES[key]
                 properties.update(routeTable={'id': route_table}, defaultOutboundAccess=False)
+            if key == 'mail':
+                properties['delegations'] = [{'properties': {'serviceName': 'Microsoft.App/environments'}}]
             if key == 'inspection':
                 properties.update(defaultOutboundAccess=False,
                     networkSecurityGroup={'id': self.nw + 'networkSecurityGroups/nsg-' + self.stem + '-inspection'},
@@ -154,7 +162,7 @@ class MemoryTransport:
                        for name, destination in (('default-egress', '0.0.0.0/0'),
                                                  ('agw-return', self.prefixes['agw']))],
         })
-        for role in ('relay', 'index', 'build'):
+        for role in ('relay', 'index', 'build', 'mail'):
             if role in self.prefixes:
                 suffix = nsg.SUFFIXES[role]
                 self.add(self.nw + 'routeTables/rt-' + self.stem + '-' + suffix, 'Microsoft.Network/routeTables', {
@@ -162,7 +170,7 @@ class MemoryTransport:
                         'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
                 })
         rdp = config.get('management', {}).get('accessMode') == 'private' and 'cidrs' in self.bindings
-        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca, build=has_build, rdp=rdp)
+        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca, build=has_build, rdp=rdp, mail=has_mail)
         for key in nsg._active_groups(config):
             rules = [] if empty else [self.child(self.nsg_id(key), name, nsg._definition(rule, self.bindings))
                     for name, rule in manifest[key]['rules'].items()]
@@ -176,6 +184,8 @@ class MemoryTransport:
                  {'privateIPAddresses': [self.bindings['ips']['apim']], 'virtualNetworkType': 'Internal',
                   'virtualNetworkConfiguration': {'subnetResourceId': self.subnets['apim']}})
         environments = [('portal', ''), ('broker', '-broker')]
+        if has_mail:
+            environments.append(('mail', '-mail'))
         if has_audit:
             environments.extend([('relay', '-audit'), ('index', '-audit-index')])
         for key, suffix in environments:
@@ -210,6 +220,9 @@ class MemoryTransport:
         if has_audit:
             namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
             targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
+        if has_mail and not has_ca:
+            cert_storage = svc + 'Microsoft.Storage/storageAccounts/st' + self.stem.replace('-', '') + 'cert'
+            targets += (('certificateBlob', 'certificate-blob', cert_storage, 'Microsoft.Storage/storageAccounts', ['blob']),)
         if has_ca:
             vault_prefix = svc + 'Microsoft.KeyVault/vaults/kv-' + self.stem
             cert_storage = svc + 'Microsoft.Storage/storageAccounts/st' + self.stem.replace('-', '') + 'cert'
@@ -828,6 +841,38 @@ class FixedNsgValidationTests(unittest.TestCase):
             self.assertEqual(route["sourceAddressPrefix"], ["192.0.2.32/27"])
             self.assertEqual(route["destinationAddressPrefix"], [blob + "/32"])
             self.assertEqual(route["destinationPortRange"], ["443"])
+
+    def test_mail_addition_is_resumable_and_requires_dedicated_private_aca_and_routes(self):
+        config = fixture_config()
+        old = MemoryTransport(config)
+        config['network']['subnetPrefixes']['mail'] = '192.0.2.128/27'
+        nsg.verify_fixed_nsg_before_deployment(config, old)
+        with self.assertRaises(nsg.FixedNsgError):
+            nsg.verify_fixed_nsg_after_deployment(config, old)
+        fixture = MemoryTransport(config)
+        nsg.verify_fixed_nsg_before_deployment(config, fixture)
+        nsg.verify_fixed_nsg_after_deployment(config, fixture)
+        for change in ('route', 'nsg', 'network', 'delegation', 'public', 'blob'):
+            fixture = MemoryTransport(config)
+            selected = next(v['properties'] for v in fixture.resources[fixture.vnet_id]['properties']['subnets']
+                            if v['name'] == 'NotificationSenderSubnet')
+            if change == 'route':
+                table = fixture.resources[selected['routeTable']['id']]['properties']
+                table['routes'][0]['properties']['nextHopType'] = 'Internet'
+            if change == 'nsg':
+                selected['networkSecurityGroup'] = {'id': fixture.nsg_id('portal')}
+            if change == 'network':
+                selected['defaultOutboundAccess'] = True
+            if change == 'delegation':
+                selected['delegations'].clear()
+            if change == 'public':
+                env = next(item for key, item in fixture.resources.items() if '/managedEnvironments/' in key and key.endswith('-mail'))
+                env['properties']['publicNetworkAccess'] = 'Enabled'
+            if change == 'blob':
+                pe = next(item for key, item in fixture.resources.items() if '/privateEndpoints/' in key and key.endswith('-certificate-blob'))
+                pe['properties']['privateLinkServiceConnections'][0]['properties']['groupIds'] = ['file']
+            with self.subTest(change=change), self.assertRaises(nsg.FixedNsgError):
+                nsg.verify_fixed_nsg_after_deployment(config, fixture)
 
     def test_build_requires_the_owned_firewall_route_and_managed_nsg(self):
         self.config["network"]["subnetPrefixes"]["build"] = "192.0.2.32/27"

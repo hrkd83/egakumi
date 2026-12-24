@@ -864,7 +864,7 @@ def register_providers(config: dict) -> dict:
     deadline = time.monotonic() + 1800
     required = PROVIDERS
     settings = config.get("monitoring", {}).get("notificationSettings", {})
-    if settings.get("phase") in ("prepare", "link"):
+    if settings.get("phase") in ("prepare", "link", "probe", "standby", "live"):
         required += ("Microsoft.Communication",)
     initial = {namespace: provider_state(namespace, "provider-show") for namespace in required}
     pending = {namespace: state for namespace, state in initial.items() if state != "Registered"}
@@ -1361,6 +1361,12 @@ def _preprovision(config: dict) -> None:
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
+    if same_environment or config.get("monitoring", {}).get("notificationSettings", {}).get("phase") not in (None, "prepare"):
+        from .helpers.notification_preflight import NotificationConflict, verify
+        try:
+            verify(config, transport)
+        except NotificationConflict as error:
+            raise DeploymentError(str(error)) from None
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     if "relay" in config["network"]["subnetPrefixes"]:
         recover_stale_assignments(config, transport)

@@ -66,6 +66,7 @@ var subnetPrefixes = config.?subnetPrefixes ?? {
 }
 // The validated infrastructure input defines the dedicated certificate subnet.
 var certificateEnabled = contains(subnetPrefixes, 'acme')
+var mailEnabled = contains(subnetPrefixes, 'mail')
 var firewallCaEnabled = contains(subnetPrefixes, 'inspection')
 var auditEnabled = contains(subnetPrefixes, 'relay')
 var buildEnabled = contains(subnetPrefixes, 'build')
@@ -197,7 +198,8 @@ var activeNsgDefinitions = concat(nsgDefinitions, map(auditSubnetGroups, group =
     { name: 'deny-any-ingress', properties: denyProperties('Inbound', buildRules['deny-any-ingress'].priority) }
     { name: 'deny-any-egress', properties: denyProperties('Outbound', buildRules['deny-any-egress'].priority) }
   ]
-}] : [], certificateEnabled ? [{ key: 'acme', suffix: 'acme', rules: [] }] : [])
+}] : [], certificateEnabled ? [{ key: 'acme', suffix: 'acme', rules: [] }] : [],
+  mailEnabled ? [{ key: 'mail', suffix: 'mail', rules: [] }] : [])
 
 // 同じNSGを「作成」と「既存参照」の両方へ宣言しないよう、先に名前を分けます。
 // 各ループの宣言名を重複させず、初回・再up・途中再開を同じ仕組みで扱います。
@@ -343,6 +345,21 @@ resource certificateRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = if
   properties: { addressPrefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance', nextHopIpAddress: firewall.properties.ipConfigurations[0].properties.privateIPAddress }
 }
 
+resource mailRouteTable 'Microsoft.Network/routeTables@2025-01-01' = if (mailEnabled) {
+  name: 'rt-${resourcePrefix}-mail'
+  location: location
+  tags: tags
+  properties: {
+    disableBgpRoutePropagation: true
+    routes: existingRouteTableRoutes[?'rt-${resourcePrefix}-mail'] ?? []
+  }
+}
+resource mailRoute 'Microsoft.Network/routeTables/routes@2025-01-01' = if (mailEnabled) {
+  parent: mailRouteTable
+  name: 'default-egress'
+  properties: { addressPrefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance', nextHopIpAddress: firewall.properties.ipConfigurations[0].properties.privateIPAddress }
+}
+
 // Portal、Broker、本文監査、証明書Jobの各ACA環境に委任サブネットを用意します。
 resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
   name: 'vnet-${resourcePrefix}'
@@ -445,6 +462,15 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         addressPrefix: subnetPrefixes.acme
         networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-acme') }
         routeTable: { id: certificateRouteTable!.id }
+        delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
+        defaultOutboundAccess: false
+      }
+    }] : [], mailEnabled ? [{
+      name: subnetNames.mail
+      properties: {
+        addressPrefix: endsWith(subnetPrefixes.mail, '/27') ? subnetPrefixes.mail : fail('Use a dedicated /27 for notification delivery.')
+        networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-mail') }
+        routeTable: { id: mailRouteTable!.id }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
@@ -1048,10 +1074,10 @@ output subnetIds object = union({
 }, auditEnabled ? {
   relay: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.relay)
   index: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.index)
-} : {}, buildEnabled ? { build: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.build) } : {}, certificateEnabled ? { acme: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.acme) } : {}, firewallCaEnabled ? { inspection: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.inspection) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
+} : {}, buildEnabled ? { build: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.build) } : {}, certificateEnabled ? { acme: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.acme) } : {}, mailEnabled ? { mail: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.mail) } : {}, firewallCaEnabled ? { inspection: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.inspection) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
 output subnetPrefixes object = subnetPrefixes
-output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { relay: nsgResourceNames[6], index: nsgResourceNames[7] } : {}, buildEnabled ? { build: 'nsg-${resourcePrefix}-build' } : {}, certificateEnabled ? { acme: 'nsg-${resourcePrefix}-acme' } : {}, firewallCaEnabled ? { inspection: 'nsg-${resourcePrefix}-inspection' } : {})
-output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { relay: routeTables[4].name, index: routeTables[5].name } : {}, buildEnabled ? { build: routeTables[length(routeTableDefinitions) - 1].name } : {}, certificateEnabled ? { acme: certificateRouteTable!.name } : {}, firewallCaEnabled ? { inspection: 'rt-${resourcePrefix}-inspection' } : {})
+output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, auditEnabled ? { relay: nsgResourceNames[6], index: nsgResourceNames[7] } : {}, buildEnabled ? { build: 'nsg-${resourcePrefix}-build' } : {}, certificateEnabled ? { acme: 'nsg-${resourcePrefix}-acme' } : {}, mailEnabled ? { mail: 'nsg-${resourcePrefix}-mail' } : {}, firewallCaEnabled ? { inspection: 'nsg-${resourcePrefix}-inspection' } : {})
+output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, auditEnabled ? { relay: routeTables[4].name, index: routeTables[5].name } : {}, buildEnabled ? { build: routeTables[length(routeTableDefinitions) - 1].name } : {}, certificateEnabled ? { acme: certificateRouteTable!.name } : {}, mailEnabled ? { mail: mailRouteTable!.name } : {}, firewallCaEnabled ? { inspection: 'rt-${resourcePrefix}-inspection' } : {})
 output privateDnsZoneIds object = {
   foundryCognitive: privateDnsZones[0].id
   foundryOpenAi: privateDnsZones[1].id
@@ -1060,7 +1086,7 @@ output privateDnsZoneIds object = {
 }
 output firewallId string = firewall.id
 output firewallPolicyName string = firewallPolicyName
-output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicyId, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [], bastionEnabled ? [bastionNsg!.id] : [])
+output monitoredResourceIds array = concat([vnet.id, firewall.id, firewallPolicyId, portalRouteTable.id], map(nsgResourceNames, nsgName => resourceId('Microsoft.Network/networkSecurityGroups', nsgName)), map(routeTableDefinitions, definition => resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-${definition.suffix}')), certificateEnabled ? [certificateRouteTable!.id] : [], mailEnabled ? [mailRouteTable!.id] : [], bastionEnabled ? [bastionNsg!.id] : [])
 output firewallPrivateIp string = firewall.properties.ipConfigurations[0].properties.privateIPAddress
 output firewallPublicIpAddress string = firewallPublicIp.properties.ipAddress
 output appGatewayPublicIpId string = appGatewayPublicIp.id

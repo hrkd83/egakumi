@@ -97,7 +97,9 @@ class ActivityTests(unittest.TestCase):
             self.event(export + "delete", "export", 4),
             dict(self.event(diag + "delete", "other"), ResourceId="/fixture/group-extra/outside"),
         ]
-        self.assertEqual(len(self.observe(5)), 6)
+        changes = self.observe(5)
+        self.assertEqual(len(changes), 5)
+        self.assertNotIn("activity.diagnostics-deleted", [item["kind"] for item in changes])
 
     def test_storage_protection_shrink_only_for_owned_account(self):
         op = "Microsoft.Storage/storageAccounts/blobServices/containers/immutabilityPolicies/"
@@ -162,6 +164,32 @@ class ActivityTests(unittest.TestCase):
         self.api.events = [self.event("", "gateway", 12, "ResourceHealth", Health="Unavailable")]
         self.assertEqual(self.observe(12)[0]["severity"], "重大")
 
+    def test_export_recurrence_is_remembered_when_the_next_metrics_response_is_sparse(self):
+        self.api.targets["workspace"] = "/fixture/law"
+        self.api.metrics["ExportFailed"] = [1] + [0] * 15
+        self.assertEqual(self.observe()[0]["severity"], "重大")
+        self.api.metrics = {"ExportFailed": [1, 0], "RecordsExported": [0, 1]}
+        self.assertEqual(self.observe(1), [])
+        self.api.metrics = {"RecordsExported": [1]}
+        self.assertEqual(self.observe(5), [])
+        self.assertEqual(self.observe(13)[0]["severity"], "復旧")
+        self.api.metrics = {"ExportFailed": [1] + [0] * 15}
+        self.assertEqual(self.observe(14), [])
+
+    def test_late_capture_failure_cannot_reopen_a_confirmed_recovery(self):
+        self.api.targets["payloadEventHub"] = "/fixture/events"
+        old = CLOCK.isoformat()
+        self.api.capture = [{"LatestFailure": old, "Urgent": old}]
+        self.assertEqual(self.observe()[0]["severity"], "重大")
+        self.api.capture = [{"Saved": (CLOCK + timedelta(minutes=2)).isoformat()}]
+        self.assertEqual(self.observe(3)[0]["severity"], "復旧")
+        self.api.capture = [{"LatestFailure": old, "Urgent": old}]
+        self.assertEqual(self.observe(4), [])
+        new = (CLOCK + timedelta(minutes=5)).isoformat()
+        self.api.capture = [{"LatestFailure": new, "FirstFailure": old, "Urgent": old}]
+        self.assertEqual(self.observe(6), [])
+        self.assertEqual(self.observe(20)[0]["severity"], "重大")
+
     def test_maintenance_is_one_event_and_action_required_is_tracked(self):
         self.api.events = [self.event("", category="ServiceHealth", Status="Active", Tracking=kind,
                                       Incident=kind, Services=[{"ServiceName": "Azure Monitor"}])
@@ -224,6 +252,17 @@ class ActivityTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.observe()
         self.assertEqual(self.state, {})
+
+    def test_partial_observation_keeps_the_independent_network_alert_and_does_not_replay_it(self):
+        self.api.targets["appi"] = "/fixture/app"
+        self.api.events = [self.event("Microsoft.Network/routeTables/delete")]
+        self.api.arm = lambda *_: (_ for _ in ()).throw(RuntimeError("offline"))
+        failures = []
+        result = activity.evaluate(self.api, self.state, CLOCK, failures=failures)
+        self.assertEqual([row["kind"] for row in result], ["activity.network-deleted"])
+        self.assertEqual(failures, ["activity"])
+        del self.api.arm
+        self.assertEqual(self.observe(1), [])
 
 
 if __name__ == "__main__":

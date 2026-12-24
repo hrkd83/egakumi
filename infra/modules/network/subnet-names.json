@@ -6,6 +6,7 @@
   "portal": "PortalSubnet",
   "broker": "CredentialBrokerSubnet",
   "acme": "CertificateJobSubnet",
+  "mail": "NotificationSenderSubnet",
   "inspection": "FirewallCaJobSubnet",
   "management": "ManagementSubnet",
   "build": "BuildWorkerSubnet",

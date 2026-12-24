@@ -340,7 +340,30 @@ def _host(value: Any, path: str) -> str:
     return value
 
 
-NOTIFICATION_PHASES = ("prepare", "link", "job")
+NOTIFICATION_SENDER_PHASES = ("probe", "standby", "live")
+NOTIFICATION_PHASES = ("prepare", "link", "job", *NOTIFICATION_SENDER_PHASES)
+_MAIL_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_MAIL_RECIPIENT = re.compile(
+    rf"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@{_MAIL_LABEL}(?:\.{_MAIL_LABEL})+",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _operator_email_addresses(value: Any, *, notification_sender: bool) -> None:
+    """送信ジョブを使う段階だけ、ToとBccを合わせて配信処理と同じ条件で検査する。"""
+    path = "monitoring.operatorEmailAddresses"
+    addresses = _strings(value, path, minimum=1)
+    if notification_sender:
+        if len(addresses) > 50:
+            _fail(path, "notification delivery accepts at most 50 addresses")
+        if len({address.casefold() for address in addresses}) != len(addresses):
+            _fail(path, "must not contain duplicate addresses ignoring case")
+    pattern = _MAIL_RECIPIENT if notification_sender else EMAIL
+    for index, address in enumerate(addresses):
+        if notification_sender and len(address) > 254:
+            _fail(f"{path}[{index}]", "must be at most 254 characters")
+        if not pattern.fullmatch(address):
+            _fail(f"{path}[{index}]", "must be a valid email address")
 
 
 def _notification_settings(monitoring, hosts):
@@ -352,8 +375,8 @@ def _notification_settings(monitoring, hosts):
         "phase", "dataLocation", "domainName", "senderUsername", "imageDigest",
     })
     phase = _choice(settings.get("phase"), path + ".phase", NOTIFICATION_PHASES)
-    if phase == "job" and not monitoring.get("enableLogAlerts"):
-        _fail(path, "the notification rehearsal requires log monitoring")
+    if phase in ("job", "live") and not monitoring.get("enableLogAlerts"):
+        _fail(path, "notification jobs require log monitoring")
     _string(settings.get("dataLocation"), path + ".dataLocation", maximum=64)
     address = _host(settings.get("domainName"), path + ".domainName")
     if address in hosts or any(address != "alerts." + value.partition(".")[2] for value in hosts):
@@ -361,7 +384,7 @@ def _notification_settings(monitoring, hosts):
     settings["domainName"] = address
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", _string(settings.get("senderUsername", "DoNotReply"), path)):
         _fail(path + ".senderUsername", "use a single verified sender name")
-    if phase == "job" or "imageDigest" in settings:
+    if phase in ("job", "probe", "standby", "live") or "imageDigest" in settings:
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings.get("imageDigest"), path + ".imageDigest")):
             _fail(path + ".imageDigest", "select an immutable reviewed worker image")
 
@@ -420,7 +443,7 @@ def _principals(value: Any, path: str) -> list[dict]:
     return result
 
 
-def _network(raw: Any, *, bastion: bool) -> dict:
+def _network(raw: Any, *, bastion: bool, notification_sender: bool = False) -> dict:
     """VNet・サブネット・NSG・ルート・FW設定を検査し、省略可能な標準値を補う。
 
     アドレス範囲の包含と重なり、ゾーン、DNS、Premiumの検査設定など、
@@ -438,7 +461,9 @@ def _network(raw: Any, *, bastion: bool) -> dict:
             _fail("network.apimMonitorEventHubNamespace", "expected one lowercase Event Hubs namespace without the DNS suffix")
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
-    prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
+    prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", {*subnet_kinds, "mail"})
+    if "mail" in prefixes and not notification_sender:
+        _fail("network.subnetPrefixes.mail", "only probe, standby and live use the dedicated notification subnet")
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
@@ -460,7 +485,18 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     if any(left.overlaps(right) for i, left in enumerate(subnet_networks) for right in subnet_networks[i + 1:]):
         _fail("network.subnetPrefixes", "subnets overlap")
     automatic = ("acme", "broker", "bastion", "inspection", "build") if bastion else ("acme", "broker", "inspection", "build")
+    # Keep previous automatic assignments stable, even when mail is explicitly pinned.
+    if notification_sender:
+        automatic += ("mail",)
     for key in automatic:
+        if key == "mail" and key in prefixes:
+            path = "network.subnetPrefixes.mail"
+            subnet = ipaddress.ip_network(_cidrs([prefixes[key]], path, minimum=1)[0])
+            if (subnet.prefixlen != 27 or not any(subnet.subnet_of(space) for space in networks)
+                    or any(subnet.overlaps(used) for used in subnet_networks)):
+                _fail(path, "requires an unused /27 inside the VNet without moving existing subnets")
+            subnet_networks.append(subnet)
+            continue
         if key in prefixes:
             continue
         maximum_prefix = 26 if key == "bastion" else 27
@@ -1194,7 +1230,10 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     if access_mode == "bastion" and rdp_sources:
         _fail(rdp_path, "must be empty when RDP is limited to the deployed Bastion subnet")
     management["rdpSourceCidrs"] = [str(network) for network in sorted(rdp_sources)]
-    c["network"] = _network(c.get("network"), bastion=access_mode == "bastion")
+    notifications = c.get("monitoring", {}).get("notificationSettings") if isinstance(c.get("monitoring"), dict) else None
+    notification_sender = isinstance(notifications, dict) and notifications.get("phase") in NOTIFICATION_SENDER_PHASES
+    c["network"] = _network(c.get("network"), bastion=access_mode == "bastion",
+                            notification_sender=notification_sender)
     profile = c.get("capacityProfile")
     audit_subnets = c["network"]["subnetPrefixes"]
     if "capacityProfile" in c:
@@ -1391,9 +1430,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         if key in seen_readers:
             _fail("monitoring.auditReaders", "contains a duplicate container grant")
         seen_readers.add(key)
-    for address in _strings(mon.get("operatorEmailAddresses"), "monitoring.operatorEmailAddresses", minimum=1):
-        if not EMAIL.fullmatch(address):
-            _fail("monitoring.operatorEmailAddresses", "must contain email addresses")
+    _operator_email_addresses(mon.get("operatorEmailAddresses"), notification_sender=notification_sender)
     cap = _integer(mon.setdefault("appInsightsDailyCapGb", 100), "monitoring.appInsightsDailyCapGb", 2, 1000)
     _integer(mon.setdefault("appInsightsIngestionWarningGb", 80), "monitoring.appInsightsIngestionWarningGb", 1, cap - 1)
     _bool(mon.setdefault("enableLogAlerts", False), "monitoring.enableLogAlerts")

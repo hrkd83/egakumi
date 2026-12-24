@@ -43,7 +43,7 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 
 配置先を変更すると、その用途の診断設定は新しいリージョンの専用監査Storageを使う。変更前に保管先と保持条件を確認し、過去の記録は従来の保管先で保全する。再配備後はアカウントとプロジェクトの診断設定を読み戻し、新しい保管先への着信を確認する。 [監査ログの設計](../reference/audit/audit-log-design.md)
 
-別リージョンに切り替える場合は、移行先のアカウントと必要なプロジェクトを用意し、移行先でモデルの版・SKU・容量を照合して配備する。Private Endpoint・DNS・マネージド ID の権限、監査の送信先、Gateway と Portal の参照先を移行計画に含める。language を移す場合は Credential Broker のテキスト PII 検査も新しい接続先で確認する。新しい接続先へ切り替えた後も、受入とロールバックの確認が済むまで既存アカウントを保持する。同じ環境内で別名のアカウントに切り替える操作は別途移行手順を要する。 [Private Endpoint のリージョン条件](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-overview#private-endpoint-properties) · [Gateway配備](../setup/12-deploy-gateway.md) · [受入確認](../setup/14-verify-deployment.md)
+別リージョンに切り替える場合は、移行先のアカウントと必要なプロジェクトを用意し、移行先でモデルの版・SKU・容量を照合して配備する。Private Endpoint・DNS・マネージド ID の権限、監査の送信先、Gateway と Portal の参照先を移行計画に含める。language を移す場合は Credential Broker のテキスト PII 検査も新しい接続先で確認する。新しい接続先へ切り替えた後も、受入とロールバックの確認が済むまで既存アカウントを保持する。同じ環境内で別名のアカウントに切り替える操作は別途移行手順を要する。 [Private Endpoint のリージョン条件](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-overview#private-endpoint-properties) · [Gateway配備](../setup/15-deploy-gateway.md) · [受入確認](../setup/17-verify-deployment.md)
 
 ## 容量だけを変更する
 
@@ -77,10 +77,10 @@ APIMと管理VMから5つのリソースへの通信は、Private Endpointを経
 | 既存配備の容量変更 | Foundry で反映・読戻しを行い、同じ配備名で代表 API の応答を確認する |
 | 同じ配備名・配備先での互換性のある版変更 | Foundry の版と配備記録を更新し、公開中の API 契約と Portal の試用が引き続き成立することを確認する |
 | 公開済みの Chat・Responses に対応するモデルを同じ接続先に追加 | Foundry の配備を確認し、対象操作の `model` に配備名を指定して応答を確かめる。 [呼び出し手順](apim.md#chatとresponsesでfoundryの配備を使う) |
-| Portal の掲載・試用だけを更新 | 操作ごとの候補と Foundry の配備記録を照合し、第13章の Portal 個別配備で表示を更新する |
-| 公開する操作の追加・終了、API 契約やモデル別設定の変更 | 第12章の Gateway 個別配備で API の公開設定に反映する。Portal の掲載・試用が変わる場合は、第13章の Portal 個別配備も続けて行う |
+| Portal の掲載・試用だけを更新 | 操作ごとの候補と Foundry の配備記録を照合し、第16章の Portal 個別配備で表示を更新する |
+| 公開する操作の追加・終了、API 契約やモデル別設定の変更 | 第15章の Gateway 個別配備で API の公開設定に反映する。Portal の掲載・試用が変わる場合は、第16章の Portal 個別配備も続けて行う |
 
-公開設定を変更する場合、現行の Gateway 個別配備コマンドは Broker・SQL の工程と API 公開をまとめて実行する。配備対象の選び方と Portal を更新する入口は運用手順を参照する。 [Gateway配備](../setup/12-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/13-deploy-portal.md) · [構築後の更新](deployment.md#同じ環境を更新する)
+公開設定を変更する場合、現行の Gateway 個別配備コマンドは Broker・SQL の工程と API 公開をまとめて実行する。配備対象の選び方と Portal を更新する入口は運用手順を参照する。 [Gateway配備](../setup/15-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/16-deploy-portal.md) · [構築後の更新](deployment.md#同じ環境を更新する)
 
 操作ごとの候補を更新するときは、追加したいモデルの API と操作に対応する欄を確認する。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
 
