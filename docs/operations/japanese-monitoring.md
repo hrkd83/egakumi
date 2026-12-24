@@ -1,6 +1,6 @@
 # 日本語の監視通知を準備・検証する
 
-**現在配信するのは Azure Monitor の標準メールです。** 日本語の監視ジョブはデータ取得、判定、文面生成まで試行できます。メールの本文を外部へ送信せず、標準メールを停止する設定も受け付けません。以下の件名、文面、時刻、件数は設計を示す架空の例です。
+**現在配信するのは Azure Monitor の標準メールです。** 新規構築では日本語の監視通知を必ず準備します。言語の選択は不要です。日本語メールの実送信は未実装のため、通知ジョブではデータ取得、判定、文面生成までを試行します。以下の件名、文面、時刻、件数は設計を示す架空の例です。
 
 ## 日本語メールの設計
 
@@ -71,9 +71,11 @@
 
 ## 段階的な導入
 
-1. [構築入力](../../params/params.schema.json)の `monitoring.operatorEmailAddresses` に受信合意済みの宛先を設定します。以降の各段階で `monitoring.japaneseNotificationsEnabled` は `false` のままにします。対象の所有・利用料金・送信枠・IAMを確認し、変更承認を得ます。
-2. `monitoring.notificationSettings` に専用の `emailServiceName`、`communicationServiceName`、共通の `dataLocation`、`domainName` と `phase` を指定します。`prepare` で専用の Email Communication Services と独自ドメインを作ります。Gateway と Portal の共通の親に `alerts.example.com` のような専用サブドメインを追加します。既存の Web、メール、ACME 検証用の設定を維持します。
-3. [ACS の手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)に従い、承認された DNS 変更として所有権の TXT、SPF、DKIM の2レコードを登録・検証します。`link` は全検証の完了を条件に専用 ACS にリンクします。既定の送信名は DoNotReply です。既存の共用 ACS は指定しません。
+初回の `monitoring.notificationSettings.phase` は `prepare` です。既存のparamsに `monitoring.notificationSettings` がなければ、再配備しても通知用の追加資源は作成されません。移行時に[第04章](../setup/04-params.md)で設定を追記します。
+
+1. [構築入力](../../params/params.schema.json)の `monitoring.operatorEmailAddresses` に受信合意済みの宛先を設定します。対象の所有・利用料金・送信枠・IAMを確認し、変更承認を得ます。
+2. 送信ドメインを導入先の値に置き換え、共通の保管地域を確認します。通知用の両サービス名は[Bicepが生成](../reference/configuration/parameters.md#通知用のサービス名)します。`prepare` で専用の Email Communication Services と送信ドメインを作成します。Gateway と Portal の共通の親にある `alerts.example.com` のような専用サブドメインを使い、既存の Web、メール、ACME 検証用の設定を維持します。
+3. [ACS の手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)に従い、承認された DNS 変更として所有権の TXT、SPF、DKIM の2レコードを登録・検証します。`link` は全検証の完了を条件に専用 ACS にリンクします。既定の送信名は DoNotReply です。名前が既存の共用 ACS と衝突した場合は上書きせず、配備を停止します。
 4. [通知用イメージのビルド](../../.github/workflows/notification-image.yml)で審査済みの版を発行し、非公開レジストリの `notification-worker` へ取り込みます。公開 TLS Job と Firewall CA Job も日次記録に対応する版を使います。[ルートCAの自動更新](../reference/architecture/firewall-ca-lifecycle.md)は既定で無効です。専用の権限とイメージの確認が必要です。
 5. Gateway の構築とログ監視の有効化を確認し、`phase` を `job` にして `imageDigest` に照合済みのダイジェストを追加します。[第05章](../setup/05-build-infra.md)の手順で実行します。`notification-worker:healthy` は試行が完了したことだけを表します。個々の監視対象の正常性、複数回にまたがる復旧、メール到着の証明には使えません。
 

@@ -25,6 +25,7 @@ from deployment.lifecycle import parameters as arm_parameters
 
 
 NETWORK_INPUTS = {
+    "firewallRootRotationEnabled": False,
     # 5つ目の空間にはBastion専用サブネットと未割当の範囲がある。
     "addressSpaces": ["10.40.0.0/24", "10.40.1.0/24", "10.40.2.0/24", "10.40.3.0/24", "10.40.4.0/24"],
     "subnetPrefixes": {"agw": "10.40.0.0/24", "pep": "10.40.1.0/24",
@@ -95,7 +96,7 @@ class ParameterIpOwnershipTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, key):
                 normalize_configuration(load_documents(options, params))
 
-    def test_public_samples_keep_only_environment_addresses_as_network_inputs(self):
+    def test_public_samples_keep_environment_addresses_and_root_rotation_as_network_inputs(self):
         """独立した合成IP計画を期待値にし、固定NSG/DNS/NTP設定の再導入を検出する。"""
         for name, octet in (("prod", 40), ("stg", 41), ("dev", 42)):
             options, parameters = public_documents(name)

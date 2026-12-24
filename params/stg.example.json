@@ -25,6 +25,7 @@
   "subscriptionId": "00000000-0000-0000-0000-000000000000",
   "tenantId": "00000000-0000-0000-0000-000000000000",
   "network": {
+    "firewallRootRotationEnabled": false,
     "addressSpaces": [
       "10.41.0.0/24",
       "10.41.1.0/24",
@@ -67,6 +68,11 @@
     "entraDbaGroupName": "Example SQL Administrators"
   },
   "monitoring": {
+    "notificationSettings": {
+      "phase": "prepare",
+      "dataLocation": "Japan",
+      "domainName": "alerts.stg.example.com"
+    },
     "operatorEmailAddresses": [
       "replace-with-your-email@example.com"
     ]

@@ -230,20 +230,21 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "japaneseNotificationsEnabled": { "type": "boolean", "const": false, "description": "閉域での配送経路を確認するまでは標準メールを維持します。" },
         "notificationSettings": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["phase", "emailServiceName", "communicationServiceName", "dataLocation", "domainName"],
+          "required": ["phase", "dataLocation", "domainName"],
           "if": { "properties": { "phase": { "const": "job" } } },
           "then": { "required": ["imageDigest"] },
           "properties": {
-            "phase": { "enum": ["prepare", "link", "job"] },
-            "emailServiceName": { "type": "string", "minLength": 1, "maxLength": 63 },
-            "communicationServiceName": { "type": "string", "minLength": 1, "maxLength": 63 },
-            "dataLocation": { "type": "string", "minLength": 1 },
-            "domainName": { "type": "string", "format": "hostname" },
-            "senderUsername": { "type": "string", "maxLength": 64 },
+            "phase": {
+              "enum": ["prepare", "link", "job"],
+              "default": "prepare",
+              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。job は送信しない試行です。"
+            },
+            "dataLocation": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "domainName": { "type": "string", "format": "hostname", "pattern": "^[Aa][Ll][Ee][Rr][Tt][Ss]\\." },
+            "senderUsername": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
             "imageDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
           }
         },

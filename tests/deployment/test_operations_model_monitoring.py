@@ -470,30 +470,29 @@ class ModelTests(unittest.TestCase):
 class MonitoringTests(unittest.TestCase):
     """通知先と単一条件だけの変更・競合停止・通知非送信を確認する。"""
 
-    def test_standard_mail_update_requires_active_delivery_and_group(self):
-        """切替済み設定と実際に無効なグループのどちらでも標準メールの再設定を防ぐ。"""
+    def test_standard_mail_update_requires_active_group(self):
+        """実際のグループが無効、または有効と確認できない場合は宛先を更新しない。"""
         for group in ("ops", "cert"):
-            for switched, enabled in ((True, True), (False, False), (True, False)):
-                with self.subTest(group=group, switched=switched, enabled=enabled):
+            for enabled in (False, None):
+                with self.subTest(group=group, enabled=enabled):
                     context = Context()
-                    context.config["monitoring"]["japaneseNotificationsEnabled"] = switched
                     target = context.group.removesuffix("-ops") + "-" + group
                     value = copy.deepcopy(context.resources[context.group])
                     value["id"] = target
                     value["properties"]["enabled"] = enabled
                     context.resources[target] = value
-                    with self.assertRaises(OperationError):
+                    with self.assertRaisesRegex(OperationError, "must be active"):
                         monitoring.operate(context, "recipients", action_group=group, execute=True)
                     self.assertFalse(context.mutations())
 
-    def test_switched_delivery_keeps_existing_threshold_maintenance(self):
+    def test_threshold_update_preserves_disabled_action_group(self):
         context = Context()
-        context.config["monitoring"]["japaneseNotificationsEnabled"] = True
         context.resources[context.group]["properties"]["enabled"] = False
         result = monitoring.operate(context, "threshold", rule_kind="metric", rule="apim-capacity-high",
                                     threshold=85, execute=True)
         self.assertEqual(result["status"], "applied")
         self.assertEqual([write[1] for write in context.mutations()], [context.metric])
+        self.assertIs(context.resources[context.group]["properties"]["enabled"], False)
 
     def test_unchanged_execute_records_final_status_without_a_write(self):
         """変更不要の実行も最終結果を保存し、計画記録を書き換えず変更要求0とする。"""

@@ -96,6 +96,7 @@ from .helpers.paths import (
 )
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
 from .helpers.configuration import (
+    NOTIFICATION_PHASES,
     ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs, require_bastion_client_sources,
 )
 from .firewall_ca import FirewallCa, selected_image as selected_firewall_ca_image
@@ -462,8 +463,9 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
               "existingApimCustomProperties": copy.deepcopy(existing_apim_custom_properties or {}),
               "existingPortalApp": existing_portal_app,
               "existingWorkspaceDataCollectionRuleResourceId": existing_workspace_privacy_dcr_id}
-    if config["monitoring"].get("notificationSettings"):
-        values["notificationSettings"] = copy.deepcopy(config["monitoring"]["notificationSettings"])
+    settings = config["monitoring"].get("notificationSettings")
+    if settings:
+        values["notificationSettings"] = copy.deepcopy(settings)
     return arm_parameter_document(values)
 
 
@@ -706,8 +708,8 @@ def provider_registration_scope(source: Path) -> dict:
     if "notificationSettings" in monitoring:
         settings = monitoring["notificationSettings"]
         phase = settings.get("phase") if isinstance(settings, dict) else None
-        if phase not in ("prepare", "link", "job"):
-            raise DeploymentError("monitoring.notificationSettings.phase must be prepare, link or job")
+        if phase not in NOTIFICATION_PHASES:
+            raise DeploymentError("monitoring.notificationSettings.phase must be one of " + ", ".join(NOTIFICATION_PHASES))
         scope["monitoring"] = {"notificationSettings": {"phase": phase}}
     return scope
 

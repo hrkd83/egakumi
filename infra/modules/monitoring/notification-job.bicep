@@ -7,7 +7,6 @@ param jobName string
 param location string
 param tags object
 param profile string
-param enabled bool
 param environmentId string
 param registryServer string
 param registryName string
@@ -112,7 +111,8 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
           { name: 'NOTIFICATION_SUBSCRIPTION_ID', value: subscription().subscriptionId }
           { name: 'NOTIFICATION_RESOURCE_GROUP', value: monitoringGroupName }
           { name: 'NOTIFICATION_STEM', value: stem }
-          { name: 'NOTIFICATION_ENABLED', value: string(enabled) }
+          // 文面の試行中は送信しない。既存の標準メールを継続する。
+          { name: 'NOTIFICATION_ENABLED', value: 'false' }
           { name: 'NOTIFICATION_PROFILE', value: profile }
           { name: 'NOTIFICATION_TARGETS', value: string(targets) }
         ]

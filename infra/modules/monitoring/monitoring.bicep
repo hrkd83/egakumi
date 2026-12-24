@@ -30,7 +30,6 @@ param tags object = {}
 @secure()
 param certificateNotificationContact object
 param certificateNotificationPrincipalIds string[]
-param japaneseNotificationsEnabled bool = false
 @minValue(90)
 @maxValue(730)
 @description('Log Analytics 内の検索用ログ保持日数。監査 Storage の保管期間とは別です。')
@@ -132,7 +131,7 @@ resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   tags: tags
   properties: {
     groupShortName: 'cert-${take(resourceStem, 7)}'
-    enabled: !japaneseNotificationsEnabled
+    enabled: true
     emailReceivers: [for (address, i) in certificateNotificationContact.operatorEmailAddresses: {
       name: 'certificate-${i}'
       emailAddress: address

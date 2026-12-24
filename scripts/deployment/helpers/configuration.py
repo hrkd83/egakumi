@@ -109,7 +109,7 @@ PARAMETER_SECTION_KEYS = {
     "gateway": {"publicHostName", "authentication"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
-    "monitoring": {"operatorEmailAddresses", "notificationSettings", "japaneseNotificationsEnabled"},
+    "monitoring": {"operatorEmailAddresses", "notificationSettings"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
                     "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
 }
@@ -340,24 +340,20 @@ def _host(value: Any, path: str) -> str:
     return value
 
 
+NOTIFICATION_PHASES = ("prepare", "link", "job")
+
+
 def _notification_settings(monitoring, hosts):
     """Validate staged preparation without disabling the standard email groups."""
-    enabled = _bool(monitoring.get("japaneseNotificationsEnabled", False), "monitoring.japaneseNotificationsEnabled")
     path = "monitoring.notificationSettings"
-    if "notificationSettings" not in monitoring and not enabled:
+    if "notificationSettings" not in monitoring:
         return
     settings = _object(monitoring.get("notificationSettings"), path, {
-        "phase", "emailServiceName", "communicationServiceName", "dataLocation", "domainName",
-        "senderUsername", "imageDigest",
+        "phase", "dataLocation", "domainName", "senderUsername", "imageDigest",
     })
-    phase = _choice(settings.get("phase"), path + ".phase", ("prepare", "link", "job"))
-    if enabled:
-        _fail(path, "keep standard notifications enabled until a private mail route is available")
+    phase = _choice(settings.get("phase"), path + ".phase", NOTIFICATION_PHASES)
     if phase == "job" and not monitoring.get("enableLogAlerts"):
         _fail(path, "the notification rehearsal requires log monitoring")
-    for name in ("emailServiceName", "communicationServiceName"):
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", _string(settings.get(name), path + "." + name)):
-            _fail(path + "." + name, "must identify the dedicated communication service")
     _string(settings.get("dataLocation"), path + ".dataLocation", maximum=64)
     address = _host(settings.get("domainName"), path + ".domainName")
     if address in hosts or any(address != "alerts." + value.partition(".")[2] for value in hosts):
@@ -1359,7 +1355,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         "retentionInDays", "workspaceDailyQuotaGb", "auditStorageSku", "auditAllowedIpAddresses",
         "auditImmutabilityMode", "auditRetentionDays", "auditPayloadTiers", "operatorEmailAddresses",
         "appInsightsDailyCapGb", "appInsightsIngestionWarningGb", "enableLogAlerts", "auditReaders",
-        "notificationSettings", "japaneseNotificationsEnabled",
+        "notificationSettings",
     })
     _integer(mon.setdefault("retentionInDays", 90), "monitoring.retentionInDays", 90, 730)
     _integer(mon.setdefault("workspaceDailyQuotaGb", -1), "monitoring.workspaceDailyQuotaGb", -1, 100000)
@@ -2165,10 +2161,24 @@ def main(argv: list[str] | None = None) -> int:
             from .paths import private_parent
             try:
                 output = private_parent(args.output)
-                descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
-                    os.fchmod(destination.fileno(), 0o600)
-                    destination.write(rendered)
+                if os.name == "nt":
+                    # Windows は空の一時ファイルの DACL を保護してから既存出力を置換する。
+                    import tempfile
+                    from .private_permissions import protect_new_path
+                    descriptor, name = tempfile.mkstemp(dir=output.parent)
+                    temporary = Path(name)
+                    try:
+                        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
+                            protect_new_path(temporary)
+                            destination.write(rendered)
+                        os.replace(temporary, output)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                else:
+                    descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
+                        os.fchmod(destination.fileno(), 0o600)
+                        destination.write(rendered)
             except (OSError, ValueError):
                 _fail("output", "cannot write a protected runtime output")
         print(json.dumps({"valid": True, "resourceGroupNames": config["resourceGroupNames"], "apiPublicationStatus": config["apiPublicationStatus"]}, ensure_ascii=False))

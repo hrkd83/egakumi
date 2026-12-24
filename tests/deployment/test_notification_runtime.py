@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 
+from deployment.helpers.paths import ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH
 from tests.deployment.test_notification_email import EmailExpression
 from tests.support.bicep_helpers import compile_bicep, template_resources
 
@@ -14,7 +15,7 @@ class RuntimeExpression(EmailExpression):
         if tree[:2] == ('call', 'environment'):
             return {'suffixes': {'storage': 'storage.example.com'}}
         if tree[:2] == ('call', 'subscription'):
-            return {'subscriptionId': '<AZURE_SUBSCRIPTION_ID>'}
+            return {'subscriptionId': '<AZURE_SUBSCRIPTION_ID>', 'id': parameters.get('subscriptionScope')}
         return super().evaluate(parameters, index, tree, bindings)
 
 
@@ -29,9 +30,9 @@ class NotificationRuntimeTests(unittest.TestCase):
         cls.jobs = cls.job['resources']
         cls.config = cls.jobs['job']['properties']['configuration']
 
-    def phase(self, phase, enabled=False):
+    def phase(self, phase):
         reader = RuntimeExpression('[true()]', self.template['variables'])
-        data = {'settings': {'phase': phase}, 'enabled': enabled}
+        data = {'settings': {'phase': phase}}
         return [r for r in self.resources if reader.resolve(r['condition'], data)]
 
     def test_each_phase_creates_only_its_own_dependencies(self):
@@ -41,11 +42,31 @@ class NotificationRuntimeTests(unittest.TestCase):
         for phase in ['prepare', 'link']:
             self.assertEqual(self.phase(phase), [self.modules['domain']])
         self.assertEqual(self.phase('job'), [r for r in self.resources if r != self.modules['domain']])
-        for phase in ('prepare', 'link', 'job', 'unknown'):
-            with self.assertRaisesRegex(ValueError, 'notification phase'):
-                self.phase(phase, True)
         with self.assertRaisesRegex(ValueError, 'notification phase'):
             self.phase('other')
+
+    def test_service_names_are_stable_across_dns_validation_and_scoped_to_subscription(self):
+        arguments = self.modules['domain']['properties']['parameters']
+        max_stem = 'e' * ENVIRONMENT_NAME_MAX_LENGTH + '-' + 'p' * PRODUCT_NAME_MAX_LENGTH
+
+        def names(stem, phase='prepare', scope='synthetic-subscription'):
+            reader = RuntimeExpression('[true()]', self.template['variables'])
+            data = {'settings': {'phase': phase}, 'stem': stem, 'subscriptionScope': scope}
+            return tuple(reader.resolve(arguments[key]['value'], data)
+                         for key in ('emailServiceName', 'communicationServiceName'))
+
+        for stem in ('dev-example', 'stg-example', 'prod-ex-ample', max_stem):
+            with self.subTest(stem=stem):
+                email, acs = names(stem)
+                self.assertEqual((email, acs), names(stem, phase='link'))
+                self.assertRegex(email, rf'^email-{stem}-[a-z0-9]{{13}}$')
+                self.assertEqual(acs, 'acs-' + email.removeprefix('email-'))
+                for name in (email, acs):
+                    self.assertLessEqual(len(name), 63)
+                    self.assertRegex(name, r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+                if stem == max_stem:
+                    self.assertEqual((len(email), len(acs)), (37, 35))
+                self.assertNotEqual((email, acs), names(stem, scope='other-subscription'))
 
     def test_worker_uses_fixed_digest_and_bounded_schedule(self):
         config = self.config
@@ -61,7 +82,7 @@ class NotificationRuntimeTests(unittest.TestCase):
                 'profile': 'dev', 'monitoringGroupName': 'group-example'}
         self.assertEqual(reader.resolve(container['image'], args),
                          'registry.example.com/notification-worker@' + args['imageDigest'])
-        env = {v['name']: v for v in reader.resolve(container['env'], dict(args, enabled=False))}
+        env = {v['name']: v for v in reader.resolve(container['env'], args)}
         self.assertEqual(env['NOTIFICATION_STATE_URL']['value'],
                          'https://example.blob.storage.example.com/notifications/state.json')
         self.assertEqual(env['NOTIFICATION_ENABLED']['value'], 'false')

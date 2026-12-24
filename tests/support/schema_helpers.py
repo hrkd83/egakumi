@@ -70,6 +70,12 @@ def local_schema_validator(schema):
     from jsonschema import Draft202012Validator
 
     store = _local_schemas()
+    # 正本を直接渡されたときも、相対参照の起点をそのファイルにする。
+    if '$id' not in schema:
+        for uri, document in store.items():
+            if uri.startswith('file:') and document == schema:
+                schema = {**schema, '$id': uri}
+                break
     # referencingが存在しても、旧jsonschemaはregistry引数を受け取れません。
     constructor = inspect.signature(Draft202012Validator).parameters
     if 'registry' in constructor and '_resolver' in constructor:

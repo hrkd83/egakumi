@@ -300,6 +300,7 @@ class FixedInitialConfigurationTests(unittest.TestCase):
     def test_certificate_covers_exactly_gateway_and_portal_fqdns(self):
         self.parameters["gateway"]["publicHostName"] = "gateway.synthetic.example.com"
         self.parameters["portal"]["publicHostName"] = "portal.synthetic.example.com"
+        self.parameters["monitoring"]["notificationSettings"]["domainName"] = "alerts.synthetic.example.com"
         certificate = self.normalized()["certificate"]
         self.assertEqual(certificate["plugin"], "Azure")
         self.assertEqual(certificate["domainNames"], ["gateway.synthetic.example.com", "portal.synthetic.example.com"])

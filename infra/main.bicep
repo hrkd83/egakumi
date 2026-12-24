@@ -83,20 +83,15 @@ var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').pro
 var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
-var notificationCutover = monitoringConfig.?japaneseNotificationsEnabled ?? false
-var notificationPhase = empty(notificationSettings)
-  ? ''
-  : contains(['prepare', 'link', 'job'], notificationSettings.?phase ?? '')
-    ? notificationSettings.phase
-    : fail('Choose a valid notification phase.')
 var notificationDigest = notificationSettings.?imageDigest ?? ''
 var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && (monitoringConfig.?enableLogAlerts ?? false)
-// 配信先への接続を準備するまでは照合のみ行い、既存の標準メールを維持する。
-var japaneseNotificationsEnabled = notificationCutover
-  ? fail('Keep standard email enabled until the delivery route is available.')
-  : notificationPhase == 'job' && !notificationJobReady
-    ? fail('Enable log monitoring and supply a pinned image for the notification job.')
-    : false
+var notificationPhase = empty(notificationSettings)
+  ? ''
+  : !contains(['prepare', 'link', 'job'], notificationSettings.?phase ?? '')
+    ? fail('Choose a valid notification phase.')
+    : notificationSettings.phase == 'job' && !notificationJobReady
+      ? fail('Enable log monitoring and supply a pinned image for the notification job.')
+      : notificationSettings.phase
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
@@ -211,7 +206,6 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
     certificateNotificationContact: certificateNotificationContact
-    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
@@ -861,7 +855,7 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 // Firewall CA は別の配備段階で起動される。runtime.bicep と同じ ACA ジョブの長さ制約を適用する。
 var notificationCaJobs = map(['scheduler', 'issuer', 'applier'], kind => length('caj-${stem}-ca-${kind}') <= 31 ? 'caj-${stem}-ca-${kind}' : 'caj-${stem}-${kind}')
-module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if (deployCore && !empty(notificationSettings)) {
+module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if (deployCore && !empty(notificationPhase)) {
   name: '${stem}-notification-runtime'
   scope: monitorGroup
   params: {
@@ -869,7 +863,6 @@ module notificationRuntime 'modules/monitoring/notification-runtime.bicep' = if 
     location: location
     tags: moduleTags.monitor
     profile: capacityProfile
-    enabled: japaneseNotificationsEnabled
     settings: notificationSettings
     contact: certificateNotificationContact
     serviceGroupName: svcGroup.name
@@ -917,7 +910,6 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
     workspaceName: monitoring.outputs.monitoring.workspaceName
     actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
     notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
-    japaneseNotificationsEnabled: japaneseNotificationsEnabled
     certificateType: 'public-tls'
     environmentResourceId: certificateEnvironment!.outputs.id
     workerContainerName: 'certificate-worker'
@@ -939,7 +931,6 @@ output ingressMonitoringPlan object = deployCore ? {
   networkResourceIds: network!.outputs.monitoredResourceIds
   resourceGroupIds: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
   enableLogAlerts: monitoringConfig.enableLogAlerts
-  japaneseNotificationsEnabled: japaneseNotificationsEnabled
   apimSkuName: servicesConfig.apimSkuName
   appInsightsIngestionWarningGb: monitoringConfig.appInsightsIngestionWarningGb
   telemetryPublisherPrincipalIds: [services!.outputs.principalIds.project]

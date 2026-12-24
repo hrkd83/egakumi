@@ -87,6 +87,9 @@ with contextlib.redirect_stdout(messages), contextlib.redirect_stderr(messages):
 arm = lifecycle.parameters(normalized, "core")
 expected_arm = json.loads(rendered.read_text())
 expected_arm["services"].pop("modelDeployments")
+contact = {"operatorEmailAddresses": expected_arm["monitoring"].pop("operatorEmailAddresses")}
+if arm["parameters"]["certificateNotificationContact"]["value"] != contact:
+    raise AssertionError("Notification recipients must reach the secure contact parameter")
 if arm["parameters"]["configuration"]["value"] != expected_arm:
     raise AssertionError("Rendered public configuration differs from the actual ARM arguments")
 arguments.write_text(json.dumps(arm), encoding="utf-8")
@@ -102,7 +105,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(mock.patch.dict("os.environ", {"PYTHONDONTWRITEBYTECODE": "1"}))
-        self.directory = tempfile.TemporaryDirectory(prefix="core-public-clone-", dir="/tmp")
+        self.directory = tempfile.TemporaryDirectory(prefix="core-public-clone-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         # 読む元を公開ソースの種類へ限定する。*.local.jsonやprivate領域を探索しない。
@@ -153,6 +156,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
         raw["services"]["apimInstanceId"] = "abc123"
         raw["portal"]["publicHostName"] = "portal.fresh-clone.example"
         raw["gateway"]["publicHostName"] = PUBLIC_HOST
+        raw["monitoring"]["notificationSettings"]["domainName"] = "alerts.fresh-clone.example"
         self.assertNotIn("domainNames", raw["certificate"])
         raw["certificate"]["contactEmail"] = "operator@fresh-clone.example"
         bind_dns_subscription(raw["certificate"], SUBSCRIPTION)
@@ -185,7 +189,12 @@ class FreshCloneReadinessTests(unittest.TestCase):
         self.assertTrue(report["valid"])
         expected_arm = copy.deepcopy(public)
         expected_arm["services"].pop("modelDeployments")
+        expected_arm["monitoring"].pop("operatorEmailAddresses")
         self.assertEqual(arm["parameters"]["configuration"]["value"], expected_arm)
+        self.assertEqual(arm["parameters"]["notificationSettings"]["value"],
+                         parameters["monitoring"]["notificationSettings"])
+        self.assertEqual(arm["parameters"]["certificateNotificationContact"]["value"]["operatorEmailAddresses"],
+                         parameters["monitoring"]["operatorEmailAddresses"])
         self.assertEqual(public["subscriptionId"], SUBSCRIPTION)
         self.assertEqual(public["tenantId"], TENANT)
         self.assertEqual(public["tenantId"], TENANT)

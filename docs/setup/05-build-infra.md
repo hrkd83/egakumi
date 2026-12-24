@@ -91,6 +91,10 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 ## 5-4. azd upを実行する
 
+初回は、[第04章](04-params.md)の送信ドメインと保管地域を確認し、`monitoring.notificationSettings.phase` を `prepare` にします。[5-6](#notification-dns)から再実行するときは、その段階で指定した `link` または `job` を維持します。
+
+通知用のサービス名は[命名規則](../reference/configuration/parameters.md#通知用のサービス名)に従いBicepが生成します。既存の同名資源がある場合は、この環境の通知専用であることを確認します。共用ACSなどと名前が衝突する場合は、既存の設定を上書きせず、配備を止めて所有関係を確認します。
+
 Entra アプリを登録済みの環境に再適用する場合は、同じ環境、APIM インスタンス、公開ホスト名を維持します。先行配備で基盤の記録が更新されるため、実行前に [3件の認証用 ID と APIM のフェデレーション設定](../operations/portal-authentication.md)を保護領域に記録します。再配備の前後で [第09章の照合](09-entra-graph.md)と Web 戻り先の比較を行います。既存のマネージド ID が見つからない場合は、同名で作り直す前に停止してください。再作成すると Principal ID が変わります。
 
 この章で PII 入力マスキングの検査記録を保持する Cosmos DB と Private Endpoint を作成します。Broker の実行 ID が検査記録を読み書きし、Azure Language でテキストを検査できる権限も基盤で準備します。既存環境へ初めてこの方式を適用する場合は、同じ環境の基盤をこの章で更新し、更新後の配備記録を使って第12章の Broker、APIM ポリシーの順に反映します。 [第12章の Gateway 配備](12-deploy-gateway.md) · [検査記録の内容](../../apps/credential-broker/README.md#piiの検査記録)
@@ -109,7 +113,7 @@ Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを
 
 `azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、Windows管理VMと一時LinuxワーカーのSKU・OSイメージ・追加vCPU枠を確認します。ワーカーのためにホスト暗号化の登録状態も確認します。
 
-日本語の監視メールを導入する場合、`monitoring.notificationSettings.phase` が `prepare` または `link` のときは、同じ処理で `Microsoft.Communication` の登録を確認します。未登録なら登録し、`Registered` になるまで待ちます。`register-providers` で登録だけを先に行う場合も同じ条件です。DNSレコードはこの段階では作成しません。
+`monitoring.notificationSettings.phase` が `prepare` または `link` のときは、同じ処理で `Microsoft.Communication` の登録を確認します。未登録なら登録し、`Registered` になるまで待ちます。`register-providers` で登録だけを先に行う場合も同じ条件です。DNSレコードはこの段階では作成しません。
 
 標準プロファイルは、Broker DB を初回に作成する際、対象サブスクリプション・リージョンと選択した SKU の両方で利用可能な場合にゾーン冗長を有効にします。Azure が利用不可と明示した場合は無効で作成し、可否を判定できない場合は配備を停止します。再配備では既存 DB のゾーン冗長設定を確認して維持します。判定は `capacity.json` の `sqlZoneRedundancy` に記録します。ゾーン冗長が要件の環境では、必要に応じて SQL Database の「ゾーン冗長アクセス（Availability Zones）」を申請してください。 [Azure SQL Database のクォータ申請](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/quota-increase-request?view=azuresql#ゾーン冗長アクセス)
 
@@ -197,15 +201,17 @@ Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可さ�
 
 ## 5-6. 日本語の監視メール用にDNSを検証し、通知ジョブを試行する
 
-日本語の監視メールを導入する構成では、以下の5項目をすべて実施します。[第02章](02-public-dns.md)で送信名の競合を確認し、[第04章](04-params.md)で `prepare` を指定します。**公開DNSを変更するのは、5-4で送信ドメインを作成した後、専用ACSにリンクする前です。** 各段階で `monitoring.japaneseNotificationsEnabled` を `false` に保ち、5-5で確認したAzure Monitorの標準メールを継続します。
+新規構築ではこの節の手順を実施します。既存環境のparamsに `monitoring.notificationSettings` がない場合、再配備で通知用の追加資源は作成されません。[第04章](04-params.md)で設定を追記してからこの手順に進みます。
 
-1. **送信ドメインを確認する**　`monitoring.notificationSettings.phase` を `prepare` にして5-4を実行した後、Azureポータルで通知専用のEmail Communication Servicesを開き、[第02章](02-public-dns.md)で決めた送信ドメインを確認します。
+**公開DNSを変更するのは、5-4で送信ドメインを作成した後、専用ACSにリンクする前です。** 各段階で構築資材がAzure Monitorの標準メールを有効に保ちます。
+
+1. **送信ドメインを確認する**　`prepare` で5-4を実行した後、Azureポータルで監視用リソースグループ `rg-<stem>-monitor` の Email Communication Services `email-<stem>-<suffix>` を開きます。保管地域と送信ドメインが第04章の入力に一致することを確認します。
 2. **公開DNSで検証する**　公開ゾーンの管理者が、対象ドメインの画面に表示された名前と値で所有権確認用TXTを登録し、所有権を検証します。続けてSPF用TXTとDKIM用CNAME 2件を登録し、検証します。同じ名前のTXTは既存の値を保持してレコードセットに追加し、SPFの定義は重複させません。 [独自ドメインの検証手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)
-3. **専用ACSにリンクする**　`Domain`、`SPF`、`DKIM`、`DKIM2` がすべて `Verified` になったら、`phase` を `link` に変更します。同じ環境で入力検査と5-4を再実行し、専用ACSに検証済みのドメインがリンクされたことを確認します。
+3. **専用ACSにリンクする**　`Domain`、`SPF`、`DKIM`、`DKIM2` がすべて `Verified` になったら、`phase` を `link` に変更します。同じ環境で入力検査と5-4を再実行します。同じ監視用リソースグループの Azure Communication Services `acs-<stem>-<suffix>` を開き、両サービスの末尾13文字が一致し、検証済みの送信ドメインがリンクされていることを確認します。
 4. **日本語メールを送信せずに試行する**　Application Gatewayが構築済みで、ログ監視が有効なことを確認します。[通知用イメージ](../../.github/workflows/notification-image.yml)を非公開ACRの `notification-worker` に登録し、照合済みのダイジェストを `imageDigest` に指定します。`phase` を `job` に変更して、入力検査と5-4を再実行します。
 5. **試行結果を確認する**　通知ジョブのログで `notification-worker:healthy` を確認します。試行の範囲は監視データの取得と文面の生成までです。ジョブの失敗や停止は専用のアクショングループ `ag-<stem>-notification-health` が標準メールで通知するため、こちらも通知先の確認を済ませます。
 
-ACSの公開エンドポイントへの送信は許可していません。現行の資材は日本語メールの有効化を入力検査で拒否します。通信経路と権限の確認、受信試験、切り替えの条件は[日本語の監視通知の運用手順](../operations/japanese-monitoring.md)を参照してください。
+日本語メールの実送信は未実装です。通信経路と権限の確認、受信試験、切り替えの条件は[日本語の監視通知の運用手順](../operations/japanese-monitoring.md)を参照してください。
 
 ## 失敗した場合
 

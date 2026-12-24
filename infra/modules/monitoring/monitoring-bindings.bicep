@@ -28,8 +28,6 @@ param resourceGroupIds array
 param operatorEmailAddresses array
 @description('クエリによるログアラートを有効にするか。評価時の追加費用にも関わります。')
 param enableLogAlerts bool = false
-@description('配信確認後に切替。監視は続け、標準のメールアクションだけを停止します。')
-param japaneseNotificationsEnabled bool = false
 @description('APIM の SKU。Premium は本番構成、Developer は SLA のない検証向け構成です。')
 param apimSkuName string = 'Premium'
 @description('Application Insights の24時間取り込み量を警告する GB 閾値。')
@@ -69,7 +67,7 @@ resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   tags: tags
   properties: {
     groupShortName: take(resourceStem, 12)
-    enabled: !japaneseNotificationsEnabled
+    enabled: true
     emailReceivers: [for (address, i) in operatorEmailAddresses: {
       name: 'operator-${i}'
       emailAddress: address
@@ -136,7 +134,7 @@ var metrics = [
     aggregation: 'Average'
     operator: 'GreaterThan'
     threshold: 0
-    window: japaneseNotificationsEnabled ? 'PT1M' : 'PT5M'
+    window: 'PT5M'
     frequency: 'PT1M'
     severity: 2
     dimensions: [{ name: 'BackendSettingsPool', operator: 'Include', values: ['*'] }]
@@ -166,7 +164,7 @@ var metrics = [
     aggregation: 'Average'
     operator: 'LessThan'
     threshold: 100
-    window: japaneseNotificationsEnabled ? 'PT1M' : 'PT5M'
+    window: 'PT5M'
     frequency: 'PT1M'
     severity: 1
     dimensions: []
@@ -212,7 +210,7 @@ resource metricAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for defini
   tags: tags
   properties: {
     description: definition.key
-    enabled: definition.key != 'payload-capture-backlog' || !japaneseNotificationsEnabled
+    enabled: true
     autoMitigate: true
     severity: definition.severity
     scopes: [definition.scope]
@@ -376,9 +374,7 @@ resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for de
   properties: {
     displayName: definition.key
     // 滞留の直接監視と同時に発報させない。保存自体のエラーは常に別の監視を継続する。
-    enabled: contains(['payload-capture-stalled', 'payload-capture-delayed'], definition.key)
-      ? japaneseNotificationsEnabled
-      : enableLogAlerts || startsWith(definition.key, 'payload-')
+    enabled: !contains(['payload-capture-stalled', 'payload-capture-delayed'], definition.key) && (enableLogAlerts || startsWith(definition.key, 'payload-'))
     autoMitigate: true
     severity: definition.severity
     scopes: [workspace.id]
@@ -473,10 +469,10 @@ var activityDefinitions = concat([
     scopes: [appGatewayId, apimId, firewallId]
     conditions: [
       { field: 'category', equals: 'ResourceHealth' }
-      { anyOf: concat([
+      { anyOf: [
         { field: 'properties.currentHealthStatus', equals: 'Unavailable' }
         { field: 'properties.currentHealthStatus', equals: 'Degraded' }
-      ], japaneseNotificationsEnabled ? [{ field: 'properties.currentHealthStatus', equals: 'Available' }] : []) }
+      ] }
     ]
   }
 ])

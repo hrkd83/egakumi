@@ -12,7 +12,7 @@
 
 従来の通知経路を使う環境では、正常通知は `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
 
-[日本語の監視通知](japanese-monitoring.md)は送信しない試行段階です。`monitoring.japaneseNotificationsEnabled` は `false` のままにして、以下の個別通知を確認します。
+[日本語の監視通知](japanese-monitoring.md)は送信しない試行段階です。試行中も標準メールは有効です。以下の個別通知を確認します。
 
 | 実行 | 正常通知の内容 |
 | --- | --- |
