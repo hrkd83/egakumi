@@ -686,7 +686,7 @@ def azure_preflight(config: dict) -> None:
 
 
 def provider_registration_scope(source: Path) -> dict:
-    """単独のRP登録には、保護されたparamsから配備先を選ぶ3項目だけを読む。"""
+    """単独のRP登録では、保護されたparamsから配備先3項目と通知の構築段階だけを取り出す。"""
     protected = private_output(source, ROOT)
     if not protected.is_relative_to(ROOT / ".local"):
         raise DeploymentError("Provider registration requires a configuration under .local/<environment>")
@@ -700,6 +700,15 @@ def provider_registration_scope(source: Path) -> dict:
     if any(not isinstance(scope[key], str) or not re.fullmatch(guid, scope[key])
            for key in ("subscriptionId", "tenantId")):
         raise DeploymentError("Provider registration requires explicit tenant and subscription IDs")
+    monitoring = raw.get("monitoring", {})
+    if not isinstance(monitoring, dict):
+        raise DeploymentError("monitoring must be an object")
+    if "notificationSettings" in monitoring:
+        settings = monitoring["notificationSettings"]
+        phase = settings.get("phase") if isinstance(settings, dict) else None
+        if phase not in ("prepare", "link", "job"):
+            raise DeploymentError("monitoring.notificationSettings.phase must be prepare, link or job")
+        scope["monitoring"] = {"notificationSettings": {"phase": phase}}
     return scope
 
 

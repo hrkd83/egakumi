@@ -59,6 +59,8 @@ python3 -B scripts/operations/broker_cm_update.py \
 python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
 ```
 
+日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare` または `link` の場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/05-build-infra.md#notification-dns)
+
 一時LinuxワーカーとWindows管理VMのホスト暗号化に使う `Microsoft.Compute/EncryptionAtHost` は、`azd up` の `preprovision` が登録状態を確認して必要時に登録し、Computeプロバイダーに反映します。待機が合計30分を超えた場合や権限不足で止まった場合は、対象サブスクリプションの機能とプロバイダーの登録状態を確認します。
 
 ### 容量の事前確認

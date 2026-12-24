@@ -109,6 +109,8 @@ Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを
 
 `azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、Windows管理VMと一時LinuxワーカーのSKU・OSイメージ・追加vCPU枠を確認します。ワーカーのためにホスト暗号化の登録状態も確認します。
 
+日本語の監視メールを導入する場合、`monitoring.notificationSettings.phase` が `prepare` または `link` のときは、同じ処理で `Microsoft.Communication` の登録を確認します。未登録なら登録し、`Registered` になるまで待ちます。`register-providers` で登録だけを先に行う場合も同じ条件です。DNSレコードはこの段階では作成しません。
+
 標準プロファイルは、Broker DB を初回に作成する際、対象サブスクリプション・リージョンと選択した SKU の両方で利用可能な場合にゾーン冗長を有効にします。Azure が利用不可と明示した場合は無効で作成し、可否を判定できない場合は配備を停止します。再配備では既存 DB のゾーン冗長設定を確認して維持します。判定は `capacity.json` の `sqlZoneRedundancy` に記録します。ゾーン冗長が要件の環境では、必要に応じて SQL Database の「ゾーン冗長アクセス（Availability Zones）」を申請してください。 [Azure SQL Database のクォータ申請](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/quota-increase-request?view=azuresql#ゾーン冗長アクセス)
 
 監視基盤の配備では、資材が定義した診断設定の分類と転送先を検査します。Azure Policy などが作成する共通基盤への診断設定は、共通基盤側で管理します。 [監査ログの変換範囲](../testing/log-privacy.md#企業共通監査の別workspace)
@@ -191,9 +193,11 @@ Bastion の専用NSGでは、`VirtualNetwork` 宛の TCP 22／3389 が許可さ�
 2. Event HubsでCaptureが有効になり、プラットフォーム監査Storageの `gateway-audit-payload` コンテナーが保存先、`id-<stem>-audit-capture` が実行用マネージドIDに設定されていることを確認します。このIDにコンテナー限定で割り当てた `Storage Blob Data Contributor` を稼働中の書き込みに使います。
 3. `state/payload-audit-capture.json` と今回の構築ログで、Capture の配備結果を確認します。一時付与した場合は `state/capture-deployment-role.json` で、該当する割り当てが Azure 上から削除されたことを確認します。
 
-### 日本語の監視メールを準備する（任意）
+<a id="notification-dns"></a>
 
-[第04章](04-params.md)で通知用の設定を追加した場合だけ実施します。各段階で `monitoring.japaneseNotificationsEnabled` を `false` に保ち、5-5で確認したAzure Monitorの標準メールを継続します。
+## 5-6. 日本語の監視メール用にDNSを検証し、通知ジョブを試行する
+
+日本語の監視メールを導入する構成では、以下の5項目をすべて実施します。[第02章](02-public-dns.md)で送信名の競合を確認し、[第04章](04-params.md)で `prepare` を指定します。**公開DNSを変更するのは、5-4で送信ドメインを作成した後、専用ACSにリンクする前です。** 各段階で `monitoring.japaneseNotificationsEnabled` を `false` に保ち、5-5で確認したAzure Monitorの標準メールを継続します。
 
 1. **送信ドメインを確認する**　`monitoring.notificationSettings.phase` を `prepare` にして5-4を実行した後、Azureポータルで通知専用のEmail Communication Servicesを開き、[第02章](02-public-dns.md)で決めた送信ドメインを確認します。
 2. **公開DNSで検証する**　公開ゾーンの管理者が、対象ドメインの画面に表示された名前と値で所有権確認用TXTを登録し、所有権を検証します。続けてSPF用TXTとDKIM用CNAME 2件を登録し、検証します。同じ名前のTXTは既存の値を保持してレコードセットに追加し、SPFの定義は重複させません。 [独自ドメインの検証手順](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-custom-verified-domains)
@@ -236,4 +240,6 @@ python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_
 
 `azd up` の初回実行と再実行では、Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権などの共用基盤を管理します。第10章の配備端末準備に続く第11章で、ここで作成した `state/latest.json` を使ってモデルを個別配備します。 [第11章のFoundryモデル配備](11-deploy-foundry.md)
 
-第05章の完了項目を確認したら、独立VNetのまま[第06章のAPIアプリ登録](06-entra-api.md)へ進みます。
+初回構築では、第05章の完了項目を確認したら、独立VNetのまま[第06章のAPIアプリ登録](06-entra-api.md)へ進みます。
+
+既存環境で監視通知やFirewall CAを更新した場合は、再配備前に保存した認証用ID、フェデレーション資格情報、Web戻り先を再照合します。一致していれば、第06～09章のアプリ登録・資格情報の設定をやり直す必要はありません。不一致がある場合は、設定を上書きせず、参照している環境とIDの変更有無を確認します。
