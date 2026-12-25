@@ -517,6 +517,22 @@ def summary(prepared):
     return {"targeted": len(prepared.rows), "changes": sum(row.before != row.after for row in prepared.rows)}
 
 
+def _matches_update(ctx, row, actual):
+    if actual == row.after:
+        return True
+    if row.rule.kind != "normal":
+        return False
+    # Azure Monitor は最後の宛先を外すと旧資材の件名も応答から省くことがある。
+    # 送信内容は保持し、読み戻し時だけ既知の件名の省略を許す。
+    category = row.rule.key.removesuffix("-normal")
+    subject = f"[証明書の正常通知] {ctx.config['resourceStem']} / {category}"
+    props = row.after["properties"]
+    if props["actions"] != {"actionGroups": [], "actionProperties": {"Email.Subject": subject}}:
+        return False
+    without_subject = {**props, "actions": {"actionGroups": []}}
+    return actual == {**row.after, "properties": without_subject}
+
+
 def _update(ctx, row):
     kind = row.rule.kind
     _, resource_type, api = _TYPES[kind]
@@ -541,7 +557,7 @@ def _update(ctx, row):
         response = monitoring._read(ctx, row.target, api, resource_type, allow_pending=True)
         current = response["body"]
         actual = _writable(current, kind)
-        confirmed = actual == row.after
+        confirmed = _matches_update(ctx, row, actual)
         _require(confirmed or actual == row.before)
         if confirmed and current["properties"].get("provisioningState", "Succeeded") == "Succeeded":
             return
