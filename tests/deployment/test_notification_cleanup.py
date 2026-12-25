@@ -5,7 +5,7 @@ import unittest
 from uuid import UUID, uuid5
 
 from tests.support.configuration_fixtures import mail_subnet
-from tests.support.cleanup_fixtures import CleanupFixture, FakeTransport, cleanup
+from tests.support.cleanup_fixtures import CleanupFixture, FakeTransport, InventoryTransport, cleanup
 
 
 class NotificationTransport(FakeTransport):
@@ -34,6 +34,57 @@ def resource(identifier, kind, properties, *, location='global', module='monitor
 
 def guid(*parts):
     return str(uuid5(UUID('11fb06fb-712d-4ddd-98c7-e71bbd588830'), '-'.join(parts)))
+
+
+class NotificationExecutionPagesTests(unittest.TestCase):
+    group = '/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-example'
+    jobs = group + '/providers/Microsoft.App/jobs'
+    history = jobs + '/job-example-mail/executions'
+    first = history + '?api-version=' + cleanup.API['containerApps']
+    paging = '&pageSize=1&skipToken=synthetic%2Bpage%2F2%3D'
+    next_link = 'https://management.azure.com' + first + paging
+
+    def test_history_follows_same_job_and_preserves_opaque_continuation(self):
+        first = NotificationTransport.collection([{'name': 'job-example-mail-1', 'properties': {'status': 'Succeeded'}}])
+        first['body']['nextLink'] = self.next_link
+        second = NotificationTransport.collection([{'name': 'job-example-mail-2', 'properties': {'status': 'Running'}}])
+        transport = InventoryTransport(FakeTransport(), self.history, [first, second])
+        rows = list(cleanup._notification_collection(transport, self.history, 'containerApps'))
+        self.assertEqual([item['properties']['status'] for item in rows], ['Succeeded', 'Running'])
+        self.assertEqual([item['id'] for item in rows], [self.history + '/job-example-mail-' + n for n in ('1', '2')])
+        self.assertEqual([call['path'] for call in transport.calls], [self.first, self.first + self.paging])
+        self.assertEqual(transport.mutations(), [])
+
+    def assert_rejected(self, collection, api, *links):
+        pages = [{'statusCode': 200, 'body': {'value': [], 'nextLink': link}} for link in links]
+        transport = InventoryTransport(FakeTransport(), collection, pages)
+        with self.assertRaises(cleanup.CleanupError):
+            list(cleanup._notification_collection(transport, collection, api))
+        # 拒否した URL への要求や、循環による再取得が発生していないことを確認する。
+        self.assertEqual(len(transport.calls), len(links))
+        self.assertEqual(transport.mutations(), [])
+
+    def test_execution_history_rejects_redirects_duplicate_keys_filters_and_cycles(self):
+        for link in (
+            self.next_link.replace('management.azure.com', 'other.invalid'),
+            self.next_link.replace('job-example-mail', 'job-example-watch'),
+            self.next_link + '&pageSize=2',
+            self.next_link + '&skipToken=other',
+            self.next_link + '&$filter=status%20eq%20Succeeded',
+            self.next_link.replace('pageSize=1', 'pageSize=0'),
+            self.next_link.replace('pageSize=1', 'pageSize=invalid'),
+            self.next_link.replace(self.paging, '&pageSize=1&skipToken='),
+        ):
+            with self.subTest(link=link):
+                self.assert_rejected(self.history, 'containerApps', link)
+        self.assert_rejected(self.history, 'containerApps', self.next_link, self.next_link)
+
+    def test_job_paging_keys_are_rejected_for_other_collections(self):
+        for path, api in ((self.jobs, 'containerApps'),
+                          (self.group + '/providers/Microsoft.Authorization/roleAssignments', 'authorization')):
+            for option in ('&pageSize=1', '&skipToken=synthetic'):
+                with self.subTest(path=path, option=option):
+                    self.assert_rejected(path, api, path + '?api-version=' + cleanup.API[api] + option)
 
 
 class NotificationCleanupTests(CleanupFixture, unittest.TestCase):

@@ -66,6 +66,32 @@ class Memory:
         return self.read()
 
 
+class MonitorRequestTests(unittest.TestCase):
+    def test_metrics_request_uses_utc_closed_minutes_across_midnight(self):
+        api = Mock(current=datetime(2030, 4, 1, 9, 2, 45, tzinfo=timezone(timedelta(hours=9))))
+        api.arm.return_value = {"value": [{"timeseries": [{"data": [
+            {"timeStamp": "2030-03-31T23:56:00Z", "average": 1},
+            {"timeStamp": "2030-04-01T00:00:00Z", "average": 2},
+            {"timeStamp": "2030-04-01T00:01:00Z", "average": 3},
+        ]}]}]}
+        series = worker.Client.series(api, "/fixture", "Availability", 5)
+        self.assertEqual(api.arm.call_args.kwargs["timespan"], "2030-03-31T23:56:00Z/2030-04-01T00:01:00Z")
+        self.assertEqual(series, {"all": [1, None, None, None, 2]})
+
+    def test_certificate_query_escapes_the_kusto_keyword_in_all_expressions(self):
+        for jobs in ([], ["issue", "apply"]):
+            with self.subTest(jobs=jobs):
+                api = Mock(targets={"certificateEnvironment": "public", "certificateJobName": "tls",
+                                    "firewallEnvironment": "ca" if jobs else "", "firewallJobs": jobs})
+                api.logs.return_value = []
+                certificates.evaluate(api, {}, CHECK)
+                query = api.logs.call_args.args[0]
+                self.assertIn("extend ['kind']=case(", query)
+                self.assertIn("where isnotempty(['kind'])", query)
+                self.assertIn(", ['kind'],", query)
+                self.assertIn("expires=iff(['kind'] ==", query)
+
+
 class SenderTests(unittest.TestCase):
     def setUp(self):
         self.queue = Memory()

@@ -589,13 +589,21 @@ def _credential_collection_page(value: str, collection_id: str, api_version: str
             raise ValueError()
         parsed = urlsplit(value)
         query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
+        paging = {"api-version", "$skip", "$top", "$skiptoken", "$skipToken"}
+        # Container Apps Jobs の実行履歴だけは独自の改ページ名を使う。
+        if (api_version == API["containerApps"]
+                and re.search(r"/providers/Microsoft\.App/jobs/[^/]+/executions$", collection_id, re.I)):
+            paging.update(("pageSize", "skipToken"))
+            if ("pageSize" in query and not re.fullmatch(r"[1-9][0-9]*", query["pageSize"][0])
+                    or "skipToken" in query and not query["skipToken"][0].strip()):
+                raise ValueError()
         if (parsed.fragment or parsed.username or parsed.password or parsed.port not in (None, 443)
             or parsed.scheme not in ("", "https")
             or parsed.netloc and parsed.hostname != "management.azure.com"
             or parsed.scheme and not parsed.netloc
             or parsed.path.casefold() != collection_id.casefold()
             or query.get("api-version") != [api_version]
-            or unfiltered and (set(query) - {"api-version", "$skip", "$top", "$skiptoken", "$skipToken"}
+            or unfiltered and (set(query) - paging
                                or any(len(values) != 1 for values in query.values()))):
             # 一覧からの消失を証明するとき、継続先へfilter等が追加されて対象が
             # 除外されないようにする。ページ送り用の値だけを引き継ぐ。
