@@ -367,6 +367,14 @@ def guard_health_rules(ctx):
 
 def _recent_execution(ctx, job_id, minute, since=None):
     """進行中の次回実行を成功扱いせず、直近の完了分と定期実行枠を確認する。"""
+    def execution_time(value):
+        _require(isinstance(value, str) and re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)", value))
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            raise OperationError("Invalid notification execution timestamp") from None
+
     root = job_id + "/executions"
     # 配備前の実行中チェックと同じ、対象ジョブの一覧に限定した改ページ処理を使う。
     executions = cleanup._notification_collection(ctx.transport, root, "containerApps")
@@ -379,21 +387,24 @@ def _recent_execution(ctx, job_id, minute, since=None):
     prefix = job_id.rsplit("/", 1)[-1] + "-"
     for item in executions:
         _require(item["id"].rsplit("/", 1)[0].casefold() == root.casefold())
-        props = item["properties"]
-        start = datetime.fromisoformat(props["startTime"].replace("Z", "+00:00"))
-        _require(start.tzinfo is not None)
-        start = start.astimezone(timezone.utc)
+        props = item.get("properties")
+        _require(isinstance(props, dict))
+        start = execution_time(props.get("startTime"))
         if start < cutoff:
             continue
         name = item["name"]
         identifier = root + "/" + name
         _require(start <= now and name.startswith(prefix) and re.fullmatch(r"[a-z0-9-]+", name)
                  and item.get("id", identifier).casefold() == identifier.casefold())
-        if props["status"] in ("Running", "Processing", "Pending"):
+        status = props.get("status")
+        if status in ("Running", "Processing", "Pending"):
             running.append(start)
             continue
-        end = datetime.fromisoformat(props["endTime"].replace("Z", "+00:00"))
-        _require(props["status"] == "Succeeded" and start <= end <= now)
+        # Azure は失敗した実行の endTime を返さないことがある。
+        if status != "Succeeded":
+            raise OperationError("A recent notification execution did not succeed")
+        end = execution_time(props.get("endTime"))
+        _require(start <= end <= now)
         completed.append((start, name, props.get("triggerType")))
     _require(completed and len(running) <= 1 and len({item[0] for item in completed}) == len(completed))
     start, name, trigger = max(completed, key=lambda item: item[0])

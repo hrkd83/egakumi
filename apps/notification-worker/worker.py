@@ -85,8 +85,9 @@ class Client(mailer.Identity):
         # Use closed one-minute buckets. A partial/missing minute must stay unknown.
         end = self.current.replace(second=0, microsecond=0) - timedelta(minutes=1)
         start = end - timedelta(minutes=minutes)
-        opts = dict(metricnames=metric, interval="PT1M", aggregation=aggregation,
-                    timespan=start.isoformat() + "/" + end.isoformat())
+        # The Metrics API expects UTC interval endpoints with a trailing Z.
+        timespan = "/".join(t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") for t in (start, end))
+        opts = dict(metricnames=metric, interval="PT1M", aggregation=aggregation, timespan=timespan)
         if dimension:
             opts["$filter"] = dimension + " eq '*'"
         result = self.arm(resource_id + "/providers/Microsoft.Insights/metrics", "2023-10-01", **opts)

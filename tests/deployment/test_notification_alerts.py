@@ -289,6 +289,46 @@ class IndependentHealthTests(unittest.TestCase):
             self.assertNotIn("project", query)
         self.assertFalse(ctx.writes)
 
+    def test_unsuccessful_execution_does_not_require_an_end_time(self):
+        ctx = HealthFixture()
+        record = ctx.executions["notify"]["value"][0]
+        job_id = record["id"].split("/executions/")[0]
+        props = record["properties"]
+        del props["endTime"]
+        for status in ("Failed", "Stopped", "Unknown", None):
+            with self.subTest(status=status):
+                props["status"] = status
+                with self.assertRaisesRegex(OperationError, "did not succeed"):
+                    alerts._recent_execution(ctx, job_id, 0)
+                with self.assertRaises(OperationError):
+                    alerts.verify_health(ctx)
+        self.assertFalse(ctx.queries or ctx.writes)
+
+    def test_success_requires_valid_start_and_end_times_in_order(self):
+        ctx = HealthFixture()
+        record = ctx.executions["notify"]["value"][0]
+        job_id = record["id"].split("/executions/")[0]
+        original = record["properties"]
+        for key in ("startTime", "endTime"):
+            for value in (None, "", 1, "invalid", "2025-02-30T00:00:00Z", original[key].split("+")[0]):
+                with self.subTest(key=key, value=value):
+                    props = record["properties"] = dict(original)
+                    if value is None:
+                        del props[key]
+                    else:
+                        props[key] = value
+                    with self.assertRaises(OperationError):
+                        alerts._recent_execution(ctx, job_id, 0)
+        start = datetime.fromisoformat(original["startTime"])
+        for end in (start - timedelta(seconds=1), datetime.now(timezone.utc) + timedelta(minutes=5)):
+            with self.subTest(end=end):
+                record["properties"] = {**original, "endTime": end.isoformat()}
+                with self.assertRaises(OperationError):
+                    alerts._recent_execution(ctx, job_id, 0)
+        record["properties"] = {**original, "endTime": original["endTime"].replace("+00:00", ".1234567Z")}
+        self.assertEqual(alerts._recent_execution(ctx, job_id, 0), record["name"])
+        self.assertFalse(ctx.queries or ctx.writes)
+
     def test_execution_pages_must_stay_under_the_same_job(self):
         ctx = HealthFixture()
         ctx.page = "next"

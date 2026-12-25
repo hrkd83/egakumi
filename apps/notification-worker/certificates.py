@@ -196,7 +196,7 @@ ContainerAppConsoleLogs
      or (_ResourceId =~ "{ca}" and ({where}))
 | project TimeGenerated, JobName, Log{system}
 | extend f=parse_json(Log)
-| extend kind=case(isnotnull(tolong(f.scheduledTlsExpiry)), "tls",
+| extend ['kind']=case(isnotnull(tolong(f.scheduledTlsExpiry)), "tls",
     Log startswith "certificate-job-failed" or Log startswith "certificate-job-service-error:", "tls-failed",
     Log == "ca-system-failed", "ca-system-failed",
     isnotnull(tobool(f.candidateIssued)) or tostring(f.status) == "idle", "ca-result",
@@ -204,9 +204,9 @@ ContainerAppConsoleLogs
     Log contains "firewall-ca-candidate-issued", "candidate-issued",
     isnotempty(f.firewallCa), tostring(f.firewallCa), isnotempty(f.renewalCheck), "check",
     isnotempty(f.rootRotation), "phase", tostring(f.status) startswith "root-" or tostring(f.status) in ("restored","rotated"), "phase", "")
-| where isnotempty(kind)
-| project at=datetime_diff('second', TimeGenerated, datetime(1970-01-01)), kind,
-    expires=iff(kind == "tls", tolong(f.scheduledTlsExpiry), tolong(f.expiresUnix)),
+| where isnotempty(['kind'])
+| project at=datetime_diff('second', TimeGenerated, datetime(1970-01-01)), ['kind'],
+    expires=iff(['kind'] == "tls", tolong(f.scheduledTlsExpiry), tolong(f.expiresUnix)),
     leaf=tostring(f.publicLeafSha256),
     stage=coalesce(tostring(f.rootRotation), tostring(f.renewalCheck), tostring(f.status)),
     enabled=tobool(f.rootRotationEnabled), job={slot}
