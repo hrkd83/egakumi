@@ -5,6 +5,7 @@ param stem string
 param location string
 param tags object
 param profile string
+param portalResources object
 param serviceGroupName string
 param storageAccountName string
 param registryName string
@@ -91,6 +92,7 @@ module delivery 'notification-sender-job.bicep' = {
     location: location
     tags: union(tags, { module: 'svc' })
     profile: profile
+    portalResources: portalResources
     storageAccountName: storageAccountName
     registryName: registryName
     senderSubnetId: senderSubnetId

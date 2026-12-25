@@ -46,6 +46,27 @@ module sender 'notification-sender.bicep' = if (live) {
     location: location
     tags: tags
     profile: profile
+    // メールの Azure ポータルリンクに使う資源だけを渡し、公開ホスト名や監視対象の一覧全体は渡さない。
+    portalResources: {
+      gateway: targets.gateway
+      firewall: targets.firewall
+      apim: targets.apim
+      appi: targets.appi
+      workspace: targets.workspace
+      auditPlatform: targets.auditPlatform
+      auditDocument: targets.auditDocument
+      auditFoundry: targets.auditFoundry
+      certificateEnvironment: targets.certificateEnvironment
+      certificateJobName: targets.certificateJobName
+      monitorJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', jobName)
+      senderJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', 'job-${stem}-mail')
+      watchJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', 'job-${stem}-watch')
+      firewallEnvironment: targets.?firewallEnvironment ?? ''
+      firewallJobs: targets.?firewallJobs ?? []
+      payloadEventHub: targets.?payloadEventHub ?? ''
+      payloadAppName: targets.?payloadAppName ?? ''
+      payloadIndexJobName: targets.?payloadIndexJobName ?? ''
+    }
     serviceGroupName: serviceGroupName
     storageAccountName: storageAccountName
     registryName: registryName

@@ -4,21 +4,24 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from uuid import UUID, uuid4
 
-from firewall_ca_shared import SharedStateConflict
+from firewall_ca_shared import SharedStateConflict, _encode as encode_blob
 
 JST = timezone(timedelta(hours=9))
 LEVELS = {"緊急": 4, "重大": 3, "警告": 2, "お知らせ": 1, "復旧": 0}
-PROFILES = {"prod": "本番", "stg": "検証", "dev": "開発"}
+PROFILES = {"prod", "stg", "dev"}
+RETRY_KEYS = {"submitAfter", "pollAfter"}
 
 
 def signal(key, title, detail, action, severity, *, event=False, kind=None, fields=None):
     return dict(key=key, title=title, detail=detail, action=action, severity=severity, event=event, kind=kind, fields=fields)
 
 
-def _mail(subject, body):
+def _mail(env, label, title, body, detail, action, *, rows=(), notes=()):
+    subject = f"【{label}】【{env}】{title}"
     if len(subject) > 160 or len(body) > 4000 or any(ch in subject for ch in "\r\n"):
         raise ValueError("Invalid mail format")
-    return {"subject": subject, "body": body}
+    return dict(subject=subject, body=body, label=label, title=title, detail=detail,
+                action=action, rows=rows, notes=notes)
 
 
 def _alert(env, local, label, elapsed, title, detail, action):
@@ -26,12 +29,16 @@ def _alert(env, local, label, elapsed, title, detail, action):
     if elapsed is not None:
         body.append(f"検知から {elapsed} 分")
     body.append(local.strftime("確認時刻　%Y年%m月%d日 %H時%M分（日本時間）"))
-    return _mail(f"【{label}】【{env}】{title}", "\n".join(filter(None, body)))
+    return _mail(env, label, title, "\n".join(filter(None, body)), detail, action)
 
 
 def _daily(env, local, report):
-    status, body = report[:2]
-    return _mail(f"【証明書日報・{status}】【{env}】{local.month}月{local.day}日の有効期限と更新状況", body)
+    detail = {"正常": "すべての対象証明書に有効期限の警告はありません。",
+              "更新中": "証明書の更新作業が進んでいます。",
+              "要確認": "有効期限または更新処理に確認が必要な項目があります。",
+              "確認不能": "証明書の期限または更新状況を確認できませんでした。"}[report.status]
+    return _mail(env, "証明書日報・" + report.status, f"{local.month}月{local.day}日の有効期限と更新状況",
+                 report.body, detail, report.action, rows=report.rows, notes=report.notes)
 
 
 def record(stamp, kind, fields=None, level=None, elapsed=None, repeat=None):
@@ -55,7 +62,7 @@ def health_signal(name, failed):
     return signal("health-" + name, *description, "重大" if failed else "復旧", kind="health." + name, fields=[])
 
 
-def render(message, profile):
+def render(message, env):
     """Accept only enum values, observed times and numeric measurements from the private handoff."""
     import activity
     import certificates
@@ -67,7 +74,6 @@ def render(message, profile):
             or not isinstance(message["kind"], str)):
         raise ValueError("Invalid notification record")
     _identifier(message["notificationId"])
-    env = PROFILES[profile]
     local = datetime.fromtimestamp(message["at"], JST)
     kind, fields = message["kind"], message["fields"]
     level, elapsed, repeat = message["level"], message["elapsed"], message["repeat"]
@@ -106,7 +112,7 @@ def render(message, profile):
 
 def plan(state, profile, current, signals, daily=None, *, structured=False):
     """A missing observation never confirms recovery. An event has no recovery lifecycle."""
-    env = PROFILES[profile]
+    env = profile
     stamp = int(current.timestamp())
     local = current.astimezone(JST)
     date = local.date().isoformat()
@@ -146,7 +152,7 @@ def plan(state, profile, current, signals, daily=None, *, structured=False):
             notice = _alert(env, local, label, elapsed, item["title"], item["detail"], item["action"])
         state.setdefault("outbox", []).append(notice)
     if daily and (local.hour, local.minute) >= (9, 30) and state.get("daily") != date:
-        notice = record(stamp, "daily", daily[2]) if structured else _daily(env, local, daily)
+        notice = record(stamp, "daily", daily.fields) if structured else _daily(env, local, daily)
         state.setdefault("outbox", []).append(notice)
         state["daily"] = date
 
@@ -168,9 +174,12 @@ def locked(store, initial):
 
 def validate_queue(data, profile):
     """Validate the complete handoff before enabling delivery or submitting its first item."""
-    if (not isinstance(data, dict) or set(data) != {"schema", "messages", "receipt"}
+    if (not isinstance(data, dict) or set(data) - RETRY_KEYS != {"schema", "messages", "receipt"}
             or type(data["schema"]) is not int or data["schema"] != 1 or not isinstance(data["messages"], list)):
         raise ValueError("Invalid delivery queue")
+    for key in RETRY_KEYS.intersection(data):
+        if type(data[key]) is not int or not 0 < data[key] < 2**33:
+            raise ValueError("Invalid retry time")
     if data["receipt"] is not None:
         _identifier(data["receipt"])
     seen = set()
@@ -211,6 +220,10 @@ def enqueue(store, profile, messages, receipt=None):
         if any(item["notificationId"] in identifiers for item in data["messages"]):
             raise ValueError("Unexpected notification already in queue")
         data["messages"].extend(messages)
+        # The producer must leave space for every intent and both rate limits.
+        # If the batch does not fit, publish() retains its original receipt and outbox.
+        encode_blob({**data, **dict.fromkeys(RETRY_KEYS, 2**33 - 1),
+                     "messages": [dict(m, state="submitted") for m in data["messages"]]})
         lease.replace(snapshot, data)
 
 

@@ -53,6 +53,29 @@ class NotificationRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'notification phase'):
             self.phase('other')
 
+    def test_sender_receives_only_portal_resource_references_from_monitoring_targets(self):
+        params = self.modules['sender']['properties']['parameters']
+        self.assertEqual(params['tags']['value'], "[parameters('tags')]")
+        required = {key: 'sample-' + key for key in (
+            'gateway', 'firewall', 'apim', 'appi', 'workspace', 'auditPlatform', 'auditDocument',
+            'certificateEnvironment', 'certificateJobName')}
+        required['auditFoundry'] = ['sample-east', 'sample-west']
+        optional = {'firewallEnvironment': 'sample-ca', 'firewallJobs': ['sample-one', 'sample-two'],
+                    'payloadEventHub': 'sample-hub', 'payloadAppName': 'sample-payload',
+                    'payloadIndexJobName': 'sample-index'}
+        defaults = {key: [] if key == 'firewallJobs' else '' for key in optional}
+        extra = {'gatewayPublicHost': 'gateway.example.com', 'portalPublicHost': 'portal.example.com',
+                 'resourceGroups': ['sample-group'], 'url': 'https://example.invalid'}
+        inputs = {'stem': 'sample', 'serviceGroupName': 'rg-sample-svc'}
+        job_ids = {key: ('<AZURE_SUBSCRIPTION_ID>', 'rg-sample-svc', 'Microsoft.App/jobs', f'job-sample-{suffix}')
+                   for key, suffix in (('monitorJob', 'notify'), ('senderJob', 'mail'), ('watchJob', 'watch'))}
+        for supplied in ({}, optional):
+            with self.subTest(optional=bool(supplied)):
+                reader = RuntimeExpression('[true()]', self.template['variables'])
+                targets = {**required, **supplied, **extra, 'monitorJob': 'untrusted'}
+                resources = reader.resolve(params['portalResources']['value'], {**inputs, 'targets': targets})
+                self.assertEqual(resources, {**required, **defaults, **supplied, **job_ids})
+
     def test_monitor_pull_grant_runs_in_parallel_with_sender_before_job(self):
         pull, sender, job = (self.modules[name] for name in ('pull', 'sender', 'job'))
         self.assertFalse(pull.get('dependsOn'))

@@ -9,6 +9,7 @@ import sys
 import unittest
 
 from tests.support.configuration_fixtures import mail_subnet
+from tests.support.notification_fixtures import mail_environment
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -55,7 +56,7 @@ class NotificationInputTests(unittest.TestCase):
         from tests.support.configuration_fixtures import fixture
         from deployment.helpers.configuration import normalize_configuration
 
-        env = dict(AZURE_CLIENT_ID=str(UUID(int=1)), IDENTITY_ENDPOINT="http://localhost/identity",
+        env = dict(**mail_environment(), AZURE_CLIENT_ID=str(UUID(int=1)), IDENTITY_ENDPOINT="http://localhost/identity",
                    IDENTITY_HEADER="synthetic", NOTIFICATION_PROFILE="dev", NOTIFICATION_ENABLED="true",
                    NOTIFICATION_MODE="send", NOTIFICATION_PROBE_ONLY="false", NOTIFICATION_DOMAIN="alerts.example.com",
                    NOTIFICATION_ACS_HOST="synthetic." + mailer.ACS_AUDIENCE.split("/")[2])

@@ -101,7 +101,9 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
 | `imageDigest` | `live` で必須。非公開ACRの `notification-worker` と照合したイメージのダイジェストを指定する |
 
-送信名は `senderUsername` を省略すると `DoNotReply` になります。公開ひな型3種では[共通設定](../../infra/config/capacity/azure-monitor.json)で `monitoring.enableLogAlerts=true` が適用されます。params への追記は不要です。
+送信名は `senderUsername` を省略すると `DoNotReply` になります。日本語の監視メールはHTML版とテキスト版の両方に対応し、件名とサマリーには `productName` と `environmentName` を表示します。
+
+公開ひな型3種では[共通設定](../../infra/config/capacity/azure-monitor.json)で `monitoring.enableLogAlerts=true` が適用されます。params への追記は不要です。
 
 既存の基盤でログ監視が無効な場合は、ログ監視を有効にして[第05章の基盤更新](05-build-infra.md#notification-foundation)を行います。[第08章](08-notification-delivery.md)で `live` に変更する前に、`state/latest.json` の `outputs.ingressMonitoringPlan.enableLogAlerts` が `true` であることを確認します。
 

@@ -1,5 +1,6 @@
 """Summarize only scheduled certificate checks and verified live versions."""
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 from delivery import JST, signal
 from firewall_ca_shared import INTERMEDIATE_DAYS, ROOT_CRITICAL_DAYS, ROOT_RENEWAL_DAYS, ROOT_WARNING_DAYS
@@ -101,7 +102,17 @@ def replay(current, fields):
                      issues=issues, inspected=fields["inspected"])
 
 
-UNAVAILABLE = ("確認不能", "証明書の期限と更新状況を取得できません。監視ジョブとログ経路をご確認ください。", None)
+class Report(NamedTuple):
+    status: str
+    body: str
+    fields: dict | None
+    rows: list[tuple[str, str, str, str]]
+    notes: list[str]
+    action: str
+
+
+UNAVAILABLE = Report("確認不能", "証明書の期限と更新状況を取得できません。監視ジョブとログ経路をご確認ください。",
+                     None, [], [], "監視ジョブとログ経路をご確認ください。")
 
 
 def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, inspected=True):
@@ -109,7 +120,7 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
               "issues": [{"key": i["key"], "level": i["severity"], "fields": i["fields"]}
                          for i in issues or [] if i["severity"] != "復旧"]}
     notices = list(issues or [])
-    lines, labels = [], []
+    lines, labels, rows = [], [], []
     progress = PHASES.get(phase)
     active = phase in PHASES and phase not in ("completed", "rotated", "restored", "rollback", "reverting")
     for kind, title in NAMES.items():
@@ -118,6 +129,7 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
         value = checks.get(kind)
         if value is None:
             lines.append(f"{title}　残日数を確認できません")
+            rows.append((title, "確認不能", "―", "期限を取得できません"))
             labels.append("確認不能")
             continue
         expires = datetime.fromtimestamp(value, JST)
@@ -127,25 +139,26 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
         warn, critical = LIMITS[kind]
         severity = ("緊急" if seconds <= 0 else "重大" if seconds <= critical * 86400
                     else "警告" if seconds <= warn * 86400 else "復旧")
-        line = f"{title}　{remaining}（{expires:%Y/%m/%d %H:%M}まで）"
         if kind == "root":
-            line += "　" + ("自動更新有効" if enabled is True else "自動更新未導入" if enabled is False else "更新設定未確認")
+            state = "自動更新有効" if enabled is True else "自動更新未導入" if enabled is False else "更新設定未確認"
             if enabled is None:
                 labels.append("確認不能")
             if seconds <= ROOT_RENEWAL_DAYS * 86400:
                 # The issuer uses whole UTC seconds and reserves a second before root expiry.
                 margin = int(value) - int(current.timestamp()) - INTERMEDIATE_DAYS * 86400
                 if margin < 1:
-                    line += f"。このルートでは有効期間{INTERMEDIATE_DAYS}日の中間CAを新規発行できません"
+                    state += f"。このルートでは有効期間{INTERMEDIATE_DAYS}日の中間CAを新規発行できません"
                 else:
                     window = f"約{margin // 86400}日" if margin >= 86400 else "1日未満"
-                    line += f"。有効期間{INTERMEDIATE_DAYS}日の中間CAをこのルートで発行できるのは、あと{window}です"
+                    state += f"。有効期間{INTERMEDIATE_DAYS}日の中間CAをこのルートで発行できるのは、あと{window}です"
         elif kind == "tls":
-            line += "　配信を確認済み" if tls_live else "　配信を確認できません"
+            state = "配信を確認済み" if tls_live else "配信を確認できません"
             if not tls_live:
                 labels.append("確認不能")
         else:
-            line += "　使用中・自動更新対象"
+            state = "使用中・自動更新対象"
+        rows.append((title, remaining, f"{expires:%Y/%m/%d %H:%M}", state))
+        line = f"{title}　{remaining}（{expires:%Y/%m/%d %H:%M}まで）　{state}"
         lines.append(line)
         if severity != "復旧":
             labels.append("要確認")
@@ -166,11 +179,13 @@ def summarize(current, checks, enabled, phase, *, tls_live=None, issues=None, in
     if phase in ("restored", "rollback", "reverting"):
         labels.append("要確認")
     status = ("要確認" if "要確認" in labels else "確認不能" if labels else "更新中" if active else "正常")
+    notes = lines[len(rows):]
+    action = ""
     if labels or active:
-        lines.append(_action("root", enabled) if enabled is None or
-                     (enabled is False and checks.get("root") and
-                      checks["root"] <= current.timestamp() + ROOT_WARNING_DAYS * 86400) else AUTO)
-    return notices, (status, "\n".join(lines), report)
+        root_due = checks.get("root") is not None and checks["root"] <= current.timestamp() + ROOT_WARNING_DAYS * 86400
+        action = _action("root", enabled) if inspected and (enabled is None or root_due) else AUTO
+        lines.append(action)
+    return notices, Report(status, "\n".join(lines), report, rows, notes, action)
 
 
 def evaluate(client, state, current):

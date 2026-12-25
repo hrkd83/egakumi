@@ -28,12 +28,13 @@ jobs:
           fi
           context="$(mktemp -d)"
           install -m 644 apps/notification-worker/Dockerfile "$context/Dockerfile"
-          install -m 644 apps/notification-worker/{worker,delivery,mailer,certificates,activity,platform_health}.py "$context/"
+          install -m 644 apps/notification-worker/{worker,delivery,mailer,mail_template,portal_links,certificates,activity,platform_health}.py "$context/"
+          install -m 644 apps/portal/public/brand/favicon.svg "$context/"
           install -m 644 scripts/operations/firewall_ca_shared.py "$context/"
           install -m 644 infra/modules/monitoring/{audit-write-failures,apim-gateway-logs-missing,payload-audit-gap,payload-capture-progress,payload-index-failed}.kql "$context/"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker build --platform linux/amd64 --tag "$IMAGE:$GITHUB_SHA" "$context"
-          docker run --rm --entrypoint python "$IMAGE:$GITHUB_SHA" -B -c "import worker"
+          docker run --rm --entrypoint python "$IMAGE:$GITHUB_SHA" -B -c "import worker, mail_template; mail_template._logo()"
           docker push "$IMAGE:$GITHUB_SHA"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
           printf 'notification worker image: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
