@@ -22,7 +22,7 @@ Firewall CA worker を更新する際は、メンテナーが `main` で **Publi
 | --- | --- |
 | `rg-<stem>-svc` | `kv-<stem>-rca` と `kv-<stem>-ica`、`cae-<stem>-firewall-ca`、`caj-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。既存の共通 ACR と証明書用 Storage Account を使い、Blob コンテナー `firewall-ca` と `renew-requests` で状態と依頼を分離する |
 | `rg-<stem>-id` | `id-<stem>-firewall-ca`、`id-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。イメージの取得にはプラットフォームが既存の証明書用プル ID を使う |
-| `rg-<stem>-monitor` | 既存の `law-<stem>` に記録し、`ag-<stem>-ops` に通知する |
+| `rg-<stem>-monitor` | 既存の `law-<stem>` に結果を記録し、[日本語の監視通知](../../operations/japanese-monitoring.md)で状態と期限を知らせる |
 | `rg-<stem>-nw` | 既存 VNet の `inspection`、`nsg-<stem>-inspection`、`rt-<stem>-inspection`、`nat-<stem>-firewall-ca`、送信用 `pip-<stem>-firewall-ca-egress`。既存の `pep` に `pe-<stem>-kv-rca` と `pe-<stem>-kv-ica` を追加する |
 
 Job 名が31文字を超える場合は該当名の `-ca` を省きます。専用 ACA 環境のインフラは Azure が管理するリソースグループに作成され、撤去時は ACA 環境と関連付けて確認します。 [Azure が管理するリソース](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#managed-resources)

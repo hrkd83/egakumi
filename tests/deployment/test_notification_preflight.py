@@ -40,65 +40,32 @@ def monitor(mode, **changes):
 
 
 class NotificationPreflightTests(unittest.TestCase):
-    def test_first_deployment_and_resuming_the_same_phase(self):
-        trial = {"mail": mail(True), "probe": registration()}
-        ready = {"mail": mail()}
-        active = {"mail": mail(trigger="Schedule")}
-        for phase, existing in [
-            (None, {}), ("prepare", {}), ("link", {}), ("job", {}), ("probe", {}),
-            ("probe", trial), ("probe", {"probe": registration()}), ("probe", {"mail": mail(True)}),
-            ("standby", trial), ("standby", {**ready, "probe": registration()}), ("standby", ready),
-            ("live", ready), ("live", active), ("live", {**active, "notify": monitor("monitor")}),
-        ]:
-            with self.subTest(phase=phase, jobs=list(existing)):
-                gate.check_transition(phase, existing, stem=STEM)
-
-    def test_pending_probe_or_running_schedule_cannot_be_abandoned(self):
-        trial = {"mail": mail(True), "probe": registration()}
-        ready = {"mail": mail()}
-        active = {"mail": mail(trigger="Schedule"), "notify": monitor("monitor")}
-        for phase, existing in [
-            ("live", {}), ("live", trial), ("live", {"mail": mail(True)}),
-            ("live", {**ready, "probe": registration()}), ("standby", {}), ("standby", {"mail": mail(True)}),
-            ("job", ready), ("prepare", ready), ("link", trial), ("probe", ready),
-            ("probe", active), ("standby", active), (None, active), ("job", active),
-            ("standby", {"mail": mail(trigger="Schedule")}), ("probe", {"mail": mail(True, "Schedule")}),
-            ("probe", {"notify": monitor("monitor")}), ("standby", {**ready, "notify": monitor("monitor")}),
-        ]:
-            with self.subTest(phase=phase, jobs=list(existing)), self.assertRaises(gate.NotificationConflict):
-                gate.check_transition(phase, existing, stem=STEM)
-
-    def test_old_and_current_read_only_trials_must_be_retired_before_probe(self):
-        for mode in (None, "trial"):
-            existing = {"notify": monitor(mode)}
-            gate.check_transition("job", existing, stem=STEM)
-            for phase, rest in [("probe", {}), ("standby", {"mail": mail()}), ("live", {"mail": mail()})]:
-                with self.subTest(phase=phase, mode=mode), self.assertRaises(gate.NotificationConflict):
-                    gate.check_transition(phase, {**existing, **rest}, stem=STEM)
-        for trial in [monitor(None, ENABLED="true"), monitor("trial", OUTBOX_URL=REGULAR), monitor("monitor")]:
+    def test_initial_live_resumption_and_complete_schedules(self):
+        active = {"notify": monitor("monitor"), "mail": mail(trigger="Schedule"),
+                  "watch": job("notification-watch", "Schedule", MODE="watch", ENABLED="true", OUTBOX_URL=REGULAR)}
+        for existing in ({}, {"mail": mail()}, {"notify": active["notify"]}, active):
+            gate.check_transition("live", existing, stem=STEM)
+            if existing != active:
+                with self.assertRaises(gate.NotificationConflict):
+                    gate.deployed("live", existing, stem=STEM)
+        gate.deployed("live", active, stem=STEM)
+        for phase in (None, "prepare", "link"):
+            gate.check_transition(phase, {}, stem=STEM)
             with self.assertRaises(gate.NotificationConflict):
-                gate.check_transition("job", {"notify": trial}, stem=STEM)
+                gate.check_transition(phase, active, stem=STEM)
 
-    def test_flags_alone_cannot_authorize_a_queue_change(self):
+    def test_unverified_resources_or_queues_cannot_be_adopted(self):
         duplicate = mail()
         env = duplicate["template"]["containers"][0]["env"]
         env.append(env[0])
-        for candidate in [
-            mail(OUTBOX_URL=TRIAL), mail(OUTBOX_URL=REGULAR.replace("testegakumi", "other")),
-            mail(OUTBOX_URL=REGULAR + "?other"), mail(PROBE_ONLY=None), mail(ENABLED="false"),
-            mail(MODE="probe"), mail(trigger="Event"), duplicate, {**mail(), "provisioningState": "Failed"},
-            job("notification-sender", "Manual"), {**mail(), "template": {}},
-        ]:
-            with self.subTest(candidate=candidate), self.assertRaises(gate.NotificationConflict):
-                gate.check_transition("live", {"mail": candidate}, stem=STEM)
-        for phase, existing in [
-            ("probe", {"probe": registration(OUTBOX_URL=REGULAR)}),
-            ("standby", {"mail": mail(True), "probe": registration(MODE="send")}),
-            ("live", {"mail": mail(), "notify": monitor("monitor", OUTBOX_URL=TRIAL)}),
-            ("live", {"mail": mail(), "notify": monitor("monitor", STATE_URL=TRIAL)}),
-        ]:
-            with self.subTest(phase=phase), self.assertRaises(gate.NotificationConflict):
-                gate.check_transition(phase, existing, stem=STEM)
+        for existing in ({"probe": registration()}, {"mail": mail(True)}, {"notify": monitor(None)},
+                         {"notify": monitor("monitor", STATE_URL=TRIAL)},
+                         {"watch": mail(trigger="Schedule")}, {"mail": mail(OUTBOX_URL=TRIAL)},
+                         {"mail": mail(OUTBOX_URL=REGULAR + "?other")}, {"mail": mail(ENABLED="false")},
+                         {"mail": mail(trigger="Event")}, {"mail": duplicate},
+                         {"mail": {**mail(), "provisioningState": "Failed"}}):
+            with self.subTest(existing=existing), self.assertRaises(gate.NotificationConflict):
+                gate.check_transition("live", existing, stem=STEM)
 
     def test_live_checks_resource_ownership_and_completion_of_probe_cleanup(self):
         config = {"resourceStem": STEM, "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
@@ -164,38 +131,6 @@ class NotificationPreflightTests(unittest.TestCase):
                     gate.verify(config, transport)
                 self.assertEqual(transport.mutations(), [])
 
-    def test_probe_redeploy_does_not_adopt_an_existing_container_or_identity(self):
-        config = {"resourceStem": STEM, "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
-                  "resourceGroupNames": {"monitor": "monitor", "svc": "svc"},
-                  "productName": "egakumi", "environmentName": "test", "location": "japaneast",
-                  "monitoring": {"notificationSettings": {"phase": "probe"}}}
-        service, monitoring = (gate.cleanup._rg_id(config, role) for role in ("svc", "monitor"))
-        kind = "Microsoft.ManagedIdentity/userAssignedIdentities"
-        identity = monitoring + f"/providers/{kind}/id-{STEM}-notify-probe"
-        storage = service + "/providers/Microsoft.Storage/storageAccounts/" + STORAGE
-        trial = storage + "/blobServices/default/containers/notification-probe"
-        domain = "/domains/alerts.example.com"
-        resources = {
-            identity: resource(identity, kind, {}, location="japaneast"),
-            storage: resource(storage, "Microsoft.Storage/storageAccounts", {}, module="svc", location="japaneast"),
-            trial: resource(trial, "Microsoft.Storage/storageAccounts/blobServices/containers", {
-                "metadata": {"purpose": "notification-probe"}, "publicAccess": "None"}),
-            domain: {"properties": {"verificationStates": {
-                key: {"status": "Verified"} for key in ("Domain", "SPF", "DKIM", "DKIM2")}}},
-        }
-        with patch.object(gate.cleanup, "_notification_mail", return_value=["/communicationServices/fixture", domain]):
-            gate.verify(config, NotificationTransport(resources))
-            for target, section, change in [
-                (identity, "tags", {"azd-env-name": "other"}), (storage, "tags", {"module": "other"}),
-                (trial, "properties", {"metadata": {}}), (trial, "properties", {"publicAccess": "Blob"}),
-                (trial, "properties", {"hasLegalHold": True}),
-            ]:
-                transport = NotificationTransport(resources)
-                transport.resources[target][section].update(change)
-                with self.subTest(change=change), self.assertRaises(gate.NotificationConflict):
-                    gate.verify(config, transport)
-                self.assertEqual(transport.mutations(), [])
-
     def test_existing_extra_diagnostic_destinations_and_categories_are_preserved(self):
         expected = {"workspaceId": "/example", "logAnalyticsDestinationType": "Dedicated",
                     "logs": [{"category": "ContainerAppConsoleLogs", "enabled": True}]}
@@ -209,7 +144,7 @@ class NotificationPreflightTests(unittest.TestCase):
     def test_domain_ownership_and_all_four_verifications_are_required(self):
         config = {"resourceStem": "fixture", "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
                   "resourceGroupNames": {"monitor": "monitor", "svc": "svc"},
-                  "monitoring": {"notificationSettings": {"phase": "probe"}}}
+                  "monitoring": {"notificationSettings": {"phase": "live"}}}
         domain = "/domains/alerts.example.com"
         keys = ("Domain", "SPF", "DKIM", "DKIM2")
         checks = {key: {"status": "Verified"} for key in keys}
@@ -217,7 +152,7 @@ class NotificationPreflightTests(unittest.TestCase):
             return {"properties": {"verificationStates": checks}} if path == domain else None
         with patch.object(gate.cleanup, "_notification_read", side_effect=read), patch.object(
                 gate.cleanup, "_notification_mail", return_value=[domain]) as owned:
-            transport = Mock()
+            transport = NotificationTransport({})
             with self.assertRaises(gate.NotificationConflict):
                 gate.verify(config, transport)
             owned.return_value = ["/communicationServices/fixture", domain]
@@ -227,4 +162,4 @@ class NotificationPreflightTests(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaises(gate.NotificationConflict):
                     gate.verify(config, transport)
                 checks[key]["status"] = "Verified"
-            transport.request.assert_not_called()
+            self.assertEqual(transport.mutations(), [])

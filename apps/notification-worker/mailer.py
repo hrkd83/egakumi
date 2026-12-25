@@ -57,14 +57,13 @@ class Sender(Identity):
 
     def __init__(self, env):
         super().__init__(env)
-        if env.get("NOTIFICATION_PROBE_ONLY") not in ("true", "false"):
+        if env.get("NOTIFICATION_PROBE_ONLY", "false") != "false":
             raise ValueError("Invalid delivery mode")
-        self.probe_only = env.get("NOTIFICATION_PROBE_ONLY") == "true"
         host = env["NOTIFICATION_ACS_HOST"]
         domain = env["NOTIFICATION_DOMAIN"]
         username = env.get("NOTIFICATION_SENDER_USERNAME", "DoNotReply")
         recipients = json.loads(env["NOTIFICATION_RECIPIENTS"])
-        if (env.get("NOTIFICATION_MODE") != "send" or env.get("NOTIFICATION_ENABLED") != "true"
+        if (env.get("NOTIFICATION_MODE") not in ("send", "watch") or env.get("NOTIFICATION_ENABLED") != "true"
                 or not re.fullmatch(rf"{LABEL}(?:\.{LABEL})?\.communication\.azure\.com", host)
                 or len(domain) > 253 or not re.fullmatch(rf"alerts\.{HOST}", domain)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", username)
@@ -122,16 +121,12 @@ def _delay(headers):
     return max(1, int(value))
 
 
-def drain(store, sender):
+def drain(store, sender, *, budget=150):
     """Record intent under lease before POST. An uncertain outcome is only ever polled."""
-    deadline = time.monotonic() + 150
+    deadline = time.monotonic() + budget
     failed = False
     with delivery.queue(store, sender.profile) as (lease, snapshot):
         data = snapshot.document
-        if ((sender.probe_only and (not data["receipt"] or len(data["messages"]) > 1
-                                    or data["messages"] and data["receipt"] != data["messages"][0]["notificationId"]))
-                or any((item["kind"] == "probe") != sender.probe_only for item in data["messages"])):
-            raise ValueError("Unexpected message for this delivery mode")
         messages = list(data["messages"])
         for index, message in enumerate(messages):
             more = index + 1 < len(messages)
@@ -155,7 +150,7 @@ def drain(store, sender):
                     failed = True
                     continue
             for _ in range(6):
-                if time.monotonic() + delay >= deadline:
+                if time.monotonic() + delay >= deadline or (more and delay > 10):
                     failed = True
                     break
                 if delay:

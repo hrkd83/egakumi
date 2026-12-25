@@ -12,7 +12,7 @@ from tests.network.test_fixed_nsg_validation import MemoryTransport, fixture_con
 class NetworkPlanTests(unittest.TestCase):
     def setUp(self):
         config = fixture_config()
-        self.settings = {"phase": "probe", "domainName": "alerts.example.com", "dataLocation": "Japan"}
+        self.settings = {"phase": "live", "domainName": "alerts.example.com", "dataLocation": "Japan"}
         config["monitoring"] = {"notificationSettings": self.settings}
         self.prefix = "192.0.2.128/27"
         config["network"]["subnetPrefixes"]["mail"] = self.prefix
@@ -55,19 +55,18 @@ class NetworkPlanTests(unittest.TestCase):
         })
         return self.arm.resources[self.group]["properties"]
 
-    def inspect(self):
-        return plan(self.ctx, self.foundation, self.assets)
+    def inspect(self, initial=False):
+        return plan(self.ctx, self.foundation, self.assets, initial=initial)
 
-    def test_probe_before_environment_and_readback_after_incremental_deployment(self):
+    def test_first_live_before_environment_and_readback_after_incremental_deployment(self):
         del self.arm.resources[self.environment]
         saved = copy.deepcopy(self.ctx.config)
-        self.assertEqual(self.inspect(), {"stem": self.arm.stem, "mailPrefix": self.prefix,
+        self.assertEqual(self.inspect(initial=True), {"stem": self.arm.stem, "mailPrefix": self.prefix,
                                           "firewallPolicyName": "afwp-test-fixture",
                                           "monitoringGroup": "rg-test-fixture-monitor"})
         self.add_rule()
-        self.assertIsNone(self.inspect())
+        self.assertIsNone(self.inspect(initial=True))
         self.assertEqual(self.ctx.config, saved)
-        self.settings["phase"] = "standby"
         with self.assertRaises(OperationError):
             self.inspect()
 
@@ -78,15 +77,10 @@ class NetworkPlanTests(unittest.TestCase):
         with self.assertRaises(OperationError):
             self.inspect()
         self.assets.insert(1, self.assets[-2] + "/senderUsernames/monitor")
-        for phase in ("standby", "live"):
-            self.settings["phase"] = phase
-            with self.subTest(phase=phase), self.assertRaises(OperationError):
-                self.inspect()
+        with self.assertRaises(OperationError):
+            self.inspect()
         self.add_rule()
-        for phase in ("probe", "standby", "live"):
-            self.settings["phase"] = phase
-            with self.subTest(phase=phase):
-                self.assertIsNone(self.inspect())
+        self.assertIsNone(self.inspect())
         self.settings["phase"] = "link"
         with self.assertRaises(OperationError):
             self.inspect()
@@ -101,7 +95,7 @@ class NetworkPlanTests(unittest.TestCase):
             self.inspect()
         self.assertEqual(self.arm.calls, [])
 
-    def test_live_nsg_and_firewall_route_are_checked_even_before_probe(self):
+    def test_live_nsg_and_firewall_route_are_checked_even_before_delivery(self):
         route = self.arm.resources[self.arm.nw + "routeTables/rt-test-fixture-mail"]["properties"]
         with patch.dict(route, disableBgpRoutePropagation=False), self.assertRaises(OperationError):
             self.inspect()

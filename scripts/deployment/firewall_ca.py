@@ -81,9 +81,6 @@ class _FailedRenewal:
     def require_matching_inputs(self, expected):
         # ARM omits secure values. Rebuild caTrust only from the validated initial receipt.
         saved = self.parameters
-        # Older deployments always used the standard mail path.
-        if "notificationLive" not in saved and expected.get("notificationLive") is False:
-            saved = {**saved, "notificationLive": {"value": False}}
         if (set(saved) - {"caTrust"} != set(expected) - {"caTrust"}
                 or any(not isinstance(item, dict) for item in saved.values())):
             raise DeploymentError("Cannot confirm the failed Firewall CA renewal parameters")
@@ -213,20 +210,16 @@ class FirewallCa:
         return self._deploy(name, "runtime.bicep", **params)
 
     def _runtime_inputs(self, dependencies, phase, image, trust, *, nonce="", probe=None, rehearsal=None,
-                        gateway_waf_policies=(), notification_live=False):
+                        gateway_waf_policies=(), existing_alert_routes=()):
         rotate = phase == "runtime" and _rotation_enabled(self.config, image.rsplit("@", 1)[-1])
         return dict(
             **self._shared_arguments(dependencies),
             location=self.config["location"], resourceStem=self.stem, ownershipTags=self.tags,
             phase=phase, workerImage=image, caTrust=trust, bootstrapNonce=nonce,
+            existingAlertRoutes=list(existing_alert_routes),
             firewallPolicyResourceId=self.policy_id, firewallResourceId=self.firewall_id,
             appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {}, rehearsal=rehearsal or {},
-            rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [],
-            notificationLive=phase == "runtime" and notification_live,
-            operationsActionGroupResourceId=(
-                f"{self.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.stem}-ops"
-                if phase == "runtime" else ""
-            ))
+            rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [])
 
     def _registry_properties(self, dependencies):
         registry_id = self._shared_arguments(dependencies)["certificateRegistryId"]
@@ -648,17 +641,7 @@ class FirewallCa:
             time.sleep(5)
         raise DeploymentError("Firewall CA resource deletion could not be confirmed")
 
-    def deploy_renewal(self, image, outputs, *, observed_notification_live=None):
-        # 第08章は配備済みのルールを直接切替・復元する。コア配備時点の値だけで通知を外さない。
-        plan = outputs.get("ingressMonitoringPlan", {})
-        recorded = plan.get("notificationLive", False) if isinstance(plan, dict) else None
-        requested = self.config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
-        if not requested and observed_notification_live is None:
-            observed_notification_live = False
-        if (type(recorded) is not bool or type(observed_notification_live) is not bool
-                or not requested and (recorded or observed_notification_live)):
-            raise DeploymentError("Confirm the deployed notification phase before deploying Firewall CA renewal")
-        notification_live = observed_notification_live
+    def deploy_renewal(self, image, outputs, *, existing_alert_routes=()):
         rotate = _rotation_enabled(self.config, image[1])
         previous_runtime = self._renewal_receipt(image[1], resume=True)
         bootstrap = self._deployment("firewall-ca-bootstrap")
@@ -708,7 +691,7 @@ class FirewallCa:
                 self._gateway_root(self._owned_gateway())
             previous_runtime.require_matching_inputs(self._runtime_inputs(
                 dependencies, "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
-                gateway_waf_policies=gateway_waf_policies, notification_live=notification_live))
+                gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes))
             self._verify_shared_services(dependencies)
             previous_runtime = None  # A failed deployment does not prove that its image is present.
         self._deploy("firewall-ca-probe", "probe.bicep", group=self.nw_group,
@@ -721,4 +704,4 @@ class FirewallCa:
         if not any(item and item.get("image") == image_ref for item in known):
             image_ref = self._import(dependencies, *image)
         self._runtime(dependencies, "firewall-ca-renewal", "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
-                      gateway_waf_policies=gateway_waf_policies, notification_live=notification_live)
+                      gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes)

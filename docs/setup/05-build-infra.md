@@ -103,17 +103,19 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 初回は[第04章](04-params.md)で送信ドメイン、保管地域と `network.subnetPrefixes.mail` を確認し、`monitoring.notificationSettings.phase` を `prepare` にします。この段階で専用の Email Communication Services と送信ドメインを登録します。
 
-`monitoring.notificationSettings` を指定した環境では、段階にかかわらず、この章で送信用のサブネット、NSG、ルート、実行環境の通信経路を用意します。[第08章](08-notification-delivery.md)では、リンク先の専用ACS 1ホストへのFirewall許可を追加し、通知ジョブを配備します。**この章を再実行しても、試験専用のジョブ、ID、コンテナー、権限割当は再作成されません。**
+`monitoring.notificationSettings` を指定した環境では、段階にかかわらず、この章で送信用のサブネット、NSG、ルート、実行環境の通信経路を用意します。[第08章](08-notification-delivery.md)では、リンク先の専用ACS 1ホストへのFirewall許可を追加し、通知ジョブを配備します。新規構築では第08章で定期配信を開始するまで、Azure Monitorで検知状況を確認します。
 
-**専用ACSにリンク済みで試験前の環境**では、`phase` を `link` に保ちます。[既存の割り当て](04-params.md#notification-existing-network)と新しい入力を照合し、VNetと全サブネットの既存アドレスを維持します。送信経路または[基盤の出力](../../infra/main.bicep) `notificationPlan` がない旧構成では、同じ環境でこの章の `azd up` を1回実行して差分を適用します。既に送信用のサブネットがあれば、同じ `/27` を使います。
+**専用ACSにリンク済みで定期配信前の環境**では、`phase` を `link` に保ちます。[既存の割り当て](04-params.md#notification-existing-network)と新しい入力を照合し、VNetと全サブネットの既存アドレスを維持します。送信経路または[基盤の出力](../../infra/main.bicep) `notificationPlan` がない旧構成では、同じ環境でこの章の `azd up` を1回実行して差分を適用します。既に送信用のサブネットがあれば、同じ `/27` を使います。
 
-[第06章](06-verify-infra.md)で更新後の基盤と `notificationPlan` を照合します。DNS検証、ACSリンク、イメージの取り込みが済んでいれば、結果を確認して[8-3](08-notification-delivery.md#notification-probe)へ進みます。
+**送信用サブネットと `notificationPlan` がそろっている既存環境**では、この章を再実行する必要はありません。DNS検証と専用ACSへのリンクが済んでいれば[第08章](08-notification-delivery.md)へ進みます。未完了なら先に[第07章](07-notification-dns.md)を完了します。準備済みの環境で標準メールの経路が残っている場合、`azd up` は監視基盤の再配備前に停止します。
+
+**まだ `notificationPlan` がない旧環境**では、[第04章](04-params.md#日本語の監視メールの構築入力を設定する)で通知設定と送信用アドレス範囲を確認してから、この章で基盤を更新します。既存の監視規則を読み取り、アクショングループの指定が残る規則とその規則専用のログ読取権限は増分配備の対象から外します。該当する規則の検知条件・送信先は現状を維持します。公開入口の再開時と Firewall CA の単独再開時も対象を再確認し、一覧を取得できないときは処理を止めます。標準メールの解除は第08章の日本語通知の有効化と同じ操作で行います。
+
+[第06章](06-verify-infra.md)で更新後の基盤と `notificationPlan` を照合します。DNS検証、ACSリンク、イメージの取り込みが済んでいれば、結果を確認して[第08章の個別配備](08-notification-delivery.md)へ進みます。
 
 **再適用は共用基盤全体に影響します。** [実行前後の処理](../../scripts/deployment/lifecycle.py)は監視・監査、証明書、Application Gatewayや公開DNSも対象とし、期限切れのビルド用資源、残ったCapture用一時権限、Firewall CA初回発行用のジョブ・ID・権限も自動回収します。既存の運用資源が維持されることを確認し、意図しない削除、置換、手動設定の上書きがあれば止めてください。
 
-既に送信ジョブがある場合は現在の段階を維持します。**`phase` が `live` の場合、対象の標準通知がすべて切替済みであることが再適用の条件です。** [第08章での切替](08-notification-delivery.md#notification-switch)を終える前や、標準通知の復元中・復元後は、通知経路を意図せず変えないよう事前検査で停止します。再適用のためだけに段階を戻したり、未確認のまま通知を切り替えたりしないでください。
-
-通知設定のない既存環境には、導入時に[第04章の手順](04-params.md#日本語の監視メールの構築入力を設定する)で通知設定と送信用のアドレス範囲を追記します。
+既に日本語の定期配信を開始している場合は `phase` を `live` に保ちます。再適用の前後で監視規則、標準メールの解除状況、稼働中の通知ジョブと配信状態を照合します。標準メールの解除後でも配信状態が `paused` または不明なら、再適用を止めて[第08章の個別配備](08-notification-delivery.md)を再開します。宛先や通知用イメージの更新も第08章で行います。
 
 通知用のサービス名は[命名規則](../reference/configuration/parameters.md#通知用のサービス名)に従いBicepが生成します。既存の同名資源がある場合は、この環境の通知専用であることを確認します。共用ACSなどと名前が衝突する場合は、既存の設定を上書きせず、配備を止めて所有関係を確認します。
 
@@ -133,11 +135,11 @@ Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを
 
 基盤構築担当者がDNS用サブスクリプションのゾーン一覧とチャレンジ用CNAMEを読み取れること、公開ゾーンのAエイリアスを設定・読み戻しできること、証明書用のACA Jobに既存のUAMIを割り当てられることを確認します。UAMIの割り当てに使える組み込みロールは `Managed Identity Operator` です。`azd up` はゾーンとCNAMEを読み戻し、不足や不一致があれば構築前に停止します。 [DNSの照合結果](02-public-dns.md) · [UAMIの確認結果](03-dns-identity.md)
 
-監視通知先にAzureから確認メールが届いたら、構築中でも送信から30分以内にリンクとOTPで確認します。異常通知の `ag-<stem>-ops` と証明書の正常通知の `ag-<stem>-cert` が対象です。期限切れの場合はAzureポータルの対象Action Groupの「概要」→「通知」→「再送信」を使います。 [証明書Jobの正常通知](../operations/secrets-and-certificates.md#証明書-job-の正常通知を確認する)
+新規構築時のAzure Monitorの規則は検知と記録に使います。標準メールのアクショングループは作成しません。既存環境では[通知の共用基盤と既存環境の更新](#notification-foundation)に従い、旧メール経路を第08章の切替まで維持します。
 
 `azd up` は基盤リソースを作る前に、必要なリソースプロバイダーと機能の登録を済ませ、Windows管理VMと一時LinuxワーカーのSKU・OSイメージ・追加vCPU枠を確認します。ワーカーのためにホスト暗号化の登録状態も確認します。
 
-`monitoring.notificationSettings.phase` が `prepare`、`link`、`probe`、`standby`、`live` のいずれかのときは、同じ処理で `Microsoft.Communication` の登録を確認します。未登録なら登録し、`Registered` になるまで待ちます。`register-providers` で登録だけを先に行う場合も同じ条件です。メール用DNSレコードは初回の基盤構築が終わってから[第07章](07-notification-dns.md)で登録します。
+`monitoring.notificationSettings.phase` が `prepare`、`link`、`live` のいずれかのときは、同じ処理で `Microsoft.Communication` の登録を確認します。未登録なら登録し、`Registered` になるまで待ちます。`register-providers` で登録だけを先に行う場合も同じ条件です。メール用DNSレコードは初回の基盤構築が終わってから[第07章](07-notification-dns.md)で登録します。
 
 標準プロファイルは、Broker DB を初回に作成する際、対象サブスクリプション・リージョンと選択した SKU の両方で利用可能な場合にゾーン冗長を有効にします。Azure が利用不可と明示した場合は無効で作成し、可否を判定できない場合は配備を停止します。再配備では既存 DB のゾーン冗長設定を確認して維持します。判定は `capacity.json` の `sqlZoneRedundancy` に記録します。ゾーン冗長が要件の環境では、必要に応じて SQL Database の「ゾーン冗長アクセス（Availability Zones）」を申請してください。 [Azure SQL Database のクォータ申請](https://learn.microsoft.com/ja-jp/azure/azure-sql/database/quota-increase-request?view=azuresql#ゾーン冗長アクセス)
 
@@ -145,7 +147,7 @@ Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを
 
 Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault の診断設定を作成します。3件の送信先は、構築対象の Log Analytics ワークスペースです。 [Firewall CA の初回発行](../reference/architecture/firewall-ca-lifecycle.md#初回発行)
 
-公開 TLS と Firewall CA の正常通知には、それぞれ専用のマネージド ID を使います。先行する監視基盤の配備で、構築対象の Log Analytics ワークスペースの `ContainerAppConsoleLogs` テーブルに読み取りを限定して付与し、その後に通知ルールを作成します。 [ログ検索アラートの読み取り権限](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-troubleshoot-log#the-query-couldnt-be-validated-since-you-need-permission-for-the-logs)
+公開 TLS と Firewall CA の正常終了を記録するルールにはそれぞれ専用のマネージド ID を使います。先行する監視基盤の配備で、構築対象の Log Analytics ワークスペースの `ContainerAppConsoleLogs` に読み取りを限定して付与し、その後に記録用のルールを作成します。日々の更新状況は[第08章](08-notification-delivery.md)の配備後に[証明書日報](../operations/secrets-and-certificates.md#証明書-job-の正常通知を確認する)で確認します。 [ログ検索アラートの読み取り権限](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-troubleshoot-log#the-query-couldnt-be-validated-since-you-need-permission-for-the-logs)
 
 ### 本文監査の初回構築
 

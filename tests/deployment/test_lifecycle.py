@@ -27,31 +27,33 @@ from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport
 class LifecycleTests(LifecycleFixture, unittest.TestCase):
     """azdの各段階を正しい順で実行し、失敗時に止まることを検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
 
-    def test_ca_only_resume_observes_current_routing_after_switch_and_restore(self):
+    def test_ca_only_resume_verifies_current_routing_independently_of_the_foundation_phase(self):
         self.config["monitoring"]["notificationSettings"] = {"phase": "live"}
-        for recorded, changes, expected in ((False, 3, False), (False, 0, True), (True, 3, False), (True, 0, True)):
+        for recorded in (False, True):
             outputs = {"gateway": {"enabled": True}, "ingressMonitoringPlan": {"notificationLive": recorded}}
             state = {"outputs": outputs}
             self.firewall_ca.deploy_renewal.reset_mock()
-            with self.subTest(recorded=recorded, changes=changes), \
+            with self.subTest(recorded=recorded), \
                  mock.patch.object(lifecycle, "azure_preflight"), mock.patch.object(lifecycle, "ArmTransport") as arm, \
                  mock.patch.object(lifecycle, "_read_core_checkpoint", return_value=state), \
                  mock.patch("deployment.helpers.notification_alerts.plan") as plan, \
-                 mock.patch("deployment.helpers.notification_alerts.summary", return_value={"targeted": 3, "changes": changes}), \
+                 mock.patch("deployment.deploy_notification._delivery_gate", return_value="live"), \
+                 mock.patch("deployment.helpers.notification_alerts.summary", return_value={"targeted": 3, "changes": 0}), \
                  contextlib.redirect_stdout(io.StringIO()):
                 lifecycle.finish_firewall_ca(self.config)
                 plan.assert_called_once()
                 self.assertIs(plan.call_args.args[0].transport, arm.return_value)
                 self.assertIs(plan.call_args.args[0].state, state)
                 self.firewall_ca.deploy_renewal.assert_called_once_with(
-                    lifecycle.selected_firewall_ca_image(self.config), outputs, observed_notification_live=expected)
+                    lifecycle.selected_firewall_ca_image(self.config), outputs, existing_alert_routes=[])
                 self.assertIs(outputs["ingressMonitoringPlan"]["notificationLive"], recorded)
 
     def test_ca_only_resume_stops_on_mixed_or_unverifiable_routing(self):
         from operations.common import OperationError
         self.config["monitoring"]["notificationSettings"] = {"phase": "live"}
         state = {"outputs": {"gateway": {"enabled": True}, "ingressMonitoringPlan": {"notificationLive": True}}}
-        for counts, error in (({"targeted": 2, "changes": 1}, None), ({"targeted": 0, "changes": 0}, None),
+        for counts, error in (({"targeted": 2, "changes": 2}, None), ({"targeted": 2, "changes": 1}, None),
+                              ({"targeted": 0, "changes": 0}, None),
                               (None, OperationError("unavailable"))):
             with self.subTest(counts=counts), mock.patch.object(lifecycle, "azure_preflight"), \
                  mock.patch.object(lifecycle, "ArmTransport"), \
@@ -84,6 +86,128 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.deploy_public_ingress.assert_not_called()
             self.firewall_ca.deploy_renewal.assert_not_called()
 
+    def test_live_foundation_reapply_requires_active_delivery_after_routes_are_detached(self):
+        self.config["monitoring"]["notificationSettings"] = {"phase": "live"}
+        previous = {**self.outputs(), "gateway": {"enabled": True}, "ingressMonitoringPlan": {"notificationLive": False}}
+        lifecycle._save_deployment_state(self.config, previous)
+        for metadata in ({"delivery": "paused"}, {}):
+            def read(method, path, api):
+                self.assertEqual(method, "GET")
+                self.assertTrue(path.endswith("/containers/notification-outbox"))
+                return {"statusCode": 200, "body": {"id": path, "properties": {
+                    "publicAccess": "None", "metadata": metadata}}}
+
+            with self.subTest(metadata=metadata), \
+                 mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+                 mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport"), \
+                 mock.patch("deployment.helpers.notification_preflight.verify", return_value=({}, {})), \
+                 mock.patch("deployment.helpers.notification_preflight.deployed"), \
+                 mock.patch("deployment.helpers.notification_alerts.plan"), \
+                 mock.patch("deployment.helpers.notification_alerts.summary", return_value={"targeted": 2, "changes": 0}), \
+                 mock.patch("operations.common.OperationContext.request", side_effect=read) as request, \
+                 mock.patch.object(lifecycle, "deploy_monitoring") as deploy:
+                with self.assertRaisesRegex(lifecycle.DeploymentError, "notification"):
+                    lifecycle.preprovision(self.config)
+                request.assert_called_once()
+                deploy.assert_not_called()
+
+    def test_prepared_foundation_keeps_standard_routes_until_the_individual_deployment(self):
+        from deployment.helpers import notification_alerts
+        from operations.common import OperationError
+        from tests.deployment.test_notification_alerts import Fixture
+
+        for phase in ("prepare", "link"):
+            ctx = Fixture()
+            ctx.config["monitoring"]["notificationSettings"]["phase"] = phase
+            self.config["monitoring"]["notificationSettings"] = {"phase": phase}
+            lifecycle._save_deployment_state(self.config, {
+                **self.outputs(), "gateway": {"enabled": True}, "notificationPlan": {"stem": self.config["resourceStem"]},
+                "ingressMonitoringPlan": ctx.saved})
+            with self.subTest(phase=phase), \
+                 mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+                 mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport"), \
+                 mock.patch("deployment.helpers.notification_preflight.verify", return_value=({}, {})), \
+                 mock.patch("operations.common.OperationContext", return_value=ctx), \
+                 mock.patch.object(lifecycle, "deploy_monitoring") as deploy:
+                with self.assertRaisesRegex(lifecycle.DeploymentError, "chapter 08"):
+                    lifecycle.preprovision(self.config)
+                deploy.assert_not_called()
+                with self.assertRaises(OperationError):
+                    notification_alerts.plan(ctx)
+                self.assertEqual(ctx.writes, [])
+
+    def test_legacy_routes_are_discovered_by_resource_type_and_page_without_a_notification_plan(self):
+        stem = self.config["resourceStem"]
+        root = cleanup._rg_id(self.config, "monitor") + "/providers/Microsoft.Insights/"
+        def alert(kind, name, groups):
+            return {"id": root + kind + "/" + name, "properties": {
+                "actions": groups if kind == "metricAlerts" else {"actionGroups": groups}}}
+
+        def page(*items):
+            return {"statusCode": 200, "body": {"value": list(items)}}
+
+        query = "scheduledQueryRules"
+        normal, failure = (f"la-{stem}-firewall-ca-" + item for item in ("normal", "execution"))
+        tls = f"la-{stem}-public-tls-normal"
+        metric, activity = f"ma-{stem}-firewall-unhealthy", f"ala-{stem}-service-health"
+        pages = [page(alert(query, normal, ["group"]), alert(query, "la-other-normal", ["group"])),
+                 page(alert(query, failure, ["group"]), alert(query, tls, ["group"])),
+                 page(alert("metricAlerts", metric, [{"actionGroupId": "group"}]),
+                      alert("metricAlerts", f"ma-{stem}-law-export-failed", [])),
+                 page(alert("activityLogAlerts", activity, [{"actionGroupId": "group"}]))]
+        pages[0]["body"]["nextLink"] = root + query + "?api-version=" + cleanup.API[query] + "&$skip=2"
+        for phase in (None, "prepare", "link"):
+            if phase:
+                self.config["monitoring"]["notificationSettings"] = {"phase": phase}
+            else:
+                self.config["monitoring"].pop("notificationSettings", None)
+            with self.subTest(phase=phase):
+                transport = ScriptedTransport(pages)
+                routes = self.read_alert_routes(self.config, transport)
+                self.assertEqual(routes, sorted([normal, failure, tls, metric, activity]))
+                self.assertFalse(transport.responses or transport.mutations())
+                ca = ScriptedTransport(pages[:2])
+                self.assertEqual(self.read_alert_routes(self.config, ca, ca_only=True), sorted([normal, failure]))
+                self.assertFalse(ca.responses or ca.mutations())
+        for malformed in ({"statusCode": 403}, page({"id": "/other"}), page({"id": root + query + "/" + normal})):
+            with self.assertRaisesRegex(lifecycle.DeploymentError, "alert routes"):
+                self.read_alert_routes(self.config, ScriptedTransport([malformed]))
+
+    def test_legacy_foundation_preserves_routes_at_core_ingress_and_standalone_ca_resume(self):
+        stem = self.config["resourceStem"]
+        tls = f"la-{stem}-public-tls-normal"
+        activity = f"ala-{stem}-service-health"
+        ca = f"la-{stem}-firewall-ca-normal"
+        self.config["monitoring"].pop("notificationSettings", None)
+        previous = {**self.outputs(), "gateway": {"enabled": True}, "ingressMonitoringPlan": {"notificationLive": False}}
+        lifecycle._save_deployment_state(self.config, previous)
+        self.alert_routes.return_value = [tls]
+        with mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+             mock.patch.object(lifecycle, "register_providers"), \
+             mock.patch("deployment.helpers.notification_preflight.verify"), \
+             mock.patch.object(lifecycle, "ArmTransport", return_value=self.preprovision_transport()), \
+             mock.patch.object(lifecycle, "capacity_preflight"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
+             mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
+             mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
+             mock.patch.object(lifecycle, "configure_app_insights_cap"), contextlib.redirect_stdout(io.StringIO()):
+            lifecycle.preprovision(self.config)
+        values = json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]
+        self.assertEqual(values["configuration"]["value"]["monitoring"]["existingAlertRoutes"], [tls])
+        self.assertNotIn("existingAlertRoutes", self.config["monitoring"])
+        outputs = self.outputs()
+        self.core_completion_response(outputs)
+        self.alert_routes.return_value = [activity]
+        with mock.patch.object(lifecycle, "verify_apim_endpoint", return_value={}), \
+             mock.patch.object(lifecycle, "azure_preflight"), mock.patch.object(lifecycle, "ArmTransport") as arm, \
+             contextlib.redirect_stdout(io.StringIO()):
+            lifecycle.finish_certificate_core(self.config, outputs, arm.return_value, "synthetic", "")
+            applied = lifecycle.deploy_public_ingress.call_args.args[1]
+            self.assertEqual(applied["ingressMonitoringPlan"]["existingAlertRoutes"], [activity])
+            self.alert_routes.return_value = [ca]
+            lifecycle.finish_firewall_ca(self.config)
+            self.alert_routes.assert_called_with(self.config, arm.return_value, ca_only=True)
+            self.assertEqual(self.firewall_ca.deploy_renewal.call_args.kwargs["existing_alert_routes"], [ca])
+
     def test_monitoring_only_checkpoint_preserves_scope_for_repeated_live_retry(self):
         self.config["monitoring"]["notificationSettings"] = {"phase": "live"}
         original = {"notificationLive": False, "networkResourceIds": ["fixture-network"]}
@@ -94,6 +218,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             state = lifecycle._save_deployment_state(self.config, monitoring)
             self.assertEqual(state["previousIngressMonitoringPlan"], original)
             with mock.patch("deployment.helpers.notification_alerts.plan") as plan, \
+                 mock.patch("deployment.deploy_notification._delivery_gate", return_value="live"), \
                  mock.patch("deployment.helpers.notification_alerts.summary", return_value={"targeted": 2, "changes": changes}):
                 observed = lifecycle._observed_notification_live(self.config, state, self.paths, mock.Mock())
             self.assertIs(observed, changes == 0)

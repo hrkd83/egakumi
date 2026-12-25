@@ -42,6 +42,11 @@ def describe(kind, level, fields):
     """Rebuild each certificate operation notice from an enum and bounded measurements."""
     recovered = level == "復旧"
     if kind == "ca-job":
+        if set(fields) == {"execution"} and fields["execution"] is True:
+            if recovered:
+                return "Firewallの証明書ジョブが正常化", "異常が発生したジョブの実行結果を確認しました。", ""
+            return ("Firewallの証明書ジョブで実行エラー", "定期ジョブの起動または実行時に異常を検知しました。",
+                    "イメージ取得とジョブの実行履歴をご確認ください。" + AUTO)
         if set(fields) != {"phase", "stalled", "enabled"} or type(fields["stalled"]) is not bool:
             raise ValueError("Unexpected certificate status")
         enabled, phase = fields["enabled"], fields["phase"]
@@ -174,15 +179,27 @@ def evaluate(client, state, current):
     jobs = [targets["certificateJobName"], *targets.get("firewallJobs", [])]
     where = " or ".join(f'(JobName =~ "{job}" or JobName startswith "{job}-")' for job in jobs[1:])
     where = where or "false"
+    # 同じジョブの再実行結果だけを復旧の根拠にする。ログ本文や実行名は投影しない。
+    slots = ", ".join(f'JobName =~ "{job}" or JobName startswith "{job}-", {i}'
+                      for i, job in enumerate(jobs[1:]))
+    slot = f"case({slots}, -1)" if slots else "-1"
+    system = f'''
+| union isfuzzy=true (ContainerAppSystemLogs
+    | where TimeGenerated > ago(48h) and _ResourceId =~ "{ca}" and ({where})
+    | where Type =~ "Error" or Reason in~ ("Failed", "BackOff", "Unhealthy") or Log has_any ("BackOff", "Failed", "Error")
+    | project TimeGenerated, JobName, Log="ca-system-failed")''' if ca else ""
     # No full console records, resource names, certificate bytes or identity metadata leave the query.
     rows = client.logs(f'''
 ContainerAppConsoleLogs
 | where TimeGenerated > ago(48h)
 | where (_ResourceId =~ "{public}" and (JobName =~ "{jobs[0]}" or JobName startswith "{jobs[0]}-"))
      or (_ResourceId =~ "{ca}" and ({where}))
+| project TimeGenerated, JobName, Log{system}
 | extend f=parse_json(Log)
 | extend kind=case(isnotnull(tolong(f.scheduledTlsExpiry)), "tls",
     Log startswith "certificate-job-failed" or Log startswith "certificate-job-service-error:", "tls-failed",
+    Log == "ca-system-failed", "ca-system-failed",
+    isnotnull(tobool(f.candidateIssued)) or tostring(f.status) == "idle", "ca-result",
     Log startswith "Firewall CA execution failed.", "ca-failed",
     Log contains "firewall-ca-candidate-issued", "candidate-issued",
     isnotempty(f.firewallCa), tostring(f.firewallCa), isnotempty(f.renewalCheck), "check",
@@ -192,7 +209,7 @@ ContainerAppConsoleLogs
     expires=iff(kind == "tls", tolong(f.scheduledTlsExpiry), tolong(f.expiresUnix)),
     leaf=tostring(f.publicLeafSha256),
     stage=coalesce(tostring(f.rootRotation), tostring(f.renewalCheck), tostring(f.status)),
-    enabled=tobool(f.rootRotationEnabled)
+    enabled=tobool(f.rootRotationEnabled), job={slot}
 | order by at asc
 ''')
     stamp = int(current.timestamp())
@@ -207,10 +224,18 @@ ContainerAppConsoleLogs
     if stamp < tls_limit + 75 * 60:
         tls_limit -= 12 * 3600
     tls_errors, leaf = 0, None
+    executions = state.setdefault("executions", {})
+    had_error = any(item["failed"] for item in executions.values())
     for row in rows:
         at, kind = row["at"], row["kind"]
         if at > stamp:
             continue
+        if row.get("job", -1) >= 0 and kind in ("ca-system-failed", "ca-result", "check", "phase"):
+            job = str(row["job"])
+            previous = executions.get(job, {})
+            error = kind == "ca-system-failed"
+            if at > previous.get("at", 0) or (at == previous.get("at") and error):
+                executions[job] = {"at": at, "failed": error}
         newest[kind] = at
         if kind == "tls-failed":
             tls_errors += 1
@@ -261,10 +286,13 @@ ContainerAppConsoleLogs
     pending = state.get("pending")
     stalled = pending and stamp - pending["at"] >= {"issue": 2700, "apply": 5400, "overlap": 50 * 3600}[pending["kind"]]
     failed = newest.get("ca-failed", 0) > newest.get("progress", 0)
+    execution_error = any(item["failed"] for item in executions.values())
     if failed or stalled or phase in ("restored", "rollback", "reverting"):
         severity = ("警告" if client.profile in ("dev", "stg") and (checks.get("intermediate") or 0) > stamp + 90 * 86400
                     and phase not in ("restored", "reverting", "rollback") else "重大")
         issues.append(_issue("ca-job", severity, phase=phase, enabled=enabled, stalled=bool(stalled)))
+    elif execution_error or had_error:
+        issues.append(_issue("ca-job", "重大" if execution_error else "復旧", execution=True))
     elif phase in ("completed", "rotated"):
         issues.append(_issue("ca-job", "復旧", phase=phase, enabled=enabled, stalled=False))
     if newest.get("tls", 0) < int(tls_slot.timestamp()) and stamp < int(tls_slot.timestamp()) + 4500:

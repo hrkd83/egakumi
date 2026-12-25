@@ -98,8 +98,82 @@ class ActivityTests(unittest.TestCase):
             dict(self.event(diag + "delete", "other"), ResourceId="/fixture/group-extra/outside"),
         ]
         changes = self.observe(5)
-        self.assertEqual(len(changes), 5)
-        self.assertNotIn("activity.diagnostics-deleted", [item["kind"] for item in changes])
+        self.assertEqual(len(changes), 6)
+        self.assertEqual([item["kind"] for item in changes].count("activity.diagnostics-deleted"), 1)
+
+    def test_failed_operations_do_not_change_configuration_or_repeat_in_overlapping_intervals(self):
+        diag = "Microsoft.Insights/diagnosticSettings/write"
+        self.api.events = [self.event(diag, Destinations={"workspace": "original"})]
+        self.assertEqual(self.observe(), [])
+        rows = [
+            (diag, "target", "diagnostics"),
+            ("Microsoft.Authorization/roleAssignments/delete", "role", "access"),
+            ("Microsoft.Network/routeTables/routes/write", "route", "network"),
+            ("Microsoft.Storage/storageAccounts/write", "archive", "archive"),
+            ("Microsoft.OperationalInsights/workspaces/dataExports/delete", "export", "export"),
+        ]
+        self.api.events = [
+            self.event(operation, resource, 1, ActivityStatusValue="Failed", Destinations={"workspace": "rejected"})
+            for operation, resource, _ in rows
+        ] + [
+            self.event("Microsoft.Storage/storageAccounts/write", "elsewhere", 1, ActivityStatusValue="Failed"),
+            self.event("Microsoft.Network/privateEndpoints/write", "private", 1, ActivityStatusValue="Failed"),
+            self.event(diag, minute=2, Destinations={"workspace": "original"}),
+        ]
+        events = self.observe(2)
+        self.assertEqual([item["kind"] for item in events], [f"activity.{code}-failed" for _, _, code in rows])
+        self.assertTrue(all(item["event"] and item["severity"] == "重大" for item in events))
+        self.assertNotIn("PRIVATE_SENTINEL", json.dumps([self.state, events]))
+        self.assertIn('"Failed"', self.api.queries[-1])
+        self.assertEqual(self.observe(5), [])
+
+    def test_subscription_diagnostic_delete_is_restricted_to_managed_forwarding(self):
+        prefix = "/subscriptions/synthetic/providers/Microsoft.Insights/diagnosticSettings/"
+        self.api.events = [
+            dict(self.event("Microsoft.Insights/diagnosticSettings/delete"), ResourceId=prefix + name)
+            for name in ("diag-sample-activity", "diag-elsewhere-activity")
+        ]
+        notice, = self.observe()
+        self.assertEqual(notice["kind"], "activity.diagnostics-deleted")
+
+    def test_rolling_volume_uses_only_alert_condition_and_matching_resolution(self):
+        workspace = "/fixture/group/providers/Microsoft.OperationalInsights/workspaces/fixture"
+        name = "la-sample-appi-ingestion-high"
+        self.api.targets.update(workspace=workspace, appi="/fixture/group/insights")
+
+        def row(condition="Fired", minutes=0, rule=name, target=workspace):
+            essentials = dict(targetResource=target, alertRule=rule, monitorCondition=condition,
+                              startDateTime=(CLOCK + timedelta(minutes=minutes)).isoformat(), alertState="Closed")
+            return {"properties": {"essentials": essentials}}
+
+        def observe(*rows, link=None):
+            def arm(path, version, **params):
+                self.assertEqual(path, workspace + "/providers/Microsoft.AlertsManagement/alerts")
+                self.assertEqual(version, "2019-03-01")
+                self.assertEqual(params["targetResource"], workspace)
+                self.assertEqual(params["includeContext"], "false")
+                self.assertEqual(set(params["select"].split(",")),
+                                 {"targetResource", "alertRule", "startDateTime", "monitorCondition"})
+                return {"value": list(rows), "nextLink": link}
+            self.api.arm = arm
+            return activity._rolling_ingestion(self.api, self.state, CLOCK)
+
+        prior = row("Resolved", -90)
+        self.assertEqual(observe(prior), [])
+        issue, = observe(prior, row(rule="/fixture/group/providers/Microsoft.Insights/scheduledQueryRules/" + name))
+        self.assertEqual((issue["kind"], issue["severity"]), ("activity.ingestion-24h", "警告"))
+        self.assertEqual(observe(), [])
+        self.assertEqual(observe(prior), [])
+        for bad in (row(rule="other"), row(target="/fixture/other"), row("Closed"), row(minutes=1)):
+            with self.assertRaises(ValueError):
+                observe(bad)
+        with self.assertRaises(ValueError):
+            observe(row("Resolved"), link="incomplete")
+        clear, = observe(row("Resolved"), prior)
+        self.assertEqual((clear["key"], clear["severity"]), (issue["key"], "復旧"))
+        self.assertEqual(observe(row("Resolved")), [])
+        self.assertEqual(observe(row()), [])
+        self.assertFalse(self.api.queries)
 
     def test_storage_protection_shrink_only_for_owned_account(self):
         op = "Microsoft.Storage/storageAccounts/blobServices/containers/immutabilityPolicies/"

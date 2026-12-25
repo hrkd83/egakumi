@@ -291,7 +291,7 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 ## 通知メール送信用ACA（`mail`）
 
-`monitoring.notificationSettings` がある場合は、[第05章](../setup/05-build-infra.md#notification-foundation)で `network.subnetPrefixes.mail` に明示した `/27` の `NotificationSenderSubnet` に `nsg-<stem>-mail` と `rt-<stem>-mail` を関連付ける。[8-3](../setup/08-notification-delivery.md#notification-probe)でリンク済みの専用ACSへのFirewall許可を追加する。試験資源の回収後も通常の送信経路を維持する。
+`monitoring.notificationSettings` がある場合は、[第05章](../setup/05-build-infra.md#notification-foundation)で `network.subnetPrefixes.mail` に明示した `/27` の `NotificationSenderSubnet` に `nsg-<stem>-mail` と `rt-<stem>-mail` を関連付ける。[第08章](../setup/08-notification-delivery.md)で送信・死活監視ジョブが使う専用ACSへのFirewall許可を追加する。
 
 | 方向 | 優先度 | 規則 | 接続先と用途 |
 | --- | --- | --- | --- |

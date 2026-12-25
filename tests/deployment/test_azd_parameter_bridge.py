@@ -30,8 +30,7 @@ from tests.support.configuration_fixtures import fixture
 def parameter_document(configuration=None):
     """production producerの正規metadataに、最小の独立した合成入力を組み合わせる。"""
     document = lifecycle_parameters(normalize_configuration(fixture()), "core")
-    contact = document["parameters"]["certificateNotificationContact"]
-    document["parameters"] = {"configuration": {"value": configuration or {}}, "certificateNotificationContact": contact}
+    document["parameters"] = {"configuration": {"value": configuration or {}}}
     return document
 
 
@@ -60,7 +59,6 @@ class ArmParameterContractTests(unittest.TestCase):
         invalid = [{}, {**valid, "parameters": {}}]
         for entries in (
             {"configuration": {"value": []}},
-            {"configuration": {"value": {}}, "certificateNotificationContact": {"value": []}},
             {"configuration": {"value": {}}, "unexpected": {"value": "test"}},
             {"configuration": {"reference": {}}},
         ):
@@ -144,7 +142,6 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
         parameters, template = self.compiled_documents(reference)
         self.assertEqual(parameters, complete_arm_parameters(raw))
         self.assertEqual(template["parameters"]["firewallTlsInspection"]["type"], "secureObject")
-        self.assertEqual(template["parameters"]["certificateNotificationContact"]["type"], "secureObject")
         self.assertNotIn("SYNTHETIC_ALPHA", json.dumps(template))
 
     def test_all_values_are_forwarded_and_two_environments_stay_separate(self):
@@ -167,9 +164,7 @@ class NativeBicepParameterBridgeTests(unittest.TestCase):
         raw = lifecycle_parameters(config, "core")
         parameters, template = self.compiled_documents(self.write_document("alfa", raw))
         configuration = parameters["parameters"]["configuration"]["value"]
-        contact = parameters["parameters"]["certificateNotificationContact"]["value"]
         self.assertNotIn("operatorEmailAddresses", configuration["monitoring"])
-        self.assertEqual(contact["operatorEmailAddresses"], config["monitoring"]["operatorEmailAddresses"])
         certificate = configuration["certificate"]
         for key in ("azureDnsSubscriptionId", "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"):
             self.assertEqual(certificate[key], config["certificate"][key])

@@ -120,7 +120,7 @@ Brokerは初期構築の常設構成要素とし、`credentialProfiles`が空で
 
 ### rcg-notification-acs
 
-[8-3の試験配備](../../setup/08-notification-delivery.md#notification-probe)でリンク済みの専用ACSを照合して追加する。試験資源の回収後もこの許可を維持する。送信環境のある基盤を再適用する場合は、[証明書用のネットワーク資材](../../../infra/modules/certificates/certificate-network.bicep)が共通規則の更新前に専用ACSへの許可を確保する。`mail-acs-https` の `allow-notification-acs-email-https` は、[メール送信と結果照会](network-communication-requirements.md#flow-notification-acs-email)に必要な `NotificationSenderSubnet` からのHTTPS 443を許可する。送信先は専用ACSから読み取って検証した1ホストで、`terminateTLS` は `false`。送信ドメインのDNS名とACSのAPIホスト名は用途が異なる。非公開ACRと送信待ちのBlobには[Private Endpoint](../../operations/network-security-groups.md#notification-sender-nsg)経由で直接接続する。
+[第08章の個別配備](../../setup/08-notification-delivery.md)でリンク済みの専用ACSを照合して追加する。送信環境のある基盤を再適用する場合は、[証明書用のネットワーク資材](../../../infra/modules/certificates/certificate-network.bicep)が共通規則の更新前に専用ACSへの許可を確保する。`mail-acs-https` の `allow-notification-acs-email-https` は、[メール送信と結果照会](network-communication-requirements.md#flow-notification-acs-email)に必要な `NotificationSenderSubnet` からのHTTPS 443を許可する。送信先は専用ACSから読み取って検証した1ホストで、`terminateTLS` は `false`。送信ドメインのDNS名とACSのAPIホスト名は用途が異なる。非公開ACRと送信待ちのBlobには[Private Endpoint](../../operations/network-security-groups.md#notification-sender-nsg)経由で直接接続する。
 
 ### rcg-egress / allow-apim-egress
 

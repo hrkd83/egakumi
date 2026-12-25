@@ -122,6 +122,11 @@ class LifecycleFixture:
         regions = mock.patch.object(lifecycle, "_verify_existing_foundry_locations")
         self.foundry_region_preflight = regions.start()
         self.addCleanup(regions.stop)
+        # 通知経路の再取得は専用の合成ARMで、配備前と途中再開の双方を確認する。
+        self.read_alert_routes = lifecycle._existing_alert_routes
+        routes = mock.patch.object(lifecycle, "_existing_alert_routes", return_value=[])
+        self.alert_routes = routes.start()
+        self.addCleanup(routes.stop)
         # 通常hook試験でも生成JSONの保護保存を通す。azd環境へのパス登録だけを
         # process境界で受け、未知のCLI要求は実行せず失敗させる。
         def environment_only(arguments, **kwargs):

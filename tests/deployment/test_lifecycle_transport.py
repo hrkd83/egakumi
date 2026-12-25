@@ -328,7 +328,7 @@ class ProviderRegistrationTests(unittest.TestCase):
         sleep.assert_called_once_with(10)
 
     def test_domain_setup_checks_communication_registration_only_when_needed(self):
-        for phase in (None, "prepare", "link", "job", "probe", "standby", "live"):
+        for phase in (None, "prepare", "link", "live"):
             monitoring = {"operatorEmailAddresses": ["operator@example.com"]}
             expected = self.scope.copy()
             if phase is not None:
@@ -342,7 +342,7 @@ class ProviderRegistrationTests(unittest.TestCase):
                 result = lifecycle.register_providers(config)
                 checked = [call.args[0][call.args[0].index("--namespace") + 1] for call in run.call_args_list]
                 self.assertEqual(result["verifiedRegistered"], checked)
-                self.assertEqual(checked.count("Microsoft.Communication"), int(phase in ("prepare", "link", "probe", "standby", "live")))
+                self.assertEqual(checked.count("Microsoft.Communication"), int(phase in ("prepare", "link", "live")))
                 self.assertEqual(result["registrationRequested"], [])
 
     def test_both_missing_providers_register_once_then_read_completion(self):

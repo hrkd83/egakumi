@@ -4,11 +4,10 @@ param location string
 param resourceStem string
 param ownershipTags object
 param workspaceName string
-param operationsActionGroupResourceId string
-param notificationLive bool = false
 param notificationIdentityId string
 param environmentResourceId string
 param scheduledJobNames object
+param existingAlertRoutes array = []
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: workspaceName
@@ -16,13 +15,13 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' exis
 
 var jobNames = map(items(scheduledJobNames), job => job.value)
 var scopeScheduledJobs = 'where JobName in~ (${join(map(jobNames, name => '"${name}"'), ', ')}) or ${join(map(jobNames, name => 'JobName startswith "${name}-"'), ' or ')}'
-// コンソールの更新失敗・期限・切り戻しは日本語通知で扱う。ジョブを起動できない場合は標準を残す。
+// 更新失敗・期限・切り戻しと、ジョブを起動できない障害の両方を検出する。
 var systemFailures = join([
   'ContainerAppSystemLogs'
   '| ${scopeScheduledJobs}'
   '| where Type =~ "Error" or Reason in~ ("Failed", "BackOff", "Unhealthy") or Log has_any ("BackOff", "Failed", "Error")'
 ], '\n')
-var executionFailures = notificationLive ? systemFailures : join([
+var executionFailures = join([
   'union isfuzzy=true'
   '  (ContainerAppConsoleLogs'
   '    | ${scopeScheduledJobs}'
@@ -35,7 +34,8 @@ var failureQuery = join([
   '| project TimeGenerated'
 ], '\n')
 
-resource executionAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
+var deployExecutionAlert = !contains(existingAlertRoutes, 'la-${resourceStem}-firewall-ca-execution')
+resource executionAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (deployExecutionAlert) {
   name: 'la-${resourceStem}-firewall-ca-execution'
   location: location
   kind: 'LogAlert'
@@ -59,33 +59,27 @@ resource executionAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
         failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
       }]
     }
-    actions: { actionGroups: [operationsActionGroupResourceId] }
+    actions: { actionGroups: [] }
   }
 }
 
-resource alertLogsReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource alertLogsReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployExecutionAlert) {
   name: guid(logAnalytics.id, executionAlert.id, 'Log Analytics Reader')
   scope: logAnalytics
   properties: {
-    principalId: executionAlert.identity.principalId
+    principalId: executionAlert!.identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '73c42c96-874c-492b-b04d-ab87d138a893')
   }
 }
 
-resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
-  name: 'ag-${resourceStem}-cert'
-}
-
-module certificateNotifications '../monitoring/certificate-notifications.bicep' = {
+module certificateNotifications '../monitoring/certificate-notifications.bicep' = if (!contains(existingAlertRoutes, 'la-${resourceStem}-firewall-ca-normal')) {
   name: '${resourceStem}-ca-notifications'
   params: {
     location: location
     resourceStem: resourceStem
     tags: ownershipTags
     workspaceName: workspaceName
-    actionGroupId: certificateActionGroup.id
-    notificationLive: notificationLive
     notificationIdentityId: notificationIdentityId
     certificateType: 'firewall-ca'
     environmentResourceId: environmentResourceId

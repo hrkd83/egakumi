@@ -42,11 +42,11 @@
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
 | `management.rdpSourceCidrs` | `private` は既存踏み台の承認済みIPv4 CIDR、`bastion` は空配列 | Windows管理VMへのRDP送信元 |
-| `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | Azure Monitorの通知先と日本語メールの宛先（1件目はTo、2件目以降はBcc） |
-| `monitoring.notificationSettings.phase` | 初回は `prepare` | [DNS検証](../../setup/07-notification-dns.md)後に `link` で接続し、[配備手順](../../setup/08-notification-delivery.md)の `probe` で試験、`standby` で手動待機、アプリ受入後に `live` で定期配信を始め、確認後に[標準通知を切替](../../setup/08-notification-delivery.md#notification-switch)。`job` は[送信を伴わない独立した試行](../../setup/04-params.md#日本語の監視メールの構築入力を設定する)専用 |
+| `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | 日本語メールの宛先（1件目はTo、2件目以降はBcc） |
+| `monitoring.notificationSettings.phase` | 初回は `prepare` | [DNS検証](../../setup/07-notification-dns.md)後に `link` で専用ACSに接続し、`live` の[個別配備](../../setup/08-notification-delivery.md)で日本語の定期配信を開始して既存の標準メール経路を解除 |
 | `monitoring.notificationSettings.dataLocation` | 公開例は `Japan` | 両サービス共通のデータ保管地域 |
 | `monitoring.notificationSettings.domainName` | GatewayとPortalの共通の親ドメインに `alerts.` を付けたFQDN | 通知専用の送信ドメイン |
-| `monitoring.notificationSettings.imageDigest` | `job`、`probe`、`standby`、`live` で必須 | 非公開ACRの通知用イメージと照合したダイジェスト |
+| `monitoring.notificationSettings.imageDigest` | `live` で必須 | 非公開ACRの通知用イメージと照合したダイジェスト |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
@@ -67,13 +67,13 @@
 | `stg` | `prepare` | `Japan` | `alerts.stg.example.com` | `10.41.4.128/27` |
 | `dev` | `prepare` | `Japan` | `alerts.dev.example.com` | `10.42.4.128/27` |
 
-`senderUsername` の既定は `DoNotReply`、`imageDigest` は `job`、`probe`、`standby`、`live` で必須です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
+`senderUsername` の既定は `DoNotReply`、`imageDigest` は `live` で必須です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
 
 <a id="notification-addresses"></a>
 
 ### 日本語メールの宛先
 
-`probe`、`standby`、`live` での `monitoring.operatorEmailAddresses` は、ToとBccを合わせて1～50件、各254文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。入力順は維持されます。
+`live` での `monitoring.operatorEmailAddresses` は、ToとBccを合わせて1～50件、各254文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。入力順は維持されます。
 
 表示名や空白を付けず、メールアドレスだけを指定します。`@` の前は半角英数字と `_`、`+`、`%`、`-` を使い、途中はピリオド1個で区切れます。ドメインにはピリオドが必要です。各ラベルは半角英数字とハイフンで1～63文字、先頭と末尾は半角英数字です。架空の入力例は `ops+alerts@example.com` です。
 
@@ -147,7 +147,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 通知設定があれば、[第05章](../../setup/05-build-infra.md#notification-foundation)で `mail` の `/27` も用意します。各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
-次の内部ACA環境を専用の委任サブネットに作成します。送信環境は[第08章の個別配備](../../setup/08-notification-delivery.md#notification-probe)で、ほかの環境は第05章の `azd up` で作成します。`<stem>` は `<environmentName>-<productName>` です。
+次の内部ACA環境を専用の委任サブネットに作成します。送信環境は[第08章の個別配備](../../setup/08-notification-delivery.md)で、ほかの環境は第05章の `azd up` で作成します。`<stem>` は `<environmentName>-<productName>` です。
 
 | 用途 | ACA環境名 | サブネット名 |
 | --- | --- | --- |
@@ -157,7 +157,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
 | 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
-| 通知メール送信（8-3の `probe` で作成し通常配信でも使用） | `cae-<stem>-mail` | `NotificationSenderSubnet` |
+| 通知メール送信（第08章の `live` で作成） | `cae-<stem>-mail` | `NotificationSenderSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
@@ -333,17 +333,13 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
 | `email-<stem>-<suffix>` | 通知専用の Email Communication Services | `rg-<stem>-monitor` |
 | `acs-<stem>-<suffix>` | 通知専用の Azure Communication Services | `rg-<stem>-monitor` |
-| `ag-<stem>-notification-health` | 通知ジョブの死活監視用の独立した標準メール | `rg-<stem>-monitor` |
-| `job-<stem>-notify` | 通知の判定・文面の試行または定期監視 | `rg-<stem>-svc` |
-| `job-<stem>-probe` | 手動試験専用のメール登録 | `rg-<stem>-svc` |
+| `job-<stem>-notify` | 定期監視、通知の判定と登録 | `rg-<stem>-svc` |
+| `job-<stem>-watch` | 通知基盤の死活監視 | `rg-<stem>-svc` |
 | `job-<stem>-mail` | 通知メールの送信 | `rg-<stem>-svc` |
 | `id-<stem>-notify` | 監視ジョブ用マネージドID | `rg-<stem>-monitor` |
-| `id-<stem>-notify-probe` | 試験メールの登録専用マネージドID | `rg-<stem>-monitor` |
-| `id-<stem>-notify-send` | メール送信用マネージドID | `rg-<stem>-monitor` |
+| `id-<stem>-notify-send` | 送信・死活監視ジョブのマネージドID | `rg-<stem>-monitor` |
 | `id-<stem>-notify-pull` | 監視ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
-| `id-<stem>-mail-pull` | 試験登録・送信ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
-| `ag-<stem>-ops` | 運用アラートの通知先 | `rg-<stem>-monitor` |
-| `ag-<stem>-cert` | 証明書アラートの通知先 | `rg-<stem>-monitor` |
+| `id-<stem>-mail-pull` | 送信・死活監視ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
 | `export-<stem>-audit` | Log Analytics監査ログの長期保管向け転送設定 | `rg-<stem>-monitor` |
 | `id-<stem>-audit-relay` | 本文監査中継用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-audit-index` | 監査索引用マネージドID | `rg-<stem>-id` |
@@ -351,8 +347,8 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `id-<stem>-cert-tls` | 公開TLS証明書の発行・更新用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-cert-pull` | 公開TLS・Firewall検査用CAのイメージ取得用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-certificate` | App Gatewayの公開TLS証明書読み取り用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-tls-alert` | 公開TLS証明書の通知用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-ca-alert` | Firewall検査用CAの通知用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-tls-alert` | 公開TLS証明書の正常終了の記録用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-ca-alert` | Firewall検査用CAの正常終了の記録用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-bootstrap` | Firewall検査用CAの初回発行用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-scheduler` | Firewall検査用CAの更新スケジュール用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-issuer` | Firewall検査用中間CAの発行用マネージドID | `rg-<stem>-id` |

@@ -112,26 +112,12 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
 
 ## 監視通知先・条件を更新し、ログを点検する
 
-[日本語の監視通知](japanese-monitoring.md)は、[第08章](../setup/08-notification-delivery.md)で試験メール1通の受信を確認し、`standby` で手動待機して試験専用資源を回収します。アプリ受入後、`live` で定期配信を始め、[動作確認後に標準通知を切り替えます](japanese-monitoring.md#notification-cutover)。`job` は[独立した試行](../setup/04-params.md#日本語の監視メールの構築入力を設定する)専用です。送信ジョブのある環境を `job` に変更すると配備前の検査で停止します。
+[日本語の監視通知](japanese-monitoring.md)では、異常・復旧、証明書日報、通知基盤の死活監視に同じ宛先を使います。[第08章](../setup/08-notification-delivery.md)の個別配備で日本語の定期配信を開始し、本資材が管理する規則の標準メール経路を解除します。
 
-以下のコマンドは標準メールの対象グループの宛先や監視条件を変更します。日本語メールの宛先と定期ジョブの死活監視用 `ag-<stem>-notification-health` の宛先は構築入力で管理します。標準メールの宛先を変更したときは、両方の宛先も確認します。
+1. 共通手順で対象環境を確認し、監視対象・通知先・条件・有効状態・評価間隔・通知経路の変更前の設定を保護保存します。
+2. 宛先を変更する場合は、保護されたparamsの `monitoring.operatorEmailAddresses` に受信に合意した宛先を設定します。先頭がTo、以降がBccです。`phase` は `live` に保ち、[第08章](../setup/08-notification-delivery.md)の個別配備を計画し、変更範囲を確認して実行します。実際の受信は[全アラート試験](../testing/notification-alerts.md)で確認します。
 
-切替前の標準メールでは、異常通知は `ag-<stem>-ops`、証明書 Job の正常通知は `ag-<stem>-cert` のメール宛先を使う。
-両グループの構築時の宛先は `monitoring.operatorEmailAddresses` から設定する。
- [監視の関連付け](../../infra/modules/monitoring/monitoring-bindings.bicep) · [証明書 Job の正常通知](secrets-and-certificates.md#証明書-job-の正常通知を確認する)
-
-1. 共通手順で対象環境を確認し、scope・監視対象・通知先・条件・有効状態・評価間隔・
-   Action group参照の旧値を保存する。別環境や共有グループを一括変更しない。
-2. paramsの`monitoring.operatorEmailAddresses`を、受信を合意した採用宛先の一覧へ変更する。
-   旧宛先は新宛先の確認後に回収する。次の計画・実行は、この環境の既存Action groupだけを
-   更新し、他の通知チャネルや設定を保持する。実際のテスト通知は送信しない。
-
-   ```sh
-   python3 -B scripts/operations/monitoring.py --config "$DEPLOY_PARAMS_FILE" --action recipients
-   python3 -B scripts/operations/monitoring.py --config "$DEPLOY_PARAMS_FILE" --action recipients --execute
-   ```
-
-   上のコマンドの対象は `ag-<stem>-ops` です。証明書 Job の正常通知先を更新する場合は、計画・実行の両方に `--action-group cert` を指定してください。両方の宛先を変更する場合は、グループごとに計画と読戻しを確認してください。
+   `monitoring.py --action recipients` と `--action-group` は `monitoring.notificationSettings` がない旧構成専用です。日本語の監視通知を使う環境では、アクショングループの宛先は変更しません。
 
 3. 閾値は対象一規則を選び、config正本または対応するBicepの採用値も合わせる。
    例えば取り込み量は参照configの`monitoring.appInsightsIngestionWarningGb`を更新し、
@@ -146,14 +132,11 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
    ```
 
    対応する既存metric規則は`--rule-kind metric`で選ぶ。未知の規則、複数条件、
-   対象scopeやAction groupが違う規則へは適用しない。計画・要求・読戻しの結果は
+   対象scopeが異なる規則へは適用しない。日本語の監視通知を使う場合は、標準メール経路を解除済みの本資材の規則だけが対象になる。計画・要求・読戻しの結果は
    環境別`state/operations/`へ保護保存する。ETagが返れば条件付き更新を行い、
    返らないAPIでも直前比較と全設定の読戻しを要求する。後者は外部操作との原子的な
    競合防止ではないため、同時保守を避ける。空・不正ETagを無視して実行しない。
-4. 保護記録で実通知設定・閾値・目的外設定の保持を確認する。通知経路を試すときは、
-   Azure Portal → Monitor → Alerts → Action groupsを開き、
-   受信を合意した宛先へのAction groupのTestで、テスト通知であることと受信を確認する。
-   この結果を、実障害の検出や実ログ条件の発火まで確認した証拠にしない。
+4. 保護記録で通知設定・閾値・目的外設定の保持を確認する。`--action threshold` が変更するのはAzure Monitorの規則だけ。[日本語メールの判断基準](japanese-monitoring.md)も変更する場合は、該当する判定処理を確認する。例えば[APIMの判定](../../apps/notification-worker/platform_health.py)は、異常と復旧の両方の閾値を見直し、[合成試験](../testing/notification-alerts.md)を行い、通知イメージを再発行して[第08章](../setup/08-notification-delivery.md)で個別配備する。
 5. 対象LAWのLogsで、今回の代表要求の時刻と所有資源に限定して件数・最終時刻等を読む。
    条件が使う実テーブルと権限も確認する。要求本文・query・秘密をまとめて取得しない。
 
@@ -171,8 +154,7 @@ AGWAccessLogs
 WAF／API／Portalの代表要求を共用し、ログ生成のために大量の障害要求を送らない。
 通知の試験と、監視クエリの評価は別に記録する。
 
-切戻しは正本の通知先・条件を保存した旧値へ戻し、同じscriptで計画・反映する。
-他の通知先、Action group、有効状態を消さず、最終値と通知経路を確認する。
+切戻しでは、正本の通知先や条件を保存した旧値へ戻し、宛先は第08章の個別配備、閾値は上記の手順で計画・反映する。対象外の設定と有効状態を保持し、最終値と通知経路を確認する。
 監査保持、WORM、export、DCRの変換内容は、この条件変更に含めない。
 
 ## AppGW・Container Appの容量を調整する

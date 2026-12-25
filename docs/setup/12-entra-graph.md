@@ -16,7 +16,7 @@
 
 ## 12-1. 構築担当が登録に使う値を確認する
 
-初回構築では[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)、[第09章](09-entra-api.md)から[第11章](11-entra-portal.md)までのアプリ登録を終えます。第01章で設定した `DEPLOY_PARAMS_FILE` が構築対象の `.local/<environment>/params.local.json` を指すことを確認します。リポジトリのルートで次を実行します。コマンドはローカルのBicep CLIで名前とURIを求めます。
+初回構築では[第08章の日本語の監視通知の配備](08-notification-delivery.md)、[第09章](09-entra-api.md)から[第11章](11-entra-portal.md)までのアプリ登録を終えます。第01章で設定した `DEPLOY_PARAMS_FILE` が構築対象の `.local/<environment>/params.local.json` を指すことを確認します。リポジトリのルートで次を実行します。コマンドはローカルのBicep CLIで名前とURIを求めます。
 
 ```sh
 python3 -I -B scripts/setup/prepare_registration.py --config "$DEPLOY_PARAMS_FILE"

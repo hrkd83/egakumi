@@ -427,6 +427,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                existing_apim_hostname_configurations: dict | None = None,
                existing_apim_custom_properties: dict | None = None,
                existing_portal_app: bool = False,
+               existing_alert_routes: list[str] | None = None,
                existing_apim_egress_fqdns: list[str] | None = None,
                existing_workspace_privacy_dcr_id: str = "",
                app_insights_local_auth_disabled: bool = False,
@@ -434,10 +435,12 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
     """公開設定と必要時だけ秘密入力をまとめ、Bicep用パラメーター形式へ変換する。"""
     configuration = build_bicep_configuration(config)
     configuration["services"].pop("modelDeployments", None)
-    certificate_notification_contact = {"operatorEmailAddresses": configuration["monitoring"].pop("operatorEmailAddresses")}
+    configuration["monitoring"].pop("operatorEmailAddresses")
     # 検証済みの既存宛先は内部の生成集合だけへ引き継ぐ。元のparamsやAPI定義を
     # 書き換えず、基盤再up時も公開済みAPI・構築後の手動追加先を維持する。
     if phase == "core":
+        if existing_alert_routes:
+            configuration["monitoring"]["existingAlertRoutes"] = list(existing_alert_routes)
         allowed = configuration["generatedApimServiceFqdns"]
         known = {host.casefold() for host in allowed}
         for host in existing_apim_egress_fqdns or []:
@@ -451,7 +454,6 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
         raise DeploymentError("Generated infrastructure diagnostic properties are incomplete")
     secure_inputs = {key: value for key, value in (secrets or {}).items() if key != "dnsPluginArgumentsJson"}
     values = {"configuration": configuration, "phase": phase,
-              "certificateNotificationContact": certificate_notification_contact,
               "manageAuditImmutabilityPolicies": manage_policies,
               "retainedAuditImmutabilityPolicyIds": list(retained_policy_ids or []),
               "preserveAuditCollection": preserve_collection, "preserveAgentContentExport": preserve_agent_content_export,
@@ -864,7 +866,7 @@ def register_providers(config: dict) -> dict:
     deadline = time.monotonic() + 1800
     required = PROVIDERS
     settings = config.get("monitoring", {}).get("notificationSettings", {})
-    if settings.get("phase") in ("prepare", "link", "probe", "standby", "live"):
+    if settings.get("phase") in ("prepare", "link", "live"):
         required += ("Microsoft.Communication",)
     initial = {namespace: provider_state(namespace, "provider-show") for namespace in required}
     pending = {namespace: state for namespace, state in initial.items() if state != "Registered"}
@@ -1347,7 +1349,7 @@ def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) ->
 
 
 def _observed_notification_live(config, state, workspace, transport) -> bool:
-    """第08章の切替・復元は基盤出力を変えない。環境ロック中に現物で全件の一致を確認する。"""
+    """第08章の切替は基盤出力を変えない。環境ロック中に現物で全件の一致を確認する。"""
     if config.get("monitoring", {}).get("notificationSettings", {}).get("phase") != "live":
         return False
     from .helpers import notification_alerts
@@ -1361,15 +1363,62 @@ def _observed_notification_live(config, state, workspace, transport) -> bool:
     current = OperationContext(workspace.params, config, state, workspace, transport)
     try:
         counts = notification_alerts.summary(notification_alerts.plan(current))
+        if counts["targeted"] > 0 and counts["changes"] == 0:
+            # 標準経路の解除後、送信開始の直前に中断した状態を完了とみなさない。
+            from .deploy_notification import _delivery_gate
+            return _delivery_gate(current) == "live"
     except OperationError:
         raise DeploymentError("Check current notification routing before redeployment") from None
-    # 切替計画は標準経路・切替済みのどちらかだけを受理し、全ルールが切替時に変化する。
-    if counts["targeted"] > 0:
-        if counts["changes"] == 0:
-            return True
-        if counts["changes"] == counts["targeted"]:
-            return False
-    raise DeploymentError("Complete or restore the partial notification switch before redeployment")
+    # 所有を照合した規則のうち、標準経路の解除などが残る場合は第08章で完了する。
+    if counts["targeted"] > 0 and counts["changes"] == counts["targeted"]:
+        return False
+    raise DeploymentError("Complete the partial notification switch before redeployment")
+
+
+def _existing_alert_routes(config, transport, *, ca_only=False):
+    """第08章より前に上書きできない規則を、過去の配備記録に依存せず再確認する。"""
+    from .helpers import cleanup
+
+    if config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live":
+        return []
+    stem = config["resourceStem"]
+    monitor = cleanup._rg_id(config, "monitor") + "/providers/Microsoft.Insights/"
+    kinds = {"scheduledQueryRules": "la"}
+    if not ca_only:
+        kinds.update(metricAlerts="ma", activityLogAlerts="ala")
+    keep = set()
+    try:
+        for kind, prefix in kinds.items():
+            path = monitor + kind
+            for item in cleanup._notification_collection(transport, path, kind):
+                parent, name = item["id"].rsplit("/", 1)
+                if not cleanup._same(parent, path):
+                    raise ValueError()
+                name = name.casefold()
+                if not name.startswith(f"{prefix}-{stem}-"):
+                    continue
+                if ca_only and name not in (f"la-{stem}-firewall-ca-normal", f"la-{stem}-firewall-ca-execution"):
+                    continue
+                actions = item["properties"]["actions"]
+                groups = actions if kind == "metricAlerts" else actions["actionGroups"]
+                if not isinstance(groups, list):
+                    raise ValueError()
+                if groups:
+                    keep.add(name)
+    except (cleanup.CleanupError, AttributeError, KeyError, TypeError, ValueError):
+        raise DeploymentError("Check existing alert routes before rebuilding monitoring rules") from None
+    return sorted(keep)
+
+
+def _deploy_firewall_renewal(config, state, workspace, transport):
+    """CA の判定規則の再配備で、途中の通知切替を上書きしない。"""
+    if (config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
+            and not _observed_notification_live(config, state, workspace, transport)):
+        raise DeploymentError("Complete the notification switch before redeploying Firewall CA renewal")
+    # finish-firewall-ca は旧版の出力からも再開できる。古い保護情報を流用しない。
+    routes = _existing_alert_routes(config, transport, ca_only=True)
+    _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), state["outputs"],
+                                                   existing_alert_routes=routes)
 
 
 def _preprovision(config: dict) -> None:
@@ -1409,11 +1458,21 @@ def _preprovision(config: dict) -> None:
         try:
             selected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase")
             snapshot = verify(config, transport)
-            if selected in ("job", "probe", "standby", "live"):
-                # 第05章で第08章のジョブを作成したり、切替前の標準通知を外したりしない。
+            if selected == "live":
+                # 第05章で第08章のジョブを作成しない。
                 deployed(selected, snapshot[0], stem=config["resourceStem"])
-            if selected == "live" and not _observed_notification_live(config, state, local_paths(config, ROOT), transport):
-                raise DeploymentError("Complete the notification switch before reapplying the foundation")
+                if not _observed_notification_live(config, state, local_paths(config, ROOT), transport):
+                    raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
+            elif (selected in ("prepare", "link") and same_environment
+                  and state.get("outputs", {}).get("notificationPlan") and state["outputs"].get("gateway")):
+                # 準備済みの環境では第08章の一括切替より先に既存の標準経路を外さない。
+                from .helpers import notification_alerts
+                from operations.common import OperationContext
+                workspace = local_paths(config, ROOT)
+                current = OperationContext(workspace.params, config, state, workspace, transport)
+                counts = notification_alerts.inspect_foundation_routes(current)
+                if not counts["targeted"] or counts["changes"]:
+                    raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
         except (NotificationConflict, OperationError) as error:
             raise DeploymentError(str(error)) from None
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
@@ -1503,14 +1562,6 @@ def _preprovision(config: dict) -> None:
     _save_deployment_state(config, outputs)
     # Workspace作成とDCR作成を終えてから関連付け、次の基盤配備のPUTでもその実参照を保持します。
     workspace_privacy_dcr_id = ensure_workspace_link(config, transport)
-    # Action Groupは、この後の公開入口配備で作られます。確認メールが既に届いた
-    # という案内にはせず、届いた時点から30分以内の本人確認が必要だと先に知らせます。
-    # 長い構築の完了を待たず確認し、メールアドレス・OTPはここへ入力しません。
-    print(f"Action group ag-{config['resourceStem']}-ops will be created during the public ingress deployment. "
-          "New/unverified email recipients should watch for Azure's verification email and complete "
-          "verification within 30 minutes from when that email is sent; do not wait for azd up to finish. "
-          "Never enter the OTP here. If expired, use Azure Portal > Action group > Overview > "
-          "Notifications > Resend. Verify the recipient status and actual test-email delivery separately.")
     audit_storage = outputs["auditStorage"]
     capture_policy = audit_storage.get("captureImmutabilityPolicyId")
     if capture_policy:
@@ -1531,6 +1582,8 @@ def _preprovision(config: dict) -> None:
     existing_apim_hostnames = discover_existing_apim_hostnames(config, transport, custom_properties_out=existing_apim_custom_properties)
     existing_portal_app = discover_existing_portal_app(config, transport)
     existing_apim_egress_fqdns = discover_existing_apim_egress_fqdns(config, transport)
+    # 監視RGの作成後、TLS正常通知を含む最初の規則を配備する前に読み取る。
+    existing_alert_routes = _existing_alert_routes(config, transport)
 
     secrets["managementAdminPassword"] = bootstrap_password
     write_arm_parameters(config, parameters(core_config, "core", secrets=secrets,
@@ -1541,6 +1594,7 @@ def _preprovision(config: dict) -> None:
         existing_apim_hostname_configurations=existing_apim_hostnames,
         existing_apim_custom_properties=existing_apim_custom_properties,
         existing_portal_app=existing_portal_app,
+        existing_alert_routes=existing_alert_routes,
         existing_apim_egress_fqdns=existing_apim_egress_fqdns,
         existing_workspace_privacy_dcr_id=workspace_privacy_dcr_id,
         app_insights_local_auth_disabled=app_insights_local_auth_disabled,
@@ -1609,7 +1663,6 @@ def deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_c
             "properties": {"mode": "Incremental", "template": template, "parameters": {
                 "gatewayPlan": {"value": gateway_plan}, "ingressMonitoringPlan": {"value": monitoring_plan},
                 "firewallRootCaData": {"value": firewall_root_ca},
-                "monitoringContact": {"value": {"operatorEmailAddresses": config["monitoring"]["operatorEmailAddresses"]}},
                 "l7IngressSecret": {"value": l7_secret}}}}
     initial = transport.request("GET", path)
     existing = require_success(initial, "Inspect public ingress deployment", allowed=(200, 404))
@@ -1698,7 +1751,7 @@ def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root
     context = OperationContext(workspace.params, config, state_from_outputs(config, outputs), workspace, transport)
     try:
         with context.locked():
-            # 再開時も古いコア出力で、復元済みの標準経路を再び外さない。
+            # 再開時も古いコア出力で、配備状態と通知経路を照合する。
             expected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
             if (outputs["ingressMonitoringPlan"].get("notificationLive", False) is not expected
                     or expected and not _observed_notification_live(config, context.state, workspace, transport)):
@@ -1718,6 +1771,12 @@ def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root
                 payload_audit = deploy_payload_audit(config, outputs, transport, protected_json, workspace, repository=ROOT)
                 outputs = {**outputs, "payloadAuditBootstrap": payload_audit}
                 _save_deployment_state(config, outputs)
+            # 証明書発行中の変更と旧版の途中再開も考慮し、入口の直前に照合する。
+            if not expected:
+                routes = _existing_alert_routes(config, transport)
+                if routes:
+                    outputs = {**outputs, "ingressMonitoringPlan": {
+                        **outputs["ingressMonitoringPlan"], "existingAlertRoutes": routes}}
             pending_path = workspace.state / "public-ingress-pending.json"
             pending = {key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
             pending.update(apimInstanceId=apim_instance_id(config), gatewayPlan=outputs["gatewayPlan"],
@@ -1767,9 +1826,7 @@ def postprovision(config: dict) -> None:
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, credential, firewall_root_ca)
         with lock_environment(workspace):
-            live = _observed_notification_live(config, state_from_outputs(config, outputs), workspace, transport)
-            _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), outputs,
-                                                          observed_notification_live=live)
+            _deploy_firewall_renewal(config, state_from_outputs(config, outputs), workspace, transport)
     finally:
         workspace.parameters.unlink(missing_ok=True)
     print(json.dumps({"deployed": True, "publicUrl": outputs["endpoints"]["public"],
@@ -1788,9 +1845,7 @@ def finish_firewall_ca(config):
         prior = _read_core_checkpoint(config)
         if not prior or not prior.get("outputs", {}).get("gateway"):
             raise DeploymentError("Finish the core and Application Gateway deployment before resuming Firewall CA renewal")
-        live = _observed_notification_live(config, prior, workspace, transport)
-        _firewall_ca(config, transport).deploy_renewal(selected_firewall_ca_image(config), prior["outputs"],
-                                                      observed_notification_live=live)
+        _deploy_firewall_renewal(config, prior, workspace, transport)
     print("Firewall CA renewal deployment completed.")
 
 

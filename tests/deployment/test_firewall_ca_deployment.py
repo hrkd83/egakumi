@@ -162,9 +162,7 @@ class DeploymentOutputsTests(unittest.TestCase):
         with patch.object(self.ca, "_deploy") as deploy, patch.object(self.ca, "_shared_arguments", return_value={}):
             self.ca._runtime({}, "synthetic", "runtime", self.image, {})
             self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
-            self.assertFalse(deploy.call_args.kwargs["notificationLive"])
-            self.assertEqual(deploy.call_args.kwargs["operationsActionGroupResourceId"],
-                             f"{self.ca.monitor}/providers/Microsoft.Insights/actionGroups/ag-{self.ca.stem}-ops")
+            self.assertEqual(deploy.call_args.kwargs["phase"], "runtime")
             self.ca.config["network"] = {"firewallRootRotationEnabled": "true"}
             with self.assertRaisesRegex(DeploymentError, "boolean"):
                 selected_image(self.ca.config)
@@ -178,7 +176,7 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.assertEqual(deploy.call_args.kwargs["gatewayWafPolicyNames"], ["example"])
             self.ca._runtime({}, "synthetic", "bootstrap", self.image, {})
             self.assertFalse(deploy.call_args.kwargs["rootRotationEnabled"])
-            self.assertEqual(deploy.call_args.kwargs["operationsActionGroupResourceId"], "")
+            self.assertEqual(deploy.call_args.kwargs["phase"], "bootstrap")
             with self.assertRaisesRegex(DeploymentError, "approved"):
                 self.ca._runtime({}, "synthetic", "runtime", self.image + "0", {})
 
@@ -285,9 +283,10 @@ class DeploymentOutputsTests(unittest.TestCase):
             saved["caTrust"] = {"type": "SecureObject"}
             args = tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan}
             for field, value in (("rootRotationEnabled", False), ("rootRotationEnabled", 1),
-                                 ("notificationLive", True), ("notificationLive", 0),
+                                 ("phase", "bootstrap"), ("firewallResourceId", "other"),
                                  ("ownershipTags", {}), ("appGatewayResourceId", "other"),
                                  ("gatewayWafPolicyNames", []), ("workerImage", "other"),
+                                 ("existingAlertRoutes", ["la-fixture-firewall-ca-execution"]),
                                  ("probeTarget", {}), ("caTrust", {"auditEnabled": True})):
                 with self.subTest(field=field), patch.dict(saved, {field: {"value": value}}), self.assertRaises(DeploymentError):
                     self.ca.deploy_renewal(*args)
@@ -302,17 +301,16 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.ca._import.assert_called_once()
             self.assertEqual(self.ca._deploy.call_args, call("firewall-ca-renewal", "runtime.bicep", **expected))
 
-    def test_renewal_cannot_silently_override_the_deployed_notification_path(self):
-        for requested, value, observed in (("live", {}, None), ("live", {"notificationLive": 1}, False),
-                                           ("live", {"notificationLive": False}, 0), ("live", {"notificationLive": True}, None),
-                                           ("probe", {"notificationLive": True}, False), ("standby", {}, True)):
-            with self.subTest(requested=requested, plan=value, observed=observed), self.assertRaisesRegex(
-                    DeploymentError, "deployed notification phase"):
-                self.ca.config["monitoring"] = {"notificationSettings": {"phase": requested}}
-                self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"ingressMonitoringPlan": value},
-                                       observed_notification_live=observed)
-        self.transport.request.assert_not_called()
-        self.run.assert_not_called()
+    def test_ca_monitoring_inputs_are_independent_of_delivery_phase(self):
+        self.ca.config.update(location="example")
+        with patch.object(self.ca, "_shared_arguments", return_value={}):
+            expected = self.ca._runtime_inputs({}, "runtime", self.image, {})
+            self.assertEqual(expected["phase"], "runtime")
+            self.assertEqual(expected["ownershipTags"], self.ca.tags)
+            for phase in ("prepare", "link", "live"):
+                with self.subTest(phase=phase):
+                    self.ca.config["monitoring"] = {"notificationSettings": {"phase": phase}}
+                    self.assertEqual(self.ca._runtime_inputs({}, "runtime", self.image, {}), expected)
 
     def test_enabled_root_renewal_binds_portal_probe_to_the_owned_private_backend(self):
         self.gateway_fixture()
@@ -332,20 +330,8 @@ class DeploymentOutputsTests(unittest.TestCase):
             _deploy=Mock(), _runtime=Mock(),
         ):
             self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": self.plan})
-            self.assertFalse(self.ca._runtime.call_args.kwargs["notification_live"])
+            self.ca._runtime.assert_called_once()
             self.ca._deploy.assert_called_once()
-            self.ca._deploy.reset_mock()
-            with patch.dict(self.ca.config, {"monitoring": {"notificationSettings": {"phase": "live"}}}):
-                for recorded, observed in ((False, False), (False, True), (True, False), (True, True)):
-                    with self.subTest(recorded=recorded, observed=observed):
-                        self.ca._deploy.reset_mock()
-                        self.ca._runtime.reset_mock()
-                        outputs = {"gatewayPlan": self.plan, "ingressMonitoringPlan": {"notificationLive": recorded}}
-                        self.ca.deploy_renewal(tuple(self.image.split("@", 1)), outputs,
-                                               observed_notification_live=observed)
-                        self.ca._runtime.assert_called_once()
-                        self.assertIs(self.ca._runtime.call_args.kwargs["notification_live"], observed)
-                        self.assertIs(outputs["ingressMonitoringPlan"]["notificationLive"], recorded)
             self.assertEqual(self.ca._deploy.call_args.kwargs["portalProbe"], {"host": "portal.example.com", "ip": "192.0.2.5"})
             self.assertEqual(self.ca._runtime.call_args.kwargs["probe"]["portal"], {
                 "url": "https://portal.example.com/api/health", "ip": "192.0.2.5", "subnetPrefix": "192.0.2.0/27",

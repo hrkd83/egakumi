@@ -87,9 +87,7 @@ with contextlib.redirect_stdout(messages), contextlib.redirect_stderr(messages):
 arm = lifecycle.parameters(normalized, "core")
 expected_arm = json.loads(rendered.read_text())
 expected_arm["services"].pop("modelDeployments")
-contact = {"operatorEmailAddresses": expected_arm["monitoring"].pop("operatorEmailAddresses")}
-if arm["parameters"]["certificateNotificationContact"]["value"] != contact:
-    raise AssertionError("Notification recipients must reach the secure contact parameter")
+expected_arm["monitoring"].pop("operatorEmailAddresses")
 if arm["parameters"]["configuration"]["value"] != expected_arm:
     raise AssertionError("Rendered public configuration differs from the actual ARM arguments")
 arguments.write_text(json.dumps(arm), encoding="utf-8")
@@ -193,8 +191,6 @@ class FreshCloneReadinessTests(unittest.TestCase):
         self.assertEqual(arm["parameters"]["configuration"]["value"], expected_arm)
         self.assertEqual(arm["parameters"]["notificationSettings"]["value"],
                          parameters["monitoring"]["notificationSettings"])
-        self.assertEqual(arm["parameters"]["certificateNotificationContact"]["value"]["operatorEmailAddresses"],
-                         parameters["monitoring"]["operatorEmailAddresses"])
         self.assertEqual(public["subscriptionId"], SUBSCRIPTION)
         self.assertEqual(public["tenantId"], TENANT)
         self.assertEqual(public["tenantId"], TENANT)

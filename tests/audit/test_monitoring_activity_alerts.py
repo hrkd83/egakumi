@@ -1,7 +1,7 @@
 """監査経路の変更通知と、監査・証明書ジョブのログ監視対象を確認する。
 
 実機で拒否されたサブスクリプション範囲の広い条件を再発させないため、
-生成するARMのoperationName条件と、共通の終端状態・通知先の配線を検査する。
+生成するARMのoperationName条件と、共通の終端状態・メールを送らない判定規則を検査する。
 Azureへのデプロイや、実際の通知到着はこのローカル試験では確認しない。
 """
 from collections import Counter
@@ -49,9 +49,9 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         })
         self.assertEqual(self.pipeline["count"], "[length(variables('pipelineOperations'))]")
 
-    def activity(self, live):
+    def activity(self):
         params = {
-            "notificationLive": live, "resourceStem": "fixture", "resourceGroupIds": ["fixture-group"],
+            "resourceStem": "fixture", "resourceGroupIds": ["fixture-group"],
             "networkResourceIds": ["fixture-network"], "appGatewayId": "fixture-edge",
             "apimId": "fixture-apim", "firewallId": "fixture-firewall",
             "storage": {"collectPlatform": {"id": "fixture-platform"},
@@ -71,45 +71,39 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                    for group in row["conditions"])
 
     def test_subscription_operation_filter_is_a_direct_allof_leaf(self):
-        for live in (False, True):
-            rules = self.activity(live)
-            for item in self.variables["pipelineOperations"]:
-                with self.subTest(operation=item["key"], live=live):
-                    row, groups = rules["audit-pipeline-changed-" + item["key"]]
-                    operation = item["operationName"]
-                    self.assertEqual(row["scopes"], ["<SUBSCRIPTION_SCOPE>"])
-                    self.assertIn({"field": "operationName", "equals": operation}, row["conditions"])
-                    self.assertTrue(groups and self.matches(row, operation, "Failed"))
+        rules = self.activity()
+        for item in self.variables["pipelineOperations"]:
+            with self.subTest(operation=item["key"]):
+                row, groups = rules["audit-pipeline-changed-" + item["key"]]
+                operation = item["operationName"]
+                self.assertEqual(row["scopes"], ["<SUBSCRIPTION_SCOPE>"])
+                self.assertIn({"field": "operationName", "equals": operation}, row["conditions"])
+                self.assertEqual(groups, [])
+                self.assertTrue(self.matches(row, operation, "Failed"))
+                self.assertFalse(self.matches(row, operation, "Started"))
+                self.assertTrue(self.matches(row, operation, "Succeeded"))
+
+    def test_terminal_administrative_operations_are_recorded_without_direct_email(self):
+        rules = self.activity()
+        network = self.variables["networkOperations"]
+        storage = ["Microsoft.Storage/storageAccounts" + subresource + "/" + action
+                   for subresource in ("", "/blobServices", "/blobServices/containers",
+                                       "/blobServices/containers/immutabilityPolicies", "/managementPolicies")
+                   for action in ("write", "delete")]
+        roles = ["Microsoft.Authorization/roleAssignments/" + op for op in ("write", "delete")]
+        for name, operations in (("network-config-changed", network), ("audit-storage-changed", storage),
+                                 ("access-changed", roles)):
+            row, groups = rules[name]
+            self.assertEqual(groups, [])
+            for operation in operations:
+                with self.subTest(name=name, operation=operation):
+                    self.assertTrue(self.matches(row, operation, "Failed"))
                     self.assertFalse(self.matches(row, operation, "Started"))
-                    expected = not live or item["key"] == "diagnostic-delete"
-                    self.assertEqual(self.matches(row, operation, "Succeeded"), expected)
+                    self.assertTrue(self.matches(row, operation, "Succeeded"))
+        for name in ("service-health", "resource-health"):
+            self.assertEqual(rules[name][1], [])
 
-    def test_standard_alerts_keep_successful_changes_until_cutover_and_always_send_failures(self):
-        for live in (False, True):
-            rules = self.activity(live)
-            network = self.variables["networkOperations"]
-            storage = ["Microsoft.Storage/storageAccounts" + subresource + "/" + action
-                       for subresource in ("", "/blobServices", "/blobServices/containers",
-                                           "/blobServices/containers/immutabilityPolicies", "/managementPolicies")
-                       for action in ("write", "delete")]
-            roles = ["Microsoft.Authorization/roleAssignments/" + op for op in ("write", "delete")]
-            for name, operations in (("network-config-changed", network), ("audit-storage-changed", storage),
-                                     ("access-changed", roles)):
-                row, groups = rules[name]
-                self.assertEqual(len(groups), 1)
-                for operation in operations:
-                    with self.subTest(name=name, operation=operation, live=live):
-                        self.assertTrue(self.matches(row, operation, "Failed"))
-                        self.assertFalse(self.matches(row, operation, "Started"))
-                        self.assertEqual(self.matches(row, operation, "Succeeded"), not live)
-            if live:
-                self.assertFalse(self.matches(rules["audit-storage-changed"][0], roles[0], "Failed"))
-            else:
-                self.assertEqual(rules["audit-storage-changed"][0]["conditions"], self.variables["terminalAdministrative"])
-            for name in ("service-health", "resource-health"):
-                self.assertEqual(bool(rules[name][1]), not live)
-
-    def test_generated_rules_retain_global_enabled_action_group_wiring(self):
+    def test_generated_rules_retain_global_enabled_activity_history(self):
         alerts = [item for item in self.template["resources"]
                   if item["type"] == "Microsoft.Insights/activityLogAlerts"]
         self.assertEqual(len(alerts), 1)  # ARMのcopyで定義数だけ展開される。
@@ -119,9 +113,7 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         self.assertIs(alert["properties"]["enabled"], True)
         self.assertEqual(alert["properties"]["condition"]["allOf"],
                          "[variables('activityDefinitions')[copyIndex()].conditions]")
-        for _, groups in self.activity(False).values():
-            self.assertEqual(len(groups), 1)
-            self.assertIn("Microsoft.Insights/actionGroups", groups[0]["actionGroupId"])
+        self.assertEqual(alert["properties"]["actions"], {"actionGroups": []})
         self.assertIn("variables('pipelineActivityDefinitions')", self.variables["activityDefinitions"])
 
     def test_log_alerts_can_be_enabled_before_their_identities_have_query_access(self):
@@ -225,9 +217,7 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                 for clause in expected:
                     self.assertIn(clause, rule["query"])
 
-    def test_standard_email_stays_enabled_and_outages_have_shorter_windows(self):
-        group = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/actionGroups")
-        self.assertIs(group["properties"]["enabled"], True)
+    def test_outages_have_shorter_windows(self):
         metrics = {row["key"]: row for row in self.variables["metrics"]}
         for key, metric in (("agw-no-healthy-backend", "HealthyHostCount"),
                             ("firewall-unavailable", "FirewallHealth")):
@@ -260,25 +250,26 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                 with self.subTest(logs=log_alerts, key=key):
                     self.assertIs(reader.evaluate({**params, "enableLogAlerts": log_alerts}, index), expected)
 
-    def test_only_the_replaced_standard_email_actions_are_removed_and_restored(self):
+    def test_incremental_deployment_skips_only_rules_with_existing_routes_and_their_grants(self):
+        for copy_name, variable, prefix in (
+                ("metricAlerts", "metricDefinitions", "ma"),
+                ("activityAlerts", "activityDefinitions", "ala"),
+                ("logAlerts", "queryDefinitions", "la"),
+                ("queryReaderGrants", "queryDefinitions", "la")):
+            with self.subTest(copy=copy_name):
+                rule = next(item for item in self.template["resources"] if item.get("copy", {}).get("name") == copy_name)
+                condition = PolicyExpression(rule["condition"], self.variables,
+                                             cache={variable: [{"key": "retained"}, {"key": "fresh"}]})
+                params = {"resourceStem": "fixture", "existingAlertRoutes": [prefix + "-fixture-retained"]}
+                self.assertFalse(condition.evaluate(params, 0))
+                self.assertTrue(condition.evaluate(params, 1))
+                self.assertTrue(condition.evaluate({**params, "existingAlertRoutes": []}, 0))
+
+    def test_metric_and_log_alert_history_has_no_direct_delivery(self):
         metrics = next(item for item in self.template["resources"] if item["type"].endswith("/metricAlerts"))
         logs = next(item for item in self.template["resources"] if item["type"].endswith("/scheduledQueryRules"))
-        self.assertFalse(self.template["parameters"]["notificationLive"]["defaultValue"])
-        archive = {"key": "audit-foundry-example-blob-availability"}
-        metrics_list = [*self.variables["metrics"], archive, {"key": "apim-capacity-high"},
-                        {"key": "payload-capture-backlog"}, {"key": "other-metric"}]
-        log_list = [*self.log_rules().values(), {"key": "other-log"}]
-        cache = {"metricDefinitions": metrics_list, "auditCollectorMetrics": [archive], "queryDefinitions": log_list}
-        for live in (False, True, False):
-            params = {"notificationLive": live, "resourceStem": "fixture"}
-            expr = AlertExpression("[true()]", self.variables, cache=cache.copy())
-            for rule, definitions in ((metrics, metrics_list), (logs, log_list)):
-                for index, row in enumerate(definitions):
-                    with self.subTest(key=row["key"], live=live):
-                        actions = expr.resolve(rule["properties"]["actions"], params, index)
-                        groups = actions if rule is metrics else actions["actionGroups"]
-                        retained = row["key"] in {"appi-ingestion-high", "other-log", "other-metric"}
-                        self.assertEqual(len(groups), int(not live or retained))
+        self.assertEqual(metrics["properties"]["actions"], [])
+        self.assertEqual(logs["properties"]["actions"], {"actionGroups": []})
 
     def test_log_query_union_uses_parenthesized_empty_inputs(self):
         rendered = json.dumps(self.variables)

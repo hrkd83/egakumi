@@ -252,21 +252,16 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         stage_expr = "[variables('notificationPhase')]"
         with self.assertRaisesRegex(ValueError, "notification phase"):
             expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "unknown"}})
-        for stage in ("job", "probe", "standby", "live"):
-            for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"},
-                            {"imageDigest": "sha256:" + "z" * 64}):
-                with self.subTest(stage=stage, partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
-                    expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": stage, **partial}})
-        groups = [r for r in resources(self.templates["monitoring"]) if r["type"] == "Microsoft.Insights/actionGroups"]
-        self.assertTrue(groups)
-        for group in groups:
-            self.assertIs(group["properties"]["enabled"], True)
+        for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"},
+                        {"imageDigest": "sha256:" + "z" * 64}):
+            with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
+                expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "live", **partial}})
         domain, = [r for r in resources(template) if "-notification-domain'" in r.get("name", "")]
         for phase in ("monitoring", "core"):
-            for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
+            for stage in ("", "prepare", "link", "live"):
                 with self.subTest(phase=phase, stage=stage):
                     settings = {"phase": stage} if stage else {}
-                    if stage in ("job", "probe", "standby", "live"):
+                    if stage == "live":
                         settings["imageDigest"] = "sha256:" + "a" * 64
                     data = {**params, "phase": phase, "notificationSettings": settings}
                     self.assertEqual(expression(template).resolve(stage_expr, data), stage)
@@ -276,16 +271,12 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertEqual(set(args), {"emailServiceName", "domainName", "dataLocation", "tags"})
         self.assertIn("uniqueString(subscription().id, variables('stem'), 'notification')", args["emailServiceName"]["value"])
         self.assertIn("notificationPlan", template["outputs"])
-        self.assertNotIn("parameters('certificateNotificationContact')", json.dumps(template["outputs"]))
+        self.assertNotIn("operatorEmailAddresses", json.dumps(template["outputs"]))
         self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
         params["configuration"]["monitoring"]["enableLogAlerts"] = False
-        for stage in ("job", "probe", "standby", "live"):
-            params["notificationSettings"] = {"phase": stage, "imageDigest": "sha256:" + "a" * 64}
-            if stage in ("job", "live"):
-                with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "log monitoring"):
-                    expression(template).resolve(stage_expr, params)
-            else:
-                self.assertEqual(expression(template).resolve(stage_expr, params), stage)
+        params["notificationSettings"] = {"phase": "live", "imageDigest": "sha256:" + "a" * 64}
+        with self.assertRaisesRegex(ValueError, "log monitoring"):
+            expression(template).resolve(stage_expr, params)
 
     def test_only_delivery_enables_acs_while_foundation_sets_up_the_subnet(self):
         main = self.templates["main"]
@@ -294,9 +285,9 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         for token in ("senderSubnetId", "outputs.subnetIds.value.mail", "mailPrefix", "outputs.subnetPrefixes.value.mail",
                       "firewallPolicyName", "targets", "environmentId", "registryServer"):
             self.assertIn(token, plan)
-        for stage in ("", "prepare", "link", "job", "probe", "standby", "live"):
+        for stage in ("", "prepare", "link", "live"):
             with self.subTest(stage=stage):
-                mail = stage in ("probe", "standby", "live")
+                mail = stage == "live"
                 values = {
                     "configuration": {"environmentName": "dev", "productName": "example", "monitoring": {"enableLogAlerts": True}},
                     "notificationSettings": {"phase": stage, "imageDigest": "sha256:" + "1" * 64} if stage else {},
@@ -319,7 +310,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             })
 
         standard = render([])
-        for phase in ("", "prepare", "link", "job", "probe", "standby", "live"):
+        for phase in ("", "prepare", "link", "live"):
             with self.subTest(phase=phase):
                 inputs = {
                     "configuration": {"gateway": {"publicHostName": domains[0]}, "portal": {"publicHostName": domains[1]},

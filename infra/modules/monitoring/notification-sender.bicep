@@ -15,8 +15,6 @@ param settings object
 @secure()
 param contact object
 
-var probeOnly = settings.phase == 'probe'
-var live = settings.phase == 'live'
 var suffix = uniqueString(subscription().id, stem, 'notification')
 var domainName = settings.domainName
 var expectedSubnet = resourceId(subscription().subscriptionId, 'rg-${stem}-nw', 'Microsoft.Network/virtualNetworks/subnets', 'vnet-${stem}', 'NotificationSenderSubnet')
@@ -26,29 +24,19 @@ resource acs 'Microsoft.Communication/communicationServices@2026-03-18' existing
   name: 'acs-${stem}-${suffix}'
 }
 
-resource monitor 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = if (live) {
+resource monitor 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: 'id-${stem}-notify'
-}
-
-resource probe 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (probeOnly) {
-  name: 'id-${stem}-notify-probe'
-  location: location
-  tags: tags
 }
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: 'law-${stem}'
 }
 
-resource emergency 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
-  name: 'ag-${stem}-notification-health'
-}
-
 // 手入力の URL は受け付けず、ARM で確認した専用 ACS のホスト名だけを使う。
 var observedHost = toLower(acs.properties.hostName ?? '')
 var links = acs.properties.linkedDomains ?? []
 var approved = [
-  contains(['probe', 'standby', 'live'], settings.phase)
+  settings.phase == 'live'
   acs.properties.disableLocalAuth == true
   acs.properties.dataLocation == settings.dataLocation
   length(links) == 1
@@ -56,13 +44,12 @@ var approved = [
   startsWith(observedHost, '${acs.name}.')
   endsWith(observedHost, '.communication.azure.com')
   startsWith(domainName, 'alerts.')
-  emergency.properties.enabled == true
   toLower(senderSubnetId) == toLower(expectedSubnet)
   serviceGroupName == 'rg-${stem}-svc'
   registryName == 'acr${replace(stem, '-', '')}'
   storageAccountName == 'st${replace(stem, '-', '')}cert'
 ]
-var host = contains(approved, false) ? fail('Verify the dedicated mail service, linked domain, authentication, routing and fallback alerts.') : observedHost
+var host = contains(approved, false) ? fail('Verify the dedicated mail service, linked domain, authentication and routing.') : observedHost
 
 resource sender 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-${stem}-notify-send'
@@ -113,14 +100,8 @@ module delivery 'notification-sender-job.bicep' = {
       clientId: sender.properties.clientId
       principalId: sender.properties.principalId
     }
-    phase: settings.phase
-    producer: probeOnly ? {
-      id: probe!.id
-      clientId: probe!.properties.clientId
-      principalId: probe!.properties.principalId
-    } : live ? {
-      principalId: monitor!.properties.principalId
-    } : {}
+    monitorPrincipalId: monitor.properties.principalId
+    holdDelivery: settings.holdDelivery
     acsHost: host
     domainName: domainName
     senderUsername: settings.?senderUsername ?? 'DoNotReply'
@@ -130,23 +111,19 @@ module delivery 'notification-sender-job.bicep' = {
   dependsOn: [emailGrant]
 }
 
-// 送信先 ACS に障害がある場合も、Azure Monitor の標準メールで通知する。
-var healthQuery = join([
-  'ContainerAppConsoleLogs'
-  '| where TimeGenerated > ago(15m) and _ResourceId =~ "${delivery.outputs.environmentId}"'
-  '| where ContainerName =~ "notification-sender" and (JobName =~ "${delivery.outputs.jobName}" or JobName startswith "${delivery.outputs.jobName}-")'
-  '| summarize Failed=countif(Log == "notification-sender:failed"), Healthy=countif(Log == "notification-sender:healthy")'
-  '| where Failed > 0 or Healthy == 0'
-], '\n')
-
-resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (live) {
-  name: 'la-${stem}-sender-health'
+// ACS が停止した場合も送信・死活確認の異常は Azure Monitor 上に残す。
+var healthJobs = [
+  { key: 'sender', label: '日本語メールの送信' }
+  { key: 'watch', label: '通知基盤の死活確認' }
+]
+resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for (job, i) in healthJobs: {
+  name: 'la-${stem}-${job.key}-health'
   location: location
   kind: 'LogAlert'
   tags: tags
   identity: { type: 'SystemAssigned' }
   properties: {
-    description: '日本語メールの送信ジョブが失敗したか、15分間正常終了を確認できません。'
+    description: '${job.label}ジョブが失敗したか、15分間正常終了を確認できません。'
     enabled: true
     autoMitigate: true
     severity: 1
@@ -156,31 +133,34 @@ resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (live) 
     skipQueryValidation: true
     criteria: {
       allOf: [{
-        query: healthQuery
+        query: join([
+          'ContainerAppConsoleLogs'
+          '| where TimeGenerated > ago(15m) and _ResourceId =~ "${delivery.outputs.environmentId}"'
+          '| where ContainerName =~ "notification-${job.key}" and (JobName =~ "${delivery.outputs.jobNames[i]}" or JobName startswith "${delivery.outputs.jobNames[i]}-")'
+          '| summarize Failed=countif(Log == "notification-${job.key}:failed"), Healthy=countif(Log == "notification-${job.key}:healthy")'
+          '| where Failed > 0 or Healthy == 0'
+        ], '\n')
         timeAggregation: 'Count'
         operator: 'GreaterThan'
         threshold: 0
         failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
       }]
     }
-    actions: {
-      actionGroups: [emergency.id]
-      actionProperties: { 'Email.Subject': '[通知基盤] ${stem} / 日本語メール送信ジョブの実行状況' }
-    }
+    actions: { actionGroups: [] }
   }
-}
+}]
 
-resource healthLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
+resource healthLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (job, i) in healthJobs: {
   scope: workspace
-  name: guid(workspace.id, health!.id, readerRoleId)
+  name: guid(workspace.id, health[i].id, readerRoleId)
   properties: {
-    principalId: health!.identity.principalId
+    principalId: health[i].identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: readerRoleId
     conditionVersion: '2.0'
     condition: '(!(ActionMatches{\'Microsoft.OperationalInsights/workspaces/tables/data/read\'})) OR (@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'ContainerAppConsoleLogs\')'
   }
-}
+}]
 
 output senderJobId string = delivery.outputs.jobId
 output senderEnvironmentId string = delivery.outputs.environmentId

@@ -11,6 +11,7 @@
 | WAFの適用範囲、正常入力と拒否 | [WAF](waf-compatibility.md) |
 | アクセスログのクエリ保護 | [ログの変換と受入](log-privacy.md) |
 | 更新、資格情報の保守、復旧 | [運用テスト](operations-tests.md) |
+| 全アラートの模擬発報、重複と復旧、受信箱の確認 | [日本語の監視通知](notification-alerts.md) |
 | テスト用の利用者・権限 | [Entraテストデータ](entra-fixtures.md) |
 | 例外キーの利用量を観測する | [利用量観測と上限](subscription-limits.md) |
 | 3万人想定のGateway・本文監査の容量を測る | [容量計画と負荷試験](gateway-capacity.md) |

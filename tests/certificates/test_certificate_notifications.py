@@ -45,7 +45,6 @@ class CertificateNotificationTests(unittest.TestCase):
                       ["notificationIdentityId"]["value"])
 
         template = monitoring["properties"]["template"]
-        self.assertIs(template["resources"]["certificateActionGroup"]["properties"]["enabled"], True)
         grant = template["resources"]["certificateNotificationReaders"]
         self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
         self.assertEqual(grant["scope"], "[resourceId('Microsoft.OperationalInsights/workspaces', "
@@ -97,49 +96,48 @@ class CertificateNotificationTests(unittest.TestCase):
                                   "parameters('workspaceName'))]"])
                 self.assertNotIn("skipQueryValidation", alert["properties"])
 
-    def test_delivery_path_follows_the_deployed_notification_phase(self):
+    def test_incremental_deployment_honors_individual_tls_and_ca_routes(self):
         tls = deployment(self.core, "{0}-tls-notifications'")
-        self.assertTrue(any("-notification-domain'" in ref for ref in tls["dependsOn"]))
-        self.assertEqual(tls["properties"]["parameters"]["notificationLive"]["value"],
-                         "[equals(variables('notificationPhase'), 'live')]")
-        self.assertIn("'notificationLive', equals(variables('notificationPhase'), 'live')",
-                      self.core["outputs"]["ingressMonitoringPlan"]["value"])
-        ingress = compile_bicep("infra/modules/ingress/public-ingress.bicep")
-        bindings = deployment(ingress, "-monitoring-bindings'")
-        live_flag = bindings["properties"]["parameters"]["notificationLive"]["value"]
-        for plan in ({}, {"notificationLive": False}, {"notificationLive": True}):
-            self.assertIs(PolicyExpression(live_flag, {}).evaluate({"ingressMonitoringPlan": plan}),
-                          plan.get("notificationLive", False))
-
         monitor = deployment(self.firewall, "{0}-firewall-ca-monitor'")
+        self.assertEqual(monitor["properties"]["parameters"]["existingAlertRoutes"]["value"],
+                         "[parameters('existingAlertRoutes')]")
         rules = monitor["properties"]["template"]
         normal = deployment(rules, "{0}-ca-notifications'")
-        for module in (monitor, normal):
-            self.assertEqual(module["properties"]["parameters"]["notificationLive"]["value"],
-                             "[parameters('notificationLive')]")
-        for module in (tls, normal):
-            template = module["properties"]["template"]
-            alert, = resources_in(template)
-            self.assertIs(template["parameters"]["notificationLive"]["defaultValue"], False)
-            for live in (False, True, False):
-                groups = alert["properties"]["actions"]["actionGroups"]
-                observed = PolicyExpression(groups, {}).evaluate({"notificationLive": live, "actionGroupId": "cert"})
-                self.assertEqual(observed, [] if live else ["cert"])
+        failure = next(r for r in resources_in(rules) if r["type"].endswith("/scheduledQueryRules"))
+        reader = next(r for r in resources_in(rules) if r["type"].endswith("/roleAssignments"))
+        for key in ("public-tls-normal", "firewall-ca-normal", "firewall-ca-execution", "other"):
+            saved = ["la-fixture-" + key]
+            cache = {"deployCore": True, "stem": "fixture", "existingAlertRoutes": saved}
+            self.assertEqual(PolicyExpression(tls["condition"], self.core["variables"], cache).evaluate({}),
+                             key != "public-tls-normal")
+            for resource, suffix in ((normal, "firewall-ca-normal"), (failure, "firewall-ca-execution"),
+                                     (reader, "firewall-ca-execution")):
+                params = {"resourceStem": "fixture", "existingAlertRoutes": saved}
+                self.assertEqual(PolicyExpression(resource["condition"], rules["variables"]).evaluate(params),
+                                 key != suffix)
 
-    def test_firewall_ca_platform_failures_still_reach_the_standard_group(self):
+    def test_normal_maintenance_and_failure_records_are_kept_without_standard_mail(self):
+        tls = deployment(self.core, "{0}-tls-notifications'")
+        self.assertTrue(any("-notification-domain'" in ref for ref in tls["dependsOn"]))
+        self.assertIn("'notificationLive', equals(variables('notificationPhase'), 'live')",
+                      self.core["outputs"]["ingressMonitoringPlan"]["value"])
         monitor = deployment(self.firewall, "{0}-firewall-ca-monitor'")
+        self.assertEqual(monitor["condition"], "[not(variables('isBootstrap'))]")
         rules = monitor["properties"]["template"]
+        normal = deployment(rules, "{0}-ca-notifications'")
+        for module in (tls, normal):
+            alert, = resources_in(module["properties"]["template"])
+            self.assertEqual(alert["properties"]["actions"], {"actionGroups": []})
+            self.assertIs(alert["properties"]["enabled"], True)
         alert, = [r for r in resources_in(rules) if r["type"].endswith("/scheduledQueryRules")]
         props = alert["properties"]
         self.assertTrue(props["enabled"])
-        self.assertEqual(props["actions"]["actionGroups"], ["[parameters('operationsActionGroupResourceId')]"])
-        for live in (False, True):
-            query = PolicyExpression(props["criteria"]["allOf"][0]["query"], rules["variables"]).evaluate({
-                "notificationLive": live, "environmentResourceId": "fixture-ca",
-                "scheduledJobNames": {"scheduler": "fixture-scheduler", "issuer": "fixture-issuer"},
-            })
-            for clause in ('ContainerAppSystemLogs', 'fixture-scheduler', 'fixture-issuer',
-                           '_ResourceId =~ "fixture-ca"', '"BackOff"', '"Unhealthy"'):
-                self.assertIn(clause, query)
-            for clause in ("ContainerAppConsoleLogs", "Firewall CA execution failed.", "Firewall CA root expires"):
-                self.assertEqual(clause in query, not live)
+        self.assertEqual(props["actions"], {"actionGroups": []})
+        query = PolicyExpression(props["criteria"]["allOf"][0]["query"], rules["variables"]).evaluate({
+            "environmentResourceId": "fixture-ca",
+            "scheduledJobNames": {"scheduler": "fixture-scheduler", "issuer": "fixture-issuer"},
+        })
+        for clause in ('ContainerAppSystemLogs', 'fixture-scheduler', 'fixture-issuer',
+                       '_ResourceId =~ "fixture-ca"', '"BackOff"', '"Unhealthy"',
+                       "ContainerAppConsoleLogs", "Firewall CA execution failed.", "Firewall CA root expires"):
+            self.assertIn(clause, query)

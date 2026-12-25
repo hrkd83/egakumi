@@ -470,6 +470,65 @@ class ModelTests(unittest.TestCase):
 class MonitoringTests(unittest.TestCase):
     """通知先と単一条件だけの変更・競合停止・通知非送信を確認する。"""
 
+    def test_custom_mail_uses_chapter_08_for_all_recipient_changes(self):
+        for group in ("ops", "cert"):
+            for phase in ("prepare", "link", "live"):
+                with self.subTest(group=group, phase=phase):
+                    context = Context()
+                    context.config["monitoring"]["notificationSettings"] = {"phase": phase}
+                    with self.assertRaisesRegex(OperationError, "第08章"):
+                        monitoring.operate(context, "recipients", action_group=group)
+                    output = io.StringIO()
+                    with patch.object(monitoring.OperationContext, "load", return_value=context), patch("sys.stderr", output):
+                        self.assertEqual(monitoring.main(["--config", "fixture.json", "--action", "recipients",
+                                                          "--action-group", group, "--execute"]), 1)
+                    self.assertIn("第08章", output.getvalue())
+                    self.assertNotIn("example.com", output.getvalue())
+                    self.assertFalse(context.calls)
+
+    def test_custom_mail_threshold_requires_owned_definition_and_empty_actions(self):
+        for kind, rule in (("metric", "apim-capacity-high"), ("log", "appi-ingestion-high")):
+            for case in ("verified", "foreign", "scope", "name", "condition", "routed", "unknown-route"):
+                with self.subTest(kind=kind, case=case):
+                    context = Context()
+                    context.config.update(productName="fixture", environmentName="sandbox")
+                    context.config["monitoring"]["notificationSettings"] = {"phase": "live"}
+                    target = getattr(context, kind)
+                    value = context.resources[target]
+                    value["tags"] = {"azd-product": "fixture", "azd-env-name": "sandbox", "module": "monitor"}
+                    props = value["properties"]
+                    item = props["criteria"]["allOf"][0]
+                    if kind == "metric":
+                        item.update(name=rule, metricName="Capacity")
+                        actions = []
+                    else:
+                        props.update(displayName=rule)
+                        item.update(query="AppRequests | summarize IngestedGB = sum(_BilledSize)")
+                        actions = {"actionGroups": []}
+                    if case != "routed":
+                        props["actions"] = actions
+                    if case == "unknown-route":
+                        props.pop("actions")
+                    if case == "foreign":
+                        value["tags"]["azd-env-name"] = "other"
+                    if case == "scope":
+                        props["scopes"] = [context.foundry]
+                    if case == "name":
+                        item["name"] = props["displayName"] = "other"
+                    if case == "condition":
+                        item["metricName"] = item["query"] = "other"
+                    if case != "verified":
+                        with self.assertRaises(OperationError):
+                            monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
+                        self.assertFalse(context.mutations())
+                        continue
+                    result = monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
+                    self.assertEqual(result["status"], "applied")
+                    write, = context.mutations()
+                    self.assertEqual(write[:2], ("PATCH", target))
+                    self.assertEqual(set(write[3]["properties"]), {"criteria"})
+                    self.assertEqual(context.resources[target]["properties"]["actions"], actions)
+
     def test_standard_mail_update_requires_active_group(self):
         """実際のグループが無効、または有効と確認できない場合は宛先を更新しない。"""
         for group in ("ops", "cert"):

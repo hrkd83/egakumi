@@ -14,7 +14,7 @@
 
 Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[通知の配備・受信確認](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md#日本語の定期配信に切り替える)でアプリの受入確認後に日本語の定期配信を開始します。配信確認後に[標準通知を切り替えます](../setup/08-notification-delivery.md#notification-switch)。
+初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[日本語の監視通知の個別配備](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md)でアプリと稼働中の通知設定を確認します。通知の発報と受信は[全アラート試験](../testing/notification-alerts.md)で確認します。
 
 構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
 
@@ -61,7 +61,7 @@ python3 -B scripts/operations/broker_cm_update.py \
 python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
 ```
 
-日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare`、`link`、`probe`、`standby`、`live` のいずれかの場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/07-notification-dns.md)
+日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare`、`link`、`live` のいずれかの場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/07-notification-dns.md)
 
 一時LinuxワーカーとWindows管理VMのホスト暗号化に使う `Microsoft.Compute/EncryptionAtHost` は、`azd up` の `preprovision` が登録状態を確認して必要時に登録し、Computeプロバイダーに反映します。待機が合計30分を超えた場合や権限不足で止まった場合は、対象サブスクリプションの機能とプロバイダーの登録状態を確認します。
 

@@ -1,6 +1,6 @@
 # 09. egakumi-apiを登録し、Gateway.Invokeを公開する
 
-前：[08. 通知の配備と試験メールの受信確認](08-notification-delivery.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. egakumi-credentialを登録](10-entra-credential.md)
+前：[08. 日本語の監視通知の配備](08-notification-delivery.md) · [README](../../README.md#新規クローンから構築する) · 次：[10. egakumi-credentialを登録](10-entra-credential.md)
 
 APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`を登録します。`Gateway.Invoke`とGraphの委任アクセス許可を設定し、[基盤構築](05-build-infra.md)で作成したGraph OBO用マネージドIDをフェデレーション資格情報に登録します。
 
@@ -8,7 +8,7 @@ APIMで公開するAPIをEntra ID上で表すリソースアプリ`egakumi-api`�
 
 ## 構築｜登録に使う値を確認する
 
-初回構築では、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)を終えてから進みます。第09〜12章で参照する基盤の配備記録は、[第05章](05-build-infra.md)で作成・更新した `state/latest.json` です。[第06章](06-verify-infra.md#verify-infra)の手順で対象環境と各IDを照合します。
+初回構築では、[第08章の日本語の監視通知の配備](08-notification-delivery.md)を終えてから進みます。第09〜12章で参照する基盤の配備記録は、[第05章](05-build-infra.md)で作成・更新した `state/latest.json` です。[第06章](06-verify-infra.md#verify-infra)の手順で対象環境と各IDを照合します。
 
 | 入力 | 確認元 |
 | --- | --- |

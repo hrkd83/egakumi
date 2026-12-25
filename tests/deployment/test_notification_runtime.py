@@ -1,4 +1,4 @@
-"""段階配備、通知ジョブの権限境界、独立した死活監視の合成検査。"""
+"""一括配備、通知ジョブの権限境界、独立した死活監視の合成検査。"""
 
 import json
 import re
@@ -37,19 +37,16 @@ class NotificationRuntimeTests(unittest.TestCase):
         data = {'settings': {'phase': phase}}
         return [r for r in self.resources if reader.resolve(r['condition'], data)]
 
-    def test_each_phase_creates_only_its_own_dependencies(self):
+    def test_runtime_accepts_only_operational_delivery_and_deploys_all_dependencies(self):
         self.assertFalse(self.template.get('outputs'))
         self.assertEqual(self.template['parameters']['settings']['type'], 'secureObject')
         self.assertEqual(self.template['parameters']['contact']['type'], 'secureObject')
         for reserved in ("prepare", "link"):
             with self.assertRaisesRegex(ValueError, 'notification phase'):
                 self.phase(reserved)
-        jobs = self.resources
-        self.assertEqual(self.phase('job'), [r for r in jobs if r != self.modules['sender']])
-        self.assertEqual(self.phase('probe'), [self.modules['delivery'], self.modules['sender']])
-        self.assertEqual(self.phase('standby'), [self.modules['delivery'], self.modules['sender']])
-        self.assertEqual(self.phase('live'), jobs)
-        self.assertEqual(self.template['parameters']['senderSubnetId']['defaultValue'], '')
+        self.assertEqual(self.phase('live'), self.resources)
+        self.assertEqual(set(self.modules), {'sender', 'network', 'job'})
+        self.assertEqual(self.template['parameters']['senderSubnetId'], {'type': 'string'})
         self.assertEqual(self.modules['sender']['properties']['parameters']['senderSubnetId']['value'],
                          "[parameters('senderSubnetId')]")
         self.assertTrue(any('-notification-sender' in item for item in self.modules['job']['dependsOn']))
@@ -118,23 +115,19 @@ class NotificationRuntimeTests(unittest.TestCase):
         targets = {'workspace': 'workspace-example', 'apimPremium': False}
         args = {'stem': 'sample', 'imageDigest': 'sha256:' + '0' * 64, 'registryServer': 'registry.example.com',
                 'storageAccountName': 'example', 'identity': {'clientId': '<JOB_CLIENT_ID>'}, 'targets': targets,
-                'profile': 'dev', 'monitoringGroupName': 'group-example', 'live': False}
+                'profile': 'dev', 'monitoringGroupName': 'group-example'}
         self.assertEqual(reader.resolve(container['image'], args),
                          'registry.example.com/notification-worker@' + args['imageDigest'])
         env = {v['name']: v for v in reader.resolve(container['env'], args)}
         self.assertEqual(env['NOTIFICATION_STATE_URL']['value'],
                          'https://example.blob.storage.example.com/notifications/state.json')
-        self.assertEqual(env['NOTIFICATION_ENABLED']['value'], 'false')
-        self.assertEqual(env['NOTIFICATION_MODE']['value'], 'trial')
-        self.assertNotIn('NOTIFICATION_OUTBOX_URL', env)
         self.assertEqual(env['AZURE_CLIENT_ID']['value'], '<JOB_CLIENT_ID>')
         self.assertEqual(json.loads(env['NOTIFICATION_TARGETS']['value']), targets)
-        live = {v['name']: v for v in reader.resolve(container['env'], {**args, 'live': True})}
-        self.assertEqual(live['NOTIFICATION_MODE']['value'], 'monitor')
-        self.assertEqual(live['NOTIFICATION_ENABLED']['value'], 'true')
-        self.assertEqual(live['NOTIFICATION_OUTBOX_URL']['value'],
+        self.assertEqual(env['NOTIFICATION_MODE']['value'], 'monitor')
+        self.assertEqual(env['NOTIFICATION_ENABLED']['value'], 'true')
+        self.assertEqual(env['NOTIFICATION_OUTBOX_URL']['value'],
                          'https://example.blob.storage.example.com/notification-outbox/queue.json')
-        self.assertFalse({'NOTIFICATION_ACS_HOST', 'NOTIFICATION_RECIPIENTS'} & set(live))
+        self.assertFalse({'NOTIFICATION_ACS_HOST', 'NOTIFICATION_RECIPIENTS'} & set(env))
 
     def test_state_identity_and_pull_identity_are_isolated(self):
         self.assertEqual(self.jobs['container']['properties'], {'publicAccess': 'None'})
@@ -142,11 +135,8 @@ class NotificationRuntimeTests(unittest.TestCase):
         self.assertIn("'default', 'notifications'", grant['scope'])
         self.assertEqual(grant['properties']['roleDefinitionId'], "[variables('stateRoleId')]")
         self.assertEqual(self.job['variables']['stateRoleId'],
-                         "[if(parameters('live'), resourceId('Microsoft.Authorization/roleDefinitions', "
-                         "guid(resourceGroup().id, 'notification-outbox')), variables('stateReaderRoleId'))]")
-        self.assertEqual(self.job['variables']['stateReaderRoleId'],
-                         "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', "
-                         "'2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')]")
+                         "[resourceId('Microsoft.Authorization/roleDefinitions', "
+                         "guid(resourceGroup().id, 'notification-outbox'))]")
         self.assertEqual(grant['properties']['principalId'], "[parameters('identity').principalId]")
         registry, = self.config['registries']
         self.assertEqual(self.config['identitySettings'],
@@ -162,9 +152,15 @@ class NotificationRuntimeTests(unittest.TestCase):
 
     def test_metric_permissions_are_read_only_and_assigned_at_the_target(self):
         roles = [r['properties'] for r in self.resources if r['type'] == 'Microsoft.Authorization/roleDefinitions']
-        self.assertEqual(len(roles), 2)
+        self.assertEqual(len(roles), 3)
         self.assertEqual({p['actions'][0] for r in roles for p in r['permissions']},
-                         {'Microsoft.Insights/Components/CurrentBillingFeatures/Read', 'Microsoft.Insights/Metrics/Read'})
+                         {'Microsoft.Insights/Components/CurrentBillingFeatures/Read', 'Microsoft.Insights/Metrics/Read',
+                          'Microsoft.AlertsManagement/alerts/read'})
+        alert_reader, = [r for r in self.resources if r['type'].endswith('/roleAssignments') and
+                         'notification-alert-reader' in r['properties']['roleDefinitionId']]
+        self.assertIn('Microsoft.OperationalInsights/workspaces', alert_reader['scope'])
+        self.assertIn("parameters('targets').workspace", alert_reader['scope'])
+        self.assertIn("id-{0}-notify'", alert_reader['properties']['principalId'])
         for role in roles:
             permission, = role['permissions']
             self.assertEqual(list(permission), ['actions'])
@@ -188,10 +184,14 @@ class NotificationRuntimeTests(unittest.TestCase):
             'AppMetrics', 'AppPageViews', 'AppBrowserTimings', 'AppAvailabilityResults',
         }
         for payload in ('', 'namespace-example'):
-            reader = RuntimeExpression('[true()]', self.template['variables'])
-            condition = reader.resolve(logs['condition'], {'targets': {'payloadEventHub': payload}})
-            expected = standard | ({'AGWAccessLogs', 'AZMSArchiveLogs'} if payload else set())
-            self.assertCountEqual(re.findall(r"tables:name\] StringEquals '([^']+)'", condition), expected)
+            for firewall in ('', 'environment-example'):
+                reader = RuntimeExpression('[true()]', self.template['variables'])
+                targets = {'payloadEventHub': payload, 'firewallEnvironment': firewall}
+                condition = reader.resolve(logs['condition'], {'targets': targets})
+                expected = standard | ({'AGWAccessLogs', 'AZMSArchiveLogs'} if payload else set())
+                if firewall:
+                    expected.add('ContainerAppSystemLogs')
+                self.assertCountEqual(re.findall(r"tables:name\] StringEquals '([^']+)'", condition), expected)
         self.assertEqual(health['condition'].count('StringEquals'), 1)
         self.assertIn("StringEquals 'ContainerAppConsoleLogs'", health['condition'])
         self.assertNotEqual(logs['principalId'], health['principalId'])
@@ -211,5 +211,4 @@ class NotificationRuntimeTests(unittest.TestCase):
                        'JobName =~ "job-sample-notify"', 'JobName startswith "job-sample-notify-"',
                        'notification-worker:healthy', 'notification-worker:failed', 'Failed > 0 or Healthy == 0'):
             self.assertIn(clause, condition['query'])
-        self.assertEqual(reader.resolve(props['actions']['actionGroups'], args),
-                         [('Microsoft.Insights/actionGroups', 'ag-sample-notification-health')])
+        self.assertEqual(props['actions'], {'actionGroups': []})

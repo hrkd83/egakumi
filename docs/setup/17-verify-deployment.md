@@ -2,7 +2,7 @@
 
 前：[16. Portalを配備](16-deploy-portal.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[通知メールの手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[日本語の監視通知の配備](08-notification-delivery.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](13-prepare-management-vm.md)
 
@@ -86,13 +86,9 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 
 ## 監視・保守の受入
 
-- [第06章のAzure Monitor標準メール](06-verify-infra.md#verify-infra)と[第08章の日本語の試験メール](08-notification-delivery.md#notification-probe)の受信結果をそれぞれ照合します。証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
-
-## 日本語の定期配信に切り替える
-
-1. GatewayとPortalの受入確認を終えたら、[第08章の手動待機と試験専用資源の回収](08-notification-delivery.md#notification-standby)の結果を照合します。試験メールの再送は不要です。
-2. [第08章の定期配信の開始手順](08-notification-delivery.md#notification-live)に戻り、`live` で監視と送信を開始します。両ジョブの稼働と運用メールの受信を確認した後に、[対象の標準通知を切り替えます](08-notification-delivery.md#notification-switch)。[独立した死活監視などの標準メール](../operations/japanese-monitoring.md#二重送信の防止)は維持します。
-3. この章に戻り、更新後の `params.local.json`、基盤配備時の `state/latest.json`、通知の配備記録、Azure上の対象と稼働状況を照合します。切替結果と未確認事項を `.local/<environment>/evidence/17/` に記録し、[構築記録の保管](#構築記録を保管する)へ進みます。
+- 証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
+- [第08章](08-notification-delivery.md)で配備済みの監視・送信・死活監視ジョブの実行履歴と、管理対象の規則から標準メールの経路が外れていることを確認します。通知の再配備は不要です。
+- `params.local.json`、基盤の `state/latest.json`、通知の配備記録とAzure上の設定を照合します。確認結果と未確認事項を `.local/<environment>/evidence/17/` に記録します。発報・受信と重複の有無は[全アラート試験](../testing/notification-alerts.md)で別途確認します。
 
 ## 構築記録を保管する
 
@@ -103,7 +99,7 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 
    | 対象 | 保管方法 |
    | --- | --- |
-   | `params.local.json`、`state/` | 構築入力と、基盤・Foundry・Gateway・Portalの配備、ビルド、再開・撤去に必要な記録を選びます。接続先や権限の情報を含むため、閲覧を制限します。PortalのAPI試用が有効な場合は、鍵の世代と版を照合する `state/portal-api-auth-key.json` も保管します。 |
+   | `params.local.json`、`state/` | 構築入力と、基盤・通知・Foundry・Gateway・Portalの配備、ビルド、再開・撤去に必要な記録を選びます。接続先や権限の情報を含むため、閲覧を制限します。PortalのAPI試用が有効な場合は、鍵の世代と版を照合する `state/portal-api-auth-key.json` も保管します。 |
    | `secrets/` | 復旧に必要な秘密入力は、配備記録と閲覧権限を分けた承認済みの秘密保管先で管理します。Key Vaultの鍵を取り出して配備記録に加える必要はありません。 |
    | `evidence/` | 必要な受入・復旧の証跡を選び、ログや画面に含まれる情報に応じて閲覧者と保持期間を定めます。 |
    | `generated/`、ロックファイル | 秘密を含み得る一時生成入力や `.operations.lock` は配備記録に含めません。Azure CLIの認証キャッシュも収集しません。azdの `.azure/` は[共通運用手順](../operations/common.md#対象環境と記録を確認する)に従って別途保護します。 |
