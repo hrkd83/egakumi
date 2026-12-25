@@ -94,7 +94,7 @@ python -B scripts/deployment/deploy_notification.py --config "$env:DEPLOY_PARAMS
 [配備コマンド](../../scripts/deployment/deploy_notification.py)が同じ環境のロックを保持し、次を順番に実行します。
 
 1. 配備先、ドメインと通信、既存資源の所有、送信先を照合し、運用資源を増分配備します。初回と切替中は日本語メールの送信を保留します。
-2. 監視・送信・死活確認の3ジョブについて、配備後の定期実行の成功とログ、死活ルールを確認します。確認の待ち時間は最長20分です。
+2. 監視・送信・死活確認の3ジョブについて、死活ルールと実行履歴、ログを最長20分待って確認します。各ジョブで、配備後かつ直近15分に開始した定期実行のうち、成功した実行と同じ実行名の正常ログが1件以上必要です。ログの到着が次の実行より遅れても照合できます。対象期間の実行に失敗がある場合や、直近15分に失敗ログが残っている場合は切り替えません。
 3. 既存の対象ルールを再照合し、標準メールへの紐付けを外します。対象を読み戻し、変更残が0件であることを確認して送信を有効にします。別の切替コマンドはありません。
 
 `status=applied`、`scheduled=true`、`delivery=live` を確認します。`alerts.changes` と `healthRoutesToDetach` は**適用前**の件数です。`deliveryVerified=false` は受信箱を検査していないことを表します。記録は同じ環境の `state/operations/` の `notification-deployment` です。確認後、[第09章](09-entra-api.md)へ進みます。

@@ -365,8 +365,8 @@ def guard_health_rules(ctx):
     return routed
 
 
-def _recent_execution(ctx, job_id, minute, since=None):
-    """進行中の次回実行を成功扱いせず、直近の完了分と定期実行枠を確認する。"""
+def _recent_executions(ctx, job_id, minute, since=None):
+    """配備後かつ直近15分に開始し、成功した定期実行を新しい順に返す。"""
     def execution_time(value):
         _require(isinstance(value, str) and re.fullmatch(
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:[0-5]\d)", value))
@@ -405,26 +405,31 @@ def _recent_execution(ctx, job_id, minute, since=None):
             raise OperationError("A recent notification execution did not succeed")
         end = execution_time(props.get("endTime"))
         _require(start <= end <= now)
-        completed.append((start, name, props.get("triggerType")))
+        trigger = props.get("triggerType")
+        # ジョブ定義の triggerType だけでは手動実行も混ざる。実行側に起動元がなければ
+        # CronJob の実行名に入る UTC の分と実際の開始時刻を突き合わせる。
+        if trigger is None:
+            slot = name.removeprefix(prefix)
+            _require(slot.isdigit() and int(slot) % 5 == minute and 0 <= int(start.timestamp() // 60) - int(slot) < 5)
+        else:
+            _require(trigger in ("Schedule", "Scheduled") and start.minute % 5 == minute)
+        completed.append((start, name))
     _require(completed and len(running) <= 1 and len({item[0] for item in completed}) == len(completed))
-    start, name, trigger = max(completed, key=lambda item: item[0])
-    _require(not running or (start < running[0] and running[0] > now - timedelta(minutes=5)))
-    # ジョブ定義の triggerType だけでは手動実行も混ざる。実行側に起動元がなければ
-    # CronJob の実行名に入る UTC の分と実際の開始時刻を突き合わせる。
-    if trigger is None:
-        slot = name.removeprefix(prefix)
-        _require(slot.isdigit() and int(slot) % 5 == minute and 0 <= int(start.timestamp() // 60) - int(slot) < 5)
-    else:
-        _require(trigger in ("Schedule", "Scheduled") and start.minute % 5 == minute)
-    return name
+    completed.sort(reverse=True)
+    _require(not running or (completed[0][0] < running[0] and running[0] > now - timedelta(minutes=5)))
+    return tuple(name for _, name in completed)
 
 
-def _verify_health_counts(ctx, workspace, source, container, execution):
-    # ARM の完了実行と同じ実行の正常ログだけを数える。別の成功や前回の試験で代用しない。
+def _verify_health_counts(ctx, workspace, source, container, executions):
+    # 次の定期実行が完了しても、取り込み待ちの正常ログを照合できるようにする。
+    # 失敗は実行名で絞らず、死活ルールと同じ15分間の全件を確認する。
+    matches = " or ".join(
+        f'(JobName =~ "{name}" or ContainerGroupName startswith "{name}-")' for name in executions
+    )
     query = "\n".join([
         source,
         f'| summarize Failed=countif(Log == "{container}:failed"),',
-        f'  Healthy=countif(Log == "{container}:healthy" and (JobName =~ "{execution}" or ContainerGroupName startswith "{execution}-"))',
+        f'  Healthy=countif(Log == "{container}:healthy" and ({matches}))',
     ])
     result = ctx.request("POST", workspace + "/query", "2017-10-01", body={"query": query})
     data = result["body"]
@@ -460,8 +465,8 @@ def verify_health(ctx, *, since=None):
             checks.append((job_id, minute, source, container))
         check_transition("live", jobs, stem=stem)
         for job_id, minute, source, container in checks:
-            execution = _recent_execution(ctx, job_id, minute, since)
-            _verify_health_counts(ctx, workspace, source, container, execution)
+            executions = _recent_executions(ctx, job_id, minute, since)
+            _verify_health_counts(ctx, workspace, source, container, executions)
     except (OperationError, cleanup.CleanupError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
         raise OperationError("Confirm all scheduled notification jobs, their health logs and independent alerts") from None
 

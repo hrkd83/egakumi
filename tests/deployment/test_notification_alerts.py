@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from deployment.helpers import notification_alerts as alerts
 from operations.common import OperationError
@@ -106,7 +107,7 @@ class Fixture:
 
 
 class HealthFixture(Fixture):
-    def __init__(self):
+    def __init__(self, *, at=None, history=(0,)):
         super().__init__()
         self.jobs, self.health, self.executions = {}, {}, {}
         self.transport = SimpleNamespace(request=self.execution_request)
@@ -150,16 +151,19 @@ class HealthFixture(Fixture):
                     "actions": {"actionGroups": []},
                 },
             }
-            now = datetime.now(timezone.utc)
-            minute = int(now.timestamp() // 60)
-            slot = minute - 1 - (minute - 1 - offset) % 5
-            start = datetime.fromtimestamp(slot * 60, tz=timezone.utc)
-            execution = f"{name}-{slot}"
-            self.executions[key] = {"value": [{
-                "id": job + "/executions/" + execution, "name": execution,
-                "properties": {"startTime": start.isoformat(), "endTime": (start + timedelta(seconds=30)).isoformat(),
-                               "status": "Succeeded"},
-            }]}
+            minute = int((at or datetime.now(timezone.utc)).timestamp() // 60)
+            latest = minute - 1 - (minute - 1 - offset) % 5
+            self.executions[key] = {"value": []}
+            for age in history:
+                slot = latest - age
+                start = datetime.fromtimestamp(slot * 60, tz=timezone.utc)
+                execution = f"{name}-{slot}"
+                self.executions[key]["value"].append({
+                    "id": job + "/executions/" + execution, "name": execution,
+                    "properties": {"startTime": start.isoformat(), "endTime": (start + timedelta(seconds=30)).isoformat(),
+                                   "status": "Succeeded"},
+                })
+        self.healthy_logs = {key: runs["value"][0]["name"] for key, runs in self.executions.items()}
 
     def verify_resource(self, path, api, *, expected_type):
         if expected_type == "Microsoft.App/jobs":
@@ -183,9 +187,11 @@ class HealthFixture(Fixture):
             query = body["query"]
             self.queries.append(query)
             key = "notify" if "notification-worker" in query else "watch" if "notification-watch" in query else "mail"
-            if self.executions[key]["value"][-1]["name"] not in query:
-                raise AssertionError("expected latest completed execution")
-            result = {"tables": [{"columns": [{"name": "Failed"}, {"name": "Healthy"}], "rows": [self.counts[key]]}]}
+            execution = self.healthy_logs[key]
+            failed, healthy = self.counts[key]
+            if f'JobName =~ "{execution}" or ContainerGroupName startswith "{execution}-"' not in query:
+                healthy = 0
+            result = {"tables": [{"columns": [{"name": "Failed"}, {"name": "Healthy"}], "rows": [[failed, healthy]]}]}
             if self.partial:
                 result["error"] = {"code": "PartialError"}
             return {"statusCode": 200, "body": result}
@@ -289,6 +295,51 @@ class IndependentHealthTests(unittest.TestCase):
             self.assertNotIn("project", query)
         self.assertFalse(ctx.writes)
 
+    def _scheduled_history(self):
+        at = datetime(2030, 1, 1, 12, 3, tzinfo=timezone.utc)
+        self.enterContext(patch.object(alerts, "datetime", wraps=datetime)).now.return_value = at
+        return HealthFixture(at=at, history=(0, 10, 5, 15)), at
+
+    def test_delayed_log_matches_an_earlier_completed_schedule_by_full_execution_name(self):
+        ctx, at = self._scheduled_history()
+        latest, earlier, previous, expired = ctx.executions["notify"]["value"]
+        job_id = latest["id"].split("/executions/")[0]
+        names = tuple(run["name"] for run in (latest, previous, earlier))
+        self.assertEqual(alerts._recent_executions(ctx, job_id, 0), names)
+        ctx.healthy_logs["notify"] = earlier["name"]
+        alerts.verify_health(ctx, since=at - timedelta(minutes=14))
+        query = ctx.queries[0]
+        self.assertIn(" or ".join(f'(JobName =~ "{name}" or ContainerGroupName startswith "{name}-")'
+                                for name in names), query)
+        self.assertNotIn(expired["name"], query)
+        self.assertIn('Failed=countif(Log == "notification-worker:failed"),', query)
+        ctx.counts["notify"] = [1, 1]
+        with self.assertRaises(OperationError):
+            alerts.verify_health(ctx)
+        self.assertFalse(ctx.writes)
+
+    def test_logs_outside_window_or_before_deployment_cannot_prove_health(self):
+        ctx, at = self._scheduled_history()
+        latest, earlier, _, expired = ctx.executions["notify"]["value"]
+        for name, minutes in ((expired["name"], 20), (earlier["name"], 10), (latest["name"][:-1], 14)):
+            with self.subTest(name=name):
+                ctx.healthy_logs["notify"] = name
+                with self.assertRaises(OperationError):
+                    alerts.verify_health(ctx, since=at - timedelta(minutes=minutes))
+                self.assertNotIn(f'JobName =~ "{name}"', ctx.queries[-1])
+        self.assertFalse(ctx.writes)
+
+    def test_one_healthy_run_cannot_hide_a_failed_or_manual_execution(self):
+        ctx, _ = self._scheduled_history()
+        latest, earlier, previous, _ = ctx.executions["notify"]["value"]
+        ctx.healthy_logs["notify"] = previous["name"]
+        for run, change in ((latest, {"status": "Failed"}), (latest, {"triggerType": "Manual"}),
+                            (earlier, {"triggerType": "Manual"}), (earlier, {"endTime": None})):
+            with self.subTest(run=run["name"], change=change), patch.dict(run["properties"], change):
+                with self.assertRaises(OperationError):
+                    alerts.verify_health(ctx)
+        self.assertFalse(ctx.queries or ctx.writes)
+
     def test_unsuccessful_execution_does_not_require_an_end_time(self):
         ctx = HealthFixture()
         record = ctx.executions["notify"]["value"][0]
@@ -299,7 +350,7 @@ class IndependentHealthTests(unittest.TestCase):
             with self.subTest(status=status):
                 props["status"] = status
                 with self.assertRaisesRegex(OperationError, "did not succeed"):
-                    alerts._recent_execution(ctx, job_id, 0)
+                    alerts._recent_executions(ctx, job_id, 0)
                 with self.assertRaises(OperationError):
                     alerts.verify_health(ctx)
         self.assertFalse(ctx.queries or ctx.writes)
@@ -318,15 +369,15 @@ class IndependentHealthTests(unittest.TestCase):
                     else:
                         props[key] = value
                     with self.assertRaises(OperationError):
-                        alerts._recent_execution(ctx, job_id, 0)
+                        alerts._recent_executions(ctx, job_id, 0)
         start = datetime.fromisoformat(original["startTime"])
         for end in (start - timedelta(seconds=1), datetime.now(timezone.utc) + timedelta(minutes=5)):
             with self.subTest(end=end):
                 record["properties"] = {**original, "endTime": end.isoformat()}
                 with self.assertRaises(OperationError):
-                    alerts._recent_execution(ctx, job_id, 0)
+                    alerts._recent_executions(ctx, job_id, 0)
         record["properties"] = {**original, "endTime": original["endTime"].replace("+00:00", ".1234567Z")}
-        self.assertEqual(alerts._recent_execution(ctx, job_id, 0), record["name"])
+        self.assertEqual(alerts._recent_executions(ctx, job_id, 0), (record["name"],))
         self.assertFalse(ctx.queries or ctx.writes)
 
     def test_execution_pages_must_stay_under_the_same_job(self):
