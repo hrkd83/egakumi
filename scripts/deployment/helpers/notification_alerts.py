@@ -188,6 +188,24 @@ def _group_id(ctx, suffix):
             + ctx.config["resourceStem"] + "-" + suffix)
 
 
+def _log_actions(props):
+    # Azure Monitor は空の actionGroups、または空の actions 自体を省略する。
+    # 明示的な null や不正な型、別の送信経路を空配列として扱わない。
+    actions = props.get("actions", {})
+    _require(isinstance(actions, dict))
+    groups = actions.get("actionGroups", [])
+    _require(isinstance(groups, list))
+    return {**actions, "actionGroups": groups}
+
+
+def _writable(body, kind):
+    result = monitoring._writable(body, kind)
+    if kind in ("log", "normal"):
+        props = result["properties"]
+        props["actions"] = _log_actions(props)
+    return result
+
+
 def _route(props, kind, group):
     """一つだけの既知の経路を対象にする。宛先・Webhook の追加は手動差分として止める。"""
     actions = props["actions"]
@@ -207,7 +225,7 @@ def _route(props, kind, group):
 
 def _desired(ctx, rule, body):
     _owned(ctx, body)
-    desired = monitoring._writable(body, rule.kind)
+    desired = _writable(body, rule.kind)
     props = desired["properties"]
     key, kind = rule.key, rule.kind
     group = _group_id(ctx, "cert" if kind == "normal" else "ops")
@@ -310,7 +328,7 @@ def _verify_health_rule(ctx, suffix, workspace, query, *, before=False):
     _owned(ctx, body)
     props = body["properties"]
     _same_scopes(props["scopes"], [workspace])
-    actions = props["actions"]
+    actions = _log_actions(props)
     groups = actions["actionGroups"]
     _require(all(not value for key, value in actions.items() if key not in ("actionGroups", "actionProperties")))
     if groups:
@@ -465,10 +483,11 @@ def _plan(ctx, *, foundation):
                       f"{ctx.config['resourceStem']}-{rule.key}")
             response = monitoring._read(ctx, target, api, kind)
             current = response["body"]
-            actions = current["properties"]["actions"]
+            before = _writable(current, rule.kind)
+            actions = before["properties"]["actions"]
             if actions if rule.kind == "metric" else actions["actionGroups"]:
                 attached.add("cert" if rule.kind == "normal" else "ops")
-            rows.append(_Change(rule, target, monitoring._writable(current, rule.kind),
+            rows.append(_Change(rule, target, before,
                                 _desired(ctx, rule, current), monitoring._etag(response)))
         # 新規構築はグループ不要。移行時だけ既存グループの所有と他の受信経路を確認する。
         for suffix in sorted(attached):
@@ -486,7 +505,7 @@ def _update(ctx, row):
     kind = row.rule.kind
     _, resource_type, api = _TYPES[kind]
     fresh = monitoring._read(ctx, row.target, api, resource_type)
-    _require(monitoring._writable(fresh["body"], kind) == row.before and monitoring._etag(fresh) == row.etag)
+    _require(_writable(fresh["body"], kind) == row.before and monitoring._etag(fresh) == row.etag)
     # Activity Log は PATCH がタグだけのため、既存設定を保持して PUT する。
     if kind == "activity":
         method, body = "PUT", row.after
@@ -505,7 +524,7 @@ def _update(ctx, row):
             break
         response = monitoring._read(ctx, row.target, api, resource_type, allow_pending=True)
         current = response["body"]
-        actual = monitoring._writable(current, kind)
+        actual = _writable(current, kind)
         confirmed = actual == row.after
         _require(confirmed or actual == row.before)
         if confirmed and current["properties"].get("provisioningState", "Succeeded") == "Succeeded":

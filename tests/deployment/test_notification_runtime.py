@@ -29,8 +29,9 @@ class NotificationRuntimeTests(unittest.TestCase):
         cls.modules = {r['name'].split('-notification-')[1].split("'")[0]: r
                        for r in cls.resources if r['type'] == 'Microsoft.Resources/deployments'}
         cls.job = cls.modules['job']['properties']['template']
-        cls.jobs = cls.job['resources']
-        cls.config = cls.jobs['job']['properties']['configuration']
+        cls.jobs = list(template_resources(cls.job))
+        cls.worker, = [r for r in cls.jobs if r['type'] == 'Microsoft.App/jobs']
+        cls.config = cls.worker['properties']['configuration']
 
     def phase(self, phase):
         reader = RuntimeExpression('[true()]', self.template['variables'])
@@ -45,13 +46,26 @@ class NotificationRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'notification phase'):
                 self.phase(reserved)
         self.assertEqual(self.phase('live'), self.resources)
-        self.assertEqual(set(self.modules), {'sender', 'network', 'job'})
+        self.assertEqual(set(self.modules), {'pull', 'sender', 'network', 'job'})
         self.assertEqual(self.template['parameters']['senderSubnetId'], {'type': 'string'})
         self.assertEqual(self.modules['sender']['properties']['parameters']['senderSubnetId']['value'],
                          "[parameters('senderSubnetId')]")
-        self.assertTrue(any('-notification-sender' in item for item in self.modules['job']['dependsOn']))
         with self.assertRaisesRegex(ValueError, 'notification phase'):
             self.phase('other')
+
+    def test_monitor_pull_grant_runs_in_parallel_with_sender_before_job(self):
+        pull, sender, job = (self.modules[name] for name in ('pull', 'sender', 'job'))
+        self.assertFalse(pull.get('dependsOn'))
+        self.assertFalse(any('-notification-pull' in item for item in sender.get('dependsOn', [])))
+        for module in (pull, sender):
+            self.assertTrue(any(module['name'][1:-1] in item for item in job['dependsOn']))
+        self.assertEqual(pull['resourceGroup'], "[parameters('serviceGroupName')]")
+        self.assertEqual(pull['resourceGroup'], job['resourceGroup'])
+        for key in ('stem', 'location', 'tags', 'registryName'):
+            self.assertEqual(pull['properties']['parameters'][key]['value'], f"[parameters('{key}')]")
+        identity = job['properties']['parameters']['pullIdentityId']['value']
+        self.assertIn(pull['name'][1:-1], identity)
+        self.assertIn('.outputs.pullIdentityId.value', identity)
 
     def test_service_names_are_stable_across_dns_validation_and_scoped_to_subscription(self):
         foundation = compile_bicep('infra/main.bicep')
@@ -110,7 +124,7 @@ class NotificationRuntimeTests(unittest.TestCase):
                          ('Schedule', 240, 0))
         self.assertEqual(config['scheduleTriggerConfig'],
                          {'cronExpression': '*/5 * * * *', 'parallelism': 1, 'replicaCompletionCount': 1})
-        container, = self.jobs['job']['properties']['template']['containers']
+        container, = self.worker['properties']['template']['containers']
         reader = RuntimeExpression('[true()]', self.job.get('variables', {}))
         targets = {'workspace': 'workspace-example', 'apimPremium': False}
         args = {'stem': 'sample', 'imageDigest': 'sha256:' + '0' * 64, 'registryServer': 'registry.example.com',
@@ -130,8 +144,9 @@ class NotificationRuntimeTests(unittest.TestCase):
         self.assertFalse({'NOTIFICATION_ACS_HOST', 'NOTIFICATION_RECIPIENTS'} & set(env))
 
     def test_state_identity_and_pull_identity_are_isolated(self):
-        self.assertEqual(self.jobs['container']['properties'], {'publicAccess': 'None'})
-        grant = self.jobs['stateGrant']
+        container, = [r for r in self.jobs if r['type'].endswith('/containers')]
+        self.assertEqual(container['properties'], {'publicAccess': 'None'})
+        grant, = [r for r in self.jobs if 'Microsoft.Storage/' in r.get('scope', '')]
         self.assertIn("'default', 'notifications'", grant['scope'])
         self.assertEqual(grant['properties']['roleDefinitionId'], "[variables('stateRoleId')]")
         self.assertEqual(self.job['variables']['stateRoleId'],
@@ -139,13 +154,35 @@ class NotificationRuntimeTests(unittest.TestCase):
                          "guid(resourceGroup().id, 'notification-outbox'))]")
         self.assertEqual(grant['properties']['principalId'], "[parameters('identity').principalId]")
         registry, = self.config['registries']
+        self.assertEqual(registry, {'server': "[parameters('registryServer')]", 'identity': "[parameters('pullIdentityId')]"})
+        assigned = self.worker['identity']['userAssignedIdentities']
+        self.assertEqual(set(assigned), {"[format('{0}', parameters('pullIdentityId'))]",
+                                         "[format('{0}', parameters('identity').id)]"})
         self.assertEqual(self.config['identitySettings'],
                          [{'identity': registry['identity'], 'lifecycle': 'None'},
                           {'identity': "[parameters('identity').id]", 'lifecycle': 'Main'}])
-        authorization = self.jobs['pullGrant']['properties']
+
+    def test_monitor_pull_grant_retains_identity_scope_and_repository(self):
+        pull = self.modules['pull']['properties']['template']
+        resources = pull['resources']
+        self.assertEqual({k for k, r in resources.items() if not r.get('existing')}, {'pull', 'pullGrant'})
+        self.assertEqual(resources['pull']['tags'], "[parameters('tags')]")
+        reader = RuntimeExpression('[true()]', pull['variables'], functions=pull['functions'])
+        args = {'stem': 'example', 'registryName': 'registryexample'}
+        self.assertEqual(reader.resolve(resources['pull']['name'], args), 'id-example-notify-pull')
+        self.assertEqual(reader.resolve(pull['outputs']['pullIdentityId']['value'], args),
+                         ('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-example-notify-pull'))
+        grant = resources['pullGrant']
+        self.assertEqual(reader.resolve(grant['scope'], args), ('Microsoft.ContainerRegistry/registries', 'registryexample'))
+        self.assertEqual(grant['dependsOn'], ['pull'])
+        sender = self.modules['sender']['properties']['template']
+        delivery, = [r['properties']['template'] for r in template_resources(sender)
+                     if r['type'] == 'Microsoft.Resources/deployments']
+        self.assertEqual(pull['variables']['repositoryReaderRole'], delivery['variables']['repositoryReaderRole'])
+        authorization = grant['properties']
+        self.assertIn("variables('repositoryReaderRole')", authorization['roleDefinitionId'])
         self.assertEqual(authorization['conditionVersion'], '2.0')
         self.assertIn("reference('pull'", authorization['principalId'])
-        reader = RuntimeExpression('[true()]', self.job.get('variables', {}), functions=self.job['functions'])
         condition = reader.resolve(authorization['condition'], {})
         self.assertEqual(condition.count('StringEqualsIgnoreCase'), 1)
         self.assertIn("StringEqualsIgnoreCase 'notification-worker'", condition)
@@ -168,8 +205,8 @@ class NotificationRuntimeTests(unittest.TestCase):
         bindings = list(template_resources(self.modules['network']['properties']['template']))
         self.assertEqual({r['scope'].split("'")[1] for r in bindings if r['type'].endswith('/roleAssignments')},
                          {'Microsoft.Network/applicationGateways', 'Microsoft.Network/azureFirewalls'})
-        self.assertIn('Microsoft.ApiManagement/service', self.jobs['apimMetrics']['scope'])
-        self.assertEqual(self.jobs['apimMetrics']['condition'], "[parameters('targets').apimPremium]")
+        apim, = [r for r in self.jobs if 'Microsoft.ApiManagement/service' in r.get('scope', '')]
+        self.assertEqual(apim['condition'], "[parameters('targets').apimPremium]")
         self.assertTrue(all(r.get('scope') for r in self.resources if r['type'].endswith('/roleAssignments')))
 
     def test_workspace_table_access_follows_the_active_queries(self):

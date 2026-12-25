@@ -60,7 +60,7 @@ def _resource_exists(transport, identifier, provider, version, region, expected_
     return True
 
 
-def _read_setting(transport, identifier):
+def _read_setting(transport, identifier, *, preserve_destination_type=False):
     response = transport.request("GET", identifier + "?api-version=" + API)
     _need(isinstance(response, dict) and response.get("statusCode") in (200, 404), "setting-unreadable")
     if response["statusCode"] == 404:
@@ -70,7 +70,10 @@ def _read_setting(transport, identifier):
     _need(isinstance(body, dict) and _same(body.get("id"), identifier)
           and _same(body.get("type"), "Microsoft.Insights/diagnosticSettings")
           and _same(body.get("name"), identifier.rsplit("/", 1)[-1]), "setting-identity")
-    return normalized_properties(body.get("properties"))
+    properties = normalized_properties(body.get("properties"))
+    if preserve_destination_type and body["properties"].get("logAnalyticsDestinationType") is not None:
+        properties["logAnalyticsDestinationType"] = body["properties"]["logAnalyticsDestinationType"]
+    return properties
 
 
 def _entries(value, kind):

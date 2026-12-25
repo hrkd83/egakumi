@@ -193,6 +193,37 @@ class HealthFixture(Fixture):
 
 
 class IndependentHealthTests(unittest.TestCase):
+    def test_empty_scheduled_actions_may_be_omitted_by_arm(self):
+        ctx = HealthFixture()
+        del ctx.health["watch"]["properties"]["actions"]
+        ctx.health["mail"]["properties"]["actions"] = {}
+        self.assertEqual(alerts.guard_health_rules(ctx), 0)
+        alerts.verify_health(ctx)
+        for value in (None, [], {"actionGroups": None}, {"customProperties": {"keep": "value"}}):
+            ctx.health["watch"]["properties"]["actions"] = value
+            with self.subTest(value=value), self.assertRaises(OperationError):
+                alerts.guard_health_rules(ctx)
+
+    def test_omitted_empty_log_routes_are_stable_after_patch(self):
+        ctx = Fixture()
+        request = ctx.request
+
+        def omit_empty(method, path, api, **kwargs):
+            response = request(method, path, api, **kwargs)
+            if method == "GET" and "scheduledQueryRules" in path:
+                props = response["body"]["properties"]
+                if props["actions"]["actionGroups"] == []:
+                    del props["actions"]["actionGroups"]
+                    if not props["actions"]:
+                        del props["actions"]
+            return response
+
+        ctx.request = omit_empty
+        alerts.apply(ctx, alerts.plan(ctx))
+        self.assertEqual(alerts.summary(alerts.plan(ctx))["changes"], 0)
+        props = ctx.by_key["public-tls-normal"]["properties"]
+        self.assertEqual(props["actions"]["actionProperties"], {"Email.Subject": "keep"})
+
     def test_existing_health_rules_require_owned_unchanged_routes_and_definitions(self):
         for case in ("current", "legacy", "other", "foreign", "subject", "query", "target", "extra", "group"):
             with self.subTest(case=case):
