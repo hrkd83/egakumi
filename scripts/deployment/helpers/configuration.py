@@ -340,8 +340,8 @@ def _host(value: Any, path: str) -> str:
     return value
 
 
-NOTIFICATION_SENDER_PHASES = ("probe", "standby", "live")
-NOTIFICATION_PHASES = ("prepare", "link", "job", *NOTIFICATION_SENDER_PHASES)
+NOTIFICATION_SENDER_PHASES = ("live",)
+NOTIFICATION_PHASES = ("prepare", "link", *NOTIFICATION_SENDER_PHASES)
 _MAIL_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _MAIL_RECIPIENT = re.compile(
     rf"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@{_MAIL_LABEL}(?:\.{_MAIL_LABEL})+",
@@ -367,7 +367,7 @@ def _operator_email_addresses(value: Any, *, notification_sender: bool) -> None:
 
 
 def _notification_settings(monitoring, hosts):
-    """Validate staged preparation without disabling the standard email groups."""
+    """Validate the DNS, link and live notification inputs."""
     path = "monitoring.notificationSettings"
     if "notificationSettings" not in monitoring:
         return
@@ -375,7 +375,7 @@ def _notification_settings(monitoring, hosts):
         "phase", "dataLocation", "domainName", "senderUsername", "imageDigest",
     })
     phase = _choice(settings.get("phase"), path + ".phase", NOTIFICATION_PHASES)
-    if phase in ("job", "live") and not monitoring.get("enableLogAlerts"):
+    if phase == "live" and not monitoring.get("enableLogAlerts"):
         _fail(path, "notification jobs require log monitoring")
     _string(settings.get("dataLocation"), path + ".dataLocation", maximum=64)
     address = _host(settings.get("domainName"), path + ".domainName")
@@ -384,7 +384,7 @@ def _notification_settings(monitoring, hosts):
     settings["domainName"] = address
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", _string(settings.get("senderUsername", "DoNotReply"), path)):
         _fail(path + ".senderUsername", "use a single verified sender name")
-    if phase in ("job", "probe", "standby", "live") or "imageDigest" in settings:
+    if phase == "live" or "imageDigest" in settings:
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings.get("imageDigest"), path + ".imageDigest")):
             _fail(path + ".imageDigest", "select an immutable reviewed worker image")
 

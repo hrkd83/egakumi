@@ -16,32 +16,18 @@ param registryServer string
 param registryName string
 param storageAccountName string
 param targets object
-param senderSubnetId string = ''
+param senderSubnetId string
 
-var phase = contains(['job', 'probe', 'standby', 'live'], settings.phase)
-  ? settings.phase
-  : fail('A valid notification phase is required.')
-var jobPhase = contains(['job', 'live'], phase)
-var senderPhase = contains(['probe', 'standby', 'live'], phase)
+var live = settings.phase == 'live' ? true : fail('A live notification phase is required.')
 var jobName = 'job-${stem}-notify'
 
-resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (jobPhase) {
+resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (live) {
   name: 'id-${stem}-notify'
   location: location
   tags: tags
 }
 
-module delivery 'notification-delivery.bicep' = if (jobPhase || senderPhase) {
-  name: '${stem}-notification-delivery'
-  params: {
-    stem: stem
-    tags: tags
-    contact: contact
-  }
-}
-
-// 試験は専用の手動ジョブで固定メッセージだけを登録する。監視 ID とログ権限は不要。
-module sender 'notification-sender.bicep' = if (senderPhase) {
+module sender 'notification-sender.bicep' = if (live) {
   name: '${stem}-notification-sender'
   params: {
     stem: stem
@@ -56,7 +42,7 @@ module sender 'notification-sender.bicep' = if (senderPhase) {
     settings: settings
     contact: contact
   }
-  dependsOn: [delivery, caller]
+  dependsOn: [caller]
 }
 
 // データの読み取りはジョブが集計するテーブルだけに限定する。死活判定の実行 ID は分離する。
@@ -68,9 +54,10 @@ var jobTables = concat([
   'AzureActivity', 'AzureMetrics', 'ApiManagementGatewayLogs', 'ContainerAppConsoleLogs', 'StorageBlobLogs'
   'AppRequests', 'AppDependencies', 'AppExceptions', 'AppTraces', 'AppEvents'
   'AppMetrics', 'AppPageViews', 'AppBrowserTimings', 'AppAvailabilityResults'
-], empty(targets.?payloadEventHub) ? [] : ['AGWAccessLogs', 'AZMSArchiveLogs'])
+], empty(targets.?payloadEventHub) ? [] : ['AGWAccessLogs', 'AZMSArchiveLogs'],
+  empty(targets.?firewallEnvironment) ? [] : ['ContainerAppSystemLogs'])
 var tableConditions = map(jobTables, table => '@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'${table}\'')
-resource jobLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (jobPhase) {
+resource jobLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
   name: guid(workspace.id, caller!.id, readerRoleId)
   properties: {
@@ -82,7 +69,29 @@ resource jobLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (jobP
   }
 }
 
-resource billing 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (jobPhase) {
+// 24時間の取り込み量は、本文を含むテーブルを読まずにワークスペースのアラート結果から判定する。
+resource alertsRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (live) {
+  name: guid(resourceGroup().id, 'notification-alert-reader')
+  properties: {
+    roleName: 'Notification alert reader ${resourceGroup().name}'
+    description: 'Read Azure Monitor alert instances scoped to the monitored workspace.'
+    type: 'CustomRole'
+    assignableScopes: [resourceGroup().id]
+    permissions: [{ actions: ['Microsoft.AlertsManagement/alerts/read'] }]
+  }
+}
+
+resource alertsGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
+  scope: workspace
+  name: guid(workspace.id, caller!.id, alertsRole!.id)
+  properties: {
+    principalId: caller!.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: alertsRole!.id
+  }
+}
+
+resource billing 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (live) {
   name: guid(resourceGroup().id, 'notification-billing-reader')
   properties: {
     roleName: 'Notification daily cap reader ${resourceGroup().name}'
@@ -95,7 +104,7 @@ resource billing 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (jobP
 resource component 'Microsoft.Insights/components@2020-02-02' existing = {
   name: last(split(targets.appi, '/'))
 }
-resource billingGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (jobPhase) {
+resource billingGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: component
   name: guid(component.id, caller!.id, billing!.id)
   properties: {
@@ -105,7 +114,7 @@ resource billingGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if 
   }
 }
 
-resource metrics 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (jobPhase) {
+resource metrics 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (live) {
   name: guid(resourceGroup().id, 'notification-metric-reader')
   properties: {
     roleName: 'Notification metric reader ${resourceGroup().name}'
@@ -120,11 +129,11 @@ resource metrics 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (jobP
   }
 }
 var metricGrant = {
-  principalId: jobPhase ? caller!.properties.principalId : ''
+  principalId: live ? caller!.properties.principalId : ''
   principalType: 'ServicePrincipal'
   roleDefinitionId: metrics!.id
 }
-resource workspaceMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (jobPhase) {
+resource workspaceMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
   name: guid(workspace.id, caller!.id, metrics!.id)
   properties: metricGrant
@@ -133,13 +142,13 @@ var auditAccounts = concat([targets.auditPlatform, targets.auditDocument], targe
 resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2025-01-01' existing = [for account in auditAccounts: {
   name: '${split(account, '/')[8]}/default'
 }]
-resource storageMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (account, i) in auditAccounts: if (jobPhase) {
+resource storageMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (account, i) in auditAccounts: if (live) {
   scope: blobs[i]
   name: guid(blobs[i].id, caller!.id, metrics!.id)
   properties: metricGrant
 }]
 
-module network 'notification-network-metrics.bicep' = if (jobPhase) {
+module network 'notification-network-metrics.bicep' = if (live) {
   scope: resourceGroup(networkGroupName)
   name: '${stem}-notification-network'
   params: {
@@ -150,7 +159,7 @@ module network 'notification-network-metrics.bicep' = if (jobPhase) {
   }
 }
 
-module worker 'notification-job.bicep' = if (jobPhase) {
+module worker 'notification-job.bicep' = if (live) {
   scope: resourceGroup(serviceGroupName)
   name: '${stem}-notification-job'
   params: {
@@ -166,18 +175,17 @@ module worker 'notification-job.bicep' = if (jobPhase) {
     monitoringGroupName: resourceGroup().name
     identity: {
       id: caller!.id
-      clientId: jobPhase ? caller!.properties.clientId : ''
+      clientId: live ? caller!.properties.clientId : ''
       principalId: metricGrant.principalId
     }
     metricRoleId: metrics!.id
     targets: targets
-    imageDigest: settings.?imageDigest ?? ''
-    live: phase == 'live'
+    imageDigest: settings.imageDigest
   }
-  dependsOn: [delivery, sender, jobLogs, network, billingGrant, workspaceMetrics, storageMetrics]
+  dependsOn: [sender, jobLogs, network, alertsGrant, billingGrant, workspaceMetrics, storageMetrics]
 }
 
-// 未受信も検知する。スケジュール停止やイメージ取得失敗でもジョブ自身に通知を依存させない。
+// 死活判定を Azure Monitor にも記録する。通知ジョブが停止した場合のメールは別の監視ジョブが送信する。
 var healthQuery = join([
   'ContainerAppConsoleLogs'
   '| where TimeGenerated > ago(15m) and _ResourceId =~ "${environmentId}"'
@@ -186,7 +194,7 @@ var healthQuery = join([
   '| where Failed > 0 or Healthy == 0'
 ], '\n')
 
-resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (jobPhase) {
+resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (live) {
   name: 'la-${stem}-notification-health'
   location: location
   kind: 'LogAlert'
@@ -210,15 +218,12 @@ resource health 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (jobPha
         failingPeriods: { numberOfEvaluationPeriods: 1, minFailingPeriodsToAlert: 1 }
       }]
     }
-    actions: {
-      actionGroups: [resourceId('Microsoft.Insights/actionGroups', 'ag-${stem}-notification-health')]
-      actionProperties: { 'Email.Subject': '[通知基盤] ${stem} / 通知ジョブの実行状況' }
-    }
+    actions: { actionGroups: [] }
   }
   dependsOn: [worker]
 }
 
-resource healthLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (jobPhase) {
+resource healthLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
   name: guid(workspace.id, health!.id, readerRoleId)
   properties: {

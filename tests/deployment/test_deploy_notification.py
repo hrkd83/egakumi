@@ -1,4 +1,4 @@
-"""第08章の個別配備、試験用資源、通知切替を合成環境で確認する。"""
+"""第08章の個別配備、通知の一括切替を合成環境で確認する。"""
 import io
 import json
 import unittest
@@ -8,13 +8,13 @@ from unittest.mock import MagicMock, Mock, patch
 
 from deployment import deploy_notification as deploy
 from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS
-from tests.deployment.test_notification_preflight import STEM, mail, monitor, registration
+from tests.deployment.test_notification_preflight import STEM, REGULAR, job, mail, monitor
 from tests.support.bicep_helpers import compile_bicep
 
 DIGEST = "sha256:" + "a" * 64
 
 
-def fixture(phase="probe"):
+def fixture(phase="live"):
     groups = ("id", "nw", "monitor", "svc", "maint")
     settings = {"phase": phase, "imageDigest": DIGEST, "domainName": "alerts.example.com", "dataLocation": "Japan"}
     config = {
@@ -68,14 +68,11 @@ def fixture(phase="probe"):
     return ctx
 
 
-def active(phase):
-    jobs = {"mail": mail(phase == "probe", trigger="Schedule" if phase == "live" else "Manual")}
-    if phase == "probe":
-        jobs["probe"] = registration()
-    if phase == "live":
-        jobs["notify"] = monitor("monitor")
-    for job in jobs.values():
-        job["template"]["containers"][0]["image"] = "acrtestegakumi.azurecr.io/notification-worker@" + DIGEST
+def active():
+    jobs = {"mail": mail(trigger="Schedule"), "notify": monitor("monitor"),
+            "watch": job("notification-watch", "Schedule", MODE="watch", ENABLED="true", OUTBOX_URL=REGULAR)}
+    for item in jobs.values():
+        item["template"]["containers"][0]["image"] = "acrtestegakumi.azurecr.io/notification-worker@" + DIGEST
     return jobs
 
 
@@ -115,39 +112,95 @@ class NotificationDeploymentTests(unittest.TestCase):
                 deploy._foundation(ctx)
             ctx.request.assert_not_called()
 
-    def test_stage_order_and_queue_image_are_verified_after_individual_deployment(self):
-        for stage, prior in (("probe", {}), ("standby", active("probe")), ("live", active("standby"))):
-            ctx = fixture(stage)
-            steps = [self.fw, None] if stage == "probe" else [None]
-            with self.subTest(stage=stage), patch.object(deploy.notification_preflight, "verify",
-                    side_effect=[(prior, []), (active(stage), [])]), patch.object(deploy, "_guard_existing"), \
-                    patch.object(deploy, "_check_executions"), patch.object(deploy, "_template"), \
-                    patch.object(deploy.notification_preflight, "verify_probe_access") as trial, \
-                    patch.object(deploy.notification_network, "plan", side_effect=steps), \
-                    patch.object(deploy, "_deploy") as apply, patch.object(deploy, "_alerts") as switch:
-                result = deploy._runtime(ctx, SimpleNamespace(execute=True), stage)
-                modules = ["acs", "workloads"] if stage == "probe" else ["workloads"]
-                self.assertEqual([call.args[1] for call in apply.call_args_list], modules)
-                self.assertEqual(result, {"action": stage, "modules": modules, "deletions": 0,
-                                          "probeResources": stage == "probe", "scheduled": stage == "live"})
-                switch.assert_not_called()
-                self.assertEqual(trial.call_count, int(stage == "probe"))
-        jobs = active("standby")
-        jobs["mail"]["template"]["containers"][0]["image"] += "a"
-        with self.assertRaises(deploy.notification_preflight.NotificationConflict):
-            deploy.notification_preflight.deployed("standby", jobs, stem=STEM, digest=DIGEST)
+    def test_one_execution_releases_delivery_only_after_health_and_full_readback(self):
+        for case in ("plan", "paused", "new", "resume", "health", "drift", "partial", "rerouted", "network"):
+            ctx = fixture()
+            before = active() if case in ("paused", "resume") else {}
+            steps = []
+            def apply(*args):
+                steps.append(args[1])
+                if args[1] == "workloads":
+                    self.assertTrue(args[2]["settings"]["holdDelivery"])
+            def gate(*args, release=False, allow_legacy=False):
+                if release:
+                    steps.append("release")
+                    return "live"
+                return "paused"
+            def health(*args):
+                steps.append("health")
+                if case == "health":
+                    raise deploy.OperationError("health")
+            def switch(*args):
+                steps.append("detach")
+                if case == "drift":
+                    raise deploy.OperationError("drift")
+            net = [None, None] if before else [self.fw, self.fw if case == "network" else None, None]
+            counts = [{"targeted": 2, "changes": 2}, {"targeted": 2, "changes": int(case == "partial")}]
+            if case == "paused":
+                counts[0]["changes"] = 0
+            routes = [1, 1, int(case == "rerouted")] if case in ("resume", "rerouted") else [0, 0, 0]
+            with (self.subTest(case=case), patch.object(deploy, "_guard_existing"),
+                  patch.object(deploy, "_check_executions"), patch.object(deploy, "_template"),
+                  patch.object(deploy.notification_preflight, "verify", side_effect=[(before, []), (active(), [])]),
+                  patch.object(deploy.notification_network, "plan", side_effect=net),
+                  patch.object(deploy, "_deploy", side_effect=apply),
+                  patch.object(deploy, "_wait_healthy", side_effect=health),
+                  patch.object(deploy, "_delivery_gate", side_effect=gate),
+                  patch.object(deploy.notification_alerts, "guard_health_rules", side_effect=routes),
+                  patch.object(deploy.notification_alerts, "plan"),
+                  patch.object(deploy.notification_alerts, "summary", side_effect=counts),
+                  patch.object(deploy.notification_alerts, "apply", side_effect=switch)):
+                if case in ("new", "resume", "plan", "paused"):
+                    execute = case in ("new", "resume")
+                    result = deploy._runtime(ctx, SimpleNamespace(execute=execute), "live")
+                    self.assertFalse(result["deliveryVerified"])
+                    self.assertEqual(result["deletions"], 0)
+                    self.assertEqual(result["delivery"], {"paused": "paused", "plan": "unconfigured"}.get(case, "live"))
+                    self.assertEqual(result["scheduled"], case != "plan")
+                    self.assertEqual(result["healthRoutesToDetach"], int(case == "resume"))
+                    expected = result["modules"] + ["health", "detach", "release"] if execute else []
+                    self.assertEqual(steps, expected)
+                else:
+                    with self.assertRaises(deploy.OperationError):
+                        deploy._runtime(ctx, SimpleNamespace(execute=True), "live")
+                    self.assertNotIn("release", steps)
+                    if case in ("health", "network"):
+                        self.assertNotIn("detach", steps)
+                    if case == "network":
+                        self.assertEqual(steps, ["acs"])
 
-    def test_plan_does_not_put_or_start_jobs_and_missing_rule_stops_grants(self):
-        with patch.object(deploy.notification_preflight, "verify", return_value=({}, [])), \
-                patch.object(deploy, "_guard_existing"), patch.object(deploy, "_template"), \
-                patch.object(deploy.notification_network, "plan", return_value=self.fw), \
-                patch.object(deploy, "_deploy") as apply:
-            deploy._runtime(self.ctx, SimpleNamespace(execute=False), "probe")
-            apply.assert_not_called()
-            self.assertTrue(all(c.args[0] == "GET" for c in self.ctx.request.call_args_list))
+    def test_metadata_release_preserves_private_scope_and_checks_readback(self):
+        for case in ("ok", "unverified", "public", "stale"):
+            calls = []
+            def request(method, path, api, **kwargs):
+                calls.append(method)
+                if method == "PATCH":
+                    self.assertEqual(kwargs["headers"], {"If-Match": "tag"})
+                    self.assertEqual(kwargs["body"], {"properties": {"metadata": {"delivery": "live"}}})
+                    return {"statusCode": 200}
+                mode = "live" if case == "ok" and len(calls) == 3 else "paused"
+                props = {"metadata": {"delivery": mode}, "publicAccess": "None" if case != "public" else "Blob"}
+                if case == "unverified":
+                    props["metadata"]["other"] = "unowned"
+                return {"statusCode": 200, "body": {"id": path, "etag": "tag", "properties": props}}
+            self.ctx.request.side_effect = request
+            if case == "ok":
+                self.assertEqual(deploy._delivery_gate(self.ctx, release=True), "live")
+                self.assertEqual(calls, ["GET", "PATCH", "GET"])
+            else:
+                with self.assertRaises(deploy.OperationError):
+                    deploy._delivery_gate(self.ctx, release=True)
+                self.assertEqual(calls.count("PATCH"), int(case == "stale"))
+
+    def test_legacy_container_requires_paused_deployment_before_release(self):
+        def read(method, path, api):
+            self.assertEqual(method, "GET")
+            return {"statusCode": 200, "body": {"id": path, "properties": {"publicAccess": "None"}}}
+        self.ctx.request.side_effect = read
+        self.assertEqual(deploy._delivery_gate(self.ctx, allow_legacy=True), "legacy")
+        for release in (False, True):
             with self.assertRaises(deploy.OperationError):
-                deploy._runtime(self.ctx, SimpleNamespace(execute=True), "probe")
-            self.assertEqual([c.args[1] for c in apply.call_args_list], ["acs"])
+                deploy._delivery_gate(self.ctx, release=release)
 
     def test_active_or_unrecognized_execution_blocks_queue_change(self):
         def history(transport, scope, kind):
@@ -155,9 +208,9 @@ class NotificationDeploymentTests(unittest.TestCase):
         with patch.object(deploy.cleanup, "_notification_collection", side_effect=history):
             for status in ("Running", "Pending", "Unknown"):
                 with self.assertRaises(deploy.OperationError):
-                    deploy._check_executions(self.ctx, active("probe"))
+                    deploy._check_executions(self.ctx, active())
             status = "Succeeded"
-            deploy._check_executions(self.ctx, active("probe"))
+            deploy._check_executions(self.ctx, active())
 
     def test_pull_identity_uses_the_tags_of_its_own_bicep_module(self):
         def existing(transport, path, kind):
@@ -220,14 +273,14 @@ class NotificationDeploymentTests(unittest.TestCase):
         def check(*args, **kwargs):
             lock.__enter__.assert_called_once()
             lock.__exit__.assert_not_called()
-            return {"action": "probe"}
+            return {"action": "live"}
         self.ctx.record.side_effect = check
         with patch.object(deploy.OperationContext, "load", return_value=self.ctx) as load, \
                 patch.object(deploy, "_runtime", side_effect=check):
-            self.assertEqual(self.cli(), (0, {"action": "probe", "status": "planned"}))
+            self.assertEqual(self.cli(), (0, {"action": "live", "status": "planned"}))
             self.assertEqual(load.call_count, 2)
         lock.__exit__.assert_called_once()
-        changed = fixture("live")
+        changed = fixture("link")
         with patch.object(deploy.OperationContext, "load", side_effect=[self.ctx, changed]):
             self.assertEqual(self.cli("--execute")[0], 1)
             changed.verify_resource.assert_not_called()
@@ -238,36 +291,8 @@ class NotificationDeploymentTests(unittest.TestCase):
             self.assertEqual(self.cli(), (1, {"status": "failed", "requiredChapter": "05"}))
         self.ctx.request.assert_not_called()
 
-    def test_routing_requires_live_and_explicit_delivery_confirmation(self):
-        ctx = fixture("live")
-        with patch.object(deploy.OperationContext, "load", return_value=ctx), \
-                patch.object(deploy.notification_preflight, "verify", return_value=(active("live"), [])), \
-                patch.object(deploy.notification_alerts, "plan"), \
-                patch.object(deploy.notification_alerts, "summary", return_value={"targeted": 1, "changes": 0}), \
-                patch.object(deploy.notification_alerts, "verify_health") as health, \
-                patch.object(deploy.notification_alerts, "apply") as apply:
-            self.assertEqual(self.cli("--switch-alerts", "--execute")[0], 1)
-            self.assertEqual(self.cli("--switch-alerts", "--restore-alerts")[0], 1)
-            self.assertEqual(self.cli("--confirm-health")[0], 1)
-            self.assertEqual(self.cli("--switch-alerts")[0], 0)
-            apply.assert_not_called()
-            health.assert_not_called()
-            self.assertEqual(self.cli("--switch-alerts", "--execute", "--confirm-health")[0], 0)
-            health.assert_called_once_with(ctx)
-            apply.assert_called_once()
-            ctx.config["monitoring"]["notificationSettings"]["phase"] = "standby"
-            self.assertEqual(self.cli("--switch-alerts")[0], 1)
-
-    def test_restore_does_not_depend_on_the_new_jobs_or_their_health(self):
-        with patch.object(deploy.OperationContext, "load", return_value=fixture("live")), \
-                patch.object(deploy.notification_preflight, "verify") as jobs, \
-                patch.object(deploy.notification_alerts, "plan"), \
-                patch.object(deploy.notification_alerts, "summary", side_effect=[
-                    {"targeted": 2, "changes": 2}, {"targeted": 2, "changes": 0}]), \
-                patch.object(deploy.notification_alerts, "verify_health") as health, \
-                patch.object(deploy.notification_alerts, "apply") as apply:
-            code, result = self.cli("--restore-alerts", "--execute")
-            self.assertEqual((code, result["action"]), (0, "restore"))
-            jobs.assert_not_called()
-            health.assert_not_called()
-            apply.assert_called_once()
+    def test_linked_domain_alone_does_not_authorize_delivery(self):
+        with patch.object(deploy.OperationContext, "load", return_value=fixture("link")), \
+                patch.object(deploy, "_runtime") as runtime:
+            self.assertEqual(self.cli("--execute")[0], 1)
+            runtime.assert_not_called()

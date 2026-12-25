@@ -7,8 +7,6 @@ param ingressMonitoringPlan object
 param l7IngressSecret string
 @secure()
 param firewallRootCaData string
-@secure()
-param monitoringContact object
 
 module certificateReader 'application-gateway-certificate-access.bicep' = {
   name: '${gatewayPlan.resourceStem}-public-certificate-reader'
@@ -78,14 +76,13 @@ module monitoringBindings '../monitoring/monitoring-bindings.bicep' = {
     networkResourceIds: ingressMonitoringPlan.networkResourceIds
     resourceGroupIds: ingressMonitoringPlan.resourceGroupIds
     enableLogAlerts: ingressMonitoringPlan.enableLogAlerts
-    notificationLive: ingressMonitoringPlan.?notificationLive ?? false
+    existingAlertRoutes: ingressMonitoringPlan.?existingAlertRoutes ?? []
     apimSkuName: ingressMonitoringPlan.apimSkuName
     appInsightsIngestionWarningGb: ingressMonitoringPlan.appInsightsIngestionWarningGb
     telemetryPublisherPrincipalIds: ingressMonitoringPlan.telemetryPublisherPrincipalIds
     certificateMonitoring: ingressMonitoringPlan.certificateMonitoring
     payloadAuditMonitoring: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
     appGatewayId: gateway.outputs.applicationGateway.id
-    operatorEmailAddresses: monitoringContact.operatorEmailAddresses
   }
 }
 

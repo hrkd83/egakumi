@@ -82,7 +82,7 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ### 日本語の監視メールの構築入力を設定する
 
-新規構築では日本語の監視通知を準備します。言語の選択は不要です。`monitoring.operatorEmailAddresses` に、試験メールと定期配信の受信に合意した宛先を設定します。日本語メールは先頭の宛先がTo、2件目以降がBccです。`probe`、`standby`、`live` では[宛先の入力条件](../reference/configuration/parameters.md#notification-addresses)に従い、ToとBccの合計を50件以下にします。Azure Monitorの標準メールは、[定期配信を検証した後の切替](08-notification-delivery.md#notification-switch)まで維持します。通知ジョブの死活監視には切替後も標準メールを使います。
+新規構築では日本語の監視通知を準備します。`monitoring.operatorEmailAddresses` に、受信に合意した宛先を設定します。先頭の宛先がTo、2件目以降がBccです。[宛先の入力条件](../reference/configuration/parameters.md#notification-addresses)に従い、ToとBccの合計を50件以下にします。証明書日報や通知ジョブの死活監視を含め、日本語メールの宛先は共通です。
 
 **新規構築**では `monitoring.notificationSettings` の3項目を確認します。`phase` は初期値の `prepare` のままにし、`dataLocation` は両サービス共通の保管地域に設定します。`domainName` の[架空例](../reference/configuration/parameters.md#通知用の公開例)を第02章で決めた送信ドメインに置き換えます。通知用の2つのサービス名は[Bicepが自動生成](../reference/configuration/parameters.md#通知用のサービス名)するため、入力は不要です。
 
@@ -92,20 +92,18 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 - 通知用資源が未作成なら、旧設定の `monitoring.japaneseNotificationsEnabled` と `notificationSettings` 内の `emailServiceName`、`communicationServiceName` が残っていれば削除し、上記3項目と `network.subnetPrefixes.mail` を設定します。`monitoring.notificationSettings` を省略した既存環境では、再配備しても通知用資源を追加しません。
 - 手動で命名した通知用資源がある場合、自動生成名への移行は行われません。送信ドメインの重複登録を防ぐため、既存の名前とリンク先を確認し、移行方法を決めてから入力を変更します。
-- 専用ACSにリンク済みで、これから試験に進む場合は、`phase` を `link` のままにし、[既存環境の送信経路を確認](#notification-existing-network)します。
+- 専用ACSにリンク済みで、これから定期配信を開始する場合は、`phase` を `link` のままにし、[既存環境の送信経路を確認](#notification-existing-network)します。
 
 | 項目 | 設定する値 |
 | --- | --- |
-| `phase` | `prepare` で送信ドメインを作成し、[第07章](07-notification-dns.md)でDNSを検証する。[第08章](08-notification-delivery.md)で `link` により専用ACSに接続し、`probe` で試験メール1通の受信を確認する。`standby` で手動待機し、アプリの受入確認後に `live` で定期配信を始める。動作確認後に標準通知を切り替える。初回構築では `job` を挟まない |
+| `phase` | `prepare` で送信ドメインを作成し、[第07章](07-notification-dns.md)でDNSを検証する。[第08章](08-notification-delivery.md)で `link` により専用ACSに接続し、`live` の個別配備1回で日本語の定期配信を開始して既存の標準メール経路を解除する |
 | `dataLocation` | 両サービスで共通のデータ保管地域 |
 | `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
-| `imageDigest` | `job`、`probe`、`standby`、`live` で必須。非公開ACRの `notification-worker` と照合したイメージのダイジェストを指定する |
+| `imageDigest` | `live` で必須。非公開ACRの `notification-worker` と照合したイメージのダイジェストを指定する |
 
 送信名は `senderUsername` を省略すると `DoNotReply` になります。公開ひな型3種では[共通設定](../../infra/config/capacity/azure-monitor.json)で `monitoring.enableLogAlerts=true` が適用されます。params への追記は不要です。
 
-既存の基盤でログ監視が無効な場合は、現在の段階（手動待機中なら `standby`）を維持し、ログ監視を有効にして[第05章の基盤更新](05-build-infra.md#notification-foundation)を行います。[8-5](08-notification-delivery.md#notification-live)で `live` に変更する前に、`state/latest.json` の `outputs.ingressMonitoringPlan.enableLogAlerts` が `true` であることを確認します。
-
-`job` は送信を伴わない独立した試行です。ログ監視を有効にし、専用ACSへのリンクを確認した環境で使います。試行の監視ジョブが残っている間は、[配備前の検査](../../scripts/deployment/helpers/notification_preflight.py)が `probe` への移行を拒否します。送信環境を作成した後も `job` には戻しません。
+既存の基盤でログ監視が無効な場合は、ログ監視を有効にして[第05章の基盤更新](05-build-infra.md#notification-foundation)を行います。[第08章](08-notification-delivery.md)で `live` に変更する前に、`state/latest.json` の `outputs.ingressMonitoringPlan.enableLogAlerts` が `true` であることを確認します。
 
 <a id="notification-existing-network"></a>
 
@@ -113,7 +111,7 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 1. AzureでVNetの全アドレス空間と既存の全サブネットの名前・アドレス範囲を確認し、保護された入力と照合します。入力で省略していた自動割り当て分も確認します。
 2. `NotificationSenderSubnet` が既にあれば、同じ `/27` を `network.subnetPrefixes.mail` に固定します。ない場合だけVNet内の未使用の `/27` を指定します。[第05章の入力検査](05-build-infra.md)で、既存のアドレスがすべてAzureの現状と一致することを確認します。新規用の空きがない、または既存の割り当てが変わる場合は、配備を止めてIP計画を確認します。
-3. 専用ACSにリンク済みで試験前なら `phase` は `link` を維持します。送信経路や基盤の引き渡し情報 `notificationPlan` が不足していれば、[第05章の既存環境の更新](05-build-infra.md#notification-foundation)に進みます。検証済みのDNS、リンク、取り込み済みの同じイメージは照合して再利用します。既に送信ジョブがある場合は、稼働中の段階を維持します。
+3. 専用ACSにリンク済みで定期配信前なら `phase` は `link` を維持します。送信経路や基盤の引き渡し情報 `notificationPlan` が不足していれば、[第05章の既存環境の更新](05-build-infra.md#notification-foundation)に進みます。検証済みのDNS、リンク、取り込み済みの同じイメージは照合して再利用します。既に送信ジョブがある場合は、稼働中の段階を維持します。
 
 各段階で入力を変更したら、次節の検査を実行します。
 

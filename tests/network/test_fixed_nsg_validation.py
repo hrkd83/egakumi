@@ -849,10 +849,10 @@ class FixedNsgValidationTests(unittest.TestCase):
         environment = next(key for key in fixture.resources
                            if '/managedEnvironments/' in key and key.endswith('-mail'))
         del fixture.resources[environment]
-        for phase in ('prepare', 'link', 'job', 'probe', 'standby', 'live'):
+        for phase in ('prepare', 'link', 'live'):
             config['monitoring'] = {'notificationSettings': {'phase': phase}}
             with self.subTest(phase=phase):
-                if phase in ('prepare', 'link', 'job'):
+                if phase in ('prepare', 'link'):
                     nsg.verify_fixed_nsg_after_deployment(config, fixture)
                 else:
                     with self.assertRaises(nsg.FixedNsgError):

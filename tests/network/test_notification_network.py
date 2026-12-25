@@ -41,7 +41,7 @@ class MailPlanTests(unittest.TestCase):
         old = normalize_configuration(load_documents(options, params), teardown=True)
         self.assertEqual(old["network"]["subnetPrefixes"], legacy)
         params["network"]["subnetPrefixes"]["mail"] = prefix
-        for phase in ("prepare", "link", "job", "probe", "standby", "live"):
+        for phase in ("prepare", "link", "live"):
             settings["phase"] = phase
             with self.subTest(phase=phase):
                 self.assertEqual(prefixes(), {**legacy, "mail": prefix})

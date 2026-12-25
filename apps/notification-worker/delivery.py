@@ -44,6 +44,17 @@ def _identifier(value):
         raise ValueError("Invalid delivery identifier")
 
 
+def health_signal(name, failed):
+    title = {"monitor": "監視判定", "send": "メール送信", "watch": "通知基盤の死活確認"}[name]
+    if failed:
+        description = (title + "ジョブに異常があります", "実行に失敗したか、15分間正常終了を確認できません。",
+                       "ジョブの実行履歴と未送信の通知を確認してください。")
+    else:
+        description = (title + "ジョブが復旧しました", "ジョブが正常終了しました。",
+                       "障害中に未着の通知がなかったか確認してください。")
+    return signal("health-" + name, *description, "重大" if failed else "復旧", kind="health." + name, fields=[])
+
+
 def render(message, profile):
     """Accept only enum values, observed times and numeric measurements from the private handoff."""
     import activity
@@ -60,24 +71,22 @@ def render(message, profile):
     local = datetime.fromtimestamp(message["at"], JST)
     kind, fields = message["kind"], message["fields"]
     level, elapsed, repeat = message["level"], message["elapsed"], message["repeat"]
-    if kind in ("probe", "daily"):
+    if kind == "daily":
         if level is not None or elapsed is not None or repeat is not None:
             raise ValueError("Unexpected report metadata")
-        if kind == "daily":
-            report = certificates.UNAVAILABLE if fields is None else certificates.replay(local, fields)[1]
-            return _daily(env, local, report)
-        if fields is not None:
-            raise ValueError("Unexpected probe data")
-        return _mail(f"【配信テスト】【{env}】日本語の監視通知",
-                     "監視ジョブからのテストメールです。障害をお知らせするものではありません。\n"
-                     "件名と本文が日本語で表示されることをご確認ください。\n"
-                     + local.strftime("試験時刻　%Y年%m月%d日 %H時%M分（日本時間）"))
+        report = certificates.UNAVAILABLE if fields is None else certificates.replay(local, fields)[1]
+        return _daily(env, local, report)
     if (level not in LEVELS or (elapsed is not None and (type(elapsed) is not int or not 0 <= elapsed <= 10_000_000))
             or (repeat is not None and (elapsed is None or level == "復旧" or repeat not in LEVELS
                                         or LEVELS[repeat] < LEVELS[level]))):
         raise ValueError("Invalid incident status")
     family, code = kind.split(".")
-    if family == "certificate":
+    if family == "health":
+        if fields != [] or level not in ("重大", "復旧"):
+            raise ValueError("Invalid job health")
+        item = health_signal(code, level == "重大")
+        content = item["title"], item["detail"], item["action"]
+    elif family == "certificate":
         if code.startswith("expiry-"):
             entries, _ = certificates.replay(local, fields)
             item, = [i for i in entries if i["key"] == code]
@@ -151,54 +160,55 @@ def locked(store, initial):
             pass
     with store.lease() as lease:
         snapshot = lease.read()
-        if type(snapshot.document.get("schema")) is not int or snapshot.document["schema"] != 1:
+        if (not isinstance(snapshot.document, dict) or type(snapshot.document.get("schema")) is not int
+                or snapshot.document["schema"] != 1):
             raise ValueError("Unexpected state schema")
         yield lease, snapshot
+
+
+def validate_queue(data, profile):
+    """Validate the complete handoff before enabling delivery or submitting its first item."""
+    if (not isinstance(data, dict) or set(data) != {"schema", "messages", "receipt"}
+            or type(data["schema"]) is not int or data["schema"] != 1 or not isinstance(data["messages"], list)):
+        raise ValueError("Invalid delivery queue")
+    if data["receipt"] is not None:
+        _identifier(data["receipt"])
+    seen = set()
+    for message in data["messages"]:
+        try:
+            render(message, profile)
+        except (KeyError, TypeError, IndexError, OverflowError) as exc:
+            raise ValueError("Invalid queued record") from exc
+        if message["notificationId"] in seen:
+            raise ValueError("Duplicate notification")
+        seen.add(message["notificationId"])
 
 
 @contextmanager
 def queue(store, profile):
     with locked(store, {"messages": [], "receipt": None}) as (lease, snapshot):
-        data = snapshot.document
-        if set(data) != {"schema", "messages", "receipt"} or not isinstance(data["messages"], list):
-            raise ValueError("Invalid delivery queue")
-        if data["receipt"] is not None:
-            _identifier(data["receipt"])
-        seen = set()
-        for message in data["messages"]:
-            render(message, profile)
-            if message["notificationId"] in seen:
-                raise ValueError("Duplicate notification")
-            seen.add(message["notificationId"])
+        validate_queue(snapshot.document, profile)
         yield lease, snapshot
 
 
-def enqueue(store, profile, messages, receipt=None, *, single_probe=False):
+def enqueue(store, profile, messages, receipt=None):
     if not messages:
         raise ValueError("Missing outgoing notifications")
     identifiers = set()
     for item in messages:
         render(item, profile)
-        if (item["state"] != "new" or (item["kind"] == "probe") != single_probe
+        if (item["state"] != "new"
                 or item["notificationId"] in identifiers):
             raise ValueError("Invalid outgoing message")
         identifiers.add(item["notificationId"])
     with queue(store, profile) as (lease, snapshot):
         data = snapshot.document
-        if single_probe:
-            if len(messages) != 1 or messages[0]["kind"] != "probe" or receipt is not None:
-                raise ValueError("Only a single test message is allowed")
-            if data["messages"] or data["receipt"] is not None:
-                raise ValueError("This test queue already accepted a message")
-            receipt = messages[0]["notificationId"]
         if receipt is not None:
             _identifier(receipt)
             if receipt == data["receipt"]:
                 return
             data["receipt"] = receipt
-        # Validate the entire handoff before persisting it. A duplicate ID or
-        # leftover probe would otherwise make every subsequent drain fail.
-        if any(item["notificationId"] in identifiers or item["kind"] == "probe" for item in data["messages"]):
+        if any(item["notificationId"] in identifiers for item in data["messages"]):
             raise ValueError("Unexpected notification already in queue")
         data["messages"].extend(messages)
         lease.replace(snapshot, data)

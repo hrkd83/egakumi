@@ -69,13 +69,13 @@ def _verify_group(group, identifier, prefix, host):
              and set(rule) <= required.keys() | empty_fields | {"terminateTLS", "ipv6Rule", "description"})
 
 
-def plan(ctx, foundation, assets):
-    """呼出側がロックを保持する。既設ならNone、初回probeなら増分配備の入力だけを返す。"""
+def plan(ctx, foundation, assets, *, initial=False):
+    """呼出側がロックを保持する。既設ならNone、初回なら増分配備の入力だけを返す。"""
     try:
         config = ctx.config
         settings = config["monitoring"]["notificationSettings"]
         phase = settings["phase"]
-        _require(phase in ("probe", "standby", "live"))
+        _require(phase == "live")
         stem = config["resourceStem"]
         prefix = config["network"]["subnetPrefixes"]["mail"]
         groups = config["resourceGroupNames"]
@@ -88,14 +88,14 @@ def plan(ctx, foundation, assets):
                  and cleanup._same(foundation["targets"]["firewall"], network + "azureFirewalls/afw-" + stem))
         # 初回は送信環境だけが未作成。既存のサブネット、PE、NSG、UDRとFirewallは全段階で検証する。
         check = config
-        if phase == "probe":
+        if initial:
             check = {**config, "monitoring": {**config["monitoring"],
                                              "notificationSettings": {**settings, "phase": "link"}}}
         fixed_nsg.verify_fixed_nsg_after_deployment(check, ctx.transport)
         host = _service_host(ctx, assets, settings)
         identifier = network + "firewallPolicies/" + policy + "/ruleCollectionGroups/" + _GROUP
         response = ctx.request("GET", identifier, fixed_nsg.API)
-        if response["statusCode"] == 404 and phase == "probe":
+        if response["statusCode"] == 404 and initial:
             return {"stem": stem, "monitoringGroup": groups["monitor"], "firewallPolicyName": policy,
                     "mailPrefix": prefix}
         _require(response["statusCode"] == 200)

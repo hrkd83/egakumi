@@ -12,6 +12,11 @@ from datetime import datetime, timedelta, timezone
 
 
 _CHANGES = {
+    "access-failed": ("権限の変更に失敗", "ロール割り当ての変更または削除に失敗しました。"),
+    "network-failed": ("ネットワークの変更に失敗", "ネットワークや通信制御の変更または削除に失敗しました。"),
+    "archive-failed": ("監査ストレージの操作に失敗", "監査用の保存先に対する管理操作に失敗しました。"),
+    "diagnostics-failed": ("診断設定の変更に失敗", "ログ転送設定の変更または削除に失敗しました。"),
+    "export-failed": ("監査データのエクスポート設定に失敗", "エクスポートの変更または削除に失敗しました。"),
     "grant": ("管理権限の変更", "重要な管理権限が付与・変更されました。"),
     "revoke": ("管理権限の変更", "重要な管理権限が削除されました。"),
     "role": ("ロール割り当ての変更", "以前に記録したロールと異なる権限への変更を検出しました。"),
@@ -51,7 +56,14 @@ def describe(kind, level, fields):
         return _TRANSFERS[kind], reason, "転送先の状態、書き込み権限、通信経路を確認してください。"
     if fields:
         raise ValueError("Unexpected activity measurements")
+    if kind == "ingestion-24h":
+        if level == "復旧":
+            return "Application Insights の取り込み量が正常化", "24時間の取り込み量の警告が解消しました。", ""
+        return ("Application Insights の取り込み量が増加", "直近24時間の課金対象量が設定した警告値を超えました。",
+                "記録の増加要因と監視費用を確認してください。")
     if kind in _CHANGES:
+        if kind.endswith("-failed"):
+            return *_CHANGES[kind], "アクティビティログで失敗の原因と影響を確認してください。"
         return *_CHANGES[kind], "変更の承認記録と現在の設定を確認してください。"
     if kind == "maintenance":
         return "Azure の計画メンテナンス", "利用中のサービスと地域が対象です。", "予定日時と影響範囲を Azure の正常性画面で確認してください。"
@@ -143,13 +155,13 @@ def _activity_query(client, start):
 | where TimeGenerated >= ago(1d) and coalesce(ingestion_time(), TimeGenerated) >= datetime({start.isoformat()})
 | where SubscriptionId =~ {json.dumps(client.subscription)}
 | where CategoryValue in~ ("Administrative", "ResourceHealth", "ServiceHealth")
-| where CategoryValue !~ "Administrative" or ActivityStatusValue in~ ("Succeeded", "Success")
+| where CategoryValue !~ "Administrative" or ActivityStatusValue in~ ("Succeeded", "Success", "Failed", "Failure")
 | where CategoryValue !~ "Administrative" or OperationNameValue has_any ("roleAssignments", "storageAccounts",
     "Network", "diagnosticSettings", "dataExports")
 | extend p=coalesce(Properties_d, parse_json(Properties))
 | extend b=parse_json(tostring(coalesce(p.requestbody, p.requestBody, p.responseBody, p.responsebody)))
 | extend settings=coalesce(b.properties, b.Properties)
-| project TimeGenerated, CategoryValue, OperationNameValue, ResourceId=coalesce(ResourceId, _ResourceId), EventDataId,
+| project TimeGenerated, CategoryValue, OperationNameValue, ResourceId=coalesce(ResourceId, _ResourceId), EventDataId, ActivityStatusValue,
     Role=tostring(coalesce(settings.roleDefinitionId, settings.RoleDefinitionId, p.roleDefinitionId)),
     PublicNetwork=tostring(settings.publicNetworkAccess), PublicBlob=tobool(settings.allowBlobPublicAccess),
     DefaultAccess=tostring(settings.networkAcls.defaultAction), SharedKey=tobool(settings.allowSharedKeyAccess),
@@ -198,6 +210,24 @@ def _any_network(value):
         return False
 
 
+def _failed_operation(operation, is_archive):
+    if is_archive and operation.startswith("microsoft.storage/storageaccounts/"):
+        return "archive-failed"
+    if not operation.endswith(("/write", "/delete")):
+        return None
+    path = operation.rsplit("/", 1)[0]
+    if path.startswith("microsoft.network/") and path.split("/", 1)[1] in {
+        "virtualnetworks", "virtualnetworks/subnets", "networksecuritygroups", "networksecuritygroups/securityrules",
+        "routetables", "routetables/routes", "azurefirewalls", "firewallpolicies", "firewallpolicies/rulecollectiongroups",
+    }:
+        return "network-failed"
+    return {
+        "microsoft.authorization/roleassignments": "access-failed",
+        "microsoft.insights/diagnosticsettings": "diagnostics-failed",
+        "microsoft.operationalinsights/workspaces/dataexports": "export-failed",
+    }.get(path)
+
+
 def _administrative(row, previous, is_archive):
     operation = str(row.get("OperationNameValue", "")).casefold()
     deleted = operation.endswith("/delete")
@@ -217,8 +247,7 @@ def _administrative(row, previous, is_archive):
     if operation.startswith("microsoft.insights/diagnosticsettings/") or operation.endswith(("/dataexports/write", "/dataexports/delete")):
         export = "/dataexports/" in operation
         if deleted:
-            # AzureActivity 自体が停止し得る診断設定の削除は標準通知だけに任せる。
-            return "export-deleted" if export else None
+            return "export-deleted" if export else "diagnostics-deleted"
         return _pipeline(row, previous, export)
     if is_archive and operation.startswith("microsoft.storage/storageaccounts/"):
         if deleted and operation.endswith(("/storageaccounts/delete", "/blobservices/delete", "/containers/delete",
@@ -256,6 +285,9 @@ def _activity(api, state, clock):
     health = {targets[k].casefold(): k for k in ("gateway", "firewall", "apim") if targets.get(k)}
     changes = state.setdefault("changes", {})
     signals = state.setdefault("health", {})
+    seen_failures = state["failedOperations"] = {
+        key: at for key, at in state.get("failedOperations", {}).items() if _time(at) >= clock - timedelta(days=1)
+    }
     previous = _time(state.get("lastCheck")) or clock - timedelta(minutes=10)
     rows = api.logs(_activity_query(api, previous - timedelta(minutes=5)))
     result = []
@@ -269,16 +301,23 @@ def _activity(api, state, clock):
             subscription_rule = f"/subscriptions/{api.subscription}/providers/microsoft.insights/diagnosticsettings/diag-{api.stem}-activity"
             if not (target.startswith(tuple(groups)) or target == subscription_rule.casefold()):
                 continue
+            archive = any(r and (target == r.casefold() or target.startswith(r.casefold() + "/")) for r in storage)
+            # 失敗した操作では変更前の設定を上書きしない。重複する取得区間は同じイベントキーを使う。
+            event = _digest([target, row.get("EventDataId"), timestamp.isoformat()])
+            if str(row.get("ActivityStatusValue", "")).casefold() in ("failed", "failure"):
+                failed = _failed_operation(str(row.get("OperationNameValue", "")).casefold(), archive)
+                if failed and event not in seen_failures:
+                    seen_failures[event] = timestamp.isoformat()
+                    result.append(_item("change-" + event, failed, event=True))
+                continue
             remembered = changes.setdefault(_digest(target), {})
             if timestamp <= (_time(remembered.get("time")) or datetime.min.replace(tzinfo=timezone.utc)):
                 continue
-            archive = any(r and (target == r.casefold() or target.startswith(r.casefold() + "/")) for r in storage)
             # 同じ状態を再配備しただけの書き込みを繰り返し通知しない。
             configuration = _digest({k: v for k, v in row.items() if k not in ("TimeGenerated", "EventDataId")})
             finding = None if remembered.get("configuration") == configuration else _administrative(row, remembered, archive)
             remembered["configuration"] = configuration
             if finding:
-                event = _digest([target, row.get("EventDataId"), timestamp.isoformat()])
                 result.append(_item("change-" + event, finding, event=True))
             remembered["time"] = timestamp.isoformat()
             continue
@@ -459,12 +498,57 @@ def _ingestion(api, clock):
     return [_item(key, "ingestion", severity, cap, size, int((start + timedelta(days=1)).timestamp()), event=True)]
 
 
+def _rolling_ingestion(api, state, clock):
+    """本文テーブルには触れず、既存の24時間集計ルールの判定を取得する。"""
+    workspace = api.targets.get("workspace")
+    if not (workspace and api.targets.get("appi")):
+        return []
+    key = "appi-ingestion-high"
+    name = f"la-{api.stem}-{key}"
+    group = workspace.casefold().split("/providers/")[0]
+    rule_id = group + "/providers/microsoft.insights/scheduledqueryrules/" + name.casefold()
+    # Azure Monitor の種類により alertRule はリソース ID または名前。送信先やログ本文は要求しない。
+    matches = {}
+    for rule in (rule_id, name):
+        page = api.arm(workspace + "/providers/Microsoft.AlertsManagement/alerts", "2019-03-01",
+                       targetResource=workspace, alertRule=rule, includeContext="false", includeEgressConfig="false",
+                       select="targetResource,alertRule,startDateTime,monitorCondition", pageCount=250, timeRange="30d")
+        if page.get("nextLink") or not isinstance(page.get("value"), list):
+            raise ValueError("Incomplete ingestion alert history")
+        for item in page["value"]:
+            info = item["properties"]["essentials"]
+            if (info["targetResource"].casefold() != workspace.casefold()
+                    or info["alertRule"].casefold() not in (rule_id, name.casefold())):
+                raise ValueError("Unexpected ingestion alert scope")
+            start = _time(info["startDateTime"])
+            condition = info["monitorCondition"]
+            if (start is None or start > clock or condition not in ("Fired", "Resolved")
+                    or matches.get(start, condition) != condition):
+                raise ValueError("Invalid ingestion alert state")
+            matches[start] = condition
+        if matches:
+            break
+    # 過去の解消記録や空の応答で別の障害を閉じない。手動の確認済み・終了操作も復旧とみなさない。
+    history = state.setdefault(key, {})
+    previous = _time(history.get("start"))
+    opened = [at for at, condition in matches.items() if condition == "Fired"
+              and (not previous or at > previous or (at == previous and history["active"]))]
+    if opened:
+        history.update(start=max(opened).isoformat(), active=True)
+        return [_item(key, "ingestion-24h", "警告")]
+    if history.get("active") and matches.get(previous) == "Resolved":
+        history["active"] = False
+        return [_item(key, "ingestion-24h", "復旧")]
+    return []
+
+
 def evaluate(api, state, current, *, failures=None):
     """取得失敗した観測だけを次回に残す。呼び出し元が部分結果を扱わない場合は全体を保留する。"""
     clock = current.astimezone(timezone.utc)
     result, staged = [], state.copy()
     for check, keys in ((_activity, ("changes", "health")), (_export, ("law-export-failed",)),
-                        (_capture, ("payload-capture-failed",)), (_ingestion, ())):
+                        (_capture, ("payload-capture-failed",)), (_ingestion, ()),
+                        (_rolling_ingestion, ("appi-ingestion-high",))):
         candidate = staged.copy()
         for key in keys:
             if key in candidate:

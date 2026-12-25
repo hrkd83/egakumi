@@ -1,10 +1,10 @@
 """第08章で既存アラートだけを切り替える。呼出側で環境ロックを保持する。"""
-from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import re
 import time
 
+from deployment.helpers import cleanup
 from deployment.helpers.notification_preflight import check_transition
 from operations import monitoring
 from operations.common import OperationError, poll_delay
@@ -18,7 +18,7 @@ _TYPES = {
     "activity": ("ala", "Microsoft.Insights/activityLogAlerts", "2020-10-01"),
 }
 # 通常のログ規則の KQL は PUT しない。固有の集計・条件で規則の取り違えを防ぐ。
-_BASE = {"audit-write-failed": "AuditWriteFailures(StorageBlobLogs", "api-failure-rate": "FailureRate=",
+_BASE = {"appi-ingestion-high": "IngestedGB = sum(_BilledSize)", "audit-write-failed": "AuditWriteFailures(StorageBlobLogs", "api-failure-rate": "FailureRate=",
          "apim-gateway-logs-missing": "MissingIntervals"}
 _PAYLOAD = {"payload-audit-loss": "audit_loss ", "payload-capture-stalled": "| where SaveStopped",
             "payload-capture-delayed": "| where BacklogDelayed", "payload-capture-failed": "AZMSArchiveLogs",
@@ -65,15 +65,15 @@ def _activity(subscription, network, storage, groups, services):
         ("access-changed", groups, operations(["Microsoft.Authorization/roleAssignments"])),
     ):
         yield _Rule("activity", name, tuple(scopes), standard=terminal + [condition], live=failure + [condition])
-    # 診断設定の削除は標準通知のまま。
     for name, operation in (
+        ("diagnostic-delete", "Microsoft.Insights/diagnosticSettings/delete"),
         ("diagnostic-write", "Microsoft.Insights/diagnosticSettings/write"),
         ("export-write", "Microsoft.OperationalInsights/workspaces/dataexports/write"),
         ("export-delete", "Microsoft.OperationalInsights/workspaces/dataexports/delete"),
     ):
         op = field("operationName", operation)
         yield _Rule("activity", "audit-pipeline-changed-" + name, (subscription,),
-                    standard=terminal + [op], live=failure + [op])
+                    standard=terminal + [op], live=None if operation.endswith("diagnosticSettings/delete") else failure + [op])
     yield _Rule("activity", "service-health", (subscription,), standard=[field("category", "ServiceHealth")])
     yield _Rule("activity", "resource-health", tuple(services), standard=[
         field("category", "ResourceHealth"),
@@ -188,7 +188,7 @@ def _group_id(ctx, suffix):
             + ctx.config["resourceStem"] + "-" + suffix)
 
 
-def _route(props, kind, group, *, attached, always=False):
+def _route(props, kind, group):
     """一つだけの既知の経路を対象にする。宛先・Webhook の追加は手動差分として止める。"""
     actions = props["actions"]
     routes = actions if kind == "metric" else actions["actionGroups"]
@@ -202,16 +202,10 @@ def _route(props, kind, group, *, attached, always=False):
         else:
             current = routes[0]
         _require(current.casefold() == group.casefold())
-    elif always:
-        _require(False)
-    if not always:
-        if attached and not routes:
-            routes.append({"actionGroupId": group} if kind in ("metric", "activity") else group)
-        elif not attached:
-            routes.clear()
+        routes.clear()
 
 
-def _desired(ctx, rule, body, restore):
+def _desired(ctx, rule, body):
     _owned(ctx, body)
     desired = monitoring._writable(body, rule.kind)
     props = desired["properties"]
@@ -227,7 +221,7 @@ def _desired(ctx, rule, body, restore):
         _require(set(condition) == {"allOf"} and condition["allOf"] in (rule.standard, rule.live)
                  and condition["allOf"] is not None)
         if rule.live is not None:
-            condition["allOf"] = rule.standard if restore else rule.live
+            condition["allOf"] = rule.standard
     elif kind == "metric":
         item = _one(props["criteria"])
         _require(item["name"] == key and item["criterionType"] == "StaticThresholdCriterion"
@@ -244,11 +238,11 @@ def _desired(ctx, rule, body, restore):
             if key == _CA:
                 _require(props["displayName"] == "Firewall CA execution failure"
                          and query.split() in (rule.standard.split(), rule.live.split()))
-                if query.split() != (rule.standard if restore else rule.live).split():
-                    item["query"] = rule.standard if restore else rule.live
+                if query.split() != rule.standard.split():
+                    item["query"] = rule.standard
             else:
                 _require(props["displayName"] == key and rule.standard in query)
-    _route(props, kind, group, attached=restore, always=rule.live is not None)
+    _route(props, kind, group)
     return desired
 
 
@@ -263,7 +257,6 @@ class _Change:
 
 @dataclass(frozen=True, repr=False)
 class _Plan:
-    restore: bool
     rows: tuple
 
 
@@ -296,15 +289,38 @@ def _health_query(source, container):
                       "| where Failed > 0 or Healthy == 0"])
 
 
-def _verify_health_rule(ctx, suffix, group, workspace, query):
+_HEALTH_JOBS = (
+    ("notify", "notification", "certificate", "notification-worker", 0, "*/5 * * * *"),
+    ("mail", "sender", "mail", "notification-sender", 1, "1-59/5 * * * *"),
+    ("watch", "watch", "mail", "notification-watch", 2, "2-59/5 * * * *"),
+)
+
+
+def _verify_health_rule(ctx, suffix, workspace, query, *, before=False):
     target = (monitoring._scope(ctx, "monitor") + "/providers/Microsoft.Insights/scheduledQueryRules/la-"
               + ctx.config["resourceStem"] + "-" + suffix + "-health")
     _, resource_type, api = _TYPES["log"]
-    body = monitoring._read(ctx, target, api, resource_type)["body"]
+    response = ctx.request("GET", target, api)
+    if before and response["statusCode"] == 404:
+        return False
+    body = response["body"]
+    _require(response["statusCode"] == 200 and body["id"].casefold() == target.casefold()
+             and body["type"].casefold() == resource_type.casefold()
+             and body["properties"].get("provisioningState", "Succeeded") == "Succeeded")
     _owned(ctx, body)
     props = body["properties"]
     _same_scopes(props["scopes"], [workspace])
-    _same_scopes(props["actions"]["actionGroups"], [group])
+    actions = props["actions"]
+    groups = actions["actionGroups"]
+    _require(all(not value for key, value in actions.items() if key not in ("actionGroups", "actionProperties")))
+    if groups:
+        labels = {"notification": "通知", "sender": "日本語メール送信"}
+        _require(before and suffix in labels and isinstance(groups, list) and len(groups) == 1
+                 and groups[0].casefold() == _group_id(ctx, "notification-health").casefold())
+        subject = f'[通知基盤] {ctx.config["resourceStem"]} / {labels[suffix]}ジョブの実行状況'
+        _require(actions.get("actionProperties") == {"Email.Subject": subject})
+    else:
+        _require(groups == [] and not actions.get("actionProperties"))
     criterion = _one(props["criteria"])
     _require(body["kind"] == "LogAlert" and body["identity"]["type"] == "SystemAssigned"
              and props["enabled"] is True and props["autoMitigate"] is True and props["severity"] == 1
@@ -313,20 +329,38 @@ def _verify_health_rule(ctx, suffix, group, workspace, query):
              and criterion["timeAggregation"] == "Count" and criterion["operator"] == "GreaterThan"
              and criterion["threshold"] == 0 and not criterion.get("dimensions")
              and criterion["failingPeriods"] == {"numberOfEvaluationPeriods": 1, "minFailingPeriodsToAlert": 1})
+    return bool(groups)
 
 
-def _recent_execution(ctx, job_id, minute):
+def guard_health_rules(ctx):
+    """死活ルールはジョブと一緒に配備される。既存の所有と旧送信先を事前に検査する。"""
+    stem = ctx.config["resourceStem"]
+    service = monitoring._scope(ctx, "svc") + "/providers/Microsoft.App/"
+    workspace = ctx.state["monitoring"]["workspaceId"]
+    routed = 0
+    for key, suffix, env, container, _, _ in _HEALTH_JOBS:
+        environment = service + f"managedEnvironments/cae-{stem}-{env}"
+        source = _health_source(environment, f"job-{stem}-{key}", container)
+        routed += _verify_health_rule(ctx, suffix, workspace, _health_query(source, container), before=True)
+    if routed:
+        _verify_group(ctx, "notification-health")
+    return routed
+
+
+def _recent_execution(ctx, job_id, minute, since=None):
     """進行中の次回実行を成功扱いせず、直近の完了分と定期実行枠を確認する。"""
     root = job_id + "/executions"
-    result = ctx.request("GET", root, _JOB_API)
-    page = result["body"]
-    _require(result["statusCode"] == 200 and not page.get("nextLink") and isinstance(page["value"], list))
+    # 配備前の実行中チェックと同じ、対象ジョブの一覧に限定した改ページ処理を使う。
+    executions = cleanup._notification_collection(ctx.transport, root, "containerApps")
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=15)
+    if since is not None:
+        cutoff = max(cutoff, since)
     completed = []
     running = []
     prefix = job_id.rsplit("/", 1)[-1] + "-"
-    for item in page["value"]:
+    for item in executions:
+        _require(item["id"].rsplit("/", 1)[0].casefold() == root.casefold())
         props = item["properties"]
         start = datetime.fromisoformat(props["startTime"].replace("Z", "+00:00"))
         _require(start.tzinfo is not None)
@@ -372,21 +406,17 @@ def _verify_health_counts(ctx, workspace, source, container, execution):
     _require(type(failed) is int and failed == 0 and type(healthy) is int and healthy > 0)
 
 
-def verify_health(ctx):
+def verify_health(ctx, *, since=None):
     """標準通知を外す前に独立した監視経路、定期実行、正常ログを照合する。受信確認は別途必要。"""
     try:
         _require(ctx.config["monitoring"]["notificationSettings"]["phase"] == "live")
-        group = _verify_group(ctx, "notification-health")
         workspace = monitoring._expected_scope(ctx, "audit-write-failed")
         _same_scopes([ctx.state["monitoring"]["workspaceId"]], [workspace])
         service = monitoring._scope(ctx, "svc") + "/providers/Microsoft.App/"
         stem = ctx.config["resourceStem"]
         jobs = {}
         checks = []
-        for key, suffix, env, container, minute, cron in (
-            ("notify", "notification", "certificate", "notification-worker", 0, "*/5 * * * *"),
-            ("mail", "sender", "mail", "notification-sender", 1, "1-59/5 * * * *"),
-        ):
+        for key, suffix, env, container, minute, cron in _HEALTH_JOBS:
             name = f"job-{stem}-{key}"
             job_id = service + "jobs/" + name
             environment = service + f"managedEnvironments/cae-{stem}-{env}"
@@ -397,26 +427,37 @@ def verify_health(ctx):
             config = props["configuration"]
             _require(config["triggerType"] == "Schedule" and config["scheduleTriggerConfig"]["cronExpression"] == cron)
             source = _health_source(environment, name, container)
-            _verify_health_rule(ctx, suffix, group, workspace, _health_query(source, container))
+            _verify_health_rule(ctx, suffix, workspace, _health_query(source, container))
             checks.append((job_id, minute, source, container))
         check_transition("live", jobs, stem=stem)
         for job_id, minute, source, container in checks:
-            execution = _recent_execution(ctx, job_id, minute)
+            execution = _recent_execution(ctx, job_id, minute, since)
             _verify_health_counts(ctx, workspace, source, container, execution)
-    except (OperationError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
-        raise OperationError("Confirm both scheduled notification jobs, their health logs and independent alerts") from None
+    except (OperationError, cleanup.CleanupError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
+        raise OperationError("Confirm all scheduled notification jobs, their health logs and independent alerts") from None
 
 
-def plan(ctx, *, restore=False):
+def plan(ctx):
     """非公開の全件計画。個別の資源情報は標準出力や公開記録へ渡さない。"""
+    return _plan(ctx, foundation=False)
+
+
+def inspect_foundation_routes(ctx):
+    """第05章での再適用前は経路の差分だけを調べ、適用可能な計画を返さない。"""
+    return summary(_plan(ctx, foundation=True))
+
+
+def _plan(ctx, *, foundation):
     try:
         settings = ctx.config["monitoring"]
-        _require(type(restore) is bool and (restore or
-                 (settings["notificationSettings"]["phase"] == "live" and settings["enableLogAlerts"] is True)))
+        phase = settings["notificationSettings"]["phase"]
+        if foundation:
+            _require(phase in ("prepare", "link"))
+        else:
+            _require(phase == "live" and settings["enableLogAlerts"] is True)
         rules = list(_rules(ctx))
         _require(len({r.key for r in rules}) == len(rules))
-        for suffix in ("ops", "cert"):
-            _verify_group(ctx, suffix)
+        attached = set()
         rows = []
         for rule in rules:
             prefix, kind, api = _TYPES[rule.kind]
@@ -424,33 +465,21 @@ def plan(ctx, *, restore=False):
                       f"{ctx.config['resourceStem']}-{rule.key}")
             response = monitoring._read(ctx, target, api, kind)
             current = response["body"]
+            actions = current["properties"]["actions"]
+            if actions if rule.kind == "metric" else actions["actionGroups"]:
+                attached.add("cert" if rule.kind == "normal" else "ops")
             rows.append(_Change(rule, target, monitoring._writable(current, rule.kind),
-                                _desired(ctx, rule, current, restore), monitoring._etag(response)))
-        return _Plan(restore, tuple(rows))
+                                _desired(ctx, rule, current), monitoring._etag(response)))
+        # 新規構築はグループ不要。移行時だけ既存グループの所有と他の受信経路を確認する。
+        for suffix in sorted(attached):
+            _verify_group(ctx, suffix)
+        return _Plan(tuple(rows))
     except (KeyError, AttributeError, TypeError, ValueError, IndexError):
         raise OperationError("Invalid existing alert configuration or deployment state") from None
 
 
 def summary(prepared):
     return {"targeted": len(prepared.rows), "changes": sum(row.before != row.after for row in prepared.rows)}
-
-
-def _matches(actual, expected, kind):
-    """復元時に Azure が足す空の Webhook 属性だけは、属性省略と等価とする。"""
-    if actual == expected:
-        return True
-    if kind not in ("metric", "activity"):
-        return False
-    actual = deepcopy(actual)
-    actions = actual["properties"].get("actions")
-    routes = actions.get("actionGroups") if kind == "activity" and isinstance(actions, dict) else actions
-    if not isinstance(routes, list) or len(routes) != 1 or not isinstance(routes[0], dict):
-        return False
-    route = routes[0]
-    for key in ("webhookProperties", "webHookProperties"):
-        if key in route and route[key] in (None, {}):
-            route.pop(key)
-    return actual == expected
 
 
 def _update(ctx, row):
@@ -462,8 +491,10 @@ def _update(ctx, row):
     if kind == "activity":
         method, body = "PUT", row.after
     else:
-        field = "criteria" if row.rule.key == _CA else "actions"
-        method, body = "PATCH", {"properties": {field: row.after["properties"][field]}}
+        changed = {key: value for key, value in row.after["properties"].items()
+                   if value != row.before["properties"].get(key)}
+        _require(changed and changed.keys() <= ({"criteria", "actions"} if row.rule.key == _CA else {"actions"}))
+        method, body = "PATCH", {"properties": changed}
     result = ctx.request(method, row.target, api, body=body, headers={"If-Match": row.etag} if row.etag else None)
     if result.get("statusCode") not in (200, 201, 202):
         raise OperationError("Check current alert settings before retrying a rejected change")
@@ -475,7 +506,7 @@ def _update(ctx, row):
         response = monitoring._read(ctx, row.target, api, resource_type, allow_pending=True)
         current = response["body"]
         actual = monitoring._writable(current, kind)
-        confirmed = _matches(actual, row.after, kind)
+        confirmed = actual == row.after
         _require(confirmed or actual == row.before)
         if confirmed and current["properties"].get("provisioningState", "Succeeded") == "Succeeded":
             return
@@ -483,11 +514,9 @@ def _update(ctx, row):
     raise OperationError("Verify alert state before retrying an unconfirmed change")
 
 
-def apply(ctx, prepared, *, delivery_confirmed=False):
-    """配信確認済みの切替、または切戻し。部分適用時は計画を取り直して再開する。"""
-    if not isinstance(prepared, _Plan) or (not prepared.restore and delivery_confirmed is not True):
-        raise OperationError("Confirm delivery before changing standard alert routing")
-    current = plan(ctx, restore=prepared.restore)
+def apply(ctx, prepared):
+    """事前計画と現物を再照合し、変更の必要な規則だけを更新する。"""
+    current = plan(ctx)
     if current != prepared:
         raise OperationError("Prepare a new plan after an alert setting change")
     for row in current.rows:

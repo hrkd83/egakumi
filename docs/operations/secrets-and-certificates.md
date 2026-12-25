@@ -10,20 +10,20 @@
 
 ## 証明書 Job の正常通知を確認する
 
-日本語の定期配信への切替前は、証明書 Job の正常終了を知らせる標準メールは `rg-<stem>-monitor` の Azure Monitor アクション グループ `ag-<stem>-cert` から、構築時に指定した監視メールアドレスへ送信します。受信設定を確認し、各 Job が自動実行された後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と受信メールを照合します。障害、期限接近、Firewall CA の切り戻しは既存の `ag-<stem>-ops` で扱います。
+[第08章](../setup/08-notification-delivery.md)の配備後は、[日本語の監視通知](japanese-monitoring.md)で証明書の日報と異常・復旧を確認します。正常時は、日本時間9時30分以降の最初の監視で作成する日報1通に、公開TLS、中間CA、ルートCAの残日数や更新状況をまとめます。
 
-[日本語の監視通知](japanese-monitoring.md)は[第08章](../setup/08-notification-delivery.md)で試験メール1通の到着を確認し、`standby` で手動待機して試験専用資源を回収します。アプリ受入後に `live` で定期配信を開始し、[動作確認後に対象の標準通知を切り替えます](japanese-monitoring.md#notification-cutover)。定期配信では、日本時間9時30分以降の最初の監視で作成する証明書日報を受信し、公開TLS、中間CA、ルートCAの各期限・更新状況と照合します。通知ジョブの死活監視には独立したAzure Monitorの標準メールを維持します。
+各Jobの実行後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と日報を照合します。署名・適用などの実行単位の詳細はログで確認します。未着・重複の確認は[全アラート試験](../testing/notification-alerts.md)を参照してください。
 
-切替前の標準メールでは以下の個別通知を確認します。
-
-| 実行 | 正常通知の内容 |
+| 実行 | ログで照合する内容 |
 | --- | --- |
 | 公開 TLS Job の定期実行 | 現行証明書を確認して継続利用した結果、または新しい証明書を Key Vault へ登録して検証した結果 |
 | Firewall CA の日次確認 | 更新不要、更新を依頼済み、または依頼待ち・更新処理中の状態 |
 | Firewall CA の署名 Job | 発行した中間 CA を Key Vault で検証し、適用候補として記録した結果 |
 | Firewall CA の適用 Job | Firewall Policy の切り替え後に検査経路とバックエンドの正常性を確認し、稼働中参照を確定した結果 |
 
-Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態はログに記録されます。公開 TLS の登録通知が確認する範囲は Key Vault までです。Application Gateway の公開 HTTPS 配信は後述の手順で照合できます。従来の正常通知のルールは公開 TLS と Firewall CA に各1件あり、どちらも Azure Monitor の1分間隔のログ通知として課金されます。 [Azure Monitor の個別ログ通知](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)
+Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態もログに記録されます。公開 TLS の登録結果は Key Vault までの確認です。Application Gateway の公開 HTTPS 配信は次節で照合します。
+
+公開 TLS と Firewall CA の正常終了を個別に記録する Azure Monitor のルールは各1件です。メール送信先を外しても、[個別ログアラート](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)の評価料金は発生します。
 
 ## TLS証明書を更新し、公開HTTPSまで確認する
 
@@ -102,13 +102,22 @@ Azure ポータルで既存の `law-<stem>` Log Analytics ワークスペース�
 1. [公開ワークフロー](../../.github/workflows/firewall-ca-image.yml)で対応するイメージを公開し、取得可能なことを確認します。レビュー済みのダイジェストを[配備資材](../../scripts/deployment/firewall_ca.py)の `WORKER_IMAGE_DIGEST` と `ROOT_ROTATION_DIGESTS` に登録します。対応イメージ未登録の状態での有効化は拒否されます。
 2. 対象環境の管理者と、署名 Job の鍵版作成、適用 Job の署名鍵公開部分・日次確認記録の読取、Application Gateway の書込と関連付けの権限を確認し、追加の承認を受けます。Portal 側の固定ヘルスチェックへの検査経路も確認します。
 3. 対象環境の稼働中のルート CA の期限を確認します。残り910日以下なら、有効化後の最初の署名 Job から切り替えが始まる可能性があります。新旧ルートの併用中は基盤を再配備せず、進行中の更新を先に照合します。
-4. 承認した環境の保護された params で `network.firewallRootRotationEnabled` を `true` に指定し、[第05章](../setup/05-build-infra.md)に沿って定期 Job へ反映します。配備出力 `rootRotationActive`、各 Job の設定、日次 Job の記録 `rootRotationEnabled` を照合します。
+4. 承認した環境の保護された params で `network.firewallRootRotationEnabled` を `true` に指定し、[第05章](../setup/05-build-infra.md)に沿って定期 Job へ反映します。[第06章](../setup/06-verify-infra.md#ルート-ca-の自動更新を選択した場合の確認)で配備出力と各 Job の設定を照合し、配備時刻を[日次確認](#firewall-ca-daily-check)に引き継ぎます。
 
 **世代交代の受入試験**は、検証用の環境で有効化した後に行います。更新条件を満たすルート CA を使い、API・Portal の両経路で新しいチェーンと HTTPS 通信を確認します。切り替えから24時間以上経過し、翌日以降の日次確認が成功してから旧信頼を解除し、両経路を再確認します。切り戻しも別に検証します。本番の稼働証明書の期限は試験用に変更しません。
 
-### ルート CA の更新を監視する
+<a id="firewall-ca-daily-check"></a>
 
-日次 Job はルート CA と稼働中の中間 CA について、それぞれ `expiryStatus` と `expiresUnix` を記録します。期限を取得できない場合は `unknown` として調査します。日次 Job の記録自体がない場合も正常とは判断できません。
+### Firewall CA の日次実行と有効期限を確認する
+
+日次 Job は毎日、日本時間の9時に起動します。実行後に次の項目を確認します。初回は第06章で記録した配備時刻より後の最初の定期実行を選びます。
+
+1. Azure ポータルで日次 Job（`scheduler`）の実行履歴を開き、該当する実行が `Succeeded` であることを確認します。署名・適用 Job の実行履歴とは区別します。
+2. `law-<stem>` の `ContainerAppConsoleLogs` を対象の Container Apps 環境、日次 Job、実行時間帯で絞り込みます。同じ実行の完了を示す `renewalCheck` の行と、`firewallCa` が `root` の行を確認します。両方の `rootRotationEnabled` が配備設定と一致することを確認します。自動更新を有効にした場合は両方とも `true` です。
+3. `firewallCa` が `root` と `intermediate` の各行で `expiryStatus` と `expiresUnix`（Unix 秒）を確認します。ルート CA と稼働中の中間 CA の有効期限と実行時点の残り日数を、実行日時、結果、自動更新の有効状態とともに対象環境の保護された運用記録に残します。
+4. 実行失敗、ログ欠落、設定の不一致、期限不明（`unknown`）の場合は、実行履歴、ログの取り込み状況、Job の設定を調査します。失敗時にも期限の行が出るため、期限だけで成功と判定しません。期限接近（`near-expiry`）や期限切れ（`expired`）の場合は、該当する CA の更新状況を確認します。確認のために更新や世代交代を強制しません。
+
+### ルート CA の更新を監視する
 
 - **自動更新が有効**な環境では、署名 Job はルート CA の残り910日以下で新しいルートの発行を開始できます。未着手の中間 CA 更新も新ルートでの発行にまとめます。切り替え後は24時間以上、旧ルートも信頼します。日本時間で切り替えの翌日以降に同じ世代の日次確認が成功し、両バックエンドの実通信を確認できるまで旧信頼の解除を待ちます。`root-completed` と記録された世代を照合し、Gateway の信頼先が新ルート1件になっていることを確認します。
 - **残り850日以下で警告、790日以下で重大**となります。新しい中間 CA の発行に必要な期間を確保できる目安までそれぞれ約120日、約60日あります。自動更新が有効なら処理の進捗を調べ、異常が続く場合は原因を調査します。自動更新が無効なら移行計画と権限の準備状況を確認します。

@@ -198,14 +198,14 @@ class NotificationPreparationTests(unittest.TestCase):
         for role in ("gateway", "portal"):
             raw[role]["publicHostName"] = f"{role}.{parent}"
         settings["domainName"] = f"alerts.{parent}"
-        for phase in ("prepare", "link", "job", "probe", "standby", "live"):
+        for phase in ("prepare", "link", "live"):
             with self.subTest(phase=phase):
                 settings["phase"] = phase
-                if phase in ("job", "probe", "standby", "live"):
+                if phase == "live":
                     settings["imageDigest"] = "sha256:" + "a" * 64
                     raw["network"]["firewallRootRotationEnabled"] = True
                 source.write_text(json.dumps(raw), encoding="utf-8")
-                self.check_arm_inputs(source, settings, rotation=phase in ("job", "probe", "standby", "live"))
+                self.check_arm_inputs(source, settings, rotation=phase == "live")
         self.check_preserved(root, profile, source)
 
         # 通知設定を持たない既存入力も再生成で補完せず、通知資源の作成を要求しない。
@@ -222,6 +222,7 @@ class NotificationPreparationTests(unittest.TestCase):
         public = arm["configuration"]["value"]
         self.assertIs(public["network"]["firewallRootRotationEnabled"], rotation)
         self.assertNotIn("notificationSettings", public["monitoring"])
+        self.assertNotIn("operatorEmailAddresses", public["monitoring"])
         self.assertEqual(arm["notificationSettings"]["value"], settings)
         self.assertEqual("mail" in public["network"]["subnetPrefixes"], bool(settings))
 

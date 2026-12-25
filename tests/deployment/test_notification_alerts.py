@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 import unittest
 
 from deployment.helpers import notification_alerts as alerts
@@ -108,8 +109,10 @@ class HealthFixture(Fixture):
     def __init__(self):
         super().__init__()
         self.jobs, self.health, self.executions = {}, {}, {}
+        self.transport = SimpleNamespace(request=self.execution_request)
+        self.page = None
         self.queries = []
-        self.counts = {"notify": [0, 1], "mail": [0, 1]}
+        self.counts = {"notify": [0, 1], "mail": [0, 1], "watch": [0, 1]}
         self.partial = False
         workspace = self.state["monitoring"]["workspaceId"]
         storage = "st" + self.config["resourceStem"].replace("-", "") + "cert"
@@ -119,11 +122,12 @@ class HealthFixture(Fixture):
         for key, suffix, env, container, cron, offset in (
             ("notify", "notification", "certificate", "notification-worker", "*/5 * * * *", 0),
             ("mail", "sender", "mail", "notification-sender", "1-59/5 * * * *", 1),
+            ("watch", "watch", "mail", "notification-watch", "2-59/5 * * * *", 2),
         ):
             name = "job-fixture-" + key
             job = svc + "jobs/" + name
             environment = svc + "managedEnvironments/cae-fixture-" + env
-            settings = {"NOTIFICATION_ENABLED": "true", "NOTIFICATION_MODE": "monitor" if key == "notify" else "send",
+            settings = {"NOTIFICATION_ENABLED": "true", "NOTIFICATION_MODE": {"notify": "monitor", "mail": "send", "watch": "watch"}[key],
                         "NOTIFICATION_STATE_URL": base + "notifications/state.json",
                         "NOTIFICATION_OUTBOX_URL": base + "notification-outbox/queue.json", "NOTIFICATION_PROBE_ONLY": "false"}
             props = {
@@ -143,7 +147,7 @@ class HealthFixture(Fixture):
                 "properties": {
                     "scopes": [workspace], "enabled": True, "autoMitigate": True, "severity": 1,
                     "evaluationFrequency": "PT5M", "windowSize": "PT15M", "criteria": criteria,
-                    "actions": {"actionGroups": [monitor + "actionGroups/ag-fixture-notification-health"]},
+                    "actions": {"actionGroups": []},
                 },
             }
             now = datetime.now(timezone.utc)
@@ -164,14 +168,21 @@ class HealthFixture(Fixture):
             raise AssertionError("expected a dedicated group")
         return super().verify_resource(path, api, expected_type=expected_type)
 
+    def execution_request(self, method, url, *, body=None, headers=None):
+        path, _, query = url.partition("?")
+        if method != "GET" or not path.endswith("/executions"):
+            raise AssertionError("expected execution list")
+        key = path.split("/")[-2].rsplit("-", 1)[1]
+        if self.page and key == "mail" and "$skiptoken=" not in query:
+            target = url if self.page == "next" else url.replace("/jobs/", "/other/")
+            return {"statusCode": 200, "body": {"value": [], "nextLink": target + "&$skiptoken=2"}}
+        return {"statusCode": 200, "body": self.executions[key]}
+
     def request(self, method, path, api, *, body=None, headers=None):
-        if method == "GET" and path.endswith("/executions"):
-            key = path.split("/")[-2].rsplit("-", 1)[1]
-            return {"statusCode": 200, "body": self.executions[key]}
         if method == "POST" and path == self.state["monitoring"]["workspaceId"] + "/query":
             query = body["query"]
             self.queries.append(query)
-            key = "notify" if "notification-worker" in query else "mail"
+            key = "notify" if "notification-worker" in query else "watch" if "notification-watch" in query else "mail"
             if self.executions[key]["value"][-1]["name"] not in query:
                 raise AssertionError("expected latest completed execution")
             result = {"tables": [{"columns": [{"name": "Failed"}, {"name": "Healthy"}], "rows": [self.counts[key]]}]}
@@ -182,6 +193,36 @@ class HealthFixture(Fixture):
 
 
 class IndependentHealthTests(unittest.TestCase):
+    def test_existing_health_rules_require_owned_unchanged_routes_and_definitions(self):
+        for case in ("current", "legacy", "other", "foreign", "subject", "query", "target", "extra", "group"):
+            with self.subTest(case=case):
+                ctx = HealthFixture()
+                body = ctx.health["mail"]
+                actions = body["properties"]["actions"]
+                if case != "current":
+                    actions.update(actionGroups=[alerts._group_id(ctx, "notification-health")],
+                                   actionProperties={"Email.Subject": "[通知基盤] fixture / 日本語メール送信ジョブの実行状況"})
+                if case == "other":
+                    actions["actionGroups"][0] += "-other"
+                elif case == "foreign":
+                    ctx.health["watch"]["tags"]["module"] = "other"
+                elif case == "subject":
+                    actions["actionProperties"]["Email.Subject"] = "other"
+                elif case == "query":
+                    ctx.health["notify"]["properties"]["criteria"]["allOf"][0]["query"] = "Other"
+                elif case == "target":
+                    body["id"] += "-other"
+                elif case == "extra":
+                    actions["customProperties"] = {"keep": "value"}
+                elif case == "group":
+                    ctx.group["properties"]["emailReceivers"].clear()
+                if case in ("current", "legacy"):
+                    self.assertEqual(alerts.guard_health_rules(ctx), int(case == "legacy"))
+                else:
+                    with self.assertRaises(OperationError):
+                        alerts.guard_health_rules(ctx)
+                self.assertFalse(ctx.writes)
+
     def test_health_queries_check_the_compiled_alert_definitions(self):
         class DeliveryExpression(AlertExpression):
             def evaluate(self, parameters, index=0, tree=None, bindings=None):
@@ -190,8 +231,7 @@ class IndependentHealthTests(unittest.TestCase):
                     return {"outputs": {key: {"value": parameters[key]} for key in ("jobName", "environmentId")}}
                 return super().evaluate(parameters, index, tree, bindings)
 
-        for module, key, container in (("runtime", "notify", "notification-worker"),
-                                       ("sender", "mail", "notification-sender")):
+        for module, key, container in (("runtime", "notify", "notification-worker"),):
             template = compile_bicep(f"infra/modules/monitoring/notification-{module}.bicep")
             job = "job-fixture-" + key
             params = {"stem": "fixture", "jobName": job, "environmentId": "fixture-environment"}
@@ -202,7 +242,7 @@ class IndependentHealthTests(unittest.TestCase):
             source = alerts._health_source(params["environmentId"], job, container)
             self.assertEqual(alerts._health_query(source, container), expected)
 
-    def test_two_scheduled_successes_require_only_aggregate_logs(self):
+    def test_three_scheduled_successes_require_only_aggregate_logs(self):
         ctx = HealthFixture()
         ctx.executions["notify"]["value"][0]["properties"]["triggerType"] = "Schedule"
         ctx.executions["mail"]["value"].insert(0, {
@@ -210,7 +250,7 @@ class IndependentHealthTests(unittest.TestCase):
             "properties": {"startTime": datetime.now(timezone.utc).isoformat(), "status": "Running"},
         })
         self.assertIsNone(alerts.verify_health(ctx))
-        self.assertEqual(len(ctx.queries), 2)
+        self.assertEqual(len(ctx.queries), 3)
         for query in ctx.queries:
             self.assertIn("ago(15m)", query)
             self.assertIn("| summarize Failed=countif", query)
@@ -218,18 +258,26 @@ class IndependentHealthTests(unittest.TestCase):
             self.assertNotIn("project", query)
         self.assertFalse(ctx.writes)
 
+    def test_execution_pages_must_stay_under_the_same_job(self):
+        ctx = HealthFixture()
+        ctx.page = "next"
+        alerts.verify_health(ctx)
+        self.assertEqual(len(ctx.queries), 3)
+        ctx.page = "other"
+        with self.assertRaises(OperationError):
+            alerts.verify_health(ctx)
+        self.assertFalse(ctx.writes)
+
     def test_missing_independent_health_route_stops_before_query(self):
-        for case in ("group", "scope", "action", "enabled", "criteria", "query", "schedule", "manual", "probe", "phase"):
+        for case in ("scope", "action", "enabled", "criteria", "query", "schedule", "manual", "probe", "phase"):
             with self.subTest(case=case):
                 ctx = HealthFixture()
                 props = ctx.health["mail"]["properties"]
                 job = ctx.jobs["mail"]["properties"]
-                if case == "group":
-                    ctx.group["properties"]["enabled"] = False
-                elif case == "scope":
+                if case == "scope":
                     props["scopes"][0] += "-other"
                 elif case == "action":
-                    props["actions"]["actionGroups"][0] = "ag-fixture-ops"
+                    props["actions"]["actionGroups"] = ["ag-fixture-ops"]
                 elif case == "enabled":
                     ctx.health["notify"]["properties"]["enabled"] = False
                 elif case == "criteria":
@@ -307,47 +355,53 @@ class AlertCutoverTests(unittest.TestCase):
         for key, marker in {**alerts._BASE, **alerts._PAYLOAD, **alerts._CERT}.items():
             self.assertIn(marker, queries[key])
 
-    def test_acknowledged_cutover_is_idempotent_and_reversible(self):
+    def test_cutover_is_idempotent_and_preserves_detection(self):
         ctx = Fixture()
-        original = deepcopy(ctx.resources)
         prepared = alerts.plan(ctx)
-        expected = {"targeted": 34, "changes": 34}
+        expected = {"targeted": 36, "changes": 36}
         self.assertEqual(alerts.summary(prepared), expected)
         self.assertNotIn("fixture", repr(prepared))
-        for value in (None, False, 1, "yes"):
-            with self.assertRaises(OperationError):
-                alerts.apply(ctx, prepared, delivery_confirmed=value)
         self.assertFalse(ctx.writes)
-        self.assertEqual(alerts.apply(ctx, prepared, delivery_confirmed=True), expected)
+        self.assertEqual(alerts.apply(ctx, prepared), expected)
         self.assertEqual(len(ctx.writes), expected["targeted"])
         for method, path, body in ctx.writes:
             if "activityLogAlerts" in path:
                 self.assertEqual(method, "PUT")
             else:
                 self.assertEqual(method, "PATCH")
-                self.assertEqual(set(body["properties"]), {"criteria" if path.endswith("ca-execution") else "actions"})
+                self.assertEqual(set(body["properties"]), {"actions"})
         rules = ctx.by_key
         self.assertFalse(rules["payload-capture-delayed"]["properties"]["enabled"])
         self.assertEqual(rules["agw-unhealthy-backend"]["properties"]["criteria"]["allOf"][0]["threshold"], 47)
         self.assertEqual(rules["public-tls-normal"]["properties"]["actions"],
                          {"actionGroups": [], "actionProperties": {"Email.Subject": "keep"}})
         ca = rules["firewall-ca-execution"]["properties"]
-        self.assertTrue(ca["actions"]["actionGroups"])
-        self.assertTrue(ca["criteria"]["allOf"][0]["query"].startswith("ContainerAppSystemLogs"))
-        self.assertEqual(alerts.apply(ctx, alerts.plan(ctx), delivery_confirmed=True)["changes"], 0)
+        self.assertFalse(ca["actions"]["actionGroups"])
+        self.assertTrue(ca["criteria"]["allOf"][0]["query"].startswith("union isfuzzy=true"))
+        self.assertEqual(alerts.apply(ctx, alerts.plan(ctx))["changes"], 0)
         self.assertEqual(len(ctx.writes), expected["targeted"])
         ctx.config["monitoring"]["notificationSettings"]["phase"] = "job"
         with self.assertRaises(OperationError):
             alerts.plan(ctx)
-        self.assertEqual(alerts.apply(ctx, alerts.plan(ctx, restore=True)), expected)
-        self.assertEqual(ctx.resources, original)
-        self.assertEqual(alerts.summary(alerts.plan(ctx, restore=True))["changes"], 0)
+
+    def test_new_build_needs_no_group_and_migration_restores_full_detection(self):
+        ctx = Fixture()
+        ca = ctx.by_key["firewall-ca-execution"]["properties"]
+        ca["criteria"]["allOf"][0]["query"] = alerts._ca_queries("fixture", "/subscriptions/test/resourceGroups/demo-svc")[1]
+        alerts.apply(ctx, alerts.plan(ctx))
+        self.assertFalse(ca["actions"]["actionGroups"])
+        self.assertIn("ContainerAppConsoleLogs", ca["criteria"]["allOf"][0]["query"])
+        for props in (r["properties"] for r in ctx.by_key.values()):
+            actions = props["actions"]
+            self.assertFalse(actions if isinstance(actions, list) else actions["actionGroups"])
+        ctx.verify_resource = lambda *a, **kw: self.fail("no email group necessary")
+        self.assertEqual(alerts.summary(alerts.plan(ctx))["changes"], 0)
 
     def test_optional_scopes_and_out_of_band_alerts_are_not_updated(self):
         ctx = Fixture(full=False)
-        self.assertEqual(alerts.summary(alerts.plan(ctx)), {"targeted": 18, "changes": 18})
+        self.assertEqual(alerts.summary(alerts.plan(ctx)), {"targeted": 20, "changes": 20})
         for key in ("apim-capacity-high", "firewall-ca-normal", "payload-audit-gap", "public-tls-normal",
-                    "appi-ingestion-high", "audit-pipeline-changed-diagnostic-delete", "sender-health", "notification-health"):
+                    "sender-health", "notification-health"):
             self.assertNotIn(key, ctx.by_key)
 
     def test_reject_unowned_or_unexpected_rules_before_writing(self):
@@ -396,63 +450,52 @@ class AlertCutoverTests(unittest.TestCase):
         ctx = Fixture()
         prepared = alerts.plan(ctx)
         with self.assertRaises(OperationError):
-            alerts.apply(ctx, replace(prepared, rows=prepared.rows[:-1]), delivery_confirmed=True)
+            alerts.apply(ctx, replace(prepared, rows=prepared.rows[:-1]))
         ctx.by_key["resource-health"]["properties"]["severity"] = 0
         with self.assertRaises(OperationError):
-            alerts.apply(ctx, prepared, delivery_confirmed=True)
+            alerts.apply(ctx, prepared)
         self.assertFalse(ctx.writes)
 
     def test_partial_rejection_requires_replanning_and_does_not_replay_writes(self):
         ctx = Fixture()
         ctx.fault = ("reject", 3)
         with self.assertRaises(OperationError):
-            alerts.apply(ctx, alerts.plan(ctx), delivery_confirmed=True)
+            alerts.apply(ctx, alerts.plan(ctx))
         self.assertEqual(len(ctx.writes), 3)
         pending = alerts.plan(ctx)
         self.assertEqual(alerts.summary(pending)["changes"], len(ctx.resources) - 2)
-        alerts.apply(ctx, pending, delivery_confirmed=True)
+        alerts.apply(ctx, pending)
         self.assertEqual(ctx.writes[3][1], ctx.writes[2][1])
 
     def test_unexpected_readback_stops_before_next_update(self):
         ctx = Fixture()
         ctx.fault = ("drift", 1)
         with self.assertRaises(OperationError):
-            alerts.apply(ctx, alerts.plan(ctx), delivery_confirmed=True)
+            alerts.apply(ctx, alerts.plan(ctx))
         self.assertEqual(len(ctx.writes), 1)
 
-    def test_restore_accepts_empty_webhook_defaults_without_etag(self):
+    def test_detach_without_etag_still_checks_the_current_resource(self):
         ctx = Fixture()
         ctx.etag = False
-        alerts.apply(ctx, alerts.plan(ctx), delivery_confirmed=True)
-        ctx.fault = "empty-webhook"
-        alerts.apply(ctx, alerts.plan(ctx, restore=True))
-        self.assertEqual(alerts.summary(alerts.plan(ctx, restore=True))["changes"], 0)
+        alerts.apply(ctx, alerts.plan(ctx))
+        self.assertEqual(alerts.summary(alerts.plan(ctx))["changes"], 0)
 
-    def test_live_and_standard_conditions_follow_compiled_bicep(self):
+    def test_detection_conditions_follow_compiled_bicep(self):
         variables = compile_bicep("infra/modules/monitoring/monitoring-bindings.bicep")["variables"]
         ctx = Fixture()
         rules = {rule.key: rule for rule in alerts._rules(ctx)}
-        self.assertEqual(set(variables["workerQueries"]), {key for key, rule in rules.items()
-                         if rule.kind == "log" and key != "firewall-ca-execution"})
         params = {**ctx.saved, "appGatewayId": "example"}
-        metrics = AlertExpression("[variables('workerMetrics')]", variables).evaluate(params)
-        self.assertEqual(set(metrics), {key for key, rule in rules.items() if rule.kind == "metric"})
-        for live in (False, True):
-            params["notificationLive"] = live
-            definitions = AlertExpression("[variables('activityDefinitions')]", variables).evaluate(params)
-            selected = {item["key"]: item["conditions"] for item in definitions
-                        if item["key"] != "audit-pipeline-changed-diagnostic-delete"}
-            self.assertEqual(selected, {key: rule.live if live and rule.live else rule.standard
-                                        for key, rule in rules.items() if rule.kind == "activity"})
+        definitions = AlertExpression("[variables('activityDefinitions')]", variables).evaluate(params)
+        selected = {item["key"]: item["conditions"] for item in definitions}
+        self.assertEqual(selected, {key: rule.standard for key, rule in rules.items() if rule.kind == "activity"})
 
-    def test_ca_query_matches_both_compiled_branches(self):
+    def test_ca_query_matches_compiled_detection(self):
         variables = compile_bicep("infra/modules/firewall-ca/monitoring.bicep")["variables"]
         for stem in ("fixture", "synthetic-long-fixture"):
             group = "/subscriptions/test/resourceGroups/demo-svc"
             names = {kind: (f"caj-{stem}-ca-{kind}" if stem == "fixture" else f"caj-{stem}-{kind}")
                      for kind in ("scheduler", "issuer", "applier")}
-            for live, query in enumerate(alerts._ca_queries(stem, group)):
-                params = {"scheduledJobNames": names, "notificationLive": bool(live),
-                          "environmentResourceId": group + "/providers/Microsoft.App/managedEnvironments/cae-" + stem + "-firewall-ca"}
-                expected = AlertExpression("[variables('failureQuery')]", variables).evaluate(params)
-                self.assertEqual(query, expected)
+            params = {"scheduledJobNames": names,
+                      "environmentResourceId": group + "/providers/Microsoft.App/managedEnvironments/cae-" + stem + "-firewall-ca"}
+            expected = AlertExpression("[variables('failureQuery')]", variables).evaluate(params)
+            self.assertEqual(alerts._ca_queries(stem, group)[0], expected)

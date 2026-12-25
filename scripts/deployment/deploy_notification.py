@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""第08章の通知サービスを個別配備する。計画は読み取りのみ。試験の起動・削除は別手順。"""
+"""第08章の通知サービスを個別配備する。計画は読み取りのみ。適用は監視開始と標準メール経路解除を一括で行う。"""
 from __future__ import annotations
 
 import os
@@ -8,6 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
+from datetime import datetime, timezone
 import argparse
 import json
 import time
@@ -175,11 +176,7 @@ def _deploy(ctx, key, params, template):
 def _guard_existing(ctx, phase, assets):
     """同名の手動作成資源に、配備から新しい権限や通知先を設定しない。"""
     cfg, stem = ctx.config, ctx.config["resourceStem"]
-    ids = []
-    if phase != "job":
-        ids.extend([("svc", "mail-pull"), ("monitor", "notify-send")])
-    if phase in ("job", "live"):
-        ids.extend([("svc", "notify-pull"), ("monitor", "notify")])
+    ids = [("svc", "mail-pull"), ("monitor", "notify-send"), ("svc", "notify-pull"), ("monitor", "notify")]
     for layer, name in ids:
         kind = "Microsoft.ManagedIdentity/userAssignedIdentities"
         path = cleanup._rg_id(cfg, layer) + f"/providers/{kind}/id-{stem}-{name}"
@@ -188,20 +185,15 @@ def _guard_existing(ctx, phase, assets):
             # 監視ジョブの pull ID はサービス RG に置き、監視モジュールのタグを付ける。
             module = "monitor" if name == "notify-pull" else layer
             cleanup._notification_properties(cfg, path, kind, cfg["location"], obj, module=module)
-    group = notification_alerts._group_id(ctx, "notification-health")
-    response = ctx.request("GET", group, "2023-01-01")
-    _require(response["statusCode"] in (200, 404), "Cannot read the independent notification group")
-    if response["statusCode"] == 200:
-        notification_alerts._verify_group(ctx, "notification-health")
     cleanup._notification_iam(cfg, ctx.transport, assets)
-    if phase in ("standby", "live"):
+    if phase == "live":
         container = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.Storage/storageAccounts/st"
                      + stem.replace("-", "") + "cert/blobServices/default/containers/notification-outbox")
         existing = cleanup._notification_read(ctx.transport, container, "storage")
         if existing is not None:
             _require(cleanup._same(existing.get("id"), container)
                      and existing["properties"].get("publicAccess") == "None"
-                     and not existing["properties"].get("metadata")
+                     and _valid_metadata(existing["properties"])
                      and not existing["properties"].get("hasImmutabilityPolicy")
                      and not existing["properties"].get("hasLegalHold"),
                      "Check the notification outbox before reusing it")
@@ -225,22 +217,47 @@ def _check_executions(ctx, jobs):
                      "Wait for existing notification executions to finish")
 
 
-def _alerts(ctx, args):
-    restoring = args.restore_alerts
-    if not restoring:
-        settings = ctx.config["monitoring"]["notificationSettings"]
-        jobs, _ = notification_preflight.verify(ctx.config, ctx.transport)
-        notification_preflight.deployed("live", jobs, stem=ctx.config["resourceStem"], digest=settings["imageDigest"])
-    prepared = notification_alerts.plan(ctx, restore=restoring)
-    counts = notification_alerts.summary(prepared)
-    if args.execute:
-        if not restoring:
-            _require(args.confirm_health, "Confirm independent health monitoring and delivery")
-            notification_alerts.verify_health(ctx)
-        notification_alerts.apply(ctx, prepared, delivery_confirmed=args.confirm_health)
-        after = notification_alerts.plan(ctx, restore=restoring)
-        _require(notification_alerts.summary(after)["changes"] == 0, "Check the alert changes")
-    return {"action": "restore" if restoring else "switch", **counts}
+def _valid_metadata(properties):
+    return properties.get("metadata") in (None, {}, {"delivery": "paused"}, {"delivery": "live"})
+
+
+def _delivery_gate(ctx, *, release=False, allow_legacy=False):
+    """送信先を制御するのは配備者だけ。ジョブにコンテナー設定の変更権限は付与しない。"""
+    account = "st" + ctx.config["resourceStem"].replace("-", "") + "cert"
+    path = (cleanup._rg_id(ctx.config, "svc") + "/providers/Microsoft.Storage/storageAccounts/"
+            + account + "/blobServices/default/containers/notification-outbox")
+    current = ctx.request("GET", path, cleanup.API["storage"])
+    body = current.get("body") or {}
+    props = body.get("properties", {})
+    _require(current["statusCode"] == 200 and cleanup._same(body.get("id"), path)
+             and props.get("publicAccess") == "None" and _valid_metadata(props)
+             and not props.get("hasImmutabilityPolicy") and not props.get("hasLegalHold"),
+             "Verify the private delivery container")
+    mode = (props.get("metadata") or {}).get("delivery")
+    # 旧版の手動待機・定期送信では配信状態のメタデータがない。保留中と区別する。
+    if mode is None and allow_legacy and not release:
+        return "legacy"
+    _require(mode in ("paused", "live"), "Check delivery control")
+    if release and mode == "paused":
+        result = ctx.request("PATCH", path, cleanup.API["storage"],
+                             body={"properties": {"metadata": {"delivery": "live"}}},
+                             headers={"If-Match": body["etag"]} if body.get("etag") else None)
+        _require(result["statusCode"] == 200 and _delivery_gate(ctx) == "live", "Verify delivery activation")
+        return "live"
+    return mode
+
+
+def _wait_healthy(ctx, started):
+    """待機するのは今回の配備以降の定期実行と集計ログ。受信箱の合否とは分ける。"""
+    deadline = time.monotonic() + 1200
+    while True:
+        try:
+            notification_alerts.verify_health(ctx, since=started)
+            return
+        except OperationError:
+            if time.monotonic() + 30 >= deadline:
+                raise
+            time.sleep(30)
 
 
 def _runtime(ctx, args, stage):
@@ -249,8 +266,14 @@ def _runtime(ctx, args, stage):
     jobs, assets = notification_preflight.verify(ctx.config, ctx.transport)
     _check_executions(ctx, jobs)
     _guard_existing(ctx, stage, assets)
-    firewall = None if stage == "job" else notification_network.plan(ctx, foundation, assets)
-    # 共有する入れ子の配備名があるため、試験・待機・定期配信で同じ親配備の進行状況を照合する。
+    health_routes = notification_alerts.guard_health_rules(ctx)
+    prepared = notification_alerts.plan(ctx)
+    counts = notification_alerts.summary(prepared)
+    # 初回は健全性と標準経路の解除を確認するまでメール送信を止める。既に切替済みなら止めない。
+    delivery = _delivery_gate(ctx, allow_legacy=True) if jobs else "unconfigured"
+    hold = delivery != "live" or bool(counts["changes"] or health_routes)
+    params["settings"] = {**params["settings"], "holdDelivery": hold}
+    firewall = notification_network.plan(ctx, foundation, assets, initial=not jobs)
     key = "workloads"
     modules = [(key, params, _template(RUNTIME, params))]
     if firewall:
@@ -260,19 +283,32 @@ def _runtime(ctx, args, stage):
         _require(not saved or saved["provisioningState"] not in PENDING, "Deployment is pending")
     if args.execute:
         for suffix, inputs, template in modules:
-            if suffix == key and jobs:
-                _check_executions(ctx, jobs)
+            if suffix == key:
+                if jobs:
+                    _check_executions(ctx, jobs)
+                _require(notification_alerts.guard_health_rules(ctx) == health_routes,
+                         "Recheck the existing health alert routes")
             _deploy(ctx, suffix, inputs, template)
             if suffix == "acs":
-                _require(notification_network.plan(ctx, foundation, assets) is None,
+                _require(notification_network.plan(ctx, foundation, assets, initial=not jobs) is None,
                          "Confirm the dedicated ACS rule before granting permissions")
+        started = datetime.now(timezone.utc)
         jobs, current = notification_preflight.verify(ctx.config, ctx.transport)
         _require(assets == current, "Check the communication service after deployment")
         notification_preflight.deployed(stage, jobs, stem=foundation["stem"], digest=params["settings"]["imageDigest"])
-        if stage == "probe":
-            notification_preflight.verify_probe_access(ctx.config, ctx.transport, current)
+        _require(notification_network.plan(ctx, foundation, current) is None, "Check the delivery network")
+        _require(_delivery_gate(ctx) == ("paused" if hold else "live"), "Unexpected delivery state")
+        _wait_healthy(ctx, started)
+        notification_alerts.apply(ctx, prepared)
+        after = notification_alerts.summary(notification_alerts.plan(ctx))
+        _require(after["changes"] == 0 and after["targeted"] == counts["targeted"], "Check the alert changes")
+        _require(notification_alerts.guard_health_rules(ctx) == 0, "Check the health alert routes")
+        delivery = _delivery_gate(ctx, release=True)
+        _require(delivery == "live", "Verify delivery activation")
     return {"action": stage, "modules": [item[0] for item in modules], "deletions": 0,
-            "probeResources": stage == "probe", "scheduled": stage in ("job", "live")}
+            "alerts": counts, "healthRoutesToDetach": health_routes, "delivery": delivery,
+            "scheduled": len(jobs) == 3 and all(job["configuration"]["triggerType"] == "Schedule"
+                                              for job in jobs.values()), "deliveryVerified": False}
 
 
 def _run(args):
@@ -282,14 +318,11 @@ def _run(args):
         _require((ctx.config_path, ctx.workspace, ctx.config, ctx.state) ==
                  (initial.config_path, initial.workspace, initial.config, initial.state), "Deployment selection changed")
         stage = ctx.config["monitoring"]["notificationSettings"]["phase"]
-        _require(stage in ("job", "probe", "standby", "live"), "Choose a job stage")
-        _require(not args.confirm_health or args.switch_alerts and args.execute, "Unexpected confirmation")
-        routing = args.switch_alerts or args.restore_alerts
-        _require(not routing or stage == "live", "Select live before changing routing")
+        _require(stage == "live", "Select live for notification deployment")
         # 通信を初期化し、所属する監視RGとワークスペースを確認する。
         ctx.verify_resource(ctx.state["monitoring"]["workspaceId"], "2023-09-01",
                             "Microsoft.OperationalInsights/workspaces")
-        plan = _alerts(ctx, args) if routing else _runtime(ctx, args, stage)
+        plan = _runtime(ctx, args, stage)
         result = {"status": "applied" if args.execute else "planned", **plan}
         ctx.record("notification-deployment", result)
         return result
@@ -305,10 +338,6 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--runtime-root", type=Path)
     parser.add_argument("--execute", action="store_true", help="確認した段階を対象環境に適用する")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--switch-alerts", action="store_true", help="標準通知の重複経路を解除する")
-    group.add_argument("--restore-alerts", action="store_true", help="標準通知の経路を復元する")
-    parser.add_argument("--confirm-health", action="store_true", help="独立した監視と受信を確認済み")
     try:
         result = _run(parser.parse_args(argv))
     except _FoundationRequired:

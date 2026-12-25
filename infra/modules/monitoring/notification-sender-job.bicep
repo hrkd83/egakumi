@@ -12,8 +12,8 @@ param registryName string
 param senderSubnetId string
 param workspaceId string
 param senderIdentity object
-param producer object
-param phase 'probe' | 'standby' | 'live'
+param monitorPrincipalId string
+param holdDelivery bool
 param acsHost string
 param domainName string
 param senderUsername string
@@ -22,8 +22,6 @@ param recipientsJson string
 @minLength(71)
 @maxLength(71)
 param imageDigest string
-
-var probeOnly = phase == 'probe'
 
 var hex = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
 var invalidDigestCharacters = reduce(hex, substring(imageDigest, 7), (rest, digit) => replace(rest, digit, ''))
@@ -38,11 +36,12 @@ resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2025-01-01' exist
 }
 resource outbox 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-01-01' = {
   parent: blobs
-  name: probeOnly ? 'notification-probe' : 'notification-outbox'
-  properties: probeOnly ? {
+  name: 'notification-outbox'
+  properties: {
     publicAccess: 'None'
-    metadata: { purpose: 'notification-probe' }
-  } : { publicAccess: 'None' }
+    // 既存の通知経路の切替を確認するまで、送信と死活確認の両方で配送を保留する。
+    metadata: { delivery: holdDelivery ? 'paused' : 'live' }
+  }
 }
 
 // Blob のリースは write 権限を使う。削除、ストレージキーの読取、他のコンテナーは対象外。
@@ -54,6 +53,7 @@ resource outboxRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
     description: 'Read, write and lease the private notification outbox.'
     assignableScopes: [resourceGroup().id]
     permissions: [{
+      actions: ['Microsoft.Storage/storageAccounts/blobServices/containers/read']
       dataActions: [
         'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
         'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
@@ -61,8 +61,7 @@ resource outboxRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
     }]
   }
 }
-// standby では通常のキューを準備し、送信専用 ID だけに権限を付与する。
-var outboxPrincipals = phase == 'standby' ? [senderIdentity.principalId] : [producer.principalId, senderIdentity.principalId]
+var outboxPrincipals = [monitorPrincipalId, senderIdentity.principalId]
 resource outboxGrants 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for principal in outboxPrincipals: {
   scope: outbox
   name: guid(outbox.id, principal, outboxRole.id)
@@ -118,57 +117,14 @@ resource logs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
 }
 
 var queueUrl = 'https://${storage.name}.blob.${environment().suffixes.storage}/${outbox.name}/queue.json'
-var manual = { triggerType: 'Manual', manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 } }
-var schedule = {
-  triggerType: 'Schedule'
-  // 監視ジョブの開始から1分ずらす。
-  scheduleTriggerConfig: { cronExpression: '1-59/5 * * * *', parallelism: 1, replicaCompletionCount: 1 }
-}
+// 監視・送信・死活確認は各5分間隔で、開始時刻を1分ずつずらす。
+var jobs = [
+  { name: 'mail', container: 'notification-sender', mode: 'send', cron: '1-59/5 * * * *' }
+  { name: 'watch', container: 'notification-watch', mode: 'watch', cron: '2-59/5 * * * *' }
+]
 
-// 手動試験は監視環境から固定の通知を1件だけ登録する。送信設定・監視状態は渡さない。
-resource probeJob 'Microsoft.App/jobs@2025-07-01' = if (probeOnly) {
-  name: 'job-${stem}-probe'
-  location: location
-  tags: tags
-  identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: {
-      '${pull.id}': {}
-      '${producer.id}': {}
-    }
-  }
-  properties: {
-    environmentId: resourceId('Microsoft.App/managedEnvironments', 'cae-${stem}-certificate')
-    workloadProfileName: 'Consumption'
-    configuration: union(manual, {
-      replicaTimeout: 120
-      replicaRetryLimit: 0
-      registries: [{ server: registry.properties.loginServer, identity: pull.id }]
-      identitySettings: [
-        { identity: pull.id, lifecycle: 'None' }
-        { identity: producer.id, lifecycle: 'Main' }
-      ]
-    })
-    template: {
-      containers: [{
-        name: 'notification-probe'
-        image: '${registry.properties.loginServer}/notification-worker@${digest}'
-        resources: { cpu: json('0.25'), memory: '0.5Gi' }
-        env: [
-          { name: 'AZURE_CLIENT_ID', value: producer.clientId }
-          { name: 'NOTIFICATION_MODE', value: 'probe' }
-          { name: 'NOTIFICATION_ENABLED', value: 'true' }
-          { name: 'NOTIFICATION_PROFILE', value: profile }
-          { name: 'NOTIFICATION_OUTBOX_URL', value: queueUrl }
-        ]
-      }]
-    }
-  }
-  dependsOn: [pullGrant, outboxGrants]
-}
-
-resource senderJob 'Microsoft.App/jobs@2025-07-01' = {
-  name: 'job-${stem}-mail'
+resource senderJob 'Microsoft.App/jobs@2025-07-01' = [for job in jobs: {
+  name: 'job-${stem}-${job.name}'
   location: location
   tags: tags
   identity: {
@@ -181,7 +137,9 @@ resource senderJob 'Microsoft.App/jobs@2025-07-01' = {
   properties: {
     environmentId: senderEnvironment.id
     workloadProfileName: 'Consumption'
-    configuration: union(phase == 'live' ? schedule : manual, {
+    configuration: {
+      triggerType: 'Schedule'
+      scheduleTriggerConfig: { cronExpression: job.cron, parallelism: 1, replicaCompletionCount: 1 }
       replicaTimeout: 240
       replicaRetryLimit: 0
       registries: [{ server: registry.properties.loginServer, identity: pull.id }]
@@ -190,19 +148,18 @@ resource senderJob 'Microsoft.App/jobs@2025-07-01' = {
         { identity: senderIdentity.id, lifecycle: 'Main' }
       ]
       secrets: [{ name: 'recipients', value: recipientsJson }]
-    })
+    }
     template: {
       containers: [{
-        name: 'notification-sender'
+        name: job.container
         image: '${registry.properties.loginServer}/notification-worker@${digest}'
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: senderIdentity.clientId }
-          { name: 'NOTIFICATION_MODE', value: 'send' }
+          { name: 'NOTIFICATION_MODE', value: job.mode }
           { name: 'NOTIFICATION_ENABLED', value: 'true' }
           { name: 'NOTIFICATION_PROFILE', value: profile }
           { name: 'NOTIFICATION_OUTBOX_URL', value: queueUrl }
-          { name: 'NOTIFICATION_PROBE_ONLY', value: probeOnly ? 'true' : 'false' }
           { name: 'NOTIFICATION_ACS_HOST', value: acsHost }
           { name: 'NOTIFICATION_DOMAIN', value: domainName }
           { name: 'NOTIFICATION_SENDER_USERNAME', value: senderUsername }
@@ -212,8 +169,8 @@ resource senderJob 'Microsoft.App/jobs@2025-07-01' = {
     }
   }
   dependsOn: [pullGrant, outboxGrants, logs]
-}
+}]
 
 output environmentId string = senderEnvironment.id
-output jobId string = senderJob.id
-output jobName string = senderJob.name
+output jobId string = senderJob[0].id
+output jobNames array = [for (job, i) in jobs: senderJob[i].name]

@@ -10,10 +10,9 @@
 | `model.py` | config正本の一配備を`--name`と`--intent create/update`で選ぶ。容量はPATCH、版変更は追加の明示指定 | 現物を読んで比較する |
 | `certificate.py` | `--stage check/renew/sync`で証明書用Container Apps JobとAppGW・公開TLSを確認する。期限前の更新は`--stage renew --rotate` | 既定計画は通信なし。実際の確認にも`--execute`を使う |
 | `waf.py` | 既存の用途別WAFのreconcilerを`--scope gateway/portal/all`で利用 | なし |
-| `monitoring.py` | 対象Action groupのメール宛先、または既存アラート1規則の閾値を更新 | 現物を読んで比較する |
+| `monitoring.py` | 既存アラート1規則の閾値を更新。アクショングループの宛先変更は `monitoring.notificationSettings` のない旧構成専用 | [監視設定の変更手順](../../docs/operations/platform-settings.md#監視通知先条件を更新しログを点検する)で対象を照合する |
 | `link_notification_domain.py` | 検証済みの送信ドメインを専用ACSへ接続 | 所有とDNS検証4件、既存リンクを確認する |
-| `import_notification_image.py` | [第08章](../../docs/setup/08-notification-delivery.md#notification-image)で通知イメージをダイジェスト指定で取り込む | 非公開ACRの所有と通信設定を確認する |
-| `cleanup_notification_probe.py` | 受信確認後に試験専用の資源だけを回収する | 計画モードなし。実行時に所有と手動待機を確認する |
+| `import_notification_image.py` | [第08章](../../docs/setup/08-notification-delivery.md)で通知イメージをダイジェスト指定で取り込む | 非公開ACRの所有と通信設定を確認する |
 | `inspect_credential_connections.py` | 対象APIMのCredential Manager接続を確認する | 対象を確認してから、接続の一覧を読み取る |
 
 `management_client.py` は構築時に管理VMへ配置する保守クライアントです。運用者本人の権限で `workspace-query` から保存ログを照会します。App・Jobのライブ取得とApp execには、対象に付与された期限付き特権を使います。SQLと監査Blobは構築済みの対象へ接続します。 [管理VMの保守手順](../../docs/operations/management-client.md)
@@ -34,4 +33,4 @@ python3 -B scripts/operations/release.py --config "$DEPLOY_PARAMS_FILE" --compon
 - ETagを提供するAPIでは条件付き更新する。APIが提供しない場合の直前比較は、外部操作との原子的な競合防止を保証しない。現物読戻しと、他の保守を同時実行しない前提を守る。
 - `applied`や`completed`はスクリプトの工程完了である。新規サインイン・本人接続・業務API・通知受信等、手順に指定する受入まで自動的にPASSへ変えない。
 
-初回は[共用基盤を構築](../../docs/setup/05-build-infra.md)し、[構築結果](../../docs/setup/06-verify-infra.md)、[送信ドメインのDNS](../../docs/setup/07-notification-dns.md)、[日本語の試験メール](../../docs/setup/08-notification-delivery.md)を確認してからアプリを個別配備する。利用終了の撤去は`azd down`で行う。通常保守のために基盤全体を作り直さない。
+初回は[共用基盤を構築](../../docs/setup/05-build-infra.md)し、[構築結果](../../docs/setup/06-verify-infra.md)、[送信ドメインのDNS](../../docs/setup/07-notification-dns.md)、[日本語の監視通知の配備](../../docs/setup/08-notification-delivery.md)を終えてからアプリを個別配備する。利用終了の撤去は`azd down`で行う。通常保守のために基盤全体を作り直さない。

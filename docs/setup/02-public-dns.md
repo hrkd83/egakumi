@@ -41,7 +41,7 @@ Azureポータルで **DNS ゾーン** を検索し、**パブリック DNS ゾ�
 
    ![検証専用ゾーンの概要で割当ネームサーバーを確認](../images/02-public-dns/04-validation-zone-overview.png)
 
-3. 両ゾーンの権威NSを外部から照会し、Azureの割当NSと照合します。検証専用ゾーンの **概要** でSubscription IDを確認し、**JSON ビュー** から完全なリソースIDを控えます。
+3. 組織で利用を認められた再帰DNSで両ゾーンのNSレコードを照会し、各ゾーンの **概要** に表示された割当NSと照合します。検証専用ゾーンの **概要** でSubscription IDを確認し、**JSON ビュー** から完全なリソースIDを控えます。
 
 [Azureの公開DNSゾーンの作成](https://learn.microsoft.com/en-us/azure/dns/dns-getstarted-portal) · [子ゾーンの作成](https://learn.microsoft.com/en-us/azure/dns/tutorial-public-dns-zones-child) · [ドメインの委任](https://learn.microsoft.com/en-us/azure/dns/dns-delegate-domain-azure-dns)
 
@@ -58,11 +58,11 @@ Azureポータルで **DNS ゾーン** を検索し、**パブリック DNS ゾ�
 
    ![公開ゾーンのレコードセット一覧で子ゾーンのNSとCNAMEの宛先を確認](../images/02-public-dns/06-parent-recordsets.png)
 
-4. 公開ゾーンの権威NSと外部の再帰DNSからCNAME 2件を照会し、それぞれの宛先が予定したFQDNであることを確認します。
+4. 第2節と同じ再帰DNSでGateway・PortalのCNAME 2件を照会し、それぞれの宛先が第1節で決めたFQDNと一致することを確認します。
 
 ### `dig` の出力例と判定
 
-実際の照会では、`example.com` 以下の名前とネームサーバーを作業対象の値に置き換えます。以下は、端末が外部の再帰DNSを使っている場合の架空の出力例です。別のリゾルバーを指定する場合は、組織で利用が認められた外部の再帰DNSを `@<サーバー名またはIPアドレス>` で指定します。`$` に続く行が実行するコマンドです。
+以下は、端末の既定の再帰DNSで公開DNSを照会する架空の例です。`example.com` 以下の名前を作業対象の値に置き換えます。別の再帰DNSを使う場合は、組織で利用が認められたサーバーを `dig @<サーバー名またはIPアドレス> +short …` のように指定します。`$` に続く行が実行するコマンドです。
 
 ```console
 $ dig +short NS example.com
@@ -84,24 +84,15 @@ $ dig +short CNAME _acme-challenge.portal.example.com
 portal.acme-validation.example.com.
 ```
 
-両ゾーンのNSは、表示順に関係なく、各ゾーンの **概要** に表示された割当NSの集合と一致すればOKです。CNAMEは、Gateway・Portalそれぞれに第1節で決めた宛先が1件ずつ返ればOKです。出力末尾のドットはDNSルートを表します。空欄や異なる値が返る場合は、委任やレコード設定、DNSキャッシュによる反映待ちを確認します。
+**次へ進む条件**は、両ゾーンのNSがAzureの割当NSと一致し、Gateway・PortalのCNAMEがそれぞれ予定の宛先を1件ずつ返すことです。NSの表示順と名前の末尾のドットは照合に影響しません。
 
-権威NSへの直接照会では、公開ゾーンの割当NSの1つを `@` の直後に指定します。`status: NOERROR` と `aa`（権威応答）があり、`ANSWER SECTION` のCNAMEが予定の宛先と一致することを確認します。Portalもこの方法で照会します。
-
-```console
-$ dig @ns1-xx.azure-dns.com. +norecurse +noall +comments +answer CNAME _acme-challenge.gateway.example.com
-;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 12345
-;; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
-
-;; ANSWER SECTION:
-_acme-challenge.gateway.example.com. 3600 IN CNAME gateway.acme-validation.example.com.
-```
+応答が空、または値が異なる場合は、委任とレコード設定を確認します。変更直後はキャッシュの有効期間を考慮して再照会し、[不一致が続く場合の調査手順](../operations/certificate-jobs.md#acme-dns-troubleshooting)に従ってください。照合が済むまで次へ進みません。
 
 [DNS-01でのCNAME委任](https://github.com/letsencrypt/website/blob/main/content/en/docs/challenge-types.md#dns-01-challenge) · [Posh-ACMEのDNSチャレンジエイリアス](https://github.com/rmbolger/Posh-ACME/blob/main/docs/Guides/Using-DNS-Challenge-Aliases.md)
 
 ## 4. 基盤構築へ引き継ぐ
 
-両ゾーンが属するDNS用サブスクリプションのID、両ゾーンの完全なリソースID、GatewayとPortalのCNAMEの宛先FQDN、外部照会の結果を保護記録に保存します。第03章では両ゾーンのリソースIDを使って権限を照合します。
+両ゾーンが属するDNS用サブスクリプションのID、両ゾーンの完全なリソースID、GatewayとPortalのCNAMEの宛先FQDN、再帰DNSでのNS・CNAMEの照合結果を保護記録に保存します。第03章では両ゾーンのリソースIDを使って権限を照合します。
 
 ### 日本語の監視メール用に送信ドメインを決める
 

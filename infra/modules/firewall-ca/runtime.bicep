@@ -24,8 +24,7 @@ param probeTarget object = {}
 param rehearsal object = {}
 param rootRotationEnabled bool = false
 param gatewayWafPolicyNames string[] = []
-param operationsActionGroupResourceId string = ''
-param notificationLive bool = false
+param existingAlertRoutes string[] = []
 
 var isBootstrap = phase == 'bootstrap'
 var rotateRoot = !isBootstrap && rootRotationEnabled
@@ -374,7 +373,8 @@ resource caAlertIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
   name: 'id-${resourceStem}-ca-alert'
   scope: resourceGroup(idResourceGroup)
 }
-module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActionGroupResourceId)) {
+// 定期ジョブと一緒に判定用規則を配備する。メールは第08章の専用ジョブだけが送信する。
+module monitor './monitoring.bicep' = if (!isBootstrap) {
   name: '${resourceStem}-firewall-ca-monitor'
   scope: resourceGroup(workspaceIdParts[2], workspaceIdParts[4])
   params: {
@@ -382,9 +382,8 @@ module monitor './monitoring.bicep' = if (!isBootstrap && !empty(operationsActio
     resourceStem: resourceStem
     ownershipTags: union(ownershipTags, { module: 'monitor' })
     workspaceName: last(workspaceIdParts)
-    operationsActionGroupResourceId: operationsActionGroupResourceId
-    notificationLive: notificationLive
     notificationIdentityId: caAlertIdentity.id
+    existingAlertRoutes: existingAlertRoutes
     environmentResourceId: environment.id
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }

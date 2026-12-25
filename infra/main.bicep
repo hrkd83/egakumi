@@ -7,10 +7,7 @@ targetScope = 'subscription'
 
 @description('params と config を結合・検証した公開設定。秘密情報は別の secure パラメーターから渡します。')
 param configuration object
-@description('証明書の定期確認と更新が正常に終わったときの通知先。')
-@secure()
-param certificateNotificationContact object
-@description('日本語通知の専用設定。配信前の準備では標準メールを停止しません。')
+@description('日本語通知の専用設定。メールの配信開始は第08章で個別に適用します。')
 @secure()
 param notificationSettings object = {}
 @allowed(['monitoring', 'core'])
@@ -83,19 +80,21 @@ var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').pro
 var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
+// 第08章の切替前は送信経路のある既存規則を増分配備から外す。
+var existingAlertRoutes = monitoringConfig.?existingAlertRoutes ?? []
 var notificationDigest = notificationSettings.?imageDigest ?? ''
 var digestHex = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
 var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && empty(reduce(digestHex, skip(notificationDigest, 7), (rest, digit) => replace(rest, digit, '')))
 var notificationPhase = empty(notificationSettings)
   ? ''
-  : !contains(['prepare', 'link', 'job', 'probe', 'standby', 'live'], notificationSettings.?phase ?? '')
+  : !contains(['prepare', 'link', 'live'], notificationSettings.?phase ?? '')
     ? fail('Choose a valid notification phase.')
-    : contains(['job', 'probe', 'standby', 'live'], notificationSettings.phase) && !notificationJobReady
+    : notificationSettings.phase == 'live' && !notificationJobReady
       ? fail('Supply a pinned image for the notification job.')
-      : contains(['job', 'live'], notificationSettings.phase) && !(monitoringConfig.?enableLogAlerts ?? false)
+      : notificationSettings.phase == 'live' && !(monitoringConfig.?enableLogAlerts ?? false)
         ? fail('Enable log monitoring for the notification job.')
         : notificationSettings.phase
-var notificationSending = contains(['probe', 'standby', 'live'], notificationPhase)
+var notificationSending = notificationPhase == 'live'
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
@@ -209,7 +208,6 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     foundryAuditCollectors: foundryAuditCollectors
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
-    certificateNotificationContact: certificateNotificationContact
     certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
@@ -727,7 +725,7 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     vaultPrivateDnsZoneId: network!.outputs.privateDnsZoneIds.keyVault
     blobPrivateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
-    // 配信切替前のジョブでも、Gateway・Portal が実際に返す公開証明書を照合する。
+    // Gateway・Portal の公開証明書を確認するための経路を最初に用意する。
     notificationMonitoringGroup: notificationSending ? monitorGroup.name : ''
     notificationTlsHosts: !empty(notificationPhase) ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
   }
@@ -860,7 +858,7 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 // Firewall CA は別の配備段階で起動される。runtime.bicep と同じ ACA ジョブの長さ制約を適用する。
 var notificationCaJobs = map(['scheduler', 'issuer', 'applier'], kind => length('caj-${stem}-ca-${kind}') <= 31 ? 'caj-${stem}-ca-${kind}' : 'caj-${stem}-${kind}')
-// 第05章はドメイン準備まで。第08章の通知ジョブや試験資源を全体再配備で作り直さない。
+// 第05章はドメイン準備まで。第08章の通知ジョブを全体再配備で作り直さない。
 module notificationDomain 'modules/monitoring/notification-email.bicep' = if (deployCore && notificationPhase == 'prepare') {
   name: '${stem}-notification-domain'
   scope: monitorGroup
@@ -915,7 +913,7 @@ output notificationPlan object = deployCore && !empty(notificationPhase) ? {
   } : {})
 } : {}
 
-module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore) {
+module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore && !contains(existingAlertRoutes, 'la-${stem}-public-tls-normal')) {
   name: '${stem}-tls-notifications'
   scope: monitorGroup
   params: {
@@ -923,9 +921,7 @@ module certificateNotifications 'modules/monitoring/certificate-notifications.bi
     resourceStem: stem
     tags: moduleTags.monitor
     workspaceName: monitoring.outputs.monitoring.workspaceName
-    actionGroupId: monitoring.outputs.certificateNotificationActionGroupId
     notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
-    notificationLive: notificationPhase == 'live'
     certificateType: 'public-tls'
     environmentResourceId: certificateEnvironment!.outputs.id
     workerContainerName: 'certificate-worker'

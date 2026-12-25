@@ -41,7 +41,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
 | 07 | [送信ドメインのDNSを検証](docs/setup/07-notification-dns.md) | 公開DNSで所有権・SPF・DKIM 2件を登録し、4件の検証結果を確認 |
-| 08 | [通知を配備して受信を確認](docs/setup/08-notification-delivery.md) | 専用ACSをリンクし、`deploy_notification.py` で個別配備。試験メール1通の受信を確認し、手動待機に切り替えて試験専用資源を回収 |
+| 08 | [日本語の監視通知を配備する](docs/setup/08-notification-delivery.md) | 検証済みの送信ドメインを専用ACSにリンクし、1回の個別配備で日本語の定期配信を開始し、既存の標準メール経路を解除。発報と受信は[全アラート試験](docs/testing/notification-alerts.md)で別途確認 |
 | 09 | [egakumi-apiを登録](docs/setup/09-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
 | 10 | [egakumi-credentialを登録](docs/setup/10-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 11 | [egakumi-portalを新規登録](docs/setup/11-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
@@ -50,7 +50,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 14 | [Foundryモデルを個別配備する](docs/setup/14-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
 | 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
 | 16 | [Portalを個別配備する](docs/setup/16-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
-| 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認し、[日本語の定期配信に切替](docs/setup/08-notification-delivery.md#notification-live)。[ローカルPCと管理VMの構築記録を保管](docs/setup/17-verify-deployment.md#構築記録を保管する) |
+| 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認。[ローカルPCと管理VMの構築記録を保管](docs/setup/17-verify-deployment.md#構築記録を保管する) |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 

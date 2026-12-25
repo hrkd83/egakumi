@@ -19,7 +19,6 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlsplit
@@ -64,6 +63,9 @@ AI_ACCOUNT_API = "2025-06-01"
 FIREWALL_CA_PURPOSE = "firewall-tls-inspection-ca"
 FIREWALL_CA_VAULTS = {"firewallRootVault": root_ca_vault_name, "firewallIntermediateVault": intermediate_ca_vault_name}
 API = {
+    "metricAlerts": "2018-03-01",
+    "activityLogAlerts": "2020-10-01",
+    "scheduledQueryRules": "2026-03-01",
     "communication": "2026-03-18",
     "authorization": "2022-04-01",
     "identity": "2023-01-31",
@@ -1712,7 +1714,7 @@ def _verify_notification_job(configuration, identifier, resource):
     """共用CAEで同名の別ジョブに入れ替わっていないか、実行・pull用の両IDを照合する。"""
     suffix = identifier.rsplit('-', 1)[-1]
     base = '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-' + configuration['resourceStem']
-    runtime = {'notify': '-notify', 'probe': '-notify-probe', 'mail': '-notify-send'}[suffix]
+    runtime = {'notify': '-notify', 'probe': '-notify-probe', 'mail': '-notify-send', 'watch': '-notify-send'}[suffix]
     pull = '-notify-pull' if suffix == 'notify' else '-mail-pull'
     expected = [_rg_id(configuration, 'svc') + base + pull, _rg_id(configuration, 'monitor') + base + runtime]
     identity = resource.get('identity')
@@ -1834,9 +1836,10 @@ def _notification_roles(configuration, acs):
     monitor, service, network = (_rg_id(configuration, role) for role in ('monitor', 'svc', 'nw'))
     blob = 'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/'
     roles = {
+        'alert-reader': ('alert reader', [monitor], ['Microsoft.AlertsManagement/alerts/read'], []),
         'billing-reader': ('daily cap reader', [monitor], ['Microsoft.Insights/Components/CurrentBillingFeatures/Read'], []),
         'metric-reader': ('metric reader', [monitor, service, network], ['Microsoft.Insights/Metrics/Read'], []),
-        'outbox': ('outbox', [service], [], [blob + 'read', blob + 'write']),
+        'outbox': ('outbox', [service], [blob.removesuffix('blobs/') + 'read'], [blob + 'read', blob + 'write']),
     }
     if acs:
         provider = 'Microsoft.Communication/CommunicationServices/'
@@ -1852,6 +1855,8 @@ def _notification_grant_targets(configuration, kind, acs):
         yield acs, '-send', False
     elif kind == 'billing-reader':
         yield monitor + '/providers/Microsoft.Insights/components/appi-' + stem, '', False
+    elif kind == 'alert-reader':
+        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/law-' + stem, '', False
     elif kind == 'metric-reader':
         yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/law-' + stem, '', False
         yield network + '/providers/Microsoft.Network/applicationGateways/agw-' + stem, '', True
@@ -1870,7 +1875,7 @@ def _notification_grant_targets(configuration, kind, acs):
             yield containers + key, '-send', True
 
 
-def _notification_iam(configuration, transport, communication, *, probe_scope=None, probe_principal=None):
+def _notification_iam(configuration, transport, communication):
     """手動割当を巻き込まない。通知専用の全割当を照合し、組み込みロールには触れない。"""
     definitions, grants, allowed, identities = {}, {}, {}, {}
     scopes = set()
@@ -1896,6 +1901,9 @@ def _notification_iam(configuration, transport, communication, *, probe_scope=No
         expected = {'actions': actions, 'dataActions': data, 'notActions': [], 'notDataActions': []}
         for key, operations in expected.items():
             values = permissions[0].get(key, [])
+            # 旧版の専用ロールはコンテナーの配信状態を読む操作だけがない。
+            if kind == 'outbox' and key == 'actions' and values == []:
+                continue
             _notification_check(isinstance(values, list) and len(values) == len(operations)
                                 and all(value in values for value in operations), identifier)
         definitions[identifier] = aliases
@@ -1919,17 +1927,11 @@ def _notification_iam(configuration, transport, communication, *, probe_scope=No
                     scope, principal if by_principal else identity, identifier)
                 allowed[grant.casefold()] = (grant, scope, principal, identifier)
 
-    if probe_principal is not None:
-        # 試験用IDを削除すると他の割当も使用不能になる。専用ロールの割当先に
-        # 限定せず、管理対象の全RGで試験用IDに別の権限がないことを確認する。
-        scopes.update(_rg_id(configuration, kind) for kind in RG_KINDS)
     for group in sorted(scopes):
         collection = group + '/providers/Microsoft.Authorization/roleAssignments'
         for item in _notification_collection(transport, collection, 'authorization'):
             props = item.get('properties')
             _notification_check(isinstance(props, Mapping) and isinstance(props.get('roleDefinitionId'), str), group)
-            if probe_principal is not None:
-                _notification_check(isinstance(props.get('principalId'), str) and props['principalId'], group)
             for identifier, aliases in definitions.items():
                 if not any(_same(props['roleDefinitionId'], alias) for alias in aliases):
                     continue
@@ -1938,10 +1940,6 @@ def _notification_iam(configuration, transport, communication, *, probe_scope=No
                                     and _same(props.get('principalId'), match[2]) and not props.get('condition')
                                     and props.get('principalType') == 'ServicePrincipal', identifier)
                 grants[match[0]] = props
-            if _same(props.get('scope'), probe_scope) or _same(props.get('principalId'), probe_principal):
-                # 試験コンテナーや試験専用IDに別の権限が追加されていたら、親ごとの削除も止める。
-                _notification_check(any(_same(item['id'], grant) for grant in grants)
-                                    and _same(props.get('scope'), probe_scope), group)
     return grants, list(definitions)
 
 
@@ -1958,7 +1956,7 @@ def _notification_preflight(configuration, state, transport):
     mail = {
         'notification': True,
         'environmentId': base + 'managedEnvironments/cae-' + stem + '-mail',
-        'jobIds': [base + 'jobs/job-' + stem + '-mail'],
+        'jobIds': [base + 'jobs/job-' + stem + suffix for suffix in ('-mail', '-watch')],
         'subnetId': subnet_resource_id(configuration, 'mail'),
         'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
     }
@@ -2007,158 +2005,6 @@ def _delete_notifications(configuration, targets, transport, **wait):
         _wait_absent(transport, identifier, API['communication'], **wait)
     return {'jobs': jobs, 'mailEnvironment': mail, 'roleAssignments': list(grants), 'roleDefinitions': definitions,
             'communication': communication, 'status': 'absent'}
-
-
-def _latest_probe_execution(transport, job, *, probe, storage):
-    """試験の開始・終了順を検査する。結果不明や実行中の履歴は回収しない。"""
-    collection = job + '/executions'
-    latest = None
-    latest_template = None
-    for execution in _notification_collection(transport, collection, 'containerApps'):
-        props = execution.get('properties')
-        _notification_check(_same(execution['id'].rsplit('/', 1)[0], collection)
-                            and isinstance(props, Mapping)
-                            and props.get('status') in ('Succeeded', 'Failed', 'Stopped'), job)
-        try:
-            start = datetime.fromisoformat(props['startTime'])
-            end = datetime.fromisoformat(props['endTime'])
-        except (TypeError, ValueError, KeyError):
-            _error('notification-probe-unconfirmed', '試験の実行時刻が不明なため回収しません。', job)
-        _notification_check(start.tzinfo and end.tzinfo and start <= end, job)
-        if latest is None or start > latest[0]:
-            latest = (start, end, execution['id'], props['status'])
-            latest_template = props.get('template')
-        else:
-            _notification_check(start != latest[0], job)
-    if not latest or latest[3] != 'Succeeded':
-        _error('notification-probe-unconfirmed', '最後の試験が正常終了したことを確認できません。', job)
-    # 現在の送信ジョブは通常キューへ切替済み。実行当時の試験キューとモードを別に照合する。
-    _verify_probe_template(job, latest_template, probe=probe, storage=storage, trial=True)
-    return latest
-
-
-def _verify_probe_template(job, template, *, probe, storage, trial):
-    """実行当時・現行の両方で、対象ジョブとキューが一意に分かる場合だけ許可する。"""
-    containers = template.get('containers') if isinstance(template, Mapping) else None
-    _notification_check(isinstance(containers, list) and len(containers) == 1
-                        and isinstance(containers[0], Mapping), job)
-    container = containers[0]
-    env = container.get('env')
-    _notification_check(isinstance(env, list) and all(isinstance(entry, Mapping)
-                        and isinstance(entry.get('name'), str) for entry in env), job)
-    values = {entry['name']: entry.get('value') for entry in env}
-    queue = 'notification-probe' if trial else 'notification-outbox'
-    _notification_check(len(values) == len(env)
-                        and container.get('name') == ('notification-probe' if probe else 'notification-sender')
-                        and values.get('NOTIFICATION_MODE') == ('probe' if probe else 'send')
-                        and values.get('NOTIFICATION_ENABLED') == 'true'
-                        and (probe or values.get('NOTIFICATION_PROBE_ONLY') == ('true' if trial else 'false'))
-                        and values.get('NOTIFICATION_OUTBOX_URL') ==
-                        f'https://{storage}.blob.core.windows.net/{queue}/queue.json', job)
-
-
-def _probe_job(configuration, transport, *, probe):
-    """送信側は通常キューで手動待機、試験登録側は試験キューだけを参照する。"""
-    base = _rg_id(configuration, 'svc') + '/providers/Microsoft.App/'
-    stem = configuration['resourceStem']
-    job = base + 'jobs/job-' + stem + ('-probe' if probe else '-mail')
-    targets = {'notification': True, 'jobIds': [job],
-               'environmentId': base + 'managedEnvironments/cae-' + stem + ('-certificate' if probe else '-mail')}
-    jobs = _certificate_job_resources(configuration, targets, transport)
-    if probe and not jobs:
-        return targets, None
-    _notification_check(jobs, job)
-    props = jobs[0][1]['properties']
-    trigger = props.get('configuration')
-    _notification_check(props.get('provisioningState') == 'Succeeded' and isinstance(trigger, Mapping)
-                        and trigger.get('triggerType') == 'Manual', job)
-    storage = 'st' + stem.replace('-', '') + 'cert'
-    _verify_probe_template(job, props.get('template'), probe=probe, storage=storage, trial=probe)
-    return targets, _latest_probe_execution(transport, job, probe=probe, storage=storage)
-
-
-def _probe_snapshot(configuration, transport):
-    stem = configuration['resourceStem']
-    storage = _rg_id(configuration, 'svc') + '/providers/Microsoft.Storage/storageAccounts/st' + stem.replace('-', '') + 'cert'
-    container = storage + '/blobServices/default/containers/notification-probe'
-    identity = _rg_id(configuration, 'monitor') + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-' + stem + '-notify-probe'
-    _, delivery = _probe_job(configuration, transport, probe=False)
-    jobs, queued = _probe_job(configuration, transport, probe=True)
-    if queued and queued[1] > delivery[0]:
-        _error('notification-probe-unconfirmed', '送信処理後に別の試験が登録されたため回収しません。')
-    caller = _notification_read(transport, identity, 'identity')
-    principal = None
-    if caller is not None:
-        props = _notification_properties(configuration, identity, 'Microsoft.ManagedIdentity/userAssignedIdentities',
-                                         configuration['location'], caller)
-        principal = props.get('principalId')
-        _notification_check(isinstance(principal, str) and principal, identity)
-    queue = _notification_read(transport, container, 'storage')
-    etag = None
-    if queue is not None:
-        account = _notification_read(transport, storage, 'storage')
-        _notification_properties(configuration, storage, 'Microsoft.Storage/storageAccounts',
-                                 configuration['location'], account, module='svc')
-        props = queue.get('properties')
-        etag = queue.get('etag')
-        _notification_check(_same(queue.get('id'), container)
-                            and _same(queue.get('type'), 'Microsoft.Storage/storageAccounts/blobServices/containers')
-                            and isinstance(props, Mapping) and props.get('publicAccess') == 'None'
-                            and props.get('metadata') == {'purpose': 'notification-probe'}
-                            and not props.get('hasImmutabilityPolicy') and not props.get('hasLegalHold')
-                            and props.get('leaseStatus', 'Unlocked') == 'Unlocked'
-                            and isinstance(etag, str) and re.fullmatch(r'"[^"\r\n*]+"', etag), container)
-    communication = _notification_mail(configuration, transport)
-    acs = next((item for item in communication if '/communicationServices/' in item), None)
-    _notification_check(acs, storage)
-    grants, _ = _notification_iam(configuration, transport, communication,
-                                  probe_scope=container, probe_principal=principal)
-    regular = storage + '/blobServices/default/containers/notification-outbox'
-    retained = [props for props in grants.values() if _same(props['scope'], regular)]
-    delivery_iam = [props for props in grants.values() if _same(props['scope'], acs)]
-    _notification_check(len(retained) == len(delivery_iam) == 1
-                        and _same(retained[0]['principalId'], delivery_iam[0]['principalId']), regular)
-    selected = {key: props for key, props in grants.items() if _same(props['scope'], container)}
-    if queued:
-        _notification_check(etag and principal and len(selected) == 2, container)
-    return {'jobs': jobs, 'queued': queued, 'delivery': delivery, 'grants': selected, 'container': container,
-            'etag': etag, 'identity': identity, 'principal': principal}
-
-
-def cleanup_notification_probe(configuration, transport, *, delivery_confirmed=False, queue_empty=False,
-                               max_checks=30, wait_seconds=2, sleep=time.sleep):
-    """同じ試験の受信と未処理ゼロを外部確認した後、standbyの試験資源だけを回収する。
-
-    Azure の管理 API から Blob 内の未処理件数や受信箱は確認できない。双方を明示しない
-    限り何も変更せず、通常送信 ID、通常キュー、ACS、共有ロール定義と環境は常に残す。
-    """
-    _options(max_checks, wait_seconds)
-    settings = configuration.get('monitoring', {}).get('notificationSettings')
-    if (delivery_confirmed is not True or queue_empty is not True
-            or not isinstance(settings, Mapping) or settings.get('phase') != 'standby'):
-        _error('notification-probe-unconfirmed', '試験の受信、未処理ゼロ、通常キューへの切り替えを確認してください。')
-    wait = {'max_checks': max_checks, 'wait_seconds': wait_seconds, 'sleep': sleep}
-    snapshot = _probe_snapshot(configuration, transport)
-    if snapshot['queued']:
-        # 取りこぼした追加実行を成功扱いしない。
-        _notification_check(_probe_snapshot(configuration, transport) == snapshot, snapshot['container'])
-        _delete_environment_jobs(configuration, snapshot['jobs'], transport, **wait)
-    after_job = {**snapshot, 'queued': None}
-    if snapshot['grants']:
-        _notification_check(_probe_snapshot(configuration, transport) == after_job, snapshot['container'])
-        _delete_notification_grants(transport, snapshot['grants'], **wait)
-    if snapshot['etag']:
-        _notification_check(_probe_snapshot(configuration, transport) == {**after_job, 'grants': {}}, snapshot['container'])
-        _request(transport, 'DELETE', snapshot['container'], API['storage'], headers={'If-Match': snapshot['etag']})
-        _wait_absent(transport, snapshot['container'], API['storage'], **wait)
-    if snapshot['principal']:
-        _notification_check(_probe_snapshot(configuration, transport) == {**after_job, 'grants': {}, 'etag': None},
-                            snapshot['identity'])
-        _request(transport, 'DELETE', snapshot['identity'], API['identity'])
-        _wait_absent(transport, snapshot['identity'], API['identity'], **wait)
-    return {'status': 'absent', 'phase': 'standby', 'jobsRemoved': int(bool(snapshot['queued'])),
-            'assignmentsRemoved': len(snapshot['grants']), 'containersRemoved': int(bool(snapshot['etag'])),
-            'identitiesRemoved': int(bool(snapshot['principal']))}
 
 
 def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Transport, *,

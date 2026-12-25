@@ -27,8 +27,6 @@ param documentIntelligenceAuditStorageName string
 param foundryAuditCollectors array = []
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object = {}
-@secure()
-param certificateNotificationContact object
 param certificateNotificationPrincipalIds string[]
 @minValue(90)
 @maxValue(730)
@@ -124,23 +122,6 @@ resource certificateNotificationReaders 'Microsoft.Authorization/roleAssignments
     condition: '(!(ActionMatches{\'Microsoft.OperationalInsights/workspaces/tables/data/read\'})) OR (@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'ContainerAppConsoleLogs\')'
   }
 }]
-
-resource certificateActionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: 'ag-${resourceStem}-cert'
-  location: 'global'
-  tags: tags
-  properties: {
-    groupShortName: 'cert-${take(resourceStem, 7)}'
-    enabled: true
-    emailReceivers: [for (address, i) in certificateNotificationContact.operatorEmailAddresses: {
-      name: 'certificate-${i}'
-      emailAddress: address
-      useCommonAlertSchema: true
-    }]
-  }
-}
-
-output certificateNotificationActionGroupId string = certificateActionGroup.id
 
 // 監査ログのURL、WAF一致値、本文、クエリ本文をLAWへ保存する前に除去します。
 // 監視の配備後に関連付けだけをPATCHし、基盤配備へ実IDを引き継ぎます。

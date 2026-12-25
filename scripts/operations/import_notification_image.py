@@ -49,7 +49,7 @@ def _import(ctx, digest, execute):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise OperationError("Use the published digest")
     config = ctx.config
-    if config["monitoring"]["notificationSettings"]["phase"] not in ("link", "probe", "standby", "live"):
+    if config["monitoring"]["notificationSettings"]["phase"] not in ("link", "live"):
         raise OperationError("Complete the domain link first")
     name = "acr" + config["resourceStem"].replace("-", "")
     group = config["resourceGroupNames"]["svc"]

@@ -235,13 +235,13 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["phase", "dataLocation", "domainName"],
-          "if": { "properties": { "phase": { "enum": ["job", "probe", "standby", "live"] } } },
+          "if": { "properties": { "phase": { "enum": ["live"] } } },
           "then": { "required": ["imageDigest"] },
           "properties": {
             "phase": {
-              "enum": ["prepare", "link", "job", "probe", "standby", "live"],
+              "enum": ["prepare", "link", "live"],
               "default": "prepare",
-              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。job は送信しない試行、probe は手動の試験送信、standby は手動待機、live は定期監視と送信です。"
+              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。live で日本語通知の開始と既存の標準メール経路の解除をまとめて適用します。"
             },
             "dataLocation": { "type": "string", "minLength": 1, "maxLength": 64 },
             "domainName": { "type": "string", "format": "hostname", "pattern": "^[Aa][Ll][Ee][Rr][Tt][Ss]\\." },
@@ -541,7 +541,7 @@
         "properties": {
           "notificationSettings": {
             "required": ["phase"],
-            "properties": { "phase": { "enum": ["probe", "standby", "live"] } }
+            "properties": { "phase": { "enum": ["live"] } }
           }
         }
       },

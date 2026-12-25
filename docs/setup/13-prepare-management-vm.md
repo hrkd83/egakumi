@@ -101,7 +101,7 @@ python -B -c "import pyodbc; raise SystemExit(0 if 'ODBC Driver 18 for SQL Serve
 | `-Artifact` / `--artifact` | VM 側の保存先（環境別 `.local/` 配下） | 選ぶ記録 |
 | --- | --- | --- |
 | `params` | `params.local.json` | 第09〜12章の Client ID と対象環境を照合済みの入力 |
-| `foundation` | `state/latest.json` | [第08章の手動待機](08-notification-delivery.md#notification-standby)への切替後に照合した[第05章](05-build-infra.md)の最新の基盤配備記録 |
+| `foundation` | `state/latest.json` | [第08章の通知配備](08-notification-delivery.md)後に照合した[第05章](05-build-infra.md)の最新の基盤配備記録 |
 | `foundry` | `state/foundry-deployment.json` | [第14章の配備記録確認](14-deploy-foundry.md#14-3-配備記録を確認して引き継ぐ)で照合した `status: deployed` の記録。手元で配備した場合は、この手順で管理 VM へ引き継ぐ |
 | `federation` | `state/credential-provider-federation.json` | 第12章 12-5 の実行出力で `status: verified` を確認し、ファイル内で `entraFederationVerified: true` を確認したもの。準備を先行する場合は 12-5 の完了時に引き継ぐ |
 | `public-dns` | `state/public-dns.json` | 第17章の公開 DNS の照合も VM で行う場合。公開 TLS の証跡は別途照合する |

@@ -24,3 +24,19 @@ Azure受入では、ビルドVMと証明書用ACAの双方でACRのログイン�
 - ACME認証が再利用された実行では、新しい検証TXTが作成されない場合があります。失敗後にTXTが残った場合は、DNS担当者が該当する証明書注文と検証値を照合します。
 - AppGWのKey Vault参照はバージョンなしです。Key Vaultの新しい版と実際に両ホストが配信する版を別々に確認します。Jobの失敗、長時間未実行、証明書の期限を監視します。 [AppGWの証明書更新](https://learn.microsoft.com/en-us/troubleshoot/azure/application-gateway/troubleshoot-application-gateway-key-vault-certificate)
 - Jobの開始・変更権限は証明書運用担当に限定します。 [ACA Jobの開始権限](https://learn.microsoft.com/en-us/azure/container-apps/jobs#permissions)
+
+<a id="acme-dns-troubleshooting"></a>
+
+### ACME検証用のCNAMEが一致しない場合
+
+[第02章](../setup/02-public-dns.md)でAzureの登録内容と再帰DNSの応答が一致しない場合や、証明書の発行・更新でDNS検証に失敗した場合に使います。通常の構築では権威DNSへの直接照会は不要です。
+
+1. 公開ゾーンと検証専用ゾーンの委任先、対象のCNAMEの名前と宛先を確認します。変更直後は、再帰DNSが変更前の値をキャッシュしている場合があります。
+2. 不一致が続く場合は、直接照会が許可された端末から公開ゾーンの権威DNSに問い合わせると、キャッシュを介さずに公開中の値を確認できます。次の架空の例では、`<割当NS>` をAzureの公開ゾーンの **概要** に表示されたネームサーバーの1つに置き換え、対象の公開名を指定します。
+
+   ```sh
+   dig @<割当NS> +norecurse +noall +comments +answer CNAME _acme-challenge.gateway.example.com
+   ```
+
+3. 応答の `status` が `NOERROR` で `aa`（権威応答）がある場合は、`ANSWER SECTION` の宛先を照合します。予定の値なら再帰DNSのキャッシュや委任経路を、異なる場合は編集したゾーンとレコードを確認します。タイムアウトだけではレコードの正否を判断できません。必要に応じてDNS担当者に照合を依頼します。
+4. [第02章の確認](../setup/02-public-dns.md#3-公開ゾーンに検証用cnameを登録する)に戻り、再帰DNSで両ゾーンのNSとCNAME 2件が一致することを確認します。

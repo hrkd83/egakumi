@@ -33,7 +33,6 @@ def storage_base(account):
 
 BASE = storage_base("fixture")
 QUEUE = BASE + "/notification-outbox/queue.json"
-PROBE = BASE + "/notification-probe/queue.json"
 CONTACT = "ops@example.com"
 
 
@@ -74,19 +73,23 @@ class SenderTests(unittest.TestCase):
                            IDENTITY_HEADER="synthetic", NOTIFICATION_OUTBOX_URL=QUEUE,
                            NOTIFICATION_PROFILE="dev", NOTIFICATION_ENABLED="true")
         self.env = dict(self.common, NOTIFICATION_MODE="send", NOTIFICATION_ACS_HOST=HOST,
-                        NOTIFICATION_PROBE_ONLY="true", NOTIFICATION_OUTBOX_URL=PROBE,
                         NOTIFICATION_DOMAIN=DOMAIN, NOTIFICATION_RECIPIENTS=json.dumps([CONTACT]))
-        self.record = delivery.record(STAMP, "probe")
+        self.record = delivery.record(STAMP, "platform.api-log", [], "警告")
+        self.stores = {"queue": self.queue}
+        self.enterContext(patch.object(mailer, "AzureHttp"))
         self.sender = mailer.Sender(self.env)
         self.sender.http = Mock()
         self.output = StringIO()
         self.enterContext(redirect_stdout(self.output))
         self.sleep = self.enterContext(patch.object(mailer.time, "sleep"))
 
-    def enqueue(self):
-        delivery.enqueue(self.queue, "dev", [self.record], single_probe=True)
+    def store(self, name):
+        return self.stores.setdefault(name, Memory())
 
-    def test_one_probe_from_job_to_configured_acs_then_idle_no_resend(self):
+    def enqueue(self):
+        delivery.enqueue(self.queue, "dev", [self.record])
+
+    def test_one_alert_from_queue_to_configured_acs_then_idle_no_resend(self):
         calls = []
         status_url = ""
         result = iter(("Running", "Succeeded"))
@@ -111,77 +114,153 @@ class SenderTests(unittest.TestCase):
                 payload = json.loads(opts["body"])
                 self.assertEqual(payload["senderAddress"], "DoNotReply@" + DOMAIN)
                 self.assertEqual(payload["recipients"]["to"], [{"address": CONTACT}])
-                self.assertEqual(payload["content"]["subject"], "【配信テスト】【開発】日本語の監視通知")
-                self.assertIn("試験時刻", payload["content"]["plainText"])
+                self.assertEqual(payload["content"]["subject"], "【警告】【開発】APIの標準ログが未着")
+                self.assertIn("確認時刻", payload["content"]["plainText"])
                 self.assertNotIn("html", payload["content"])
                 return 202, {"operation-location": status_url, "retry-after": "5"}, b""
             self.assertEqual(url, status_url)
             return 200, {}, json.dumps({"id": msg["notificationId"], "status": next(result)}).encode()
 
         self.sender.http.request.side_effect = request
-        with patch.object(worker, "BlobState", return_value=self.queue), patch.object(
-                mailer, "AzureHttp", return_value=self.sender.http):
-            worker.run(dict(self.common, NOTIFICATION_MODE="probe", NOTIFICATION_OUTBOX_URL=PROBE))
-            self.assertFalse(calls)
-            self.assertNotIn("subject", json.dumps(self.queue.data))
-            worker.run(self.env)
-            worker.run(self.env)
-            with self.assertRaises(ValueError):
-                worker.run(dict(self.common, NOTIFICATION_MODE="probe", NOTIFICATION_OUTBOX_URL=PROBE))
+        self.enqueue()
+        self.assertNotIn("subject", json.dumps(self.queue.data))
+        mailer.drain(self.queue, self.sender)
+        mailer.drain(self.queue, self.sender)
         self.assertEqual(calls, ["GET", "POST", "GET", "GET"])
         self.assertEqual(self.sleep.call_args_list[0].args, (5,))
         self.assertFalse(self.queue.data["messages"])
         self.assertEqual(self.output.getvalue().splitlines(), [
-            "notification-worker:probe-queued", "notification-sender:accepted", "notification-sender:succeeded"])
+            "notification-sender:accepted", "notification-sender:succeeded"])
 
-    def test_probe_and_routine_deliveries_are_isolated(self):
-        with patch.object(worker, "BlobState", return_value=self.queue):
-            for env in [dict(self.common, NOTIFICATION_MODE="probe"),
-                        dict(self.env, NOTIFICATION_OUTBOX_URL=QUEUE),
-                        dict(self.env, NOTIFICATION_PROBE_ONLY="false"),
-                        dict(self.env, NOTIFICATION_PROBE_ONLY="True")]:
-                with self.assertRaises(ValueError):
-                    worker.run(env)
-            env = dict(self.common, NOTIFICATION_MODE="probe", NOTIFICATION_OUTBOX_URL=PROBE)
-            worker.run(env)
-            with self.assertRaises(ValueError):
-                worker.run(env)
-        self.assertEqual(len(self.queue.data["messages"]), 1)
-        self.sender.probe_only = False
-        with self.assertRaises(ValueError):
-            mailer.drain(self.queue, self.sender)
-        self.sender.probe_only = True
-        for rows in [[self.record, delivery.record(STAMP, "probe")], [delivery.record(STAMP, "daily")]]:
-            self.queue.data["messages"] = rows
-            with self.assertRaises(ValueError):
-                mailer.drain(self.queue, self.sender)
-        self.sender.http.request.assert_not_called()
+    def test_previous_queue_receipt_prevents_reenqueue_after_an_interrupted_handoff(self):
+        batch_id = delivery.record(STAMP, "daily")["notificationId"]
+        self.queue.data = {"schema": 1, "messages": [{**self.record, "state": "submitted"}], "receipt": batch_id}
+        legacy = mailer.Sender(dict(self.env, NOTIFICATION_PROBE_ONLY="false"))
+        legacy.token = Mock(return_value="synthetic")
+        legacy.submit = Mock()
+        legacy.check = Mock(return_value=("Succeeded", 0))
+        for _ in range(2):
+            delivery.enqueue(self.queue, "dev", [self.record], receipt=batch_id)
+            mailer.drain(self.queue, legacy)
+        legacy.submit.assert_not_called()
+        legacy.check.assert_called_once()
+        self.assertEqual(self.queue.data, {"schema": 1, "messages": [], "receipt": batch_id})
 
-    def test_probe_requires_a_registration_and_delivery_mode_cannot_default_to_live(self):
-        with self.assertRaises(ValueError):
-            mailer.drain(self.queue, self.sender)
-        normal = dict(self.env, NOTIFICATION_OUTBOX_URL=QUEUE)
-        del normal["NOTIFICATION_PROBE_ONLY"]
-        with self.assertRaises(ValueError):
-            worker.run(normal)
+    def test_corrupt_queue_does_not_submit_even_the_first_valid_record(self):
         self.enqueue()
-        self.queue.data["receipt"] = delivery.record(STAMP, "probe")["notificationId"]
-        with self.assertRaises(ValueError):
-            mailer.drain(self.queue, self.sender)
+        other = delivery.record(STAMP, "health.send", [], "重大")
+        for changes in [dict(schema=True), dict(schema=2), dict(receipt="invalid"), dict(extra=True),
+                        dict(messages={}), dict(messages=[self.record, self.record]),
+                        dict(messages=[self.record, {**other, "kind": "health.invalid"}]),
+                        dict(messages=[self.record, {**other, "level": "警告"}]),
+                        dict(messages=[self.record, {**other, "fields": [0]}])]:
+            self.queue.data = {"schema": 1, "messages": [self.record], "receipt": None, **changes}
+            unchanged = deepcopy(self.queue.data)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                mailer.drain(self.queue, self.sender)
+            self.assertEqual(self.queue.data, unchanged)
         self.sender.http.request.assert_not_called()
+
+    def test_container_gate_requires_the_exact_private_queue_and_known_metadata(self):
+        self.sender.token = Mock(return_value="synthetic")
+        for status, mode in [(404, "live"), (200, None), (200, "LIVE"), (200, "paused"), (200, "live")]:
+            self.sender.http.request.return_value = status, {"x-ms-meta-delivery": mode}, b""
+            if status != 200 or mode not in ("live", "paused"):
+                with self.assertRaises(ValueError):
+                    worker._outbox(self.env, self.sender)
+            else:
+                store, live = worker._outbox(self.env, self.sender)
+                self.assertEqual(live, mode == "live")
+                self.assertEqual(store("queue")._url, QUEUE)
+            self.assertEqual(self.sender.http.request.call_args.args,
+                             ("GET", QUEUE.removesuffix("/queue.json") + "?restype=container&comp=metadata"))
+            self.sender.token.assert_called_with(firewall_ca_shared.STORAGE_AUDIENCE)
+
+    def test_held_sender_and_watch_validate_without_mail_or_queue_changes(self):
+        self.enqueue()
+        self.sender.token = Mock(return_value="synthetic")
+        original = deepcopy(self.queue.data)
+        with (patch.object(worker, "_outbox", return_value=(self.store, False)),
+              patch.object(mailer, "Sender", return_value=self.sender)):
+            for mode in ("send", "watch"):
+                worker.run(dict(self.env, NOTIFICATION_MODE=mode))
+                self.assertFalse(self.store("beat-" + mode).data["failed"])
+                self.assertIsNone(self.store(mode + "-health-queue").data)
+                self.assertIsNone(self.store(mode + "-health-state").data)
+            self.assertEqual(self.queue.data, original)
+            for changes in [dict(state="failed"), dict(notificationId="invalid")]:
+                self.queue.data["messages"] = [{**self.record, **changes}]
+                with self.assertRaises((ValueError, RuntimeError)):
+                    worker.run(self.env)
+                self.assertTrue(self.store("beat-send").data["failed"])
+        self.sender.http.request.assert_not_called()
+
+    def test_heartbeat_first_run_grace_explicit_failure_staleness_and_late_write(self):
+        state = {}
+        for minutes in (0, 5, 10):
+            self.assertEqual(worker._health(self.store, "monitor", CHECK + timedelta(minutes=minutes), state), [])
+        issue, = worker._health(self.store, "monitor", CHECK + timedelta(minutes=15), state)
+        self.assertEqual(issue["severity"], "重大")
+        worker._heartbeat(self.store, "monitor", STAMP + 900, True)
+        worker._heartbeat(self.store, "monitor", STAMP, False)
+        self.assertEqual(worker._health(self.store, "monitor", CHECK + timedelta(minutes=15), state), [issue])
+        worker._heartbeat(self.store, "monitor", STAMP + 1200, False)
+        for minutes, level in [(20, "復旧"), (34, "復旧"), (35, "重大")]:
+            result, = worker._health(self.store, "monitor", CHECK + timedelta(minutes=minutes), state)
+            self.assertEqual(result["severity"], level)
+
+    def test_scheduled_watch_reports_corrupt_and_failed_jobs_once_then_both_recover(self):
+        self.store("beat-monitor").data = {"schema": 1, "at": "invalid", "failed": False}
+        worker._heartbeat(self.store, "send", STAMP, True)
+        self.sender.token = Mock(return_value="synthetic")
+        self.sender.submit = Mock(return_value=0)
+        self.sender.check = Mock(return_value=("Succeeded", 0))
+        with (patch.object(worker, "_outbox", return_value=(self.store, True)),
+              patch.object(mailer, "Sender", return_value=self.sender)):
+            for minutes in (0, 5, 10, 15):
+                self.sender.current = CHECK + timedelta(minutes=minutes)
+                if minutes == 10:
+                    for name in ("monitor", "send"):
+                        self.store("beat-" + name).data = {"schema": 1, "at": STAMP + 600, "failed": False}
+                worker.run(dict(self.env, NOTIFICATION_MODE="watch"))
+        self.assertEqual([(call.args[0]["kind"], call.args[0]["level"]) for call in self.sender.submit.call_args_list],
+                         [("health.monitor", "重大"), ("health.send", "重大"),
+                          ("health.monitor", "復旧"), ("health.send", "復旧")])
+        self.assertFalse(self.store("beat-watch").data["failed"])
+        self.assertIsNone(self.queue.data)
+
+    def test_regular_queue_failure_does_not_block_watchdog_notification_and_recovery(self):
+        self.queue.data = {"schema": 1, "messages": "broken"}
+        worker._heartbeat(self.store, "watch", STAMP, True)
+        self.sender.token = Mock(return_value="synthetic")
+        self.sender.submit = Mock(return_value=0)
+        self.sender.check = Mock(return_value=("Succeeded", 0))
+        self.sender.current = CHECK
+        with (patch.object(worker, "_outbox", return_value=(self.store, True)),
+              patch.object(mailer, "Sender", return_value=self.sender)):
+            with self.assertRaises(ValueError):
+                worker.run(self.env)
+            self.assertTrue(self.store("beat-send").data["failed"])
+            self.queue.data = {"schema": 1, "messages": [], "receipt": None}
+            worker._heartbeat(self.store, "watch", STAMP + 300, False)
+            self.sender.current = CHECK + timedelta(minutes=5)
+            worker.run(self.env)
+            self.assertFalse(self.store("beat-send").data["failed"])
+        self.assertEqual([(call.args[0]["kind"], call.args[0]["level"]) for call in self.sender.submit.call_args_list],
+                         [("health.watch", "重大"), ("health.watch", "復旧")])
 
     def test_invalid_batches_never_poison_the_routine_queue(self):
         notice = delivery.record(STAMP, "daily")
         delivery.enqueue(self.queue, "dev", [notice])
         unchanged = deepcopy(self.queue.data)
         replacement = delivery.record(STAMP, "daily")
-        for messages in [[notice], [replacement, replacement], [self.record], [notice, self.record], []]:
+        submitted = dict(self.record, state="submitted")
+        for messages in [[notice], [replacement, replacement], [submitted], [notice, self.record], []]:
             with self.subTest(count=len(messages)), self.assertRaises(ValueError):
                 delivery.enqueue(self.queue, "dev", messages)
             self.assertEqual(self.queue.data, unchanged)
 
     def test_an_uncertain_submission_allows_the_next_alert_and_is_never_posted_twice(self):
-        self.sender.probe_only = False
         first = delivery.record(STAMP, "daily")
         second = delivery.record(STAMP, "platform.api-log", [], "警告")
         delivery.enqueue(self.queue, "dev", [first, second])
@@ -201,7 +280,6 @@ class SenderTests(unittest.TestCase):
         self.assertFalse(self.queue.data["messages"])
 
     def test_long_running_submission_does_not_starve_later_alerts(self):
-        self.sender.probe_only = False
         first = delivery.record(STAMP, "daily")
         second = delivery.record(STAMP, "platform.api-log", [], "警告")
         delivery.enqueue(self.queue, "dev", [first, second])
@@ -217,13 +295,26 @@ class SenderTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.sender.http.request.call_args_list], ["GET", "POST", "GET"])
         self.sleep.assert_called_once_with(3)
 
+    def test_long_retry_after_is_deferred_before_sending_the_next_alert(self):
+        second = delivery.record(STAMP, "daily")
+        delivery.enqueue(self.queue, "dev", [self.record, second])
+        self.sender.tokens[mailer.ACS_AUDIENCE] = "synthetic"
+        self.sender.http.request.side_effect = [
+            (202, {"retry-after": "120"}, b""), (202, {}, b""),
+            (200, {}, json.dumps({"id": second["notificationId"], "status": "Succeeded"}).encode())]
+        with self.assertRaises(RuntimeError):
+            mailer.drain(self.queue, self.sender)
+        self.assertEqual([call.args[0] for call in self.sender.http.request.call_args_list], ["POST", "POST", "GET"])
+        self.assertEqual(self.queue.data["messages"], [{**self.record, "state": "submitted"}])
+        self.sleep.assert_called_once_with(3)
+
     def test_only_explicit_send_mode_can_request_mail_authority(self):
         with self.assertRaises(ValueError):
             self.sender.token(worker.API)
         with self.assertRaises(ValueError):
             mailer.Identity(self.common).token(mailer.ACS_AUDIENCE)
         for changes in [dict(NOTIFICATION_ENABLED="false"), dict(NOTIFICATION_MODE="test"),
-                        dict(NOTIFICATION_MODE="probe", NOTIFICATION_ENABLED="false"),
+                        dict(NOTIFICATION_PROBE_ONLY="true"),
                         dict(NOTIFICATION_OUTBOX_URL=QUEUE.replace("queue.json", "state.json"))]:
             with self.subTest(changes=changes), self.assertRaises((KeyError, ValueError)):
                 worker.run({**self.env, **changes})
@@ -245,7 +336,7 @@ class SenderTests(unittest.TestCase):
                              fields=dict(phase="sentinel", enabled=False, stalled=True)),
                         dict(kind="certificate.tls-job", level="重大", fields={"errors": "sentinel"}),
                         dict(kind="daily", fields={"checks": {"tls": "sentinel"}})]:
-            self.queue.data["messages"] = [{**delivery.record(STAMP, "probe"), **changes}]
+            self.queue.data["messages"] = [{**delivery.record(STAMP, "daily"), **changes}]
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 delivery.render(self.queue.data["messages"][0], "dev")
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -296,7 +387,6 @@ class SenderTests(unittest.TestCase):
         self.assertTrue(all(c.args[1].startswith("https://" + HOST + "/") for c in self.sender.http.request.call_args_list))
 
     def test_lost_submission_does_not_block_an_unrelated_new_incident(self):
-        self.sender.probe_only = False
         self.record = delivery.record(STAMP, "daily")
         next_item = delivery.record(STAMP + 300, "platform.api-log", [], "警告")
         delivery.enqueue(self.queue, "dev", [self.record, next_item])
@@ -310,18 +400,42 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(self.queue.data["messages"], [{**self.record, "state": "submitted"}])
         self.assertEqual([c.args[0] for c in self.sender.http.request.call_args_list], ["GET", "POST", "GET"])
 
+    def monitor_env(self):
+        identifier = self.common["AZURE_CLIENT_ID"]
+        return dict(self.common, NOTIFICATION_MODE="monitor", NOTIFICATION_SUBSCRIPTION_ID=identifier,
+                    NOTIFICATION_STATE_URL=BASE + "/notifications/state.json", NOTIFICATION_STEM="example",
+                    NOTIFICATION_RESOURCE_GROUP="synthetic", NOTIFICATION_TARGETS="{}",
+                    NOTIFICATION_WORKSPACE_ID="/subscriptions/" + identifier + "/resourceGroups/synthetic/workspaces/mock")
+
+    def test_held_monitor_validates_the_existing_handoff_without_consuming_it(self):
+        state = Memory()
+        state.data = {"schema": 1, "outbox": [self.record], "receipt": delivery.record(STAMP, "daily")["notificationId"]}
+        original = deepcopy(state.data)
+        opened = platform_health._notice("api-log", "警告")
+        with (patch.object(worker, "BlobState", return_value=state),
+              patch.object(worker, "_outbox", return_value=(self.store, False)),
+              patch.object(worker, "collect", side_effect=[([opened], None, []), ([], None, ["activity"])]) as collect):
+            worker.run(self.monitor_env())
+            self.assertEqual(collect.call_count, 1)
+            self.assertFalse(self.store("beat-monitor").data["failed"])
+            with self.assertRaises(RuntimeError):
+                worker.run(self.monitor_env())
+            self.assertTrue(self.store("beat-monitor").data["failed"])
+            self.assertEqual(state.data, original)
+            self.assertIsNone(self.queue.data)
+            state.data["receipt"] = "malformed"
+            with self.assertRaises(ValueError):
+                worker.run(self.monitor_env())
+            self.assertEqual(collect.call_count, 2)
+
     def test_monitor_entry_point_persists_separate_state_and_recovery(self):
         state = Memory()
-        identifier = self.common["AZURE_CLIENT_ID"]
-        env = dict(self.common, NOTIFICATION_MODE="monitor", NOTIFICATION_SUBSCRIPTION_ID=identifier,
-                   NOTIFICATION_STATE_URL=BASE + "/notifications/state.json", NOTIFICATION_STEM="example",
-                   NOTIFICATION_RESOURCE_GROUP="synthetic", NOTIFICATION_TARGETS="{}",
-                   NOTIFICATION_WORKSPACE_ID="/subscriptions/" + identifier + "/resourceGroups/synthetic/workspaces/mock")
+        env = self.monitor_env()
         opened = platform_health._notice("api-log", "警告")
         resumed = platform_health._notice("api-log", "復旧")
-        stores = {env["NOTIFICATION_STATE_URL"]: state, QUEUE: self.queue}
         results = [([opened], None, []), ([], None, []), ([resumed], None, [])]
-        with (patch.object(worker, "BlobState", side_effect=lambda url, token: stores[url]),
+        with (patch.object(worker, "BlobState", return_value=state),
+              patch.object(worker, "_outbox", return_value=(self.store, True)),
               patch.object(worker, "collect", side_effect=results)):
             for _ in range(3):
                 worker.run(env)

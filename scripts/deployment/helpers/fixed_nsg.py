@@ -577,7 +577,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         # Use the API that returns publicNetworkAccess for internal ACA environments.
         environment = _read(config, transport, service_prefix + 'Microsoft.App/managedEnvironments/cae-' + stem + suffix,
                             'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API,
-                            required=key != 'mail' or phase not in ('prepare', 'link', 'job'))
+                            required=key != 'mail' or phase not in ('prepare', 'link'))
         if environment is None:
             continue
         configuration = environment['properties'].get('vnetConfiguration')

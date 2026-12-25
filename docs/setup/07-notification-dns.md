@@ -1,6 +1,6 @@
 # 07. 通知用の送信ドメインを公開DNSで検証する
 
-前：[06. 基盤の構築結果を確認する](06-verify-infra.md) · [README](../../README.md#新規クローンから構築する) · 次：[08. 通知の配備と試験メールの受信確認](08-notification-delivery.md)
+前：[06. 基盤の構築結果を確認する](06-verify-infra.md) · [README](../../README.md#新規クローンから構築する) · 次：[08. 日本語の監視通知の配備](08-notification-delivery.md)
 
 [第05章](05-build-infra.md#foundation-deployment)の `prepare` で送信ドメインを作成し、[第06章](06-verify-infra.md)で配備結果を確認した後に実施します。Azureの構築担当と公開DNSの管理担当が、以下の4件を登録・検証します。この章ではメール送信を開始しません。
 
@@ -31,4 +31,4 @@
 
 **`Domain`、`SPF`、`DKIM`、`DKIM2` のすべてが `Verified` になったら完了です。** 未検証の項目が残る間は `phase` を `prepare` に保ちます。対象と4件の検証結果を `.local/<environment>/evidence/07/` に記録し、通知の配備担当に引き継ぎます。検証後もメール用のDNSレコードを維持します。
 
-次：[08. 通知の配備と試験メールの受信確認](08-notification-delivery.md)
+次：[08. 日本語の監視通知の配備](08-notification-delivery.md)

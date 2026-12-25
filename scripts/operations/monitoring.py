@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""既存Action groupの通知先、または既存アラート一規則の閾値を対象限定で更新する。"""
+"""既存アラート一規則の閾値を更新する。旧構成だけ既存Action groupの宛先変更も扱う。"""
 from __future__ import annotations
 
 import os
@@ -27,12 +27,26 @@ from operations.common import OperationContext, OperationError, poll_delay
 
 
 APIS = {"recipients": "2023-01-01", "metric": "2018-03-01", "log": "2023-12-01"}
-METRIC_RULES = {"law-export-failed", "audit-platform-blob-availability", "audit-document-intelligence-blob-availability",
-                "agw-unhealthy-backend", "firewall-unhealthy", "apim-capacity-high"}
-LOG_RULES = {"audit-write-failed", "appi-ingestion-high", "api-failure-rate"}
+METRIC_RULES = {
+    "law-export-failed": "ExportFailed",
+    "audit-platform-blob-availability": "Availability",
+    "audit-document-intelligence-blob-availability": "Availability",
+    "agw-unhealthy-backend": "UnhealthyHostCount",
+    "firewall-unhealthy": "FirewallHealth",
+    "apim-capacity-high": "Capacity",
+}
+LOG_RULES = {
+    "audit-write-failed": "AuditWriteFailures(StorageBlobLogs",
+    "appi-ingestion-high": "IngestedGB = sum(_BilledSize)",
+    "api-failure-rate": "FailureRate=",
+}
 # ActionGroupはPUTだけが通知先を更新する。ログ・数値アラートはcriteriaだけPATCHする。
 # https://github.com/Azure/azure-rest-api-specs/blob/main/specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2023-01-01/actionGroups_API.json
 # https://github.com/Azure/azure-rest-api-specs/blob/main/specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2023-12-01/scheduledQueryRule_API.json
+
+
+class _RedeployNotification(OperationError):
+    """日本語メールの宛先は第08章の個別配備で反映する。"""
 
 
 def _etag(response: dict) -> str | None:
@@ -184,6 +198,34 @@ def _pause(delay, deadline, sleep, monotonic) -> bool:
     return monotonic() < deadline
 
 
+def _verify_threshold_target(context, value, kind, rule, criterion, group_prefix):
+    """通知経路を変更せず、同名で別用途のアラートへの更新を防ぐ。"""
+    props = value["properties"]
+    actions = props.get("actions")
+    if "notificationSettings" in context.config["monitoring"]:
+        tags = value.get("tags")
+        if (not isinstance(tags, dict) or tags.get("module") != "monitor"
+                or tags.get("azd-product") != context.config["productName"]
+                or tags.get("azd-env-name") != context.config["environmentName"]):
+            raise OperationError("The alert ownership tags could not be verified")
+        if kind == "metric":
+            verified = (actions == [] and criterion.get("name") == rule
+                        and criterion.get("metricName") == METRIC_RULES.get(rule, "Availability"))
+        else:
+            query = criterion.get("query")
+            verified = (isinstance(actions, dict) and actions.get("actionGroups") == []
+                        and props.get("displayName") == rule and criterion.get("operator") == "GreaterThan"
+                        and isinstance(query, str) and LOG_RULES[rule] in query)
+        if not verified:
+            raise OperationError("Check the alert definition and complete notification cutover first")
+        return
+    groups = ([item.get("actionGroupId") for item in actions]
+              if kind == "metric" and isinstance(actions, list) and all(isinstance(item, dict) for item in actions)
+              else actions.get("actionGroups") if kind == "log" and isinstance(actions, dict) else None)
+    if not isinstance(groups, list) or (group_prefix + "ops").casefold() not in {str(item).casefold() for item in groups}:
+        raise OperationError("The alert does not reference the owned action group")
+
+
 def operate(context, action: str, *, action_group: str | None = None,
             rule_kind: str | None = None, rule: str | None = None,
             threshold: float | None = None, execute: bool = False,
@@ -193,6 +235,8 @@ def operate(context, action: str, *, action_group: str | None = None,
     APIがETagを返さない場合は直前GET比較を使う。外部の管理者との原子的な
     競合防止を保証しないため、同時保守を避ける。通知テストは送信しない。
     """
+    if action == "recipients" and "notificationSettings" in context.config["monitoring"]:
+        raise _RedeployNotification("第08章の個別配備で monitoring.operatorEmailAddresses を反映してください。")
     stem = context.config["resourceStem"]
     group_prefix = _scope(context, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-" + stem + "-"
     regional_archive = None
@@ -233,11 +277,6 @@ def operate(context, action: str, *, action_group: str | None = None,
         if (not isinstance(scopes, list) or len(scopes) != 1
              or str(scopes[0]).casefold() != expected_scope.casefold()):
             raise OperationError("Alert scope differs from the configured owned resource")
-        actions = properties.get("actions")
-        groups = ([item.get("actionGroupId") for item in actions] if kind == "metric" and isinstance(actions, list) and all(isinstance(item, dict) for item in actions)
-                  else actions.get("actionGroups", []) if isinstance(actions, dict) else [])
-        if not isinstance(groups, list) or (group_prefix + "ops").casefold() not in {str(item).casefold() for item in groups}:
-            raise OperationError("The alert does not reference the owned action group")
         criteria = desired["properties"].get("criteria", {}).get("allOf")
         if (not isinstance(criteria, list) or len(criteria) != 1 or not isinstance(criteria[0], dict)
             or type(criteria[0].get("threshold")) not in (int, float)
@@ -246,6 +285,7 @@ def operate(context, action: str, *, action_group: str | None = None,
              or regional_archive is not None and criteria[0].get("metricName") != "Availability"
             or kind == "log" and value.get("kind") != "LogAlert"):
             raise OperationError("Select a single existing static alert condition")
+        _verify_threshold_target(context, value, kind, rule, criteria[0], group_prefix)
         previous, expected = criteria[0]["threshold"], threshold
         criteria[0]["threshold"] = threshold
         method, body = "PATCH", {"properties": {"criteria": desired["properties"]["criteria"]}}
@@ -298,7 +338,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--action", required=True, choices=("recipients", "threshold"))
-    parser.add_argument("--action-group", choices=("ops", "cert"), help="Action Group for recipient updates. Defaults to ops.")
+    parser.add_argument("--action-group", choices=("ops", "cert"), help="旧構成専用。日本語メールの宛先変更は第08章の個別配備で行います。")
     parser.add_argument("--rule-kind", choices=("metric", "log"))
     parser.add_argument("--rule")
     parser.add_argument("--threshold", type=float)
@@ -312,6 +352,9 @@ def main(argv=None) -> int:
                              threshold=args.threshold, execute=args.execute)
         print(json.dumps({"status": result["status"], "changed": result["changed"]}))
         return 0
+    except _RedeployNotification as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (OperationError, ValueError, OSError, KeyError, TypeError):
         if context is not None:
             try:
