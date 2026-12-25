@@ -100,6 +100,11 @@
 3. `ContainerAppConsoleLogs` の各ジョブの `:healthy` と `:failed`、診断設定、イメージ、権限と通信を確認します。所有や送信先が不明な既存資源、旧試験用のジョブ・ID・コンテナー・権限があれば配備を止めて管理者に確認します。自動削除やキューの転用はしません。
 4. 原因を解消後、同じ `live` で[8-3の計画と適用](../setup/08-notification-delivery.md#notification-deploy)をやり直します。標準メール経路を読み戻し、変更残が0件で `delivery=live` になったことを確認します。設定だけを手で切り替えたり、標準経路を重ねて有効にしたりしません。
 
+### 初回のアクセス拒否を調べる
+
+- イメージの取得が拒否された場合は、[先に配備する監視用の取得ID](../../infra/modules/monitoring/notification-pull.bicep)と送信用の取得IDを区別し、各IDの割当先、リポジトリ条件、ダイジェストを照合します。割当の作成完了とイメージ取得の成功は別々に確認します。
+- 起動後の `GetContainerMetadata` が拒否された場合は、`StorageBlobLogs` で通知用コンテナーに対する実行ID、操作、拒否理由を照合します。配信状態を読み取れない間は標準メールを維持します。
+
 ## 未着・重複の調査
 
 `notification-sender:accepted` はACSの受付、`notification-sender:succeeded` は送信処理の成功です。ジョブの正常終了は空のキューでも記録されます。受信箱への到着は[全アラート試験](../testing/notification-alerts.md)で別に確認します。送信結果が不明なときは処理IDを照合し、同じメッセージを再登録しません。

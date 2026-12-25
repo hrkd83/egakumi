@@ -1,6 +1,5 @@
-// 通知ジョブと、サービス RG 内にあるレジストリ・状態保管・監視対象への限定アクセス。
+// 通知ジョブと、サービス RG 内にある状態保管・監視対象への限定アクセス。
 targetScope = 'resourceGroup'
-import { repositoryReaderRole, repositoryReadCondition } from '../container-apps/registry-abac.bicep'
 
 param stem string
 param jobName string
@@ -9,7 +8,7 @@ param tags object
 param profile string
 param environmentId string
 param registryServer string
-param registryName string
+param pullIdentityId string
 param storageAccountName string
 param monitoringGroupName string
 param identity object
@@ -43,24 +42,6 @@ resource stateGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
-resource pull 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-notify-pull'
-  location: location
-  tags: tags
-}
-resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: registryName }
-resource pullGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: registry
-  name: guid(registry.id, pull.id, repositoryReaderRole)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', repositoryReaderRole)
-    conditionVersion: '2.0'
-    condition: repositoryReadCondition(['notification-worker'])
-    principalId: pull.properties.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
   name: last(split(targets.apim, '/'))
 }
@@ -81,7 +62,7 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
-      '${pull.id}': {}
+      '${pullIdentityId}': {}
       '${identity.id}': {}
     }
   }
@@ -92,9 +73,9 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
       triggerType: 'Schedule'
       replicaTimeout: 240
       replicaRetryLimit: 0
-      registries: [{ server: registryServer, identity: pull.id }]
+      registries: [{ server: registryServer, identity: pullIdentityId }]
       identitySettings: [
-        { identity: pull.id, lifecycle: 'None' }
+        { identity: pullIdentityId, lifecycle: 'None' }
         { identity: identity.id, lifecycle: 'Main' }
       ]
       scheduleTriggerConfig: { cronExpression: '*/5 * * * *', parallelism: 1, replicaCompletionCount: 1 }
@@ -120,5 +101,5 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
       }]
     }
   }
-  dependsOn: [pullGrant, stateGrant, apimMetrics]
+  dependsOn: [stateGrant, apimMetrics]
 }

@@ -27,6 +27,18 @@ resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = 
   tags: tags
 }
 
+// 送信環境の構築中に、監視ジョブ用の取得権限が ACR に反映される時間を確保する。
+module pull 'notification-pull.bicep' = if (live) {
+  scope: resourceGroup(serviceGroupName)
+  name: '${stem}-notification-pull'
+  params: {
+    stem: stem
+    location: location
+    tags: tags
+    registryName: registryName
+  }
+}
+
 module sender 'notification-sender.bicep' = if (live) {
   name: '${stem}-notification-sender'
   params: {
@@ -170,7 +182,7 @@ module worker 'notification-job.bicep' = if (live) {
     profile: profile
     environmentId: environmentId
     registryServer: registryServer
-    registryName: registryName
+    pullIdentityId: pull!.outputs.pullIdentityId
     storageAccountName: storageAccountName
     monitoringGroupName: resourceGroup().name
     identity: {

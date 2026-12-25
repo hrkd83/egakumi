@@ -131,6 +131,26 @@ class NotificationPreflightTests(unittest.TestCase):
                     gate.verify(config, transport)
                 self.assertEqual(transport.mutations(), [])
 
+    def test_container_apps_null_destination_requires_both_logs_and_owned_workspace(self):
+        workspace = "/subscriptions/test/resourceGroups/demo/providers/Microsoft.OperationalInsights/workspaces/example"
+        props = {"workspaceId": workspace, "logAnalyticsDestinationType": None,
+                 "logs": [{"category": name, "enabled": True}
+                          for name in ("ContainerAppConsoleLogs", "ContainerAppSystemLogs")]}
+        transport = Mock()
+        transport.request.return_value = {"statusCode": 200, "body": {
+            "id": "/settings/example", "type": "Microsoft.Insights/diagnosticSettings",
+            "name": "example", "properties": props}}
+
+        def verify():
+            setting = gate.diagnostics._read_setting(transport, "/settings/example", preserve_destination_type=True)
+            gate._delivery_settings(setting, workspace)
+
+        verify()
+        for change in ({"workspaceId": workspace + "-other"}, {"logAnalyticsDestinationType": "AzureDiagnostics"},
+                       {"logs": props["logs"][:1]}, {"storageAccountId": workspace + "-other"}):
+            with patch.dict(props, change), self.assertRaises(gate.NotificationConflict):
+                verify()
+
     def test_existing_extra_diagnostic_destinations_and_categories_are_preserved(self):
         expected = {"workspaceId": "/example", "logAnalyticsDestinationType": "Dedicated",
                     "logs": [{"category": "ContainerAppConsoleLogs", "enabled": True}]}

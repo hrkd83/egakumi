@@ -14,13 +14,19 @@ def _require(valid, message):
 def _delivery_settings(existing, workspace):
     if existing is None:
         return
+    # Container Apps は専用テーブル使用時も保存形式を null で返すことがある。
+    # その場合は配備したログ2種が両方有効な場合だけ受け入れる。
+    destination = existing.get("logAnalyticsDestinationType")
+    categories = {"ContainerAppConsoleLogs", "ContainerAppSystemLogs"}
+    enabled = [entry for entry in existing.get("logs", []) if entry["enabled"]]
     _require(existing.get("workspaceId", "").casefold() == workspace.casefold()
              and set(existing) <= {"workspaceId", "logAnalyticsDestinationType", "logs", "metrics"}
-             and existing.get("logAnalyticsDestinationType") == "Dedicated"
+             and (destination == "Dedicated" or destination is None
+                  and {entry.get("category") for entry in enabled} == categories)
              and not any(entry["enabled"] for entry in existing.get("metrics", []))
-             and all(entry.get("category") in {"ContainerAppConsoleLogs", "ContainerAppSystemLogs"}
+             and all(entry.get("category") in categories
                      and not entry.get("retentionPolicy", {}).get("enabled")
-                     for entry in existing.get("logs", []) if entry["enabled"]),
+                     for entry in enabled),
              "Preserve the existing notification diagnostics before deploying")
 
 
@@ -133,7 +139,7 @@ def verify(config, transport):
                 "environmentId": environment, "subnetId": cleanup.subnet_resource_id(config, "mail"),
             }, "environment", mail_environment)
             name = environment + "/providers/Microsoft.Insights/diagnosticSettings/notification-sender"
-            _delivery_settings(diagnostics._read_setting(transport, name),
+            _delivery_settings(diagnostics._read_setting(transport, name, preserve_destination_type=True),
                                monitor + "/providers/Microsoft.OperationalInsights/workspaces/law-" + stem)
         if not phase:
             return
