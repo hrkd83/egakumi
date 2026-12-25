@@ -589,6 +589,45 @@ class AlertCutoverTests(unittest.TestCase):
         alerts.apply(ctx, pending)
         self.assertEqual(ctx.writes[3][1], ctx.writes[2][1])
 
+    def test_certificate_readback_may_omit_only_the_legacy_subject_after_detach(self):
+        for category in ("public-tls", "firewall-ca"):
+            for case in ("omitted", "custom", "changed", "severity", "extra", "attached", "null"):
+                with self.subTest(category=category, case=case):
+                    ctx = Fixture()
+                    key = category + "-normal"
+                    props = ctx.by_key[key]["properties"]
+                    subject = "custom" if case == "custom" else f"[証明書の正常通知] fixture / {category}"
+                    props["actions"]["actionProperties"] = {"Email.Subject": subject}
+                    if case == "extra":
+                        props["actions"]["customProperties"] = {"retain": "value"}
+                    row = next(item for item in alerts.plan(ctx).rows if item.rule.key == key)
+                    request = ctx.request
+
+                    def update(method, path, api, **kwargs):
+                        response = request(method, path, api, **kwargs)
+                        if method == "PATCH":
+                            self.assertEqual(props["actions"]["actionProperties"], {"Email.Subject": subject})
+                            del props["actions"]
+                            if case == "changed":
+                                props["actions"] = {"actionProperties": {"Email.Subject": "other"}}
+                            elif case == "severity":
+                                props["severity"] = 0
+                            elif case == "attached":
+                                props["actions"] = {"actionGroups": [alerts._group_id(ctx, "cert")]}
+                            elif case == "null":
+                                props["actions"] = None
+                        return response
+
+                    ctx.request = update
+                    if case == "omitted":
+                        alerts._update(ctx, row)
+                        current = next(item for item in alerts.plan(ctx).rows if item.rule.key == key)
+                        self.assertEqual(current.before, current.after)
+                    else:
+                        with self.assertRaises(OperationError):
+                            alerts._update(ctx, row)
+                    self.assertEqual(len(ctx.writes), 1)
+
     def test_unexpected_readback_stops_before_next_update(self):
         ctx = Fixture()
         ctx.fault = ("drift", 1)
