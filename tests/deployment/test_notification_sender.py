@@ -35,6 +35,8 @@ class SenderTests(unittest.TestCase):
         self.params = {
             "stem": "dev-example", "serviceGroupName": "rg-dev-example-svc",
             "subscriptionScope": "synthetic", "registryName": "acrdevexample",
+            "tags": {"azd-product": "example", "azd-env-name": "sample", "module": "monitor"},
+            "portalResources": {"gateway": "sample-gateway", "auditFoundry": ["sample-east", "sample-west"]},
             "storageAccountName": "stdevexamplecert",
             "settings": {"phase": "live", "holdDelivery": True, "domainName": "alerts.example.com", "dataLocation": "Japan"},
             "contact": {"operatorEmailAddresses": ["ops@example.com"]},
@@ -54,6 +56,7 @@ class SenderTests(unittest.TestCase):
 
         self.job_params = {
             "stem": "dev-example", "profile": "dev",
+            "tags": self.argument("tags"), "portalResources": self.argument("portalResources"),
             "storageAccountName": "stdevexamplecert",
             "senderIdentity": {"id": "synthetic-send-id", "clientId": "<SENDER_CLIENT_ID>"},
             "recipientsJson": "synthetic-secret", "acsHost": self.hostname, "domainName": "alerts.example.com",
@@ -139,10 +142,7 @@ class SenderTests(unittest.TestCase):
             "cronExpression": "1-59/5 * * * *", "parallelism": 1, "replicaCompletionCount": 1})
         container, = self.job["properties"]["template"]["containers"]
         digest = "sha256:" + "b" * 64
-        params = {"__references": {"registry": {"loginServer": "registry.example.com"}},
-                  "profile": "dev", "imageDigest": digest, "storageAccountName": "stdevexamplecert",
-                  "senderIdentity": {"clientId": "<SENDER_CLIENT_ID>"}, "acsHost": self.hostname,
-                  "domainName": "alerts.example.com", "senderUsername": "ops"}
+        params = {**self.job_params, "imageDigest": digest}
         reader = SenderExpression("[true()]", self.child["variables"])
         self.assertEqual(reader.resolve(container["image"], params),
                          "registry.example.com/notification-worker@" + digest)
@@ -151,7 +151,9 @@ class SenderTests(unittest.TestCase):
                 container["image"], {**params, "imageDigest": "sha256:" + "g" * 64})
         env = {item["name"]: item.get("value", item.get("secretRef"))
                for item in reader.resolve(container["env"], params)}
+        self.assertEqual(json.loads(env.pop("NOTIFICATION_PORTAL_RESOURCES")), self.params["portalResources"])
         self.assertEqual(env, {
+            "NOTIFICATION_PRODUCT_NAME": "example", "NOTIFICATION_ENVIRONMENT_NAME": "sample",
             "AZURE_CLIENT_ID": "<SENDER_CLIENT_ID>", "NOTIFICATION_MODE": "send", "NOTIFICATION_ENABLED": "true",
             "NOTIFICATION_PROFILE": "dev", "NOTIFICATION_DOMAIN": "alerts.example.com",
             "NOTIFICATION_ACS_HOST": self.hostname, "NOTIFICATION_SENDER_USERNAME": "ops",
@@ -211,6 +213,9 @@ class SenderTests(unittest.TestCase):
             self.assertEqual((env["AZURE_CLIENT_ID"], env["NOTIFICATION_MODE"]), ("<SENDER_CLIENT_ID>", mode))
             self.assertEqual(env["NOTIFICATION_RECIPIENTS"], "recipients")
             self.assertTrue(env["NOTIFICATION_OUTBOX_URL"].endswith("/notification-outbox/queue.json"))
+            self.assertEqual(env["NOTIFICATION_PRODUCT_NAME"], "example")
+            self.assertEqual(env["NOTIFICATION_ENVIRONMENT_NAME"], "sample")
+            self.assertEqual(json.loads(env["NOTIFICATION_PORTAL_RESOURCES"]), self.params["portalResources"])
 
     def test_sender_and_watch_health_are_recorded_independently_of_acs(self):
         health, = [r for r in self.resources if r["type"] == "Microsoft.Insights/scheduledQueryRules"]

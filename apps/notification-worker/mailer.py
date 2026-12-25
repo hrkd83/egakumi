@@ -1,7 +1,10 @@
 """Managed identity authentication and bounded, sender-only ACS Email delivery."""
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import ipaddress
+from itertools import zip_longest
 import json
+from math import ceil
 import re
 import time
 from urllib.parse import urlencode, urlsplit
@@ -9,10 +12,11 @@ from uuid import UUID
 
 from firewall_ca_shared import AzureHttp, SharedStateError, STORAGE_AUDIENCE, authorization
 import delivery
+import mail_template
 
 
 ACS_AUDIENCE = "https://communication.azure.com/"
-VERSION = "?api-version=2023-03-31"
+VERSION = "?api-version=2025-09-01"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 HOST = rf"{LABEL}(?:\.{LABEL})+"
 EMAIL = rf"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@{HOST}"
@@ -20,6 +24,26 @@ EMAIL = rf"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@{HOST}"
 
 class StatusUnavailable(RuntimeError):
     """No terminal status was returned for this operation. Do not submit it again."""
+
+
+class RateLimited(RuntimeError):
+    """An explicit ACS 429 rejects the current HTTP request."""
+
+    def __init__(self, headers):
+        super().__init__("ACS rate limit reached")
+        stamp = ceil(time.time())
+        value = headers.get("retry-after", "").strip()
+        if re.fullmatch(r"[0-9]{1,8}", value):
+            self.until = stamp + max(1, int(value))
+            return
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo and stamp < date.timestamp() < 2**33 - 1:
+                self.until = ceil(date.timestamp())
+                return
+        except (ValueError, TypeError, OSError, OverflowError):
+            pass
+        self.until = stamp + 60
 
 
 class Identity:
@@ -74,6 +98,7 @@ class Sender(Identity):
             raise ValueError("Invalid delivery configuration")
         self.endpoint = "https://" + host
         self.sender = username + "@" + domain
+        self.template = mail_template.Template(env)
         self.addresses = [{"address": address} for address in recipients]
 
     def _headers(self):
@@ -83,10 +108,10 @@ class Sender(Identity):
         return self.endpoint + "/emails/operations/" + message["notificationId"] + VERSION
 
     def submit(self, message):
-        mail = delivery.render(message, self.profile)
         payload = {"senderAddress": self.sender,
                    "recipients": {"to": self.addresses[:1], "bcc": self.addresses[1:]},
-                   "content": {"subject": mail["subject"], "plainText": mail["body"]},
+                   "content": self.template.content(message),
+                   "attachments": [self.template.logo],
                    "userEngagementTrackingDisabled": True}
         headers = {**self._headers(), "Operation-Id": message["notificationId"]}
         status, response, _ = self.http.request("POST", self.endpoint + "/emails:send" + VERSION,
@@ -94,6 +119,8 @@ class Sender(Identity):
                                                 headers=headers, timeout=12, limit=16384)
         if status != 202:
             print(f"notification-sender:submit-http-{status:d}", flush=True)
+            if status == 429:
+                raise RateLimited(response)
             raise RuntimeError("Submission not confirmed")
         # Never follow a redirect or use a service-provided URL for a bearer-authenticated request.
         if response.get("operation-location", self._status_url(message)) != self._status_url(message):
@@ -107,6 +134,8 @@ class Sender(Identity):
                                                   headers=self._headers(), timeout=12, limit=16384)
         if status != 200:
             print(f"notification-sender:poll-http-{status:d}", flush=True)
+            if status == 429:
+                raise RateLimited(response)
             raise StatusUnavailable("Delivery status unavailable")
         result = json.loads(raw)
         if result.get("id") != message["notificationId"]:
@@ -121,68 +150,83 @@ def _delay(headers):
     return max(1, int(value))
 
 
+def _pending(messages):
+    # Interleave both operations without changing the order of unsent alerts.
+    pending = [m for m in messages if m["state"] == "submitted"]
+    fresh = [m for m in messages if m["state"] == "new"]
+    return [m for pair in zip_longest(pending, fresh) for m in pair if m is not None]
+
+
+def _poll(sender, message, delay, deadline, more, resumed):
+    for _ in range(1 if more and resumed else 6):
+        if time.monotonic() + delay >= deadline or (more and delay > 10):
+            break
+        if delay:
+            time.sleep(delay)
+        result, delay = sender.check(message)
+        if result not in ("NotStarted", "Running"):
+            return result
+    return None
+
+
 def drain(store, sender, *, budget=150):
     """Record intent under lease before POST. An uncertain outcome is only ever polled."""
     deadline = time.monotonic() + budget
-    failed = False
     with delivery.queue(store, sender.profile) as (lease, snapshot):
-        data = snapshot.document
-        messages = list(data["messages"])
+        data = dict(snapshot.document)
+        queue = data["messages"] = list(data["messages"])
+        for key in delivery.RETRY_KEYS:
+            if data.get(key, 0) <= time.time():
+                data.pop(key, None)
+        messages = _pending(queue)
         for index, message in enumerate(messages):
+            if time.monotonic() >= deadline:
+                break
             more = index + 1 < len(messages)
-            if message["state"] == "failed" or time.monotonic() >= deadline:
-                failed = True
-                continue
             resumed = message["state"] == "submitted"
             delay = 0
-            if message["state"] == "new":
+            if not resumed:
+                if "submitAfter" in data:
+                    continue
                 sender.token(ACS_AUDIENCE)
                 message["state"] = "submitted"
                 snapshot = lease.replace(snapshot, data)
                 lease.verify_held()
                 try:
                     delay = sender.submit(message)
+                except RateLimited as exc:
+                    # Only a rejected POST can safely return to the unsent queue.
+                    message["state"] = "new"
+                    data["submitAfter"] = exc.until
+                    snapshot = lease.replace(snapshot, data)
+                    continue
                 except (RuntimeError, SharedStateError, TimeoutError, ValueError):
-                    # The POST may already have reached ACS. Keep its committed
-                    # operation ID for the next poll and handle unrelated mail.
                     if not more:
                         raise
-                    failed = True
                     continue
-            for _ in range(6):
-                if time.monotonic() + delay >= deadline or (more and delay > 10):
-                    failed = True
-                    break
-                if delay:
-                    time.sleep(delay)
-                try:
-                    result, delay = sender.check(message)
-                except (RuntimeError, SharedStateError, TimeoutError, ValueError, KeyError):
-                    # A lost request can remain unknown to ACS. Keep the intent for
-                    # subsequent checks without blocking the next incident.
-                    failed = True
-                    break
-                if result in ("NotStarted", "Running"):
-                    # Let other notifications proceed. A long-running operation
-                    # must not consume the polling budget on every invocation.
-                    if more and resumed:
-                        failed = True
-                        break
-                    continue
-                if result == "Succeeded":
-                    data["messages"].remove(message)
-                elif result in ("Failed", "Canceled"):
-                    message["state"] = "failed"
-                    failed = True
-                else:
-                    # Keep unknown outcomes for status checks, never a second POST.
-                    failed = True
-                    break
+            if "pollAfter" in data:
+                continue
+            try:
+                result = _poll(sender, message, delay, deadline, more, resumed)
+            except RateLimited as exc:
+                data["pollAfter"] = exc.until
                 snapshot = lease.replace(snapshot, data)
-                if result == "Succeeded":
-                    print("notification-sender:succeeded", flush=True)
-                break
+                continue
+            except (RuntimeError, SharedStateError, TimeoutError, ValueError, KeyError):
+                result = None
+            if result == "Succeeded":
+                queue.remove(message)
+            elif result in ("Failed", "Canceled"):
+                message["state"] = "failed"
             else:
-                failed = True
-    if failed:
+                # Rotate inconclusive checks so the next run reaches other operations.
+                queue.remove(message)
+                queue.append(message)
+                continue
+            snapshot = lease.replace(snapshot, data)
+            if result == "Succeeded":
+                print("notification-sender:succeeded", flush=True)
+        if data != snapshot.document:
+            lease.replace(snapshot, data)
+    if queue:
         raise RuntimeError("Some deliveries are unconfirmed")

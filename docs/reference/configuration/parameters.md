@@ -69,9 +69,13 @@
 
 `senderUsername` の既定は `DoNotReply`、`imageDigest` は `live` で必須です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
 
+独自ドメインで別の送信元アドレスを追加するには、[Microsoft の利用条件](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-multiple-senders)により、既定より高い送信上限の承認が必要です。`DoNotReply` を使う場合、送信元の追加は不要です。[送信上限と通知の遅延](../../operations/japanese-monitoring.md#通知が集中したとき)も確認します。
+
 <a id="notification-addresses"></a>
 
 ### 日本語メールの宛先
+
+すべての通知でHTML版とテキスト版を送り、件名とサマリーには `productName` と `environmentName` を使います。対象リソースへのリンク（`portal.azure.com`）にはリソースIDが含まれるため、共有できる宛先だけを指定します。メールを受け取ってもAzureの閲覧権限は付与されません。
 
 `live` での `monitoring.operatorEmailAddresses` は、ToとBccを合わせて1～50件、各254文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。入力順は維持されます。
 

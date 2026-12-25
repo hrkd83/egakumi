@@ -62,6 +62,8 @@ python -B scripts/operations/import_notification_image.py --config "$env:DEPLOY_
 
 ### 送信先と権限を確認する
 
+証明書日報を含むすべての日本語通知にHTML版とテキスト版があり、件名と本文のサマリーに `productName` と `environmentName` を表示します。`portal.azure.com` で対象リソースを開くリンクにはリソースIDが含まれます。宛先はこの情報を共有できる相手に限定します。リンク先の閲覧には別途Azureの権限が必要です。
+
 1. `monitoring.operatorEmailAddresses` の全員が運用メールの受信に同意していることを確認します。先頭が宛先、残りが Bcc です。
 2. [第05章](05-build-infra.md)で準備した `NotificationSenderSubnet` の `/27` が `network.subnetPrefixes.mail` に一致することと、ACR・通知用BlobへのPrivate Endpoint経路を確認します。8-3でメール送信と結果照会のために追加する許可は、このサブネットからリンク済みの専用ACS 1ホストへのHTTPS 443です。前提となるネットワークがない場合はここで止め、基盤の変更範囲を別に確認します。
 3. 送信用マネージドID `id-<stem>-notify-send` に、[構築資材](../../infra/modules/monitoring/notification-sender.bicep)が専用ACS 1件の読み取り・書き込み権限を付与します。書き込みはサービス設定の変更も許可します。キー取得・削除の権限は付与しません。通信経路、権限の付与、宛先、費用について承認を確認します。[通信と認証の範囲](../operations/japanese-monitoring.md#通信と認証の範囲)

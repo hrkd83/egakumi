@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
+import re
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -12,6 +13,7 @@ from uuid import UUID
 from tests import REPOSITORY
 from tests.deployment.test_notification_alerts import Fixture
 from tests.deployment.test_notification_mailer import CONTACT, DOMAIN, HOST, Memory
+from tests.support.notification_fixtures import mail_environment
 
 with patch.object(sys, "path", [str(REPOSITORY / "apps/notification-worker"),
                                str(REPOSITORY / "scripts/operations"), *sys.path]):
@@ -77,6 +79,7 @@ class NotificationMatrixTests(unittest.TestCase):
         self.transport = self.enterContext(patch.object(mailer, "AzureHttp")).return_value
         self.transport.request.return_value = (202, {}, b"")
         self.sender = mailer.Sender(dict(
+            **mail_environment(),
             AZURE_CLIENT_ID=str(UUID(int=1)), IDENTITY_ENDPOINT="http://localhost/identity",
             IDENTITY_HEADER="synthetic", NOTIFICATION_PROFILE="stg", NOTIFICATION_ENABLED="true",
             NOTIFICATION_MODE="send", NOTIFICATION_ACS_HOST=HOST, NOTIFICATION_DOMAIN=DOMAIN,
@@ -86,8 +89,8 @@ class NotificationMatrixTests(unittest.TestCase):
         self.enterContext(patch.object(mailer.time, "sleep"))
 
     def check_mail(self, record, label, *, preview=""):
-        mail = delivery.render(record, "stg")
-        self.assertTrue(mail["subject"].startswith(f"【{label}】【検証】"), mail["subject"])
+        mail = delivery.render(record, "qa")
+        self.assertTrue(mail["subject"].startswith(f"【{label}】【qa】"), mail["subject"])
         self.assertRegex(mail["body"], r"[ぁ-んァ-ン一-龥]")
         self.assertNotRegex(str(mail), r"SYNTHETIC_PRIVATE|/fixture|https?://|@|[a-f0-9]{32}")
         self.transport.request.reset_mock()
@@ -100,11 +103,34 @@ class NotificationMatrixTests(unittest.TestCase):
         request = self.transport.request.call_args
         self.assertEqual(request.args[0], "POST")
         self.assertEqual(request.kwargs["headers"]["Operation-Id"], record["notificationId"])
-        self.assertEqual(json.loads(request.kwargs["body"])["content"],
-                         {"subject": mail["subject"], "plainText": mail["body"]})
+        payload = json.loads(request.kwargs["body"])
+        content = payload["content"]
+        self.assertEqual(content["subject"], mail["subject"] + "｜sample")
+        self.assertEqual(payload["senderAddress"], "DoNotReply@" + DOMAIN)
+        self.assertEqual(set(content), {"html", "plainText", "subject"})
+        html = content["html"]
+        urls = re.findall(r'href="([^"]+)"', html)
+        self.assertTrue(urls)
+        for url in urls:
+            self.assertTrue(url.startswith("https://portal.azure.com/#"))
+            self.assertIn(url, content["plainText"])
+        self.assertEqual(re.findall(r'src="([^"]+)"', html), ["cid:" + payload["attachments"][0]["contentId"]])
+        self.assertIn("<h1", html)
+        self.assertIn('scope="row"', html)
+        for part in (html, content["plainText"]):
+            for text in ("sample (qa)", "製品名", "環境名", "サマリ", "詳細", "確認時刻", "日本時間",
+                         "Azure ポータル", "返信できません", label.removeprefix("証明書日報・"),
+                         mail["title"], mail["detail"], mail["action"], *mail["notes"]):
+                self.assertIn(text, part)
+            for row in mail["rows"]:
+                for cell in row:
+                    self.assertIn(cell, re.sub(r"</?span[^>]*>", "", part))
+            if record["elapsed"] is not None:
+                self.assertIn(f"{record['elapsed']} 分", part)
+            self.assertNotRegex(part, r"SYNTHETIC_PRIVATE|/fixture|<script|https?://(?!portal\.azure\.com/)")
         if PREVIEW and preview:
-            print(f"\n{preview}　{record['kind']}\n{mail['subject']}\n{mail['body']}")
-        return mail["subject"]
+            print(f"\n{preview}　{record['kind']}\n{content['subject']}\n{content['plainText']}")
+        return content["subject"]
 
     def scenario(self, rule, code, level, problem, recovery=None, *, trigger=None):
         """各事象を独立の履歴で評価する。重複、再通知境界、欠測、復旧を同じ経路で確認。"""

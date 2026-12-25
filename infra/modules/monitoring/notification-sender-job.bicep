@@ -7,6 +7,7 @@ param stem string
 param location string
 param tags object
 param profile string
+param portalResources object
 param storageAccountName string
 param registryName string
 param senderSubnetId string
@@ -159,6 +160,9 @@ resource senderJob 'Microsoft.App/jobs@2025-07-01' = [for job in jobs: {
           { name: 'NOTIFICATION_MODE', value: job.mode }
           { name: 'NOTIFICATION_ENABLED', value: 'true' }
           { name: 'NOTIFICATION_PROFILE', value: profile }
+          { name: 'NOTIFICATION_PRODUCT_NAME', value: tags['azd-product'] }
+          { name: 'NOTIFICATION_ENVIRONMENT_NAME', value: tags['azd-env-name'] }
+          { name: 'NOTIFICATION_PORTAL_RESOURCES', value: string(portalResources) }
           { name: 'NOTIFICATION_OUTBOX_URL', value: queueUrl }
           { name: 'NOTIFICATION_ACS_HOST', value: acsHost }
           { name: 'NOTIFICATION_DOMAIN', value: domainName }

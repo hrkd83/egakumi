@@ -1,4 +1,5 @@
 """Offline tests for the two Blob stores, managed identity and fixed Japanese ACS Email."""
+import base64
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from tests import REPOSITORY
+from tests.support.notification_fixtures import mail_environment
 
 with patch.object(sys, "path", [str(REPOSITORY / "apps/notification-worker"),
                                str(REPOSITORY / "scripts/operations"), *sys.path]):
@@ -98,7 +100,7 @@ class SenderTests(unittest.TestCase):
         self.common = dict(AZURE_CLIENT_ID=str(UUID(int=1)), IDENTITY_ENDPOINT="http://localhost/identity",
                            IDENTITY_HEADER="synthetic", NOTIFICATION_OUTBOX_URL=QUEUE,
                            NOTIFICATION_PROFILE="dev", NOTIFICATION_ENABLED="true")
-        self.env = dict(self.common, NOTIFICATION_MODE="send", NOTIFICATION_ACS_HOST=HOST,
+        self.env = dict(self.common, **mail_environment(), NOTIFICATION_MODE="send", NOTIFICATION_ACS_HOST=HOST,
                         NOTIFICATION_DOMAIN=DOMAIN, NOTIFICATION_RECIPIENTS=json.dumps([CONTACT]))
         self.record = delivery.record(STAMP, "platform.api-log", [], "警告")
         self.stores = {"queue": self.queue}
@@ -133,16 +135,20 @@ class SenderTests(unittest.TestCase):
             msg, = self.queue.data["messages"]
             self.assertEqual(msg["state"], "submitted")
             if method == "POST":
-                self.assertEqual(url, "https://" + HOST + "/emails:send?api-version=2023-03-31")
+                self.assertEqual(url, "https://" + HOST + "/emails:send?api-version=2025-09-01")
                 operation = opts["headers"]["Operation-Id"]
                 self.assertEqual(operation, msg["notificationId"])
-                status_url = "https://" + HOST + "/emails/operations/" + operation + "?api-version=2023-03-31"
+                status_url = "https://" + HOST + "/emails/operations/" + operation + "?api-version=2025-09-01"
                 payload = json.loads(opts["body"])
                 self.assertEqual(payload["senderAddress"], "DoNotReply@" + DOMAIN)
                 self.assertEqual(payload["recipients"]["to"], [{"address": CONTACT}])
-                self.assertEqual(payload["content"]["subject"], "【警告】【開発】APIの標準ログが未着")
+                self.assertEqual(payload["content"]["subject"], "【警告】【qa】APIの標準ログが未着｜sample")
                 self.assertIn("確認時刻", payload["content"]["plainText"])
-                self.assertNotIn("html", payload["content"])
+                logo, = payload["attachments"]
+                self.assertEqual(logo["contentType"], "image/png")
+                self.assertTrue(base64.b64decode(logo["contentInBase64"], validate=True).startswith(b"\x89PNG\r\n\x1a\n"))
+                self.assertIn('src="cid:' + logo["contentId"] + '"', payload["content"]["html"])
+                self.assertTrue(payload["userEngagementTrackingDisabled"])
                 return 202, {"operation-location": status_url, "retry-after": "5"}, b""
             self.assertEqual(url, status_url)
             return 200, {}, json.dumps({"id": msg["notificationId"], "status": next(result)}).encode()
@@ -286,6 +292,142 @@ class SenderTests(unittest.TestCase):
                 delivery.enqueue(self.queue, "dev", messages)
             self.assertEqual(self.queue.data, unchanged)
 
+    def test_send_limit_preserves_rejected_id_and_resumes_in_order_after_cooldown(self):
+        records = [delivery.record(STAMP, "daily") for _ in range(102)]
+        delivery.enqueue(self.queue, "dev", records)
+        self.sender.tokens[mailer.ACS_AUDIENCE] = "synthetic"
+        attempts, accepted = [], []
+
+        def request(method, url, **opts):
+            if method == "POST":
+                identifier = opts["headers"]["Operation-Id"]
+                attempts.append(identifier)
+                if len(attempts) == 101:
+                    return 429, {"retry-after": "600"}, b""
+                accepted.append(identifier)
+                return 202, {}, b""
+            return 200, {}, json.dumps({"id": accepted[-1], "status": "Succeeded"}).encode()
+
+        self.sender.http.request.side_effect = request
+        with patch.object(mailer.time, "time", return_value=STAMP) as clock:
+            with self.assertRaises(RuntimeError):
+                mailer.drain(self.queue, self.sender)
+            self.assertEqual(self.queue.data["messages"], records[100:])
+            self.assertEqual(self.queue.data["submitAfter"], STAMP + 600)
+            clock.return_value += 300
+            with self.assertRaises(RuntimeError):
+                mailer.drain(self.queue, self.sender)
+            self.assertEqual(len(attempts), 101)
+            self.assertEqual(len(accepted), 100)
+            clock.return_value += 300
+            mailer.drain(self.queue, self.sender)
+        self.assertEqual(attempts[100], attempts[101])
+        self.assertEqual(accepted, [r["notificationId"] for r in records])
+        self.assertEqual(self.queue.data, {"schema": 1, "messages": [], "receipt": None})
+
+    def test_poll_throttle_does_not_resubmit_or_block_new_sends(self):
+        second = delivery.record(STAMP, "daily")
+        delivery.enqueue(self.queue, "dev", [self.record, second])
+        self.sender.tokens[mailer.ACS_AUDIENCE] = "synthetic"
+        replies = [(200, {}, json.dumps({"id": r["notificationId"], "status": "Succeeded"}).encode())
+                   for r in (self.record, second)]
+        self.sender.http.request.side_effect = [
+            (202, {}, b""), (429, {"retry-after": "600"}, b""), (202, {}, b""), *replies]
+        with patch.object(mailer.time, "time", return_value=STAMP) as clock:
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    mailer.drain(self.queue, self.sender)
+                self.assertEqual([m["state"] for m in self.queue.data["messages"]], ["submitted"] * 2)
+                self.assertEqual(self.queue.data["pollAfter"], STAMP + 600)
+                self.assertEqual(self.sender.http.request.call_count, 3)
+                clock.return_value += 300
+            mailer.drain(self.queue, self.sender)
+        self.assertEqual([c.args[0] for c in self.sender.http.request.call_args_list],
+                         ["POST", "GET", "POST", "GET", "GET"])
+        self.assertNotIn("pollAfter", self.queue.data)
+        self.assertFalse(self.queue.data["messages"])
+
+    def test_throttle_delay_accepts_http_date_and_defaults_to_a_minute_on_invalid_input(self):
+        with patch.object(mailer.time, "time", return_value=STAMP):
+            self.assertEqual(mailer.RateLimited({"retry-after": "Mon, 01 Apr 2030 01:10:00 GMT"}).until, STAMP + 600)
+            for headers in ({}, {"retry-after": "invalid"}, {"retry-after": "9" * 5000}):
+                self.assertEqual(mailer.RateLimited(headers).until, STAMP + 60)
+
+    def test_server_error_is_not_a_rejected_submission(self):
+        self.enqueue()
+        self.sender.tokens[mailer.ACS_AUDIENCE] = "synthetic"
+        self.sender.http.request.side_effect = [(503, {"retry-after": "5"}, b""), (404, {}, b"")]
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                mailer.drain(self.queue, self.sender)
+        self.assertEqual([c.args[0] for c in self.sender.http.request.call_args_list], ["POST", "GET"])
+        self.assertEqual(self.queue.data["messages"], [dict(self.record, state="submitted")])
+
+    def test_unconfirmed_backlog_rotates_on_budget_expiry_and_fresh_alerts_proceed(self):
+        old = [dict(delivery.record(STAMP, "daily"), state="submitted") for _ in range(100)]
+        self.queue.data = {"schema": 1, "messages": deepcopy(old), "receipt": None}
+        self.sender.token = Mock(return_value="synthetic")
+        self.sender.submit = Mock(return_value=0)
+        with patch.object(mailer.time, "monotonic", return_value=0) as clock:
+            def check(message):
+                if message["kind"] == "daily":
+                    clock.return_value += 10
+                    raise TimeoutError()
+                return "Succeeded", 0
+
+            self.sender.check = Mock(side_effect=check)
+            for index in range(2):
+                fresh = delivery.record(STAMP, "platform.api-log", [], "警告")
+                delivery.enqueue(self.queue, "dev", [fresh])
+                with self.assertRaises(RuntimeError):
+                    mailer.drain(self.queue, self.sender, budget=30)
+                self.assertEqual(self.sender.submit.call_args.args[0]["notificationId"], fresh["notificationId"])
+                self.assertEqual(self.queue.data["messages"][0], old[3 * (index + 1)])
+        self.assertEqual(self.sender.submit.call_count, 2)
+        self.assertEqual(len(self.queue.data["messages"]), len(old))
+
+    def test_queue_reserves_space_for_intents_and_throttling_before_handoff(self):
+        waiting = {"schema": 1, "receipt": None, "messages": [self.record]}
+        full = dict(waiting, submitAfter=2**33 - 1, pollAfter=2**33 - 1,
+                    messages=[dict(self.record, state="submitted")])
+        limit = len(firewall_ca_shared._encode(full))
+        with patch.object(firewall_ca_shared, "MAX_SHARED_BYTES", limit - 1):
+            firewall_ca_shared._encode(waiting)
+            with self.assertRaises(firewall_ca_shared.SharedStateError):
+                self.enqueue()
+            self.assertFalse(self.queue.data["messages"])
+        with patch.object(firewall_ca_shared, "MAX_SHARED_BYTES", limit):
+            self.enqueue()
+            self.assertEqual(self.queue.data, waiting)
+        for key in delivery.RETRY_KEYS:
+            for invalid in (True, 0, 2**33, "invalid"):
+                with self.assertRaises(ValueError):
+                    delivery.validate_queue({**waiting, key: invalid}, "dev")
+
+    def test_full_queue_keeps_the_pending_batch_until_the_next_handoff(self):
+        self.enqueue()
+        original = deepcopy(self.queue.data)
+        state = Memory()
+        api = Mock(profile="dev", current=CHECK)
+        collect = Mock(return_value=([platform_health._notice("api-log", "警告")], None, []))
+        limit = len(firewall_ca_shared._encode(original))
+        with patch.object(firewall_ca_shared, "MAX_SHARED_BYTES", limit):
+            with self.assertRaises(firewall_ca_shared.SharedStateError):
+                delivery.publish(state, self.queue, api, collect)
+        receipt, batch = state.data["receipt"], state.data["outbox"]
+        self.assertEqual(self.queue.data, original)
+        self.sender.token = Mock(return_value="synthetic")
+        self.sender.submit = Mock(return_value=0)
+        self.sender.check = Mock(return_value=("Succeeded", 0))
+        mailer.drain(self.queue, self.sender)
+        api.current += timedelta(minutes=5)
+        delivery.publish(state, self.queue, api, collect)
+        self.assertEqual(self.queue.data, {"schema": 1, "messages": batch, "receipt": receipt})
+        self.assertNotIn("outbox", state.data)
+        mailer.drain(self.queue, self.sender)
+        self.assertEqual([call.args[0]["notificationId"] for call in self.sender.submit.call_args_list],
+                         [self.record["notificationId"], batch[0]["notificationId"]])
+
     def test_an_uncertain_submission_allows_the_next_alert_and_is_never_posted_twice(self):
         first = delivery.record(STAMP, "daily")
         second = delivery.record(STAMP, "platform.api-log", [], "警告")
@@ -352,9 +494,60 @@ class SenderTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 mailer.Sender({**self.env, key: value})
 
+    def test_mail_uses_the_configured_environment_and_only_deployment_targets(self):
+        targets = json.loads(self.env["NOTIFICATION_PORTAL_RESOURCES"])
+        for key, value in (("NOTIFICATION_PRODUCT_NAME", "bad<script>"), ("NOTIFICATION_ENVIRONMENT_NAME", "prod\n"),
+                           ("NOTIFICATION_PRODUCT_NAME", "a" * 13), ("NOTIFICATION_ENVIRONMENT_NAME", "abcde")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                mailer.Sender({**self.env, key: value})
+        for changes in ({"gateway": "https://example.com"}, {"auditFoundry": ["<img>"]},
+                        {"certificateJobName": "../other"}, {"apim": targets["apim"] + "?extra=1"},
+                        {"firewallJobs": ["a#b"]}, {"url": "https://example.com"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                mailer.Sender(dict(self.env, NOTIFICATION_PORTAL_RESOURCES=json.dumps({**targets, **changes})))
+        for kind, fields, key in (("platform.blob", [3, 90], "auditFoundry"), ("health.send", [], "senderJob"),
+                                  ("health.watch", [], "watchJob"), ("health.monitor", [], "monitorJob"),
+                                  ("platform.api-5xx", [100, 6], "apim"), ("platform.gateway-portal", [], "gateway"),
+                                  ("platform.firewall", [], "firewall"), ("platform.capture-progress", [], "payloadEventHub")):
+            with self.subTest(kind=kind):
+                content = self.sender.template.content(delivery.record(STAMP, kind, fields, "重大"))
+                target = targets[key][1] if key == "auditFoundry" else targets[key]
+                url = "https://portal.azure.com/#resource" + target + "/overview"
+                self.assertIn('href="' + url + '"', content["html"])
+                self.assertIn(url, content["plainText"])
+                self.assertNotIn("開発", content["subject"])
+        self.sender.http.request.assert_not_called()
+
+    def test_report_uses_the_observed_dates_and_optional_firewall_checks(self):
+        fields = certificates.summarize(CHECK, {"tls": STAMP + 3600}, None, None, inspected=False)[1].fields
+        targets = json.loads(self.env["NOTIFICATION_PORTAL_RESOURCES"])
+        targets.update(firewallJobs=[], firewallEnvironment="", payloadEventHub="", payloadAppName="", payloadIndexJobName="")
+        template = mailer.Sender(dict(self.env, NOTIFICATION_PORTAL_RESOURCES=json.dumps(targets))).template
+        mail = template.content(delivery.record(STAMP, "daily", fields))
+        for part in ("html", "plainText"):
+            for text in ("公開TLS", "残り1日未満", "2030/04/01 11:00", "配信を確認できません",
+                         "/providers/Microsoft.App/jobs/" + targets["certificateJobName"]):
+                self.assertIn(text, mail[part])
+            self.assertNotIn("Firewall", mail[part])
+            self.assertNotIn("日次処理と設定", mail[part])
+        missing = template.content(delivery.record(STAMP, "daily"))
+        self.assertIn("確認不能", missing["html"])
+        self.assertIn("監視ジョブとログ経路", missing["plainText"])
+        for key in ("monitorJob", "workspace"):
+            self.assertIn(targets[key], missing["html"])
+
+    def test_ca_job_incident_links_to_all_three_steps(self):
+        targets = json.loads(self.env["NOTIFICATION_PORTAL_RESOURCES"])
+        issue = delivery.record(STAMP, "certificate.ca-job", {"execution": True}, "重大")
+        content = self.sender.template.content(issue)
+        for part in ("html", "plainText"):
+            for job in targets["firewallJobs"]:
+                self.assertIn("/providers/Microsoft.App/jobs/" + job + "/overview", content[part])
+
     def test_malformed_records_stop_before_credential_or_acs_access(self):
         self.enqueue()
         for changes in [dict(subject="sentinel"), dict(body="sentinel"), dict(recipients=[CONTACT]),
+                        dict(html="<b>sentinel</b>"), dict(url="https://example.com"),
                         dict(notificationId="../operation"), dict(fields=["sentinel"]), dict(at=True),
                         dict(kind="platform.api-5xx", fields=[1, "sentinel"], level="重大"),
                         dict(kind="platform.capacity", fields=[float("inf")], level="警告"),
