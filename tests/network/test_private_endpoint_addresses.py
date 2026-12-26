@@ -1,11 +1,21 @@
-"""PE 完了後に実 NIC の IP を読む依存順を、コンパイル済み ARM で検査する。
+"""PE に付随する NIC の指定名と、PE 完了後に全 NIC の IP を読む依存順を検査する。
 
 Azure へは接続しない。NIC 名を静的に参照したことで PE 作成前に output の
 読み取りが走る不具合を防ぐため、PE → 読み取り module → 最終 output を照合する。
 """
-from tests.support.bicep_helpers import compile_bicep
-
 import unittest
+
+from tests.support.arm_helpers import PolicyExpression
+from tests.support.bicep_helpers import compile_bicep, template_resources
+
+
+def nested_templates(template, parameters=None):
+    """共通モジュールを呼び出し元ごとに区別し、渡された ARM 式も返す。"""
+    yield template, parameters or {}
+    for resource in template_resources(template):
+        if resource['type'] == 'Microsoft.Resources/deployments':
+            properties = resource['properties']
+            yield from nested_templates(properties['template'], properties.get('parameters'))
 
 
 class PrivateEndpointAddressTests(unittest.TestCase):
@@ -14,12 +24,52 @@ class PrivateEndpointAddressTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         core = compile_bicep('infra/main.bicep')
+        cls.templates = [
+            *nested_templates(core),
+            *nested_templates(compile_bicep('infra/modules/firewall-ca/prerequisites.bicep')),
+            *nested_templates(compile_bicep('infra/modules/firewall-ca/private-endpoints.bicep')),
+        ]
         deployments = {item['name']: item['properties'] for item in core['resources']
                        if item['type'] == 'Microsoft.Resources/deployments'}
         cls.services = deployments["[format('{0}-private-endpoints', variables('stem'))]"]
         cls.certificate = deployments["[format('{0}-certificate-network', variables('stem'))]"]
         certificate_resources = cls.certificate['template']['resources']
         cls.certificate_links = {name: certificate_resources[name]['properties'] for name in ('tlsVaultPe', 'blobPe')}
+
+    def test_each_new_endpoint_assigns_its_nic_the_same_stem_and_purpose(self):
+        # 途中の pep- は合成環境名の一部なので、そのまま残す。
+        stem = 'fixture-pep-test'
+        parameters = {
+            'stem': stem, 'resourcePrefix': stem, 'resourceStem': stem,
+            'rootVaultResourceId': '/synthetic/vaults/root',
+            'certificateVaultResourceId': '/synthetic/vaults/intermediate',
+            'foundryAuditCollectors': [{'key': 'synthetic', 'endpointSuffix': 'audit-foundry-test-blob'}],
+        }
+        names = []
+        for template, inputs in self.templates:
+            for endpoint in template_resources(template):
+                if endpoint['type'] != 'Microsoft.Network/privateEndpoints' or endpoint.get('existing'):
+                    continue
+                values = parameters.copy()
+                if 'nameSuffix' in inputs:
+                    values['nameSuffix'] = PolicyExpression(inputs['nameSuffix']['value'], {}).evaluate(parameters)
+                expression = PolicyExpression('[true()]', template.get('variables', {}))
+                count = expression.resolve(endpoint.get('copy', {}).get('count', 1), values)
+                for index in range(count):
+                    name = expression.resolve(endpoint['name'], values, index)
+                    names.append(name)
+                    with self.subTest(endpoint=name):
+                        nic_name = expression.resolve(endpoint['properties']['customNetworkInterfaceName'], values, index)
+                        self.assertEqual(nic_name, 'nic-' + name.removeprefix('pep-'))
+        purposes = (
+            'foundry-language', 'foundry-audio', 'foundry-creative', 'foundry-workflow', 'foundry-document',
+            'kv', 'kv-api', 'kv-tls', 'sql', 'pii-receipts', 'audit-event-hub',
+            'audit-platform-blob', 'audit-document-intelligence-blob', 'audit-foundry-test-blob',
+            'acr', 'certificate-blob',
+            # Firewall CA の事前構築でも、共用の ACR と証明書 Blob を同じ名前で作成する。
+            'acr', 'certificate-blob', 'kv-rca', 'kv-ica',
+        )
+        self.assertCountEqual(names, [f'pep-{stem}-{purpose}' for purpose in purposes])
 
     @staticmethod
     def readers(resources):
@@ -44,7 +94,6 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 value = reader["properties"]["parameters"]["privateEndpointNicIds"]["value"]
                 self.assertIn(f"reference({endpoint_id}, '2024-05-01').networkInterfaces", value)
                 self.assertIn("lambdaVariables('nic').id", value)
-                self.assertNotIn("-nic", value)
         for name, link in self.certificate_links.items():
             with self.subTest(endpoint=name):
                 resources = link['template']['resources']
@@ -57,11 +106,12 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                                         "lambda('nic', lambdaVariables('nic').id))]")
 
     def test_reader_only_reads_every_nic_and_every_ip_configuration(self):
-        readers = list(self.readers(self.services['template']['resources']).values())
-        for link in self.certificate_links.values():
-            readers.extend(self.readers(link['template']['resources']).values())
-        for reader in readers:
-            child = reader["properties"]["template"]
+        for child, inputs in self.templates:
+            if 'privateEndpointNicIds' not in inputs:
+                continue
+            source = inputs['privateEndpointNicIds']['value']
+            self.assertTrue(source.startswith('[map(reference('), source)
+            self.assertTrue(source.endswith(".networkInterfaces, lambda('nic', lambdaVariables('nic').id))]"), source)
             self.assertEqual(child["resources"], [])
             self.assertEqual(child["parameters"]["privateEndpointNicIds"]["minLength"], 1)
             output = child["outputs"]["privateIpsByNic"]["copy"]
@@ -122,8 +172,6 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                 endpoint, = [resource for resource in template['resources']
                              if resource['type'] == 'Microsoft.Network/privateEndpoints'
                              and key in resource['name']]
-                self.assertEqual(endpoint['properties']['customNetworkInterfaceName'],
-                                 f"[format('pep-{{0}}-{suffix}-nic', parameters('resourcePrefix'))]")
                 connection, = endpoint['properties']['privateLinkServiceConnections']
                 self.assertEqual(connection['properties'], {
                     'privateLinkServiceId': f"[parameters('serviceResourceIds').{account}]",

@@ -24,6 +24,7 @@ resource endpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for collec
   location: location
   tags: tags
   properties: {
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-${collector.suffix}'
     subnet: { id: pepSubnetId }
     privateLinkServiceConnections: [{
       name: 'blob'

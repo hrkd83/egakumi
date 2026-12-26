@@ -11,6 +11,8 @@
 
 ## Azure リソースの命名と配置
 
+ネットワークインターフェイスは一時VM用も含めて `nic-` で始める。Private Endpoint `pep-<stem>-<用途>` には作成時に `customNetworkInterfaceName` で `nic-<stem>-<用途>` を指定する。アドレス取得時はPrivate Endpointが返した全NICのリソースIDを使う。
+
 人とAIは、BicepやスクリプトでAzureリソースを追加・変更する前に、[Microsoftの推奨略称表](https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations)と[このリポジトリの命名・配置仕様](docs/reference/configuration/parameters.md#構築時のリソース配置)を確認する。リソースの型から略称を、用途から配置先を決める。一時リソースも対象とする。
 
 - `svc` はゲートウェイのコアサービス、`monitor` は監視・通知・監査の保存と索引、`maint` は管理VMと保守作業用VM、`nw` はネットワーク基盤に使う。

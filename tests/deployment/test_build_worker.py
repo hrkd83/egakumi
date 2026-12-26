@@ -86,10 +86,13 @@ class BuildWorkerTests(unittest.TestCase):
         receipt = build_worker.Worker(config, build_worker.RECEIPT, 'c' * 32, expiry, 'd' * 32)
         self.assertEqual(len(build.name), 43)
         self.assertEqual(len(receipt.name), 45)
-        for worker in (build, receipt):
+        for worker, kind in ((build, 'build'), (receipt, 'receipt')):
             vm = build_worker._vm(worker, 'synthetic-public-key')
             self.assertEqual(vm['properties']['osProfile']['computerName'], worker.name)
-            self.assertTrue(worker.nic_id.endswith('/' + worker.name + '-nic'))
+            nic_name = f"nic-{config['resourceStem']}-{kind}-{worker.attempt[:16]}"
+            self.assertTrue(worker.nic_id.endswith('/networkInterfaces/' + nic_name))
+            interface, = vm['properties']['networkProfile']['networkInterfaces']
+            self.assertEqual(interface['id'], worker.nic_id)
             self.assertTrue(worker.disk_id.endswith('/' + worker.name + '-os'))
 
         with self.worker('portal'), self.worker(build_worker.RECEIPT, blob_attempt='a' * 32):
@@ -142,6 +145,22 @@ class BuildWorkerTests(unittest.TestCase):
         self.assertEqual(build_worker.recover_workers(self.config, self.transport, stop_active=True, sleep=lambda _: None),
                          {'active': 0, 'removed': 1})
         self.assertEqual(self.transport.present, {unrelated})
+
+    def test_cloud_inventory_recovers_an_expired_nic_without_a_vm(self):
+        expiry = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+        subnet = build_worker.subnet_resource_id(self.config, 'build')
+        for purpose, blob in (('portal', ''), (build_worker.RECEIPT, 'b' * 32)):
+            with self.subTest(purpose=purpose), patch.dict(self.transport.resources):
+                worker = build_worker.Worker(self.config, purpose, 'a' * 32, expiry, blob)
+                other = worker.nic_id + '-unmarked'
+                self.transport.request('PUT', worker.nic_id + '?api-version=' + build_worker.NETWORK_API, {
+                    'tags': worker.tags,
+                    'properties': {'ipConfigurations': [{'properties': {'subnet': {'id': subnet}}}]},
+                })
+                self.transport.resources[other] = {'id': other, 'name': other.rsplit('/', 1)[1]}
+                self.assertEqual(build_worker.recover_workers(self.config, self.transport, sleep=lambda _: None),
+                                 {'active': 0, 'removed': 1})
+                self.assertEqual(self.transport.present, {other})
 
     def test_cloud_inventory_recovers_an_expired_identity_without_a_vm(self):
         expiry = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
