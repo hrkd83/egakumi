@@ -82,18 +82,13 @@ var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
 // 第08章の切替前は送信経路のある既存規則を増分配備から外す。
 var existingAlertRoutes = monitoringConfig.?existingAlertRoutes ?? []
-var notificationDigest = notificationSettings.?imageDigest ?? ''
-var digestHex = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
-var notificationJobReady = startsWith(notificationDigest, 'sha256:') && length(notificationDigest) == 71 && empty(reduce(digestHex, skip(notificationDigest, 7), (rest, digit) => replace(rest, digit, '')))
 var notificationPhase = empty(notificationSettings)
   ? ''
   : !contains(['prepare', 'link', 'live'], notificationSettings.?phase ?? '')
     ? fail('Choose a valid notification phase.')
-    : notificationSettings.phase == 'live' && !notificationJobReady
-      ? fail('Supply a pinned image for the notification job.')
-      : notificationSettings.phase == 'live' && !(monitoringConfig.?enableLogAlerts ?? false)
-        ? fail('Enable log monitoring for the notification job.')
-        : notificationSettings.phase
+    : notificationSettings.phase == 'live' && !(monitoringConfig.?enableLogAlerts ?? false)
+      ? fail('Enable log monitoring for the notification job.')
+      : notificationSettings.phase
 var notificationSending = notificationPhase == 'live'
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway

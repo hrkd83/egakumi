@@ -136,7 +136,7 @@ API公開へ進む。途中で失敗しても追加許可が既に反映され�
    環境別`state/operations/`へ保護保存する。ETagが返れば条件付き更新を行い、
    返らないAPIでも直前比較と全設定の読戻しを要求する。後者は外部操作との原子的な
    競合防止ではないため、同時保守を避ける。空・不正ETagを無視して実行しない。
-4. 保護記録で通知設定・閾値・目的外設定の保持を確認する。`--action threshold` が変更するのはAzure Monitorの規則だけ。[日本語メールの判断基準](japanese-monitoring.md)も変更する場合は、該当する判定処理を確認する。例えば[APIMの判定](../../apps/notification-worker/platform_health.py)は、異常と復旧の両方の閾値を見直し、[合成試験](../testing/notification-alerts.md)を行い、通知イメージを再発行して[第08章](../setup/08-notification-delivery.md)で個別配備する。
+4. 保護記録で通知設定・閾値・目的外設定の保持を確認する。`--action threshold` が変更するのはAzure Monitorの規則だけ。[日本語メールの判断基準](japanese-monitoring.md)も変更する場合は、該当する判定処理を確認する。例えば[APIMの判定](../../apps/notification-worker/platform_health.py)は、異常と復旧の両方の閾値を見直し、[合成試験](../testing/notification-alerts.md)を行う。変更を含む通知イメージが発行され、[配備資材の固定版](../../scripts/operations/import_notification_image.py)が更新されたら、[第08章](../setup/08-notification-delivery.md#notification-deploy)で個別配備する。
 5. 対象LAWのLogsで、今回の代表要求の時刻と所有資源に限定して件数・最終時刻等を読む。
    条件が使う実テーブルと権限も確認する。要求本文・query・秘密をまとめて取得しない。
 

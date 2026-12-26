@@ -99,7 +99,7 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `phase` | `prepare` で送信ドメインを作成し、[第07章](07-notification-dns.md)でDNSを検証する。[第08章](08-notification-delivery.md)で `link` により専用ACSに接続し、`live` の個別配備1回で日本語の定期配信を開始して既存の標準メール経路を解除する |
 | `dataLocation` | 両サービスで共通のデータ保管地域 |
 | `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
-| `imageDigest` | `live` で必須。非公開ACRの `notification-worker` と照合したイメージのダイジェストを指定する |
+| `imageDigest` | 旧設定との互換用。省略可。指定時は形式だけを検査する。[第08章](08-notification-delivery.md#notification-image)で資材に固定した版を使うため、新規入力は不要 |
 
 送信名は `senderUsername` を省略すると `DoNotReply` になります。日本語の監視メールはHTML版とテキスト版の両方に対応し、件名とサマリーには `productName` と `environmentName` を表示します。
 

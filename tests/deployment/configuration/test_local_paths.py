@@ -202,11 +202,17 @@ class NotificationPreparationTests(unittest.TestCase):
             with self.subTest(phase=phase):
                 settings["phase"] = phase
                 if phase == "live":
-                    settings["imageDigest"] = "sha256:" + "a" * 64
                     raw["network"]["firewallRootRotationEnabled"] = True
                 source.write_text(json.dumps(raw), encoding="utf-8")
                 self.check_arm_inputs(source, settings, rotation=phase == "live")
         self.check_preserved(root, profile, source)
+
+        # 旧入力のイメージ指定はファイルに残し、基盤配備の実行用設定からは除く。
+        raw["monitoring"]["notificationSettings"] = {**settings, "imageDigest": "sha256:" + "a" * 64}
+        source.write_text(json.dumps(raw), encoding="utf-8")
+        before = source.read_bytes()
+        self.check_arm_inputs(source, settings, rotation=True)
+        self.assertEqual(source.read_bytes(), before)
 
         # 通知設定を持たない既存入力も再生成で補完せず、通知資源の作成を要求しない。
         raw["monitoring"].pop("notificationSettings")

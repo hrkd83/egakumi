@@ -11,12 +11,12 @@ from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS
 from tests.deployment.test_notification_preflight import STEM, REGULAR, job, mail, monitor
 from tests.support.bicep_helpers import compile_bicep
 
-DIGEST = "sha256:" + "a" * 64
+DIGEST = deploy.notification_image.IMAGE_DIGEST
 
 
 def fixture(phase="live"):
     groups = ("id", "nw", "monitor", "svc", "maint")
-    settings = {"phase": phase, "imageDigest": DIGEST, "domainName": "alerts.example.com", "dataLocation": "Japan"}
+    settings = {"phase": phase, "domainName": "alerts.example.com", "dataLocation": "Japan"}
     config = {
         "resourceStem": STEM, "environmentName": "test", "productName": "egakumi",
         "subscriptionId": "<AZURE_SUBSCRIPTION_ID>", "resourceGroupNames": {k: f"rg-{STEM}-{k}" for k in groups},
@@ -85,6 +85,13 @@ class NotificationDeploymentTests(unittest.TestCase):
                    "monitoringGroup": self.ctx.config["resourceGroupNames"]["monitor"],
                    "firewallPolicyName": self.plan["firewallPolicyName"]}
 
+    def test_runtime_uses_the_pinned_image_with_or_without_a_legacy_setting(self):
+        self.assertEqual(self.inputs["settings"]["imageDigest"], DIGEST)
+        legacy = self.ctx.config["monitoring"]["notificationSettings"]
+        legacy["imageDigest"] = "sha256:" + "0" * 64
+        self.assertEqual(deploy._runtime_inputs(self.ctx, self.plan), self.inputs)
+        self.assertEqual(legacy["imageDigest"], "sha256:" + "0" * 64)
+
     def test_foundation_matches_compiled_individual_modules(self):
         self.assertEqual(deploy._foundation(self.ctx), self.plan)
         self.assertEqual(self.inputs["contact"], {"operatorEmailAddresses": ["alerts@example.com"]})
@@ -113,10 +120,25 @@ class NotificationDeploymentTests(unittest.TestCase):
             ctx.request.assert_not_called()
 
     def test_one_execution_releases_delivery_only_after_health_and_full_readback(self):
-        for case in ("plan", "paused", "new", "resume", "health", "drift", "partial", "rerouted", "network"):
+        for case in ("plan", "paused", "new", "resume", "health", "drift", "partial", "rerouted", "network",
+                     "import_failed", "upgrade"):
             ctx = fixture()
-            before = active() if case in ("paused", "resume") else {}
+            before = active() if case in ("paused", "resume", "upgrade") else {}
+            stamp = "2024-01-01T12:30:00Z"
+            if before:
+                ctx.request.return_value = self.record("Succeeded", timestamp=stamp)
+            if case == "upgrade":
+                before["watch"]["template"]["containers"][0]["image"] = "old"
             steps = []
+            def ensure(selected, *, execute, deployed_at):
+                self.assertIs(selected, ctx)
+                self.assertEqual(deployed_at, stamp if case in ("paused", "resume") else None)
+                if not execute:
+                    return "reuse" if deployed_at else "import"
+                steps.append("image")
+                if case == "import_failed":
+                    raise deploy.OperationError("import failed")
+                return "reuse" if deployed_at else "imported"
             def apply(*args):
                 steps.append(args[1])
                 if args[1] == "workloads":
@@ -140,6 +162,7 @@ class NotificationDeploymentTests(unittest.TestCase):
                 counts[0]["changes"] = 0
             routes = [1, 1, int(case == "rerouted")] if case in ("resume", "rerouted") else [0, 0, 0]
             with (self.subTest(case=case), patch.object(deploy, "_guard_existing"),
+                  patch.object(deploy.notification_image, "ensure", side_effect=ensure),
                   patch.object(deploy, "_check_executions"), patch.object(deploy, "_template"),
                   patch.object(deploy.notification_preflight, "verify", side_effect=[(before, []), (active(), [])]),
                   patch.object(deploy.notification_network, "plan", side_effect=net),
@@ -150,15 +173,18 @@ class NotificationDeploymentTests(unittest.TestCase):
                   patch.object(deploy.notification_alerts, "plan"),
                   patch.object(deploy.notification_alerts, "summary", side_effect=counts),
                   patch.object(deploy.notification_alerts, "apply", side_effect=switch)):
-                if case in ("new", "resume", "plan", "paused"):
-                    execute = case in ("new", "resume")
+                if case in ("new", "resume", "plan", "paused", "upgrade"):
+                    execute = case in ("new", "resume", "upgrade")
                     result = deploy._runtime(ctx, SimpleNamespace(execute=execute), "live")
+                    self.assertEqual(result["imageDigest"], DIGEST)
+                    self.assertEqual(result["imageAction"], {"paused": "reuse", "resume": "reuse",
+                                     "plan": "import"}.get(case, "imported"))
                     self.assertFalse(result["deliveryVerified"])
                     self.assertEqual(result["deletions"], 0)
                     self.assertEqual(result["delivery"], {"paused": "paused", "plan": "unconfigured"}.get(case, "live"))
                     self.assertEqual(result["scheduled"], case != "plan")
                     self.assertEqual(result["healthRoutesToDetach"], int(case == "resume"))
-                    expected = result["modules"] + ["health", "detach", "release"] if execute else []
+                    expected = ["image", *result["modules"], "health", "detach", "release"] if execute else []
                     self.assertEqual(steps, expected)
                 else:
                     with self.assertRaises(deploy.OperationError):
@@ -167,7 +193,9 @@ class NotificationDeploymentTests(unittest.TestCase):
                     if case in ("health", "network"):
                         self.assertNotIn("detach", steps)
                     if case == "network":
-                        self.assertEqual(steps, ["acs"])
+                        self.assertEqual(steps, ["image", "acs"])
+                    if case == "import_failed":
+                        self.assertEqual(steps, ["image"])
 
     def test_metadata_release_preserves_private_scope_and_checks_readback(self):
         for case in ("ok", "unverified", "public", "stale"):
@@ -290,6 +318,11 @@ class NotificationDeploymentTests(unittest.TestCase):
         with patch.object(deploy.OperationContext, "load", return_value=self.ctx):
             self.assertEqual(self.cli(), (1, {"status": "failed", "requiredChapter": "05"}))
         self.ctx.request.assert_not_called()
+
+    def test_interrupted_import_reports_registry_check_before_retry(self):
+        with patch.object(deploy.OperationContext, "load", return_value=self.ctx), \
+                patch.object(deploy, "_runtime", side_effect=deploy._ImageImportError("private")):
+            self.assertEqual(self.cli("--execute"), (1, {"status": "failed", "checkRegistryBypass": True}))
 
     def test_linked_domain_alone_does_not_authorize_delivery(self):
         with patch.object(deploy.OperationContext, "load", return_value=fixture("link")), \

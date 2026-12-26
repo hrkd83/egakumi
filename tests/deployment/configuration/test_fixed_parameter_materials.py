@@ -245,24 +245,18 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertRegex(tls, r"'environmentId', reference\(.*?-certificate-environment'.*?\)\.outputs\.id\.value")
         self.assertIn("'jobName', variables('certificateJobName')", tls)
 
-    def test_notification_phases_require_explicit_images_and_keep_settings_secure(self):
+    def test_notification_phases_keep_settings_secure_and_require_log_monitoring_for_live(self):
         template = self.templates["main"]
         self.assertEqual(template["parameters"]["notificationSettings"]["type"], "secureObject")
         params = {"configuration": {"monitoring": {"enableLogAlerts": True}}, "notificationSettings": {}}
         stage_expr = "[variables('notificationPhase')]"
         with self.assertRaisesRegex(ValueError, "notification phase"):
             expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "unknown"}})
-        for partial in ({}, {"imageDigest": "latest"}, {"imageDigest": "sha256:abc"},
-                        {"imageDigest": "sha256:" + "z" * 64}):
-            with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, "notification job"):
-                expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "live", **partial}})
         domain, = [r for r in resources(template) if "-notification-domain'" in r.get("name", "")]
         for phase in ("monitoring", "core"):
             for stage in ("", "prepare", "link", "live"):
                 with self.subTest(phase=phase, stage=stage):
                     settings = {"phase": stage} if stage else {}
-                    if stage == "live":
-                        settings["imageDigest"] = "sha256:" + "a" * 64
                     data = {**params, "phase": phase, "notificationSettings": settings}
                     self.assertEqual(expression(template).resolve(stage_expr, data), stage)
                     self.assertIs(expression(template).resolve(domain["condition"], data),
@@ -274,7 +268,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertNotIn("operatorEmailAddresses", json.dumps(template["outputs"]))
         self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
         params["configuration"]["monitoring"]["enableLogAlerts"] = False
-        params["notificationSettings"] = {"phase": "live", "imageDigest": "sha256:" + "a" * 64}
+        params["notificationSettings"] = {"phase": "live"}
         with self.assertRaisesRegex(ValueError, "log monitoring"):
             expression(template).resolve(stage_expr, params)
 
@@ -290,7 +284,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                 mail = stage == "live"
                 values = {
                     "configuration": {"environmentName": "dev", "productName": "example", "monitoring": {"enableLogAlerts": True}},
-                    "notificationSettings": {"phase": stage, "imageDigest": "sha256:" + "1" * 64} if stage else {},
+                    "notificationSettings": {"phase": stage} if stage else {},
                 }
                 self.assertEqual(expression(main).resolve(network["parameters"]["notificationMonitoringGroup"], values),
                                  {"value": "rg-dev-example-monitor" if mail else ""})
@@ -315,7 +309,7 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                 inputs = {
                     "configuration": {"gateway": {"publicHostName": domains[0]}, "portal": {"publicHostName": domains[1]},
                                       "monitoring": {"enableLogAlerts": True}},
-                    "notificationSettings": {"phase": phase, "imageDigest": "sha256:" + "a" * 64} if phase else {},
+                    "notificationSettings": {"phase": phase} if phase else {},
                 }
                 hosts = expression(main).resolve(network["parameters"]["notificationTlsHosts"], inputs)["value"]
                 expected = standard + ([{

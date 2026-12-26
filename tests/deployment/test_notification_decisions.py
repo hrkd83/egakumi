@@ -30,7 +30,7 @@ TTL = {"tls": EPOCH + 45 * 86400, "root": EPOCH + 1600 * 86400, "intermediate": 
 
 
 def parameters():
-    return {"phase": "live", "dataLocation": "Japan", "domainName": "alerts.example.com", "imageDigest": "sha256:" + "a" * 64}
+    return {"phase": "live", "dataLocation": "Japan", "domainName": "alerts.example.com"}
 
 
 def recipient_cases():
@@ -129,8 +129,8 @@ class NotificationInputTests(unittest.TestCase):
         reference = composed["monitoring"]["properties"]["notificationSettings"]["$ref"]
         self.assertEqual(reference, "../../params/params.schema.json#/properties/monitoring/properties/notificationSettings")
         self.assertCountEqual(settings["properties"]["phase"]["enum"], NOTIFICATION_PHASES)
-        self.assertCountEqual(settings["if"]["properties"]["phase"]["enum"], ["live"])
-        self.assertIn("imageDigest", settings["then"]["required"])
+        self.assertCountEqual(settings["required"], ["phase", "dataLocation", "domainName"])
+        self.assertTrue(settings["properties"]["imageDigest"]["deprecated"])
         self.assertFalse(settings["additionalProperties"])
         for schema in (public, composed):
             prefixes = schema["network"]["properties"]["subnetPrefixes"]
@@ -174,10 +174,10 @@ class NotificationInputTests(unittest.TestCase):
                             monitor = {**config["monitoring"], "operatorEmailAddresses": addresses}
                             self.assertEqual(validator.is_valid({**config, "monitoring": monitor}),
                                              valid or phase != "live")
+                    settings["imageDigest"] = "sha256:" + "a" * 64
+                    validator.validate(config)
                     settings["imageDigest"] = "sha256:" + "g" * 64
                     self.assertFalse(validator.is_valid(config))
-                    del settings["imageDigest"]
-                    self.assertEqual(validator.is_valid(config), phase in ("prepare", "link"))
 
     def test_notification_settings_and_addresses_are_kept_out_of_public_parameters(self):
         from tests.support.configuration_fixtures import fixture
@@ -188,8 +188,6 @@ class NotificationInputTests(unittest.TestCase):
                 config = fixture()
                 config["network"]["subnetPrefixes"]["mail"] = mail_subnet()
                 settings = {**parameters(), "phase": phase, "senderUsername": "monitor"}
-                if phase in ("prepare", "link"):
-                    del settings["imageDigest"]
                 config["monitoring"].update(notificationSettings=settings, enableLogAlerts=phase == "live")
                 result = normalize_configuration(config)
                 self.assertEqual(result["monitoring"]["notificationSettings"], settings)
@@ -213,18 +211,15 @@ class NotificationInputTests(unittest.TestCase):
             else:
                 _notification_settings({"notificationSettings": settings}, domains)
             for mismatch in ({"domainName": domains[0]}, {"domainName": "alerts.other.example.com"},
-                             {"imageDigest": "latest"}, {"imageDigest": "sha256:" + "A" * 64},
+                             {"imageDigest": None}, {"imageDigest": "latest"}, {"imageDigest": "sha256:" + "A" * 64},
                              {"phase": "invalid"}, {"body": "test"}, {"subject": "test"},
                              {"recipients": ["ops@example.com"]}, {"acsHost": "other.example.com"},
                              {"senderUsername": "ops@example.com"}):
                 with self.subTest(phase=phase, mismatch=mismatch), self.assertRaises(ValueError):
                     _notification_settings({**values, "notificationSettings": {**settings, **mismatch}}, domains)
-            del settings["imageDigest"]
-            if phase == "live":
-                with self.subTest(phase=phase), self.assertRaises(ValueError):
-                    _notification_settings(values, domains)
-            else:
-                _notification_settings(values, domains)
+            legacy = {**settings, "imageDigest": "sha256:" + "a" * 64}
+            _notification_settings({**values, "notificationSettings": legacy}, domains)
+            self.assertEqual(legacy, settings)
 
 
 class MessageTests(unittest.TestCase):
