@@ -25,8 +25,8 @@ from operations.common import OperationContext, OperationError
 
 SOURCE = "ghcr.io/hrkd83/egakumi-notification-worker"
 REPOSITORY = "notification-worker"
-# https://github.com/hrkd83/egakumi/actions/runs/51886322569
-IMAGE_DIGEST = "sha256:5843eee8059ddc3dac2a855a1d1c23eb7cadfff85230124c4e2dca6aa1da61ee"
+# https://github.com/hrkd83/egakumi/actions/runs/51929831021
+IMAGE_DIGEST = "sha256:1e89792f3041305a12719a4363fdd4fdb13ed1df1f0714f12a0cb8d63e4e700b"
 
 
 class _Parser(argparse.ArgumentParser):
