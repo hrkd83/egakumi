@@ -25,11 +25,11 @@ var foundryPrivateDnsZoneConfigs = [
 
 // 言語用 Foundry の入口を作成。複数 API 群の IP を１個と決めつけないでください。
 resource foundryLanguagePe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-foundry-language'
+  name: 'pep-${resourcePrefix}-foundry-language'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-foundry-language-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-language-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -46,11 +46,11 @@ resource foundryLanguagePeDns 'Microsoft.Network/privateEndpoints/privateDnsZone
 
 // 別のアカウント名ごとにレコードが登録されるため、３つの DNS Zone を共有できます。
 resource foundryAudioPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-foundry-audio'
+  name: 'pep-${resourcePrefix}-foundry-audio'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-foundry-audio-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-audio-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -65,11 +65,11 @@ resource foundryAudioPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGro
 }
 
 resource foundryCreativePe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-foundry-creative'
+  name: 'pep-${resourcePrefix}-foundry-creative'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-foundry-creative-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-creative-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -84,11 +84,11 @@ resource foundryCreativePeDns 'Microsoft.Network/privateEndpoints/privateDnsZone
 }
 
 resource foundryWorkflowPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-foundry-workflow'
+  name: 'pep-${resourcePrefix}-foundry-workflow'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-foundry-workflow-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-workflow-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -103,11 +103,11 @@ resource foundryWorkflowPeDns 'Microsoft.Network/privateEndpoints/privateDnsZone
 }
 
 resource documentPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-foundry-document'
+  name: 'pep-${resourcePrefix}-foundry-document'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-foundry-document-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-document-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'document'
@@ -126,11 +126,11 @@ resource documentPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@
 
 // 証明書・secret の読書きに使う Key Vault のプライベート入口。
 resource vaultPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-kv'
+  name: 'pep-${resourcePrefix}-kv'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-kv-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-kv-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'vault'
@@ -146,11 +146,11 @@ resource vaultPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@202
 }
 
 resource apimVaultPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
-  name: 'pe-${resourcePrefix}-kv-api'
+  name: 'pep-${resourcePrefix}-kv-api'
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pe-${resourcePrefix}-kv-api-nic'
+    customNetworkInterfaceName: 'pep-${resourcePrefix}-kv-api-nic'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'vault'

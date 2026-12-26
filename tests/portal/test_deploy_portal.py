@@ -51,7 +51,7 @@ def fixture():
         'names': {'apim': 'apim-test-sample-abc123'},
         'gateway': {'publicUrl': 'https://gateway.example.com'},
         'portal': {'applicationName': 'ca-test-sample-portal', 'environmentName': 'cae-test-sample',
-            'registryName': 'acrtestsample', 'pullIdentityId': identities + 'id-test-sample-portal-pull',
+            'registryName': 'crtestsampleapp', 'pullIdentityId': identities + 'id-test-sample-portal-pull',
             'runtimeIdentity': {'id': identities + 'id-test-sample-portal-pull', 'name': 'id-test-sample-portal-pull',
                                 'clientId': str(UUID(int=61, version=4)), 'principalId': str(UUID(int=62, version=4))},
             'schemaIdentity': {'id': identities + 'id-test-sample-portal-schema', 'name': 'id-test-sample-portal-schema',
@@ -488,7 +488,7 @@ class PortalDeploymentTests(unittest.TestCase):
     def test_application_waits_for_expected_image_and_catalog_in_app_and_ready_revision(self):
         config, _ = fixture()
         digest = 'sha256:' + 'a' * 64
-        expected = 'acrtestsample.azurecr.io/portal@' + digest
+        expected = 'crtestsampleapp.azurecr.io/portal@' + digest
         revision = 'ca-test-sample-portal--expected'
         availability = '{"schemaVersion":1,"apis":{"azure-speech-v1":{"stt":[],"tts":[]}}}'
         def container(image, catalog):

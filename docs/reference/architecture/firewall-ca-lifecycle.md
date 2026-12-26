@@ -14,7 +14,7 @@
 
 [第05章の azd up](../../setup/05-build-infra.md) は、既存5種のリソースグループに共通ネットワークと依存リソースを先に用意し、初回 Job がルート鍵と中間 CA を発行してから Firewall と Application Gateway を構成します。初回 Job・その署名用アクセス・一時マネージド ID は完了後に回収します。
 
-初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault に診断設定 `core-audit` を作成します。NSG の `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`、両 Key Vault の `AuditEvent` を、この環境の `law-<stem>` だけに送ります。 [第06章の診断設定の確認](../../setup/06-verify-infra.md#firewall-ca-の診断設定を確認する)
+初回 Job を起動する前に、ワーカー用 NSG とルート・中間 CA 用 Key Vault に診断設定 `core-audit` を作成します。NSG の `NetworkSecurityGroupEvent` と `NetworkSecurityGroupRuleCounter`、両 Key Vault の `AuditEvent` を、この環境の `log-<stem>` だけに送ります。 [第06章の診断設定の確認](../../setup/06-verify-infra.md#firewall-ca-の診断設定を確認する)
 
 Firewall CA worker を更新する際は、メンテナーが `main` で **Publish Firewall CA worker** を実行します。成功した実行の Summary に表示される SHA-256 ダイジェストを確認し、GitHub Container Registry から公開イメージを取得できることを確認してから、構築資材のイメージ参照を更新します。 [公開ワークフロー](../../../.github/workflows/firewall-ca-image.yml) · [イメージ参照の定義](../../../scripts/deployment/firewall_ca.py)
 
@@ -22,8 +22,8 @@ Firewall CA worker を更新する際は、メンテナーが `main` で **Publi
 | --- | --- |
 | `rg-<stem>-svc` | `kv-<stem>-rca` と `kv-<stem>-ica`、`cae-<stem>-firewall-ca`、`caj-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。既存の共通 ACR と証明書用 Storage Account を使い、Blob コンテナー `firewall-ca` と `renew-requests` で状態と依頼を分離する |
 | `rg-<stem>-id` | `id-<stem>-firewall-ca`、`id-<stem>-ca-bootstrap`／`-scheduler`／`-issuer`／`-applier`。イメージの取得にはプラットフォームが既存の証明書用プル ID を使う |
-| `rg-<stem>-monitor` | 既存の `law-<stem>` に結果を記録し、[日本語の監視通知](../../operations/japanese-monitoring.md)で状態と期限を知らせる |
-| `rg-<stem>-nw` | 既存 VNet の `inspection`、`nsg-<stem>-inspection`、`rt-<stem>-inspection`、`nat-<stem>-firewall-ca`、送信用 `pip-<stem>-firewall-ca-egress`。既存の `pep` に `pe-<stem>-kv-rca` と `pe-<stem>-kv-ica` を追加する |
+| `rg-<stem>-monitor` | 既存の `log-<stem>` に結果を記録し、[日本語の監視通知](../../operations/japanese-monitoring.md)で状態と期限を知らせる |
+| `rg-<stem>-nw` | 既存 VNet の `inspection`、`nsg-<stem>-inspection`、`rt-<stem>-inspection`、`ng-<stem>-firewall-ca`、送信用 `pip-<stem>-firewall-ca-egress`。既存の `pep` に `pep-<stem>-kv-rca` と `pep-<stem>-kv-ica` を追加する |
 
 Job 名が31文字を超える場合は該当名の `-ca` を省きます。専用 ACA 環境のインフラは Azure が管理するリソースグループに作成され、撤去時は ACA 環境と関連付けて確認します。 [Azure が管理するリソース](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#managed-resources)
 

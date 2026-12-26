@@ -77,11 +77,11 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 
 | 作成するRG名の形式 | 用途 |
 | --- | --- |
-| `rg-<environment>-<product>-id` | AppGW・Gateway・Portal・SQL初期化等のマネージドID |
+| `rg-<environment>-<product>-id` | 基盤、アプリ、監査、通知が使うユーザー割り当てマネージドID |
 | `rg-<environment>-<product>-nw` | VNet、NSG、ルート、Firewall、AppGW、PE、Private DNS |
-| `rg-<environment>-<product>-monitor` | 監視・監査 |
-| `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、ACA環境・Gateway／Portal・ジョブ、ACR |
-| `rg-<environment>-<product>-maint` | Ubuntu管理VM、保守と非公開ACR向けイメージビルド |
+| `rg-<environment>-<product>-monitor` | 監視、通知、監査ログの保存・索引、送信と索引の専用実行環境 |
+| `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、Gateway・Portal・監査中継、証明書処理、ACR |
+| `rg-<environment>-<product>-maint` | Windows管理VM、保守と非公開ACR向けの一時ビルド環境 |
 
 RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/16-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 

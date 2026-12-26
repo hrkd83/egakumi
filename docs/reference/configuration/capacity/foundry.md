@@ -20,7 +20,7 @@ Foundry の個別配備では、正常な同名の `GlobalStandard` 配備を照
 | 検索・判定 | `foundryWorkflow` | `aif-<stem>-workflow` | 9件。Embedding 4件、Rerank 4件、Decision 1件 |
 | 文書解析 | `documentIntelligence` | `di-<stem>` | `documentIntelligenceLocation` に専用のDocument Intelligence（`FormRecognizer` `S0`）を置き、事前構築済みのOCR・レイアウト解析を提供 |
 
-`<stem>` は `<環境名>-<製品名>`。Document Intelligence には Azure の推奨略称 `di` を付ける。各 Foundry アカウントには `proj-<stem>-<用途>` を作り、新しい Foundry ポータルでは対応するプロジェクトから開く。Private Endpointは `pe-<stem>-foundry-<用途>` とし、用途には `language`、`audio`、`creative`、`workflow`、`document` が入る。各NICはPrivate Endpoint名に `-nic` を付ける。 [Azure の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations) · [Foundryとプロジェクトの配置](../../../operations/foundry.md#foundryとプロジェクトの配置)
+`<stem>` は `<環境名>-<製品名>`。Document Intelligence には Azure の推奨略称 `di` を付ける。各 Foundry アカウントには `proj-<stem>-<用途>` を作り、新しい Foundry ポータルでは対応するプロジェクトから開く。Private Endpointは `pep-<stem>-foundry-<用途>` とし、用途には `language`、`audio`、`creative`、`workflow`、`document` が入る。各NICはPrivate Endpoint名に `-nic` を付ける。 [Azure の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations) · [Foundryとプロジェクトの配置](../../../operations/foundry.md#foundryとプロジェクトの配置)
 
 APIMのバックエンド接続枠は実際の接続先ホストごとに計測する。同じホストのパス、プロジェクト、配備名を変えても接続枠は共有される。各FoundryのPrivate EndpointにはOpenAI・Cognitive Services・Foundry ServicesのPrivate DNSゾーンを関連付ける。documentのPrivate EndpointにはCognitive ServicesのPrivate DNSゾーンを関連付ける。 [FoundryのFQDNとPrivate Endpoint](https://learn.microsoft.com/en-us/azure/foundry/how-to/upgrade-azure-openai#private-network-configuration) · [Private EndpointのDNSゾーン](https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-dns)
 

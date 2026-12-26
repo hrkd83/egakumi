@@ -18,6 +18,7 @@ if __package__ in (None, ""):
 
 from deployment.firewall_ca import ACR_API
 from deployment.helpers.image_build import registry_generation
+from deployment.helpers.registry_naming import registry_name
 from deployment.lifecycle import run
 from operations.common import OperationContext, OperationError
 
@@ -70,7 +71,7 @@ def ensure(ctx, *, execute, deployed_at=None, restore=False):
     config = ctx.config
     if config["monitoring"]["notificationSettings"]["phase"] not in ("link", "live"):
         raise OperationError("Complete the domain link first")
-    name = "acr" + config["resourceStem"].replace("-", "")
+    name = registry_name(config["resourceStem"])
     group = config["resourceGroupNames"]["svc"]
     subscription = config["subscriptionId"]
     registry = (f"/subscriptions/{subscription}/resourceGroups/{group}"

@@ -22,7 +22,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
 module endpoint 'service-private-endpoint.bicep' = {
   name: '${stem}-acr-private-link'
   params: {
-    name: 'pe-${stem}-acr'
+    name: 'pep-${stem}-acr'
     location: location
     tags: tags
     subnetId: pepSubnetId

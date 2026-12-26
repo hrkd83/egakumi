@@ -27,11 +27,11 @@
 
 ### Public IP の診断設定を確認する
 
-基盤の配備後、Azure Firewall、Application Gateway、APIM の管理用、Bastion、Firewall CA Job の NAT 送信用の各 Public IP を Azure ポータルで開きます。資材が作成した診断設定で、送受信量やパケット数などのメトリックを含む `AllMetrics` が有効になり、構築対象の Log Analytics ワークスペース `law-<stem>` に送信する設定になっていることを確認します。 [Azure Public IP のメトリック](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-network-publicipaddresses-metrics)
+基盤の配備後、Azure Firewall、Application Gateway、APIM の管理用、Bastion、Firewall CA Job の NAT 送信用の各 Public IP を Azure ポータルで開きます。資材が作成した診断設定で、送受信量やパケット数などのメトリックを含む `AllMetrics` が有効になり、構築対象の Log Analytics ワークスペース `log-<stem>` に送信する設定になっていることを確認します。 [Azure Public IP のメトリック](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-network-publicipaddresses-metrics)
 
 ### Firewall CA の診断設定を確認する
 
-Azure ポータルで下表のリソースを開き、**監視** → **診断設定**の `core-audit` で各カテゴリと送信先を照合します。送信先は、`rg-<stem>-monitor` の Log Analytics ワークスペース `law-<stem>` です。確認結果を `.local/<environment>/evidence/06/` に記録します。
+Azure ポータルで下表のリソースを開き、**監視** → **診断設定**の `core-audit` で各カテゴリと送信先を照合します。送信先は、`rg-<stem>-monitor` の Log Analytics ワークスペース `log-<stem>` です。確認結果を `.local/<environment>/evidence/06/` に記録します。
 
 | リソースグループ | リソース | 有効なログカテゴリ |
 | --- | --- | --- |

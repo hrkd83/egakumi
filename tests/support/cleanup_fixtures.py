@@ -244,7 +244,7 @@ class CleanupFixture:
                     for collector in audit_names]
         self.policy_ids = [account + "/blobServices/default/containers/insights-logs-audit/immutabilityPolicies/default" for account in accounts]
         self.diag_id = f"/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings/diag-test-egakumi-activity"
-        self.workspace_id = self.monitor_rg + "/providers/Microsoft.OperationalInsights/workspaces/law-test-egakumi"
+        self.workspace_id = self.monitor_rg + "/providers/Microsoft.OperationalInsights/workspaces/log-test-egakumi"
         self.state = {
             "subscriptionId": sub, "tenantId": self.configuration["tenantId"], "resourceStem": "test-egakumi",
             "apimInstanceId": "abc123",

@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 from . import sql_foundation
 from .credential_image import checked, checked_response
+from .registry_naming import registry_name
 
 
 APP_API = '2025-01-01'
@@ -260,7 +261,7 @@ def _runtime_identities(config, selected, transport):
 def _template(config, selected, job, runtime_identities, image_digest, action, attempt):
     portal = selected.database.endswith('-portal')
     repo = 'portal' if portal else 'credential-broker'
-    image = f"acr{config['resourceStem'].replace('-', '')}.azurecr.io/{repo}@{image_digest}"
+    image = f"{registry_name(config['resourceStem'])}.azurecr.io/{repo}@{image_digest}"
     expected_command = (['node', '--conditions=react-server', '--experimental-strip-types', 'scripts/migrate-auth.ts']
                         if portal else ['python', '-m', 'credential_broker.cli'])
     sql_prefix = 'PORTAL_SQL' if portal else 'AZURE_SQL'

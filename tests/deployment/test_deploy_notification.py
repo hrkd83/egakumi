@@ -39,7 +39,7 @@ def fixture(phase="live"):
         "gatewayPublicHost": "gateway.example.com", "portalPublicHost": "portal.example.com",
         "firewall": nw + "/providers/Microsoft.Network/azureFirewalls/afw-" + STEM,
         "apim": svc + "/providers/Microsoft.ApiManagement/service/apim-" + STEM, "apimPremium": True,
-        "workspace": monitoring + "/providers/Microsoft.OperationalInsights/workspaces/law-" + STEM,
+        "workspace": monitoring + "/providers/Microsoft.OperationalInsights/workspaces/log-" + STEM,
         "appi": monitoring + "/providers/Microsoft.Insights/components/appi-" + STEM,
         "auditPlatform": storage["collectPlatform"]["id"],
         "auditDocument": storage["collectDocumentIntelligence"]["id"],
@@ -47,7 +47,7 @@ def fixture(phase="live"):
         "certificateEnvironment": environment, "certificateJobName": "certificate",
     }
     basis = {"environmentId": environment, "storageAccountName": "sttestegakumicert",
-             "registryName": "acrtestegakumi", "registryServer": "acrtestegakumi.azurecr.io"}
+             "registryName": "crtestegakumiapp", "registryServer": "crtestegakumiapp.azurecr.io"}
     plan = {
         **basis, "stem": STEM, "location": "japaneast", "profile": "dev",
         "networkGroupName": config["resourceGroupNames"]["nw"], "tags": deploy.resource_tags(config, "monitor"),
@@ -72,7 +72,7 @@ def active():
     jobs = {"mail": mail(trigger="Schedule"), "notify": monitor("monitor"),
             "watch": job("notification-watch", "Schedule", MODE="watch", ENABLED="true", OUTBOX_URL=REGULAR)}
     for item in jobs.values():
-        item["template"]["containers"][0]["image"] = "acrtestegakumi.azurecr.io/notification-worker@" + DIGEST
+        item["template"]["containers"][0]["image"] = "crtestegakumiapp.azurecr.io/notification-worker@" + DIGEST
     return jobs
 
 
@@ -230,8 +230,37 @@ class NotificationDeploymentTests(unittest.TestCase):
             with self.assertRaises(deploy.OperationError):
                 deploy._delivery_gate(self.ctx, release=release)
 
+    def test_outbox_reuse_requires_its_own_service_group_deployment_and_private_container(self):
+        service = deploy.cleanup._rg_id(self.ctx.config, "svc")
+        container = (service + "/providers/Microsoft.Storage/storageAccounts/sttestegakumicert"
+                     + "/blobServices/default/containers/notification-outbox")
+        deployment = service + "/providers/Microsoft.Resources/deployments/" + STEM + "-notification-outbox"
+        resources = {
+            container: {"id": container, "properties": {"publicAccess": "None", "metadata": {"delivery": "live"}}},
+            deployment: {"id": deployment, "properties": {"outputResources": [{"id": container}]}},
+        }
+
+        def read(transport, path, kind):
+            if kind == "identity":
+                return None
+            return resources[path]
+
+        with patch.object(deploy.cleanup, "_notification_read", side_effect=read), \
+                patch.object(deploy.cleanup, "_notification_iam"):
+            deploy._guard_existing(self.ctx, "live", [])
+            for key in ("hasImmutabilityPolicy", "hasLegalHold"):
+                with self.subTest(key=key), patch.dict(resources[container]["properties"], {key: True}), \
+                        self.assertRaises(deploy.OperationError):
+                    deploy._guard_existing(self.ctx, "live", [])
+            resources[deployment]["properties"]["outputResources"] = [{"id": container + "-other"}]
+            with self.assertRaises(deploy.OperationError):
+                deploy._guard_existing(self.ctx, "live", [])
+
     def test_active_or_unrecognized_execution_blocks_queue_change(self):
         def history(transport, scope, kind):
+            monitor = deploy.cleanup._rg_id(self.ctx.config, "monitor")
+            base = monitor + "/providers/Microsoft.App/jobs/caj-" + STEM + "-"
+            self.assertIn(scope, [base + key + "/executions" for key in ("notify", "mail", "watch")])
             return [{"id": scope + "/example", "properties": {"status": status}}]
         with patch.object(deploy.cleanup, "_notification_collection", side_effect=history):
             for status in ("Running", "Pending", "Unknown"):
@@ -240,16 +269,26 @@ class NotificationDeploymentTests(unittest.TestCase):
             status = "Succeeded"
             deploy._check_executions(self.ctx, active())
 
-    def test_pull_identity_uses_the_tags_of_its_own_bicep_module(self):
+    def test_all_notification_identities_require_the_identity_group_and_owner(self):
+        observed = []
+        module = "id"
+
         def existing(transport, path, kind):
             if kind != "identity":
                 return None
-            module = "svc" if path.endswith("-mail-pull") else "monitor"
+            observed.append(path)
             return {"id": path, "name": path.split("/")[-1], "tags": deploy.resource_tags(self.ctx.config, module),
                     "location": "japaneast", "type": "Microsoft.ManagedIdentity/userAssignedIdentities", "properties": {}}
+
         with patch.object(deploy.cleanup, "_notification_read", side_effect=existing), \
                 patch.object(deploy.cleanup, "_notification_iam"):
             deploy._guard_existing(self.ctx, "live", [])
+            base = (deploy.cleanup._rg_id(self.ctx.config, "id")
+                    + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + STEM + "-")
+            self.assertCountEqual(observed, [base + name for name in ("notify", "notify-send", "notify-pull", "mail-pull")])
+            module = "other"
+            with self.assertRaises(deploy.cleanup.CleanupError):
+                deploy._guard_existing(self.ctx, "live", [])
 
     def record(self, status, correlation="new", **overrides):
         key = "workloads"

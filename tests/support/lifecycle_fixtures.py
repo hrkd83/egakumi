@@ -213,7 +213,7 @@ class LifecycleFixture:
         network = f"{subscription}/resourceGroups/{groups['nw']}/providers/Microsoft.Network"
         missing = {"statusCode": 404, "headers": {}, "body": None}
         requests = [
-            (f"{services}/Microsoft.ContainerRegistry/registries/acr{stem.replace('-', '')}?api-version=2025-11-01", missing),
+            (f"{services}/Microsoft.ContainerRegistry/registries/cr{stem.replace('-', '')}app?api-version=2025-11-01", missing),
             (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-l7-ingress-secret?api-version=2024-11-01", missing),
         ]
         if verify_regions:
@@ -295,7 +295,7 @@ class LifecycleFixture:
         return {
             "names": {"apim": "apim-" + self.config["resourceStem"] + "-abc123"},
             "resourceGroups": self.config["resourceGroupNames"],
-            "monitoring": {"workspaceId": f"/subscriptions/{sub}/resourceGroups/{self.config['resourceGroupNames']['monitor']}/providers/Microsoft.OperationalInsights/workspaces/law-test-egakumi"},
+            "monitoring": {"workspaceId": f"/subscriptions/{sub}/resourceGroups/{self.config['resourceGroupNames']['monitor']}/providers/Microsoft.OperationalInsights/workspaces/log-test-egakumi"},
             "auditStorage": {"immutabilityMode": "Disabled"},
             "ingressSecrets": {"enabled": True, "l7IngressEnabled": True,
                                "publicHostName": self.config["gateway"]["publicHostName"]},

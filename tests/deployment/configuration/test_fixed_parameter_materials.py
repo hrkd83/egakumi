@@ -240,7 +240,8 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                               ("indexEnvironmentId", "indexEnvironmentId"), ("indexJobName", "jobName")):
             with self.subTest(field=field):
                 resource, output = audit.split(f"'{field}', ", 1)[1].split(".outputs.", 1)
-                self.assertIn("-payload-environment'", resource)
+                expected_module = "payload-index-environment" if field.startswith("index") else "payload-environment"
+                self.assertIn(f"-{expected_module}'", resource)
                 self.assertEqual(output.split(",", 1)[0], f"plan.value.{source}")
         self.assertRegex(tls, r"'environmentId', reference\(.*?-certificate-environment'.*?\)\.outputs\.id\.value")
         self.assertIn("'jobName', variables('certificateJobName')", tls)

@@ -95,7 +95,7 @@ var containerDefinitions = concat(
 
 // 調査時にログを検索する Workspace。監査 Storage の長期保護とは別の保持設定です。
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
-  name: 'law-${resourceStem}'
+  name: 'log-${resourceStem}'
   location: location
   tags: tags
   properties: {

@@ -1,4 +1,4 @@
-// 通知ジョブと、サービス RG 内にある状態保管・監視対象への限定アクセス。
+// 監視 RG に作る監視ジョブはサービス RG の証明書用 ACA 環境を使う。
 targetScope = 'resourceGroup'
 
 param stem string
@@ -9,51 +9,15 @@ param profile string
 param environmentId string
 param registryServer string
 param pullIdentityId string
-param storageAccountName string
+param stateUrl string
+param outboxUrl string
 param monitoringGroupName string
 param identity object
-param metricRoleId string
 param targets object
 
 @minLength(71)
 @maxLength(71)
 param imageDigest string
-
-resource state 'Microsoft.Storage/storageAccounts@2025-01-01' existing = { name: storageAccountName }
-resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2025-01-01' existing = {
-  parent: state
-  name: 'default'
-}
-resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-01-01' = {
-  parent: blobs
-  name: 'notifications'
-  properties: { publicAccess: 'None' }
-}
-
-// 通知状態の読み書きと排他に、送信モジュールが定義した専用ロールを使う。
-var stateRoleId = resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'notification-outbox'))
-resource stateGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: container
-  name: guid(container.id, identity.principalId, stateRoleId)
-  properties: {
-    roleDefinitionId: stateRoleId
-    principalId: identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
-  name: last(split(targets.apim, '/'))
-}
-resource apimMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (targets.apimPremium) {
-  scope: apim
-  name: guid(apim.id, identity.principalId, metricRoleId)
-  properties: {
-    roleDefinitionId: metricRoleId
-    principalId: identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
 
 resource job 'Microsoft.App/jobs@2025-07-01' = {
   name: jobName
@@ -87,7 +51,7 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: identity.clientId }
-          { name: 'NOTIFICATION_STATE_URL', value: 'https://${state.name}.blob.${environment().suffixes.storage}/${container.name}/state.json' }
+          { name: 'NOTIFICATION_STATE_URL', value: stateUrl }
           { name: 'NOTIFICATION_WORKSPACE_ID', value: targets.workspace }
           { name: 'NOTIFICATION_SUBSCRIPTION_ID', value: subscription().subscriptionId }
           { name: 'NOTIFICATION_RESOURCE_GROUP', value: monitoringGroupName }
@@ -96,10 +60,9 @@ resource job 'Microsoft.App/jobs@2025-07-01' = {
           { name: 'NOTIFICATION_ENABLED', value: 'true' }
           { name: 'NOTIFICATION_PROFILE', value: profile }
           { name: 'NOTIFICATION_TARGETS', value: string(targets) }
-          { name: 'NOTIFICATION_OUTBOX_URL', value: 'https://${state.name}.blob.${environment().suffixes.storage}/notification-outbox/queue.json' }
+          { name: 'NOTIFICATION_OUTBOX_URL', value: outboxUrl }
         ]
       }]
     }
   }
-  dependsOn: [stateGrant, apimMetrics]
 }

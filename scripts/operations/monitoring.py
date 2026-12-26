@@ -136,7 +136,7 @@ def _expected_scope(context, rule: str, *, regional_archive=None) -> str:
         return _scope(context, "nw") + "/providers/Microsoft.Network/azureFirewalls/afw-" + stem
     if rule == "apim-capacity-high":
         return context.service_id("apim")
-    return _scope(context, "monitor") + "/providers/Microsoft.OperationalInsights/workspaces/law-" + stem
+    return _scope(context, "monitor") + "/providers/Microsoft.OperationalInsights/workspaces/log-" + stem
 
 
 def _receivers(context, current: list) -> list:

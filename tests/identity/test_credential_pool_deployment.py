@@ -219,7 +219,7 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                     'brokerEnvironmentId': broker_base + broker_environment,
                     'brokerEnvironmentDomain': 'synthetic-broker.fixture.' + 'azurecontainerapps.io',
                     'brokerSubnetId': subnet_base + 'vnet-' + stem + '/subnets/CredentialBrokerSubnet',
-                    'registryName': 'acr' + stem.replace('-', ''),
+                    'registryName': 'cr' + stem.replace('-', '') + 'app',
                 }
                 state = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')}
                 state['apimInstanceId'] = apim_instance_id(config)

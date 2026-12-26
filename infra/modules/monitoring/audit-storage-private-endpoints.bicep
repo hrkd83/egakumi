@@ -20,7 +20,7 @@ var collectors = concat([
 // 同じサブネットを参照するPEの作成は順に行います。
 @batchSize(1)
 resource endpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for collector in collectors: {
-  name: 'pe-${resourcePrefix}-${collector.suffix}'
+  name: 'pep-${resourcePrefix}-${collector.suffix}'
   location: location
   tags: tags
   properties: {

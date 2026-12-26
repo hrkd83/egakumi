@@ -1,5 +1,6 @@
 """増分配備で稼働中のジョブを取り残したり配信先を変更したりしないための照合。"""
 from . import cleanup, diagnostics
+from .registry_naming import registry_name
 
 
 class NotificationConflict(ValueError):
@@ -83,64 +84,48 @@ def deployed(phase, jobs, *, stem, digest=None):
     for name, (container, _) in _JOBS.items():
         _job_values(jobs[name], container, ("Schedule",))
         if digest is not None:
-            image = "acr" + stem.replace("-", "") + ".azurecr.io/notification-worker@" + digest
+            image = registry_name(stem) + ".azurecr.io/notification-worker@" + digest
             _require(jobs[name]["template"]["containers"][0].get("image") == image,
                      "Check the notification image digest")
 
 
 def _verify_outbox(config, transport, *, required):
-    """登録ジョブの削除後に回収が中断した場合も、運用開始へ進めない。"""
-    service = cleanup._rg_id(config, "svc")
-    stem = config["resourceStem"]
-    identity = (cleanup._rg_id(config, "monitor") + "/providers/Microsoft.ManagedIdentity/"
-                + "userAssignedIdentities/id-" + stem + "-notify-probe")
-    base = (service + "/providers/Microsoft.Storage/storageAccounts/st" + stem.replace("-", "")
-            + "cert/blobServices/default/containers/")
-    trial = base + "notification-probe"
-    normal = base + "notification-outbox"
-    _require(cleanup._notification_read(transport, identity, "identity") is None
-             and cleanup._notification_read(transport, trial, "storage") is None,
-             "Finish removing the probe identity and container before live")
+    """既存のジョブが使用する送信待ちコンテナーの所有と公開設定を照合する。"""
+    normal = (cleanup._rg_id(config, "svc") + "/providers/Microsoft.Storage/storageAccounts/st"
+              + config["resourceStem"].replace("-", "") + "cert/blobServices/default/containers/notification-outbox")
     container = cleanup._notification_read(transport, normal, "storage")
     _require((not required and container is None) or container and cleanup._same(container.get("id"), normal)
              and cleanup._same(container.get("type"), "Microsoft.Storage/storageAccounts/blobServices/containers")
              and container["properties"].get("publicAccess") == "None",
              "Confirm the private notification outbox before live")
-    assignments = service + "/providers/Microsoft.Authorization/roleAssignments"
-    for grant in cleanup._notification_collection(transport, assignments, "authorization"):
-        scope = grant["properties"]["scope"]
-        _require(isinstance(scope, str) and scope and not cleanup._same(scope, trial),
-                 "Finish removing the probe assignments before live")
 
 
 def verify(config, transport):
     phase = config.get("monitoring", {}).get("notificationSettings", {}).get("phase")
     stem = config["resourceStem"]
-    svc = cleanup._rg_id(config, "svc") + "/providers/Microsoft.App/"
+    apps = cleanup._notification_jobs(config)
     monitor = cleanup._rg_id(config, "monitor")
     try:
         jobs = {}
-        environment = svc + "managedEnvironments/cae-" + stem + "-mail"
-        shared = svc + "managedEnvironments/cae-" + stem + "-certificate"
-        for suffix in (*_JOBS, "probe"):
-            path = svc + "jobs/job-" + stem + "-" + suffix
+        for suffix, (path, environment) in apps.items():
             item = cleanup._notification_read(transport, path, "containerApps")
             if item is not None:
-                cleanup._app_resource_owner(config, path, environment if suffix in ("mail", "watch") else shared, item,
-                                            code="notification-resource-mismatch")
+                cleanup._app_resource_owner(config, path, environment, item, code="notification-resource-mismatch")
                 cleanup._verify_notification_job(config, path, item)
                 jobs[suffix] = item["properties"]
         check_transition(phase, jobs, stem=stem)
+        environment = apps["mail"][1]
         mail_environment = cleanup._notification_read(transport, environment, "containerApps")
         _require("mail" not in jobs and "watch" not in jobs or mail_environment is not None, "Confirm the delivery environment first")
         if mail_environment is not None:
             _require(phase == "live", "Keep the existing sender network")
             cleanup._portal_resource_owner(config, {
+                "notification": True,
                 "environmentId": environment, "subnetId": cleanup.subnet_resource_id(config, "mail"),
             }, "environment", mail_environment)
             name = environment + "/providers/Microsoft.Insights/diagnosticSettings/notification-sender"
             _delivery_settings(diagnostics._read_setting(transport, name, preserve_destination_type=True),
-                               monitor + "/providers/Microsoft.OperationalInsights/workspaces/law-" + stem)
+                               monitor + "/providers/Microsoft.OperationalInsights/workspaces/log-" + stem)
         if not phase:
             return
         if phase == "live":

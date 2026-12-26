@@ -27,7 +27,7 @@ class Fixture:
         monitor = groups["monitor"] + "/providers/"
         network = groups["nw"] + "/providers/Microsoft.Network/"
         apim = groups["svc"] + "/providers/Microsoft.ApiManagement/service/apim-fixture"
-        workspace = monitor + "Microsoft.OperationalInsights/workspaces/law-fixture"
+        workspace = monitor + "Microsoft.OperationalInsights/workspaces/log-fixture"
         keys = ["collectPlatform", "collectDocumentIntelligence"]
         if full:
             keys.append("collectFoundry-primary-test")
@@ -40,7 +40,7 @@ class Fixture:
             "storage": storage, "monitoring": {"workspaceId": workspace}, "apimId": apim, "enableLogAlerts": True,
             "apimSkuName": self.config["services"]["apimSkuName"], "firewallId": network + "azureFirewalls/afw-fixture",
             "networkResourceIds": [network + "virtualNetworks/vnet-fixture", network + "azureFirewalls/afw-fixture"],
-            "payloadAuditMonitoring": {"eventHubNamespaceId": monitor + "Microsoft.EventHub/namespaces/ehns-fixture-audit"} if full else {},
+            "payloadAuditMonitoring": {"eventHubNamespaceId": monitor + "Microsoft.EventHub/namespaces/evhns-fixture-audit"} if full else {},
             "certificateMonitoring": {"jobName": "example"} if full else {},
         }
         self.state = {"storage": storage, "monitoring": self.saved["monitoring"], "serviceResourceIds": {"apim": apim},
@@ -120,14 +120,15 @@ class HealthFixture(Fixture):
         base = f"https://{storage}.blob.core.windows.net/"
         monitor = workspace.split("/providers/", 1)[0] + "/providers/Microsoft.Insights/"
         svc = "/subscriptions/test/resourceGroups/demo-svc/providers/Microsoft.App/"
+        app = "/subscriptions/test/resourceGroups/demo-monitor/providers/Microsoft.App/"
         for key, suffix, env, container, cron, offset in (
             ("notify", "notification", "certificate", "notification-worker", "*/5 * * * *", 0),
             ("mail", "sender", "mail", "notification-sender", "1-59/5 * * * *", 1),
             ("watch", "watch", "mail", "notification-watch", "2-59/5 * * * *", 2),
         ):
-            name = "job-fixture-" + key
-            job = svc + "jobs/" + name
-            environment = svc + "managedEnvironments/cae-fixture-" + env
+            name = "caj-fixture-" + key
+            job = app + "jobs/" + name
+            environment = (svc if key == "notify" else app) + "managedEnvironments/cae-fixture-" + env
             settings = {"NOTIFICATION_ENABLED": "true", "NOTIFICATION_MODE": {"notify": "monitor", "mail": "send", "watch": "watch"}[key],
                         "NOTIFICATION_STATE_URL": base + "notifications/state.json",
                         "NOTIFICATION_OUTBOX_URL": base + "notification-outbox/queue.json", "NOTIFICATION_PROBE_ONLY": "false"}
@@ -136,7 +137,7 @@ class HealthFixture(Fixture):
                 "configuration": {"triggerType": "Schedule", "scheduleTriggerConfig": {"cronExpression": cron}},
                 "template": {"containers": [{"name": container, "env": [{"name": k, "value": v} for k, v in settings.items()]}]},
             }
-            self.jobs[key] = {"tags": {**self.tags, "module": "monitor" if key == "notify" else "svc"}, "properties": props}
+            self.jobs[key] = {"tags": {**self.tags, "module": "monitor"}, "properties": props}
             source = alerts._health_source(environment, name, container)
             criteria = {"allOf": [{"query": alerts._health_query(source, container), "timeAggregation": "Count",
                                    "operator": "GreaterThan", "threshold": 0,
@@ -270,7 +271,7 @@ class IndependentHealthTests(unittest.TestCase):
 
         for module, key, container in (("runtime", "notify", "notification-worker"),):
             template = compile_bicep(f"infra/modules/monitoring/notification-{module}.bicep")
-            job = "job-fixture-" + key
+            job = "caj-fixture-" + key
             params = {"stem": "fixture", "jobName": job, "environmentId": "fixture-environment"}
             rule, = [item for item in template_resources(template)
                      if item["type"] == "Microsoft.Insights/scheduledQueryRules"]
@@ -283,7 +284,7 @@ class IndependentHealthTests(unittest.TestCase):
         ctx = HealthFixture()
         ctx.executions["notify"]["value"][0]["properties"]["triggerType"] = "Schedule"
         ctx.executions["mail"]["value"].insert(0, {
-            "name": "job-fixture-mail-in-progress",
+            "name": "caj-fixture-mail-in-progress",
             "properties": {"startTime": datetime.now(timezone.utc).isoformat(), "status": "Running"},
         })
         self.assertIsNone(alerts.verify_health(ctx))
@@ -434,7 +435,7 @@ class IndependentHealthTests(unittest.TestCase):
                 elif case == "manual":
                     props["triggerType"] = "Manual"
                 elif case == "unknown":
-                    record["name"] = "job-fixture-mail-unknown"
+                    record["name"] = "caj-fixture-mail-unknown"
                     record.pop("id")
                 elif case == "foreign":
                     record["id"] = "/other"

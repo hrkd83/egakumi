@@ -3,7 +3,7 @@ import copy
 import unittest
 
 from tests.support.arm_helpers import DiscoveryExpression
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
 from tests.waf.test_ssml_waf import GatewayExpression
 
@@ -17,7 +17,7 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
             "network": compile_bicep("infra/modules/network/network-bindings.bicep"),
             "coreNetwork": compile_bicep("infra/modules/network/network.bicep"),
             "services": compile_bicep("infra/modules/services/services.bicep"),
-            "auditEnvironments": compile_bicep("infra/modules/audit/environment.bicep"),
+            "auditIndex": compile_bicep("infra/modules/audit/index-job.bicep"),
             "auditWorkloads": compile_bicep("infra/modules/audit/workloads.bicep"),
         }
 
@@ -135,24 +135,34 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
         self.assertIs(self.main_value(self.templates["main"]["variables"]["useIngressSecrets"], config), True)
 
     def test_relay_and_index_job_use_separate_internal_aca_environments(self):
-        environments = self.resources("auditEnvironments")
-        properties = [item["properties"] for item in environments if item["type"] == "Microsoft.App/managedEnvironments"]
-        self.assertEqual(len(properties), 2)
-        self.assertEqual({item["vnetConfiguration"]["infrastructureSubnetId"] for item in properties},
-                         {"[parameters('subnetId')]", "[parameters('indexSubnetId')]"})
-        for item in properties:
-            self.assertIs(item["vnetConfiguration"]["internal"], True)
-            self.assertEqual(item["publicNetworkAccess"], "Disabled")
-        diagnostics = [item for item in environments if item["type"] == "Microsoft.Insights/diagnosticSettings"]
-        self.assertEqual(len(diagnostics), 2)
-        self.assertEqual({item["name"] for item in diagnostics}, {"gateway-audit"})
-        self.assertEqual(len({item["scope"] for item in diagnostics}), 2)
-        self.assertEqual({item["properties"] for item in diagnostics},
-                         {"[parameters('diagnosticSettingProperties')]", "[parameters('indexDiagnosticSettingProperties')]"})
-        by_type = {item["type"]: item["properties"] for item in self.resources("auditWorkloads")
-                   if not item.get("existing")}
-        self.assertEqual(by_type["Microsoft.App/containerApps"]["environmentId"], "[parameters('plan').environmentId]")
-        self.assertEqual(by_type["Microsoft.App/jobs"]["environmentId"], "[parameters('plan').indexEnvironmentId]")
+        cases = (
+            ("payload-environment", "svc", "relay", "audit-aca", "auditWorkloads",
+             "Microsoft.App/containerApps", "environmentId", "tags"),
+            ("payload-index-environment", "monitor", "index", "audit-index-aca", "auditIndex",
+             "Microsoft.App/jobs", "indexEnvironmentId", "indexTags"),
+        )
+        for name, group, subnet, diagnostic_key, workload, kind, reference, tags in cases:
+            with self.subTest(module=name):
+                module, = [r for r in self.resources("main") if f"-{name}'" in r.get("name", "")]
+                self.assertIn(f"rg-{{0}}-{group}", module["resourceGroup"])
+                parameters = module["properties"]["parameters"]
+                self.assertEqual(parameters["tags"]["value"], f"[variables('moduleTags').{group}]")
+                self.assertIn(f".outputs.subnetIds.value.{subnet}", parameters["subnetId"]["value"])
+                self.assertIn(diagnostic_key, parameters["diagnosticSettingProperties"]["value"])
+                resources = list(template_resources(module["properties"]["template"]))
+                env, = [item for item in resources if item["type"] == "Microsoft.App/managedEnvironments"]
+                self.assertEqual(env["properties"]["vnetConfiguration"],
+                                 {"infrastructureSubnetId": "[parameters('subnetId')]", "internal": True})
+                self.assertEqual(env["properties"]["publicNetworkAccess"], "Disabled")
+                logs, = [item for item in resources if item["type"] == "Microsoft.Insights/diagnosticSettings"]
+                self.assertEqual(logs["name"], "gateway-audit")
+                self.assertIn(env["name"][1:-1], logs["scope"])
+                self.assertEqual(logs["properties"], "[parameters('diagnosticSettingProperties')]")
+                app, = [r for r in self.resources(workload)
+                        if r["type"] in ("Microsoft.App/jobs", "Microsoft.App/containerApps")]
+                self.assertEqual(app["type"], kind)
+                self.assertEqual(app["properties"]["environmentId"], f"[parameters('plan').{reference}]")
+                self.assertEqual(app["tags"], f"[parameters('plan').{tags}]")
 
     def test_both_apim_skus_use_a_static_standard_management_ip_and_keep_the_gateway_internal(self):
         template = self.templates["services"]

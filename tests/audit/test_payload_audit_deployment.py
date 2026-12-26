@@ -9,7 +9,7 @@ from uuid import UUID
 
 from scripts.deployment.helpers import image_build, payload_audit, payload_capture
 from scripts.deployment.helpers.log_privacy import resource_ids
-from tests.support.bicep_helpers import compile_bicep
+from tests.support.bicep_helpers import compile_bicep, template_resources
 from tests.support.configuration_fixtures import fixture
 
 
@@ -52,19 +52,44 @@ class PayloadDefinitionTests(unittest.TestCase):
         props = hub["properties"]["captureDescription"]
         self.assertTrue(props["enabled"])
         self.assertEqual(props["encoding"], "Avro")
-        self.assertEqual(props["destination"]["identity"]["type"], "UserAssigned")
+        self.assertEqual(props["destination"]["identity"], {
+            "type": "UserAssigned", "userAssignedIdentity": "[parameters('captureIdentityId')]",
+        })
         self.assertEqual(props["destination"]["properties"]["archiveNameFormat"],
                          "{Namespace}/{EventHub}/{Year}/{Month}/{Day}/{Hour}/{Minute}/{Second}/{PartitionId}")
 
-    def test_core_only_creates_capture_prerequisites(self):
-        template = compile_bicep("infra/modules/audit/event-hubs.bicep")
-        resources = template["resources"]
+    def test_capture_identity_is_created_in_the_id_group_and_used_by_the_monitor_namespace(self):
+        modules = list(template_resources(compile_bicep("infra/main.bicep")))
+        identities, = [item for item in modules if "-payload-identities'" in item.get("name", "")]
+        events, = [item for item in modules if "-payload-events'" in item.get("name", "")]
+        self.assertIn("rg-{0}-id", identities["resourceGroup"])
+        self.assertIn("rg-{0}-monitor", events["resourceGroup"])
+        self.assertEqual(identities["properties"]["parameters"]["tags"]["value"], "[variables('moduleTags').id]")
+        source = identities["properties"]["template"]
+        capture, = [item for item in template_resources(source) if "audit-capture" in item["name"]]
+        self.assertEqual(capture["type"], "Microsoft.ManagedIdentity/userAssignedIdentities")
+        self.assertEqual(capture["tags"], "[parameters('tags')]")
+        for key in ("id", "principalId"):
+            self.assertIn("id-{0}-audit-capture", source["outputs"]["captureIdentity"]["value"][key])
+        binding = events["properties"]["parameters"]["captureIdentity"]["value"]
+        self.assertIn("-payload-identities'", binding)
+        self.assertIn(".outputs.captureIdentity.value", binding)
+
+        template = events["properties"]["template"]
+        resources = list(template_resources(template))
+        namespace, = [item for item in resources if item["type"] == "Microsoft.EventHub/namespaces"]
+        assigned, = namespace["identity"]["userAssignedIdentities"]
+        self.assertIn("parameters('captureIdentity').id", assigned)
+        self.assertEqual(template["outputs"]["captureIdentityId"]["value"], "[parameters('captureIdentity').id]")
+        self.assertEqual(template["outputs"]["capturePrincipalId"]["value"], "[parameters('captureIdentity').principalId]")
         self.assertEqual([item["type"] for item in resources if item["type"].startswith("Microsoft.EventHub/")],
                          ["Microsoft.EventHub/namespaces"])
         grants = [item for item in resources if item["type"] == "Microsoft.Authorization/roleAssignments"]
         self.assertEqual(len(grants), 4)
         capture_grant, = [item for item in grants if "audit-capture-write" in item["name"]]
         self.assertIn("gateway-audit-payload", capture_grant["scope"])
+        self.assertEqual(capture_grant["properties"]["principalId"], "[parameters('captureIdentity').principalId]")
+        self.assertIn(payload_capture.BLOB_CONTRIBUTOR, capture_grant["properties"]["roleDefinitionId"])
 
     def test_both_build_contexts_render_as_valid_shell_with_only_public_inputs(self):
         root = Path(__file__).resolve().parents[2]
@@ -85,15 +110,16 @@ class CaptureWorkflowTests(unittest.TestCase):
     def test_capture_retention_is_verified_after_access_recovery_and_before_sender_rights(self):
         config = fixture()
         config.update(resourceStem="dev-fixture", capacityProfile="dev",
-                      resourceGroupNames={"monitor": "rg-dev-fixture-monitor"})
+                      resourceGroupNames={"monitor": "rg-dev-fixture-monitor", "id": "rg-dev-fixture-id"})
         subscription = "/subscriptions/" + config["subscriptionId"]
         provider = subscription + "/resourceGroups/rg-dev-fixture-monitor/providers/"
         roles = subscription + "/providers/Microsoft.Authorization/roleDefinitions/"
         storage = resource_ids(config)["storage"]
         archive = storage + "/blobServices/default/containers/gateway-audit-payload"
-        namespace = provider + "Microsoft.EventHub/namespaces/ehns-dev-fixture-audit"
+        namespace = provider + "Microsoft.EventHub/namespaces/evhns-dev-fixture-audit"
         hub = namespace + "/eventhubs/payload-audit"
-        identity = provider + "Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-fixture-audit-capture"
+        identity = (subscription + "/resourceGroups/rg-dev-fixture-id/providers/"
+                    "Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-fixture-audit-capture")
         principal = str(UUID(int=1, version=4))
         relay = str(UUID(int=2, version=4))
         capture = archive + "/providers/Microsoft.Authorization/roleAssignments/" + principal
@@ -114,7 +140,9 @@ class CaptureWorkflowTests(unittest.TestCase):
         resources = {
             namespace: {"tags": {"azd-product": config["productName"], "azd-env-name": config["environmentName"]},
                         "identity": {"userAssignedIdentities": {identity: {}}}},
-            identity: {"properties": {"principalId": principal}},
+            identity: {"tags": {"azd-product": config["productName"], "azd-env-name": config["environmentName"],
+                                "module": "id", "deployment": "bicep"},
+                       "properties": {"principalId": principal}},
             capture: {"properties": {"scope": archive, "principalId": principal,
                                      "roleDefinitionId": "/providers/Microsoft.Authorization/roleDefinitions/"
                                      + payload_capture.BLOB_CONTRIBUTOR}},
@@ -132,7 +160,9 @@ class CaptureWorkflowTests(unittest.TestCase):
                 calls.append("remove")
                 status["cleanup"] = "removed"
 
-        def deploy(*args, **kwargs):
+        def deploy(transport, group, prefix, template, parameters, **kwargs):
+            self.assertEqual(group, subscription + "/resourceGroups/rg-dev-fixture-monitor")
+            self.assertEqual(parameters["captureIdentityId"], identity)
             calls.append("capture")
             resources[hub] = {"properties": {
                 "status": "Active", "partitionCount": capacity["partitions"],
@@ -166,8 +196,20 @@ class CaptureWorkflowTests(unittest.TestCase):
              patch.object(payload_capture, "protect_capture_archive", side_effect=lambda *args: calls.append("retention")) as protect, \
              patch.object(payload_capture.credential_image, "checked", side_effect=add_sender), \
              patch("scripts.deployment.lifecycle.run", return_value={}):
+            foreign = identity.replace("rg-dev-fixture-id", "rg-other-id")
+            for target, change, reason in (
+                (outputs["payloadAuditBootstrap"], {"captureIdentityId": foreign}, "outputs differ"),
+                (resources[namespace]["identity"], {"userAssignedIdentities": {foreign: {}}}, "ownership"),
+                (resources[identity]["tags"], {"module": "unrelated"}, "ownership"),
+                (resources[identity]["properties"], {"principalId": relay}, "principal differs"),
+                (resources[capture]["properties"], {"principalId": relay}, "archive role"),
+            ):
+                with self.subTest(reason=reason), patch.dict(target, change), self.assertRaisesRegex(ValueError, reason):
+                    payload_capture.ensure_capture(config, outputs, Mock(), save, workspace, repository=repository)
+            self.assertEqual(calls, [])
             payload_capture.ensure_capture(config, outputs, Mock(), save, workspace, repository=repository)
             self.assertEqual(calls, ["grant", "capture", "remove", "retention", "sender"])
+            self.assertEqual(save.call_args.args[1]["captureIdentityId"], identity)
             self.assertEqual(save.call_args.args[1]["cleanup"], "removed")
             payload_capture.ensure_capture(config, outputs, Mock(), save, workspace, repository=repository)
             self.assertEqual(calls, ["grant", "capture", "remove", "retention", "sender", "retention"])

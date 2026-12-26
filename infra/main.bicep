@@ -366,11 +366,21 @@ module payloadEnvironment 'modules/audit/environment.bicep' = if (deployCore && 
     location: location
     tags: moduleTags.svc
     subnetId: network!.outputs.subnetIds.relay
-    indexSubnetId: network!.outputs.subnetIds.index
     registryName: portalRegistry!.outputs.name
     identities: payloadIdentities!.outputs.identities
     diagnosticSettingProperties: diagnosticSettingProperties['audit-aca']
-    indexDiagnosticSettingProperties: diagnosticSettingProperties['audit-index-aca']
+  }
+}
+
+module payloadIndexEnvironment 'modules/audit/index-environment.bicep' = if (deployCore && payloadAuditEnabled) {
+  name: '${stem}-payload-index-environment'
+  scope: monitorGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.monitor
+    subnetId: network!.outputs.subnetIds.index
+    diagnosticSettingProperties: diagnosticSettingProperties['audit-index-aca']
   }
 }
 
@@ -383,8 +393,9 @@ module payloadEventHubs 'modules/audit/event-hubs.bicep' = if (deployCore && pay
     tags: moduleTags.monitor
     capacity: eventHubCapacity
     storageAccountName: monitoring.outputs.storage.collectPlatform.name
+    captureIdentity: payloadIdentities!.outputs.captureIdentity
     relayPrincipalId: payloadEnvironment!.outputs.plan.relay.principalId
-    indexPrincipalId: payloadEnvironment!.outputs.plan.indexer.principalId
+    indexPrincipalId: payloadIdentities!.outputs.identities.indexer.principalId
     diagnosticSettingProperties: diagnosticSettingProperties['audit-event-hubs']
   }
 }
@@ -902,8 +913,8 @@ output notificationPlan object = deployCore && !empty(notificationPhase) ? {
   } : {}, payloadAuditEnabled ? {
     payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
     payloadAppName: payloadEnvironment!.outputs.plan.appName
-    payloadIndexEnvironment: payloadEnvironment!.outputs.plan.indexEnvironmentId
-    payloadIndexJobName: payloadEnvironment!.outputs.plan.jobName
+    payloadIndexEnvironment: payloadIndexEnvironment!.outputs.plan.indexEnvironmentId
+    payloadIndexJobName: payloadIndexEnvironment!.outputs.plan.jobName
     payloadEventHub: payloadEventHubs!.outputs.namespaceId
   } : {})
 } : {}
@@ -946,8 +957,8 @@ output ingressMonitoringPlan object = deployCore ? {
   payloadAuditMonitoring: payloadAuditEnabled ? {
     environmentId: payloadEnvironment!.outputs.plan.environmentId
     appName: payloadEnvironment!.outputs.plan.appName
-    indexEnvironmentId: payloadEnvironment!.outputs.plan.indexEnvironmentId
-    indexJobName: payloadEnvironment!.outputs.plan.jobName
+    indexEnvironmentId: payloadIndexEnvironment!.outputs.plan.indexEnvironmentId
+    indexJobName: payloadIndexEnvironment!.outputs.plan.jobName
     eventHubNamespaceId: payloadEventHubs!.outputs.namespaceId
   } : {}
   certificateMonitoring: {
@@ -958,6 +969,7 @@ output ingressMonitoringPlan object = deployCore ? {
 } : {}
 output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
   resourceGroup: svcGroup.name
+  indexResourceGroup: monitorGroup.name
   registryId: portalRegistry!.outputs.id
   registryName: portalRegistry!.outputs.name
   registryServer: portalRegistry!.outputs.server
@@ -970,7 +982,8 @@ output payloadAuditBootstrap object = deployCore && payloadAuditEnabled ? {
   archiveContainerId: payloadEventHubs!.outputs.archiveContainerId
   captureStorageAccountName: monitoring.outputs.storage.collectPlatform.name
   eventHubCapacity: eventHubCapacity
-  plan: union(payloadEnvironment!.outputs.plan, {
+  plan: union(payloadEnvironment!.outputs.plan, payloadIndexEnvironment!.outputs.plan, {
+    indexer: payloadIdentities!.outputs.identities.indexer
     location: location
     tags: moduleTags.svc
     capacity: auditRelayCapacity

@@ -20,7 +20,7 @@ var vaults = [
 
 @batchSize(1)
 resource vaultEndpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for vault in vaults: {
-  name: 'pe-${resourceStem}-kv-${vault.suffix}'
+  name: 'pep-${resourceStem}-kv-${vault.suffix}'
   location: location
   tags: ownershipTags
   properties: {

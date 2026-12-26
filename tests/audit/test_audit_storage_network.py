@@ -58,7 +58,7 @@ class AuditStorageNetworkTests(unittest.TestCase):
         for key, suffix, ips in (('collectPlatform', 'audit-platform-blob', ['10.70.1.12', '10.70.1.13', '10.70.1.14']),
                                  ('collectDocumentIntelligence', 'audit-document-intelligence-blob', ['10.70.1.15', '10.70.1.16', '10.70.1.17']),
                                  (extra_key, extra_suffix, ['192.0.2.18', '192.0.2.19', '192.0.2.20'])):
-            name = 'pe-' + parameters['resourcePrefix'] + '-' + suffix
+            name = 'pep-' + parameters['resourcePrefix'] + '-' + suffix
             endpoint_id = '/mock/Microsoft.Network/privateEndpoints/' + name
             # ARM assigned these opaque NIC names; the module must use the IDs.
             nic_ids = ['/synthetic/nics/' + suffix + '-first', '/synthetic/nics/' + suffix + '-second']

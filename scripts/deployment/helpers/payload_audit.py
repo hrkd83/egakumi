@@ -14,10 +14,17 @@ from . import certificate_image, credential_image, image_build
 from .capture_access import BLOB_WRITE, CONTAINER_WRITE
 from .paths import REPOSITORY
 from .private_permissions import check_private_permissions
+from .registry_naming import registry_name
+from .tags import resource_tags
 
 ARM_API = "2022-09-01"
 MARKER = "CORE_PAYLOAD_AUDIT_IMAGE_RESULT="
 IMAGE_NAMES = {"relay": "gateway-audit-relay", "processor": "gateway-audit-index"}
+
+
+def index_job_name(stem: str) -> str:
+    name = f"caj-{stem}-audit-index"
+    return name if len(name) <= 31 else f"caj-{stem}-index"
 
 
 def retention_is_released(properties: Mapping) -> bool:
@@ -115,38 +122,57 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
     bootstrap = outputs["payloadAuditBootstrap"]
     stem = config["resourceStem"]
     svc_group = config["resourceGroupNames"]["svc"]
-    group_id = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/" + svc_group
+    index_group = config["resourceGroupNames"]["monitor"]
+    group_prefix = "/subscriptions/" + config["subscriptionId"] + "/resourceGroups/"
+    group_id, index_group_id = group_prefix + svc_group, group_prefix + index_group
     plan = bootstrap["plan"]
-    app_name, job_name = "ca-" + stem + "-audit", "caj-" + stem + "-audit-index"
+    app_name, job_name = "ca-" + stem + "-audit", index_job_name(stem)
     environment_name = "cae-" + stem + "-audit"
-    environments = group_id + "/providers/Microsoft.App/managedEnvironments/"
-    environment_id = environments + environment_name
+    environments = "/providers/Microsoft.App/managedEnvironments/"
+    environment_id = group_id + environments + environment_name
     index_environment_name = environment_name + "-index"
-    index_environment_id = environments + index_environment_name
+    index_environment_id = index_group_id + environments + index_environment_name
     route_name = plan.get("backendRouteName")
     backend_host = plan.get("backendHost")
-    if (bootstrap["resourceGroup"] != svc_group or plan["appName"] != app_name or plan["jobName"] != job_name
+    if (bootstrap["resourceGroup"] != svc_group or bootstrap.get("indexResourceGroup") != index_group
+            or plan.get("tags") != resource_tags(config, "svc") or plan.get("indexTags") != resource_tags(config, "monitor")
+            or plan["appName"] != app_name or plan["jobName"] != job_name
             or plan["environmentName"] != environment_name or plan["environmentId"].casefold() != environment_id.casefold()
             or plan.get("indexEnvironmentName") != index_environment_name
             or str(plan.get("indexEnvironmentId", "")).casefold() != index_environment_id.casefold()
-            or plan["registryServer"] != "acr" + stem.replace("-", "") + ".azurecr.io"):
+            or plan["registryServer"] != registry_name(stem) + ".azurecr.io"):
         raise ValueError("Audit workloads do not identify the configured Azure resources")
     if (not isinstance(route_name, str) or not re.fullmatch(r"[a-z][a-z0-9]{2,62}", route_name)
             or not isinstance(backend_host, str) or not 4 <= len(backend_host) <= 63
             or backend_host != f"{route_name}.{plan['defaultDomain']}"
             or backend_host != outputs["gatewayPlan"]["auditBackendHost"]):
         raise ValueError("Audit HTTP route does not match the configured App Gateway backend")
-    expected = {"relayId": group_id + "/providers/Microsoft.App/containerApps/" + app_name,
-                "indexJobId": group_id + "/providers/Microsoft.App/jobs/" + job_name,
-                "backendRouteId": f"{environment_id}/httpRouteConfigs/{route_name}"}
+    relay_targets = {"relayId": group_id + "/providers/Microsoft.App/containerApps/" + app_name,
+                     "backendRouteId": f"{environment_id}/httpRouteConfigs/{route_name}"}
+    index_targets = {"indexJobId": index_group_id + "/providers/Microsoft.App/jobs/" + job_name}
+
+    # 各配備の入力と配備名を分け、片方だけの変更で他方を更新しない。
+    common = ("location", "registryServer", "pullIdentityId", "eventHubName")
+    relay_plan = {key: plan[key] for key in (*common, "environmentName", "environmentId", "appName", "tags",
+                                            "relay", "capacity", "apimGatewayHost", "eventHubHost", "backendRouteName")}
+    index_plan = {key: plan[key] for key in (*common, "indexEnvironmentId", "jobName", "indexTags", "indexer",
+                                            "storageUrl", "eventHubNamespace", "replayDays")}
 
     relay = _build_image(config, outputs, transport, save_json, workspace, repository, "relay")
     index = _build_image(config, outputs, transport, save_json, workspace, repository, "processor")
     if any(not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in (relay, index)):
         raise ValueError("Audit workloads require immutable image digests")
-    template = run(["az", "bicep", "build", "--file",
-                    str(Path(repository) / "infra/modules/audit/workloads.bicep"), "--stdout"])
-    settings = dict(plan=plan, relayDigest=relay, indexDigest=index)
+    modules = Path(repository) / "infra/modules/audit"
+    relay_template = run(["az", "bicep", "build", "--file", str(modules / "workloads.bicep"), "--stdout"])
+    index_template = run(["az", "bicep", "build", "--file", str(modules / "index-job.bicep"), "--stdout"])
+    _deploy_workload(transport, group_id, relay_template, {"plan": relay_plan, "relayDigest": relay},
+                     {**relay_targets, "backendHost": backend_host}, sleep=sleep, monotonic=monotonic)
+    _deploy_workload(transport, index_group_id, index_template, {"plan": index_plan, "indexDigest": index},
+                     index_targets, sleep=sleep, monotonic=monotonic)
+    return {**bootstrap, "relayDigest": relay, "indexDigest": index, **relay_targets, **index_targets}
+
+
+def _deploy_workload(transport, group_id, template, settings, expected, *, sleep, monotonic):
     fingerprint = hashlib.sha256(json.dumps([template, settings], sort_keys=True).encode()).hexdigest()[:16]
     identifier = group_id + "/providers/Microsoft.Resources/deployments/payload-audit-" + fingerprint
     path = identifier + "?api-version=" + ARM_API
@@ -168,9 +194,9 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
         if state == "Succeeded":
             deployed = properties.get("outputs", {})
             if any(str(deployed.get(key, {}).get("value", "")).casefold() != value.casefold()
-                   for key, value in {**expected, "backendHost": backend_host}.items()):
+                   for key, value in expected.items()):
                 raise ValueError("Deployed audit workloads differ from the selected environment")
-            return {**bootstrap, "relayDigest": relay, "indexDigest": index, **expected}
+            return
         if state in ("Failed", "Canceled"):
             raise ValueError("Audit workload deployment failed")
         sleep(min(5, max(0, deadline - monotonic())))

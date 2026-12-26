@@ -221,6 +221,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `nsg-<stem>-management` | 管理VMサブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-portal` | PortalサブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-broker` | BrokerサブネットのNSG | `rg-<stem>-nw` |
+| `nsg-<stem>-mail` | 通知メール送信用のNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-acme` | 公開TLS証明書サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-index` | 監査索引サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-relay` | 本文監査中継サブネットのNSG | `rg-<stem>-nw` |
@@ -231,6 +232,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `rt-<stem>-management` | 管理VMサブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-portal` | Portalサブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-broker` | Brokerサブネットのルートテーブル | `rg-<stem>-nw` |
+| `rt-<stem>-mail` | 通知メール送信用のルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-acme` | 公開TLS証明書サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-index` | 監査索引サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-relay` | 本文監査中継サブネットのルートテーブル | `rg-<stem>-nw` |
@@ -249,26 +251,27 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `afwp-<stem>` | Azure Firewallの通信ポリシー | `rg-<stem>-nw` |
 | `rcg-acme` | 公開TLS証明書Job用のFirewallルールコレクショングループ | `rg-<stem>-nw` |
 | `rcg-relay-index` | 本文監査中継・索引用のFirewallルールコレクショングループ | `rg-<stem>-nw` |
-| `nat-<stem>-firewall-ca` | Firewall検査用CA Job専用NAT Gateway | `rg-<stem>-nw` |
+| `ng-<stem>-firewall-ca` | Firewall検査用CA Job専用NAT Gateway | `rg-<stem>-nw` |
 | `pip-<stem>-firewall-ca-egress` | Firewall検査用CA Jobの送信用Public IP | `rg-<stem>-nw` |
 | `pip-apim-<stem>-<apimInstanceId>-management` | APIMの管理用Public IP | `rg-<stem>-nw` |
-| `pe-<stem>-acr` | 非公開ACRへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-kv` | アプリ用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-kv-api` | APIM用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-certificate-blob` | 公開TLS証跡BlobへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-kv-tls` | 公開TLS証明書VaultへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-kv-rca` | Firewall検査用ルートCA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-kv-ica` | Firewall検査用中間CA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-sql` | 共有SQLサーバーへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-pii-receipts` | PII 検査記録用 Cosmos DB for NoSQL への Private Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-audit-event-hub` | 監査Event HubsへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-audit-platform-blob` | プラットフォーム監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-audit-foundry-blob` | Foundry監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-foundry-language` | 言語系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-foundry-audio` | 音声系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-foundry-creative` | 画像生成系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-foundry-workflow` | ワークフロー系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
-| `pe-<stem>-foundry-document` | Document IntelligenceへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-acr` | 非公開ACRへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-kv` | アプリ用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-kv-api` | APIM用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-certificate-blob` | 公開TLS証跡BlobへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-kv-tls` | 公開TLS証明書VaultへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-kv-rca` | Firewall検査用ルートCA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-kv-ica` | Firewall検査用中間CA VaultへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-sql` | 共有SQLサーバーへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-pii-receipts` | PII 検査記録用 Cosmos DB for NoSQL への Private Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-audit-event-hub` | 監査Event HubsへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-audit-platform-blob` | プラットフォーム監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-audit-document-intelligence-blob` | Document Intelligence監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-audit-foundry-<role>-<regionHash>-blob` | Foundry監査BlobへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-foundry-language` | 言語系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-foundry-audio` | 音声系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-foundry-creative` | 画像生成系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-foundry-workflow` | ワークフロー系FoundryへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-foundry-document` | Document IntelligenceへのPrivate Endpoint | `rg-<stem>-nw` |
 | `privatelink.azurecr.io` | ACR用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.blob.core.windows.net` | Storage Blob用Private DNS Zone | `rg-<stem>-nw` |
 | `privatelink.database.windows.net` | SQL用Private DNS Zone | `rg-<stem>-nw` |
@@ -281,7 +284,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `apim-<stem>-<apimInstanceId>.azure-api.net` | 内部APIM用Private DNS Zone | `rg-<stem>-nw` |
 | `<BrokerのACA既定ドメイン>` | Credential Broker用Private DNS Zone | `rg-<stem>-nw` |
 | `apim-<stem>-<apimInstanceId>` | 内部APIM | `rg-<stem>-svc` |
-| `acr<compact>` | 非公開コンテナーレジストリ | `rg-<stem>-svc` |
+| `cr<compact>app` | 非公開コンテナーレジストリ | `rg-<stem>-svc` |
 | `kv-<stem>-app` | アプリ用Key Vault | `rg-<stem>-svc` |
 | `kv-<stem>-api` | APIM用Key Vault | `rg-<stem>-svc` |
 | `kv-<stem>-tls` | 公開TLS証明書を保管するKey Vault | `rg-<stem>-svc` |
@@ -313,8 +316,9 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `caj-<stem>-psql` | Portalのスキーマ移行Job | `rg-<stem>-svc` |
 | `cae-<stem>-audit` | 本文監査中継のContainer Apps環境 | `rg-<stem>-svc` |
 | `ca-<stem>-audit` | 本文監査中継のApp | `rg-<stem>-svc` |
-| `cae-<stem>-audit-index` | 監査索引のContainer Apps環境 | `rg-<stem>-svc` |
-| `caj-<stem>-audit-index` | 監査索引Job | `rg-<stem>-svc` |
+| `cae-<stem>-audit-index` | 監査索引のContainer Apps環境 | `rg-<stem>-monitor` |
+| `caj-<stem>-history` | 開発用の監査履歴照合Job（個別に作成する場合） | `rg-<stem>-monitor` |
+| `caj-<stem>-audit-index`（31文字を超える場合は `caj-<stem>-index`） | 監査索引Job | `rg-<stem>-monitor` |
 | `cae-<stem>-certificate` | 公開TLS証明書JobのContainer Apps環境 | `rg-<stem>-svc` |
 | `caj-<stem>-tls` | 公開TLS証明書Job | `rg-<stem>-svc` |
 | `cae-<stem>-firewall-ca` | Firewall検査用CAのContainer Apps環境 | `rg-<stem>-svc` |
@@ -322,7 +326,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `caj-<stem>-ca-scheduler` | Firewall検査用CAの更新スケジュールJob | `rg-<stem>-svc` |
 | `caj-<stem>-ca-issuer` | Firewall検査用中間CAの発行Job | `rg-<stem>-svc` |
 | `caj-<stem>-ca-applier` | Firewall検査用中間CAの適用Job | `rg-<stem>-svc` |
-| `ehns-<stem>-audit` | 本文監査のEvent Hubs名前空間 | `rg-<stem>-monitor` |
+| `evhns-<stem>-audit` | 本文監査のEvent Hubs名前空間 | `rg-<stem>-monitor` |
 | `payload-audit` | 本文監査用Event Hub | `rg-<stem>-monitor` |
 | `st<compact>plat` | プラットフォーム監査Storage | `rg-<stem>-monitor` |
 | `st<compact><roleCode><regionHash>` | Foundryの用途別監査Storage。用途コードは`l`・`c`・`a`・`w`。 | `rg-<stem>-monitor` |
@@ -330,20 +334,22 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `gateway-audit-payload` | 本文監査のCapture着信先Blobコンテナー | `rg-<stem>-monitor` |
 | `gateway-audit-index` | 本文監査の索引Blobコンテナー | `rg-<stem>-monitor` |
 | `gateway-audit-state` | 監査索引処理のチェックポイント用Blobコンテナー | `rg-<stem>-monitor` |
-| `id-<stem>-audit-capture` | Event Hubs Capture用マネージドID | `rg-<stem>-monitor` |
-| `law-<stem>` | Log Analyticsワークスペース | `rg-<stem>-monitor` |
+| `id-<stem>-audit-capture` | Event Hubs Capture用マネージドID | `rg-<stem>-id` |
+| `log-<stem>` | Log Analyticsワークスペース | `rg-<stem>-monitor` |
 | `appi-<stem>` | Application Insights | `rg-<stem>-monitor` |
 | `dcr-<stem>-windows` | Windowsイベントと性能値のデータ収集ルール | `rg-<stem>-monitor` |
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
 | `email-<stem>-<suffix>` | 通知専用の Email Communication Services | `rg-<stem>-monitor` |
 | `acs-<stem>-<suffix>` | 通知専用の Azure Communication Services | `rg-<stem>-monitor` |
-| `job-<stem>-notify` | 定期監視、通知の判定と登録 | `rg-<stem>-svc` |
-| `job-<stem>-watch` | 通知基盤の死活監視 | `rg-<stem>-svc` |
-| `job-<stem>-mail` | 通知メールの送信 | `rg-<stem>-svc` |
-| `id-<stem>-notify` | 監視ジョブ用マネージドID | `rg-<stem>-monitor` |
-| `id-<stem>-notify-send` | 送信・死活監視ジョブのマネージドID | `rg-<stem>-monitor` |
-| `id-<stem>-notify-pull` | 監視ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
-| `id-<stem>-mail-pull` | 送信・死活監視ジョブのイメージ取得用マネージドID | `rg-<stem>-svc` |
+| `cae-<stem>-mail` | 通知メール送信と死活監視の専用環境 | `rg-<stem>-monitor` |
+| `notifications`、`notification-outbox` | 証明書用Storage内の通知状態と送信待ちのBlobコンテナー | `rg-<stem>-svc` |
+| `caj-<stem>-notify` | 定期監視、通知の判定と登録 | `rg-<stem>-monitor` |
+| `caj-<stem>-watch` | 通知基盤の死活監視 | `rg-<stem>-monitor` |
+| `caj-<stem>-mail` | 通知メールの送信 | `rg-<stem>-monitor` |
+| `id-<stem>-notify` | 監視ジョブ用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-notify-send` | 送信・死活監視ジョブのマネージドID | `rg-<stem>-id` |
+| `id-<stem>-notify-pull` | 監視ジョブのイメージ取得用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-mail-pull` | 送信・死活監視ジョブのイメージ取得用マネージドID | `rg-<stem>-id` |
 | `export-<stem>-audit` | Log Analytics監査ログの長期保管向け転送設定 | `rg-<stem>-monitor` |
 | `id-<stem>-audit-relay` | 本文監査中継用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-audit-index` | 監査索引用マネージドID | `rg-<stem>-id` |
@@ -353,6 +359,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `id-<stem>-certificate` | App Gatewayの公開TLS証明書読み取り用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-tls-alert` | 公開TLS証明書の正常終了の記録用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-alert` | Firewall検査用CAの正常終了の記録用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-firewall-ca` | Firewall検査用CAのマネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-bootstrap` | Firewall検査用CAの初回発行用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-scheduler` | Firewall検査用CAの更新スケジュール用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-issuer` | Firewall検査用中間CAの発行用マネージドID | `rg-<stem>-id` |
@@ -384,6 +391,7 @@ Firewall検査用CAのJob名が31文字を超える場合は、該当名の `-ca
 | `bastion` | `AzureBastionSubnet` | この環境に配備する場合のAzure Bastion |
 | `portal` | `PortalSubnet` | PortalのApp・Job用ACA環境 |
 | `broker` | `CredentialBrokerSubnet` | Credential BrokerのApp・Job用ACA環境 |
+| `mail` | `NotificationSenderSubnet` | 通知メール送信・死活監視用ACA環境 |
 | `acme` | `CertificateJobSubnet` | 公開TLS証明書Job用ACA環境 |
 | `index` | `AuditIndexSubnet` | 監査索引Job用ACA環境 |
 | `relay` | `AuditRelaySubnet` | 本文監査中継用ACA環境 |

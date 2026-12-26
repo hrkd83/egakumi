@@ -23,7 +23,7 @@ param notificationMonitoringGroup string = ''
 module tlsVaultPe '../network/service-private-endpoint.bicep' = {
   name: '${stem}-public-tls-private-link'
   params: {
-    name: 'pe-${stem}-kv-tls'
+    name: 'pep-${stem}-kv-tls'
     location: location
     tags: tags
     subnetId: subnetIds.pep
@@ -35,7 +35,7 @@ module tlsVaultPe '../network/service-private-endpoint.bicep' = {
 module blobPe '../network/service-private-endpoint.bicep' = {
   name: '${stem}-certificate-blob-private-link'
   params: {
-    name: 'pe-${stem}-certificate-blob'
+    name: 'pep-${stem}-certificate-blob'
     location: location
     tags: tags
     subnetId: subnetIds.pep

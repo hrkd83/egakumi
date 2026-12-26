@@ -142,7 +142,7 @@ class MemoryTransport:
                 properties.update(defaultOutboundAccess=False,
                     networkSecurityGroup={'id': self.nw + 'networkSecurityGroups/nsg-' + self.stem + '-inspection'},
                     routeTable={'id': self.nw + 'routeTables/rt-' + self.stem + '-inspection'},
-                    natGateway={'id': self.nw + 'natGateways/nat-' + self.stem + '-firewall-ca'})
+                    natGateway={'id': self.nw + 'natGateways/ng-' + self.stem + '-firewall-ca'})
             elif key != 'firewall':
                 properties['networkSecurityGroup'] = {'id': self.nsg_id(key)}
             subnet_properties.append({'id': identity, 'name': identity.rsplit('/', 1)[-1], 'properties': properties})
@@ -189,7 +189,8 @@ class MemoryTransport:
         if has_audit:
             environments.extend([('relay', '-audit'), ('index', '-audit-index')])
         for key, suffix in environments:
-            self.add(svc+'Microsoft.App/managedEnvironments/cae-'+self.stem+suffix, 'Microsoft.App/managedEnvironments',
+            group = self.groups['monitor' if key in ('index', 'mail') else 'svc']
+            self.add(group+'/providers/Microsoft.App/managedEnvironments/cae-'+self.stem+suffix, 'Microsoft.App/managedEnvironments',
                      {'staticIp': self.bindings['ips'][key], 'publicNetworkAccess': 'Disabled', 'vnetConfiguration': {
                          'internal': True, 'infrastructureSubnetId': self.subnets[key]}})
         self.vm_id = self.groups['maint']+'/providers/Microsoft.Compute/virtualMachines/vm-'+self.stem+'-management'
@@ -207,7 +208,7 @@ class MemoryTransport:
                     'Microsoft.DocumentDB/databaseAccounts', ['Sql']),
                    ('keyVault', 'kv', svc + f'Microsoft.KeyVault/vaults/kv-{self.stem}-app', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
-                   ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/acr'+self.stem.replace('-', ''), 'Microsoft.ContainerRegistry/registries', ['registry']),
+                   ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/cr'+self.stem.replace('-', '')+'app', 'Microsoft.ContainerRegistry/registries', ['registry']),
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
                    ('auditPlatformBlob', 'audit-platform-blob', mon+'st'+self.stem.replace('-', '')+'plat', 'Microsoft.Storage/storageAccounts', ['blob']),
                    ('auditFoundryBlob', 'audit-document-intelligence-blob', mon + audit_storage_account_name(
@@ -218,7 +219,7 @@ class MemoryTransport:
         targets += tuple((key, archive['endpointSuffix'], mon + archive['name'], 'Microsoft.Storage/storageAccounts', ['blob'])
                          for key, archive in archives.items())
         if has_audit:
-            namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + self.stem + '-audit'
+            namespace = self.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/evhns-' + self.stem + '-audit'
             targets += (('auditEventHub', 'audit-event-hub', namespace, 'Microsoft.EventHub/namespaces', ['namespace']),)
         if has_mail and not has_ca:
             cert_storage = svc + 'Microsoft.Storage/storageAccounts/st' + self.stem.replace('-', '') + 'cert'
@@ -237,7 +238,7 @@ class MemoryTransport:
             self.add(target_id, kind, security, location=region)
             if key == DOCUMENT_ACCOUNT_KEY:
                 self.resources[target_id]['kind'] = 'FormRecognizer'
-            pe_id = self.nw+'privateEndpoints/pe-'+self.stem+'-'+suffix
+            pe_id = self.nw+'privateEndpoints/pep-'+self.stem+'-'+suffix
             nic_id = self.nw+'networkInterfaces/nic-'+suffix+'-synthetic'
             self.add(pe_id, 'Microsoft.Network/privateEndpoints', {'subnet': {'id': self.subnets['pep']},
                      'privateLinkServiceConnections': [{'properties': {'privateLinkServiceId': target_id, 'groupIds': group_ids,
@@ -398,7 +399,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         transport = MemoryTransport(config)
         nsg.verify_fixed_nsg_after_deployment(config, transport)
 
-        endpoint_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-kv-ica'
+        endpoint_id = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-kv-ica'
         connection = transport.resources[endpoint_id]['properties']['privateLinkServiceConnections'][0]['properties']
         connection['privateLinkServiceId'] = connection['privateLinkServiceId'].removesuffix('-ica') + '-tls'
         with self.assertRaisesRegex(nsg.FixedNsgError, 'service connection is unverified'):
@@ -433,14 +434,14 @@ class FixedNsgValidationTests(unittest.TestCase):
         transport = MemoryTransport(config)
         nsg.verify_fixed_nsg_after_deployment(config, transport)
         self.assertFalse(transport.mutations())
-        index = (transport.groups['svc'] + '/providers/Microsoft.App/managedEnvironments/cae-'
+        index = (transport.groups['monitor'] + '/providers/Microsoft.App/managedEnvironments/cae-'
                  + transport.stem + '-audit-index')
         index_network = transport.resources[index]['properties']['vnetConfiguration']
         index_network['infrastructureSubnetId'] = transport.subnets['relay']
         with self.assertRaisesRegex(nsg.FixedNsgError, 'ACA environment subnet differs'):
             nsg.verify_fixed_nsg_after_deployment(config, transport)
         index_network['infrastructureSubnetId'] = transport.subnets['index']
-        namespace = transport.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/ehns-' + transport.stem + '-audit'
+        namespace = transport.groups['monitor'] + '/providers/Microsoft.EventHub/namespaces/evhns-' + transport.stem + '-audit'
         transport.resources[namespace]['properties']['disableLocalAuth'] = False
         with self.assertRaisesRegex(nsg.FixedNsgError, 'Private Link and Entra authentication'):
             nsg.verify_fixed_nsg_after_deployment(config, transport)
@@ -458,7 +459,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         transport = MemoryTransport(self.config)
         for key, suffix, address in (('auditPlatformBlob', 'audit-platform-blob', '10.70.1.16'),
                                      ('auditFoundryBlob', 'audit-document-intelligence-blob', '10.70.1.17')):
-            pe_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + suffix
+            pe_id = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-' + suffix
             nic_id = transport.nw + 'networkInterfaces/nic-' + suffix + '-additional'
             transport.resources[pe_id]['properties']['networkInterfaces'].append({'id': nic_id})
             transport.add(nic_id, 'Microsoft.Network/networkInterfaces', {
@@ -492,7 +493,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
         archive = next(item for item in foundry_audit_collectors(self.config) if item['role'] == 'audio')
         account = transport.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/' + archive['name']
-        endpoint = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + archive['endpointSuffix']
+        endpoint = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-' + archive['endpointSuffix']
         nic = transport.nw + 'networkInterfaces/nic-regional-audit-synthetic'
         subnet = transport.subnets['pep']
         address = str(ip_network(self.config['network']['subnetPrefixes']['pep'])[63])
@@ -518,7 +519,7 @@ class FixedNsgValidationTests(unittest.TestCase):
     def test_audit_blob_foreign_or_incomplete_endpoint_stops_before_mutation(self):
         for change in ('target', 'group', 'approval', 'subnet', 'backlink', 'duplicate-ip', 'foreign-rg', 'missing-pe'):
             transport = MemoryTransport(self.config)
-            pe_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-audit-document-intelligence-blob'
+            pe_id = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-audit-document-intelligence-blob'
             nic_id = transport.nw + 'networkInterfaces/nic-audit-document-intelligence-blob-synthetic'
             endpoint = transport.resources[pe_id]['properties']
             connection = endpoint['privateLinkServiceConnections'][0]['properties']
@@ -537,7 +538,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_long_azure_generated_nic_name_must_match_the_owning_endpoint(self):
         transport = MemoryTransport(self.config)
-        endpoint_name = f'pe-{transport.stem}-audit-document-intelligence-blob'
+        endpoint_name = f'pep-{transport.stem}-audit-document-intelligence-blob'
         endpoint_id = transport.nw + 'privateEndpoints/' + endpoint_name
         interfaces = transport.resources[endpoint_id]['properties']['networkInterfaces']
         original_nic = transport.resources.pop(interfaces[0]['id'])
@@ -589,7 +590,7 @@ class FixedNsgValidationTests(unittest.TestCase):
 
     def test_pending_audit_phase_cannot_ignore_a_rule_whose_binding_is_missing(self):
         transport = MemoryTransport(self.config)
-        transport.resources.pop(transport.nw + 'privateEndpoints/pe-' + transport.stem + '-audit-platform-blob')
+        transport.resources.pop(transport.nw + 'privateEndpoints/pep-' + transport.stem + '-audit-platform-blob')
         with self.assertRaises(nsg.FixedNsgError):
             nsg.verify_fixed_nsg_before_deployment(self.config, transport)
         self.assertFalse(transport.mutations())
@@ -618,7 +619,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         for change in ('target', 'backlink', 'subnet', 'ownership', 'firewall-nsg'):
             transport = MemoryTransport(self.config)
             if change=='target':
-                pe = transport.resources[transport.nw+'privateEndpoints/pe-test-fixture-foundry-language']
+                pe = transport.resources[transport.nw+'privateEndpoints/pep-test-fixture-foundry-language']
                 pe['properties']['privateLinkServiceConnections'][0]['properties']['privateLinkServiceId']='/synthetic/foreign-account'
             elif change=='backlink': transport.resources[transport.nw+'networkInterfaces/nic-foundry-language-synthetic']['properties']['privateEndpoint']['id']='/synthetic/foreign-pe'
             elif change=='subnet': transport.resources[transport.nic_id]['properties']['ipConfigurations'][0]['properties']['subnet']['id']=transport.subnets['apim']
@@ -682,7 +683,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         for change in ('required-pe', 'altered-tuple', 'later-drift'):
             transport, _ = self.partial_dynamic_build()
             if change == 'required-pe':
-                transport.resources.pop(transport.nw + 'privateEndpoints/pe-' + transport.stem + '-foundry-language')
+                transport.resources.pop(transport.nw + 'privateEndpoints/pep-' + transport.stem + '-foundry-language')
             elif change == 'altered-tuple':
                 child = next(child for child in transport.resources[transport.nsg_id('management')]['properties']['securityRules']
                              if child['name'] == 'allow-foundry-https-egress')
@@ -722,7 +723,7 @@ class FixedNsgValidationTests(unittest.TestCase):
                 and not (group == 'portal' and rule['name'] in PORTAL_TERMINAL_STAGE_RULES)]
         endpoints = {}
         for suffix in ('audit-platform-blob', 'audit-document-intelligence-blob'):
-            identity = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-' + suffix
+            identity = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-' + suffix
             endpoints[identity] = transport.resources.pop(identity)
 
         nsg.verify_fixed_nsg_before_deployment(self.config, transport)
@@ -916,7 +917,7 @@ class FixedNsgValidationTests(unittest.TestCase):
         nsg.verify_fixed_nsg_after_deployment(self.config, transport)
         for suffix in AI_ACCOUNT_SUFFIXES.values():
             with self.subTest(suffix=suffix):
-                endpoint_id = transport.nw + 'privateEndpoints/pe-' + transport.stem + '-foundry' + suffix
+                endpoint_id = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-foundry' + suffix
                 endpoint = transport.resources.pop(endpoint_id)
                 with self.assertRaises(nsg.FixedNsgError):
                     nsg.verify_fixed_nsg_before_deployment(self.config, transport)

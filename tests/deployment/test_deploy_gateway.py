@@ -49,7 +49,7 @@ def fixture():
         'brokerEnvironmentDomain': 'synthetic-broker.fixture.' + 'azurecontainerapps.io',
         'brokerSubnetId': '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + groups['nw']
                           + '/providers/Microsoft.Network/virtualNetworks/vnet-' + stem + '/subnets/CredentialBrokerSubnet',
-        'registryName': 'acr' + stem.replace('-', ''),
+        'registryName': 'cr' + stem.replace('-', '') + 'app',
     }
     host = config['gateway']['publicHostName']
     state['outputs'].setdefault('ingressSecrets', {}).update(enabled=True, l7IngressEnabled=True, publicHostName=host)

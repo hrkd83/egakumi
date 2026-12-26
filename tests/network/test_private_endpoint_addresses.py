@@ -39,7 +39,7 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             with self.subTest(reader=reader_name):
                 reader = service_readers[reader_name]
                 endpoint_id = ("resourceId('Microsoft.Network/privateEndpoints', "
-                               f"format('pe-{{0}}-{suffix}', parameters('resourcePrefix')))")
+                               f"format('pep-{{0}}-{suffix}', parameters('resourcePrefix')))")
                 self.assertEqual(reader["dependsOn"], [f"[{endpoint_id}]"])
                 value = reader["properties"]["parameters"]["privateEndpointNicIds"]["value"]
                 self.assertIn(f"reference({endpoint_id}, '2024-05-01').networkInterfaces", value)
@@ -118,12 +118,12 @@ class PrivateEndpointAddressTests(unittest.TestCase):
                                        ('foundry-workflow', 'foundryWorkflow', foundry_zones),
                                        ('foundry-document', 'documentIntelligence', cognitive_zone)):
             with self.subTest(account=account):
-                key = f"format('pe-{{0}}-{suffix}',"
+                key = f"format('pep-{{0}}-{suffix}',"
                 endpoint, = [resource for resource in template['resources']
                              if resource['type'] == 'Microsoft.Network/privateEndpoints'
                              and key in resource['name']]
                 self.assertEqual(endpoint['properties']['customNetworkInterfaceName'],
-                                 f"[format('pe-{{0}}-{suffix}-nic', parameters('resourcePrefix'))]")
+                                 f"[format('pep-{{0}}-{suffix}-nic', parameters('resourcePrefix'))]")
                 connection, = endpoint['properties']['privateLinkServiceConnections']
                 self.assertEqual(connection['properties'], {
                     'privateLinkServiceId': f"[parameters('serviceResourceIds').{account}]",
@@ -140,7 +140,7 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             ('kv-api', "[parameters('serviceResourceIds').apimVault]"),
         )
         for suffix, target in bindings:
-            key = f"format('pe-{{0}}-{suffix}',"
+            key = f"format('pep-{{0}}-{suffix}',"
             endpoint, = [resource for resource in resources if resource['type'] == 'Microsoft.Network/privateEndpoints'
                          and key in resource['name']]
             connection, = endpoint['properties']['privateLinkServiceConnections']

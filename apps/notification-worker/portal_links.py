@@ -31,8 +31,8 @@ def links(targets, message):
     def resource(label, identifier):
         return label, PORTAL + "#resource" + identifier + "/overview"
 
-    def app(label, name, app_type="jobs"):
-        group = targets["certificateEnvironment"].rsplit("/", 4)[0]
+    def app(label, name, app_type="jobs", *, group_source="certificateEnvironment"):
+        group = targets[group_source].rsplit("/", 4)[0]
         return resource(label, f"{group}/providers/Microsoft.App/{app_type}/{name}")
 
     kind = message["kind"]
@@ -77,7 +77,7 @@ def links(targets, message):
     if code in ("payload-capture-failed", "capture-progress") and targets["payloadEventHub"]:
         return [resource("Event Hubs", targets["payloadEventHub"])]
     if code == "index" and targets["payloadIndexJobName"]:
-        return [app("監査索引ジョブ", targets["payloadIndexJobName"])]
+        return [app("監査索引ジョブ", targets["payloadIndexJobName"], group_source="workspace")]
     if (code.startswith("loss") or code == "audit-gap") and targets["payloadAppName"]:
         return [app("監査中継アプリ", targets["payloadAppName"], "containerApps")]
     return [workspace]

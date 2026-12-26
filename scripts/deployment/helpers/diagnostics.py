@@ -5,6 +5,7 @@ import copy
 import re
 
 from .apim_naming import apim_name
+from .registry_naming import registry_name
 from .foundry_accounts import DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_SUFFIXES, ai_account_location, ai_account_name
 from .log_privacy import PRIVACY, audit_storage_account_name, foundry_audit_collector, foundry_audit_collectors
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
@@ -185,7 +186,7 @@ def canonical_settings(config, phase, preserve_collection=False):
     groups, location = config["resourceGroupNames"], config["location"]
     base = f"/subscriptions/{subscription}"
     resource = lambda group, provider, name: f"{base}/resourceGroups/{groups[group]}/providers/{provider}/{name}"
-    workspace = resource("monitor", "Microsoft.OperationalInsights/workspaces", "law-" + stem)
+    workspace = resource("monitor", "Microsoft.OperationalInsights/workspaces", "log-" + stem)
     settings = {}
 
     def add(key, parent, provider, version, name, *, logs=None, metrics=None, storage=None, dedicated=False, owner=None, owner_type=None, owner_version=None, region=location):
@@ -277,7 +278,7 @@ def canonical_settings(config, phase, preserve_collection=False):
     add("certificate-blob-logs", certificate_storage + "/blobServices/default", "Microsoft.Storage/storageAccounts/blobServices",
         "2025-01-01", "core-audit", logs=BLOB_LOGS, storage=platform_storage, dedicated=True, owner=certificate_storage,
         owner_type="Microsoft.Storage/storageAccounts")
-    registry = resource("svc", "Microsoft.ContainerRegistry/registries", "acr" + stem.replace("-", ""))
+    registry = resource("svc", "Microsoft.ContainerRegistry/registries", registry_name(stem))
     add("acr-logs", registry, "Microsoft.ContainerRegistry/registries", "2025-11-01", "core-audit",
         logs=["ContainerRegistryLoginEvents", "ContainerRegistryRepositoryEvents"], storage=platform_storage, dedicated=True)
     sql = resource("svc", "Microsoft.Sql/servers", "sql-" + stem)
@@ -326,13 +327,13 @@ def canonical_settings(config, phase, preserve_collection=False):
         add("audit-aca", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit"),
             "Microsoft.App/managedEnvironments", "2025-07-01", "gateway-audit",
             logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
-        add("audit-index-aca", resource("svc", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit-index"),
+        add("audit-index-aca", resource("monitor", "Microsoft.App/managedEnvironments", "cae-" + stem + "-audit-index"),
             "Microsoft.App/managedEnvironments", "2025-07-01", "gateway-audit",
             logs=["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
         event_categories = ["ArchiveLogs", "OperationalLogs", "DiagnosticErrorLogs", "EventHubVNetConnectionEvent"]
         if config.get("capacityProfile") in ("prod", "stg"):
             event_categories.append("RuntimeAuditLogs")
-        add("audit-event-hubs", resource("monitor", "Microsoft.EventHub/namespaces", "ehns-" + stem + "-audit"),
+        add("audit-event-hubs", resource("monitor", "Microsoft.EventHub/namespaces", "evhns-" + stem + "-audit"),
             "Microsoft.EventHub/namespaces", "2024-01-01", "gateway-audit",
             logs=event_categories, metrics=["AllMetrics"], dedicated=True)
     add("activity", base, "Microsoft.Resources/subscriptions", "2022-12-01", f"diag-{stem}-activity", logs=["Administrative", "ServiceHealth", "ResourceHealth", "Alert", "Autoscale", "Security", "Recommendation", "Policy"], storage=platform_storage)

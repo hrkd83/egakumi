@@ -18,6 +18,7 @@ from ..arm_response import DeploymentError, require_success, same_azure_location
 from .configuration import load_ssh_public_key
 from .paths import REPOSITORY, local_paths, private_parent
 from .private_permissions import protect_new_path
+from .registry_naming import registry_name
 from .subnet_names import subnet_resource_id
 from .tags import resource_tags
 
@@ -140,10 +141,10 @@ class Worker:
 
     @property
     def scope(self):
-        stem = self.config['resourceStem'].replace('-', '')
         if self.purpose == RECEIPT:
+            stem = self.config['resourceStem'].replace('-', '')
             return _group(self.config, 'svc') + f'/providers/Microsoft.Storage/storageAccounts/st{stem}cert/blobServices/default/containers/certificate-jobs'
-        return _group(self.config, 'svc') + '/providers/Microsoft.ContainerRegistry/registries/acr' + stem
+        return _group(self.config, 'svc') + '/providers/Microsoft.ContainerRegistry/registries/' + registry_name(self.config['resourceStem'])
 
     @property
     def role_id(self):

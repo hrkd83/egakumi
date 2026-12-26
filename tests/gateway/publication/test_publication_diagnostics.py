@@ -48,7 +48,7 @@ class PublicationDiagnosticTests(unittest.TestCase):
         base = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-test-fixture-"
         self.apim_id = base + "svc/providers/Microsoft.ApiManagement/service/apim-test-fixture"
         self.resource_id = self.apim_id + "/providers/Microsoft.Insights/diagnosticSettings/core-audit"
-        self.workspace_id = base + "monitor/providers/Microsoft.OperationalInsights/workspaces/law-test-fixture"
+        self.workspace_id = base + "monitor/providers/Microsoft.OperationalInsights/workspaces/log-test-fixture"
         self.storage_id = base + "monitor/providers/Microsoft.Storage/storageAccounts/sttestfixtureplat"
         self.state = {"outputs": {
             "monitoring": {"workspaceId": self.workspace_id},

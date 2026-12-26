@@ -94,7 +94,7 @@ Graphの通常の権限不足と、条件付きアクセスの追加認証要求
 | 共通SQL・credentials DB | `sql-<stem>`・`sqldb-<stem>-credentials` / `-svc` |
 | Broker・初期化用ID | `id-<stem>-credential-broker`・`id-<stem>-credential-schema` / `-id` |
 | SQL初期化・定期照合ジョブ | `caj-<stem>-schema`・`caj-<stem>-recon` / `-svc` |
-| SQL Private Endpoint | `pe-<stem>-sql` / `-nw` |
+| SQL Private Endpoint | `pep-<stem>-sql` / `-nw` |
 
 SQLはサービス管理TDE、Entra専用認証、Private Endpointを使い、公開アクセスを無効とする。Broker DBは全プロファイルでゾーン冗長構成とGeoバックアップを使い、PITRの保持は35日。保管枠96,000件は同時性能の保証ではなく、SQL・CM・APIMの負荷試験で性能を確認する。 [環境別のBroker DB容量](../configuration/capacity/azure-sql.md)
 

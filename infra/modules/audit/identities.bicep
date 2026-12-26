@@ -22,6 +22,17 @@ resource pull 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   tags: tags
 }
 
+resource capture 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-${stem}-audit-capture'
+  location: location
+  tags: tags
+}
+
+output captureIdentity object = {
+  id: capture.id
+  principalId: capture.properties.principalId
+}
+
 output identities object = {
   relay: { id: relay.id, clientId: relay.properties.clientId, principalId: relay.properties.principalId }
   indexer: { id: indexer.id, clientId: indexer.properties.clientId, principalId: indexer.properties.principalId }

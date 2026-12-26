@@ -7,6 +7,9 @@ param tags object
 param profile string
 param portalResources object
 param serviceGroupName string
+param monitorPrincipalId string
+param senderIdentity object
+param pullIdentity object
 param storageAccountName string
 param registryName string
 param senderSubnetId string
@@ -25,12 +28,8 @@ resource acs 'Microsoft.Communication/communicationServices@2026-03-18' existing
   name: 'acs-${stem}-${suffix}'
 }
 
-resource monitor 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
-  name: 'id-${stem}-notify'
-}
-
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: 'law-${stem}'
+  name: 'log-${stem}'
 }
 
 // 手入力の URL は受け付けず、ARM で確認した専用 ACS のホスト名だけを使う。
@@ -47,16 +46,10 @@ var approved = [
   startsWith(domainName, 'alerts.')
   toLower(senderSubnetId) == toLower(expectedSubnet)
   serviceGroupName == 'rg-${stem}-svc'
-  registryName == 'acr${replace(stem, '-', '')}'
+  registryName == 'cr${replace(stem, '-', '')}app'
   storageAccountName == 'st${replace(stem, '-', '')}cert'
 ]
 var host = contains(approved, false) ? fail('Verify the dedicated mail service, linked domain, authentication and routing.') : observedHost
-
-resource sender 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-notify-send'
-  location: location
-  tags: tags
-}
 
 // write はサービス自体の設定変更も許す。検証済みの通知専用 ACS 1 件だけに割り当てる。
 resource emailRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
@@ -76,41 +69,48 @@ resource emailRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
 }
 resource emailGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: acs
-  name: guid(acs.id, sender.id, emailRole.id)
+  name: guid(acs.id, senderIdentity.id, emailRole.id)
   properties: {
-    principalId: contains(approved, false) ? fail('Verify the dedicated mail service before granting access.') : sender.properties.principalId
+    principalId: contains(approved, false) ? fail('Verify the dedicated mail service before granting access.') : senderIdentity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: emailRole.id
   }
 }
 
+module outbox 'notification-outbox.bicep' = {
+  scope: resourceGroup(serviceGroupName)
+  name: '${stem}-notification-outbox'
+  params: {
+    storageAccountName: storageAccountName
+    registryName: registryName
+    monitorPrincipalId: monitorPrincipalId
+    senderPrincipalId: senderIdentity.principalId
+    pullIdentity: pullIdentity
+    holdDelivery: settings.holdDelivery
+  }
+  dependsOn: [emailGrant]
+}
+
 module delivery 'notification-sender-job.bicep' = {
   name: '${stem}-notification-sender-job'
-  scope: resourceGroup(serviceGroupName)
   params: {
     stem: stem
     location: location
-    tags: union(tags, { module: 'svc' })
+    tags: tags
     profile: profile
     portalResources: portalResources
-    storageAccountName: storageAccountName
-    registryName: registryName
+    queueUrl: outbox.outputs.queueUrl
+    registryServer: outbox.outputs.registryServer
     senderSubnetId: senderSubnetId
     workspaceId: workspace.id
-    senderIdentity: {
-      id: sender.id
-      clientId: sender.properties.clientId
-      principalId: sender.properties.principalId
-    }
-    monitorPrincipalId: monitor.properties.principalId
-    holdDelivery: settings.holdDelivery
+    senderIdentity: senderIdentity
+    pullIdentityId: pullIdentity.id
     acsHost: host
     domainName: domainName
     senderUsername: settings.?senderUsername ?? 'DoNotReply'
     recipientsJson: !empty(contact.operatorEmailAddresses) ? string(contact.operatorEmailAddresses) : fail('Provide approved notification recipients.')
     imageDigest: settings.imageDigest
   }
-  dependsOn: [emailGrant]
 }
 
 // ACS が停止した場合も送信・死活確認の異常は Azure Monitor 上に残す。

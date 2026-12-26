@@ -19,6 +19,7 @@ from .helpers.configuration import build_bicep_configuration
 from .helpers.diagnostics import DiagnosticPreservationError, ensure_firewall_ca_logs
 from .helpers.key_vault_naming import intermediate_ca_vault_name, root_ca_vault_name
 from .helpers.portal_gateway import gateway_id
+from .helpers.registry_naming import registry_name
 from .helpers.subnet_names import subnet_resource_id
 from .helpers.tags import resource_tags
 from .helpers.waf_names import POLICY_KEYS, policy_id
@@ -195,9 +196,9 @@ class FirewallCa:
     def _shared_arguments(self, dependencies):
         stem = self.stem.replace("-", "")
         expected = {
-            "certificateRegistryId": self.group_id + "/providers/Microsoft.ContainerRegistry/registries/acr" + stem,
+            "certificateRegistryId": self.group_id + "/providers/Microsoft.ContainerRegistry/registries/" + registry_name(self.stem),
             "certificateStorageAccountId": self.group_id + "/providers/Microsoft.Storage/storageAccounts/st" + stem + "cert",
-            "logAnalyticsResourceId": self.monitor + "/providers/Microsoft.OperationalInsights/workspaces/law-" + self.stem,
+            "logAnalyticsResourceId": self.monitor + "/providers/Microsoft.OperationalInsights/workspaces/log-" + self.stem,
             "imagePullIdentityId": self.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + self.stem + "-cert-pull",
         }
         if any(not isinstance(dependencies.get(key), str) or dependencies[key].casefold() != identifier.casefold()

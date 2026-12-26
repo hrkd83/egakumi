@@ -11,10 +11,10 @@ var developmentHub = loadJsonContent('../../config/capacity/event-hubs.json').pr
 
 resource auditNamespace 'Microsoft.EventHub/namespaces@2024-01-01' existing = {
   scope: resourceGroup('rg-${stem}-monitor')
-  name: 'ehns-${stem}-audit'
+  name: 'evhns-${stem}-audit'
 }
 resource indexEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' existing = {
-  scope: resourceGroup('rg-${stem}-svc')
+  scope: resourceGroup('rg-${stem}-monitor')
   name: 'cae-${stem}-audit-index'
 }
 resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' existing = {

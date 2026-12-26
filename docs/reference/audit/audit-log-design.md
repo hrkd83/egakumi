@@ -21,7 +21,7 @@ App Gateway・Azure Firewall・APIM・Foundry・Document Intelligenceの標準�
 | Foundry audioの診断監査 | `collectFoundry-audio-<region>` | `foundryLocations.foundryAudio` |
 | Foundry workflowの診断監査 | `collectFoundry-workflow-<region>` | `foundryLocations.foundryWorkflow` |
 
-基盤用のStorage名は `st<compactStem>plat`。Document IntelligenceとFoundryの専用Storageは `st<compactStem><roleCode><regionHash>` とする。`compactStem` は環境名と製品名をつないでハイフンを除いた値を使う。`roleCode` は Document Intelligence が `d`、language が `l`、creative が `c`、audio が `a`、workflow が `w`。`regionHash` は収集元のリージョン識別子のSHA-256を16進数で表したときの先頭5文字を使う。Blob Private Endpointの名前は Document Intelligence が `pe-<stem>-audit-document-intelligence-blob`、Foundryが `pe-<stem>-audit-foundry-<role>-<regionHash>-blob`。用途とリージョンが同じ構築を繰り返すと同じStorage名を使う。 [Storageアカウントの命名規則](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftstorage)
+基盤用のStorage名は `st<compactStem>plat`。Document IntelligenceとFoundryの専用Storageは `st<compactStem><roleCode><regionHash>` とする。`compactStem` は環境名と製品名をつないでハイフンを除いた値を使う。`roleCode` は Document Intelligence が `d`、language が `l`、creative が `c`、audio が `a`、workflow が `w`。`regionHash` は収集元のリージョン識別子のSHA-256を16進数で表したときの先頭5文字を使う。Blob Private Endpointの名前は Document Intelligence が `pep-<stem>-audit-document-intelligence-blob`、Foundryが `pep-<stem>-audit-foundry-<role>-<regionHash>-blob`。用途とリージョンが同じ構築を繰り返すと同じStorage名を使う。 [Storageアカウントの命名規則](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resource-name-rules#microsoftstorage)
 
 Foundryの配置先を変更した場合は、対象用途の新しいリージョンの保管先へ新規ログを送る。Document Intelligenceの新規ログも専用Storageへ送る。従来の共有Storage（`st<compactStem>fndry`）や以前のリージョンにある記録は、各保管先で設定済みの保持条件に従って保全する。
 

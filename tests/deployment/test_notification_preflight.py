@@ -9,7 +9,7 @@ from tests.deployment.test_notification_cleanup import NotificationTransport, re
 STEM = "test-egakumi"
 STORAGE = "st" + STEM.replace("-", "") + "cert"
 BLOB = f"https://{STORAGE}.blob.core.windows.net/"
-TRIAL = BLOB + "notification-probe/queue.json"
+OTHER = BLOB + "other/queue.json"
 REGULAR = BLOB + "notification-outbox/queue.json"
 
 
@@ -19,15 +19,9 @@ def job(name, trigger, **settings):
             "template": {"containers": [{"name": name, "env": env}]}}
 
 
-def mail(probe=False, trigger="Manual", **changes):
-    settings = {"MODE": "send", "ENABLED": "true", "PROBE_ONLY": "true" if probe else "false",
-                "OUTBOX_URL": TRIAL if probe else REGULAR}
+def mail(trigger="Manual", **changes):
+    settings = {"MODE": "send", "ENABLED": "true", "OUTBOX_URL": REGULAR}
     return job("notification-sender", trigger, **{**settings, **changes})
-
-
-def registration(**changes):
-    settings = {"MODE": "probe", "ENABLED": "true", "OUTBOX_URL": TRIAL}
-    return job("notification-probe", "Manual", **{**settings, **changes})
 
 
 def monitor(mode, **changes):
@@ -58,75 +52,70 @@ class NotificationPreflightTests(unittest.TestCase):
         duplicate = mail()
         env = duplicate["template"]["containers"][0]["env"]
         env.append(env[0])
-        for existing in ({"probe": registration()}, {"mail": mail(True)}, {"notify": monitor(None)},
-                         {"notify": monitor("monitor", STATE_URL=TRIAL)},
-                         {"watch": mail(trigger="Schedule")}, {"mail": mail(OUTBOX_URL=TRIAL)},
+        for existing in ({"other": mail()}, {"mail": mail(MODE="watch")}, {"notify": monitor(None)},
+                         {"notify": monitor("monitor", STATE_URL=OTHER)},
+                         {"watch": mail(trigger="Schedule")}, {"mail": mail(OUTBOX_URL=OTHER)},
                          {"mail": mail(OUTBOX_URL=REGULAR + "?other")}, {"mail": mail(ENABLED="false")},
                          {"mail": mail(trigger="Event")}, {"mail": duplicate},
                          {"mail": {**mail(), "provisioningState": "Failed"}}):
             with self.subTest(existing=existing), self.assertRaises(gate.NotificationConflict):
                 gate.check_transition("live", existing, stem=STEM)
 
-    def test_live_checks_resource_ownership_and_completion_of_probe_cleanup(self):
+    def test_live_checks_resource_ownership_and_private_outbox(self):
         config = {"resourceStem": STEM, "subscriptionId": "<AZURE_SUBSCRIPTION_ID>",
-                  "resourceGroupNames": {"monitor": "monitor", "svc": "svc", "nw": "nw"},
+                  "resourceGroupNames": {"monitor": "monitor", "svc": "svc", "nw": "nw", "id": "id"},
                   "productName": "egakumi", "environmentName": "test", "location": "japaneast",
                   "monitoring": {"notificationSettings": {"phase": "live"}}}
-        svc, monitoring = (gate.cleanup._rg_id(config, role) for role in ("svc", "monitor"))
-        app = svc + "/providers/Microsoft.App/"
+        svc, identities = (gate.cleanup._rg_id(config, role) for role in ("svc", "id"))
+        app = gate.cleanup._rg_id(config, "monitor") + "/providers/Microsoft.App/"
         environment = app + "managedEnvironments/cae-test-egakumi-mail"
-        delivery = app + "jobs/job-test-egakumi-mail"
+        delivery = app + "jobs/caj-test-egakumi-mail"
         base = "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-egakumi-"
-        identity = monitoring + base + "notify-probe"
         storage = svc + "/providers/Microsoft.Storage/storageAccounts/sttestegakumicert/blobServices/default/containers/"
-        trial, normal = storage + "notification-probe", storage + "notification-outbox"
+        normal = storage + "notification-outbox"
         domain = "/domains/alerts.example.com"
         subnet = gate.cleanup.subnet_resource_id(config, "mail")
         checks = {key: {"status": "Verified"} for key in ("Domain", "SPF", "DKIM", "DKIM2")}
         resources = {
             environment: resource(environment, "Microsoft.App/managedEnvironments", {
-                "vnetConfiguration": {"infrastructureSubnetId": subnet}}, location=config["location"], module="svc"),
+                "vnetConfiguration": {"infrastructureSubnetId": subnet}}, location=config["location"], module="monitor"),
             delivery: resource(delivery, "Microsoft.App/jobs", {**mail(), "environmentId": environment},
-                               location=config["location"], module="svc"),
+                               location=config["location"], module="monitor"),
             domain: {"properties": {"verificationStates": checks}},
             normal: resource(normal, "Microsoft.Storage/storageAccounts/blobServices/containers", {"publicAccess": "None"}),
         }
         resources[delivery]["identity"] = {"type": "UserAssigned", "userAssignedIdentities": {
-            svc + base + "mail-pull": {}, monitoring + base + "notify-send": {},
+            identities + base + "mail-pull": {}, identities + base + "notify-send": {},
         }}
-        grants = "/providers/Microsoft.Authorization/roleAssignments"
-        unrelated = normal + grants + "/unrelated"
-        resources[unrelated] = {"id": unrelated, "properties": {"scope": normal}}
         with patch.object(gate.cleanup, "_notification_mail", return_value=["/communicationServices/fixture", domain]), \
                 patch.object(gate.diagnostics, "_read_setting", return_value=None):
             transport = NotificationTransport(resources)
             gate.verify(config, transport)
             self.assertEqual(transport.mutations(), [])
-            for case in ("probe-id", "probe-container", "grant", "access", "missing", "unreadable", "foreign-job",
-                         "foreign-environment", "subnet", "identity"):
+            for case in ("access", "missing", "unreadable", "foreign-job", "module", "foreign-environment", "subnet", "identity",
+                         "foreign-pull", "foreign-runtime"):
                 transport = NotificationTransport(resources)
                 current = transport.resources
-                if case == "probe-id":
-                    current[identity] = {"id": identity}
-                elif case == "probe-container":
-                    current[trial] = {"id": trial}
-                elif case == "grant":
-                    grant = trial + grants + "/probe"
-                    current[grant] = {"id": grant, "properties": {"scope": trial.upper()}}
-                elif case == "access":
+                if case == "access":
                     current[normal]["properties"]["publicAccess"] = "Blob"
                 elif case == "missing":
                     del current[normal]
                 elif case == "unreadable":
-                    transport.forced["GET", svc + grants] = 403
+                    transport.forced["GET", normal] = 403
                 elif case == "foreign-job":
                     current[delivery]["properties"]["environmentId"] += "-other"
+                elif case == "module":
+                    current[environment]["tags"]["module"] = "other"
                 elif case == "foreign-environment":
                     current[environment]["tags"]["azd-env-name"] = "other"
                 elif case == "subnet":
                     current[environment]["properties"]["vnetConfiguration"]["infrastructureSubnetId"] += "-other"
                 elif case == "identity":
                     current[delivery]["identity"]["userAssignedIdentities"].clear()
+                elif case in ("foreign-pull", "foreign-runtime"):
+                    assigned = current[delivery]["identity"]["userAssignedIdentities"]
+                    name = "mail-pull" if case == "foreign-pull" else "notify-send"
+                    assigned[svc + base + name] = assigned.pop(identities + base + name)
                 with self.subTest(case=case), self.assertRaises(gate.NotificationConflict):
                     gate.verify(config, transport)
                 self.assertEqual(transport.mutations(), [])

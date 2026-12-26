@@ -107,7 +107,7 @@ resource workerEgressIp 'Microsoft.Network/publicIPAddresses@2025-01-01' = {
 }
 
 resource workerNat 'Microsoft.Network/natGateways@2025-01-01' = {
-  name: 'nat-${resourceStem}-firewall-ca'
+  name: 'ng-${resourceStem}-firewall-ca'
   location: location
   tags: ownershipTags
   sku: { name: 'Standard' }

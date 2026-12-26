@@ -36,7 +36,7 @@ def fixture():
     base = '/subscriptions/' + config['subscriptionId']
     vm = base + '/resourceGroups/rg-test-sample-maint/providers/Microsoft.Compute/virtualMachines/vm-test-sample-management'
     state = {**{key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem')},
-             'outputs': {'portal': {'registryName': 'acrtestsample'}, 'managementVm': {'id': vm}}}
+             'outputs': {'portal': {'registryName': 'crtestsampleapp'}, 'managementVm': {'id': vm}}}
     return config, state
 
 
@@ -415,6 +415,11 @@ class PortalImageTests(unittest.TestCase):
                         actual = implementation.reusable_image(config, state, SOURCE_HASH, path, transport=transport)
                         self.assertEqual(actual, DIGEST if name == 'same' else None)
                         transport.request.assert_called_once_with('GET', targets['registryId'] + '?api-version=2025-11-01')
+                other = {**generation, 'resourceId': generation['resourceId'].rsplit('/', 1)[0] + '/crotherapp'}
+                path.write_text(json.dumps({**receipt, 'registryGeneration': other}))
+                transport = mock.Mock()
+                transport.request.return_value = response(registry(targets, generation['createdAt']))
+                self.assertIsNone(implementation.reusable_image(config, state, SOURCE_HASH, path, transport=transport))
                 path.write_text(json.dumps({key: value for key, value in receipt.items() if key != 'registryGeneration'}))
                 transport = mock.Mock()
                 self.assertIsNone(implementation.reusable_image(config, state, SOURCE_HASH, path, transport=transport))

@@ -81,7 +81,7 @@ module bootstrapIdentityDeployment './identities.bicep' = if (isBootstrap) {
   scope: resourceGroup(idResourceGroup)
   params: {
     location: location
-    ownershipTags: ownershipTags
+    ownershipTags: union(ownershipTags, { module: 'id' })
     identityNames: [bootstrapIdentityName]
   }
 }

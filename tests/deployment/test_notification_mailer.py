@@ -520,6 +520,12 @@ class SenderTests(unittest.TestCase):
                 self.assertNotIn("開発", content["subject"])
         self.sender.http.request.assert_not_called()
 
+    def test_audit_index_link_uses_the_monitoring_group(self):
+        content = self.sender.template.content(delivery.record(STAMP, "platform.index", [], "重大"))
+        path = "/resourceGroups/rg-qa-sample-monitor/providers/Microsoft.App/jobs/caj-qa-sample-audit-index/overview"
+        for part in ("html", "plainText"):
+            self.assertIn(path, content[part])
+
     def test_report_uses_the_observed_dates_and_optional_firewall_checks(self):
         fields = certificates.summarize(CHECK, {"tls": STAMP + 3600}, None, None, inspected=False)[1].fields
         targets = json.loads(self.env["NOTIFICATION_PORTAL_RESOURCES"])

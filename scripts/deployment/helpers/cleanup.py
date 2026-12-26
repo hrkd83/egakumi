@@ -36,7 +36,7 @@ from .log_privacy import audit_collector_containers, audit_storage_account_name,
 from .key_vault_naming import (
     apim_vault_name, application_vault_name, intermediate_ca_vault_name, public_tls_vault_name, root_ca_vault_name,
 )
-from .payload_audit import retention_is_released
+from .payload_audit import index_job_name, retention_is_released
 from .portal_resources import resource_names as portal_resource_names
 from .subnet_names import subnet_resource_id
 
@@ -1074,6 +1074,7 @@ def _portal_resource_owner(configuration: dict, targets: dict, kind: str, resour
         or str(resource.get("location", "")).replace(" ", "").casefold() != configuration["location"].casefold()
         or not isinstance(tags, Mapping) or tags.get("azd-product") != configuration["productName"]
         or tags.get("azd-env-name") != configuration["environmentName"]
+        or (targets.get('notification') and tags.get('module') != 'monitor')
         or (targets.get('purpose') is not None and tags.get('purpose') != targets['purpose'])):
         _error("portal-owner-mismatch", "PortalのID・名前・種類・region・所有タグが一致しません。", resource_id)
     properties = resource.get("properties")
@@ -1119,10 +1120,13 @@ def _application_infrastructure(configuration: dict, inventory: Any) -> list[dic
     code = 'application-infrastructure-state-mismatch'
     if not isinstance(inventory, list):
         _error(code, 'Container Appsの管理ネットワーク記録が配列ではありません。')
-    environment_prefix = (_rg_id(configuration, 'svc')
-                          + '/providers/Microsoft.App/managedEnvironments/cae-' + configuration['resourceStem'])
-    environments = {(environment_prefix + suffix).casefold(): environment_prefix + suffix
-                    for suffix in ('', '-certificate', '-broker', '-audit', '-audit-index', '-firewall-ca', '-mail')}
+    path = '/providers/Microsoft.App/managedEnvironments/cae-' + configuration['resourceStem']
+    service_prefix = _rg_id(configuration, 'svc') + path
+    environments = {(service_prefix + suffix).casefold(): service_prefix + suffix
+                    for suffix in ('', '-certificate', '-broker', '-audit', '-firewall-ca')}
+    monitor_prefix = _rg_id(configuration, 'monitor') + path
+    environments.update({(monitor_prefix + suffix).casefold(): monitor_prefix + suffix
+                         for suffix in ('-audit-index', '-mail')})
     own_groups = {_rg_id(configuration, kind).casefold() for kind in ('id', 'nw', 'monitor', 'svc', 'maint')}
     result, seen = [], {}
     for item in inventory:
@@ -1665,12 +1669,13 @@ def _delete_certificate_environment(configuration, targets, transport, *, max_ch
 def _audit_environment_preflight(configuration, state, transport, *, index=False):
     if 'relay' not in configuration['network']['subnetPrefixes']:
         return None
-    stem, svc = configuration['resourceStem'], _rg_id(configuration, 'svc')
+    stem = configuration['resourceStem']
+    group = _rg_id(configuration, 'monitor' if index else 'svc')
     suffix = '-audit-index' if index else '-audit'
-    workload = 'jobs/caj-' if index else 'containerApps/ca-'
+    workload = 'jobs/' + index_job_name(stem) if index else 'containerApps/ca-' + stem + suffix
     targets = {
-        'environmentId': svc + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
-        'childId': svc + '/providers/Microsoft.App/' + workload + stem + suffix,
+        'environmentId': group + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
+        'childId': group + '/providers/Microsoft.App/' + workload,
         'subnetId': subnet_resource_id(configuration, 'index' if index else 'relay'),
         'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
     }
@@ -1718,13 +1723,29 @@ def _notification_check(valid, identifier):
         _error('notification-resource-mismatch', '通知専用の配備先・所有範囲・権限を確認できないため撤去しません。', identifier)
 
 
+def _notification_jobs(configuration):
+    """通知ジョブは監視 RG。判定ジョブだけがサービス RG の証明書用環境を共用する。"""
+    stem = configuration['resourceStem']
+    provider = '/providers/Microsoft.App/'
+    monitor = _rg_id(configuration, 'monitor') + provider
+    name = 'managedEnvironments/cae-' + stem
+    certificate = _rg_id(configuration, 'svc') + provider + name + '-certificate'
+    mail = monitor + name + '-mail'
+    return {key: (monitor + 'jobs/caj-' + stem + '-' + key, environment)
+            for key, environment in (('notify', certificate), ('mail', mail), ('watch', mail))}
+
+
+def _notification_identity(configuration, suffix):
+    return (_rg_id(configuration, 'id') + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-'
+            + configuration['resourceStem'] + '-' + suffix)
+
+
 def _verify_notification_job(configuration, identifier, resource):
     """共用CAEで同名の別ジョブに入れ替わっていないか、実行・pull用の両IDを照合する。"""
     suffix = identifier.rsplit('-', 1)[-1]
-    base = '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-' + configuration['resourceStem']
-    runtime = {'notify': '-notify', 'probe': '-notify-probe', 'mail': '-notify-send', 'watch': '-notify-send'}[suffix]
-    pull = '-notify-pull' if suffix == 'notify' else '-mail-pull'
-    expected = [_rg_id(configuration, 'svc') + base + pull, _rg_id(configuration, 'monitor') + base + runtime]
+    _notification_check(suffix in ('notify', 'mail', 'watch') and resource['tags'].get('module') == 'monitor', identifier)
+    names = ('notify', 'notify-pull') if suffix == 'notify' else ('notify-send', 'mail-pull')
+    expected = [_notification_identity(configuration, name) for name in names]
     identity = resource.get('identity')
     assigned = identity.get('userAssignedIdentities') if isinstance(identity, Mapping) else None
     _notification_check(isinstance(assigned, Mapping) and identity.get('type') == 'UserAssigned'
@@ -1864,9 +1885,9 @@ def _notification_grant_targets(configuration, kind, acs):
     elif kind == 'billing-reader':
         yield monitor + '/providers/Microsoft.Insights/components/appi-' + stem, '', False
     elif kind == 'alert-reader':
-        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/law-' + stem, '', False
+        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/log-' + stem, '', False
     elif kind == 'metric-reader':
-        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/law-' + stem, '', False
+        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/log-' + stem, '', False
         yield network + '/providers/Microsoft.Network/applicationGateways/agw-' + stem, '', True
         yield network + '/providers/Microsoft.Network/azureFirewalls/afw-' + stem, '', True
         yield service + '/providers/Microsoft.ApiManagement/service/' + apim_name(configuration), '', True
@@ -1878,9 +1899,8 @@ def _notification_grant_targets(configuration, kind, acs):
         storage = service + '/providers/Microsoft.Storage/storageAccounts/st' + stem.replace('-', '') + 'cert'
         containers = storage + '/blobServices/default/containers/'
         yield containers + 'notifications', '', True
-        for key, producer in (('notification-probe', '-probe'), ('notification-outbox', '')):
-            yield containers + key, producer, True
-            yield containers + key, '-send', True
+        yield containers + 'notification-outbox', '', True
+        yield containers + 'notification-outbox', '-send', True
 
 
 def _notification_iam(configuration, transport, communication):
@@ -1917,14 +1937,13 @@ def _notification_iam(configuration, transport, communication):
         definitions[identifier] = aliases
         scopes.update(groups)
         for scope, ending, by_principal in _notification_grant_targets(configuration, kind, acs):
-            identity = (_rg_id(configuration, 'monitor') + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-'
-                        + configuration['resourceStem'] + '-notify' + ending)
+            identity = _notification_identity(configuration, 'notify' + ending)
             if identity not in identities:
                 target = _notification_read(transport, identity, 'identity')
                 identities[identity] = None
                 if target is not None:
                     properties = _notification_properties(configuration, identity,
-                        'Microsoft.ManagedIdentity/userAssignedIdentities', configuration['location'], target)
+                        'Microsoft.ManagedIdentity/userAssignedIdentities', configuration['location'], target, module='id')
                     principal = properties.get('principalId')
                     _notification_check(isinstance(principal, str) and re.fullmatch(
                         '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', principal), identity)
@@ -1952,19 +1971,18 @@ def _notification_iam(configuration, transport, communication):
 
 
 def _notification_preflight(configuration, state, transport):
-    """旧構成でも固定IDの残存は確認する。宛先を含むジョブ設定は結果へ出さない。"""
-    stem = configuration['resourceStem']
-    base = _rg_id(configuration, 'svc') + '/providers/Microsoft.App/'
+    """通知の固定IDと参照先を照合する。宛先を含むジョブ設定は結果へ出さない。"""
+    apps = _notification_jobs(configuration)
     shared = {
         'notification': True,
-        'environmentId': base + 'managedEnvironments/cae-' + stem + '-certificate',
-        'jobIds': [base + 'jobs/job-' + stem + suffix for suffix in ('-notify', '-probe')],
+        'environmentId': apps['notify'][1],
+        'jobIds': [apps['notify'][0]],
     }
     jobs = _certificate_job_resources(configuration, shared, transport)
     mail = {
         'notification': True,
-        'environmentId': base + 'managedEnvironments/cae-' + stem + '-mail',
-        'jobIds': [base + 'jobs/job-' + stem + suffix for suffix in ('-mail', '-watch')],
+        'environmentId': apps['mail'][1],
+        'jobIds': [apps[key][0] for key in ('mail', 'watch')],
         'subnetId': subnet_resource_id(configuration, 'mail'),
         'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
     }

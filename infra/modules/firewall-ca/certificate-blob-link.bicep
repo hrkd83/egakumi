@@ -15,7 +15,7 @@ resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
 module endpoint '../network/service-private-endpoint.bicep' = {
   name: '${stem}-ca-certificate-blob-private-link'
   params: {
-    name: 'pe-${stem}-certificate-blob'
+    name: 'pep-${stem}-certificate-blob'
     location: location
     tags: tags
     subnetId: subnetId

@@ -26,11 +26,11 @@ class NotificationImportTests(unittest.TestCase):
         }
         self.props = {"networkRuleBypassOptions": "None", "networkRuleBypassAllowedForTasks": False,
                       "publicNetworkAccess": "Disabled", "adminUserEnabled": False, "anonymousPullEnabled": False,
-                      "provisioningState": "Succeeded", "loginServer": "acrtestegakumi" + ".azurecr.io"}
+                      "provisioningState": "Succeeded", "loginServer": "crtestegakumiapp" + ".azurecr.io"}
         self.tags = {"azd-product": "egakumi", "azd-env-name": "test", "module": "svc"}
         self.props["creationDate"] = "2024-01-01T00:00:00Z"
         self.registry = ("/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-test-egakumi-svc"
-                         "/providers/Microsoft.ContainerRegistry/registries/acrtestegakumi")
+                         "/providers/Microsoft.ContainerRegistry/registries/crtestegakumiapp")
         self.ctx.verify_resource.return_value = {"id": self.registry, "tags": self.tags, "properties": self.props}
         self.run = self.enterContext(patch.object(cli, "run", side_effect=self.azure))
         self.fail_import = False

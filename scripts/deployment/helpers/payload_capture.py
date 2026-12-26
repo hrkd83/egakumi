@@ -12,6 +12,7 @@ from .capture_access import recover_capture_access, temporary_capture_access
 from .log_privacy import resource_ids
 from .payload_audit import has_capture_deployment_access, retention_is_released
 from .paths import REPOSITORY
+from .tags import managed_resource_tags
 
 ARM_API = "2022-09-01"
 EVENT_HUB_API = "2024-01-01"
@@ -160,8 +161,9 @@ def ensure_capture(config, outputs, transport, save_json, workspace, *, reposito
     stem = config["resourceStem"]
     storage = resource_ids(config)["storage"]
     archive = storage + "/blobServices/default/containers/gateway-audit-payload"
-    namespace = prefix + f"Microsoft.EventHub/namespaces/ehns-{stem}-audit"
-    identity = prefix + f"Microsoft.ManagedIdentity/userAssignedIdentities/id-{stem}-audit-capture"
+    namespace = prefix + f"Microsoft.EventHub/namespaces/evhns-{stem}-audit"
+    identity = (f"{subscription}/resourceGroups/{config['resourceGroupNames']['id']}"
+                f"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-{stem}-audit-capture")
     event_hub = namespace + "/eventhubs/payload-audit"
     required = {"eventHubId": event_hub, "eventHubNamespaceId": namespace,
                 "captureIdentityId": identity, "archiveContainerId": archive}
@@ -185,6 +187,9 @@ def ensure_capture(config, outputs, transport, save_json, workspace, *, reposito
 
     capture_principal = _object_id(bootstrap.get("capturePrincipalId"))
     capture_resource = _read(transport, identity, "2023-01-31")
+    identity_tags = capture_resource.get("tags") or {}
+    if any(identity_tags.get(key) != value for key, value in managed_resource_tags(config, "id").items()):
+        raise ValueError("The Capture managed identity ownership differs from the configured environment")
     if not _is_id(capture_resource.get("properties", {}).get("principalId"), capture_principal):
         raise ValueError("The Capture managed identity principal differs from the core deployment output")
     capture_role = bootstrap.get("captureWriteRoleAssignmentId", "")
@@ -210,7 +215,8 @@ def ensure_capture(config, outputs, transport, save_json, workspace, *, reposito
     if not _capture_matches(_read(transport, event_hub, EVENT_HUB_API, missing=True), storage, identity, capacity):
         template = run(["az", "bicep", "build", "--file",
                         str(Path(repository) / "infra/modules/audit/event-hub-capture.bicep"), "--stdout"])
-        settings = {"stem": stem, "storageAccountName": expected_storage_name, "capacity": capacity}
+        settings = {"stem": stem, "storageAccountName": expected_storage_name,
+                    "captureIdentityId": identity, "capacity": capacity}
 
         def check_access():
             return has_capture_deployment_access(config, storage_outputs, transport)

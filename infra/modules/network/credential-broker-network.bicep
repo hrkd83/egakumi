@@ -39,7 +39,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
   properties: { registrationEnabled: false, virtualNetwork: { id: vnetId } }
 }
 resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${stem}-sql'
+  name: 'pep-${stem}-sql'
   location: location
   tags: tags
   properties: {

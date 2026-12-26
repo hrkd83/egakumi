@@ -57,7 +57,7 @@ class CertificateJobTests(TestCase):
         svc = self.subscription + '/resourceGroups/rg-fixture-svc'
         self.vm = self.subscription + '/resourceGroups/rg-fixture-maint/providers/Microsoft.Compute/virtualMachines/vm-fixture-management'
         env = svc + '/providers/Microsoft.App/managedEnvironments/cae-fixture-certificate'
-        registry = svc + '/providers/Microsoft.ContainerRegistry/registries/acrfixture'
+        registry = svc + '/providers/Microsoft.ContainerRegistry/registries/crfixtureapp'
         storage_name, vault_name = 'stfixturecert', 'kv-fixture-tls'
         storage = svc + '/providers/Microsoft.Storage/storageAccounts/' + storage_name
         self.vault_origin = f'https://{vault_name}.vault.azure.net'
@@ -65,7 +65,7 @@ class CertificateJobTests(TestCase):
         self.config['certificate']['azureDnsManagedIdentityResourceId'] = id_scope + 'dns'
         bootstrap = {'resourceGroup': 'rg-fixture-svc', 'location': 'testregion',
                      'environmentId': env, 'environmentName': 'cae-fixture-certificate',
-                     'registryId': registry, 'registryName': 'acrfixture', 'registryServer': 'acrfixture.azurecr.io',
+                     'registryId': registry, 'registryName': 'crfixtureapp', 'registryServer': 'crfixtureapp.azurecr.io',
                      'jobName': 'caj-fixture-tls',
                      'receiptContainerName': 'certificate-jobs', 'storageAccountName': storage_name,
                      'storageAccountId': storage, 'storageUrl': f'https://{storage_name}.blob.core.windows.net',

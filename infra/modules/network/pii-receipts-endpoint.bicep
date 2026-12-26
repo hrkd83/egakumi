@@ -21,7 +21,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
 module endpoint 'service-private-endpoint.bicep' = {
   name: 'pii-receipts-endpoint'
   params: {
-    name: 'pe-${stem}-pii-receipts'
+    name: 'pep-${stem}-pii-receipts'
     location: location
     tags: tags
     serviceId: accountId
