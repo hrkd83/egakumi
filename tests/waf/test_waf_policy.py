@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
@@ -18,10 +17,16 @@ from validation.waf_contracts import contract_fields, APP_GROUPS
 from deployment.helpers.portal_gateway import portal_session_exclusions, _writable_policy
 from deployment.helpers.waf_names import (DATA_POLICY_KEYS, POLICY_KEYS,
                                            policy_id as waf_policy_id, policy_name)
-from deployment.helpers.waf_body import ai_body_settings, ai_content_type_profile
+from deployment.helpers.waf_body import ai_body_settings, ai_content_type_profile, DISABLED_GATEWAY_PROFILES
 from tests.waf.test_gateway_callback_waf import CONFIG, GATEWAY_ID, BASE_ID, POOL, BACKEND, REWRITE, gateway, policy, api_mapping
 
 CHAT = '/models/openai/v1/chat/completions'
+
+
+def gateway_with_auth_path():
+    source = gateway(path_based=True)
+    api_mapping(source)['pathRules'][0]['properties']['firewallPolicy'] = {'id': waf_policy_id(CONFIG, 'g-auth')}
+    return source
 
 
 def configuration():
@@ -35,7 +40,19 @@ def configuration():
 
 def manifest():
     return {'version': 2, 'profiles': [{'name': 'g-chat-completions', 'scope': 'gateway', 'paths': [CHAT],
-        'exclusions': [exclusion('messages.content', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942100'])]}]}
+        'exclusions': []}]}
+
+
+def inspected_configuration():
+    config = configuration()
+    config['apiDefinitions'] = [{'name': 'pii-v1', 'path': 'tools/pii/v1', 'operations': [
+        {'name': 'redact', 'method': 'POST', 'urlTemplate': '/redact'}]}]
+    return config
+
+
+def inspected_manifest():
+    return {'version': 2, 'profiles': [{'name': 'g-pii-rest', 'scope': 'gateway', 'paths': ['/tools/pii/v1/redact'],
+        'exclusions': [exclusion('text', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942100'])]}]}
 
 
 def media_data_exclusion(selector):
@@ -227,100 +244,64 @@ class DataWafTests(unittest.TestCase):
         self.assertEqual(set(profiles['p-pii-redact']['paths']),
                          {'/api/tools/pii', '/api/tools/pii-mcp'})
 
-    def test_standard_media_exceptions_are_explicit_and_do_not_follow_config_modalities(self):
-        profiles = {item['name']: item for item in load_manifest()['profiles']}
-        for name, selector in [('g-chat-completions', 'messages.content.image_url.url'),
-                               ('g-responses', 'input.content.image_url')]:
-            profile = profiles[name]
-            expected = media_data_exclusion(selector)
-            with self.subTest(profile=name):
-                self.assertEqual([e for e in profile['exclusions'] if e['selector'] == selector], [expected])
-                without_media = copy.deepcopy(profile)
-                without_media['exclusions'].remove(expected)
-                result = desired_policy(policy(), without_media, configuration())
-                self.assertNotIn(expected, result['properties']['managedRules']['exclusions'])
-        for selector in ('messages.content.input_audio.data',
-                         'messages.content.file.file_data', 'messages.audio.id'):
-            entry = next(e for e in profiles['g-chat-completions']['exclusions']
-                         if e['selector'] == selector)
-            self.assertEqual((entry['matchVariable'], entry['selectorMatchOperator']),
-                             ('RequestArgValues', 'Equals'))
-            self.assertEqual(entry, media_data_exclusion(selector))
-
-    def test_responses_image_exception_changes_only_its_exact_payload_field(self):
-        profiles = {item['name']: item for item in load_manifest()['profiles']}
-        profile = profiles['g-responses']
-        self.assertEqual(profile['paths'], ['/models/openai/v1/responses'])
-        expected = media_data_exclusion('input.content.image_url')
-        self.assertEqual([item for item in profile['exclusions']
-                          if item['selector'] == 'input.content.image_url'], [expected])
-        self.assertTrue(all(expected not in item['exclusions']
-                            for name, item in profiles.items() if name != 'g-responses'))
-        previous = copy.deepcopy(profile)
-        previous['exclusions'].remove(expected)
-        before = desired_policy(policy(), previous, configuration())
-        after = desired_policy(policy(), profile, configuration())
-        after['properties']['managedRules']['exclusions'].remove(expected)
-        self.assertEqual(after, before)
-
-    def test_responses_source_urls_add_only_two_individual_rules_and_preserve_existing_protection(self):
-        profile = next(item for item in load_manifest()['profiles'] if item['name'] == 'g-responses')
+    def test_body_inspection_is_limited_to_the_declared_gateway_profiles(self):
+        expected = {'g-responses', 'g-chat-completions', 'g-embeddings', 'g-rerank',
+                    'g-images', 'g-transcribe', 'g-decision'}
+        self.assertEqual(DISABLED_GATEWAY_PROFILES, expected | {'g-speech'})
         base = policy()
-        existing = exclusion('Synthetic-Header', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942100'],
-                             variable='RequestHeaderValues')
-        base['properties']['managedRules']['exclusions'].append(existing)
-        original_base, original_profile = copy.deepcopy(base), copy.deepcopy(profile)
-        with mock.patch('operations.waf_policy.source_url_exclusions', return_value=[]):
-            previous = desired_policy(base, profile, configuration())
-        updated = desired_policy(base, profile, configuration())
-        expected = [exclusion(selector, 'REQUEST-931-APPLICATION-ATTACK-RFI', ['931130'])
-                    for selector in ('input.content.file_url', 'input.output.file_url')]
-        before = previous['properties']['managedRules']['exclusions']
-        after = updated['properties']['managedRules']['exclusions']
-        self.assertEqual([item for item in after if item not in before], expected)
-        self.assertTrue(all(item in after for item in before))
-        self.assertEqual(desired_policy(base, profile, configuration(), sources=(updated,)), updated)
-        for item in expected:
-            after.remove(item)
-        self.assertEqual(updated, previous)
-        self.assertEqual(base, original_base)
-        self.assertEqual(profile, original_profile)
+        for profile in load_manifest()['profiles']:
+            name = profile['name']
+            with self.subTest(profile=name):
+                configured = desired_policy(base, profile, configuration())['properties']
+                settings = configured['policySettings']
+                self.assertEqual((settings['state'], settings['mode']), ('Enabled', 'Prevention'))
+                self.assertEqual(settings['logScrubbing'], base['properties']['policySettings']['logScrubbing'])
+                self.assertIs(settings['requestBodyCheck'], name not in expected)
+                if name in expected:
+                    self.assertEqual(profile['scope'], 'gateway')
+                    self.assertEqual(profile['exclusions'], [])
+                    self.assertEqual(configured['managedRules']['exclusions'], base['properties']['managedRules']['exclusions'])
+                    if name == 'g-transcribe':
+                        self.assertEqual(configured['customRules'], base['properties']['customRules'])
+                    else:
+                        self.assertEqual(configured['customRules'][:-1], base['properties']['customRules'])
+                        self.assertEqual(configured['customRules'][-1]['name'], 'coreAiContentType')
+                        self.assertEqual(configured['customRules'][-1]['action'], 'Block')
+                else:
+                    self.assertTrue(profile['exclusions'])
+        self.assertEqual(base, policy())
 
-    def test_source_urls_do_not_expand_other_data_profiles_or_change_the_classification_manifest(self):
-        profiles = load_manifest()['profiles']
-        source_selectors = {'urlSource', 'input.content.file_url', 'input.output.file_url'}
-        for profile in profiles:
-            with self.subTest(profile=profile['name']):
-                self.assertFalse(source_selectors & {item['selector'] for item in profile['exclusions']})
-                actual = desired_policy(policy(), profile, configuration())
-                selected = {item['selector'] for item in actual['properties']['managedRules']['exclusions']}
-                self.assertEqual(selected & source_selectors,
-                    {'input.content.file_url', 'input.output.file_url'} if profile['name'] == 'g-responses' else set())
+    def test_plan_displays_body_inspection_and_preserves_inspected_exclusions(self):
+        for config, value, check in [(configuration(), manifest(), False),
+                                     (inspected_configuration(), inspected_manifest(), True)]:
+            self.assertEqual(plan(config, scopes=('gateway',), manifest=value)['profiles'],
+                             [{**value['profiles'][0], 'requestBodyCheck': check}])
 
-    def test_plan_displays_the_exact_source_url_rules_for_responses(self):
-        config = configuration()
-        config['apiDefinitions'] = [json.loads((ROOT / 'apps/api-gateway/apis/openai-inference-v1.json').read_text())]
-        planned = plan(config, scopes=('gateway',))['profiles']
-        declared = {item['name']: item for item in load_manifest()['profiles']}
-        self.assertTrue(any(item['name'] == 'g-responses' for item in planned))
-        for profile in planned:
-            expected = copy.deepcopy(declared[profile['name']]['exclusions'])
-            if profile['name'] == 'g-responses':
-                expected += [exclusion(selector, 'REQUEST-931-APPLICATION-ATTACK-RFI', ['931130'])
-                             for selector in ('input.content.file_url', 'input.output.file_url')]
-            self.assertEqual(profile['exclusions'], expected)
+    def test_no_body_check_requires_canonical_input_and_paths_without_exclusions(self):
+        for changes in [{'paths': ['/other']}, {'paths': [CHAT, '/other']}, {'scope': 'portal'},
+                        {'name': 'g-pii-rest'}, {'name': 'g-responses'},
+                        {'exclusions': [text_data_exclusion('messages.content')]}]:
+            value = manifest()
+            value['profiles'][0].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                selected_profiles(configuration(), manifest=value)
+        for field, changed in [('name', 'another-operation'), ('method', 'GET')]:
+            config = configuration()
+            config['apiDefinitions'][0]['operations'][0][field] = changed
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                selected_profiles(config, manifest=manifest())
 
     def test_ai_group_update_preserves_existing_exclusions_with_one_owned_policy_write(self):
-        old = manifest()
+        old = inspected_manifest()
         current = copy.deepcopy(old)
         current['version'] = 2
         current['profiles'][0]['exclusions'][0]['exclusionManagedRuleSets'][0]['ruleGroups'][0].pop('rules')
-        config, transport = configuration(), ArmMemory()
+        config, transport = inspected_configuration(), ArmMemory()
         reconcile(config, transport, scopes=('gateway',), manifest=old)
         before = copy.deepcopy(transport.resources)
         transport.calls.clear()
         result = reconcile(config, transport, scopes=('gateway',), manifest=current)
-        identifier = waf_policy_id(config, 'g-chat-completions')
+        identifier = waf_policy_id(config, 'g-pii-rest')
         self.assertEqual((result['policyUpdates'], result['gatewayUpdated'], result['azureWrites']), (1, False, 1))
         writes = [call for call in transport.calls if call[0] == 'PUT']
         self.assertEqual([(call[1], call[3]) for call in writes], [(identifier, {'If-Match': '"updated"'})])
@@ -343,11 +324,11 @@ class DataWafTests(unittest.TestCase):
         self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
 
     def test_manifest_groups_require_version_two_and_approved_field_route_and_category(self):
-        good = manifest()
+        good = inspected_manifest()
         good['version'] = 2
         entry = good['profiles'][0]['exclusions'][0]
         entry['exclusionManagedRuleSets'][0]['ruleGroups'][0].pop('rules')
-        self.assertEqual(selected_profiles(configuration(), manifest=good), good['profiles'])
+        self.assertEqual(selected_profiles(inspected_configuration(), manifest=good), good['profiles'])
         changes = {
             'version-one': lambda d: d.update(version=1),
             'other-profile': lambda d: d['profiles'][0].update(name='g-images'),
@@ -363,17 +344,17 @@ class DataWafTests(unittest.TestCase):
             value = copy.deepcopy(good)
             change(value)
             with self.subTest(change=name), self.assertRaises(ValueError):
-                selected_profiles(configuration(), manifest=value)
+                selected_profiles(inspected_configuration(), manifest=value)
         for group in ('REQUEST-920-PROTOCOL-ENFORCEMENT', 'REQUEST-921-PROTOCOL-ATTACK',
                       'REQUEST-949-BLOCKING-EVALUATION', 'REQUEST-980-CORRELATION', 'Known-CVEs',
                       'REQUEST-943-UNAPPROVED', 'REQUEST-942-UNAPPROVED'):
             value = copy.deepcopy(good)
             value['profiles'][0]['exclusions'][0]['exclusionManagedRuleSets'][0]['ruleGroups'] = [{'ruleGroupName': group}]
             with self.subTest(group=group), self.assertRaises(ValueError):
-                selected_profiles(configuration(), manifest=value)
+                selected_profiles(inspected_configuration(), manifest=value)
 
     def test_manifest_rejects_ambiguous_empty_duplicate_and_unscoped_group_forms(self):
-        good = manifest()
+        good = inspected_manifest()
         good['version'] = 2
         for change in ('empty-rules', 'null-rules', 'duplicate-group', 'duplicate-rule',
                        'duplicate-selector', 'all-groups', 'missing-groups', 'other-rule-set', 'group-extra-property'):
@@ -391,19 +372,18 @@ class DataWafTests(unittest.TestCase):
             elif change == 'other-rule-set': rule_set['ruleSetVersion'] = '2.2'
             else: group['unapproved'] = True
             with self.subTest(change=change), self.assertRaises(ValueError):
-                selected_profiles(configuration(), manifest=value)
+                selected_profiles(inspected_configuration(), manifest=value)
 
     def test_common_compatibility_exclusions_reject_new_fields_and_whole_protocol_group(self):
-        profile = next(p for p in load_manifest()['profiles'] if p['name'] == 'g-responses')
-        original = next(e for e in profile['exclusions']
-                        if e['selector'] == 'input.output.image_url')
+        profile = inspected_manifest()['profiles'][0]
+        original = profile['exclusions'][0]
         for group in ({'ruleGroupName': 'REQUEST-944-APPLICATION-ATTACK-JAVA'},
                       {'ruleGroupName': 'REQUEST-921-PROTOCOL-ATTACK',
                        'rules': [{'ruleId': '921110'}, {'ruleId': '921130'}]}):
             entry = copy.deepcopy(original)
             entry['exclusionManagedRuleSets'][0]['ruleGroups'] = [copy.deepcopy(group)]
             good = {'version': 2, 'profiles': [{**copy.deepcopy(profile), 'exclusions': [entry]}]}
-            selected_profiles(configuration(), manifest=good)
+            selected_profiles(inspected_configuration(), manifest=good)
             for change in ('control', 'neighbor', 'variable', 'parent', 'route', 'whole-protocol'):
                 value = copy.deepcopy(good)
                 current = value['profiles'][0]['exclusions'][0]
@@ -421,7 +401,7 @@ class DataWafTests(unittest.TestCase):
                     current['exclusionManagedRuleSets'][0]['ruleGroups'] = [
                         {'ruleGroupName': 'REQUEST-921-PROTOCOL-ATTACK'}]
                 with self.subTest(group=group['ruleGroupName'], change=change), self.assertRaises(ValueError):
-                    selected_profiles(configuration(), manifest=value)
+                    selected_profiles(inspected_configuration(), manifest=value)
 
     def test_group_coverage_never_silently_changes_an_existing_scope(self):
         old = exclusion('input.output.text', 'REQUEST-933-APPLICATION-ATTACK-PHP', ['933151', '933180'])
@@ -473,7 +453,7 @@ class DataWafTests(unittest.TestCase):
 
     def test_manifest_rejects_wildcard_duplicate_scope_and_unscoped_rules(self):
         for change in ('path', 'duplicate', 'global', 'aggregate', 'selector'):
-            value = manifest()
+            value = inspected_manifest()
             item = value['profiles'][0]
             if change == 'path': item['paths'] = ['/models/*']
             elif change == 'duplicate': value['profiles'].append({**copy.deepcopy(item), 'name': 'g-responses'})
@@ -487,7 +467,7 @@ class DataWafTests(unittest.TestCase):
 
     def test_startswith_requires_a_complete_field_boundary(self):
         for selector, allowed in [('input', False), ('mess', False), ('state.', True), ('schema.', True)]:
-            value = manifest()
+            value = inspected_manifest()
             item = value['profiles'][0]['exclusions'][0]
             item.update(selectorMatchOperator='StartsWith', selector=selector)
             with self.subTest(selector=selector), tempfile.TemporaryDirectory() as folder:
@@ -502,8 +482,8 @@ class DataWafTests(unittest.TestCase):
     def test_log4j_exclusion_requires_exact_known_cve_group_and_rule(self):
         for group, rule, valid in [('Known-CVEs', '800100', True), ('Known-CVEs', '800110', False),
                                    ('Known-CVEs', '942100', False), ('REQUEST-942-APPLICATION-ATTACK-SQLI', '800100', False)]:
-            value = manifest()
-            value['profiles'][0]['exclusions'] = [exclusion('messages.content', group, [rule])]
+            value = inspected_manifest()
+            value['profiles'][0]['exclusions'] = [exclusion('text', group, [rule])]
             with self.subTest(group=group, rule=rule), tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / 'manifest.json'
                 path.write_text(json.dumps(value), encoding='utf-8')
@@ -524,8 +504,8 @@ class DataWafTests(unittest.TestCase):
         self.assertIn('/models/openai/v1/deployments/a/chat/completions', paths)
         self.assertIn('/models/openai/v1/deployments/b/chat/completions', paths)
         self.assertFalse(any('unsafe' in value or '{' in value for value in paths))
-        value = manifest()
-        value['profiles'][0]['paths'].append('/unpublished')
+        value = inspected_manifest()
+        value['profiles'][0]['paths'] = [CHAT, '/unpublished']
         self.assertEqual(selected_profiles(config, manifest=value)[0]['paths'], [CHAT])
 
     def test_plan_and_external_policy_make_no_azure_calls(self):
@@ -549,12 +529,12 @@ class DataWafTests(unittest.TestCase):
         for key in ('httpListeners', 'rewriteRuleSets', 'backendAddressPools', 'backendHttpSettingsCollection'):
             self.assertEqual(updated['properties'][key], before['properties'][key])
         configured = transport.resources[waf_policy_id(CONFIG, 'g-chat-completions')]['properties']
-        self.assertEqual(configured['policySettings'], ai_body_settings(policy()['properties']['policySettings']))
+        self.assertEqual(configured['policySettings'], ai_body_settings(policy()['properties']['policySettings'], 'g-chat-completions'))
         self.assertEqual(configured['customRules'][:-1], policy()['properties']['customRules'])
         self.assertEqual(configured['customRules'][-1]['name'], 'coreAiContentType')
         self.assertEqual(configured['customRules'][-1]['action'], 'Block')
         selectors = {item['selector'] for item in configured['managedRules']['exclusions']}
-        self.assertEqual(selectors, {'messages.content', 'Existing'})
+        self.assertEqual(selectors, {'Existing'})
         writes = [item for item in transport.calls if item[0] == 'PUT']
         self.assertEqual(writes[0][3], {'If-None-Match': '*'})
         self.assertEqual(writes[1][3], {'If-Match': '"gateway-v1"'})
@@ -575,7 +555,7 @@ class DataWafTests(unittest.TestCase):
         result = reconcile(configuration(), transport, scopes=('gateway',), manifest=value)
         self.assertEqual((result['policyUpdates'], result['gatewayUpdated'], result['azureWrites']), (1, False, 1))
         after = transport.resources[identifier]['properties']
-        self.assertEqual(after['policySettings'], ai_body_settings(before[identifier]['properties']['policySettings']))
+        self.assertEqual(after['policySettings'], ai_body_settings(before[identifier]['properties']['policySettings'], 'g-chat-completions'))
         self.assertEqual(after['managedRules'], before[identifier]['properties']['managedRules'])
         self.assertEqual(after['customRules'], before[identifier]['properties']['customRules'])
         for resource_id, resource in before.items():
@@ -586,17 +566,15 @@ class DataWafTests(unittest.TestCase):
         self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
 
     def test_splits_existing_data_path_rule_without_duplicate_path_or_lost_neighbor(self):
-        source = gateway(path_based=True)
-        media_id = waf_policy_id(CONFIG, 'g-chat-completions')
+        source = gateway_with_auth_path()
+        media_id = waf_policy_id(CONFIG, 'g-pii-rest')
         media = copy.deepcopy(policy())
-        media.update(id=media_id, name=policy_name(CONFIG, 'g-chat-completions'))
-        media['properties']['managedRules']['exclusions'].append(manifest()['profiles'][0]['exclusions'][0])
+        media.update(id=media_id, name=policy_name(CONFIG, 'g-pii-rest'))
         api_mapping(source)['pathRules'].append({'name': 'shared-data', 'properties': {
             'paths': [CHAT, '/other-model/chat/completions'], 'firewallPolicy': {'id': media_id},
             'backendAddressPool': POOL, 'backendHttpSettings': BACKEND, 'rewriteRuleSet': REWRITE}})
         transport = ArmMemory(source, {media_id: media})
         value = manifest()
-        value['profiles'][0]['name'] = 'g-responses'
         reconcile(configuration(), transport, scopes=('gateway',), manifest=value)
         rules = api_mapping(transport.resources[GATEWAY_ID])['pathRules']
         self.assertEqual(sum(CHAT in item['properties']['paths'] for item in rules), 1)
@@ -763,60 +741,80 @@ class DataWafTests(unittest.TestCase):
             without_empty['properties']['managedRules']['exclusions'][-1]['exclusionManagedRuleSets'][0]['ruleGroups'][0].pop('rules')
             self.assertNotEqual(canonical_policy(with_empty), canonical_policy(without_empty))
 
-    def test_normalized_group_readback_converges_resumes_second_policy_and_is_idempotent(self):
-        source = load_manifest()
-        profiles = [p for p in source['profiles'] if p['name'] in ('g-chat-completions', 'g-responses')]
-        current = {'version': source['version'], 'profiles': profiles}
-        old = {'version': 2, 'profiles': [
-            {**copy.deepcopy(p), 'exclusions': [exclusion(
-                'messages.content' if p['name'] == 'g-chat-completions' else 'input.content.text',
-                'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942100'])]} for p in profiles]}
-        config, transport = configuration(), ArmMemory()
-        config['apiDefinitions'][0]['operations'].append({'name': 'responses', 'method': 'POST', 'urlTemplate': '/responses'})
-        reconcile(config, transport, scopes=('gateway',), manifest=old)
-        transport.empty_group_rules = True
-        before_gateway = copy.deepcopy(transport.resources[GATEWAY_ID])
-        chat = {'version': source['version'], 'profiles': [profiles[0]]}
+    def test_body_setting_update_removes_only_owned_fields_with_one_etag_write(self):
+        config, transport = configuration(), ArmMemory(empty_group_rules=True)
+        value = manifest()
+        reconcile(config, transport, scopes=('gateway',), manifest=value)
+        identifier = waf_policy_id(config, 'g-chat-completions')
+        current = transport.resources[identifier]['properties']
+        current['policySettings']['requestBodyCheck'] = True
+        current['managedRules']['exclusions'].append(text_data_exclusion('messages.content'))
+        before = copy.deepcopy(transport.resources)
         transport.calls.clear()
-        first = reconcile(config, transport, scopes=('gateway',), manifest=chat, timeout=1)
-        self.assertEqual((first['policyUpdates'], first['gatewayUpdated'], first['azureWrites']), (1, False, 1))
-        transport.calls.clear()
-        self.assertEqual(reconcile(config, transport, scopes=('gateway',), manifest=chat, timeout=1)['azureWrites'], 0)
-        self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
-        transport.calls.clear()
-        resumed = reconcile(config, transport, scopes=('gateway',), manifest=current, timeout=1)
-        self.assertEqual((resumed['policyUpdates'], resumed['gatewayUpdated'], resumed['azureWrites']), (1, False, 1))
+        result = reconcile(config, transport, scopes=('gateway',), manifest=value)
+        self.assertEqual((result['policyUpdates'], result['gatewayUpdated'], result['azureWrites']), (1, False, 1))
         writes = [call for call in transport.calls if call[0] == 'PUT']
-        self.assertEqual([call[1] for call in writes], [waf_policy_id(config, 'g-responses')])
-        self.assertEqual(transport.resources[GATEWAY_ID], before_gateway)
-        # GET-only normalization must not rewrite omitted-rules PUT payloads.
-        self.assertEqual(writes[0][2]['properties']['managedRules']['exclusions'],
-                         policy()['properties']['managedRules']['exclusions'] + profiles[1]['exclusions']
-                         + [exclusion(selector, 'REQUEST-931-APPLICATION-ATTACK-RFI', ['931130'])
-                            for selector in ('input.content.file_url', 'input.output.file_url')])
+        self.assertEqual([(call[1], call[3]) for call in writes], [(identifier, {'If-Match': '"updated"'})])
+        expected = before[identifier]['properties']
+        expected['policySettings']['requestBodyCheck'] = False
+        expected['managedRules']['exclusions'].pop()
+        self.assertEqual(transport.resources, before)
         transport.calls.clear()
-        self.assertEqual(reconcile(config, transport, scopes=('gateway',), manifest=current, timeout=1)['azureWrites'], 0)
-        with self.assertRaisesRegex(ValueError, 'Represent the existing path-specific WAF exclusion'):
-            reconcile(config, transport, scopes=('gateway',), manifest=old)
+        self.assertEqual(reconcile(config, transport, scopes=('gateway',), manifest=value)['azureWrites'], 0)
         self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
 
+    def test_shared_policy_and_unrecognized_argument_exclusions_fail_before_writes(self):
+        for change in ('path', 'other-map', 'listener', 'backlink', 'selector', 'group', 'control', 'variable',
+                       'rule', 'duplicate', 'custom-exclusion', 'unrecognized-setting'):
+            config, transport = configuration(), ArmMemory()
+            reconcile(config, transport, scopes=('gateway',), manifest=manifest())
+            identifier = waf_policy_id(config, 'g-chat-completions')
+            source = transport.resources[GATEWAY_ID]
+            current = transport.resources[identifier]['properties']
+            current['policySettings']['requestBodyCheck'] = True
+            if change == 'path':
+                api_mapping(source)['pathRules'][0]['properties']['paths'].append('/other')
+            elif change == 'other-map':
+                source['properties']['urlPathMaps'][0]['properties']['pathRules'][0]['properties']['firewallPolicy'] = {'id': identifier}
+            elif change == '********':
+                source['properties']['httpListeners'].append({'name': 'other', 'properties': {'firewallPolicy': {'id': identifier}}})
+            elif change == 'backlink':
+                current['pathBasedRules'] = [{'id': GATEWAY_ID + '/urlPathMaps/other/pathRules/unknown'}]
+            elif change == 'unrecognized-setting':
+                current['managedRules']['futureProtection'] = {'keep': True}
+            else:
+                item = text_data_exclusion('messages.content')
+                groups = item['exclusionManagedRuleSets'][0]['ruleGroups']
+                if change == 'selector': item['selector'] = 'unknown'
+                elif change == 'variable': item['matchVariable'] = 'RequestHeaderValues'
+                elif change == 'control': item['selector'] = 'model'
+                elif change == 'group': groups.append({'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT'})
+                elif change == 'duplicate': groups.append(copy.deepcopy(groups[0]))
+                elif change == 'custom-exclusion': current['policySettings']['requestBodyCheck'] = False
+                else: groups[0]['rules'][0]['ruleId'] = '949110'
+                current['managedRules']['exclusions'].append(item)
+            transport.calls.clear()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                reconcile(config, transport, scopes=('gateway',), manifest=manifest())
+            self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
+
     def test_normalized_group_readback_converges_on_final_deadline_check(self):
-        current = manifest()
+        current = inspected_manifest()
         current['version'] = 2
         current['profiles'][0]['exclusions'][0]['exclusionManagedRuleSets'][0]['ruleGroups'][0].pop('rules')
         transport = ArmMemory(empty_group_rules=True)
-        result = reconcile(configuration(), transport, scopes=('gateway',), manifest=current, timeout=0)
+        result = reconcile(inspected_configuration(), transport, scopes=('gateway',), manifest=current, timeout=0)
         self.assertEqual((result['policyUpdates'], result['gatewayUpdated'], result['azureWrites']), (1, True, 2))
         transport.calls.clear()
-        self.assertEqual(reconcile(configuration(), transport, scopes=('gateway',), manifest=current, timeout=0)['azureWrites'], 0)
+        self.assertEqual(reconcile(inspected_configuration(), transport, scopes=('gateway',), manifest=current, timeout=0)['azureWrites'], 0)
 
     def test_partial_profile_then_full_manifest_preserves_existing_path_order(self):
         config, value = configuration(), manifest()
         other = copy.deepcopy(value['profiles'][0])
         other.update(name='g-responses', paths=['/models/openai/v1/responses'])
         config['apiDefinitions'][0]['operations'].append(
-            {'name': 'responses', 'method': 'POST', 'urlTemplate': '/responses'})
-        config['apiDefinitions'][0]['authorization']['operationConstraints']['responses'] = {'kind': 'statelessResponses'}
+            {'name': 'responses-create', 'method': 'POST', 'urlTemplate': '/responses'})
+        config['apiDefinitions'][0]['authorization']['operationConstraints']['responses-create'] = {'kind': 'statelessResponses'}
         transport = ArmMemory(subresource_metadata=True)
         reconcile(config, transport, scopes=('gateway',), manifest=value, timeout=1)
         reconcile(config, transport, scopes=('gateway',), manifest={'version': 2, 'profiles': [other]}, timeout=1)
@@ -887,7 +885,7 @@ class DataWafTests(unittest.TestCase):
                     result['body']['properties']['provisioningState'] = final_state if final else 'Updating'
                     if final and mismatch:
                         if target_kind == 'policy':
-                            result['body']['properties']['policySettings']['requestBodyCheck'] = False
+                            result['body']['properties']['policySettings']['requestBodyCheck'] = True
                         else:
                             result['body']['properties']['backendHttpSettingsCollection'][0]['properties']['port'] = 81
                 return result
@@ -966,13 +964,14 @@ class DataWafTests(unittest.TestCase):
     def test_owned_source_protection_differences_stop_before_writes(self):
         identifier = waf_policy_id(CONFIG, 'g-chat-completions')
         for change in ('settings', 'scrubbing', 'custom', 'overrides'):
-            source = gateway(path_based=True)
+            source = gateway_with_auth_path()
             api_mapping(source)['pathRules'].insert(0, {'name': 'media', 'properties': {
                 'paths': [CHAT], 'firewallPolicy': {'id': identifier},
                 'backendAddressPool': POOL, 'backendHttpSettings': BACKEND}})
             current = policy()
             current.update(id=identifier, name=policy_name(CONFIG, 'g-chat-completions'))
             properties = current['properties']
+            properties.pop('applicationGateways')
             if change == 'settings':
                 properties['policySettings']['requestBodyCheck'] = False
             elif change == 'scrubbing':
@@ -986,24 +985,23 @@ class DataWafTests(unittest.TestCase):
                     'rules': [{'ruleId': '920470', 'state': 'Disabled'}]}]
             transport = ArmMemory(source, {identifier: current})
             value = manifest()
-            value['profiles'][0]['name'] = 'g-responses'
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'differs|differ'):
                 reconcile(configuration(), transport, scopes=('gateway',), manifest=value)
             self.assertFalse(any(item[0] == 'PUT' for item in transport.calls))
 
     def test_existing_field_alias_is_rejected_without_any_write(self):
         identifier = waf_policy_id(CONFIG, 'g-chat-completions')
-        source = gateway(path_based=True)
+        source = gateway_with_auth_path()
         api_mapping(source)['pathRules'].insert(0, {'name': 'existing-data', 'properties': {
             'paths': [CHAT], 'firewallPolicy': {'id': identifier},
             'backendAddressPool': POOL, 'backendHttpSettings': BACKEND, 'rewriteRuleSet': REWRITE}})
         current = policy()
         current.update(id=identifier, name=policy_name(CONFIG, 'g-chat-completions'))
+        current['properties'].pop('applicationGateways')
         current['properties']['managedRules']['exclusions'].append(exclusion(
             'messages.content', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942100'], 'RequestArgNames'))
         transport = ArmMemory(source, {identifier: current})
         value = manifest()
-        value['profiles'][0]['name'] = 'g-responses'
         with self.assertRaisesRegex(ValueError, 'Represent the existing path-specific WAF exclusion'):
             reconcile(configuration(), transport, scopes=('gateway',), manifest=value)
         self.assertFalse(any(item[0] == 'PUT' for item in transport.calls))
@@ -1018,7 +1016,7 @@ class DataWafTests(unittest.TestCase):
             config['apiDefinitions'] = [{'path': path.rsplit('/', 1)[0].lstrip('/'), 'operations': [{
                 'name': 'operation', 'method': 'POST', 'urlTemplate': '/' + path.rsplit('/', 1)[1]}]}
                 for path in profile['paths']]
-            if name == 'g-images':
+            if name in ('g-images', 'g-embeddings'):
                 from catalog.standard_apis import infrastructure_api_definitions
                 config['apiDefinitions'] = infrastructure_api_definitions([])
             if scope == 'portal':
@@ -1047,6 +1045,7 @@ class DataWafTests(unittest.TestCase):
                 self.assertEqual(len(rules), 1)
                 self.assertEqual(rules[0]['properties']['paths'], profile['paths'])
                 self.assertEqual(rules[0]['properties']['firewallPolicy'], {'id': identifier})
+                rules[0]['properties']['paths'].reverse()
                 transport.calls.clear()
                 self.assertEqual(reconcile(config, transport, scopes=(scope,), manifest=value)['azureWrites'], 0)
                 self.assertFalse(any(item[0] == 'PUT' for item in transport.calls))
@@ -1065,7 +1064,7 @@ class DataWafTests(unittest.TestCase):
         mapping.update(defaultBackendAddressPool=pool, defaultBackendHttpSettings=backend)
         mapping['pathRules'][0]['properties'].update(backendAddressPool=pool, backendHttpSettings=backend)
         before = copy.deepcopy(source)
-        value = manifest()
+        value = inspected_manifest()
         value['profiles'][0].update(name='p-generate', scope='portal', paths=['/api/models/text'])
         transport = ArmMemory(source)
         reconcile(config, transport, scopes=('portal',), manifest=value)
@@ -1080,74 +1079,46 @@ class DataWafTests(unittest.TestCase):
         self.assertTrue(all(item in exclusions for item in portal_session_exclusions()))
         self.assertEqual(reconcile(config, transport, scopes=('portal',), manifest=value)['azureWrites'], 0)
 
-    def test_images_share_only_the_approved_prompt_and_binary_payload_exclusions(self):
-        profiles = load_manifest()['profiles']
-        path = '/models/blackforestlabs/v1/flux-2/edits'
-        selected = [profile for profile in profiles if path in profile['paths']]
-        self.assertEqual(len(selected), 1)
-        profile = selected[0]
-        self.assertEqual(profile['scope'], 'gateway')
-        self.assertEqual(profile['name'], 'g-images')
-        self.assertEqual(len(profile['paths']), 4)
-        image = [item for item in profile['exclusions'] if item['selector'] == 'input_image']
-        self.assertEqual(image, [media_data_exclusion('input_image')])
-        self.assertTrue(any(item['selector'] == 'prompt' for item in profile['exclusions']))
-        self.assertFalse(any(item['selector'] == 'input_image' for other in profiles
-                             if other is not profile for item in other['exclusions']))
-        base = policy()
-        desired = desired_policy(base, profile, configuration())
-        self.assertEqual(desired['properties']['policySettings'], ai_body_settings(base['properties']['policySettings']))
-        self.assertEqual(desired['properties']['customRules'][:-1], base['properties']['customRules'])
-        self.assertEqual(desired['properties']['customRules'][-1]['name'], 'coreAiContentType')
-        self.assertIn(image[0], desired['properties']['managedRules']['exclusions'])
-
-    def test_image_prompt_and_input_exclusions_keep_the_portal_cookie(self):
+    def test_gateway_images_keep_mime_block_and_portal_images_keep_prompt_and_cookie(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        for name in ('g-images', 'p-images'):
-            profile = profiles[name]
-            prompt = next(e for e in profile['exclusions'] if e['selector'] == 'prompt')
-            self.assertEqual(prompt, text_data_exclusion('prompt'))
-            if name == 'p-images':
-                self.assertEqual(profile['exclusions'], [prompt])
-                configured = desired_policy(policy(), profile, configuration())
-                self.assertTrue(all(e in configured['properties']['managedRules']['exclusions']
-                                    for e in portal_session_exclusions()))
-            else:
-                images = [e for e in profile['exclusions'] if e['selector'] != 'prompt']
-                self.assertEqual({e['selector'] for e in images},
-                                 {'input_image', *('input_image_' + str(i) for i in range(2, 9))})
-                for entry in images:
-                    self.assertEqual(entry, media_data_exclusion(entry['selector']))
+        self.assertIn('/models/blackforestlabs/v1/flux-2/edits', profiles['g-images']['paths'])
+        gateway_settings = desired_policy(policy(), profiles['g-images'], configuration())['properties']
+        self.assertFalse(gateway_settings['policySettings']['requestBodyCheck'])
+        self.assertEqual(gateway_settings['customRules'][-1]['action'], 'Block')
+        self.assertEqual(profiles['p-images']['exclusions'], [text_data_exclusion('prompt')])
+        configured = desired_policy(policy(), profiles['p-images'], configuration())['properties']
+        self.assertTrue(configured['policySettings']['requestBodyCheck'])
+        self.assertTrue(all(e in configured['managedRules']['exclusions'] for e in portal_session_exclusions()))
 
     def test_image_groups_require_exact_profile_scope_paths_and_prompt_value(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        for name in ('g-images', 'p-images'):
-            good = {'version': 2, 'profiles': [profiles[name]]}
-            selected_profiles(configuration(), manifest=good)
-            for change in ('version', 'scope', 'reduced-paths', 'extra-path', 'wildcard-path', 'neighbor-path',
-                           'input-image', 'metadata', 'model', 'key', 'prefix', 'protocol-group'):
-                value = copy.deepcopy(good)
-                profile = value['profiles'][0]
-                prompt = next(e for e in profile['exclusions'] if e['selector'] == 'prompt')
-                if change == 'version': value['version'] = 1
-                elif change == 'scope': profile['scope'] = 'portal' if name == 'g-images' else 'gateway'
-                elif change == 'reduced-paths': profile['paths'].pop()
-                elif change == 'extra-path': profile['paths'].append('/unapproved/images')
-                elif change == 'wildcard-path': profile['paths'][0] += '/*'
-                elif change == 'neighbor-path': profile['paths'][0] += '/neighbor'
-                elif change == 'input-image': prompt['selector'] = 'input_image'
-                elif change == 'metadata': prompt['selector'] = 'metadata'
-                elif change == 'model': prompt['selector'] = 'model'
-                elif change == 'key': prompt['matchVariable'] = 'RequestArgKeys'
-                elif change == 'prefix': prompt.update(selector='prompt.', selectorMatchOperator='StartsWith')
-                else: prompt['exclusionManagedRuleSets'][0]['ruleGroups'] = [{'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT'}]
-                with self.subTest(profile=name, change=change), self.assertRaises(ValueError):
-                    selected_profiles(configuration(), manifest=value)
+        name = 'p-images'
+        good = {'version': 2, 'profiles': [profiles[name]]}
+        selected_profiles(configuration(), manifest=good)
+        for change in ('version', 'scope', 'reduced-paths', 'extra-path', 'wildcard-path', 'neighbor-path',
+                       'input-image', 'metadata', 'model', 'key', 'prefix', 'protocol-group'):
+            value = copy.deepcopy(good)
+            profile = value['profiles'][0]
+            prompt = next(e for e in profile['exclusions'] if e['selector'] == 'prompt')
+            if change == 'version': value['version'] = 1
+            elif change == 'scope': profile['scope'] = 'gateway'
+            elif change == 'reduced-paths': profile['paths'].pop()
+            elif change == 'extra-path': profile['paths'].append('/unapproved/images')
+            elif change == 'wildcard-path': profile['paths'][0] += '/*'
+            elif change == 'neighbor-path': profile['paths'][0] += '/neighbor'
+            elif change == 'input-image': prompt['selector'] = 'input_image'
+            elif change == 'metadata': prompt['selector'] = 'metadata'
+            elif change == 'model': prompt['selector'] = 'model'
+            elif change == 'key': prompt['matchVariable'] = 'RequestArgKeys'
+            elif change == 'prefix': prompt.update(selector='prompt.', selectorMatchOperator='StartsWith')
+            else: prompt['exclusionManagedRuleSets'][0]['ruleGroups'] = [{'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT'}]
+            with self.subTest(profile=name, change=change), self.assertRaises(ValueError):
+                selected_profiles(configuration(), manifest=value)
 
     def test_embedding_profiles_bind_only_approved_fields_and_keep_the_portal_cookie(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
         for name, fields, paths in (
-                ('g-embeddings', {'input', 'texts'},
+                ('g-embeddings', set(),
                  ['/models/cohere/v1/embed', '/models/openai-embeddings/v1/embeddings']),
                 ('p-embeddings', {'texts'}, ['/api/models/embeddings'])):
             profile = profiles[name]
@@ -1163,28 +1134,28 @@ class DataWafTests(unittest.TestCase):
 
     def test_embedding_group_scope_rejects_unapproved_routes_fields_variables_and_categories(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        for name in ('g-embeddings', 'p-embeddings'):
-            good = {'version': 2, 'profiles': [profiles[name]]}
-            selected_profiles(configuration(), manifest=good)
-            for change in ('version', 'scope', 'profile', 'reduced-paths', 'extra-path', 'wildcard-path',
-                           'neighbor-path', 'other-field', 'metadata', 'model', 'dimensions', 'images', 'key', 'prefix', 'protocol-group'):
-                value = copy.deepcopy(good)
-                profile = value['profiles'][0]
-                entry = profile['exclusions'][0]
-                if change == 'version': value['version'] = 1
-                elif change == 'scope': profile['scope'] = 'portal' if name.startswith('g-') else 'gateway'
-                elif change == 'profile': profile['name'] = 'g-rerank' if name.startswith('g-') else 'p-rerank'
-                elif change == 'reduced-paths': profile['paths'].pop()
-                elif change == 'extra-path': profile['paths'].append('/unapproved/embeddings')
-                elif change == 'wildcard-path': profile['paths'][0] += '/*'
-                elif change == 'neighbor-path': profile['paths'][0] += '/neighbor'
-                elif change == 'other-field': entry['selector'] = 'prompt' if name.startswith('g-') else 'input'
-                elif change in ('metadata', 'model', 'dimensions', 'images'): entry['selector'] = change
-                elif change == 'key': entry['matchVariable'] = 'RequestArgKeys'
-                elif change == 'prefix': entry.update(selector=entry['selector'] + '.', selectorMatchOperator='StartsWith')
-                else: entry['exclusionManagedRuleSets'][0]['ruleGroups'] = [{'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT'}]
-                with self.subTest(profile=name, change=change), self.assertRaises(ValueError):
-                    selected_profiles(configuration(), manifest=value)
+        name = 'p-embeddings'
+        good = {'version': 2, 'profiles': [profiles[name]]}
+        selected_profiles(configuration(), manifest=good)
+        for change in ('version', 'scope', 'profile', 'reduced-paths', 'extra-path', 'wildcard-path',
+                       'neighbor-path', 'other-field', 'metadata', 'model', 'dimensions', 'images', 'key', 'prefix', 'protocol-group'):
+            value = copy.deepcopy(good)
+            profile = value['profiles'][0]
+            entry = profile['exclusions'][0]
+            if change == 'version': value['version'] = 1
+            elif change == 'scope': profile['scope'] = 'gateway'
+            elif change == 'profile': profile['name'] = 'p-rerank'
+            elif change == 'reduced-paths': profile['paths'].pop()
+            elif change == 'extra-path': profile['paths'].append('/unapproved/embeddings')
+            elif change == 'wildcard-path': profile['paths'][0] += '/*'
+            elif change == 'neighbor-path': profile['paths'][0] += '/neighbor'
+            elif change == 'other-field': entry['selector'] = 'input'
+            elif change in ('metadata', 'model', 'dimensions', 'images'): entry['selector'] = change
+            elif change == 'key': entry['matchVariable'] = 'RequestArgKeys'
+            elif change == 'prefix': entry.update(selector=entry['selector'] + '.', selectorMatchOperator='StartsWith')
+            else: entry['exclusionManagedRuleSets'][0]['ruleGroups'] = [{'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT'}]
+            with self.subTest(profile=name, change=change), self.assertRaises(ValueError):
+                selected_profiles(configuration(), manifest=value)
 
     def test_ai_group_policy_uses_only_approved_fields_across_supported_profiles(self):
         current = load_manifest(ROOT / 'apps/api-gateway/waf-data-exclusions.json')
@@ -1199,7 +1170,7 @@ class DataWafTests(unittest.TestCase):
         fields = {}
         for name in profiles:
             approved = [field for field in contract_fields(name) if field['groups']]
-            if approved:
+            if approved and name not in DISABLED_GATEWAY_PROFILES:
                 fields[name] = {
                     'values': {f['selector'] for f in approved if f['matchVariable'] == 'RequestArgValues'
                                and f['selectorMatchOperator'] == 'Equals'},
@@ -1244,35 +1215,13 @@ class DataWafTests(unittest.TestCase):
                 self.assertFalse(any('rules' not in group for entry in profile['exclusions']
                                      for rs in entry['exclusionManagedRuleSets'] for group in rs['ruleGroups']))
 
-    def test_ai_group_policy_retains_protocol_rules_and_opaque_data_boundaries(self):
-        profiles = {p['name']: p for p in load_manifest()['profiles']}
-        response = profiles['g-responses']
-        output = next(e for e in response['exclusions'] if e['selector'] == 'input.output.text')
-        rules = {g['ruleGroupName']: g.get('rules') for g in output['exclusionManagedRuleSets'][0]['ruleGroups']}
-        self.assertEqual(rules['REQUEST-920-PROTOCOL-ENFORCEMENT'],
-                         [{'ruleId': rule} for rule in ('920230', '920270', '920271')])
-        self.assertEqual(rules['REQUEST-921-PROTOCOL-ATTACK'],
-                         [{'ruleId': rule} for rule in ('921110', '921120', '921130')])
-        self.assertIsNone(rules['REQUEST-944-APPLICATION-ATTACK-JAVA'])
-        self.assertEqual(rules['Known-CVEs'], [{'ruleId': '800100'}])
-        self.assertIsNone(rules['REQUEST-933-APPLICATION-ATTACK-PHP'])
-        for selector in ('client_metadata.x-codex-turn-metadata',):
-            entry = next(e for e in response['exclusions'] if e['selector'] == selector)
-            self.assertTrue(all(group.get('rules') for rs in entry['exclusionManagedRuleSets'] for group in rs['ruleGroups']))
-        chat = next(e for e in profiles['g-chat-completions']['exclusions'] if e['selector'] == 'messages.content')
-        self.assertIn({'ruleGroupName': 'Known-CVEs', 'rules': [{'ruleId': '800100'}]},
-                      chat['exclusionManagedRuleSets'][0]['ruleGroups'])
-        self.assertFalse(any(e['selector'] in ('input.', 'messages.', 'tools.')
-                             for p in profiles.values() for e in p['exclusions']))
-
     def test_text_sdp_and_opaque_profiles_use_only_approved_rule_groups(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
         fields = {
-            'g-rerank': {'documents', 'query'}, 'p-rerank': {'documents', 'query'},
-            'g-transcribe': {'prompt'}, 'g-live': {'instructions', 'sdp'},
+            'p-rerank': {'documents', 'query'},
+            'g-live': {'instructions', 'sdp'},
             'g-realtime': {'sdp'}, 'g-pii-rest': {'text'}, 'g-pii-mcp': {'params.arguments.text'},
             'p-generate': {'message'}, 'p-speech': {'text'}, 'p-pii-redact': {'text'},
-            'g-decision': {'state', 'state.', 'questions.'},
             'p-decision': {'state', 'state.', 'questions.'},
         }
         for name, selectors in fields.items():
@@ -1284,38 +1233,14 @@ class DataWafTests(unittest.TestCase):
                     self.assertEqual(entry, text_data_exclusion(
                         entry['selector'], entry['matchVariable'], entry['selectorMatchOperator']))
 
-        opaque = {
-            'g-responses': {'input.encrypted_content', 'input.content.file_data'},
-            'g-chat-completions': {'messages.content.input_audio.data',
-                                   'messages.content.file.file_data', 'messages.audio.id'},
-            'p-realtime': {'handle'},
-        }
-        for name, selectors in opaque.items():
-            for selector in selectors:
-                entry = next(e for e in profiles[name]['exclusions'] if e['selector'] == selector)
-                groups = entry['exclusionManagedRuleSets'][0]['ruleGroups']
-                with self.subTest(profile=name, opaque=selector):
-                    self.assertEqual((entry['matchVariable'], entry['selectorMatchOperator']),
-                                     ('RequestArgValues', 'Equals'))
-                    self.assertEqual(sum('rules' not in g for g in groups), 7)
-                    retained = [g for g in groups if 'rules' in g]
-                    self.assertEqual(retained, [{
-                        'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT',
-                        'rules': [{'ruleId': r} for r in ('920230', '920270', '920271')],
-                    }, {'ruleGroupName': 'REQUEST-921-PROTOCOL-ATTACK',
-                        'rules': [{'ruleId': '921110'}, {'ruleId': '921130'}]}] if selector == 'input.encrypted_content' else [{
-                        'ruleGroupName': 'REQUEST-921-PROTOCOL-ATTACK', 'rules': [{'ruleId': '921110'}, {'ruleId': '921130'}]}])
-                    group, ids = ('REQUEST-941-APPLICATION-ATTACK-XSS', ['941130', '941170'])
-                    if selector == 'handle':
-                        group, ids = 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942430', '942440']
-                    self.assertTrue(exclusion_is_covered(exclusion(selector, group, ids), entry))
+        entry, = profiles['p-realtime']['exclusions']
+        self.assertEqual(entry, media_data_exclusion('handle'))
+        self.assertTrue(exclusion_is_covered(
+            exclusion('handle', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942430', '942440']), entry))
 
-    def test_url_metadata_and_session_exceptions_keep_their_limited_rule_sets(self):
+    def test_speech_and_document_exceptions_keep_their_limited_rule_sets(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
         limited = {
-            ('g-responses', 'client_metadata.x-codex-turn-metadata'): {
-                'REQUEST-933-APPLICATION-ATTACK-PHP': ['933151'],
-                'REQUEST-942-APPLICATION-ATTACK-SQLI': ['942200', '942260', '942340', '942370', '942430']},
             ('p-speech', 'input'): {
                 'Known-CVEs': ['800100'],
                 'REQUEST-920-PROTOCOL-ENFORCEMENT': ['920230', '920271'],
@@ -1340,255 +1265,38 @@ class DataWafTests(unittest.TestCase):
 
     def test_opaque_fields_do_not_expand_to_controls_or_neighbor_routes(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        for name, fields in {
-            'g-responses': {'input.encrypted_content': 'input.id',
-                            'input.content.file_data': 'input.content.file_url'},
-            'g-chat-completions': {'messages.audio.id': 'messages.id',
-                                   'messages.content.input_audio.data': 'messages.content.input_audio.format',
-                                   'messages.content.file.file_data': 'messages.content.file.file_id'},
-            'p-realtime': {'handle': 'model'},
-        }.items():
-            for selector, control in fields.items():
-                profile = profiles[name]
-                entry = next(e for e in profile['exclusions'] if e['selector'] == selector)
-                good = {'version': 2, 'profiles': [{**copy.deepcopy(profile), 'exclusions': [entry]}]}
-                selected_profiles(configuration(), manifest=good)
-                for change in ('control', 'prefix', 'key', 'neighbor', 'scope'):
-                    invalid = copy.deepcopy(good)
-                    target = invalid['profiles'][0]
-                    item = target['exclusions'][0]
-                    if change == 'control': item['selector'] = control
-                    elif change == 'prefix': item.update(selector=selector + '.', selectorMatchOperator='StartsWith')
-                    elif change == 'key': item['matchVariable'] = 'RequestArgKeys'
-                    elif change == 'neighbor': target['paths'] = [p + '/neighbor' for p in target['paths']]
-                    else: target['scope'] = 'portal' if profile['scope'] == 'gateway' else 'gateway'
-                    with self.subTest(profile=name, selector=selector, change=change), self.assertRaises(ValueError):
-                        selected_profiles(configuration(), manifest=invalid)
-
-    def test_responses_call_id_exception_preserves_other_rules_and_policy_settings(self):
-        profile = next(p for p in load_manifest()['profiles'] if p['name'] == 'g-responses')
-        expected = exclusion('input.call_id', 'REQUEST-942-APPLICATION-ATTACK-SQLI', ['942450'])
-        entry = next(e for e in profile['exclusions'] if e['selector'] == 'input.call_id')
-        self.assertEqual(entry, expected)
-        for variable, selector, rule in (
-            ('RequestArgValues', 'input.id', '942450'),
-            ('RequestArgValues', 'input.call_idExtra', '942450'),
-            ('RequestArgValues', 'input.call_id.child', '942450'),
-            ('RequestArgKeys', 'input.call_id', '942450'),
-            ('RequestHeaderValues', 'input.call_id', '942450'),
-            ('RequestArgValues', 'input.call_id', '942100'),
-        ):
-            with self.subTest(variable=variable, selector=selector, rule=rule):
-                candidate = exclusion(selector, 'REQUEST-942-APPLICATION-ATTACK-SQLI', [rule], variable)
-                self.assertFalse(exclusion_is_covered(candidate, entry))
-        before = copy.deepcopy(profile)
-        before['exclusions'].remove(entry)
-        base, config = policy(), configuration()
-        prior = desired_policy(base, before, config)
-        updated = desired_policy(base, profile, config, sources=(prior,))
-        old_exclusions = prior['properties']['managedRules']['exclusions']
-        new_exclusions = updated['properties']['managedRules']['exclusions']
-        self.assertEqual([e for e in new_exclusions if e not in old_exclusions], [expected])
-        self.assertTrue(all(e in new_exclusions for e in old_exclusions))
-        old_properties, new_properties = copy.deepcopy(prior), copy.deepcopy(updated)
-        old_properties['properties']['managedRules'].pop('exclusions')
-        new_properties['properties']['managedRules'].pop('exclusions')
-        self.assertEqual(new_properties, old_properties)
-        self.assertEqual(desired_policy(base, profile, config, sources=(updated,)), updated)
-
-    def test_ai_text_and_json_values_share_the_normal_body_rule_conditions(self):
-        profiles = {p['name']: p for p in load_manifest()['profiles']}
-        retained = [
-            ('RequestArgValues', 'Equals', selector, ['921120', '921130'])
-            for selector in ('input.output.text', 'input.input',
-                             'input.tools.tools.description')
-        ] + [
-            ('RequestArgKeys', 'StartsWith', selector, ['921150'])
-            for selector in ('text.format.schema.', 'tools.parameters.')
-        ]
-        for variable, operator, selector, rules in retained:
-            old = exclusion(selector, 'REQUEST-921-PROTOCOL-ATTACK', rules,
-                            variable)
-            old['selectorMatchOperator'] = operator
-            with self.subTest(selector=selector, variable=variable):
-                self.assertTrue(any(exclusion_is_covered(old, entry)
-                                    for entry in profiles['g-responses']['exclusions']))
-        old = exclusion('response_format.json_schema.schema.',
-                        'REQUEST-921-PROTOCOL-ATTACK', ['921150'],
-                        'RequestArgKeys')
-        old['selectorMatchOperator'] = 'StartsWith'
-        self.assertTrue(any(exclusion_is_covered(old, entry)
-                            for entry in profiles['g-chat-completions']['exclusions']))
-
-    def test_native_ai_data_fields_reject_controls_and_adjacent_scopes(self):
-        profiles = {p['name']: p for p in load_manifest()['profiles']}
-        fields = {
-            'g-responses': {
-                'values': ('input.summary.text', 'input.content.refusal',
-                           'text.format.description', 'input.tools.description',
-                           'input.tools.format.definition', 'input.action.command',
-                           'input.action.commands', 'input.operation.diff',
-                           'input.output.stdout', 'input.output.stderr'),
-                'prefixes': ('tools.output_schema.', 'input.tools.parameters.',
-                             'input.tools.output_schema.',
-                             'input.tools.tools.output_schema.', 'input.arguments.'),
-                'controls': ('input.summary.type', 'input.content.file_url',
-                             'input.tools.server_url',
-                             'input.tools.tools.server_url', 'input.operation.path',
-                             'input.action.working_directory', 'input.action.env',
-                             'input.action.user', 'input.action.timeout_ms',
-                             'input.output.exit_code', 'input.output.outcome.type',
-                             'input.status', 'input.type', 'input.id', 'model'),
-            },
-            'g-chat-completions': {
-                'values': ('messages.refusal', 'messages.content.refusal',
-                           'prediction.content', 'prediction.content.text',
-                           'response_format.json_schema.description',
-                           'messages.reasoning_content'),
-                'prefixes': (),
-                'controls': ('messages.content.image_url.detail', 'tools.custom.name',
-                             'prediction.type', 'response_format.json_schema.name'),
-            },
-        }
-        for name, contract in fields.items():
-            profile = profiles[name]
-            entries = {(e['matchVariable'], e['selectorMatchOperator'], e['selector']): e
-                       for e in profile['exclusions']}
-            approved = [('RequestArgValues', 'Equals', value)
-                        for value in contract['values']]
-            approved += [(variable, 'StartsWith', prefix)
-                         for prefix in contract['prefixes']
-                         for variable in ('RequestArgValues', 'RequestArgKeys')]
-            for variable, operator, selector in approved:
-                entry = entries[(variable, operator, selector)]
-                good = {'version': 2, 'profiles': [{
-                    'name': name, 'scope': 'gateway', 'paths': profile['paths'],
-                    'exclusions': [entry],
-                }]}
-                selected_profiles(configuration(), manifest=good)
-                for change in ('adjacent-field', 'neighbor-route', 'other-profile'):
-                    invalid = copy.deepcopy(good)
-                    item = invalid['profiles'][0]
-                    if change == 'adjacent-field':
-                        item['exclusions'][0]['selector'] = (
-                            selector[:-1] + 'Extra.' if operator == 'StartsWith'
-                            else selector + '.nested')
-                    elif change == 'neighbor-route':
-                        item['paths'] = [profile['paths'][0] + '/neighbor']
-                    else:
-                        item['name'] = 'g-rerank'
-                    with self.subTest(profile=name, selector=selector, change=change):
-                        with self.assertRaises(ValueError):
-                            selected_profiles(configuration(), manifest=invalid)
-            for selector in contract['controls']:
-                entry = copy.deepcopy(entries[approved[0]])
-                entry['selector'] = selector
-                invalid = {'version': 2, 'profiles': [{
-                    'name': name, 'scope': 'gateway', 'paths': profile['paths'],
-                    'exclusions': [entry],
-                }]}
-                with self.subTest(profile=name, control=selector):
-                    with self.assertRaises(ValueError):
-                        selected_profiles(configuration(), manifest=invalid)
-
-    def test_json_data_key_exclusions_preserve_protocol_checks_outside_approved_fields(self):
-        profiles = {p['name']: p for p in load_manifest()['profiles']}
-        legacy_protocol = {
-            'g-chat-completions': {'response_format.json_schema.schema.'},
-            'g-responses': {'text.format.schema.', 'tools.parameters.'},
-        }
-        key_count = 0
-        for name in ('g-responses', 'g-chat-completions'):
-            for entry in profiles[name]['exclusions']:
-                if entry['matchVariable'] != 'RequestArgKeys':
-                    continue
-                key_count += 1
-                groups = {g['ruleGroupName']: g for g in
-                          entry['exclusionManagedRuleSets'][0]['ruleGroups']}
-                with self.subTest(profile=name, selector=entry['selector']):
-                    self.assertEqual(entry['selectorMatchOperator'], 'StartsWith')
-                    self.assertEqual(groups['REQUEST-921-PROTOCOL-ATTACK'], {
-                        'ruleGroupName': 'REQUEST-921-PROTOCOL-ATTACK',
-                        'rules': [{'ruleId': '921110'}, {'ruleId': '921130'}, {'ruleId': '921150'}],
-                    })
-                    self.assertEqual(groups['Known-CVEs']['rules'],
-                                     [{'ruleId': '800100'}])
-                    if entry['selector'] in legacy_protocol[name]:
-                        self.assertEqual(groups['REQUEST-920-PROTOCOL-ENFORCEMENT'], {
-                            'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT',
-                            'rules': [{'ruleId': '920270'}, {'ruleId': '920271'}],
-                        })
-                    else:
-                        self.assertNotIn('REQUEST-920-PROTOCOL-ENFORCEMENT', groups)
-        self.assertEqual(key_count, 11)
-
-    def test_function_argument_json_prefix_covers_only_its_keys_and_values(self):
-        response = next(p for p in load_manifest()['profiles']
-                        if p['name'] == 'g-responses')
-        self.assertTrue(any(e['selector'] == 'input.arguments'
-                            and e['selectorMatchOperator'] == 'Equals'
-                            for e in response['exclusions']))
-        for variable in ('RequestArgValues', 'RequestArgKeys'):
-            prefix = next(e for e in response['exclusions']
-                          if e['selector'] == 'input.arguments.'
-                          and e['matchVariable'] == variable)
-            for selector, covered in [
-                ('input.arguments.command', True),
-                ('input.arguments.options.note', True),
-                ('input.argumentsExtra.command', False),
-                ('input.argument.command', False),
-                ('input.arguments', False),
-                ('input.content.text', False),
-            ]:
-                old = exclusion(selector, 'REQUEST-932-APPLICATION-ATTACK-RCE',
-                                ['932120'], variable)
-                with self.subTest(variable=variable, selector=selector):
-                    self.assertEqual(exclusion_is_covered(old, prefix), covered)
-
-    def test_http_splitting_rule_exclusions_are_confined_to_chat_and_responses_text_fields(self):
-        profiles = {p['name']: p for p in load_manifest()['profiles']}
-        http_ids = {'921120'}
-        selected = {}
-        for name, profile in profiles.items():
-            for entry in profile['exclusions']:
-                groups = entry['exclusionManagedRuleSets'][0]['ruleGroups']
-                ids = {r['ruleId'] for g in groups for r in g.get('rules', [])}
-                if not ids & http_ids:
-                    continue
-                with self.subTest(profile=name, selector=entry['selector']):
-                    self.assertIn(name, ('g-responses', 'g-chat-completions'))
-                    self.assertEqual(entry['matchVariable'], 'RequestArgValues')
-                    self.assertEqual(sum('rules' not in g for g in groups), 7)
-                    self.assertTrue({'800100', '920230', '920270', '920271'} <= ids)
-                    protocol = next(g for g in groups if g['ruleGroupName'] == 'REQUEST-921-PROTOCOL-ATTACK')
-                    expected = ['921110', '921120', '921130']
-                    self.assertEqual(protocol['rules'], [{'ruleId': rule} for rule in expected])
-                selected[name] = selected.get(name, 0) + 1
-        self.assertEqual(selected, {'g-chat-completions': 18, 'g-responses': 29})
-        original = profiles['g-responses']
-        entry = next(e for e in original['exclusions'] if e['selector'] == 'input.content.text')
-        invalid = {'version': 2, 'profiles': [{**copy.deepcopy(original), 'exclusions': [copy.deepcopy(entry)]}]}
-        group = next(g for g in invalid['profiles'][0]['exclusions'][0]['exclusionManagedRuleSets'][0]['ruleGroups']
-                     if g['ruleGroupName'] == 'REQUEST-921-PROTOCOL-ATTACK')
-        group.pop('rules')
-        with self.assertRaises(ValueError):
-            selected_profiles(configuration(), manifest=invalid)
+        profile = profiles['p-realtime']
+        entry, = profile['exclusions']
+        selector, control = 'handle', 'model'
+        good = {'version': 2, 'profiles': [{**copy.deepcopy(profile), 'exclusions': [entry]}]}
+        selected_profiles(configuration(), manifest=good)
+        for change in ('control', 'prefix', 'key', 'neighbor', 'scope'):
+            invalid = copy.deepcopy(good)
+            target = invalid['profiles'][0]
+            item = target['exclusions'][0]
+            if change == 'control': item['selector'] = control
+            elif change == 'prefix': item.update(selector=selector + '.', selectorMatchOperator='StartsWith')
+            elif change == 'key': item['matchVariable'] = 'RequestArgKeys'
+            elif change == 'neighbor': target['paths'] = [p + '/neighbor' for p in target['paths']]
+            else: target['scope'] = 'portal' if profile['scope'] == 'gateway' else 'gateway'
+            with self.subTest(profile=profile['name'], selector=selector, change=change), self.assertRaises(ValueError):
+                selected_profiles(configuration(), manifest=invalid)
 
     def test_decision_data_keys_and_values_share_common_sets_with_exact_state_root(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        for name in ('g-decision', 'p-decision'):
-            profile = profiles[name]
-            selected = {(e['matchVariable'], e['selectorMatchOperator'], e['selector'])
-                        for e in profile['exclusions']
-                        if any(g['ruleGroupName'] == 'Known-CVEs' and g.get('rules') == [{'ruleId': '800100'}]
-                               for rs in e['exclusionManagedRuleSets'] for g in rs['ruleGroups'])}
-            with self.subTest(profile=name):
-                self.assertEqual(selected, {(variable, 'StartsWith', selector)
-                                            for variable in ('RequestArgValues', 'RequestArgKeys')
-                                            for selector in ('questions.', 'state.')}
-                                 | {('RequestArgValues', 'Equals', 'state')})
-                self.assertTrue(all(sum('rules' not in g for rs in e['exclusionManagedRuleSets']
-                                        for g in rs['ruleGroups']) == 7 for e in profile['exclusions']))
+        name = 'p-decision'
+        profile = profiles[name]
+        selected = {(e['matchVariable'], e['selectorMatchOperator'], e['selector'])
+                    for e in profile['exclusions']
+                    if any(g['ruleGroupName'] == 'Known-CVEs' and g.get('rules') == [{'ruleId': '800100'}]
+                           for rs in e['exclusionManagedRuleSets'] for g in rs['ruleGroups'])}
+        with self.subTest(profile=name):
+            self.assertEqual(selected, {(variable, 'StartsWith', selector)
+                                        for variable in ('RequestArgValues', 'RequestArgKeys')
+                                        for selector in ('questions.', 'state.')}
+                             | {('RequestArgValues', 'Equals', 'state')})
+            self.assertTrue(all(sum('rules' not in g for rs in e['exclusionManagedRuleSets']
+                                    for g in rs['ruleGroups']) == 7 for e in profile['exclusions']))
 
     def test_compiled_bicep_retains_group_exclusion_objects_from_the_manifest(self):
         from tests.support.bicep_helpers import compile_bicep
@@ -1635,17 +1343,13 @@ class DataWafTests(unittest.TestCase):
                 return super().evaluate(parameters, index, tree, bindings)
 
         sample = manifest()
-        sample['profiles'][0]['exclusions'].append(exclusion(
-            'messages.content.image_url.url', 'REQUEST-941-APPLICATION-ATTACK-XSS', ['941130', '941170']))
-        sample['profiles'][0]['paths'].append('/unpublished')
-        sample['profiles'].append({**copy.deepcopy(sample['profiles'][0]), 'name': 'p-generate',
-                                   'scope': 'portal', 'paths': ['/api/models/text']})
+        sample['profiles'].append(next(p for p in load_manifest()['profiles'] if p['name'] == 'p-generate'))
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             gateway_template = 'infra/modules/ingress/application-gateway.bicep'
             for relative in (gateway_template, 'apps/api-gateway/waf-raw-body-controls.json',
                              'apps/api-gateway/waf-json-content-controls.json', 'apps/api-gateway/waf-source-url-exclusions.json',
-                             'apps/portal/waf-session-exclusions.json'):
+                             'apps/api-gateway/waf-input-contracts.json', 'apps/portal/waf-session-exclusions.json'):
                 target = folder / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, target)
@@ -1673,11 +1377,11 @@ class DataWafTests(unittest.TestCase):
         self.assertEqual(sum(CHAT in item['properties']['paths'] for item in mapping['pathRules']), 1)
         configured = evaluate("[variables('dataPolicyProperties')]")[0]
         self.assertEqual(configured['policySettings']['mode'], 'Prevention')
-        self.assertTrue(configured['policySettings']['requestBodyCheck'])
+        self.assertFalse(configured['policySettings']['requestBodyCheck'])
         self.assertEqual(configured['customRules'][:-1], parameters['wafCustomRules'])
         self.assertEqual(configured['customRules'][-1]['name'], 'coreAiContentType')
         self.assertEqual(configured, desired_policy({**policy(), 'properties': {**policy()['properties'],
-            'policySettings': configured['policySettings'], 'customRules': parameters['wafCustomRules'],
+            'policySettings': {**configured['policySettings'], 'requestBodyCheck': True}, 'customRules': parameters['wafCustomRules'],
             'managedRules': {'managedRuleSets': configured['managedRules']['managedRuleSets'],
                              'exclusions': parameters['wafExclusions']}}}, profiles[0], configuration())['properties'])
 

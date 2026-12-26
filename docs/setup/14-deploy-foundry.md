@@ -32,4 +32,6 @@ python -I -B apps/foundry/deploy.py --environment "$env:DEPLOY_ENVIRONMENT" --pa
 
 手元で Foundry を配備し、Gateway と Portal を管理 VM で配備する場合は、第13章の転送手順に従い、受信側の `-Artifact foundry` と送信側の `--artifact foundry` で、この環境の配備記録を引き継ぎます。管理 VM に同じ検証済みの記録があればそのまま使います。計画と反映の詳細は Foundry を実行した端末の保護領域で管理します。Gateway の計画に進む前に、実行端末の保護領域に配備記録が揃っていることを確認します。 [第13章の転送手順](13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)
 
+Gatewayの公開前に、[配備ごとのコンテンツフィルター](../operations/foundry.md#コンテンツフィルターを確認する)の適用範囲と設定を確認します。
+
 次：[15. Gatewayを個別配備](15-deploy-gateway.md)

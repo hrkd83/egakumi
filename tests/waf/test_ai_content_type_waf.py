@@ -193,6 +193,8 @@ class AiContentTypeWafTests(unittest.TestCase):
 
     def test_desired_policy_upgrade_and_repeated_generation_keep_exclusions_and_one_guard(self):
         source = policy()
+        without_body = {"g-chat-completions", "g-responses", "g-embeddings", "g-rerank", "g-decision", "g-images"}
+        self.assertTrue(without_body <= self.selected.keys())
         for name in self.selected:
             profile = self.profiles[name]
             original = copy.deepcopy(source)
@@ -202,7 +204,11 @@ class AiContentTypeWafTests(unittest.TestCase):
             self.assertEqual(source, original)
             self.json_block(first)
             self.assertEqual(first["properties"]["policySettings"]["mode"], "Prevention")
-            self.assertIs(first["properties"]["policySettings"]["requestBodyCheck"], True)
+            self.assertIs(first["properties"]["policySettings"]["requestBodyCheck"], name not in without_body, name)
+            if name in without_body:
+                self.assertEqual(profile["exclusions"], [])
+                self.assertEqual(first["properties"]["managedRules"]["exclusions"],
+                                 source["properties"]["managedRules"]["exclusions"])
             for entry in profile["exclusions"]:
                 self.assertIn(entry, first["properties"]["managedRules"]["exclusions"])
             altered = copy.deepcopy(first)
@@ -218,6 +224,13 @@ class AiContentTypeWafTests(unittest.TestCase):
                 continue
             with self.subTest(profile=profile["name"]):
                 configured = desired_policy(source, profile, CONFIG)
+                settings = configured["properties"]["policySettings"]
+                self.assertEqual(settings["mode"], "Prevention")
+                self.assertIs(settings["requestBodyCheck"], profile["name"] != "g-transcribe")
+                if profile["name"] == "g-transcribe":
+                    self.assertEqual(profile["exclusions"], [])
+                    self.assertEqual(configured["properties"]["managedRules"]["exclusions"],
+                                     source["properties"]["managedRules"]["exclusions"])
                 self.assertFalse(any(r.get("name") == name for r in configured["properties"]["customRules"]))
                 if profile["name"] != "p-document-upload":
                     self.assertEqual(configured["properties"]["customRules"], source["properties"]["customRules"])

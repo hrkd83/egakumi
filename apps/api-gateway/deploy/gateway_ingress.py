@@ -4,13 +4,13 @@ from __future__ import annotations
 import copy
 import fnmatch
 import ipaddress
-import re
 import time
 
 from deployment.helpers.portal_gateway import _etag, _writable, _writable_policy
 from deployment.helpers.apim_naming import apim_name
-from deployment.helpers.waf_names import policy_id as waf_policy_id
-from deployment.helpers.waf_body import (raw_body_policy as _raw_body_policy,
+from deployment.helpers.waf_names import policy_id as waf_policy_id, require_gateway_path_owner
+from deployment.helpers.waf_body import (DISABLED_GATEWAY_PROFILES, speech_content_type_paths,
+                                         raw_body_policy as _raw_body_policy,
                                          speech_content_policy as _speech_policy)
 from deployment.helpers.waf_source_urls import source_url_exclusions
 
@@ -78,35 +78,6 @@ def _callback_policy(source):
     if exclusion not in exclusions:
         exclusions.append(exclusion)
     return desired
-
-
-def speech_content_type_paths(config):
-    """公開するAzure SpeechのSSML/WAV契約から、調整対象の完全パスを決める。"""
-    definitions = [api for api in config.get('apiDefinitions', []) if api.get('name') == 'azure-speech-v1']
-    if len(definitions) > 1:
-        raise ValueError('Gateway Speech API definition is duplicated')
-    paths = []
-    for api in definitions:
-        prefix = api.get('path', '')
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', prefix) or any(part in ('', '.', '..') for part in prefix.split('/')):
-            raise ValueError('Gateway Speech WAF requires an exact API prefix')
-        constraints = api.get('authorization', {}).get('operationConstraints', {})
-        expected = {'tts': ('/synthesize', 'text', 'application/ssml+xml'),
-                    'stt': ('/recognize', 'binary', 'audio/wav')}
-        for operation in api.get('operations', []):
-            if operation.get('name') not in expected:
-                continue
-            route, body_format, mime = expected[operation['name']]
-            constraint = constraints.get(operation['name'], {})
-            if (operation.get('method') != 'POST' or operation.get('urlTemplate') != route
-                    or constraint.get('kind') != 'registeredOperation'
-                    or constraint.get('bodyFormat') != body_format or constraint.get('contentTypes') != [mime]):
-                raise ValueError('Gateway Speech WAF requires the canonical SSML/WAV POST contract')
-            path = '/' + prefix + route
-            if path in paths:
-                raise ValueError('Gateway Speech WAF path is duplicated')
-            paths.append(path)
-    return sorted(paths)
 
 
 def gateway_audit_backend(config, state):
@@ -275,6 +246,10 @@ def _configure_gateway_path_waf(config, transport, *, paths, rule_name, policy_k
     if exists and str(existing.get('id', '')).casefold() != policy_id.casefold():
         raise ValueError('Gateway callback WAF response identifies another policy')
     changed_policy = not exists or _writable_policy(existing) != desired_policy
+    if policy_key == 'g-speech':
+        require_gateway_path_owner(source, policy_id, paths, existing)
+        if exists and changed_policy and _writable_policy(existing) != _raw_body_policy(base):
+            raise ValueError('Existing Speech WAF protection differs; review the dedicated policy before updating')
     changed_gateway = desired_gateway != _writable(source)
     gateway_etag = _etag(response) if changed_gateway else None
     deadline, notice = monotonic() + timeout, monotonic() + 45
@@ -330,10 +305,11 @@ def configure_gateway_speech_waf(config, transport, **options):
         return {'resourceId': gateway_id(config), 'required': False, 'reason': 'Speech API is not published',
                 'policyUpdated': False, 'gatewayUpdated': False, 'paths': []}
     receipt = _configure_gateway_path_waf(config, transport, paths=paths, rule_name=SPEECH_RULE_NAME,
-        policy_key='g-speech', policy_builder=_raw_body_policy, **options)
+        policy_key='g-speech', policy_builder=_speech_policy, **options)
     if receipt['required']:
-        receipt.update({'disabledRuleIds': [SPEECH_RULE_ID, '930110'], 'retainedRuleIds': ['920470', '930100'],
-                        'rawBodyTraversalAdjustment': True})
+        receipt.update({'disabledRuleIds': [SPEECH_RULE_ID], 'retainedRuleIds': ['920470', '930100', '930110'],
+                        'requestBodyCheck': 'g-speech' not in DISABLED_GATEWAY_PROFILES,
+                        'rawBodyTraversalAdjustment': False})
     return receipt
 
 

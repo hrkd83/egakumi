@@ -38,7 +38,9 @@ python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --ex
 
 計画は`.local/<environment>/state/gateway-plan.json`、完了結果は`.local/<environment>/state/gateway-deployment.json`に保存します。実際のMicrosoftサインインと各業務APIの疎通は、配備成功後に確認します。
 
-Azure Speechを公開する場合は、SSMLの`/models/azure-speech/v1/synthesize`とWAVの`/models/azure-speech/v1/recognize`に、`wafpol-g-speech-<ID>`を関連付けます。`<ID>`はparamsの`services.apimInstanceId`に保存した構築識別子です。パスは選択したAPI定義のPOST・本文形式・MIME契約から決めます。共通WAFの設定を保ち、正規のSSML/WAVを拒否する規則`920420`とraw本文の`930110`をこの完全パスで調整します。URI・query・header・Cookieには4本のtraversal Blockを合成し、`920470`（Content-Type構文）、他の管理規則と本文検査は維持します。公開WAVは`Content-Type: audio/wav`とし、codec指定はAPIMのバックエンド用ヘッダーに付与します。日本語の認識言語`ja-JP`は`azure-speech-v1.json`のバックエンドURLに明記します。[WAFの用途別構成と検証](../../../docs/testing/waf-compatibility.md)も参照してください。
+Azure Speechを公開する場合は、API定義のPOST・本文形式・MIME契約から、SSMLの`/models/azure-speech/v1/synthesize`とWAVの`/models/azure-speech/v1/recognize`を選びます。両方とも既存の`wafpol-g-speech-<ID>`を使います。`<ID>`にはparamsの`services.apimInstanceId`を使います。
+
+SpeechのWAFはPreventionを維持し、要求本文の検査を無効にします。SSMLとWAVを受け付けるため`920420`を調整し、`930110`は通常どおり有効にします。APIMの共通検査はContent-Typeの存在・単一値・MIME部分の非空を確認します。TTSでは`core-speech-ssml-guard`で実サイズを確認してDTD・ENTITY宣言を拒否します。公開WAVは`Content-Type: audio/wav`とし、codec指定はAPIMのバックエンド用ヘッダーに付与します。日本語の認識言語`ja-JP`は`azure-speech-v1.json`のバックエンドURLに明記します。[WAFの用途別構成と検証](../../../docs/testing/waf-compatibility.md)も参照してください。
 
 PIIのApp Gateway WAFは、RESTの`g-pii-rest`、MCPの`g-pii-mcp`、Portalの`p-pii-redact`を各入口に適用します。Gateway側のデータ欄の除外はRESTの`text`とMCPの`params.arguments.text`に限定します。運用中のWAF設定は`scripts/operations/waf.py`で確認・更新します。 [PIIの設定と受入確認](../../../docs/testing/waf-compatibility.md#pii入口の除外をrestとmcpへ分ける)
 

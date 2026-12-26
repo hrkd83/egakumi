@@ -170,43 +170,42 @@ class SsmlWafTests(unittest.TestCase):
         self.protocol_path_rules(enabled)
         compiled = json.dumps(self.template)
 
-    def test_speech_policy_keeps_baseline_and_has_only_two_raw_rule_adjustments(self):
+    def test_speech_policy_keeps_baseline_and_adjusts_only_managed_mime_rule(self):
         parameters = self.parameters()
         baseline = self.value(self.resource("g-base")["properties"], parameters)
         adjusted = self.value(self.resource("g-speech")["properties"], parameters)
-        self.assertEqual(adjusted["policySettings"], ai_body_settings(baseline["policySettings"]))
+        self.assertEqual(adjusted["policySettings"], ai_body_settings(baseline["policySettings"], "g-speech"))
+        self.assertIs(adjusted["policySettings"]["requestBodyCheck"], False)
+        self.assertEqual(adjusted["policySettings"]["mode"], "Prevention")
         self.assertEqual(adjusted["managedRules"]["exclusions"], baseline["managedRules"]["exclusions"])
-        self.assertEqual(adjusted["customRules"][:len(baseline["customRules"])], baseline["customRules"])
-        self.assertEqual([rule["name"] for rule in adjusted["customRules"][len(baseline["customRules"]):]],
-                         ["coreRawTraversalUri", "coreRawTraversalQuery", "coreRawTraversalHeaders", "coreRawTraversalCookies"])
-        self.assertTrue(all(rule["action"] == "Block" for rule in adjusted["customRules"]))
+        self.assertEqual(adjusted["customRules"], baseline["customRules"])
         self.assertEqual(adjusted["managedRules"]["managedRuleSets"][0]["ruleGroupOverrides"], [{
-            "ruleGroupName": "REQUEST-920-PROTOCOL-ENFORCEMENT", "rules": [{"ruleId": "920420", "state": "Disabled"}]}, {
-            "ruleGroupName": "REQUEST-930-APPLICATION-ATTACK-LFI", "rules": [{"ruleId": "930110", "state": "Disabled"}]}])
+            "ruleGroupName": "REQUEST-920-PROTOCOL-ENFORCEMENT", "rules": [{"ruleId": "920420", "state": "Disabled"}]}])
         self.assertTrue(baseline["policySettings"]["requestBodyCheck"])
         self.assertEqual(baseline["policySettings"]["mode"], "Prevention")
         self.assertEqual(len(baseline["policySettings"]["logScrubbing"]["scrubbingRules"]), 6)
 
-    def test_chat_and_responses_keep_media_exclusions_in_their_manifest_profiles(self):
+    def test_gateway_json_profiles_without_body_inspection_keep_mime_and_baseline_exclusions(self):
         manifest = json.loads((CORE / "apps/api-gateway/waf-data-exclusions.json").read_text())["profiles"]
-        source_url_profiles = {profile["name"]: profile["exclusions"] for profile in
-                               json.loads((CORE / "apps/api-gateway/waf-source-url-exclusions.json").read_text(encoding="utf-8"))["profiles"]}
         content_controls = json.loads((CORE / "apps/api-gateway/waf-json-content-controls.json").read_text())
-        json_pattern = next(item["pattern"] for item in content_controls["formats"] if item["name"] == "json")
-        selected = {profile["name"]: profile for profile in manifest
-                    if profile["name"] in ("g-chat-completions", "g-responses")}
+        patterns = {item["name"]: item["pattern"] for item in content_controls["formats"]}
+        names = {"g-chat-completions", "g-responses", "g-embeddings", "g-rerank", "g-decision", "g-images"}
+        selected = {profile["name"]: profile for profile in manifest if profile["name"] in names}
+        self.assertEqual(set(selected), names)
         parameters = self.parameters(publishedApiPaths=[path for profile in selected.values() for path in profile["paths"]])
         profiles = self.value("[variables('dataProfiles')]", parameters)
         properties = self.value("[variables('dataPolicyProperties')]", parameters)
         baseline = self.value(self.resource("g-base")["properties"], parameters)
         configured = {profile["name"]: value for profile, value in zip(profiles, properties)}
-        for purpose, selector in (("g-chat-completions", "messages.content.image_url.url"),
-                                  ("g-responses", "input.content.file_data")):
+        for purpose, profile in selected.items():
             with self.subTest(purpose=purpose):
                 policy = configured[purpose]
-                self.assertEqual(policy["managedRules"]["exclusions"],
-                                 parameters["wafExclusions"] + selected[purpose]["exclusions"] +
-                                 source_url_profiles.get(purpose, []))
+                self.assertEqual(policy["policySettings"], ai_body_settings(baseline["policySettings"], purpose))
+                self.assertIs(policy["policySettings"]["requestBodyCheck"], False)
+                self.assertEqual(policy["policySettings"]["mode"], "Prevention")
+                self.assertEqual(profile["exclusions"], [])
+                self.assertEqual(policy["managedRules"]["exclusions"], baseline["managedRules"]["exclusions"])
+                mime_format = "json-or-multipart" if purpose == "g-images" else "json"
                 expected_sets = copy.deepcopy(baseline["managedRules"]["managedRuleSets"])
                 expected_sets[0]["ruleGroupOverrides"] = [{
                     "ruleGroupName": "REQUEST-920-PROTOCOL-ENFORCEMENT",
@@ -220,19 +219,7 @@ class SsmlWafTests(unittest.TestCase):
                         "matchValues": [r"(?:[\s\S])"], "transforms": ["Lowercase"]}, {
                         "matchVariables": [{"variableName": "RequestHeaders", "selector": "Content-Type"}],
                         "operator": "Regex", "negationConditon": True,
-                        "matchValues": [json_pattern], "transforms": ["Lowercase"]}]}])
-                self.assertEqual(policy["policySettings"], ai_body_settings(baseline["policySettings"]))
-                values = [item for item in policy["managedRules"]["exclusions"] if item["selector"] == selector]
-                # 最新mainで採用済みのAIデータ欄契約。今回の通信改修で検査範囲を変えません。
-                groups = [{"ruleGroupName": "REQUEST-921-PROTOCOL-ATTACK",
-                           "rules": [{"ruleId": "921110"}, {"ruleId": "921130"}]}]
-                groups += [{"ruleGroupName": name} for name in (
-                        "REQUEST-930-APPLICATION-ATTACK-LFI", "REQUEST-931-APPLICATION-ATTACK-RFI",
-                        "REQUEST-932-APPLICATION-ATTACK-RCE", "REQUEST-933-APPLICATION-ATTACK-PHP",
-                        "REQUEST-941-APPLICATION-ATTACK-XSS", "REQUEST-942-APPLICATION-ATTACK-SQLI",
-                        "REQUEST-944-APPLICATION-ATTACK-JAVA")]
-                self.assertEqual(values, [{"matchVariable": "RequestArgValues", "selectorMatchOperator": "Equals", "selector": selector,
-                    "exclusionManagedRuleSets": [{"ruleSetType": "OWASP", "ruleSetVersion": "3.2", "ruleGroups": groups}]}])
+                        "matchValues": [patterns[mime_format]], "transforms": ["Lowercase"]}]}])
 
     def test_exact_path_and_default_keep_same_apim_backend_and_trusted_rewrite(self):
         gateway = next(item for item in self.resources if item["type"] == "Microsoft.Network/applicationGateways")
@@ -360,20 +347,21 @@ class SsmlWafTests(unittest.TestCase):
         def paths(api):
             configuration = {"apiDefinitions": [], "infrastructureApiDefinitions": infrastructure_api_definitions([api])}
             return sorted(expression.evaluate({"configuration": configuration}))
-        self.assertEqual(paths(original), ["/models/azure-speech/v1/recognize", "/models/azure-speech/v1/synthesize"])
-        for mutation in ("name", "method", "url", "kind", "format", "mime"):
-            changed = copy.deepcopy(original)
-            operation = next(item for item in changed["operations"] if item["name"] == "tts")
-            constraint = changed["authorization"]["operationConstraints"]["tts"]
-            if mutation == "name": changed["name"] = "custom-speech"
-            elif mutation == "method": operation["method"] = "GET"
-            elif mutation == "url": operation["urlTemplate"] = "/other"
-            elif mutation == "kind": constraint["kind"] = "bodyModel"
-            elif mutation == "format": constraint["bodyFormat"] = "binary"
-            else: constraint["contentTypes"] = ["application/json"]
-            with self.subTest(mutation=mutation):
-                expected = [] if mutation == "name" else ["/models/azure-speech/v1/recognize"]
-                self.assertEqual(paths(changed), expected)
+        recognize, synthesize = "/models/azure-speech/v1/recognize", "/models/azure-speech/v1/synthesize"
+        self.assertEqual(paths(original), [recognize, synthesize])
+        self.assertEqual(paths({**original, "name": "custom-speech"}), [])
+        for name, remaining in (("tts", recognize), ("stt", synthesize)):
+            for mutation in ("method", "url", "kind", "format", "mime"):
+                changed = copy.deepcopy(original)
+                operation = next(item for item in changed["operations"] if item["name"] == name)
+                constraint = changed["authorization"]["operationConstraints"][name]
+                if mutation == "method": operation["method"] = "GET"
+                elif mutation == "url": operation["urlTemplate"] = "/other"
+                elif mutation == "kind": constraint["kind"] = "bodyModel"
+                elif mutation == "format": constraint["bodyFormat"] = "binary" if name == "tts" else "text"
+                else: constraint["contentTypes"] = ["application/json"]
+                with self.subTest(operation=name, mutation=mutation):
+                    self.assertEqual(paths(changed), [remaining])
         self.assertEqual(self.main['variables']['gatewayPlan']['speechRawBodyPaths'],
                          "[variables('speechRawBodyPaths')]")
         self.assertNotIn("speechRawBodyPaths", self.main["parameters"])

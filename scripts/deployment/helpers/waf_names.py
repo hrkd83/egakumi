@@ -32,3 +32,29 @@ def policy_id(config: dict, key: str) -> str:
     return (f"/subscriptions/{config['subscriptionId']}"
             f"/resourceGroups/{config['resourceGroupNames']['nw']}"
             f"/providers/Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/{name}")
+
+
+def require_gateway_path_owner(gateway, identifier, paths, existing):
+    """本文検査を外す専用ポリシーを、他の経路・リスナーと共用しない。"""
+    def references(item):
+        return str(item.get('properties', {}).get('firewallPolicy', {}).get('id', '')).casefold() == identifier.casefold()
+
+    props = gateway['properties']
+    allowed = {path.casefold() for path in paths}
+    links = set()
+    if references(gateway) or any(references(item) for item in props.get('httpListeners', [])):
+        raise ValueError('Path WAF policy is associated with a gateway or listener')
+    for mapping in props.get('urlPathMaps', []):
+        for rule in mapping['properties'].get('pathRules', []):
+            if not references(rule):
+                continue
+            current = rule['properties'].get('paths')
+            if (mapping['name'] != 'pathmap-protocols' or not current
+                    or any(path.casefold() not in allowed for path in current)):
+                raise ValueError('Path WAF policy is associated with another path')
+            links.add((gateway['id'] + '/urlPathMaps/' + mapping['name'] + '/pathRules/' + rule['name']).casefold())
+    if existing:
+        policy = existing['properties']
+        if (policy.get('applicationGateways') or policy.get('httpListeners')
+                or any(str(link.get('id', '')).casefold() not in links for link in policy.get('pathBasedRules', []))):
+            raise ValueError('Path WAF policy is associated with another resource')

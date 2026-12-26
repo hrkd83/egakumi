@@ -37,6 +37,16 @@ APIMは標準API定義のID・公開パスと `<API ID>-backend` というバッ
 
 APIMと管理VMから5つのリソースへの通信は、Private Endpointを経由する。5つのPrivate EndpointのIPをNSGの共通HTTPS規則の宛先に使う。documentのPrivate EndpointにはCognitive ServicesのPrivate DNSゾーンを関連付ける。Azure Firewallの外向き許可規則は外部サービス宛てを扱い、Application GatewayのWAFポリシーは公開パスに適用する。 [NSG定義](../../infra/modules/network/network-bindings.bicep) · [Firewallの外部宛先生成](../../scripts/deployment/helpers/firewall_destinations.py) · [WAFの用途別構成](../testing/waf-compatibility.md#用途別のポリシー構成)
 
+## コンテンツフィルターを確認する
+
+新規配備ではFoundryの標準設定を出発点とする。初期配備は個別のフィルターポリシーを指定せず、既存配備の増枠では容量だけを変更する。配備成功の記録だけでは、適用中のポリシーや遮断動作は確認できない。
+
+1. 公開するモデルごとに、Foundryポータルで対象のアカウント、配備名、版、関連付けられたコンテンツフィルターを照合する。既存のカスタム設定は保持する。
+2. 対応する入力・出力の種類、カテゴリ別のしきい値と遮断・注釈の別を確認する。Prompt Shieldsの対応と有効化は別に確認する。標準設定で必要な保護を満たせない場合は、対象操作ごとに追加の対策を決める。
+3. 隔離した検証環境で承認済みの合成入力を使い、通常応答と必要な遮断・注釈を確認する。WAF・APIM・モデルのどこで拒否されたかを区別し、結果は環境別の保護領域に残す。
+
+Azure OpenAIの標準コンテンツフィルターは、埋め込みとWhisperなどの音声モデルには適用されない。Speech、Decision、Rerank、他社モデル、画像の対応範囲はサービス・モデル別に確認する。HTTPの保護、API認可、ツールの実行権限は引き続き各層で制御する。 [Microsoftのコンテンツフィルター仕様](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/content-filter) · [WAFの検査範囲](../testing/waf-compatibility.md#受付容量と検査範囲)
+
 ## 構築済み環境でリージョンを変える
 
 同じ Foundry アカウントへのモデルの追加・更新は個別配備で行う。Azure の `Microsoft.CognitiveServices/accounts` はアカウントのリージョン移動に対応していない。基盤の再構築時は、既存アカウントのリージョンが新しい `foundryLocations` と異なると反映前に停止する。 [Azure のリージョン移動の対応表](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/move-support-resources#microsoftcognitiveservices)

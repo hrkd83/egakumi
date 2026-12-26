@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""データ項目WAFの保守を計画し、明示指定時だけ既存reconcilerで反映する。"""
+"""用途別WAFの保守を計画し、明示指定時だけ既存の配備処理で反映する。"""
 from __future__ import annotations
 
 import os
@@ -18,6 +18,10 @@ from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from operations import waf_policy
 from operations.common import OperationContext, OperationError
+from deployment.helpers.waf_body import DISABLED_GATEWAY_PROFILES
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps/api-gateway/deploy"))
+from gateway_ingress import configure_gateway_speech_waf, gateway_audit_backend, speech_content_type_paths
 
 
 def run(context: OperationContext, *, scope: str = "all",
@@ -32,12 +36,34 @@ def run(context: OperationContext, *, scope: str = "all",
         models = published_foundry_models(config, inventory)
         config = {**config, "infrastructureApiDefinitions": infrastructure_api_definitions([], foundry_models=models)}
     data = waf_policy.load_manifest(manifest or waf_policy.MANIFEST)
+    # SpeechはJSON項目のmanifestに含まれない。標準保守でのみ同じ公開操作を同期する。
+    speech_config = {**config, "apiDefinitions": config.get("apiDefinitions")
+                     or config.get("infrastructureApiDefinitions", [])}
+    speech_paths, audit_backend = [], None
+    if "gateway" in scopes and manifest is None and not config.get("gateway", {}).get("existingWafPolicyId"):
+        speech_paths = speech_content_type_paths(speech_config)
+        if execute and speech_paths:
+            audit_backend = gateway_audit_backend(speech_config, context.state)
     if execute:
         resource_id = waf_policy.gateway_id(config)
         context.verify_resource(resource_id, "2024-05-01", "Microsoft.Network/applicationGateways")
     result = waf_policy.reconcile(config, context.transport if execute else None,
                                   scopes=scopes, manifest=data, execute=execute,
                                   progress=lambda *args, **kwargs: None)
+    if speech_paths and result["status"] in ("planned", "reconciled"):
+        result["profiles"].append({"name": "g-speech", "scope": "gateway", "paths": speech_paths,
+                                   "requestBodyCheck": "g-speech" not in DISABLED_GATEWAY_PROFILES,
+                                   "exclusions": []})
+        if execute:
+            speech = configure_gateway_speech_waf(speech_config, context.transport, audit_backend=audit_backend,
+                                                  progress=lambda *args, **kwargs: None)
+            if speech["required"]:
+                result["status"] = "reconciled"
+                result["azureWrites"] += int(speech["policyUpdated"]) + int(speech["gatewayUpdated"])
+                result["policyUpdates"] = result.get("policyUpdates", 0) + int(speech["policyUpdated"])
+                result["gatewayUpdated"] = result.get("gatewayUpdated", False) or speech["gatewayUpdated"]
+            elif result["status"] == "planned":
+                result["status"] = "waf-not-enabled-skipped"
     context.record("waf", {"execute": execute, "result": result})
     return result
 

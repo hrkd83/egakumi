@@ -99,7 +99,7 @@ param wafCustomRules array = []
 param wafExclusions array = []
 @description('正本の文書解析POST/binary契約から導出した完全パス。本文受付とMIME規則の調整をこのURIだけに適用します。')
 param documentUploadPaths array = []
-@description('Azure Speech正本の完全POSTパス。raw SSML/WAVの930110誤検知だけを調整し、URI/query/header/cookieは専用Block規則で検査します。')
+@description('Azure Speech正本の完全POSTパス。音声合成・音声認識は共通ポリシーでSSML／WAVの本文検査を無効にします。')
 param speechRawBodyPaths array = []
 @description('公開APIの完全パスと、既存の署名付き状態参照・通話終了operationに限定したID pattern。データ欄の除外はこの一覧だけに適用します。')
 param publishedApiPaths array = []
@@ -120,6 +120,7 @@ var documentPaths = filter(documentUploadPaths, path => path == '/tools/document
 var useDocumentWafPolicy = createWafPolicy && !empty(documentPaths)
 // PythonのWAF reconcileと同じ正本を使用し、基盤再配備でも実測した除外を維持します。
 var dataManifest = loadJsonContent('../../../apps/api-gateway/waf-data-exclusions.json')
+var disabledGatewayBodyProfiles = loadJsonContent('../../../apps/api-gateway/waf-input-contracts.json', '$.disabledGatewayProfiles')
 // 入力文書のURLは自由文の7グループ除外へ分類せず、専用パスの個別931130だけを合成します。
 var sourceUrlProfiles = loadJsonContent('../../../apps/api-gateway/waf-source-url-exclusions.json').profiles
 var dataProfiles = map(filter(dataManifest.profiles, profile => createWafPolicy && (profile.scope == 'portal' || length(filter(profile.paths, path => contains(publishedApiPaths, path) && !contains(documentPaths, path))) > 0)), profile => {
@@ -134,8 +135,7 @@ var portalAuthCallbackPaths = filter([
   '/api/auth/callback/microsoft'
   '/api/api-auth/callback'
 ], path => !contains(dataPortalPaths, path))
-var speechPaths = speechRawBodyPaths
-var useSpeechWafPolicy = createWafPolicy && !empty(speechPaths)
+var useSpeechWafPolicy = createWafPolicy && !empty(speechRawBodyPaths)
 // 本人確認callbackはAPIの公開一覧が空でも必要なため、構築するWAFで保護します。
 var useGatewayAuthWafPolicy = createWafPolicy && !contains(dataGatewayPaths, '/auth/connections/browser/identity-callback')
 // APIと本人確認callbackの完全パスにだけ、用途別のWAF調整を適用します。
@@ -169,8 +169,8 @@ var sharedWafProperties = {
     customRules: wafCustomRules
 }
 
-// AI本文は先頭2000KiBまで検査し、超過部分は検査せず受け付けます。
-// API/provider側の受付上限とは分離し、既定・認証・管理経路へは適用しません。
+// AI用の本文・ファイルサイズ強制は無効にし、本文検査が有効な経路では先頭2000KiBまで検査します。
+// Gatewayの指定用途だけは、Preventionと他の設定を維持して本文検査を無効にします。
 var aiWafPolicySettings = union(sharedWafProperties.policySettings, {
   mode: 'Prevention'
   requestBodyCheck: true
@@ -179,6 +179,7 @@ var aiWafPolicySettings = union(sharedWafProperties.policySettings, {
   requestBodyEnforcement: false
   fileUploadEnforcement: false
 })
+var aiWafWithoutBodyInspection = union(aiWafPolicySettings, { requestBodyCheck: false })
 
 // 既存企業ポリシーが指定されていない場合の、共通 WAF 設定です。
 resource wafPolicy 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies@2024-05-01' = if (createWafPolicy) {
@@ -253,20 +254,34 @@ resource gatewayAuthWafPolicy 'Microsoft.Network/ApplicationGatewayWebApplicatio
   })
 }
 
-// 正規の SSML/WAV MIME は OWASP 3.2 の920420を調整します。正本Speechだけは
-// raw本文の930110も調整し、URI/query/header/cookieのtraversalを4Blockで補完します。
-// 独自MIME契約へ930110の調整を広げず、930100を含む他の管理規則を維持します。
-// Allow カスタム規則で全検査を通過させず、残りの管理規則と本文検査を有効に保ちます。
-// このポリシーは下の exact path にだけ適用し、他の API では 920420 を維持します。
-// HTTP 方式と MIME の許可判定は、同じ契約で公開する APIM 側の操作制約が行います。
-// 920470（Content-Type 構文）は無効化しません。公開 WAV は単純な audio/wav とし、
-// Speech 固有の codec/samplerate は APIM の固定 backendHeaders で付けます。
+// SpeechとJSON用のMIME許可リストだけを調整し、920470の構文検査や930110を維持します。
 // https://learn.microsoft.com/azure/web-application-firewall/ag/per-site-policies
-var speechControls = loadJsonContent('../../../apps/api-gateway/waf-raw-body-controls.json')
-var speechRulePriorities = filter(range(1, 100), candidate => !contains(map(wafCustomRules, rule => rule.priority), candidate))
-var speechTraversalRules = [for (rule, index) in speechControls.rules: {
+var mimeAdjustedManagedRules = union(sharedWafProperties.managedRules, {
+  managedRuleSets: [{
+    ruleSetType: 'OWASP'
+    ruleSetVersion: '3.2'
+    ruleGroupOverrides: [{
+      ruleGroupName: 'REQUEST-920-PROTOCOL-ENFORCEMENT'
+      rules: [{ ruleId: '920420', state: 'Disabled' }]
+    }]
+  }]
+})
+resource speechWafPolicy 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies@2024-05-01' = if (useSpeechWafPolicy) {
+  name: 'wafpol-g-speech-${wafPolicyIdentifier}'
+  location: location
+  tags: tags
+  properties: union(sharedWafProperties, {
+    policySettings: contains(disabledGatewayBodyProfiles, 'g-speech') ? aiWafWithoutBodyInspection : aiWafPolicySettings
+    managedRules: mimeAdjustedManagedRules
+  })
+}
+
+// 文書受付は引き続き本文を検査し、930110の調整をURI/query/header/cookieの4つのBlockで補完します。
+var rawBodyControls = loadJsonContent('../../../apps/api-gateway/waf-raw-body-controls.json')
+var availableRulePriorities = filter(range(1, 100), candidate => !contains(map(wafCustomRules, rule => rule.priority), candidate))
+var rawBodyTraversalRules = [for (rule, index) in rawBodyControls.rules: {
   name: rule.name
-  priority: speechRulePriorities[index]
+  priority: availableRulePriorities[index]
   ruleType: 'MatchRule'
   state: 'Enabled'
   action: 'Block'
@@ -274,13 +289,13 @@ var speechTraversalRules = [for (rule, index) in speechControls.rules: {
     matchVariables: [{ variableName: rule.variableName }]
     operator: 'Regex'
     negationConditon: false
-    matchValues: [speechControls.pattern]
-    transforms: speechControls.transforms
+    matchValues: [rawBodyControls.pattern]
+    transforms: rawBodyControls.transforms
   }]
 }]
 var rawBodyProperties = union(sharedWafProperties, {
   policySettings: aiWafPolicySettings
-  customRules: concat(wafCustomRules, speechTraversalRules)
+  customRules: concat(wafCustomRules, rawBodyTraversalRules)
   managedRules: union(sharedWafProperties.managedRules, {
     managedRuleSets: [{
       ruleSetType: 'OWASP'
@@ -295,12 +310,6 @@ var rawBodyProperties = union(sharedWafProperties, {
     }]
   })
 })
-resource speechWafPolicy 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies@2024-05-01' = if (useSpeechWafPolicy) {
-  name: 'wafpol-g-speech-${wafPolicyIdentifier}'
-  location: location
-  tags: tags
-  properties: rawBodyProperties
-}
 
 // Gatewayアプリ配備と同名・同設定で永続化し、基盤再配備でも文書受付を失いません。
 // 本文検査と受付容量を分離し、正規MIMEの920420とraw本文の930110誤検知を調整します。
@@ -325,7 +334,7 @@ var jsonContentProperties = [for format in jsonContentControls.formats: {
   properties: union(sharedWafProperties, {
   customRules: concat(wafCustomRules, [{
     name: jsonContentControls.rule.name
-    priority: speechRulePriorities[0]
+    priority: availableRulePriorities[0]
     ruleType: 'MatchRule'
     state: 'Enabled'
     action: 'Block'
@@ -343,16 +352,7 @@ var jsonContentProperties = [for format in jsonContentControls.formats: {
       transforms: jsonContentControls.rule.transforms
     }]
   }])
-  managedRules: union(sharedWafProperties.managedRules, {
-    managedRuleSets: [{
-      ruleSetType: 'OWASP'
-      ruleSetVersion: '3.2'
-      ruleGroupOverrides: [{
-        ruleGroupName: 'REQUEST-920-PROTOCOL-ENFORCEMENT'
-        rules: [{ ruleId: '920420', state: 'Disabled' }]
-      }]
-    }]
-  })
+  managedRules: mimeAdjustedManagedRules
   })
 }]
 var dataMimeProfiles = [for profile in dataProfiles: filter(jsonContentControls.profiles, item => item.name == profile.name && item.scope == profile.scope && length(profile.paths) > 0 && length(filter(profile.paths, path => !contains(item.paths, path))) == 0)]
@@ -364,7 +364,9 @@ var dataBaseProperties = [for (profile, index) in dataProfiles: profile.name == 
 // データ欄とMIMEの正本を使い、用途外の例外を動的に足しません。
 var dataPolicyProperties = [for (profile, index) in dataProfiles: union(dataBaseProperties[index], {
   // 状態参照・署名チケットの制御入口には、AI本文用の容量緩和を追加しません。
-  policySettings: contains(['g-document-status', 'g-realtime-ticket', 'p-document-status'], profile.name) ? union(sharedWafProperties.policySettings, { mode: 'Prevention' }) : aiWafPolicySettings
+  policySettings: contains(['g-document-status', 'g-realtime-ticket', 'p-document-status'], profile.name)
+    ? union(sharedWafProperties.policySettings, { mode: 'Prevention' })
+    : profile.scope == 'gateway' && contains(disabledGatewayBodyProfiles, profile.name) ? aiWafWithoutBodyInspection : aiWafPolicySettings
   managedRules: union(dataBaseProperties[index].managedRules, {
     exclusions: union(wafExclusions,
       profile.scope == 'portal' ? portalSessionExclusions : [], profile.exclusions,
@@ -577,7 +579,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
           }] : [], useSpeechWafPolicy ? [{
             name: 'speech'
             properties: {
-              paths: speechPaths
+              paths: speechRawBodyPaths
               firewallPolicy: { id: speechWafPolicy!.id }
               backendAddressPool: { id: '${gatewayId}/backendAddressPools/bepool-apim' }
               backendHttpSettings: { id: '${gatewayId}/backendHttpSettingsCollection/behttp-apim' }

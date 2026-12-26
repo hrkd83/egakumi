@@ -242,7 +242,7 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 | `wafpol-p-base-<apimInstanceId>` | Portalの標準WAFポリシー | `rg-<stem>-nw` |
 | `wafpol-p-auth-<apimInstanceId>` | Portal認証用WAFポリシー | `rg-<stem>-nw` |
 | `wafpol-g-auth-<apimInstanceId>` | Gateway認証用WAFポリシー | `rg-<stem>-nw` |
-| `wafpol-g-speech-<apimInstanceId>` | Speech用WAFポリシー | `rg-<stem>-nw` |
+| `wafpol-g-speech-<apimInstanceId>` | Speech STT・TTS共通WAFポリシー | `rg-<stem>-nw` |
 | `wafpol-g-document-upload-<apimInstanceId>` | 文書アップロード用WAFポリシー | `rg-<stem>-nw` |
 | `afw-<stem>` | TLS検査と外向き通信制御を行うAzure Firewall | `rg-<stem>-nw` |
 | `pip-afw-<stem>` | Azure FirewallのPublic IP | `rg-<stem>-nw` |

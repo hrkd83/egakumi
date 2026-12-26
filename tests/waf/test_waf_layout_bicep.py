@@ -17,8 +17,10 @@ SPEECH_PATHS = ["/models/azure-speech/v1/recognize", "/models/azure-speech/v1/sy
 DOCUMENT_PATH = "/tools/documents/v1/analyze"
 SOURCE_URL_TARGETS = {
     "g-document-upload": [exclusion("urlSource", "REQUEST-931-APPLICATION-ATTACK-RFI", ["931130"])],
-    "g-responses": [exclusion(selector, "REQUEST-931-APPLICATION-ATTACK-RFI", ["931130"])
-                    for selector in ("input.content.file_url", "input.output.file_url")],
+}
+BODY_INSPECTION_OFF = {
+    "g-chat-completions", "g-responses", "g-embeddings", "g-rerank", "g-decision",
+    "g-images", "g-transcribe", "g-speech",
 }
 DATA_PURPOSES = {
     "g-chat-completions", "g-responses", "g-embeddings", "g-rerank", "g-decision",
@@ -172,21 +174,32 @@ class WafLayoutBicepTests(unittest.TestCase):
         parameters = self.parameters(wafMode="Detection")
         policies = self.policies(parameters)
         baseline = policies[self.name("g-base")]
+        disabled = {self.name(purpose) for purpose in BODY_INSPECTION_OFF}
+        controls = {"g-document-status", "g-realtime-ticket", "p-document-status"}
+        ai = (DATA_PURPOSES - controls) | {"g-speech", "g-document-upload"}
+        self.assertEqual({name for name, policy in policies.items()
+                          if policy["policySettings"]["requestBodyCheck"] is False}, disabled)
         for name, policy in policies.items():
+            purpose = name.removeprefix("wafpol-").removesuffix("-" + IDENTIFIER)
             self.assertIn(parameters["wafExclusions"][0], policy["managedRules"]["exclusions"])
-            for field in ("state", "requestBodyCheck", "logScrubbing"):
+            for field in ("state", "logScrubbing"):
                 self.assertEqual(policy["policySettings"][field], baseline["policySettings"][field])
+            if name in disabled:
+                self.assertEqual(policy["policySettings"]["mode"], "Prevention")
+                self.assertEqual(policy["managedRules"]["exclusions"], parameters["wafExclusions"])
+            else:
+                self.assertTrue(policy["policySettings"]["requestBodyCheck"])
             if name.startswith("wafpol-p-"):
                 self.assertEqual(policy["managedRules"]["exclusions"].count(self.cookie), 1)
                 if name not in {self.name(p) for p in set(self.content_profiles) | {"p-document-upload"}}:
                     self.assertEqual(policy["managedRules"]["managedRuleSets"], baseline["managedRules"]["managedRuleSets"])
-            if name in {self.name(purpose) for purpose in (DATA_PURPOSES - {"g-document-status", "g-realtime-ticket", "p-document-status"}) | {"g-speech", "g-document-upload"}}:
-                self.assertEqual(policy["policySettings"], ai_body_settings({**baseline["policySettings"], "mode": "Prevention"}))
-            elif name in {self.name(purpose) for purpose in {"g-document-status", "g-realtime-ticket", "p-document-status"}}:
+            if purpose in ai:
+                self.assertEqual(policy["policySettings"], ai_body_settings(baseline["policySettings"], purpose))
+            elif purpose in controls:
                 self.assertEqual(policy["policySettings"], {**baseline["policySettings"], "mode": "Prevention"})
             else:
                 self.assertEqual(policy["policySettings"], baseline["policySettings"])
-            if name in {self.name(purpose) for purpose in DATA_PURPOSES - {"p-document-upload"} - set(self.content_profiles)}:
+            if purpose in DATA_PURPOSES - {"p-document-upload"} - set(self.content_profiles):
                 self.assertEqual(policy["customRules"], parameters["wafCustomRules"])
         self.assertNotIn(self.cookie, baseline["managedRules"]["exclusions"])
         for purpose in ("p-base", "p-auth", "g-auth"):
@@ -239,7 +252,7 @@ class WafLayoutBicepTests(unittest.TestCase):
                     route, = [r for r in mapping["pathRules"] if r["name"] == "waf-data-" + profile["name"]]
                     self.assertEqual(route["properties"]["paths"], [path])
 
-    def test_single_speech_policy_preserves_raw_and_document_controls(self):
+    def test_speech_keeps_mime_override_and_documents_keep_raw_body_controls(self):
         parameters = self.parameters()
         policies = self.policies(parameters)
         base = policies[self.name("g-base")]
@@ -249,8 +262,14 @@ class WafLayoutBicepTests(unittest.TestCase):
             {"ruleGroupName": "REQUEST-930-APPLICATION-ATTACK-LFI",
              "rules": [{"ruleId": "930110", "state": "Disabled"}]},
         ]
-        for purpose in ("g-speech", "g-document-upload", "p-document-upload"):
+        speech = policies[self.name("g-speech")]
+        self.assertEqual(speech["policySettings"], ai_body_settings(base["policySettings"], "g-speech"))
+        self.assertEqual(speech["managedRules"]["managedRuleSets"][0]["ruleGroupOverrides"], expected_overrides[:1])
+        self.assertEqual(speech["managedRules"]["exclusions"], base["managedRules"]["exclusions"])
+        self.assertEqual(speech["customRules"], parameters["wafCustomRules"])
+        for purpose in ("g-document-upload", "p-document-upload"):
             raw = policies[self.name(purpose)]
+            self.assertEqual(raw["policySettings"], ai_body_settings(base["policySettings"], purpose))
             self.assertEqual(raw["managedRules"]["managedRuleSets"][0]["ruleGroupOverrides"], expected_overrides)
             if purpose != "p-document-upload":
                 self.assertEqual(raw["managedRules"]["exclusions"],
@@ -262,17 +281,28 @@ class WafLayoutBicepTests(unittest.TestCase):
             self.assertEqual({r["matchConditions"][0]["matchVariables"][0]["variableName"] for r in blocks},
                              {"RequestUri", "QueryString", "RequestHeaders", "RequestCookies"})
             self.assertEqual(len({r["priority"] for r in raw["customRules"]}), 5)
-        self.assertEqual(policies[self.name("g-speech")]["policySettings"], ai_body_settings(base["policySettings"]))
-        self.assertEqual(policies[self.name("g-document-upload")]["policySettings"], ai_body_settings(base["policySettings"]))
-        gateway = self.gateway(parameters)
-        rules = next(m["properties"]["pathRules"] for m in gateway["urlPathMaps"] if m["name"] == "pathmap-protocols")
-        speech, = [r for r in rules if r["name"] == "speech"]
-        self.assertEqual(set(speech["properties"]["paths"]), set(SPEECH_PATHS))
-        self.assertTrue(speech["properties"]["firewallPolicy"]["id"].endswith("/" + self.name("g-speech")))
-        absent = self.policies(self.parameters(speechRawBodyPaths=[]))
-        self.assertNotIn(self.name("g-speech"), absent)
 
-    def test_source_url_adjustments_are_confined_to_two_policies_and_three_values(self):
+    def test_published_speech_operations_share_one_waf_and_trusted_route(self):
+        for paths in (SPEECH_PATHS, SPEECH_PATHS[:1], SPEECH_PATHS[1:], []):
+            with self.subTest(paths=paths):
+                parameters = self.parameters(speechRawBodyPaths=paths)
+                policies = self.policies(parameters)
+                gateway = self.gateway(parameters)
+                mapping = next(m["properties"] for m in gateway["urlPathMaps"] if m["name"] == "pathmap-protocols")
+                policy = self.name("g-speech")
+                self.assertEqual(policy in policies, bool(paths))
+                rules = [r["properties"] for r in mapping["pathRules"] if r["name"] == "speech"]
+                self.assertEqual(len(rules), 1 if paths else 0)
+                if not paths:
+                    continue
+                rule, = rules
+                self.assertEqual(rule["paths"], paths)
+                self.assertTrue(rule["firewallPolicy"]["id"].endswith("/" + policy))
+                self.assertEqual(rule["backendAddressPool"], mapping["defaultBackendAddressPool"])
+                self.assertEqual(rule["backendHttpSettings"], mapping["defaultBackendHttpSettings"])
+                self.assertEqual(rule["rewriteRuleSet"], mapping["defaultRewriteRuleSet"])
+
+    def test_source_url_adjustment_is_confined_to_document_upload(self):
         policies = self.policies(self.parameters())
         selectors = {"urlSource", "input.content.file_url", "input.output.file_url"}
         expected = {self.name(purpose): entries for purpose, entries in SOURCE_URL_TARGETS.items()}
@@ -308,15 +338,14 @@ class WafLayoutBicepTests(unittest.TestCase):
             else:
                 expected_overrides = []
             self.assertEqual(actual["managedRules"]["managedRuleSets"][0]["ruleGroupOverrides"], expected_overrides)
-        for purpose, selector in (("g-chat-completions", "messages.content.image_url.url"),
-                                  ("g-responses", "input.content.file_data"),
-                                  ("g-responses", "input.output.image_url"),
-                                  ("g-responses", "input.content.encrypted_content"),
-                                  ("g-images", "input_image_8")):
+        for purpose, selector in (("g-live", "instructions"), ("p-generate", "message"), ("p-images", "prompt")):
             profile = next(p for p in self.profiles if p["name"] == purpose)
             entry, = [e for e in profile["exclusions"] if e["selector"] == selector]
             self.assertEqual((entry["matchVariable"], entry["selectorMatchOperator"]), ("RequestArgValues", "Equals"))
-            groups = [{"ruleGroupName": "REQUEST-921-PROTOCOL-ATTACK",
+            groups = [{"ruleGroupName": "Known-CVEs", "rules": [{"ruleId": "800100"}]},
+                      {"ruleGroupName": "REQUEST-920-PROTOCOL-ENFORCEMENT",
+                       "rules": [{"ruleId": "920230"}, {"ruleId": "920270"}, {"ruleId": "920271"}]},
+                      {"ruleGroupName": "REQUEST-921-PROTOCOL-ATTACK",
                        "rules": [{"ruleId": "921110"}, {"ruleId": "921130"}]}]
             groups += [{"ruleGroupName": name} for name in (
                 "REQUEST-930-APPLICATION-ATTACK-LFI", "REQUEST-931-APPLICATION-ATTACK-RFI",

@@ -9,8 +9,13 @@ from .paths import REPOSITORY
 from .portal_gateway import _writable_policy
 
 
+INPUT_CONTRACTS = REPOSITORY / "apps/api-gateway/waf-input-contracts.json"
+DISABLED_GATEWAY_PROFILES = frozenset(
+    json.loads(INPUT_CONTRACTS.read_text(encoding="utf-8"))["disabledGatewayProfiles"]
+)
+
 AI_BODY_SETTINGS = {
-    "requestBodyCheck": True,
+    "mode": "Prevention",
     "maxRequestBodySizeInKb": 2000,
     "requestBodyInspectLimitInKB": 2000,
     "requestBodyEnforcement": False,
@@ -18,15 +23,45 @@ AI_BODY_SETTINGS = {
 }
 
 
-def ai_body_settings(settings):
-    """Inspect the supported prefix without making it an AI payload size cap."""
-    return {**copy.deepcopy(settings), **AI_BODY_SETTINGS}
+def ai_body_settings(settings, profile_name=None):
+    """Keep Prevention and separate the per-route inspection choice from size enforcement."""
+    return {**copy.deepcopy(settings), **AI_BODY_SETTINGS,
+            "requestBodyCheck": profile_name not in DISABLED_GATEWAY_PROFILES}
 
 
 def portal_document_profile(profile):
     """Raw MIME/body adjustments belong only to the one Portal upload path."""
     return (profile.get("name") == "p-document-upload" and profile.get("scope") == "portal"
             and profile.get("paths") == ["/api/tools/documents"])
+
+
+def speech_content_type_paths(config):
+    """公開するAzure SpeechのSSML/WAV契約から、専用ポリシーの完全パスを決める。"""
+    from validation.waf_contracts import require_unique_body_paths
+    apis = config.get('apiDefinitions', [])
+    definitions = [api for api in apis if api.get('name') == 'azure-speech-v1']
+    if len(definitions) > 1:
+        raise ValueError('Gateway Speech API definition is duplicated')
+    paths = []
+    for api in definitions:
+        prefix = api.get('path', '')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./-]*', prefix) or any(part in ('', '.', '..') for part in prefix.split('/')):
+            raise ValueError('Gateway Speech WAF requires an exact API prefix')
+        constraints = api.get('authorization', {}).get('operationConstraints', {})
+        expected = {'tts': ('/synthesize', 'text', 'application/ssml+xml'),
+                    'stt': ('/recognize', 'binary', 'audio/wav')}
+        for operation in api.get('operations', []):
+            if operation.get('name') not in expected:
+                continue
+            route, body_format, mime = expected[operation['name']]
+            constraint = constraints.get(operation['name'], {})
+            if (api.get('apiType', 'http') != 'http' or operation.get('method') != 'POST'
+                    or operation.get('urlTemplate') != route or constraint.get('kind') != 'registeredOperation'
+                    or constraint.get('bodyFormat') != body_format or constraint.get('contentTypes') != [mime]):
+                raise ValueError('Gateway Speech WAF requires the canonical SSML/WAV POST contract')
+            paths.append('/' + prefix + route)
+    require_unique_body_paths(apis, paths)
+    return sorted(paths)
 
 
 def managed_ai_paths(config):
@@ -44,7 +79,7 @@ def managed_ai_paths(config):
     standard = {path for profile in manifest["profiles"] if profile["scope"] == "gateway"
                 and profile["name"] not in ("g-document-status", "g-realtime-ticket")
                 for path in profile["paths"]}
-    selected = set()
+    selected = set(speech_content_type_paths(config))
     for api in config.get("apiDefinitions", []):
         prefix = api.get("path", "")
         if (not isinstance(prefix, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", prefix)
@@ -77,14 +112,6 @@ def managed_ai_paths(config):
                     and operation.get("name") == "analyze_document" and route == "/analyze"
                     and constraint.get("kind") == "documentAnalysis" and constraint.get("bodyFormat") == "binary"):
                 selected.add(path)
-            speech = {"tts": ("/synthesize", "text", "application/ssml+xml"),
-                      "stt": ("/recognize", "binary", "audio/wav")}
-            expected = speech.get(operation.get("name"))
-            if (api.get("name") == "azure-speech-v1" and expected
-                    and (route, constraint.get("bodyFormat"), constraint.get("contentTypes"))
-                    == (expected[0], expected[1], [expected[2]])
-                    and constraint.get("kind") == "registeredOperation"):
-                selected.add(path)
     return selected
 
 
@@ -94,8 +121,21 @@ JSON_CONTROLS = REPOSITORY / "apps/api-gateway/waf-json-content-controls.json"
 
 
 def speech_content_policy(source):
-    """共通の保護を維持し、SSML/WAVを拒否するMIME許可リスト規則だけを調整する。"""
-    return _content_type_policy(source, 'Gateway Speech')
+    """SpeechのSSML/WAVは本文検査を外し、非本文の管理規則を維持する。"""
+    desired = _content_type_policy(source, 'Gateway Speech')
+    properties = desired['properties']
+    settings = properties['policySettings']
+    if settings.get('mode') != 'Prevention' or settings.get('requestBodyCheck') is not True:
+        raise ValueError('Speech WAF requires a Prevention baseline with body inspection')
+    rule_set = next(item for item in properties['managedRules']['managedRuleSets']
+                    if item.get('ruleSetType') == 'OWASP' and item.get('ruleSetVersion') == '3.2')
+    for group in rule_set.get('ruleGroupOverrides', []):
+        if group.get('ruleGroupName') == 'REQUEST-930-APPLICATION-ATTACK-LFI':
+            if not group.get('rules') or any(rule.get('ruleId') in ('930100', '930110')
+                                             and rule.get('state') == 'Disabled' for rule in group['rules']):
+                raise ValueError('Speech WAF must retain traversal rules 930100 and 930110')
+    properties['policySettings'] = ai_body_settings(settings, 'g-speech')
+    return desired
 
 
 def _content_type_policy(source, label):
@@ -152,7 +192,7 @@ def ai_content_type_profile(profile):
 
 
 def ai_content_type_policy(source, profile):
-    """Allow JSON MIME case variants without bypassing managed body inspection.
+    """Apply the header Block independently of the target body inspection setting.
 
     Shared image/speech policies retain their JSON and multipart MIME union.
     An absent/empty header is left to the existing protocol/application rules,
@@ -198,7 +238,7 @@ def raw_body_policy(source):
     930100 and every other managed rule remain enabled. These controls cover
     literal and common percent-encoded traversal, not every CRS normalization.
     """
-    desired = speech_content_policy(source)
+    desired = _content_type_policy(source, 'Document upload')
     properties = desired['properties']
     settings = properties.get('policySettings', {})
     if settings.get('mode') != 'Prevention' or settings.get('requestBodyCheck') is not True:

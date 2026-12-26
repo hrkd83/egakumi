@@ -133,7 +133,7 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 
 `settingId`は監査でモデル設定を識別します。
 
-AI専用WAFは受付容量と検査枠を分離し、先頭2000 KiBだけ検査して超過部分も受け付けます。認証・管理系は既存のサイズ強制を維持します。文書は開始POSTの202受付後に所有者付きGETで結果を取得します。[WAFの範囲](../../testing/waf-compatibility.md)・[文書解析](document-analysis.md)
+GatewayのAI専用WAFは、指定9用途で本文検査を無効にし、それ以外の通常AI入力では先頭2000 KiBを検査します。いずれもPreventionを維持し、WAFでのサイズ強制は解除します。認証・管理系は既存のサイズ強制を維持します。文書は開始POSTの202受付後に署名チケット付きGETで結果を取得します。[WAFの範囲](../../testing/waf-compatibility.md#受付容量と検査範囲)・[文書解析](document-analysis.md)
 
 接続先が異なる操作には`operations[].backendOverride`を指定できます。指定できるのは`backendService`・`backendUrl`・`backendAudience`・`backendAuthentication`・`backendHeaders`で、省略値はAPI既定を継承します。下流URLは固定の登録値だけを使います。secretを使う認証のoperation overrideは扱わず、API既定に設定します。公開prefixと下流のパス（例`/rest`）は別に管理します。
 

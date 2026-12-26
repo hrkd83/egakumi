@@ -182,22 +182,26 @@ class GatewayDocumentWafBicepTests(unittest.TestCase):
             'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT', 'rules': [{'ruleId': '920420', 'state': 'Disabled'}]}, {
             'ruleGroupName': 'REQUEST-930-APPLICATION-ATTACK-LFI', 'rules': [{'ruleId': '930110', 'state': 'Disabled'}]}])
 
-    def test_compiled_source_url_exclusions_match_python_only_on_the_approved_profiles(self):
+    def test_compiled_document_url_exclusion_is_scoped_to_inspected_document_uploads(self):
         declared = load_manifest()['profiles']
         values = self.parameters(publishedApiPaths=[path for profile in declared
             if profile['scope'] == 'gateway' for path in profile['paths']])
         baseline = self.value(self.resource('g-base')['properties'], values)
         profiles = self.value("[variables('dataProfiles')]", values)
         policies = self.value("[variables('dataPolicyProperties')]", values)
-        source_selectors = {'urlSource', 'input.content.file_url', 'input.output.file_url'}
+        document = self.value(self.resource('g-document-upload')['properties'], values)
+        self.assertTrue(document['policySettings']['requestBodyCheck'])
+        self.assertEqual(document['managedRules']['exclusions'],
+                         baseline['managedRules']['exclusions'] + [SOURCE_URL_EXCLUSION])
         self.assertTrue(any(profile['name'] == 'g-responses' for profile in profiles))
         for profile, configured in zip(profiles, policies):
             with self.subTest(profile=profile['name']):
                 self.assertEqual(configured,
                     desired_policy({'properties': baseline}, profile, configuration())['properties'])
-                selected = {item['selector'] for item in configured['managedRules']['exclusions']}
-                self.assertEqual(selected & source_selectors,
-                    {'input.content.file_url', 'input.output.file_url'} if profile['name'] == 'g-responses' else set())
+                self.assertNotIn(SOURCE_URL_EXCLUSION, configured['managedRules']['exclusions'])
+                if profile['name'] == 'g-responses':
+                    self.assertFalse(configured['policySettings']['requestBodyCheck'])
+                    self.assertEqual(configured['managedRules']['exclusions'], baseline['managedRules']['exclusions'])
         speech = self.value(self.resource('g-speech')['properties'], values)
         self.assertEqual(speech['managedRules']['exclusions'], baseline['managedRules']['exclusions'])
 
