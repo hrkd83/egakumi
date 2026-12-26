@@ -67,7 +67,9 @@ python -B -m unittest -v tests.deployment.test_notification_alerts tests.deploym
 
 ### 変更後のメールを確認する
 
-[8-2で取り込んだイメージ](../setup/08-notification-delivery.md#notification-image)のダイジェストと、8-3で配備した3ジョブの参照先を照合します。変更後に届いた日報や通知で次の項目を確認します。`delivery=live` や ACS の処理成功だけでは、受信や表示の確認は済んでいません。
+[8-3の適用記録](../setup/08-notification-delivery.md#notification-deploy)の `imageDigest` と、監視・送信・死活確認の3ジョブの参照先を照合します。同じ資材で計画を再確認すると `imageAction=reuse` になります。各ジョブの配備後の定期実行と正常ログを確認します。
+
+変更後に届いた日報や通知で次の項目を確認します。`delivery=live` や ACS の処理成功だけでは、受信や表示の確認は済んでいません。
 
 | 確認対象 | 合格の目安 |
 | --- | --- |

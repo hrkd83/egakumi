@@ -384,9 +384,11 @@ def _notification_settings(monitoring, hosts):
     settings["domainName"] = address
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", _string(settings.get("senderUsername", "DoNotReply"), path)):
         _fail(path + ".senderUsername", "use a single verified sender name")
-    if phase == "live" or "imageDigest" in settings:
-        if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings.get("imageDigest"), path + ".imageDigest")):
-            _fail(path + ".imageDigest", "select an immutable reviewed worker image")
+    if "imageDigest" in settings:
+        # 旧入力は検査し、構築資材で指定する通知イメージを上書きしないよう実行用設定から外す。
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings["imageDigest"], path + ".imageDigest")):
+            _fail(path + ".imageDigest", "expected sha256: followed by 64 lowercase hexadecimal digits")
+        del settings["imageDigest"]
 
 
 def _https(value: Any, path: str) -> str:

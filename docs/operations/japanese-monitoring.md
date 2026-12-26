@@ -104,7 +104,8 @@ HTML版の「Azure ポータル」にはボタンがあり、テキスト版に�
 | --- | --- | --- |
 | [第05章](../setup/05-build-infra.md) | `prepare` でメールサービスと送信ドメインを用意し、専用サブネット・NSG・ルートを作成 | [メールサービス](../../infra/modules/monitoring/notification-email.bicep)・[ネットワーク](../../infra/modules/network/notification-network.bicep) |
 | [第07章](../setup/07-notification-dns.md)・[8-1](../setup/08-notification-delivery.md#notification-link) | DNS 4件の検証後、`link` で専用ACSに接続 | [専用ACS](../../infra/modules/monitoring/notification-email-link.bicep) |
-| [8-2](../setup/08-notification-delivery.md#notification-image) | 承認済みイメージをダイジェスト指定で取り込み | [ACRへの取り込み](../../scripts/operations/import_notification_image.py) |
+| [8-2](../setup/08-notification-delivery.md#notification-image) | 宛先、通信経路、非公開ACRへの取り込みと送信に必要な権限を確認 | [通知イメージの固定版](../../scripts/operations/import_notification_image.py) |
+| [8-3](../setup/08-notification-delivery.md#notification-deploy) | 固定版を再利用できない場合に非公開ACRへ取り込み | [個別配備](../../scripts/deployment/deploy_notification.py)・[ACRへの取り込み](../../scripts/operations/import_notification_image.py) |
 | [8-3](../setup/08-notification-delivery.md#notification-deploy) | `live` で専用ACSへのHTTPS許可、送信IDと権限、内部送信環境、診断設定、イメージ取得用ID、非公開の送信待ちコンテナー、送信・死活確認ジョブを配備 | [Firewall規則](../../infra/modules/network/notification-acs.bicep)・[送信ID](../../infra/modules/monitoring/notification-sender.bicep)・[送信と死活確認](../../infra/modules/monitoring/notification-sender-job.bicep) |
 | 同じ8-3 | 監視ジョブ、実行・イメージ取得用ID、状態保存用コンテナー、参照・登録権限、死活ルールを配備し、既存の通知経路を切替 | [監視処理](../../infra/modules/monitoring/notification-runtime.bicep)・[監視ジョブ](../../infra/modules/monitoring/notification-job.bicep)・[既存ルール](../../scripts/deployment/helpers/notification_alerts.py) |
 
@@ -114,10 +115,37 @@ HTML版の「Azure ポータル」にはボタンがあり、テキスト版に�
 
 ## 中断時の確認と再開
 
+取り込みの途中で止まった場合は、先に[ACRの例外と取り込み結果](#notification-image-recovery)を確認します。
+
 1. 同じ環境の配備記録と Azure の増分配備履歴、`job-<stem>-notify`、`job-<stem>-mail`、`job-<stem>-watch` の実行履歴を確認します。5分周期で開始時刻を1分ずつずらしています。配備・実行中の処理を重複起動しません。
 2. `notification-outbox` のメタデータ `delivery` を確認します。`paused` では送信を保留し、定期実行と正常ログを確認します。基盤側のルール更新の途中で止まると、標準メールが一部解除済みで日本語メールも保留中の期間が生じます。解除済みの範囲は Azure Monitor の履歴で確認し、監視を補います。
 3. `ContainerAppConsoleLogs` の各ジョブの `:healthy` と `:failed`、診断設定、イメージ、権限と通信を確認します。所有や送信先が不明な既存資源、旧試験用のジョブ・ID・コンテナー・権限があれば配備を止めて管理者に確認します。自動削除やキューの転用はしません。
 4. 原因を解消後、同じ `live` で[8-3の計画と適用](../setup/08-notification-delivery.md#notification-deploy)をやり直します。標準メール経路を読み戻し、変更残が0件で `delivery=live` になったことを確認します。設定だけを手で切り替えたり、標準経路を重ねて有効にしたりしません。
+
+<a id="notification-image-recovery"></a>
+
+### 非公開ACRへの取り込みが中断したときやイメージが見つからないとき
+
+1. 対象ACRの `networkRuleBypassOptions` が `None` に戻っていることを最初に確認します。今回の取り込みで許可した信頼済みサービスの例外が残っていれば解除し、再確認します。
+2. 取り込みの進行状況、同じ環境の `state/operations/` の `notification-image-import` 記録、[8-3の計画](../setup/08-notification-delivery.md#notification-deploy)の `imageDigest` を照合します。ACRの作成日時を含まない旧記録だけでは同じACRへの取り込み成功を確認できません。
+3. 非公開ACRへ接続して対象リポジトリを読める環境から、`notification-worker` のタグ `sha-<ダイジェストの16進数字64桁>` と対象マニフェストを照合します。通信や権限のエラーでは存否を判定できません。処理中や結果不明のまま再実行せず、既存タグの上書きや成功記録の手書きもしません。
+4. 計画と照合結果が一致すれば8-3で再開します。たとえばマニフェストが見つからず `reuse` になる場合や、同じタグがあるのに `import` になる場合は、ACRの再作成やイメージの削除、取り込み記録の欠落を調べてから復旧します。
+
+#### 成功記録があるのに固定版のイメージが消えている場合
+
+取り込みが終了し、対象タグとマニフェストがともに存在しないことを確認した場合に限り、[補助コマンド](../../scripts/operations/import_notification_image.py)の `--restore` で復旧します。既存の成功記録による再利用を省き、8-3と同じ固定版を取り込みます。既存タグは上書きしません。
+
+```powershell
+python -B scripts/operations/import_notification_image.py --config "$env:DEPLOY_PARAMS_FILE" --restore
+```
+
+`--restore` の計画で表示される `status=import` は、イメージの不在を証明するものではありません。対象ACRの所有と通信設定、`imageDigest` を照合し、復旧が必要な場合に次を実行します。
+
+```powershell
+python -B scripts/operations/import_notification_image.py --config "$env:DEPLOY_PARAMS_FILE" --restore --execute
+```
+
+`status=imported` と例外解除を確認したら、8-3の計画で `imageAction=reuse` と対象の `imageDigest` を照合して配備を再開します。補助コマンドはジョブの配備や通知の切り替えを行いません。
 
 ### 初回のアクセス拒否を調べる
 

@@ -22,6 +22,7 @@ from .helpers import cleanup, notification_alerts, notification_network, notific
 from .helpers.log_privacy import foundry_audit_collectors
 from .helpers.tags import resource_tags
 from .lifecycle import run
+from operations import import_notification_image as notification_image
 from operations.common import OperationContext, OperationError, poll_delay
 
 
@@ -41,6 +42,10 @@ def _require(condition, reason):
 
 class _FoundationRequired(OperationError):
     """旧基盤は第05章で通知ネットワークと配備情報を準備してから進める。"""
+
+
+class _ImageImportError(OperationError):
+    """ACRの一時許可と取り込み状況を確認してから再開する。"""
 
 
 def _foundation(ctx):
@@ -114,7 +119,7 @@ def _foundation(ctx):
 def _runtime_inputs(ctx, foundation):
     monitoring = ctx.config["monitoring"]
     return {**{key: foundation[key] for key in RUNTIME_FIELDS},
-            "settings": monitoring["notificationSettings"],
+            "settings": {**monitoring["notificationSettings"], "imageDigest": notification_image.IMAGE_DIGEST},
             "contact": {"operatorEmailAddresses": monitoring["operatorEmailAddresses"]}}
 
 
@@ -278,9 +283,22 @@ def _runtime(ctx, args, stage):
     modules = [(key, params, _template(RUNTIME, params))]
     if firewall:
         modules.insert(0, ("acs", firewall, _template(FIREWALL, firewall)))
+    deployed_at = None
     for suffix, inputs, _ in modules:
         _, saved = _deployment(ctx, suffix, inputs)
         _require(not saved or saved["provisioningState"] not in PENDING, "Deployment is pending")
+        if suffix == key and saved and saved["provisioningState"] == "Succeeded":
+            try:
+                notification_preflight.deployed(stage, jobs, stem=foundation["stem"],
+                                                digest=notification_image.IMAGE_DIGEST)
+            except notification_preflight.NotificationConflict:
+                pass  # 版の更新時やジョブが不足している場合は取り込み記録で判断する。
+            else:
+                deployed_at = saved.get("timestamp")
+    try:
+        image_action = notification_image.ensure(ctx, execute=args.execute, deployed_at=deployed_at)
+    except (Exception, KeyboardInterrupt):
+        raise _ImageImportError("Check the registry before retry") from None
     if args.execute:
         for suffix, inputs, template in modules:
             if suffix == key:
@@ -306,6 +324,7 @@ def _runtime(ctx, args, stage):
         delivery = _delivery_gate(ctx, release=True)
         _require(delivery == "live", "Verify delivery activation")
     return {"action": stage, "modules": [item[0] for item in modules], "deletions": 0,
+            "imageDigest": notification_image.IMAGE_DIGEST, "imageAction": image_action,
             "alerts": counts, "healthRoutesToDetach": health_routes, "delivery": delivery,
             "scheduled": len(jobs) == 3 and all(job["configuration"]["triggerType"] == "Schedule"
                                               for job in jobs.values()), "deliveryVerified": False}
@@ -342,6 +361,9 @@ def main(argv=None):
         result = _run(parser.parse_args(argv))
     except _FoundationRequired:
         print(json.dumps({"status": "failed", "requiredChapter": "05"}))
+        return 1
+    except _ImageImportError:
+        print(json.dumps({"status": "failed", "checkRegistryBypass": True}))
         return 1
     except (Exception, KeyboardInterrupt):
         # 資源ID・入力・宛先・応答を出力しない。受付不明の変更要求を自動で再送しない。

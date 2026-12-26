@@ -235,8 +235,6 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["phase", "dataLocation", "domainName"],
-          "if": { "properties": { "phase": { "enum": ["live"] } } },
-          "then": { "required": ["imageDigest"] },
           "properties": {
             "phase": {
               "enum": ["prepare", "link", "live"],
@@ -246,7 +244,12 @@
             "dataLocation": { "type": "string", "minLength": 1, "maxLength": 64 },
             "domainName": { "type": "string", "format": "hostname", "pattern": "^[Aa][Ll][Ee][Rr][Tt][Ss]\\." },
             "senderUsername": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
-            "imageDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+            "imageDigest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$",
+              "deprecated": true,
+              "description": "旧設定との互換用です。指定時は形式だけを検査します。通知イメージは構築資材で指定します。"
+            }
           }
         },
         "operatorEmailAddresses": {

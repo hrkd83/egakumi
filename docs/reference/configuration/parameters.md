@@ -46,7 +46,7 @@
 | `monitoring.notificationSettings.phase` | 初回は `prepare` | [DNS検証](../../setup/07-notification-dns.md)後に `link` で専用ACSに接続し、`live` の[個別配備](../../setup/08-notification-delivery.md)で日本語の定期配信を開始して既存の標準メール経路を解除 |
 | `monitoring.notificationSettings.dataLocation` | 公開例は `Japan` | 両サービス共通のデータ保管地域 |
 | `monitoring.notificationSettings.domainName` | GatewayとPortalの共通の親ドメインに `alerts.` を付けたFQDN | 通知専用の送信ドメイン |
-| `monitoring.notificationSettings.imageDigest` | `live` で必須 | 非公開ACRの通知用イメージと照合したダイジェスト |
+| `monitoring.notificationSettings.imageDigest` | 旧設定との互換用。全段階で省略可 | 指定時は `sha256:` に続く小文字の16進数字64桁の形式だけを検査する。配備する版の選択には使わない |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
@@ -67,7 +67,7 @@
 | `stg` | `prepare` | `Japan` | `alerts.stg.example.com` | `10.41.4.128/27` |
 | `dev` | `prepare` | `Japan` | `alerts.dev.example.com` | `10.42.4.128/27` |
 
-`senderUsername` の既定は `DoNotReply`、`imageDigest` は `live` で必須です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
+`senderUsername` の既定は `DoNotReply` です。通知イメージは[配備資材に固定した版](../../setup/08-notification-delivery.md#notification-image)を使うため、初回も更新時も版の入力は不要です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
 
 独自ドメインで別の送信元アドレスを追加するには、[Microsoft の利用条件](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-multiple-senders)により、既定より高い送信上限の承認が必要です。`DoNotReply` を使う場合、送信元の追加は不要です。[送信上限と通知の遅延](../../operations/japanese-monitoring.md#通知が集中したとき)も確認します。
 
