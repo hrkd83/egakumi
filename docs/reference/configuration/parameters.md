@@ -186,6 +186,30 @@ Azure Public では [APIM の監視依存先](https://learn.microsoft.com/en-us/
 
 ## 構築時のリソース配置
 
+### 新しいリソースの命名と配置先の決め方
+
+Bicepと配備・運用スクリプトで作るリソースに共通の設計仕様です。短期間だけ使うリソースにも適用します。
+
+1. **リソースの型から略称を決めます。** [Microsoft Cloud Adoption Framework の推奨略称表](https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations)で Azure Resource Manager のリソースの種類を照合し、該当する略称を名前の先頭に使います。例えば `Microsoft.App/jobs` は `caj`、`Microsoft.App/managedEnvironments` は `cae`、`Microsoft.Network/privateEndpoints` は `pep` です。
+2. **用途からリソースグループを決めます。** 各リソースを個別に下表に照らします。呼び出し元、イメージの保管先、共用の実行環境とは異なるグループを指定できます。
+3. **Azureの制約と照合します。** [種類ごとの使用可能な文字、長さ、一意性の範囲](https://learn.microsoft.com/ja-jp/azure/azure-resource-manager/management/resource-name-rules)を確認します。例えばレジストリはハイフンを使わず `cr<compact>app` とします。固定名が必要なサブネットやDNSゾーンは指定の名前を使います。推奨表にない種類や制約により推奨形を使えない場合は、採用した名前と理由を設計資料に記載します。
+
+| 配置先 | 用途 | 配置するリソースの例 |
+| --- | --- | --- |
+| `rg-<stem>-svc` | ゲートウェイのコアサービスを提供する | APIM、Foundry、Portal、Credential Broker、要求を転送する本文監査中継、サービス用の共有ACR |
+| `rg-<stem>-id` | ユーザー割り当てマネージドIDを集約する | サービス実行用、イメージ取得用、通知用、監査保存用、一時ビルド用のID |
+| `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、アラート、通知の3ジョブ、送信専用環境、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
+| `rg-<stem>-maint` | 管理VMと保守作業の実行環境を管理する | Windows管理VM、一時ビルドVM、各VM専用のNIC・ディスク・拡張機能 |
+| `rg-<stem>-nw` | 通信経路、名前解決、ネットワークのアクセス制御を管理する | VNet、NSG、ルートテーブル、Application Gateway、Firewall、NAT Gateway、Private Endpoint、Private DNSゾーン |
+
+例えば、通知の `notify` ジョブは `svc` の証明書用環境を共用します。ジョブ本体は `monitor`、実行用とイメージ取得用のIDは `id`、接続に使うPrivate Endpointは `nw` に配置します。同じ監査機能でも、要求を中継するアプリは `svc`、保存されたデータを検索用に整理するジョブは `monitor` です。
+
+システム割り当てマネージドIDは対象リソースに付随します。BlobコンテナーやVM拡張機能などの子リソースは親の配置に従います。独立して作成するネットワークインターフェイスの推奨略称は `nic` です。Private Endpointに付随するNICはAzureの自動命名を使用できます。
+
+変更時は、Bicepの配備スコープと生成名、所有タグ、スクリプトが組み立てるリソースID、RBACの割り当て先、診断設定、通知リンク、撤去対象を照合します。変更したリソースを下の一覧と関連する合成テストに反映します。
+
+### リソース名と配置先の一覧
+
 `<stem>` は `<environmentName>-<productName>`、`<compact>` は `<stem>` からハイフンを除いた値です。
 構築時に確認する主なリソースを掲載します。個々のRBAC割り当て、診断設定、DNSレコード、NSGルールは各親リソースの設定を参照してください。
 
