@@ -5,11 +5,13 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
+import re
 import sys
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
+from xml.etree import ElementTree
 
 from tests import REPOSITORY
 from tests.support.notification_fixtures import mail_environment
@@ -535,6 +537,36 @@ class SenderTests(unittest.TestCase):
         self.assertIn("監視ジョブとログ経路", missing["plainText"])
         for key in ("monitorJob", "workspace"):
             self.assertIn(targets[key], missing["html"])
+
+    def test_outlook_uses_explicit_fonts_and_one_spaced_column_for_portal_links(self):
+        report = certificates.summarize(CHECK, {"tls": STAMP + 3600}, None, None, inspected=False)[1]
+        for record, count in ((self.record, 1), (delivery.record(STAMP, "daily", report.fields), 2),
+                              (delivery.record(STAMP, "daily"), 2),
+                              (delivery.record(STAMP, "certificate.ca-job", {"execution": True}, "重大"), 3)):
+            with self.subTest(kind=record["kind"], links=count):
+                mail = self.sender.template.content(record)
+                html = mail["html"]
+                tags = re.findall(r'<(?:h1|h2|p|th|td|a)\b[^>]*>(?=[^<\s&]|<strong>)', html)
+                self.assertTrue(tags)
+                for tag in tags:
+                    self.assertRegex(tag, r'(?:style="|;)\s*font-family:Meiryo[,;]')
+                    self.assertIn("mso-fareast-font-family:Meiryo", tag)
+                # Parse the whole link group so separate, independently sized tables fail the test.
+                group = html.split("Azure ポータル</h2>")[1].split("<p ", 1)[0]
+                self.assertRegex(group, r'<!--\[if mso\]><table [^>]*width="320"')
+                table = ElementTree.fromstring(group.replace("&nbsp;", "&#160;"))
+                self.assertEqual((table.tag, table.get("width")), ("table", "100%"))
+                rows = table.findall("tr")
+                self.assertEqual(len(rows), 2 * count - 1)
+                for index, row in enumerate(rows):
+                    cell, = row.findall("td")
+                    if index % 2:
+                        self.assertEqual(cell.get("height"), "12")
+                        self.assertIn("mso-line-height-rule:exactly", cell.get("style"))
+                    else:
+                        self.assertEqual(cell.get("align"), "center")
+                        link, = cell.findall("a")
+                        self.assertIn(link.get("href"), mail["plainText"])
 
     def test_ca_job_incident_links_to_all_three_steps(self):
         targets = json.loads(self.env["NOTIFICATION_PORTAL_RESOURCES"])
