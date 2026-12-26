@@ -134,7 +134,7 @@ Claudeのモデル・APIはAzureポータルで追加します。配備条件、
 
 公開入口はAppGWのHTTP／HTTPSです。AppGWが`X-Core-L7-Ingress`を上書きし、APIMの共通ポリシーが入口証明を常設で検査します。APIMへ直接届く要求の拒否は実機試験でも確認します。
 
-WAFの用途別ポリシーとデータ欄の除外は[WAFの公開仕様](../../testing/waf-compatibility.md#用途別のポリシー構成)で確認します。Chatの画像URL、ResponsesのPDF入力などの条件は`apps/api-gateway/waf-data-exclusions.json`を正本とし、APIの入力profileから別のポリシーや除外を自動追加しません。
+WAFの要求本文を検査しないGatewayの9用途は、[入力契約](../../../apps/api-gateway/waf-input-contracts.json)の`disabledGatewayProfiles`で固定します。本文検査を維持するPortal等の項目別除外は[除外定義](../../../apps/api-gateway/waf-data-exclusions.json)で確認します。[用途別のポリシー構成](../../testing/waf-compatibility.md#用途別のポリシー構成)も参照してください。
 
 
 APIMはシステム割り当てマネージドIDで専用Vault `kv-<環境名>-<製品名>-api` のNamed Valueを解決します。専用Vaultは `publicNetworkAccess: Disabled`、`defaultAction: Deny`、`bypass: AzureServices` を設定し、APIM管理面の信頼済みサービス例外とVault単位のRBACを組み合わせます。Brokerは共有鍵のSecret単位でこのVaultを参照します。業務用VaultにはPortal・Brokerの本人認証用の秘密を保持します。AppGWは専用のユーザー割り当てIDで公開TLS用Vaultの対象証明書を参照します。 [Vaultと証明書の受入確認](../../testing/network-security-validation.md#公開tls用key-vaultの分離) · [APIMの管理IDとKey Vault](https://learn.microsoft.com/azure/api-management/api-management-howto-use-managed-service-identity)
@@ -143,12 +143,12 @@ APIMはシステム割り当てマネージドIDで専用Vault `kv-<環境名>-<
 | --- | --- | --- |
 | `gateway.skuName` | `"WAF_v2"` | AppGWのWAF_v2/Standard_v2。 |
 | `gateway.zones` | 全環境：`[]`（Azureの自動配置） | AppGW本体の可用性ゾーン番号。公開IP側の `network.appGatewayZones` と揃える。 |
-| `gateway.wafMode` | `"Prevention"` | Prevention=遮断、Detection=検知。 |
+| `gateway.wafMode` | `"Prevention"` | 共通ポリシーの動作モード。管理対象のAI経路はPreventionに固定。 |
 | `gateway.wafCustomRules` | `[]` | 追加WAF custom rule配列。 |
 | `gateway.wafExclusions` | `[]` | WAF検査除外配列。 |
 | `gateway.backendRequestTimeoutSeconds` | `600` | AppGWのバックエンド応答待ち秒、1〜86400。 |
 | `gateway.wafMaxRequestBodySizeInKb` | `2000` | base・認証等の本文上限、KiB。管理対象AIパスではサイズ強制を解除。 |
-| `gateway.wafRequestBodyInspectLimitInKb` | `2000` | base・認証等の本文検査枠、KiB。AIパスは専用設定で2000 KiB。 |
+| `gateway.wafRequestBodyInspectLimitInKb` | `2000` | base・認証等の本文検査枠、KiB。通常AI入力で本文検査が有効な経路は2000 KiB固定。検査を無効にした経路には適用しない。 |
 | `gateway.wafFileUploadLimitInMb` | `4` | base・認証等のmultipartファイル上限、MiB。管理対象AIパスでは強制しない。 |
 | `gateway.realtimeControlEnabled` | `true` | Realtimeの所有者確認・停止制御用の鍵等を準備。 |
 

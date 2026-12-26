@@ -16,6 +16,16 @@ def foundation_configuration():
 
 
 class ApiFoundationProjectionTests(unittest.TestCase):
+    def test_waf_checks_actual_routes_after_standard_api_projection(self):
+        config = foundation_configuration()
+        config['gateway'].update(skuName='WAF_v2', existingWafPolicyId='')
+        projected = standard_apis.infrastructure_api_definitions([])
+        api = next(item for item in projected if item['name'] == 'azure-speech-v1')
+        api['operations'].append({'name': 'read-status', 'method': 'GET', 'urlTemplate': '/recognize'})
+        with mock.patch.object(standard_apis, 'infrastructure_api_definitions', return_value=projected), \
+                self.assertRaisesRegex(ValueError, 'shared by multiple operations'):
+            configuration.build_bicep_configuration(config)
+
     def test_empty_public_array_projects_catalog_without_backend_or_secret_resolution(self):
         config = foundation_configuration()
         before = copy.deepcopy(config)

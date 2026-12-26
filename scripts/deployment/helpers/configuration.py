@@ -1925,6 +1925,11 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     from catalog.standard_apis import infrastructure_api_definitions
     result['infrastructureApiDefinitions'] = infrastructure_api_definitions(
         configuration['apiDefinitions'], foundry_models=foundry_models)
+    # 標準APIの展開とモデルの絞り込みを終えた後、Bicepへ渡す実際の経路も照合する。
+    gateway = result.get('gateway', {})
+    if gateway.get('skuName') == 'WAF_v2' and not gateway.get('existingWafPolicyId'):
+        from .waf_body import managed_ai_paths
+        managed_ai_paths({'apiDefinitions': result['infrastructureApiDefinitions']})
     if foundry_models is not None and result['apiDefinitions']:
         from catalog.foundry_projection import project_foundry_apis
         result['apiDefinitions'] = project_foundry_apis(result['apiDefinitions'], foundry_models)

@@ -9,15 +9,15 @@ import re
 import time
 
 from deployment.helpers.paths import REPOSITORY
-from validation.waf_contracts import (APP_GROUPS, APP_RULES, MODEL_WAF_PATHS, approved_group_scopes,
+from validation.waf_contracts import (APP_GROUPS, APP_RULES, MODEL_WAF_PATHS, approved_group_scopes, contract_fields,
                            generated_manifest, model_operation_waf_path,
                            require_source_routes, render as check_contract_manifest)
 from deployment.helpers.portal_gateway import (_etag, _ok, _writable, _writable_policy, gateway_id,
                                                 NETWORK_API, portal_session_exclusions)
 from deployment.helpers.waf_names import (DATA_POLICY_KEYS, GATEWAY_DATA_POLICY_KEYS,
                                            PORTAL_DATA_POLICY_KEYS,
-                                           policy_id)
-from deployment.helpers.waf_body import (ai_body_settings, portal_document_profile, raw_body_policy,
+                                           policy_id, require_gateway_path_owner)
+from deployment.helpers.waf_body import (DISABLED_GATEWAY_PROFILES, ai_body_settings, portal_document_profile, raw_body_policy,
                                          ai_content_type_profile, ai_content_type_policy)
 from deployment.helpers.waf_source_urls import source_url_exclusions
 
@@ -97,6 +97,16 @@ def load_manifest(path=MANIFEST):
     return _validate_manifest(json.loads(Path(path).read_text(encoding='utf-8')))
 
 
+def _check_body_scope(profile, approved=None):
+    """本文検査の停止を正本の経路だけに限定し、独自の引数除外も認めない。"""
+    if profile['name'] not in DISABLED_GATEWAY_PROFILES:
+        return
+    scope = (approved_group_scopes() if approved is None else approved).get(profile['name'])
+    if (not scope or profile['scope'] != 'gateway' or scope['scope'] != 'gateway'
+            or not profile['paths'] or not set(profile['paths']) <= scope['paths'] or profile['exclusions']):
+        raise ValueError('Uninspected WAF bodies require canonical Gateway paths without data exclusions')
+
+
 def _validate_manifest(data):
     if not isinstance(data, dict) or data.get('version') != 2 or not isinstance(data.get('profiles'), list):
         raise ValueError('WAF manifest requires version 2 and profiles')
@@ -110,7 +120,8 @@ def _validate_manifest(data):
                 or profile['name'] in RESERVED_POLICY_KEYS
                 or profile['name'] not in DATA_POLICY_KEYS
                 or not isinstance(profile.get('paths'), list) or not profile['paths']
-                or not isinstance(profile.get('exclusions'), list) or not profile['exclusions']):
+                or not isinstance(profile.get('exclusions'), list)
+                or (not profile['exclusions'] and profile['name'] not in DISABLED_GATEWAY_PROFILES)):
             raise ValueError('Invalid WAF manifest profile')
         names.add(profile['name'])
         for path_value in profile['paths']:
@@ -124,6 +135,7 @@ def _validate_manifest(data):
                     or any(part in ('', '.', '..') for part in path_value[1:].rstrip('/').split('/')) or key in paths):
                 raise ValueError('WAF manifest paths must be unique exact or approved operation paths')
             paths.add(key)
+        _check_body_scope(profile, approved)
         selectors = set()
         for item in profile['exclusions']:
             if (not isinstance(item, dict) or item.get('matchVariable') not in ('RequestArgValues', 'RequestArgKeys', 'RequestHeaderValues')
@@ -234,7 +246,8 @@ def selected_profiles(config, scopes=('gateway', 'portal'), manifest=None):
     model_patterns = set(MODEL_WAF_PATHS.values())
     needs_model_routes = any(profile['scope'] == 'gateway' and model_patterns.intersection(profile['paths'])
                              for profile in data['profiles'])
-    routes = require_source_routes(_apis(config)) if canonical or needs_model_routes else None
+    uninspected = any(profile['name'] in DISABLED_GATEWAY_PROFILES for profile in data['profiles'])
+    routes = require_source_routes(_apis(config)) if canonical or needs_model_routes or uninspected else None
     dynamic = {p['name']: p for p in routes['profiles']} if canonical else {}
     selected = []
     for profile in data['profiles']:
@@ -254,6 +267,7 @@ def plan(config, scopes=('gateway', 'portal'), manifest=None):
     external = bool(config.get('gateway', {}).get('existingWafPolicyId'))
     return {'status': 'external-policy-skipped' if external else 'planned', 'azureWrites': 0,
             'profiles': [{'name': item['name'], 'scope': item['scope'], 'paths': item['paths'],
+                          'requestBodyCheck': item['name'] not in DISABLED_GATEWAY_PROFILES,
                           'exclusions': _unique(item['exclusions'] + source_url_exclusions(item))}
                          for item in profiles]}
 
@@ -400,6 +414,28 @@ def canonical_gateway(body):
     return clean(result)
 
 
+def _known_exclusion(item):
+    if (not isinstance(item, dict) or set(item) != {
+            'matchVariable', 'selectorMatchOperator', 'selector', 'exclusionManagedRuleSets'}
+            or not all(isinstance(item.get(key), str)
+                       for key in ('matchVariable', 'selectorMatchOperator', 'selector'))):
+        return False
+    rule_sets = item['exclusionManagedRuleSets']
+    if not isinstance(rule_sets, list) or len(rule_sets) != 1:
+        return False
+    rule_set = rule_sets[0]
+    if (not isinstance(rule_set, dict) or set(rule_set) != {'ruleSetType', 'ruleSetVersion', 'ruleGroups'}
+            or (rule_set['ruleSetType'], rule_set['ruleSetVersion']) != ('OWASP', '3.2')
+            or not isinstance(rule_set['ruleGroups'], list) or not rule_set['ruleGroups']):
+        return False
+    return all(isinstance(group, dict) and set(group) in ({'ruleGroupName'}, {'ruleGroupName', 'rules'})
+               and isinstance(group['ruleGroupName'], str)
+               and ('rules' not in group or isinstance(group['rules'], list)
+                    and all(isinstance(rule, dict) and set(rule) == {'ruleId'}
+                            and isinstance(rule['ruleId'], str) for rule in group['rules']))
+               for group in rule_set['ruleGroups'])
+
+
 def canonical_policy(body):
     """Compare Azure's empty whole-group rule lists with omitted rule lists.
 
@@ -428,27 +464,7 @@ def canonical_policy(body):
                             and group['ruleGroupName'] in AI_DATA_RULE_GROUPS
                             and isinstance(group['rules'], list) and not group['rules']):
                         group.pop('rules')
-        def known_exclusion(item):
-            if (not isinstance(item, dict) or set(item) != {
-                    'matchVariable', 'selectorMatchOperator', 'selector', 'exclusionManagedRuleSets'}
-                    or not all(isinstance(item.get(key), str)
-                               for key in ('matchVariable', 'selectorMatchOperator', 'selector'))):
-                return False
-            rule_sets = item['exclusionManagedRuleSets']
-            if not isinstance(rule_sets, list) or len(rule_sets) != 1:
-                return False
-            rule_set = rule_sets[0]
-            if (not isinstance(rule_set, dict) or set(rule_set) != {'ruleSetType', 'ruleSetVersion', 'ruleGroups'}
-                    or (rule_set['ruleSetType'], rule_set['ruleSetVersion']) != ('OWASP', '3.2')
-                    or not isinstance(rule_set['ruleGroups'], list) or not rule_set['ruleGroups']):
-                return False
-            return all(isinstance(group, dict) and set(group) in ({'ruleGroupName'}, {'ruleGroupName', 'rules'})
-                       and isinstance(group['ruleGroupName'], str)
-                       and ('rules' not in group or isinstance(group['rules'], list)
-                            and all(isinstance(rule, dict) and set(rule) == {'ruleId'}
-                                    and isinstance(rule['ruleId'], str) for rule in group['rules']))
-                       for group in rule_set['ruleGroups'])
-        if all(known_exclusion(item) for item in exclusions):
+        if all(_known_exclusion(item) for item in exclusions):
             exclusions.sort(key=lambda item: json.dumps(item, sort_keys=True, separators=(',', ':')))
     return result
 
@@ -521,7 +537,45 @@ def exclusion_is_covered(existing, desired):
     return True
 
 
+def _owned_argument_exclusion(item, fields):
+    """本文検査を停止する経路の、入力契約で定義した引数除外だけを解消する。"""
+    if not _known_exclusion(item) or item['matchVariable'] not in ('RequestArgValues', 'RequestArgKeys'):
+        return False
+    field = fields.get((item['matchVariable'], item['selectorMatchOperator'], item['selector']))
+    if not field:
+        return False
+    seen = set()
+    for group in item['exclusionManagedRuleSets'][0]['ruleGroups']:
+        name, rules = group['ruleGroupName'], group.get('rules', [])
+        if name in seen:
+            return False
+        seen.add(name)
+        if not rules:
+            if name not in field['groups']:
+                return False
+            continue
+        if name not in APP_GROUPS and name not in ('REQUEST-920-PROTOCOL-ENFORCEMENT',
+                                                     'REQUEST-921-PROTOCOL-ATTACK', 'Known-CVEs'):
+            return False
+        pattern = '800100' if name == 'Known-CVEs' else name.split('-')[1] + '[0-9]{3}'
+        ids = {rule['ruleId'] for rule in rules}
+        if len(ids) != len(rules) or any(not re.fullmatch(pattern, rule_id) for rule_id in ids):
+            return False
+    return True
+
+
+def _other_policy_settings(value):
+    """個別に照合する設定・引数除外以外の変更も、専用ポリシーの更新前に検出する。"""
+    result = copy.deepcopy(value)
+    properties = result['properties']
+    properties.pop('policySettings', None)
+    properties.pop('customRules', None)
+    properties.get('managedRules', {}).pop('exclusions', None)
+    return result
+
+
 def desired_policy(base, profile, config, sources=()):
+    _check_body_scope(profile)
     baseline = _writable_policy(base)
     if portal_document_profile(profile):
         desired = raw_body_policy(base)
@@ -534,7 +588,8 @@ def desired_policy(base, profile, config, sources=()):
     if (settings.get('state') != 'Enabled' or settings.get('mode') != 'Prevention'
             or settings.get('requestBodyCheck') is not True):
         raise ValueError('Data WAF requires enabled Prevention mode with request body inspection')
-    properties['policySettings'] = copy.deepcopy(settings) if control_data_profile(profile) else ai_body_settings(settings)
+    properties['policySettings'] = (copy.deepcopy(settings) if control_data_profile(profile)
+                                    else ai_body_settings(settings, profile['name']))
     managed = properties.get('managedRules', {})
     sets = managed.get('managedRuleSets', [])
     if len([item for item in sets if item.get('ruleSetType') == 'OWASP' and item.get('ruleSetVersion') == '3.2']) != 1:
@@ -544,12 +599,25 @@ def desired_policy(base, profile, config, sources=()):
                     + profile['exclusions'] + source_url_exclusions(profile))
     if len(known) > 200:
         raise ValueError('Composed WAF policy exceeds the 200 exclusion limit')
+    fields = {}
+    if sources and profile['name'] in DISABLED_GATEWAY_PROFILES:
+        fields = {(f['matchVariable'], f['selectorMatchOperator'], f['selector']): f
+                  for f in contract_fields(profile['name'])}
     for source in sources:
-        current = _writable_policy(source)['properties']
-        if (current.get('policySettings') not in (settings, properties['policySettings'])
+        observed = _writable_policy(source)
+        current = observed['properties']
+        own_profile = bool(fields) and str(source.get('id', '')).casefold() == policy_id(config, profile['name']).casefold()
+        allowed_settings = [settings, properties['policySettings']]
+        if own_profile:
+            allowed_settings.append(ai_body_settings(settings))
+            if _other_policy_settings(observed) not in (_other_policy_settings(baseline), _other_policy_settings(desired)):
+                raise ValueError('Existing path WAF protection differs; review the dedicated policy before updating')
+        if (current.get('policySettings') not in allowed_settings
                 or current.get('customRules', []) not in (baseline['properties'].get('customRules', []), properties.get('customRules', []))):
             raise ValueError('Existing path WAF protection differs; reconcile its settings explicitly before combining paths')
         for item in current.get('managedRules', {}).get('exclusions', []):
+            if own_profile and current['policySettings']['requestBodyCheck'] and _owned_argument_exclusion(item, fields):
+                continue
             if not any(exclusion_is_covered(item, candidate) for candidate in known):
                 raise ValueError('Represent the existing path-specific WAF exclusion in the manifest before consolidation')
         for rule_set in current.get('managedRules', {}).get('managedRuleSets', []):
@@ -665,6 +733,7 @@ def reconcile(config, transport, *, scopes=('gateway', 'portal'), manifest=None,
         if listener_policy and listener_policy.casefold() not in allowed_listener_policies:
             raise ValueError('Data WAF listener uses another policy')
         sources, kept, existing_slot = [], [], None
+        rule_paths = profile['paths']
         wanted = {path.casefold() for path in profile['paths']}
         for rule in mapping.setdefault('pathRules', []):
             current = rule['properties']
@@ -676,6 +745,9 @@ def reconcile(config, transport, *, scopes=('gateway', 'portal'), manifest=None,
                 if current.get('rewriteRuleSet') and current['rewriteRuleSet'] != mapping.get('defaultRewriteRuleSet'):
                     raise ValueError('Data WAF owned path has a distinct rewrite')
                 existing_slot = len(kept)
+                # 同一ルール内のパス順をARMが変更しても、経路を再配備しない。
+                if sorted(current.get('paths', [])) == sorted(rule_paths):
+                    rule_paths = current['paths']
                 continue
             overlap = [path for path in current.get('paths', []) if path.casefold() in wanted]
             if overlap:
@@ -694,11 +766,13 @@ def reconcile(config, transport, *, scopes=('gateway', 'portal'), manifest=None,
             else:
                 kept.append(rule)
         observed, existing = read_policy(identifier, optional=True)
+        if profile['name'] in DISABLED_GATEWAY_PROFILES:
+            require_gateway_path_owner(source, identifier, profile['paths'], existing)
         desired = desired_policy(base, profile, config, sources + ([existing] if existing else []))
         # Idempotent data policies are generated from the manifest, never accumulated from themselves.
         if existing is None or canonical_policy(existing) != canonical_policy(desired):
             changes.append((identifier, desired, {'If-Match': _etag(observed)} if existing else {'If-None-Match': '*'}))
-        props = {'paths': profile['paths'], 'firewallPolicy': {'id': identifier},
+        props = {'paths': rule_paths, 'firewallPolicy': {'id': identifier},
                  'backendAddressPool': pool, 'backendHttpSettings': backend}
         if mapping.get('defaultRewriteRuleSet'):
             props['rewriteRuleSet'] = copy.deepcopy(mapping['defaultRewriteRuleSet'])

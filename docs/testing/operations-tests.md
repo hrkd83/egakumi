@@ -6,7 +6,7 @@
 | --- | --- |
 | [Gateway・Portalの再配備](../operations/deployment.md#同じ環境を更新する) | 対象の設定・digest、既存セッションまたは購読の保持、代表APIの成功と未認証の拒否、中断後の再開 |
 | [API・モデルの変更](../operations/apim.md) | ポリシーの適用先、公開操作、固定バックエンドとFirewall許可、必要なWAF、監査、元の設定への復旧 |
-| [WAF・監視の保守](../operations/platform-settings.md) | 対象ポリシーだけの変更、Prevention、正常な本文と意図した拒否、相関ログ |
+| [WAF・監視の保守](../operations/platform-settings.md) | 経路・関連付けの事前照合と途中失敗時の読戻し、Prevention、9用途の本文検査OFF、Speech STT・TTS共通のポリシーとAPIMの操作別検査、正常・拒否、ストリーム切断の有無、相関ログ |
 | [日本語の監視通知](notification-alerts.md) | 全項目の模擬発報、同一事象の重複抑止、復旧、標準メールの停止、実際の受信 |
 | [公開TLSとフェデレーション資格情報](../operations/secrets-and-certificates.md) | 公開TLSの版とAppGWへの反映、内部接続のSNI・証明書検証、CMの本人接続と資格情報の回収 |
 | [フェデレーション資格情報の運用](../operations/portal-authentication.md) | 対象アプリと専用UAMIの照合、切替後のログイン・API試用とGraph OBO、旧資格情報を保持した期間の復旧 |

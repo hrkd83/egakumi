@@ -9,7 +9,7 @@
 | `release.py` | `--component gateway/portal/all`で既存の個別配備を利用。単体は`--image-digest`で互換な旧版へ切戻し | なし |
 | `model.py` | config正本の一配備を`--name`と`--intent create/update`で選ぶ。容量はPATCH、版変更は追加の明示指定 | 現物を読んで比較する |
 | `certificate.py` | `--stage check/renew/sync`で証明書用Container Apps JobとAppGW・公開TLSを確認する。期限前の更新は`--stage renew --rotate` | 既定計画は通信なし。実際の確認にも`--execute`を使う |
-| `waf.py` | 既存の用途別WAFのreconcilerを`--scope gateway/portal/all`で利用 | なし |
+| `waf.py` | `--scope gateway/portal/all`で用途別のWAFを同期。既存Gatewayの[本文検査とSpeechの更新](../../docs/operations/platform-settings.md#gatewayのwafを更新する)は`--scope gateway`で`--manifest`を省略 | なし |
 | `monitoring.py` | 既存アラート1規則の閾値を更新。アクショングループの宛先変更は `monitoring.notificationSettings` のない旧構成専用 | [監視設定の変更手順](../../docs/operations/platform-settings.md#監視通知先条件を更新しログを点検する)で対象を照合する |
 | `link_notification_domain.py` | 検証済みの送信ドメインを専用ACSへ接続 | 所有とDNS検証4件、既存リンクを確認する |
 | `import_notification_image.py` | 通常は[8-3](../../docs/setup/08-notification-delivery.md#notification-deploy)で固定版を自動的に取り込む。[イメージ消失時の復旧](../../docs/operations/japanese-monitoring.md#notification-image-recovery)には `--restore` を使う | 非公開ACRの所有と通信設定を確認する |

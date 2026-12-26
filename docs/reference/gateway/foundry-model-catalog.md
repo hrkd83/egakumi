@@ -48,7 +48,7 @@ Routerの選択先はAzure側のRouter定義で管理する。
 
 Gatewayの出力トークン項目は省略でき、指定時はモデル別の公表上限を検査する。Portalは公表値があるモデルの初期値にその最大値を使い、指定時の下限はChat Completionsが1、Responsesが16となる。API定義での独自の必須指定は撤廃している。推論に使用したトークンも出力枠に含まれるため、最小値では本文の生成前に`incomplete`となる場合がある。
 
-テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFは対象AIパスだけ先頭2000 KiBを検査し、超過部分は検査せず受け付けます。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
+テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFの要求本文検査は[Gatewayの指定9用途](../../testing/waf-compatibility.md#受付容量と検査範囲)で無効です。その他の通常AI入力は先頭2000 KiBまで検査します。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
 
 画像・音声・文書の入力と出力は、各バックエンドの契約とGatewayの公開条件を確認する。 [APIMの制御](apim-policy-catalog.md) · [文書解析の非同期契約](document-analysis.md)
 API例が扱うパス・要求形式は[初期モデルと公開API](api-contracts.md#初期38モデルとapioperationの対応)を参照する。

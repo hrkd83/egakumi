@@ -50,6 +50,14 @@ class GatewaySpeechWafTests(unittest.TestCase):
         config['apiDefinitions'][0]['name'] = 'unrelated-api'
         self.assertEqual(speech_content_type_paths(config), [])
 
+    def test_speech_paths_must_be_dedicated_even_with_an_independent_prefix(self):
+        config = configuration()
+        api = config['apiDefinitions'][0]
+        api['path'] = 'tools/speech/v2'
+        api['operations'].append({'name': 'read-status', 'method': 'GET', 'urlTemplate': '/Synthesize'})
+        with self.assertRaisesRegex(ValueError, 'shared by multiple operations'):
+            speech_content_type_paths(config)
+
     def test_wildcards_parameter_paths_mime_and_method_drift_are_rejected(self):
         for field, value in [('path', 'models/speech/*'), ('path', 'models/{speech}'), ('path', 'models/../speech'),
                              ('method', 'GET'), ('route', '/synthesize/*'), ('mime', ['text/xml']), ('format', 'json')]:
@@ -63,13 +71,16 @@ class GatewaySpeechWafTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 speech_content_type_paths(config)
 
-    def test_policy_changes_only_920420_and_retains_all_common_protection(self):
+    def test_policy_disables_body_check_and_only_920420_and_retains_all_common_protection(self):
         base = policy()
         before = copy.deepcopy(base)
         desired = _speech_policy(base)
         overrides = desired['properties']['managedRules']['managedRuleSets'][0].pop('ruleGroupOverrides')
         expected = _writable_policy(base)
         expected['properties']['managedRules']['managedRuleSets'][0].pop('ruleGroupOverrides')
+        expected['properties']['policySettings'] = ai_body_settings(base['properties']['policySettings'], 'g-speech')
+        self.assertEqual(desired['properties']['policySettings']['mode'], 'Prevention')
+        self.assertFalse(desired['properties']['policySettings']['requestBodyCheck'])
         self.assertEqual(desired, expected)
         self.assertEqual(base, before)
         self.assertEqual(overrides, [{'ruleGroupName': 'REQUEST-920-PROTOCOL-ENFORCEMENT',
@@ -105,14 +116,16 @@ class GatewaySpeechWafTests(unittest.TestCase):
 
     def test_reuses_policy_and_route_names_and_second_run_does_not_write(self):
         source, base = gateway(path_based=True), policy()
-        updated_gateway, updated_policy = desired_gateway(source), ready_policy(_raw_body_policy(base))
+        updated_gateway, updated_policy = desired_gateway(source), ready_policy(_speech_policy(base))
         transport = AppGatewayTransport([{'statusCode': 200, 'body': source}, {'statusCode': 200, 'body': base},
             {'statusCode': 404}, {'statusCode': 202}, {'statusCode': 200, 'body': updated_policy},
             {'statusCode': 202}, {'statusCode': 200, 'body': updated_gateway}])
         receipt = configure_gateway_speech_waf(configuration(), transport, sleep=lambda _: None)
         self.assertEqual(receipt['policyId'], POLICY_ID)
-        self.assertEqual(receipt['disabledRuleIds'], ['920420', '930110'])
-        self.assertEqual(receipt['retainedRuleIds'], ['920470', '930100'])
+        self.assertEqual(receipt['disabledRuleIds'], ['920420'])
+        self.assertEqual(receipt['retainedRuleIds'], ['920470', '930100', '930110'])
+        self.assertFalse(receipt['requestBodyCheck'])
+        self.assertFalse(receipt['rawBodyTraversalAdjustment'])
         writes = [call for call in transport.calls if call['method'] == 'PUT']
         self.assertEqual(writes[0]['headers'], {'If-None-Match': '*'})
         self.assertEqual(writes[1]['headers'], {'If-Match': '"gateway-v1"'})
@@ -122,6 +135,59 @@ class GatewaySpeechWafTests(unittest.TestCase):
         self.assertFalse(receipt['policyUpdated'])
         self.assertFalse(receipt['gatewayUpdated'])
         self.assertEqual([call['method'] for call in again.calls], ['GET', 'GET', 'GET'])
+
+    def test_owned_speech_waf_updates_without_gateway_write_and_restores_traversal_checks(self):
+        source, base = desired_gateway(gateway(path_based=True)), policy()
+        existing = ready_policy(_raw_body_policy(base))
+        existing['properties']['pathBasedRules'] = [
+            {'id': GATEWAY_ID + '/urlPathMaps/pathmap-protocols/pathRules/' + SPEECH_RULE_NAME}]
+        expected = _speech_policy(base)
+        transport = AppGatewayTransport([{'statusCode': 200, 'body': source}, {'statusCode': 200, 'body': base},
+            {'statusCode': 200, 'body': existing}, {'statusCode': 202},
+            {'statusCode': 200, 'body': ready_policy(expected)}])
+        receipt = configure_gateway_speech_waf(configuration(), transport)
+        self.assertTrue(receipt['policyUpdated'])
+        self.assertFalse(receipt['gatewayUpdated'])
+        writes = [call for call in transport.calls if call['method'] == 'PUT']
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]['headers'], {'If-Match': existing['etag']})
+        self.assertEqual(writes[0]['body'], expected)
+
+    def test_shared_speech_policy_or_unknown_protection_stops_before_writes(self):
+        for case in ('path', 'other-map', 'listener', 'backlink', 'custom', 'settings', 'managed'):
+            source, base = desired_gateway(gateway(path_based=True)), policy()
+            current = ready_policy(_raw_body_policy(base))
+            props = current['properties']
+            if case == 'path':
+                api_mapping(source)['pathRules'][1]['properties']['firewallPolicy'] = {'id': POLICY_ID}
+            elif case == 'other-map':
+                source['properties']['urlPathMaps'][0]['properties']['pathRules'][0]['properties']['firewallPolicy'] = {'id': POLICY_ID}
+            elif case == 'listener':
+                source['properties']['httpListeners'].append({'name': 'other', 'properties': {'firewallPolicy': {'id': POLICY_ID}}})
+            elif case == 'backlink':
+                props['pathBasedRules'] = [{'id': GATEWAY_ID + '/urlPathMaps/other/pathRules/other'}]
+            elif case == 'custom':
+                props['customRules'].append({'name': 'extra', 'action': 'Block'})
+            elif case == 'settings':
+                props['policySettings']['logScrubbing']['state'] = 'Disabled'
+            else:
+                props['managedRules']['exclusions'].append({'selector': 'unknown'})
+            transport = AppGatewayTransport([{'statusCode': 200, 'body': value} for value in (source, base, current)])
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                configure_gateway_speech_waf(configuration(), transport)
+            self.assertTrue(all(call['method'] == 'GET' for call in transport.calls))
+
+    def test_speech_requires_common_traversal_rules_and_prevention(self):
+        for change in ('930100', '930110', 'mode', 'requestBodyCheck'):
+            base = policy()
+            if change in ('930100', '930110'):
+                base['properties']['managedRules']['managedRuleSets'][0]['ruleGroupOverrides'] = [{
+                    'ruleGroupName': 'REQUEST-930-APPLICATION-ATTACK-LFI',
+                    'rules': [{'ruleId': change, 'state': 'Disabled'}]}]
+            else:
+                base['properties']['policySettings'][change] = 'Detection' if change == 'mode' else False
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                _speech_policy(base)
 
     def test_azure_reordered_paths_finish_routing_poll_and_repeated_run_is_readonly(self):
         source, base = desired_gateway(gateway(path_based=True)), policy()
@@ -139,7 +205,7 @@ class GatewaySpeechWafTests(unittest.TestCase):
         observed_rule = next(rule for rule in api_mapping(observed)['pathRules']
                              if rule['name'] == SPEECH_RULE_NAME)
         observed_rule['properties']['paths'].reverse()
-        updated_policy = ready_policy(_raw_body_policy(base))
+        updated_policy = ready_policy(_speech_policy(base))
         transport = AppGatewayTransport([{'statusCode': 200, 'body': source}, {'statusCode': 200, 'body': base},
             {'statusCode': 200, 'body': updated_policy}, {'statusCode': 202},
             {'statusCode': 200, 'body': observed}])
@@ -210,7 +276,7 @@ class GatewaySpeechWafTests(unittest.TestCase):
         source, base = desired_gateway(gateway(path_based=True)), policy()
         for rule in base['properties']['customRules']:
             rule['skippedManagedRuleSets'] = []
-        observed = ready_policy(_raw_body_policy(base))
+        observed = ready_policy(_speech_policy(base))
         for rule in observed['properties']['customRules']:
             rule['skippedManagedRuleSets'] = []
         transport = AppGatewayTransport([{'statusCode': 200, 'body': source}, {'statusCode': 200, 'body': base},
@@ -313,7 +379,7 @@ class GatewaySpeechWafTests(unittest.TestCase):
             self.assertEqual(source, before)
             self.assertEqual([call['method'] for call in transport.calls], ['GET'])
 
-    def test_bicep_matches_raw_helper_and_has_one_canonical_speech_policy(self):
+    def test_bicep_matches_speech_helper_and_has_one_canonical_speech_policy(self):
         from tests.waf.test_gateway_document_waf import GatewayDocumentWafBicepTests
         GatewayDocumentWafBicepTests.setUpClass()
         helper = GatewayDocumentWafBicepTests()
@@ -321,7 +387,7 @@ class GatewaySpeechWafTests(unittest.TestCase):
         baseline = helper.value(helper.resource("g-base")['properties'], values)
         resource = helper.resource("g-speech")
         self.assertTrue(helper.value(resource['condition'], values))
-        self.assertEqual(helper.value(resource['properties'], values), _raw_body_policy({'properties': baseline})['properties'])
+        self.assertEqual(helper.value(resource['properties'], values), _speech_policy({'properties': baseline})['properties'])
         gateway_resource = next(item for item in helper.resources if item['type'] == 'Microsoft.Network/applicationGateways')
         properties = helper.value(gateway_resource['properties'], values)
         mapping = next(item['properties'] for item in properties['urlPathMaps'] if item['name'] == 'pathmap-protocols')

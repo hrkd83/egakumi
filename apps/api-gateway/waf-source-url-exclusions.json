@@ -25,47 +25,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "g-responses",
-      "scope": "gateway",
-      "paths": ["/models/openai/v1/responses"],
-      "exclusions": [
-        {
-          "matchVariable": "RequestArgValues",
-          "selectorMatchOperator": "Equals",
-          "selector": "input.content.file_url",
-          "exclusionManagedRuleSets": [
-            {
-              "ruleSetType": "OWASP",
-              "ruleSetVersion": "3.2",
-              "ruleGroups": [
-                {
-                  "ruleGroupName": "REQUEST-931-APPLICATION-ATTACK-RFI",
-                  "rules": [{"ruleId": "931130"}]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "matchVariable": "RequestArgValues",
-          "selectorMatchOperator": "Equals",
-          "selector": "input.output.file_url",
-          "exclusionManagedRuleSets": [
-            {
-              "ruleSetType": "OWASP",
-              "ruleSetVersion": "3.2",
-              "ruleGroups": [
-                {
-                  "ruleGroupName": "REQUEST-931-APPLICATION-ATTACK-RFI",
-                  "rules": [{"ruleId": "931130"}]
-                }
-              ]
-            }
-          ]
-        }
-      ]
     }
   ]
 }

@@ -282,7 +282,7 @@ def configure_gateway_waf(config, transport, *, state, callback_waf=configure_ga
         document = document_waf(config, transport, **backend_options)
     data = None
     if data_waf_profiles(config, ('gateway',)):
-        progress('Gateway: 公開APIのデータ欄だけへ実測済みWAF除外を設定します。', flush=True)
+        progress('Gateway: 公開APIの用途ごとにWAF本文検査と除外を設定します。', flush=True)
         data = data_waf(config, transport, scopes=('gateway',))
     return {'callbackWaf': callback, 'speechWaf': speech, 'documentWaf': document, 'dataWaf': data}
 

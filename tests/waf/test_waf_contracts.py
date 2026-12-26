@@ -106,7 +106,7 @@ class WireContractTests(unittest.TestCase):
         for profile in generated_manifest()['profiles']:
             self.assertFalse(forbidden & {e['selector'] for e in profile['exclusions']})
 
-    def test_response_call_id_stays_control_with_one_exact_rule_exception(self):
+    def test_response_call_id_stays_control_without_argument_exclusions(self):
         field = next(f for f in contract_fields('g-responses') if f['selector'] == 'input.call_id')
         self.assertEqual(field['data_type'], 'control')
         self.assertEqual(field['groups'], [])
@@ -115,12 +115,7 @@ class WireContractTests(unittest.TestCase):
         self.assertEqual(set(opaque['groups']), APP_GROUPS)
         selected = [(p['name'], p['paths'], e) for p in generated_manifest()['profiles']
                     for e in p['exclusions'] if e['selector'].startswith('input.call_id')]
-        self.assertEqual(selected, [('g-responses', ['/models/openai/v1/responses'], {
-            'matchVariable': 'RequestArgValues', 'selectorMatchOperator': 'Equals', 'selector': 'input.call_id',
-            'exclusionManagedRuleSets': [{'ruleSetType': 'OWASP', 'ruleSetVersion': '3.2',
-                'ruleGroups': [{'ruleGroupName': 'REQUEST-942-APPLICATION-ATTACK-SQLI',
-                                'rules': [{'ruleId': '942450'}]}]}],
-        })])
+        self.assertEqual(selected, [])
         self.assertNotIn(('RequestArgValues', 'Equals', 'input.call_id'),
                          approved_group_scopes()['g-responses']['fields'])
 
@@ -193,6 +188,15 @@ class WireContractTests(unittest.TestCase):
         self.assertIn('/models/openai-images/v1/deployments/*', profile['paths'])
         self.assertIn('/models/openai-images/v1/deployments/*', managed_ai_paths({'apiDefinitions': apis}))
 
+    def test_body_inspection_cannot_be_disabled_for_a_shared_operation_path(self):
+        from catalog.standard_apis import infrastructure_api_definitions
+        for route in ('/responses', '/RESPONSES', '/responses?view={view}'):
+            apis = infrastructure_api_definitions([])
+            api = next(a for a in apis if a['name'] == 'openai-inference-v1')
+            api['operations'].append({'name': 'read-status', 'method': 'GET', 'urlTemplate': route})
+            with self.subTest(route=route), self.assertRaisesRegex(ValueError, 'shared by multiple operations'):
+                require_source_routes(apis)
+
     def test_changed_canonical_mime_does_not_inherit_data_exclusion(self):
         from catalog.standard_apis import infrastructure_api_definitions
         apis = infrastructure_api_definitions([])
@@ -218,7 +222,7 @@ class WireContractTests(unittest.TestCase):
     def test_composed_policy_stops_before_exceeding_azure_exclusion_limit(self):
         from operations.waf_policy import desired_policy, exclusion
         from tests.waf.test_gateway_callback_waf import policy
-        profile = next(p for p in generated_manifest()['profiles'] if p['name'] == 'g-responses')
+        profile = next(p for p in generated_manifest()['profiles'] if p['name'] == 'g-pii-rest')
         base = policy()
         base['properties']['managedRules']['exclusions'] = [
             exclusion('synthetic_' + str(i), 'REQUEST-941-APPLICATION-ATTACK-XSS', ['941130'])
@@ -245,13 +249,33 @@ class WireContractTests(unittest.TestCase):
         self.assertTrue(all(t['waf_applicable'] is False and t['transport'] == 'websocket-frame'
                             for t in catalog['transportContracts']))
 
-    def test_validation_permissions_and_rendering_have_identical_group_scopes(self):
+    def test_only_inspected_profiles_render_the_classified_field_exclusions(self):
         scopes = approved_group_scopes()
-        for profile in generated_manifest()['profiles']:
+        disabled = set(load_contracts()['disabledGatewayProfiles'])
+        self.assertEqual(disabled, {'g-chat-completions', 'g-responses', 'g-embeddings', 'g-rerank',
+                                    'g-decision', 'g-images', 'g-transcribe', 'g-speech'})
+        profiles = generated_manifest()['profiles']
+        self.assertEqual({p['name'] for p in profiles if not p['exclusions']}, disabled - {'g-speech'})
+        for profile in profiles:
+            if profile['name'] in disabled:
+                self.assertEqual(profile['scope'], 'gateway')
+                self.assertTrue(profile['paths'])
+                self.assertTrue(scopes[profile['name']]['fields'])
+                continue
             actual = {(e['matchVariable'], e['selectorMatchOperator'], e['selector'])
                       for e in profile['exclusions'] if any('rules' not in g
                           for g in e['exclusionManagedRuleSets'][0]['ruleGroups'])}
             self.assertEqual(actual, scopes[profile['name']]['fields'])
+
+    def test_body_settings_cannot_target_portal_unknown_or_duplicate_profiles(self):
+        for name in ('p-generate', 'g-unknown', 'g-speech'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = self.tree(folder)
+                catalog = load_contracts(root)
+                catalog['disabledGatewayProfiles'].append(name)
+                (root / CATALOG).write_text(json.dumps(catalog), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'distinct Gateway profiles'):
+                    generated_manifest(root)
 
     def test_deployment_preflight_rejects_drift_before_process_or_azure_work(self):
         from deployment import lifecycle

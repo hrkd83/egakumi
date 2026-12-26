@@ -108,7 +108,7 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 | GPT Image | 本文またはURL配備名を照合しAzure用URIへ書換え | 生成5モデル、`n`の1〜10はPortal表示・要求生成用の設定。APIMの汎用整数拒否は撤去。Portalの件数・寸法・品質・形式の入力検査は維持 |
 | Embedding・Rerank | 本文サイズと後段のmodel形式確認を検査 | Embeddingの入力形式・非空・次元と、Rerankの検索文・文書の入力形式・非空・任意の取得件数`top_n`の判定は提供元へ委ね、専用JSON解析も撤去する。Portal・配備前検査を維持し、検索側のモデル・次元・版を合わせる |
 | ファイル文字起こし | URLの配備名とmultipart形式を検査 | `gpt-transcribe`。Gatewayの4 MiB枠を撤廃し、提供元のファイル制約に従う |
-| Speech | SSML／WAVを検査し、Speech用URI・ヘッダー・Entra認証形式へ変換 | TTS 8 KiB・STT 1 MiBの独自枠を撤廃。DTD／ENTITY拒否、対応形式・提供元の時間制約は維持 |
+| Speech | Content-Typeの宣言を確認し、Speech用URI・ヘッダー・Entra認証形式へ変換 | STTは転送先のWAV用ヘッダーを設定。TTSは実サイズを確認し、SSMLのDTD・ENTITY宣言を拒否。形式・時間の制約は提供元にも従う |
 | Decision | 配備名と型付き要求を検査し、固定の`/systemone`へ転送 | `decision-1.1`。8 KiBの独自枠を撤廃 |
 | PII | `{text,language}`を検査しLanguage用要求・結果へ変換 | 固定のPIIモデル版、対応言語と警告コードを照合。生成MCPも同じREST処理を使う |
 | Graph /me | キー利用時はCMの本人接続、Bearer利用時はOBOで、本人のユーザー情報を固定`$select`で取得 | 氏名・所属・連絡先・アカウント状態など12属性。任意のGraph URLや属性追加は不可 |
@@ -118,7 +118,7 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 
 出力能力値の正本は [model-capabilities.json](../../../apps/api-gateway/model-capabilities.json)で、Portalの表示・要求生成・入力検査などに使う。HTTPの要求では出力トークン項目を省略でき、`core-model-limits`は指定された項目名・値・最大値を独自に検査せず、本文を書き換えずに提供元へ委ねる。Realtime WebRTCの作成時の512は初期設定であり、モデル上限4,096とは区別する。WebSocket確立後やWebRTCのDataChannelはAPIMポリシーで検査しないため、Portalが送信する設定と、Gatewayが全クライアントへ強制する制限は同一ではない。
 
-WAFは対象AI完全パスだけ2000 KiBまで本文を検査し、サイズ超過だけでは拒否しない。認証・管理系の既定防御は維持する。AppGWのバックエンド待機時間は設定値を確認する。[WAFの範囲](../../testing/waf-compatibility.md)
+GatewayのWAFはPreventionを維持する。Responses、Chat Completions、Embeddings、Rerank、Decision、画像生成・編集、音声ファイル文字起こし、Speech STT、Speech TTSは要求本文を検査しない。その他の通常AI入力は先頭2000 KiBまで検査する。これらの経路ではWAFのサイズ強制を解除し、認証・管理系は既定の保護を維持する。AppGWのバックエンド待機時間は設定値を確認する。[WAFの範囲](../../testing/waf-compatibility.md#受付容量と検査範囲)
 
 APIMの`forward-request`は引き続き`timeout="240"`・`buffer-response="false"`。240秒はバックエンドの応答ヘッダー待機であり、SSE全体の処理時間上限とは区別する。[forward-request仕様](https://learn.microsoft.com/en-us/azure/api-management/forward-request-policy)
 

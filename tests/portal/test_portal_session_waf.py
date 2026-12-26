@@ -128,7 +128,7 @@ console.log(JSON.stringify(cookies));
 
     def test_replacing_data_policies_include_session_only_for_portal_profiles(self):
         manifest = json.loads((ROOT / "apps/api-gateway/waf-data-exclusions.json").read_text(encoding="utf-8"))
-        path = next(item["paths"][0] for item in manifest["profiles"] if item["scope"] == "gateway")
+        path = next(item["paths"][0] for item in manifest["profiles"] if item["name"] == "g-responses")
         parameters = self.parameters(publishedApiPaths=[path])
         profiles = self.value("[variables('dataProfiles')]", parameters)
         policies = self.value("[variables('dataPolicyProperties')]", parameters)
@@ -138,7 +138,7 @@ console.log(JSON.stringify(cookies));
             for item in portal_session_exclusions():
                 self.assertEqual(policy["managedRules"]["exclusions"].count(item),
                                  1 if profile["scope"] == "portal" else 0)
-            self.assertTrue(policy["policySettings"]["requestBodyCheck"])
+            self.assertIs(policy["policySettings"]["requestBodyCheck"], profile["scope"] == "portal")
             self.assertEqual(policy["policySettings"]["logScrubbing"]["state"], "Enabled")
 
     def test_python_data_reapplication_keeps_the_same_scope_and_deduplicates_session(self):

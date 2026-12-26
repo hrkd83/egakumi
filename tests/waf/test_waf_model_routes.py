@@ -1,19 +1,14 @@
 """Verify the two model-prefix WAF routes without widening APIM operations."""
 import copy
 import fnmatch
-import json
-from pathlib import Path
 import re
-import tempfile
 import unittest
-from unittest import mock
 from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from tests.support.arm_helpers import PolicyExpression
 from tests.support.bicep_helpers import compile_bicep
 from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
-from deployment.helpers import waf_body
 from deployment.helpers.waf_names import policy_id, policy_name
 from tests.waf.test_gateway_callback_waf import CONFIG, GATEWAY_ID, POOL, BACKEND, REWRITE, gateway, policy
 from tests.waf.test_waf_policy import ArmMemory
@@ -116,51 +111,28 @@ class ModelWafRouteTests(unittest.TestCase):
         source = gateway(path_based=True)
         mapping = next(m['properties'] for m in source['properties']['urlPathMaps'] if m['name'] == 'pathmap-protocols')
         policies = {}
-        controls = json.loads(waf_body.JSON_CONTROLS.read_text(encoding='utf-8'))
-        prior_profiles = []
         for profile in self.profiles:
-            prior = copy.deepcopy(profile)
-            api_name = 'openai-images-v1' if profile['name'] == 'g-images' else 'openai-audio-v1'
-            api = next(a for a in config['apiDefinitions'] if a['name'] == api_name)
-            operation = next(o for o in api['operations'] if '{deployment}' in o['urlTemplate'])
-            constraint = api['authorization']['operationConstraints'][operation['name']]
-            finite = ['/' + api['path'] + operation['urlTemplate'].replace('{deployment}', model) for model in constraint['allowedModels']]
-            prior['paths'] = [p for p in prior['paths'] if p != MODEL_WAF_PATHS[profile['name']]] + finite
-            prior_profiles.append(prior)
-            for control in controls['profiles']:
-                if control['name'] == profile['name']: control['paths'] = prior['paths']
             mapping['pathRules'].append({'name': 'waf-data-' + profile['name'], 'properties': {
-                'paths': prior['paths'], 'firewallPolicy': {'id': policy_id(config, profile['name'])},
+                'paths': list(profile['paths']), 'firewallPolicy': {'id': policy_id(config, profile['name'])},
                 'backendAddressPool': copy.deepcopy(POOL), 'backendHttpSettings': copy.deepcopy(BACKEND),
                 'rewriteRuleSet': copy.deepcopy(REWRITE)}})
-        with tempfile.TemporaryDirectory(prefix='waf-model-prior-controls-') as folder:
-            target = Path(folder) / 'synthetic-content-controls.json'
-            target.write_text(json.dumps(controls), encoding='utf-8')
-            with mock.patch.object(waf_body, 'JSON_CONTROLS', target):
-                for profile in prior_profiles:
-                    desired = desired_policy(policy(), profile, config)
-                    desired.update(id=policy_id(config, profile['name']), name=policy_name(config, profile['name']), etag='"synthetic-prior"')
-                    desired['properties']['provisioningState'] = 'Succeeded'
-                    policies[desired['id']] = desired
+            desired = desired_policy(policy(), profile, config)
+            desired.update(id=policy_id(config, profile['name']), name=policy_name(config, profile['name']), etag='"synthetic-prior"')
+            desired['properties']['provisioningState'] = 'Succeeded'
+            policies[desired['id']] = desired
         return config, source, policies
 
-    def test_reconcile_changes_only_owned_paths_and_preserves_waf_policy_content(self):
+    def test_reconcile_keeps_matching_model_prefixes_and_uninspected_policy_content(self):
         config, source, policies = self.fixture()
         before = canonical_gateway(source)
         transport = ArmMemory(copy.deepcopy(source), copy.deepcopy(policies))
         result = reconcile(config, transport, scopes=('gateway',), manifest={'version': 2, 'profiles': self.profiles})
-        self.assertEqual((result['policyUpdates'], result['azureWrites']), (0, 1))
+        self.assertEqual((result['policyUpdates'], result['azureWrites']), (0, 0))
         after = canonical_gateway(transport.resources[GATEWAY_ID])
-        for map_value in before['properties']['urlPathMaps']:
-            for rule in map_value['properties']['pathRules']:
-                if rule['name'] in {'waf-data-' + name for name in MODEL_WAF_PATHS}:
-                    name = rule['name'][len('waf-data-'):]
-                    rule['properties']['paths'] = next(p['paths'] for p in self.profiles if p['name'] == name)
         self.assertEqual(after, before)
         for identifier, previous in policies.items():
+            self.assertIs(previous['properties']['policySettings']['requestBodyCheck'], False)
             self.assertEqual(canonical_policy(transport.resources[identifier]), canonical_policy(previous))
-        transport.calls.clear()
-        self.assertEqual(reconcile(config, transport, scopes=('gateway',), manifest={'version': 2, 'profiles': self.profiles})['azureWrites'], 0)
         self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
 
     def test_overlap_is_case_insensitive_and_unknown_pattern_grammar_fails(self):

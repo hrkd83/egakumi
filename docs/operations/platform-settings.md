@@ -9,7 +9,7 @@
 
 | 作業 | 既存の入口 | 正本・確認先 |
 | --- | --- | --- |
-| データ項目に対するWAF誤検知 | `scripts/operations/waf.py` | WAF manifestと対象パスの実ポリシー |
+| GatewayのWAF本文検査・誤検知 | `scripts/operations/waf.py` | [本文検査の正本](../../apps/api-gateway/waf-input-contracts.json)、WAF manifest、対象パスの実ポリシー |
 | 5 NSGの通信範囲・優先度 | 対象の規則に限定した操作を決める | [共通採番と規則の用途](network-security-groups.md)、params、基盤の配備記録 |
 | APIバックエンド追加に伴う外向き許可 | Gateway個別配備（G） | API定義、対象Firewall規則、APIM実設定 |
 | 通知先・監視条件 | `scripts/operations/monitoring.py` | params・対応Bicep、実通知設定・条件・ログ |
@@ -20,40 +20,61 @@
 保存済み成功JSONだけで今回の反映を成功にせず、古い設定を資源全体へ
 一括上書きして切り戻さない。
 
+## GatewayのWAFを更新する
+
+初回構築では基盤のBicepと[Gateway個別配備](../setup/15-deploy-gateway.md)が同じ本文検査方針を適用する。既存環境でWAFを更新する場合は、既存のWAF保守CLIを使う。環境別の入力項目の追加、Entraアプリの再作成・編集、認証情報の更新、APIM・Foundryの再配備は不要。外部管理のWAFは変更しない。
+
+[`azd up`の定義](../../azure.yaml)は共通基盤の`provision`と前後のフックを実行する。Entraアプリは自動作成しない。公開入口や本文監査も更新対象となり得るため、既存接続の維持が条件のときは一括再配備を避ける。
+
+1. [共通確認](common.md)に従い、現在のソース版、ポリシー設定、関連付け、公開パス、バックエンド、書換規則を保護領域に記録する。認証用ID、公開URL、戻り先URLは維持する。
+2. リポジトリのルートで計画を作る。計画時にはAzureへ照会しない。
+
+   ```sh
+   python3 -B scripts/operations/waf.py --config "$DEPLOY_PARAMS_FILE" --scope gateway
+   ```
+
+3. `state/operations/`の計画と[用途別のWAF設定](../testing/waf-compatibility.md#受付容量と検査範囲)を手順1の現物と照合する。対象9用途のうち公開中の経路で`requestBodyCheck=false`を予定し、Speechの音声認識と音声合成は既存の`g-speech`を共有する。`--manifest`を指定した場合はSpeechを同期しないため、ここでは指定しない。
+
+   **経路や関連付けが既定と異なる場合は実行を止める。** 保守CLIは必要に応じてポリシーを作成し、App Gatewayの経路も更新する。Gatewayの同期対象全体で用途別ポリシーが既に存在することを確かめる。受信設定、パスと優先順、関連付け、バックエンド、書換規則に変更が必要な場合や、手動変更や他の経路との共用がある場合は、影響を確認するまで進まない。
+4. 更新中の切断を避けるため、利用のない時間帯を選ぶ。実行直前にSSE、WebSocket、通話、アップロードなどの継続中の通信と、並行するApp Gateway更新がないことを確認する。通信が続いている場合は自然な終了を待つ。既存の公開経路を撤去したり、WAFを解除したりせず、そのまま反映する。
+
+   ```sh
+   python3 -B scripts/operations/waf.py --config "$DEPLOY_PARAMS_FILE" --scope gateway --execute
+   ```
+
+5. 更新中と更新後は、接続の切断・再接続、5xx、バックエンドの正常性を監視する。構成変更中の無切断は保証できない。対象ポリシーを読み戻し、Prevention、本文検査、個別除外、経路の関連付けを確認する。外部管理WAFやWAF無効構成によるスキップは反映成功に数えない。[配備後の受入](../testing/waf-compatibility.md#配備後の受入)に加え、Portalのサインイン、本人接続、ストリーミングの開始から終了までを確認する。
+
+データ用ポリシー、Speech用ポリシーの順に反映するため、途中で失敗した場合は一部だけが更新されている可能性がある。追加の書込みを止め、進行中の操作を確認し、対象ポリシーと経路を一つずつ読み戻す。
+
+切り戻すときは、手順1の記録と現在の設定を比べ、変更したポリシーの該当箇所だけを戻す。本文検査と以前の項目別除外、Speechの管理規則と追加の遮断規則を組にして復元する。変更前のソース版での反映を検討する場合も、旧版のCLIはSpeechを自動復元しないため、対象と経路を個別に照合する。復元後も手順5を実施する。
+
 ## WAFの誤検知を直す
 
 既存のデータ用ポリシーについて、正常入力が誤って拒否された原因を直す。
 入口は[WAF保守CLI](../../scripts/operations/waf.py)、データ項目の正本は
-[manifest](../../apps/api-gateway/waf-data-exclusions.json)である。
+[入力契約](../../apps/api-gateway/waf-input-contracts.json)である。
 GatewayとPortalでは本文の形とCookieの扱いが異なるため、
 [互換性と適用範囲](../testing/waf-compatibility.md)も確認する。
 
 1. 対象ホスト・APIパス・時刻と、WAFの実際の検出ルールを照合する。
    匿名401、APIMの入力拒否、バックエンド障害をWAF誤検知として扱わない。
    本文やCookieをまとめてログから取得せず、合成した最小入力で原因を確認する。
-2. 対象profileと、そのprofileを共有する全パスを確認する。manifestの
-   `matchVariable`・`selectorMatchOperator`・`selector`と、必要な
-   `ruleGroupName`・個別`ruleId`だけを変更する。共有ポリシーの除外は、
-   その全パスへ適用されるものとして影響を判断する。
+2. 対象profileと、そのprofileを共有する全パスを確認する。入力契約を修正し、
+   `python3 -B scripts/validation/waf_contracts.py --write` で
+   [manifest](../../apps/api-gateway/waf-data-exclusions.json)を再生成する。
+   差分の `matchVariable`・`selectorMatchOperator`・`selector`・
+   `ruleGroupName`・個別`ruleId`を照合し、共有する全パスへの影響を判断する。
 3. 全体のPreventionを解除したり、ルール群全体を無効化したりしない。
    異常スコアの最終判定ルールを除外して通す方法も使わない。
-   本文上限、raw本文の保護、Portal Cookie、対象外の除外は保持する。
-4. 対象のローカル回帰と差分確認を行い、適用先だけを選んで計画する。
-   次はGatewayの場合で、Portalだけなら`--scope portal`を使う。
-
-   ```sh
-   python3 -B scripts/operations/waf.py --config "$DEPLOY_PARAMS_FILE" --scope gateway
-   ```
-
+   本文検査が無効な経路では、本文用の除外を追加せず、URIやヘッダーの規則とAPIMの処理を調べる。
+4. 対象のローカル回帰と差分確認を行い、[WAFの更新手順](#gatewayのwafを更新する)に沿って計画する。
+   既存のGatewayデータ用ポリシーだけを扱う場合は、計画・実行の両方で
+   `--manifest apps/api-gateway/waf-data-exclusions.json` を追加し、Speechの同期を省く。
+   Portalのデータ用ポリシーだけを扱う場合は、対象を確認して `--scope portal` で計画する。
 5. 計画したprofile・パス・除外を確認し、同じ入力で実行する。
 
-   ```sh
-   python3 -B scripts/operations/waf.py --config "$DEPLOY_PARAMS_FILE" --scope gateway --execute
-   ```
-
-このCLIは選択scopeのデータ用ポリシーと経路を照合する。単一ruleだけを
-無条件にPATCHする入口ではない。固定の認証・Speech・Document用ポリシー等を
-manifestで変更できるものとして扱わず、予定外の差分があれば停止する。
+manifestの適用対象はデータ用ポリシーとその経路に限る。
+認証・Speech・文書アップロード用の固定ポリシーは対象外である。予定外の差分があれば停止する。
 ETag競合・未完了時も、ポリシーやAppGWを削除して再作成しない。
 
 反映後は実除外とパスの参照先を読み、元の正常合成入力が通ること、
@@ -61,7 +82,7 @@ ETag競合・未完了時も、ポリシーやAppGWを削除して再作成し�
 変わらないことを確認する。403だけで拒否原因を確定せず、必要なWAF記録を
 照合する。過去のWAF要求全件を再送する必要はない。
 
-戻す場合は今回変更したmanifest項目だけを旧値へ戻し、同じscopeで計画・反映する。
+戻す場合は今回変更した入力契約だけを旧値へ戻してmanifestを再生成し、同じscopeとオプションで計画・反映する。
 実除外・経路と正常／拒否を再確認する。旧資源JSON全体の復元で、他の変更を消さない。
 
 ## AppGW後段のTLS検査を検証する

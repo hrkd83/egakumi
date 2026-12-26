@@ -27,15 +27,14 @@ def expected_exclusion(selector):
 
 PROFILES = (
     {'name': 'g-document-upload', 'scope': 'gateway', 'paths': ['/tools/documents/v1/analyze']},
-    {'name': 'g-responses', 'scope': 'gateway', 'paths': ['/models/openai/v1/responses']},
 )
-SELECTORS = (('urlSource',), ('input.content.file_url', 'input.output.file_url'))
+SELECTORS = (('urlSource',),)
 
 
 class WafSourceUrlTests(unittest.TestCase):
-    def test_manifest_and_lookup_select_only_the_three_approved_values_and_rule(self):
+    def test_manifest_and_lookup_select_only_the_document_source_and_rule(self):
         manifest = json.loads((ROOT / 'apps/api-gateway/waf-source-url-exclusions.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(manifest['profiles']), 2)
+        self.assertEqual(len(manifest['profiles']), 1)
         self.assertEqual({profile['name'] for profile in manifest['profiles']},
                          {profile['name'] for profile in PROFILES})
         for profile, selectors in zip(PROFILES, SELECTORS):
@@ -88,7 +87,9 @@ class WafSourceUrlTests(unittest.TestCase):
 
     def test_file_urls_keep_the_control_classification_without_ai_group_exclusions(self):
         fields = contract_fields('g-responses')
-        for selector in SELECTORS[1]:
+        self.assertEqual(source_url_exclusions({'name': 'g-responses', 'scope': 'gateway',
+                                                'paths': ['/models/openai/v1/responses']}), [])
+        for selector in ('input.content.file_url', 'input.output.file_url'):
             with self.subTest(selector=selector):
                 selected = [field for field in fields if field['selector'] == selector]
                 self.assertEqual(len(selected), 1)

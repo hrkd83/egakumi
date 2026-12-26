@@ -256,8 +256,23 @@ def _merge_groups(target, additions):
 
 def generated_manifest(root=ROOT, apis=None):
     catalog = load_contracts(root)
+    disabled = catalog['disabledGatewayProfiles']
+    gateway = {p['name'] for p in catalog['profiles'] if p['scope'] == 'gateway'}
+    if (not isinstance(disabled, list) or not all(isinstance(name, str) for name in disabled)
+            or len(set(disabled)) != len(disabled) or not set(disabled) <= gateway | {'g-speech'}):
+        raise ValueError('Body inspection settings require distinct Gateway profiles')
     result = {'version': 2, 'profiles': []}
     for source in catalog['profiles']:
+        profile = {'name': source['name'], 'scope': source['scope'],
+                   'paths': profile_paths(source, root, apis), 'exclusions': []}
+        if not profile['paths']:
+            continue
+        result['profiles'].append(profile)
+        if source['name'] in disabled:
+            # Body selectors can also match query arguments. Keep the route, omit the selectors.
+            if source.get('legacy') or source.get('headers'):
+                raise ValueError('Body inspection disabled profiles require no field overrides')
+            continue
         entries = {}
         for field in _fields(source, catalog):
             if field['groups']:
@@ -273,18 +288,14 @@ def generated_manifest(root=ROOT, apis=None):
             key = (override['variable'], override['operator'], override['selector'])
             entries.setdefault(key, [])
             _merge_groups(entries[key], catalog['legacyRuleSets'][override['rules']])
-        profile = {'name': source['name'], 'scope': source['scope'],
-                   'paths': profile_paths(source, root, apis), 'exclusions': []}
         for (variable, operator, selector), groups in sorted(entries.items()):
             profile['exclusions'].append({
                 'matchVariable': variable, 'selectorMatchOperator': operator, 'selector': selector,
                 'exclusionManagedRuleSets': [{'ruleSetType': 'OWASP', 'ruleSetVersion': '3.2',
                                              'ruleGroups': groups}],
             })
-        if profile['paths']:
-            if len(profile['exclusions']) > 200:
-                raise ValueError('Rendered WAF policy exceeds the 200 exclusion limit')
-            result['profiles'].append(profile)
+        if len(profile['exclusions']) > 200:
+            raise ValueError('Rendered WAF policy exceeds the 200 exclusion limit')
     return result
 
 
@@ -307,6 +318,21 @@ def _route_intersects_model_prefix(route, pattern):
     return len(route_parts) > len(prefix_parts) or route.endswith('/')
 
 
+def require_unique_body_paths(apis, paths):
+    """App GatewayはHTTPメソッドやqueryで本文検査を切り替えられない。"""
+    exact = {path.casefold() for path in paths if '*' not in path}
+    seen = set()
+    for api in apis:
+        prefix = '/' + str(api.get('path', '')).strip('/')
+        for operation in api.get('operations', []):
+            route = prefix + str(operation.get('urlTemplate', '')).split('?', 1)[0]
+            key = route.casefold()
+            if key in exact:
+                if key in seen:
+                    raise ValueError('An uninspected WAF path is shared by multiple operations')
+                seen.add(key)
+
+
 def require_source_routes(apis, root=ROOT):
     """Keep parameter overrides consistent with the static Bicep route asset.
 
@@ -316,6 +342,9 @@ def require_source_routes(apis, root=ROOT):
     """
     canonical = {p['name']: set(p['paths']) for p in generated_manifest(root)['profiles']}
     selected = generated_manifest(root, apis=apis)
+    disabled = load_contracts(root)['disabledGatewayProfiles']
+    require_unique_body_paths(apis, (path for profile in selected['profiles'] if profile['name'] in disabled
+                                     for path in profile['paths']))
     for profile in selected['profiles']:
         if not set(profile['paths']) <= canonical.get(profile['name'], set()):
             raise ValueError('Declare new deployment routes in the canonical API definition and regenerate the WAF manifest')
