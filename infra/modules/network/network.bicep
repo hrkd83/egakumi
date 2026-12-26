@@ -480,7 +480,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         addressPrefix: subnetPrefixes.inspection
         networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-inspection') }
         routeTable: { id: resourceId('Microsoft.Network/routeTables', 'rt-${resourcePrefix}-inspection') }
-        natGateway: { id: resourceId('Microsoft.Network/natGateways', 'nat-${resourcePrefix}-firewall-ca') }
+        natGateway: { id: resourceId('Microsoft.Network/natGateways', 'ng-${resourcePrefix}-firewall-ca') }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }

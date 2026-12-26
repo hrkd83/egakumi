@@ -48,7 +48,7 @@ class CertificateNotificationTests(unittest.TestCase):
         grant = template["resources"]["certificateNotificationReaders"]
         self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
         self.assertEqual(grant["scope"], "[resourceId('Microsoft.OperationalInsights/workspaces', "
-                         "format('law-{0}', parameters('resourceStem')))]")
+                         "format('log-{0}', parameters('resourceStem')))]")
         expected_principal_id = "[parameters('certificateNotificationPrincipalIds')[copyIndex()]]"
         self.assertEqual(grant["properties"], {
             "principalId": expected_principal_id,

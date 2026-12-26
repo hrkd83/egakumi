@@ -29,7 +29,7 @@ def client_inventory(config):
         'jobs': [], 'sqlDatabases': [],
         'environments': [service + 'Microsoft.App/managedEnvironments/cae-' + config['resourceStem'] + suffix
                          for suffix in ('', '-broker')],
-        'workspace': {'id': monitor + 'Microsoft.OperationalInsights/workspaces/law-' + config['resourceStem'],
+        'workspace': {'id': monitor + 'Microsoft.OperationalInsights/workspaces/log-' + config['resourceStem'],
                       'customerId': '66666666-6666-4666-8666-666666666666'},
         'auditStorage': [{'id': monitor + 'Microsoft.Storage/storageAccounts/' + audit_storage_account_name(
             config['resourceStem'], collector, document_region=config['documentIntelligenceLocation']),

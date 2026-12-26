@@ -1,6 +1,7 @@
 // Explicit, development-only deployment to the audit storage resource group.
 // Keep the original Capture and indexer unchanged during parallel acceptance.
 targetScope = 'resourceGroup'
+import { auditIndexJobName } from './index-environment.bicep'
 
 @description('payloadAuditBootstrap.plan from the current core deployment')
 param plan object
@@ -31,10 +32,10 @@ var archiveConfig = loadJsonContent('../monitoring/audit-archive.json')
 var expectedAccount = 'st${compact}${archiveConfig.collectors.collectPlatform.storageSuffix}'
 var developmentHub = loadJsonContent('../../config/capacity/event-hubs.json').profiles.dev.auditEventHubs
 var identityGroup = 'rg-${stem}-id'
-var serviceGroup = 'rg-${stem}-svc'
+var expectedIndexJobName = auditIndexJobName(stem)
 
 resource auditNamespace 'Microsoft.EventHub/namespaces@2024-01-01' existing = {
-  name: 'ehns-${stem}-audit'
+  name: 'evhns-${stem}-audit'
 }
 resource indexer 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   scope: resourceGroup(identityGroup)
@@ -45,7 +46,6 @@ resource pull 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' exis
   name: 'id-${stem}-audit-pull'
 }
 resource indexEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' existing = {
-  scope: resourceGroup(serviceGroup)
   name: 'cae-${stem}-audit-index'
 }
 
@@ -57,6 +57,9 @@ var validTarget = !contains([
   plan.tags['azd-env-name'] == group.tags['azd-env-name']
   plan.tags['azd-product'] == group.tags['azd-product']
   plan.tags.module == 'svc'
+  plan.indexTags['azd-env-name'] == group.tags['azd-env-name']
+  plan.indexTags['azd-product'] == group.tags['azd-product']
+  plan.indexTags.module == 'monitor'
   plan.location =~ group.location
   plan.capacity == loadJsonContent('../../config/capacity/audit-relay.json').profiles.dev.auditRelay
   plan.replayDays == developmentHub.retentionDays
@@ -66,8 +69,8 @@ var validTarget = !contains([
   plan.indexEnvironmentName == indexEnvironment.name
   plan.indexer.id =~ indexer.id
   plan.pullIdentityId =~ pull.id
-  plan.jobName == 'caj-${stem}-audit-index'
-  plan.registryServer == 'acr${compact}.azurecr.io'
+  plan.jobName == expectedIndexJobName
+  plan.registryServer == 'cr${compact}app.azurecr.io'
   plan.eventHubNamespace == auditNamespace.name
   plan.eventHubName == 'payload-audit'
 ], false)

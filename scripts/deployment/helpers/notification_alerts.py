@@ -155,7 +155,7 @@ def _rules(ctx):
     queries = dict(_BASE)
     if saved["payloadAuditMonitoring"]:
         hub = saved["payloadAuditMonitoring"]["eventHubNamespaceId"]
-        _require(hub == monitor + "/providers/Microsoft.EventHub/namespaces/ehns-" + stem + "-audit")
+        _require(hub == monitor + "/providers/Microsoft.EventHub/namespaces/evhns-" + stem + "-audit")
         yield _Rule("metric", "payload-capture-backlog", (hub,), "CaptureBacklog")
         queries.update(_PAYLOAD)
     if saved["certificateMonitoring"]:
@@ -308,9 +308,9 @@ def _health_query(source, container):
 
 
 _HEALTH_JOBS = (
-    ("notify", "notification", "certificate", "notification-worker", 0, "*/5 * * * *"),
-    ("mail", "sender", "mail", "notification-sender", 1, "1-59/5 * * * *"),
-    ("watch", "watch", "mail", "notification-watch", 2, "2-59/5 * * * *"),
+    ("notify", "notification", "notification-worker", 0, "*/5 * * * *"),
+    ("mail", "sender", "notification-sender", 1, "1-59/5 * * * *"),
+    ("watch", "watch", "notification-watch", 2, "2-59/5 * * * *"),
 )
 
 
@@ -352,13 +352,12 @@ def _verify_health_rule(ctx, suffix, workspace, query, *, before=False):
 
 def guard_health_rules(ctx):
     """死活ルールはジョブと一緒に配備される。既存の所有と旧送信先を事前に検査する。"""
-    stem = ctx.config["resourceStem"]
-    service = monitoring._scope(ctx, "svc") + "/providers/Microsoft.App/"
+    apps = cleanup._notification_jobs(ctx.config)
     workspace = ctx.state["monitoring"]["workspaceId"]
     routed = 0
-    for key, suffix, env, container, _, _ in _HEALTH_JOBS:
-        environment = service + f"managedEnvironments/cae-{stem}-{env}"
-        source = _health_source(environment, f"job-{stem}-{key}", container)
+    for key, suffix, container, _, _ in _HEALTH_JOBS:
+        path, environment = apps[key]
+        source = _health_source(environment, path.rsplit("/", 1)[-1], container)
         routed += _verify_health_rule(ctx, suffix, workspace, _health_query(source, container), before=True)
     if routed:
         _verify_group(ctx, "notification-health")
@@ -446,16 +445,15 @@ def verify_health(ctx, *, since=None):
         _require(ctx.config["monitoring"]["notificationSettings"]["phase"] == "live")
         workspace = monitoring._expected_scope(ctx, "audit-write-failed")
         _same_scopes([ctx.state["monitoring"]["workspaceId"]], [workspace])
-        service = monitoring._scope(ctx, "svc") + "/providers/Microsoft.App/"
+        apps = cleanup._notification_jobs(ctx.config)
         stem = ctx.config["resourceStem"]
         jobs = {}
         checks = []
-        for key, suffix, env, container, minute, cron in _HEALTH_JOBS:
-            name = f"job-{stem}-{key}"
-            job_id = service + "jobs/" + name
-            environment = service + f"managedEnvironments/cae-{stem}-{env}"
+        for key, suffix, container, minute, cron in _HEALTH_JOBS:
+            job_id, environment = apps[key]
+            name = job_id.rsplit("/", 1)[-1]
             job = ctx.verify_resource(job_id, _JOB_API, expected_type="Microsoft.App/jobs")
-            _owned(ctx, job, module="monitor" if key == "notify" else "svc")
+            _owned(ctx, job)
             props = jobs[key] = job["properties"]
             _same_scopes([props["environmentId"]], [environment])
             config = props["configuration"]

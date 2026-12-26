@@ -16,6 +16,7 @@ from .credential_image import checked, checked_response
 from .key_vault_naming import public_tls_vault_name
 from .paths import REPOSITORY
 from .private_permissions import check_private_permissions
+from .registry_naming import registry_name
 
 APP_API = '2025-07-01'
 COMPUTE_API = '2024-07-01'
@@ -65,7 +66,7 @@ def _targets(config, outputs):
         challenge_aliases = {config[component]['publicHostName']: certificate['azureDnsChallengeAliases'][component]
                              for component in ('gateway', 'portal')}
         stem = config['resourceStem']
-        registry = 'acr' + stem.replace('-', '')
+        registry = registry_name(stem)
         storage = b['storageAccountName']
         environment = b['environmentId']
         cert_vault = b['certificateVaultName']

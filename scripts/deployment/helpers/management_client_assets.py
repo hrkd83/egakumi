@@ -113,7 +113,7 @@ def management_client_inventory(config, state):
                 for item in value[family]):
             raise ValueError('The SQL database alias does not match its exact constructed database')
     monitor = '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['monitor'] + '/providers/'
-    if (value['workspace']['id'].casefold() != (monitor + 'Microsoft.OperationalInsights/workspaces/law-' + config['resourceStem']).casefold()
+    if (value['workspace']['id'].casefold() != (monitor + 'Microsoft.OperationalInsights/workspaces/log-' + config['resourceStem']).casefold()
             or any(not account['id'].casefold().startswith((monitor + 'Microsoft.Storage/storageAccounts/').casefold())
                    for account in value['auditStorage'])):
         raise ValueError('The management client inventory differs from the constructed monitoring group')

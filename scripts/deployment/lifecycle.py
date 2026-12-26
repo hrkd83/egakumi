@@ -95,6 +95,7 @@ from .helpers.paths import (
     local_paths, private_output, private_parent,
 )
 from .helpers.azd_parameters import ARM_PARAMETERS_ENV, arm_parameters_reference, complete_arm_parameters
+from .helpers.registry_naming import registry_name
 from .helpers.configuration import (
     NOTIFICATION_PHASES,
     ConfigurationError, build_bicep_configuration, load_configuration, load_secret_inputs, require_bastion_client_sources,
@@ -200,10 +201,8 @@ def require_certificate_registry_ready(config, transport):
     """既存の非公開ACRの設定を変える前にB2の対応条件を照合する。"""
     from .helpers.certificate_image import REGISTRY_API, ensure_private_registry
 
-    stem = config["resourceStem"]
-    registry_name = "acr" + stem.replace("-", "")
     resource = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
-                f"/providers/Microsoft.ContainerRegistry/registries/{registry_name}")
+                f"/providers/Microsoft.ContainerRegistry/registries/{registry_name(config['resourceStem'])}")
     response = transport.request("GET", resource + "?api-version=" + REGISTRY_API)
     observed = require_success(response, "Inspect existing private certificate registry", allowed=(200, 404))
     if response["statusCode"] == 404:
@@ -959,7 +958,7 @@ def _monitoring_export_reapply_ready(config: dict, template: dict, deployment: d
         body = workspace.get('body'); props = body.get('properties', {}) if isinstance(body, dict) else {}
         tags = body.get('tags', {}) if isinstance(body, dict) else {}
         if (workspace.get('statusCode') != 200 or not isinstance(body, dict)
-                or not same(body.get('id'), ids['workspace']) or body.get('name') != 'law-' + config['resourceStem']
+                or not same(body.get('id'), ids['workspace']) or body.get('name') != 'log-' + config['resourceStem']
                 or not same(body.get('type'), 'Microsoft.OperationalInsights/workspaces')
                 or not same_azure_location(body.get('location'), config['location'])
                 or tags.get('azd-product') != config['productName'] or tags.get('azd-env-name') != config['environmentName']

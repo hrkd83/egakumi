@@ -78,6 +78,15 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.config = configuration()
         self.workspace = diagnostics.canonical_settings(self.config, "core")["law"]["parentId"]
 
+    def test_audit_diagnostics_follow_each_environment_in_its_own_group(self):
+        self.config["network"]["subnetPrefixes"].update(relay="192.0.2.0/27", index="192.0.2.32/27")
+        settings = diagnostics.canonical_settings(self.config, "core")
+        for key, suffix, group in (("audit-aca", "-audit", "svc"), ("audit-index-aca", "-audit-index", "monitor")):
+            target = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{self.config['resourceGroupNames'][group]}"
+                      f"/providers/Microsoft.App/managedEnvironments/cae-{self.config['resourceStem']}{suffix}")
+            self.assertEqual(settings[key]["ownerId"], target)
+            self.assertEqual(settings[key]["id"], target + "/providers/Microsoft.Insights/diagnosticSettings/gateway-audit")
+
     def test_foundry_diagnostics_follow_their_dedicated_audit_collector(self):
         self.config.update(location="japaneast", documentIntelligenceLocation="eastus2")
         self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryCreative="japaneast",
@@ -378,7 +387,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
         self.assertEqual(diagnostics.merge_properties(before, desired), desired)
 
     def test_new_cross_product_is_rejected_even_when_individual_fields_are_valid(self):
-        before = {"workspaceId": self.workspace, "storageAccountId": self.workspace.replace("Microsoft.OperationalInsights/workspaces/law-", "Microsoft.Storage/storageAccounts/st"), "logs": [{"category": "Audit", "enabled": True}]}
+        before = {"workspaceId": self.workspace, "storageAccountId": self.workspace.replace("Microsoft.OperationalInsights/workspaces/log-", "Microsoft.Storage/storageAccounts/st"), "logs": [{"category": "Audit", "enabled": True}]}
         desired = {"workspaceId": self.workspace, "logs": [{"category": "Audit", "enabled": True}, {"category": "NewLog", "enabled": True}]}
         with self.assertRaisesRegex(diagnostics.DiagnosticPreservationError, "routing-cross-product"):
             diagnostics.merge_properties(before, desired)
@@ -476,7 +485,7 @@ class DiagnosticPreservationTests(unittest.TestCase):
         setting = diagnostics.canonical_settings(self.config, "core")["apim-logs"]
         props = transport.values[setting["id"].casefold()]["properties"]
         props["logs"] = [props["logs"][0]]
-        props["eventHubAuthorizationRuleId"] = self.workspace.replace("Microsoft.OperationalInsights/workspaces/law-", "Microsoft.EventHub/namespaces/eh-") + "/authorizationRules/audit"
+        props["eventHubAuthorizationRuleId"] = self.workspace.replace("Microsoft.OperationalInsights/workspaces/log-", "Microsoft.EventHub/namespaces/eh-") + "/authorizationRules/audit"
         with mock.patch.object(lifecycle, "run", return_value={}), mock.patch.object(lifecycle, "ArmTransport", return_value=transport), mock.patch.object(lifecycle, "read_workspace_privacy_link", return_value=""):
             with self.assertRaisesRegex(lifecycle.DeploymentError, "routing-cross-product"):
                 lifecycle.deploy_monitoring(self.config, preserve_collection=False)

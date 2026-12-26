@@ -12,7 +12,7 @@
 
 [第08章](../setup/08-notification-delivery.md)の配備後は、[日本語の監視通知](japanese-monitoring.md)で証明書の日報と異常・復旧を確認します。正常時は、日本時間9時30分以降の最初の監視で作成する日報1通に、公開TLS、中間CA、ルートCAの残日数や更新状況をまとめます。
 
-各Jobの実行後、`law-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と日報を照合します。署名・適用などの実行単位の詳細はログで確認します。未着・重複の確認は[全アラート試験](../testing/notification-alerts.md)を参照してください。
+各Jobの実行後、`log-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と日報を照合します。署名・適用などの実行単位の詳細はログで確認します。未着・重複の確認は[全アラート試験](../testing/notification-alerts.md)を参照してください。
 
 | 実行 | ログで照合する内容 |
 | --- | --- |
@@ -89,7 +89,7 @@ Firewall は中間 CA で Application Gateway とプライベートバックエ�
 
 dev・stg では、稼働中もそれぞれ3日・7日間隔で短サイクル検証を継続します。確定した切り替えは適用 Job の `rotated` と、Blob 状態の稼働中スロット・Secret バージョンで確認します。`restored` は切り戻しを表します。 [実行条件](../reference/architecture/firewall-ca-lifecycle.md#devstg-の短サイクル検証)
 
-Azure ポータルで既存の `law-<stem>` Log Analytics ワークスペースの `ContainerAppConsoleLogs` と各 Job の実行履歴を確認できます。更新失敗や切り戻しが通知されたら、最後に確定した側と Firewall Policy の現在値、バックエンド正常性を照合します。
+Azure ポータルで既存の `log-<stem>` Log Analytics ワークスペースの `ContainerAppConsoleLogs` と各 Job の実行履歴を確認できます。更新失敗や切り戻しが通知されたら、最後に確定した側と Firewall Policy の現在値、バックエンド正常性を照合します。
 
 事前確認で失敗した操作や Azure が HTTP 401・403・429 で拒否した要求は、次回の実行で再試行できます。Firewall Policy または Key Vault への書き込み結果を照合できないときは、自動再送を停止します。保護された状態記録に残る処理段階と、対象リソースの現在値や操作履歴を確認します。
 
@@ -113,7 +113,7 @@ Azure ポータルで既存の `law-<stem>` Log Analytics ワークスペース�
 日次 Job は毎日、日本時間の9時に起動します。実行後に次の項目を確認します。初回は第06章で記録した配備時刻より後の最初の定期実行を選びます。
 
 1. Azure ポータルで日次 Job（`scheduler`）の実行履歴を開き、該当する実行が `Succeeded` であることを確認します。署名・適用 Job の実行履歴とは区別します。
-2. `law-<stem>` の `ContainerAppConsoleLogs` を対象の Container Apps 環境、日次 Job、実行時間帯で絞り込みます。同じ実行の完了を示す `renewalCheck` の行と、`firewallCa` が `root` の行を確認します。両方の `rootRotationEnabled` が配備設定と一致することを確認します。自動更新を有効にした場合は両方とも `true` です。
+2. `log-<stem>` の `ContainerAppConsoleLogs` を対象の Container Apps 環境、日次 Job、実行時間帯で絞り込みます。同じ実行の完了を示す `renewalCheck` の行と、`firewallCa` が `root` の行を確認します。両方の `rootRotationEnabled` が配備設定と一致することを確認します。自動更新を有効にした場合は両方とも `true` です。
 3. `firewallCa` が `root` と `intermediate` の各行で `expiryStatus` と `expiresUnix`（Unix 秒）を確認します。ルート CA と稼働中の中間 CA の有効期限と実行時点の残り日数を、実行日時、結果、自動更新の有効状態とともに対象環境の保護された運用記録に残します。
 4. 実行失敗、ログ欠落、設定の不一致、期限不明（`unknown`）の場合は、実行履歴、ログの取り込み状況、Job の設定を調査します。失敗時にも期限の行が出るため、期限だけで成功と判定しません。期限接近（`near-expiry`）や期限切れ（`expired`）の場合は、該当する CA の更新状況を確認します。確認のために更新や世代交代を強制しません。
 

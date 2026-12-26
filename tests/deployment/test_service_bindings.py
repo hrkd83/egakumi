@@ -9,6 +9,8 @@ import unittest
 from uuid import UUID
 
 from tests.support.configuration_fixtures import fixture
+from tests.support.arm_helpers import PolicyExpression
+from deployment.helpers.registry_naming import registry_name
 from deployment.helpers import diagnostics
 from deployment.helpers.configuration import normalize_configuration
 from tests.network.test_parameter_ip_ownership import NetworkArmExpression
@@ -216,6 +218,18 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertIn("storageAccounts/blobServices/containers", grant["scope"])
         self.assertIn("'certificate-jobs'", grant["scope"])
 
+    def test_registry_name_matches_deployment_for_short_hyphenated_and_long_names(self):
+        template = self.templates["registry"]
+        registry, = [row for row in template["resources"].values()
+                     if row["type"] == "Microsoft.ContainerRegistry/registries"]
+        for stem, expected in (("a-b", "crabapp"), ("a-b0", "crab0app"),
+                               ("dev-test-app", "crdevtestappapp"),
+                               ("test-abcdefghijkl", "crtestabcdefghijklapp")):
+            with self.subTest(stem=stem):
+                name = PolicyExpression(registry["name"], template["variables"]).evaluate({"stem": stem})
+                self.assertEqual(name, expected)
+                self.assertEqual(registry_name(stem), expected)
+
     def test_private_registry_preserves_restrictions_with_managed_identity_pull(self):
         registry, = [row for row in self.templates["registry"]["resources"].values()
                      if row["type"] == "Microsoft.ContainerRegistry/registries"]
@@ -298,7 +312,8 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         dedicated_modules = {
             "certificate-environment": ("certificate",),
             "broker-platform": ("broker",),
-            "payload-environment": ("audit", "audit-index"),
+            "payload-environment": ("audit",),
+            "payload-index-environment": ("audit-index",),
         }
         dedicated_hosts = []
         for module_name, environment_names in dedicated_modules.items():

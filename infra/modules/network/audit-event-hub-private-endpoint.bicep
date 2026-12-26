@@ -26,7 +26,7 @@ resource link 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01'
 }
 
 resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
-  name: 'pe-${resourcePrefix}-audit-event-hub'
+  name: 'pep-${resourcePrefix}-audit-event-hub'
   location: location
   tags: tags
   properties: {

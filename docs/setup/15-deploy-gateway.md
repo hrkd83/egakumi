@@ -39,7 +39,7 @@ Gateway の実行端末に、第14章で確認した `state/foundry-deployment.j
 
 入力マスキングの再試行修正（#133）を APIM に先行適用した環境も同じコマンドで更新できます。配備処理は、公開記録のフラグメントが #127、稼働中のフラグメントが #133 の資材とそれぞれ一致し、両方が対象環境の Language アカウントを参照していることを照合します。そのうえで、通常どおり全公開対象と ETag を検証します。別の差分が見つかった場合は、保護された公開記録と稼働中の設定を照合してから再開します。
 
-SQLサーバーは`sql-<stem>`、Private Endpointは`pe-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
+SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
 
 共有SQLの接続ポリシーはProxy固定、Private Endpointへの通信はTCP1433とする。[Proxyを採用する理由](../reference/architecture/sql-connectivity.md)に、ネットワークの制限、Portalが同じSQL接続を保持する理由、ライブラリの対応範囲と性能上のトレードオフを記載する。
 

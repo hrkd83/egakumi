@@ -20,6 +20,7 @@ if __package__ in (None, ""):
 
 from .helpers import cleanup, notification_alerts, notification_network, notification_preflight
 from .helpers.log_privacy import foundry_audit_collectors
+from .helpers.registry_naming import registry_name
 from .helpers.tags import resource_tags
 from .lifecycle import run
 from operations import import_notification_image as notification_image
@@ -58,12 +59,13 @@ def _foundation(ctx):
     stem = config["resourceStem"]
     monitor, svc, nw = (cleanup._rg_id(config, k) for k in ("monitor", "svc", "nw"))
     cert, ingress = outputs["certificateBootstrap"], outputs["ingressMonitoringPlan"]
-    registry = "acr" + stem.replace("-", "")
+    registry = registry_name(stem)
     app = svc + "/providers/Microsoft.App/managedEnvironments/cae-" + stem
     _require(set(plan) == set(RUNTIME_FIELDS) | {"mailPrefix", "firewallPolicyName"}
              and plan["stem"] == stem and plan["location"] == config["location"]
              and plan["profile"] == (config.get("capacityProfile") or "dev")
              and plan["tags"] == resource_tags(config, "monitor")
+             and config["resourceGroupNames"]["id"] == "rg-" + stem + "-id"
              and plan["serviceGroupName"] == config["resourceGroupNames"]["svc"]
              and plan["networkGroupName"] == config["resourceGroupNames"]["nw"]
              and plan["environmentId"] == cert["environmentId"] == app + "-certificate"
@@ -83,7 +85,7 @@ def _foundation(ctx):
         "firewall": nw + "/providers/Microsoft.Network/azureFirewalls/afw-" + stem,
         "apim": ctx.service_id("apim"), "apimPremium": config["services"]["apimSkuName"] == "Premium",
         "appi": monitor + "/providers/Microsoft.Insights/components/appi-" + stem,
-        "workspace": monitor + "/providers/Microsoft.OperationalInsights/workspaces/law-" + stem,
+        "workspace": monitor + "/providers/Microsoft.OperationalInsights/workspaces/log-" + stem,
         "auditPlatform": audit["collectPlatform"]["id"],
         "auditDocument": audit["collectDocumentIntelligence"]["id"],
         "certificateEnvironment": cert["environmentId"], "certificateJobName": cert["jobName"],
@@ -181,15 +183,12 @@ def _deploy(ctx, key, params, template):
 def _guard_existing(ctx, phase, assets):
     """同名の手動作成資源に、配備から新しい権限や通知先を設定しない。"""
     cfg, stem = ctx.config, ctx.config["resourceStem"]
-    ids = [("svc", "mail-pull"), ("monitor", "notify-send"), ("svc", "notify-pull"), ("monitor", "notify")]
-    for layer, name in ids:
-        kind = "Microsoft.ManagedIdentity/userAssignedIdentities"
-        path = cleanup._rg_id(cfg, layer) + f"/providers/{kind}/id-{stem}-{name}"
+    kind = "Microsoft.ManagedIdentity/userAssignedIdentities"
+    for name in ("notify", "notify-send", "notify-pull", "mail-pull"):
+        path = cleanup._notification_identity(cfg, name)
         obj = cleanup._notification_read(ctx.transport, path, "identity")
         if obj is not None:
-            # 監視ジョブの pull ID はサービス RG に置き、監視モジュールのタグを付ける。
-            module = "monitor" if name == "notify-pull" else layer
-            cleanup._notification_properties(cfg, path, kind, cfg["location"], obj, module=module)
+            cleanup._notification_properties(cfg, path, kind, cfg["location"], obj, module="id")
     cleanup._notification_iam(cfg, ctx.transport, assets)
     if phase == "live":
         container = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.Storage/storageAccounts/st"
@@ -203,7 +202,7 @@ def _guard_existing(ctx, phase, assets):
                      and not existing["properties"].get("hasLegalHold"),
                      "Check the notification outbox before reusing it")
             delivery = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.Resources/deployments/"
-                        + stem + "-notification-sender-job")
+                        + stem + "-notification-outbox")
             record = cleanup._notification_read(ctx.transport, delivery, "deployments")
             _require(record and cleanup._same(record.get("id"), delivery)
                      and any(cleanup._same(r.get("id"), container)
@@ -213,9 +212,9 @@ def _guard_existing(ctx, phase, assets):
 
 def _check_executions(ctx, jobs):
     """実行中や判定不能のジョブを更新してキューの参照先を変えない。"""
-    base = cleanup._rg_id(ctx.config, "svc") + "/providers/Microsoft.App/jobs/job-" + ctx.config["resourceStem"]
+    targets = cleanup._notification_jobs(ctx.config)
     for name in jobs:
-        scope = base + "-" + name + "/executions"
+        scope = targets[name][0] + "/executions"
         for item in cleanup._notification_collection(ctx.transport, scope, "containerApps"):
             _require(cleanup._same(item["id"].rsplit("/", 1)[0], scope)
                      and item["properties"]["status"] in ("Succeeded", "Failed", "Stopped"),

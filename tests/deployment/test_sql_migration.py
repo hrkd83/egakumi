@@ -88,7 +88,7 @@ class SqlMigrationTests(unittest.TestCase):
         self.job = {'id': self.gateway.job_id,
                     'identity': {'type': 'UserAssigned', 'userAssignedIdentities': {self.identity['id']: {}}},
                     'properties': {'environmentId': self.gateway.environment_id, 'configuration': {'triggerType': 'Manual'},
-                        'template': {'containers': [{'name': 'schema', 'image': 'acrsyndev.azurecr.io/credential-broker@' + DIGEST,
+                        'template': {'containers': [{'name': 'schema', 'image': 'crsyndevapp.azurecr.io/credential-broker@' + DIGEST,
                             'command': ['python', '-m', 'credential_broker.cli'], 'args': ['migrate'],
                             'resources': {'cpu': 0.5, 'memory': '1Gi'}, 'env': [
                                 {'name': 'AZURE_SQL_SERVER', 'value': self.gateway.server_host},
@@ -246,7 +246,7 @@ class SqlMigrationTests(unittest.TestCase):
             'PORTAL_SQL_RUNTIME_USER_NAME': 'id-syn-dev-portal-pull',
             'PORTAL_SQL_RUNTIME_CLIENT_ID': self.runtime_ids['portal-pull']['clientId'],
         }
-        container = {'name': 'schema', 'image': 'acrsyndev.azurecr.io/portal@' + DIGEST,
+        container = {'name': 'schema', 'image': 'crsyndevapp.azurecr.io/portal@' + DIGEST,
                      'command': ['node', '--conditions=react-server', '--experimental-strip-types', 'scripts/migrate-auth.ts'],
                      'env': [{'name': key, 'value': value} for key, value in values.items()]}
         self.job = {'id': portal.job_id, 'identity': {'type': 'UserAssigned', 'userAssignedIdentities': {portal.identity['id']: {}}},

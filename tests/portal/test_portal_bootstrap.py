@@ -32,7 +32,7 @@ class PortalBootstrapLifecycleTests(LifecycleFixture, unittest.TestCase):
                 "template": {"containers": [{"image": "fixture/portal@sha256:published",
                     "env": [{"name": "PRIVATE_FIXTURE", "value": "PRIVATE_VALUE"}]}]},
                 "configuration": {"ingress": {"targetPort": 3000}, "registries": [{
-                    "server": "acr" + self.config["resourceStem"].replace("-", "") + ".azurecr.io",
+                    "server": "cr" + self.config["resourceStem"].replace("-", "") + "app.azurecr.io",
                     "identity": identity_id}]},
             },
         }}
@@ -105,35 +105,39 @@ class PortalBootstrapLifecycleTests(LifecycleFixture, unittest.TestCase):
             ScriptedTransport([response])))
 
     def test_preprovision_passes_actual_existence_into_native_azd_inputs(self):
+        self._check_existing_portal_input(True)
+
+    def test_preprovision_passes_absence_into_native_azd_inputs(self):
+        self._check_existing_portal_input(False)
+
+    def _check_existing_portal_input(self, exists):
         absent = {"statusCode": 404, "body": None}
         prefixes = ("/Microsoft.ContainerRegistry/registries/", "/Microsoft.Resources/deployments/",
                     "/Microsoft.Insights/components/", "/Microsoft.App/containerApps/")
         paths = tuple(path for path in self.preprovision_transport().expected_get_paths
                       if any(prefix in path for prefix in prefixes))
-        for exists in (False, True):
-            response = self.app_response() if exists else absent
-            transport = ScriptedTransport([absent, absent, absent, response], expected_get_paths=paths)
-            with self.subTest(exists=exists), \
-                    mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
-                    mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
-                    mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
-                    mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
-                    mock.patch.object(lifecycle, "run", return_value={}), \
-                    mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
-                    mock.patch.object(lifecycle, "capacity_preflight"), \
-                    mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
-                    mock.patch.object(lifecycle, "configure_app_insights_cap"), \
-                    mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
-                    mock.patch.object(lifecycle, "discover_existing_network_security_groups", return_value=[]), \
-                    mock.patch.object(lifecycle, "discover_existing_route_table_routes", return_value={}), \
-                    mock.patch.object(lifecycle, "discover_existing_apim_hostnames", return_value={}), \
-                    mock.patch.object(lifecycle, "discover_existing_apim_egress_fqdns", return_value=[]), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(lifecycle.main(["preprovision"]), 0)
-                values = json.loads(self.paths.parameters.read_text())["parameters"]
-                self.assertIs(values["existingPortalApp"]["value"], exists)
-                self.assertFalse(transport.responses)
-                self.assertFalse(transport.mutations())
+        response = self.app_response() if exists else absent
+        transport = ScriptedTransport([absent, absent, absent, response], expected_get_paths=paths)
+        with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
+                mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
+                mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
+                mock.patch.object(lifecycle, "prepare_ingress_secrets", return_value={}), \
+                mock.patch.object(lifecycle, "run", return_value={}), \
+                mock.patch.object(lifecycle, "ArmTransport", return_value=transport), \
+                mock.patch.object(lifecycle, "capacity_preflight"), \
+                mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "lock_and_verify_policies"), \
+                mock.patch.object(lifecycle, "configure_app_insights_cap"), \
+                mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()), \
+                mock.patch.object(lifecycle, "discover_existing_network_security_groups", return_value=[]), \
+                mock.patch.object(lifecycle, "discover_existing_route_table_routes", return_value={}), \
+                mock.patch.object(lifecycle, "discover_existing_apim_hostnames", return_value={}), \
+                mock.patch.object(lifecycle, "discover_existing_apim_egress_fqdns", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(lifecycle.main(["preprovision"]), 0)
+            values = json.loads(self.paths.parameters.read_text())["parameters"]
+            self.assertIs(values["existingPortalApp"]["value"], exists)
+            self.assertFalse(transport.responses)
+            self.assertFalse(transport.mutations())
 
     def test_preservation_does_not_require_a_particular_registry_or_identity_layout(self):
         response = self.app_response()

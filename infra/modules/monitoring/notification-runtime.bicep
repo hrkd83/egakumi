@@ -19,12 +19,25 @@ param targets object
 param senderSubnetId string
 
 var live = settings.phase == 'live' ? true : fail('A live notification phase is required.')
-var jobName = 'job-${stem}-notify'
+var jobName = 'caj-${stem}-notify'
 
-resource caller 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (live) {
-  name: 'id-${stem}-notify'
-  location: location
-  tags: tags
+// 実行と取得で ID を分け、権限の付与先は各サービスのリソースに限定する。
+var identityGroup = 'rg-${stem}-id'
+var identityNames = {
+  monitor: 'id-${stem}-notify'
+  sender: 'id-${stem}-notify-send'
+  monitorPull: 'id-${stem}-notify-pull'
+  senderPull: 'id-${stem}-mail-pull'
+}
+var monitorId = resourceId(identityGroup, 'Microsoft.ManagedIdentity/userAssignedIdentities', identityNames.monitor)
+module identities 'notification-identities.bicep' = if (live) {
+  scope: resourceGroup(identityGroup)
+  name: '${stem}-notification-identities'
+  params: {
+    names: identityNames
+    location: location
+    tags: union(tags, { module: 'id' })
+  }
 }
 
 // 送信環境の構築中に、監視ジョブ用の取得権限が ACR に反映される時間を確保する。
@@ -32,9 +45,7 @@ module pull 'notification-pull.bicep' = if (live) {
   scope: resourceGroup(serviceGroupName)
   name: '${stem}-notification-pull'
   params: {
-    stem: stem
-    location: location
-    tags: tags
+    pullIdentity: identities!.outputs.monitorPull
     registryName: registryName
   }
 }
@@ -46,6 +57,9 @@ module sender 'notification-sender.bicep' = if (live) {
     location: location
     tags: tags
     profile: profile
+    monitorPrincipalId: identities!.outputs.monitor.principalId
+    senderIdentity: identities!.outputs.sender
+    pullIdentity: identities!.outputs.senderPull
     // メールの Azure ポータルリンクに使う資源だけを渡し、公開ホスト名や監視対象の一覧全体は渡さない。
     portalResources: {
       gateway: targets.gateway
@@ -58,9 +72,9 @@ module sender 'notification-sender.bicep' = if (live) {
       auditFoundry: targets.auditFoundry
       certificateEnvironment: targets.certificateEnvironment
       certificateJobName: targets.certificateJobName
-      monitorJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', jobName)
-      senderJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', 'job-${stem}-mail')
-      watchJob: resourceId(subscription().subscriptionId, serviceGroupName, 'Microsoft.App/jobs', 'job-${stem}-watch')
+      monitorJob: resourceId('Microsoft.App/jobs', jobName)
+      senderJob: resourceId('Microsoft.App/jobs', 'caj-${stem}-mail')
+      watchJob: resourceId('Microsoft.App/jobs', 'caj-${stem}-watch')
       firewallEnvironment: targets.?firewallEnvironment ?? ''
       firewallJobs: targets.?firewallJobs ?? []
       payloadEventHub: targets.?payloadEventHub ?? ''
@@ -75,7 +89,6 @@ module sender 'notification-sender.bicep' = if (live) {
     settings: settings
     contact: contact
   }
-  dependsOn: [caller]
 }
 
 // データの読み取りはジョブが集計するテーブルだけに限定する。死活判定の実行 ID は分離する。
@@ -92,9 +105,9 @@ var jobTables = concat([
 var tableConditions = map(jobTables, table => '@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'${table}\'')
 resource jobLogs 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
-  name: guid(workspace.id, caller!.id, readerRoleId)
+  name: guid(workspace.id, monitorId, readerRoleId)
   properties: {
-    principalId: caller!.properties.principalId
+    principalId: identities!.outputs.monitor.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: readerRoleId
     conditionVersion: '2.0'
@@ -116,9 +129,9 @@ resource alertsRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (l
 
 resource alertsGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
-  name: guid(workspace.id, caller!.id, alertsRole!.id)
+  name: guid(workspace.id, monitorId, alertsRole!.id)
   properties: {
-    principalId: caller!.properties.principalId
+    principalId: identities!.outputs.monitor.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: alertsRole!.id
   }
@@ -139,9 +152,9 @@ resource component 'Microsoft.Insights/components@2020-02-02' existing = {
 }
 resource billingGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: component
-  name: guid(component.id, caller!.id, billing!.id)
+  name: guid(component.id, monitorId, billing!.id)
   properties: {
-    principalId: caller!.properties.principalId
+    principalId: identities!.outputs.monitor.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: billing!.id
   }
@@ -162,13 +175,13 @@ resource metrics 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (live
   }
 }
 var metricGrant = {
-  principalId: live ? caller!.properties.principalId : ''
+  principalId: live ? identities!.outputs.monitor.principalId : ''
   principalType: 'ServicePrincipal'
   roleDefinitionId: metrics!.id
 }
 resource workspaceMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (live) {
   scope: workspace
-  name: guid(workspace.id, caller!.id, metrics!.id)
+  name: guid(workspace.id, monitorId, metrics!.id)
   properties: metricGrant
 }
 var auditAccounts = concat([targets.auditPlatform, targets.auditDocument], targets.auditFoundry)
@@ -177,7 +190,7 @@ resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2025-01-01' exist
 }]
 resource storageMetrics 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (account, i) in auditAccounts: if (live) {
   scope: blobs[i]
-  name: guid(blobs[i].id, caller!.id, metrics!.id)
+  name: guid(blobs[i].id, monitorId, metrics!.id)
   properties: metricGrant
 }]
 
@@ -192,8 +205,21 @@ module network 'notification-network-metrics.bicep' = if (live) {
   }
 }
 
-module worker 'notification-job.bicep' = if (live) {
+module state 'notification-state.bicep' = if (live) {
   scope: resourceGroup(serviceGroupName)
+  name: '${stem}-notification-state'
+  params: {
+    storageAccountName: storageAccountName
+    principalId: metricGrant.principalId
+    metricRoleId: metrics!.id
+    apimName: last(split(targets.apim, '/'))
+    apimPremium: targets.apimPremium
+  }
+  // 送信待ちコンテナーのモジュールで作成する専用ロールを共有する。
+  dependsOn: [sender]
+}
+
+module worker 'notification-job.bicep' = if (live) {
   name: '${stem}-notification-job'
   params: {
     stem: stem
@@ -204,18 +230,14 @@ module worker 'notification-job.bicep' = if (live) {
     environmentId: environmentId
     registryServer: registryServer
     pullIdentityId: pull!.outputs.pullIdentityId
-    storageAccountName: storageAccountName
+    stateUrl: state!.outputs.stateUrl
+    outboxUrl: state!.outputs.outboxUrl
     monitoringGroupName: resourceGroup().name
-    identity: {
-      id: caller!.id
-      clientId: live ? caller!.properties.clientId : ''
-      principalId: metricGrant.principalId
-    }
-    metricRoleId: metrics!.id
+    identity: identities!.outputs.monitor
     targets: targets
     imageDigest: settings.imageDigest
   }
-  dependsOn: [sender, jobLogs, network, alertsGrant, billingGrant, workspaceMetrics, storageMetrics]
+  dependsOn: [jobLogs, network, alertsGrant, billingGrant, workspaceMetrics, storageMetrics]
 }
 
 // 死活判定を Azure Monitor にも記録する。通知ジョブが停止した場合のメールは別の監視ジョブが送信する。

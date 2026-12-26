@@ -118,9 +118,9 @@ Firewallのゾーン対応と新規配備の容量条件は構築するリージ
 
 | 用途 | Key Vault | Private Endpoint |
 | --- | --- | --- |
-| 業務用 | `kv-<環境名>-<製品名>` | `pe-<環境名>-<製品名>-kv` |
-| APIM専用 | `kv-<環境名>-<製品名>-api` | `pe-<環境名>-<製品名>-kv-api` |
-| 公開TLS証明書用 | `kv-<環境名>-<製品名>-tls` | `pe-<環境名>-<製品名>-kv-tls` |
+| 業務用 | `kv-<環境名>-<製品名>` | `pep-<環境名>-<製品名>-kv` |
+| APIM専用 | `kv-<環境名>-<製品名>-api` | `pep-<環境名>-<製品名>-kv-api` |
+| 公開TLS証明書用 | `kv-<環境名>-<製品名>-tls` | `pep-<環境名>-<製品名>-kv-tls` |
 
 環境名は最大4文字、製品名は最大12文字です。用途の接尾辞を含むKey Vault名は最大24文字です。Key Vault名はAzure全体で一意である必要があります。 [Azureの命名規則](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftkeyvault)
 

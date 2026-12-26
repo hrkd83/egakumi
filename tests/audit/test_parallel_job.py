@@ -3,6 +3,8 @@ from collections import Counter
 import json
 import unittest
 
+from deployment.helpers.payload_audit import index_job_name
+from tests.support.arm_helpers import PolicyExpression
 from tests.support.bicep_helpers import compile_bicep, template_resources
 
 
@@ -15,7 +17,7 @@ class ParallelJobTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.template = compile_bicep("infra/modules/audit/parallel.bicep")
-        cls.resources = list(template_resources(cls.template))
+        cls.resources = [r for r in template_resources(cls.template) if not r.get("existing")]
         cls.job, = [r for r in cls.resources if r["type"] == JOB]
         cls.config = cls.job["properties"]["configuration"]
         cls.container, = cls.job["properties"]["template"]["containers"]
@@ -34,6 +36,11 @@ class ParallelJobTests(unittest.TestCase):
         })
 
     def test_existing_indexer_gets_only_container_scoped_rights(self):
+        indexer = self.template["resources"]["indexer"]
+        self.assertTrue(indexer["existing"])
+        self.assertEqual(indexer["type"], "Microsoft.ManagedIdentity/userAssignedIdentities")
+        self.assertIn("id-{0}-audit-index", indexer["name"])
+        self.assertIn("identityGroup", indexer["resourceGroup"])
         grants = [r for r in self.resources if r["type"] == ROLE]
         variables = self.template["variables"]
         self.assertIn("ba92f5b4-2d11-453d-a403-e96b0029c9fe", variables["blobContributorRole"])
@@ -43,7 +50,8 @@ class ParallelJobTests(unittest.TestCase):
             props = grant["properties"]
             self.assertIn(CONTAINER, grant["scope"])
             self.assertEqual(props["principalType"], "ServicePrincipal")
-            self.assertIn("id-{0}-audit-index", props["principalId"])
+            self.assertIn("reference('indexer').principalId", props["principalId"])
+            self.assertIn("reference('indexer').clientId", props["principalId"])
             self.assertIn("parameters('plan').indexer.principalId", props["principalId"])
             self.assertIn("parameters('plan').indexer.clientId", props["principalId"])
             self.assertIn("fail(", props["principalId"])
@@ -54,7 +62,9 @@ class ParallelJobTests(unittest.TestCase):
             ("gateway-audit-history", "[variables('readerRole')]"),
             ("gateway-audit-history", "[variables('blobContributorRole')]"),
         ])
-        self.assertEqual(sum(ROLE in dep for dep in self.job["dependsOn"]), 3)
+        self.assertCountEqual([identifier for identifier in self.job["dependsOn"]
+                               if self.template["resources"][identifier]["type"] == ROLE],
+                              ["archiveReader", "historyReader", "historyWriter"])
 
     def test_plan_is_bound_to_the_deployment_subscription_and_development_profile(self):
         variables = self.template["variables"]
@@ -73,9 +83,27 @@ class ParallelJobTests(unittest.TestCase):
         self.assertIn(":00Z", variables["validStart"])
         self.assertIn("dateTimeToEpoch", variables["validStart"])
 
+    def test_index_job_name_matches_core_and_parallel_guard_through_the_longest_stem(self):
+        core = compile_bicep("infra/modules/audit/index-environment.bicep")
+        job = core["outputs"]["plan"]["value"]["jobName"]
+        guard = self.template["variables"]["expectedIndexJobName"]
+        self.assertIn("equals(parameters('plan').jobName, variables('expectedIndexJobName'))",
+                      self.template["variables"]["validTarget"])
+        for length, suffix in ((3, "audit-index"), (15, "audit-index"), (16, "index"), (17, "index")):
+            with self.subTest(length=length):
+                stem = "a-b" if length == 3 else "test-" + "p" * (length - 5)
+                expected = f"caj-{stem}-{suffix}"
+                self.assertLessEqual(len(expected), 31)
+                self.assertEqual(index_job_name(stem), expected)
+                self.assertEqual(PolicyExpression(job, {}, functions=core["functions"]).evaluate({"stem": stem}),
+                                 expected)
+                self.assertEqual(PolicyExpression(guard, {"stem": stem}, functions=self.template["functions"])
+                                 .evaluate({}), expected)
+
     def test_job_uses_a_digest_and_the_existing_pull_and_runtime_identities(self):
         self.assertIn("caj-{0}-history", self.template["variables"]["jobName"])
-        self.assertIn("cae-{0}-audit-index", self.job["properties"]["environmentId"])
+        self.assertEqual(self.job["properties"]["environmentId"],
+                         "[resourceId('Microsoft.App/managedEnvironments', format('cae-{0}-audit-index', variables('stem')))]")
         self.assertEqual(self.config["triggerType"], "Manual")
         self.assertEqual(self.config["manualTriggerConfig"],
                          {"parallelism": 1, "replicaCompletionCount": 1})
@@ -116,7 +144,7 @@ class ParallelJobTests(unittest.TestCase):
         }.items():
             self.assertEqual(env["AUDIT_" + name]["value"], value)
         self.assertIn("Microsoft.Storage/storageAccounts", env["AUDIT_STORAGE_ID"]["value"])
-        self.assertIn("id-{0}-audit-index", env["AUDIT_AZURE_CLIENT_ID"]["value"])
+        self.assertEqual(env["AUDIT_AZURE_CLIENT_ID"]["value"], "[reference('indexer').clientId]")
 
 
 class ParallelNetworkTests(unittest.TestCase):
@@ -134,6 +162,7 @@ class ParallelNetworkTests(unittest.TestCase):
         self.assertEqual(rule["targetFqdns"], ["[split(environment().resourceManager, '/')[2]]"])
         self.assertFalse(rule["terminateTLS"])
         source, = rule["sourceAddresses"]
+        self.assertRegex(source, r"rg-\{0\}-monitor[^)]*\).*?cae-\{0\}-audit-index")
         for check in ("AzureCloud", "rg-{0}-nw", "subscription().subscriptionId", "indexEnvironmentId",
                       "infrastructureSubnetId", "Microsoft.Network/virtualNetworks/subnets",
                       "variables('subnetNames').index", "addressPrefix", "developmentHub", "fail("):

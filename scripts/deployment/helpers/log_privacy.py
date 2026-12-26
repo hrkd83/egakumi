@@ -75,7 +75,7 @@ def resource_ids(config: dict) -> dict:
     subscription, stem = config["subscriptionId"], config["resourceStem"]
     groups = config["resourceGroupNames"]
     monitoring = f"/subscriptions/{subscription}/resourceGroups/{groups['monitor']}/providers/"
-    workspace = monitoring + f"Microsoft.OperationalInsights/workspaces/law-{stem}"
+    workspace = monitoring + f"Microsoft.OperationalInsights/workspaces/log-{stem}"
     storage = monitoring + "Microsoft.Storage/storageAccounts/" + audit_storage_account_name(stem, "collectPlatform")
     return {"workspace": workspace, "dcr": monitoring + f"Microsoft.Insights/dataCollectionRules/dcr-{stem}-workspace",
             "storage": storage, "export": workspace + f"/dataExports/export-{stem}-audit"}

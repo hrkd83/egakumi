@@ -44,7 +44,7 @@ def fixture():
                            'clientId': '12345678-1234-4234-8234-123456789004'},
         'reconcileIdentity': {'id': identity + 'id-' + stem + '-credential-reconcile', 'name': 'id-' + stem + '-credential-reconcile',
                               'principalId': str(UUID(int=71, version=4)), 'clientId': str(UUID(int=72, version=4))},
-        'environmentName': 'cae-' + stem + '-broker', 'registryName': 'acr' + stem.replace('-', ''),
+        'environmentName': 'cae-' + stem + '-broker', 'registryName': 'cr' + stem.replace('-', '') + 'app',
         'brokerKeySecretUri': 'https://vault.invalid/secrets/key', 'oidcSecrets': [],
         'apimPrincipalId': '12345678-1234-4234-8234-123456789005',
     }

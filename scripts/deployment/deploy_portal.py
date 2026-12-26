@@ -24,6 +24,7 @@ from deployment.helpers.configuration import load_configuration
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.key_vault_naming import application_vault_name
+from deployment.helpers.registry_naming import registry_name
 from deployment.helpers.portal_authentication import prepare_secret
 from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt, model_catalog_availability
@@ -88,7 +89,7 @@ def deployment_inputs(config, state, image_digest=None, *, workspace=None, found
     identities = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['id']}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/"
     expected = {
         'applicationName': f'ca-{stem}-portal', 'environmentName': f'cae-{stem}',
-        'registryName': 'acr' + stem.replace('-', ''),
+        'registryName': registry_name(stem),
     }
     for key, value in expected.items():
         if portal.get(key) != value:
@@ -241,7 +242,7 @@ def wait_application(config, transport, *, expected_image_digest=None, expected_
     """期待イメージとモデル一覧が反映された正常なリビジョンまで待つ。"""
     if expected_image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', expected_image_digest):
         raise ValueError('Portal application readiness requires an immutable image digest')
-    expected_image = (f"acr{config['resourceStem'].replace('-', '')}.azurecr.io/portal@{expected_image_digest}"
+    expected_image = (f"{registry_name(config['resourceStem'])}.azurecr.io/portal@{expected_image_digest}"
                       if expected_image_digest is not None else None)
     app_name = 'ca-' + config['resourceStem'] + '-portal'
     target = group_scope(config) + '/providers/Microsoft.App/containerApps/' + app_name

@@ -47,7 +47,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
                 'id': ids['export'], 'resourceType': 'Microsoft.OperationalInsights/workspaces/dataExports'},
                 'statusMessage': {'error': {'code': 'InvalidParameter', 'message':
                     'HttpClient: Response status code does not indicate success - 404 (Not Found), due to reason - [The workspace could not be found].'}}}}]}
-        workspace = {'id': ids['workspace'], 'name': 'law-' + self.config['resourceStem'],
+        workspace = {'id': ids['workspace'], 'name': 'log-' + self.config['resourceStem'],
             'type': 'Microsoft.OperationalInsights/workspaces', 'location': self.config['location'],
             'tags': {'azd-product': self.config['productName'], 'azd-env-name': self.config['environmentName']},
             'properties': {'provisioningState': 'Succeeded', 'customerId': '11111111-1111-1111-1111-111111111111'}}
@@ -168,7 +168,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(list(self.paths.state.glob('monitoring-reapply-*.json')), [])
 
     def test_unknown_guard_read_never_starts_another_write(self):
-        for path in ('/operations?', '/workspaces/law-', '/dataExports/'):
+        for path in ('/operations?', '/workspaces/log-', '/dataExports/'):
             with self.subTest(path=path):
                 _, error, transport, clock = self.exercise(self.responses(), unknown_read=path)
                 self.assertIsNotNone(error)

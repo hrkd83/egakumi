@@ -12,6 +12,7 @@ import re
 import tarfile
 
 from .build_worker import IMDS_ORIGIN
+from .registry_naming import registry_name
 
 
 def source_bundle(sources):
@@ -88,7 +89,7 @@ def build_targets(config, state, *, output, repository):
     """配備記録を照合し、専用ワーカーが書き込むACRとリポジトリを返す。"""
     base = '/subscriptions/' + config['subscriptionId']
     groups, stem = config['resourceGroupNames'], config['resourceStem']
-    registry = 'acr' + stem.replace('-', '')
+    registry = registry_name(stem)
     if state['outputs'][output]['registryName'] != registry:
         raise ValueError('Infrastructure outputs do not identify the configured build registry')
     return {'registryId': base + '/resourceGroups/' + groups['svc'] + '/providers/Microsoft.ContainerRegistry/registries/' + registry,

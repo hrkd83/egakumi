@@ -109,7 +109,7 @@ output dependencies object = {
   workerNetworkSecurityGroupResourceId: network.outputs.workerNetworkSecurityGroupResourceId
   certificateRegistryId: registry.outputs.id
   certificateStorageAccountId: certificateStorage.outputs.storageAccountId
-  logAnalyticsResourceId: resourceId(subscription().subscriptionId, 'rg-${stem}-monitor', 'Microsoft.OperationalInsights/workspaces', 'law-${stem}')
+  logAnalyticsResourceId: resourceId(subscription().subscriptionId, 'rg-${stem}-monitor', 'Microsoft.OperationalInsights/workspaces', 'log-${stem}')
   imagePullIdentityId: certificateIdentities.outputs.pull.id
   registryPrivateEndpointResourceId: registryLink.outputs.id
   blobPrivateEndpointResourceId: blobLink.outputs.id

@@ -11,7 +11,7 @@ class SenderExpression(RuntimeExpression):
     def evaluate(self, parameters, index=0, tree=None, bindings=None):
         tree = self.tree if tree is None else tree
         if tree[:2] == ("call", "extensionResourceId"):
-            return "mail-deployment"
+            return "outbox-deployment"
         if tree[:2] == ("call", "resourceId") or tree[:2] == ("call", "guid"):
             values = [self.evaluate(parameters, index, item, bindings) for item in tree[2]]
             if tree[1] == "guid":
@@ -25,16 +25,20 @@ class SenderTests(unittest.TestCase):
     def setUpClass(cls):
         cls.root = compile_bicep("infra/modules/monitoring/notification-sender.bicep")
         cls.resources = list(template_resources(cls.root))
-        deployment, = [r for r in cls.resources if r["type"] == "Microsoft.Resources/deployments"]
-        cls.arguments = deployment["properties"]["parameters"]
-        cls.child = deployment["properties"]["template"]
-        cls.items = cls.child["resources"]
-        cls.job = cls.items["senderJob"]
+        modules = [r for r in cls.resources if r["type"] == "Microsoft.Resources/deployments"]
+        cls.access, = [r for r in modules if "-notification-outbox" in r["name"]]
+        cls.delivery, = [r for r in modules if "-notification-sender-job" in r["name"]]
+        cls.arguments = cls.delivery["properties"]["parameters"]
+        cls.child = cls.delivery["properties"]["template"]
+        cls.access_template = cls.access["properties"]["template"]
+        cls.items = cls.access_template["resources"]
+        cls.job_assets = {r["type"]: r for r in template_resources(cls.child)}
+        cls.job = cls.job_assets["Microsoft.App/jobs"]
 
     def setUp(self):
         self.params = {
             "stem": "dev-example", "serviceGroupName": "rg-dev-example-svc",
-            "subscriptionScope": "synthetic", "registryName": "acrdevexample",
+            "subscriptionScope": "synthetic", "registryName": "crdevexampleapp",
             "tags": {"azd-product": "example", "azd-env-name": "sample", "module": "monitor"},
             "portalResources": {"gateway": "sample-gateway", "auditFoundry": ["sample-east", "sample-west"]},
             "storageAccountName": "stdevexamplecert",
@@ -48,19 +52,28 @@ class SenderTests(unittest.TestCase):
         self.acs = {"hostName": self.hostname, "dataLocation": "Japan", "disableLocalAuth": True,
                     "linkedDomains": [self.reader.resolve(self.root["variables"]["expectedDomain"], self.params)]}
         self.acs_id = f"Microsoft.Communication/communicationServices/acs-dev-example-{suffix}"
-        self.sender_id = "Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-example-notify-send"
-        self.params["__references"] = {
-            self.acs_id: self.acs,
-            self.sender_id: {"principalId": "<SENDER_PRINCIPAL_ID>"},
-        }
+        base = "rg-dev-example-id/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-example-"
+        self.sender_id = base + "notify-send"
+        self.params["senderIdentity"] = {"id": self.sender_id, "principalId": "<SENDER_PRINCIPAL_ID>",
+                                         "clientId": "<SENDER_CLIENT_ID>"}
+        self.params["pullIdentity"] = {"id": base + "mail-pull", "principalId": "<MAIL_PULL_PRINCIPAL_ID>"}
+        self.params["monitorPrincipalId"] = "<MONITOR_PRINCIPAL_ID>"
+        self.params["__references"] = {self.acs_id: self.acs}
+        self.access_params = self.reader.resolve(
+            {k: entry["value"] for k, entry in self.access["properties"]["parameters"].items()}, self.params)
+        self.access_params["__references"] = {"registry": {"loginServer": "registry.example.com"}}
+        self.access_reader = SenderExpression("[true()]", self.access_template["variables"])
+        self.params["__references"]["outbox-deployment"] = {"outputs": {
+            key: {"value": self.access_reader.resolve(output["value"], self.access_params)}
+            for key, output in self.access_template["outputs"].items()}}
 
         self.job_params = {
             "stem": "dev-example", "profile": "dev",
             "tags": self.argument("tags"), "portalResources": self.argument("portalResources"),
-            "storageAccountName": "stdevexamplecert",
-            "senderIdentity": {"id": "synthetic-send-id", "clientId": "<SENDER_CLIENT_ID>"},
+            "registryServer": self.argument("registryServer"), "queueUrl": self.argument("queueUrl"),
+            "senderIdentity": self.argument("senderIdentity"), "pullIdentityId": self.argument("pullIdentityId"),
             "recipientsJson": "synthetic-secret", "acsHost": self.hostname, "domainName": "alerts.example.com",
-            "senderUsername": "ops", "__references": {"registry": {"loginServer": "registry.example.com"}},
+            "senderUsername": "ops",
         }
         self.configuration = self.child_value(self.job["properties"]["configuration"])
 
@@ -89,8 +102,11 @@ class SenderTests(unittest.TestCase):
             "principalId": "<SENDER_PRINCIPAL_ID>", "principalType": "ServicePrincipal",
             "roleDefinitionId": role_id,
         })
-        deployment, = [r for r in self.resources if r["type"] == "Microsoft.Resources/deployments"]
-        self.assertTrue(any(grant["name"][1:-1] in item for item in deployment["dependsOn"]))
+        self.assertTrue(any(grant["name"][1:-1] in item for item in self.access["dependsOn"]))
+        self.assertTrue(any(self.access["name"][1:-1] in item for item in self.delivery["dependsOn"]))
+        self.assertEqual(self.access["resourceGroup"], "[parameters('serviceGroupName')]")
+        self.assertNotIn("resourceGroup", self.delivery)
+        self.assertEqual(self.argument("tags")["module"], "monitor")
         self.acs["linkedDomains"] = ["unowned"]
         with self.assertRaisesRegex(ValueError, "before granting access"):
             self.reader.resolve(grant["properties"], self.params)
@@ -114,7 +130,7 @@ class SenderTests(unittest.TestCase):
             self.argument("acsHost")
 
     def test_sender_has_dedicated_internal_environment_and_cannot_use_monitor_subnet(self):
-        env = self.items["senderEnvironment"]["properties"]
+        env = self.job_assets["Microsoft.App/managedEnvironments"]["properties"]
         self.assertEqual(env["publicNetworkAccess"], "Disabled")
         self.assertEqual(env["vnetConfiguration"], {
             "infrastructureSubnetId": "[parameters('senderSubnetId')]", "internal": True})
@@ -165,7 +181,10 @@ class SenderTests(unittest.TestCase):
     def test_managed_identities_and_outbox_are_separate_from_monitoring(self):
         pull, send = self.configuration["identitySettings"]
         self.assertEqual((pull["lifecycle"], send["lifecycle"]), ("None", "Main"))
-        self.assertEqual(send["identity"], self.job_params["senderIdentity"]["id"])
+        self.assertEqual(send["identity"], self.sender_id)
+        self.assertEqual(pull["identity"], self.params["pullIdentity"]["id"])
+        self.assertEqual(self.access_reader.resolve(self.items["pullGrant"]["properties"]["principalId"], self.access_params),
+                         "<MAIL_PULL_PRINCIPAL_ID>")
         self.assertEqual(self.configuration["registries"][0]["identity"], pull["identity"])
         self.assertIn("notification-worker", self.items["pullGrant"]["properties"]["condition"])
         actions = self.items["outboxRole"]["properties"]["permissions"]
@@ -178,9 +197,8 @@ class SenderTests(unittest.TestCase):
         }])
         grants = self.items["outboxGrants"]
         self.assertIn("'notification-outbox'", grants["scope"])
-        params = {"senderIdentity": {"principalId": "<SENDER_PRINCIPAL_ID>"},
-                  "monitorPrincipalId": "<MONITOR_PRINCIPAL_ID>"}
-        reader = SenderExpression("[true()]", self.child["variables"])
+        params = self.access_params
+        reader = self.access_reader
         count = reader.resolve(grants["copy"]["count"], params)
         self.assertEqual([reader.resolve(grants["properties"]["principalId"], params, i)
                           for i in range(count)], ["<MONITOR_PRINCIPAL_ID>", "<SENDER_PRINCIPAL_ID>"])
@@ -188,21 +206,20 @@ class SenderTests(unittest.TestCase):
                          {"outboxGrants", "pullGrant"})
 
     def test_pause_is_explicit_and_only_the_monitor_and_sender_access_the_private_outbox(self):
-        self.params["__references"]["Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-example-notify"] = {
-            "principalId": "<MONITOR_PRINCIPAL_ID>"}
-        self.assertEqual(self.argument("monitorPrincipalId"), "<MONITOR_PRINCIPAL_ID>")
-        self.assertEqual(self.child["parameters"]["holdDelivery"], {"type": "bool"})
+        self.assertEqual(self.access_params["monitorPrincipalId"], "<MONITOR_PRINCIPAL_ID>")
+        self.assertEqual(self.access_template["parameters"]["holdDelivery"], {"type": "bool"})
         for pause, mode in ((True, "paused"), (False, "live")):
             self.params["settings"]["holdDelivery"] = pause
-            self.job_params["holdDelivery"] = self.argument("holdDelivery")
-            properties = self.child_value(self.items["outbox"]["properties"])
+            entry = self.access["properties"]["parameters"]["holdDelivery"]
+            self.access_params["holdDelivery"] = self.reader.resolve(entry["value"], self.params)
+            properties = self.access_reader.resolve(self.items["outbox"]["properties"], self.access_params)
             self.assertEqual(properties, {"publicAccess": "None", "metadata": {"delivery": mode}})
 
     def test_scheduler_separates_sender_and_watch_without_an_extra_identity(self):
-        jobs, = [r for r in self.items.values() if r["type"] == "Microsoft.App/jobs"]
+        jobs, = [r for r in self.job_assets.values() if r["type"] == "Microsoft.App/jobs"]
         self.assertEqual(self.child_value(jobs["copy"]["count"]), 2)
         for i, (name, container, mode) in enumerate((("mail", "sender", "send"), ("watch", "watch", "watch"))):
-            self.assertEqual(self.child_value(jobs["name"], i), f"job-dev-example-{name}")
+            self.assertEqual(self.child_value(jobs["name"], i), f"caj-dev-example-{name}")
             config = self.child_value(jobs["properties"]["configuration"], i)
             self.assertEqual(config, {**self.configuration, "scheduleTriggerConfig": {
                 "cronExpression": f"{i + 1}-59/5 * * * *", "parallelism": 1, "replicaCompletionCount": 1}})
@@ -224,22 +241,22 @@ class SenderTests(unittest.TestCase):
         props = health["properties"]
         self.assertEqual((props["evaluationFrequency"], props["windowSize"]), ("PT5M", "PT15M"))
         self.assertEqual(props["actions"], {"actionGroups": []})
-        self.params["__references"]["mail-deployment"] = {"outputs": {
+        self.params["__references"]["Microsoft.Resources/deployments/dev-example-notification-sender-job"] = {"outputs": {
             "environmentId": {"value": "/synthetic/mail"},
-            "jobNames": {"value": ["job-dev-example-mail", "job-dev-example-watch"]},
+            "jobNames": {"value": ["caj-dev-example-mail", "caj-dev-example-watch"]},
         }}
         for i, (key, job) in enumerate((("sender", "mail"), ("watch", "watch"))):
             self.assertEqual(self.reader.resolve(health["name"], self.params, i), f"la-dev-example-{key}-health")
             query = self.reader.resolve(props["criteria"]["allOf"][0]["query"], self.params, i)
             for part in (f"notification-{key}:failed", f"notification-{key}:healthy", "Failed > 0 or Healthy == 0",
-                         f'JobName =~ "job-dev-example-{job}"', '_ResourceId =~ "/synthetic/mail"'):
+                         f'JobName =~ "caj-dev-example-{job}"', '_ResourceId =~ "/synthetic/mail"'):
                 self.assertIn(part, query)
         grant, = [r for r in self.resources if "OperationalInsights/workspaces" in r.get("scope", "")]
         self.assertEqual(self.reader.resolve(grant["copy"]["count"], self.params), 2)
         self.assertEqual(grant["properties"]["roleDefinitionId"], "[parameters('readerRoleId')]")
         self.assertIn("scheduledQueryRules", grant["properties"]["principalId"])
         self.assertIn("ContainerAppConsoleLogs", grant["properties"]["condition"])
-        self.assertEqual(self.items["logs"]["properties"]["workspaceId"], "[parameters('workspaceId')]")
+        self.assertEqual(self.job_assets["Microsoft.Insights/diagnosticSettings"]["properties"]["workspaceId"], "[parameters('workspaceId')]")
 
 
 if __name__ == "__main__":

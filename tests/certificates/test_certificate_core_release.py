@@ -6,9 +6,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from tests.support.lifecycle_fixtures import fixture, normalize_configuration
+from tests.support.lifecycle_fixtures import ScriptedTransport, fixture, normalize_configuration
 from deployment import lifecycle
-from deployment.helpers import payload_audit
+from deployment.helpers import cleanup, payload_audit
+from deployment.helpers.tags import resource_tags
 from deployment.helpers.portal_gateway import gateway_id
 
 
@@ -34,6 +35,11 @@ class CertificateCoreReleaseTests(unittest.TestCase):
 
     def finish(self, *, issuance_error=False, backend_config_error=False, audit_enabled=False, audit_health_error=False):
         events = []
+        monitor = cleanup._rg_id(self.config, 'monitor') + '/providers/Microsoft.Insights/'
+        paths = [monitor + kind + '?api-version=' + cleanup.API[kind]
+                 for kind in ('scheduledQueryRules', 'metricAlerts', 'activityLogAlerts')]
+        transport = ScriptedTransport([{'statusCode': 200, 'body': {'value': []}} for _ in paths],
+                                      expected_get_paths=paths)
         if audit_enabled:
             self.outputs["payloadAuditBootstrap"] = {"plan": {}}
 
@@ -84,24 +90,25 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             context.return_value.locked.return_value = nullcontext()
             if issuance_error:
                 with self.assertRaisesRegex(ValueError, 'Job pending'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, transport, 'test', '')
             elif audit_health_error:
                 with self.assertRaisesRegex(ValueError, 'Audit backend probe pending'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, transport, 'test', '')
             elif backend_config_error:
                 with self.assertRaisesRegex(ValueError, 'App Gateway HTTPS backend configuration'):
-                    lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
+                    lifecycle.finish_certificate_core(self.config, self.outputs, transport, 'test', '')
             else:
-                final, dns = lifecycle.finish_certificate_core(self.config, self.outputs, mock.Mock(), 'test', '')
+                final, dns = lifecycle.finish_certificate_core(self.config, self.outputs, transport, 'test', '')
                 self.assertTrue(final['ingressSecrets']['enabled'])
                 self.assertEqual(final['endpoints']['public'], self.gateway['publicUrl'])
                 self.assertEqual(final['certificateBootstrap']['imageDigest'], self.issued['imageDigest'])
                 self.assertEqual(dns['status'], 'configured')
+        self.assertEqual(len(transport.calls), 0 if issuance_error else len(paths))
         return events
 
     def test_certificate_registry_preflight_preserves_stricter_existing_configuration(self):
         config = self.config
-        name = "acr" + config["resourceStem"].replace("-", "")
+        name = "cr" + config["resourceStem"].replace("-", "") + "app"
         registry_id = (f"/subscriptions/{config['subscriptionId']}/resourceGroups/{config['resourceGroupNames']['svc']}"
                        f"/providers/Microsoft.ContainerRegistry/registries/{name}")
         transport = mock.Mock()
@@ -225,44 +232,85 @@ class CertificateCoreReleaseTests(unittest.TestCase):
         environment_name = f'cae-{stem}-audit'
         environment_id = f'{app_scope}/managedEnvironments/{environment_name}'
         index_environment_name = environment_name + '-index'
-        index_environment_id = environment_id + '-index'
+        monitor = config['resourceGroupNames']['monitor']
+        index_scope = f"/subscriptions/{config['subscriptionId']}/resourceGroups/{monitor}/providers/Microsoft.App"
+        index_environment_id = f'{index_scope}/managedEnvironments/{index_environment_name}'
         app_name, job_name = f'ca-{stem}-audit', f'caj-{stem}-audit-index'
         host = 'aud.aca.example.com'
         route_id = environment_id + '/httpRouteConfigs/aud'
-        outputs['payloadAuditBootstrap'] = {'resourceGroup': group, 'plan': {
+        outputs['payloadAuditBootstrap'] = {'resourceGroup': group, 'indexResourceGroup': monitor, 'plan': {
+            'tags': resource_tags(config, 'svc'), 'indexTags': resource_tags(config, 'monitor'),
+            'location': config['location'], 'pullIdentityId': 'pull', 'eventHubName': 'payload-audit',
+            'relay': {'id': 'relay'}, 'indexer': {'id': 'indexer'}, 'capacity': {'cpu': 1},
+            'eventHubHost': 'hub.example.com', 'apimGatewayHost': 'gateway.example.com',
+            'storageUrl': 'https://storage.example.com/', 'eventHubNamespace': 'hub', 'replayDays': 1,
             'environmentName': environment_name, 'environmentId': environment_id,
             'indexEnvironmentName': index_environment_name, 'indexEnvironmentId': index_environment_id,
-            'appName': app_name, 'jobName': job_name, 'registryServer': f"acr{stem.replace('-', '')}.azurecr.io",
+            'appName': app_name, 'jobName': job_name, 'registryServer': f"cr{stem.replace('-', '')}app.azurecr.io",
             'backendRouteName': 'aud', 'backendHost': host, 'defaultDomain': 'aca.example.com',
         }}
         outputs['gatewayPlan']['auditBackendHost'] = host
         plan = outputs['payloadAuditBootstrap']['plan']
-        plan['indexEnvironmentId'] = environment_id
         transport = mock.Mock()
-        with mock.patch.object(payload_audit, '_build_image') as build, \
-             self.assertRaisesRegex(ValueError, 'configured Azure resources'):
-            payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
-        build.assert_not_called()
-        transport.request.assert_not_called()
-        plan['indexEnvironmentId'] = index_environment_id
-        verified = {'relayId': f'{app_scope}/containerApps/{app_name}', 'indexJobId': f'{app_scope}/jobs/{job_name}',
-                    'backendRouteId': route_id, 'backendHost': host}
-        for wrong in ({}, {'backendRouteId': environment_id + '/httpRouteConfigs/different'},
-                      {'backendHost': 'other.aca.example.com'}):
-            with self.subTest(wrong=wrong):
-                returned = {key: {'value': value} for key, value in {**verified, **wrong}.items()}
-                transport = mock.Mock()
-                transport.request.side_effect = lambda method, path, body: {'statusCode': 200, 'body': {
-                    'id': path.split('?')[0], 'properties': {'provisioningState': 'Succeeded', 'outputs': returned},
-                }}
-                with mock.patch.object(payload_audit, '_build_image', return_value='sha256:' + 'b' * 64), \
-                     mock.patch.object(lifecycle, 'run', return_value={}):
-                    if wrong:
-                        with self.assertRaisesRegex(ValueError, 'differ from the selected environment'):
-                            payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
-                    else:
-                        deployed = payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
-                        self.assertEqual(deployed['backendRouteId'], route_id)
+        for doc, changes in ((outputs['payloadAuditBootstrap'], {'indexResourceGroup': group}),
+                             (plan, {'indexEnvironmentId': environment_id + '-index'}),
+                             (plan, {'indexTags': plan['tags']})):
+            with (self.subTest(changes=changes), mock.patch.dict(doc, changes),
+                  mock.patch.object(payload_audit, '_build_image') as build,
+                  self.assertRaisesRegex(ValueError, 'configured Azure resources')):
+                payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
+            build.assert_not_called()
+            transport.request.assert_not_called()
+        verified = {
+            group: {'relayId': f'{app_scope}/containerApps/{app_name}', 'backendRouteId': route_id, 'backendHost': host},
+            monitor: {'indexJobId': f'{index_scope}/jobs/{job_name}'},
+        }
+        deployments, writes = {}, []
+
+        def request(method, path, body):
+            identifier = path.split('?')[0]
+            target = identifier.split('/resourceGroups/')[1].split('/')[0]
+            if method == 'PUT':
+                writes.append(target)
+                args = body['properties']['parameters']
+                self.assertEqual(set(args), {'plan', 'indexDigest' if target == monitor else 'relayDigest'})
+                settings = args['plan']['value']
+                field = 'indexEnvironmentId' if target == monitor else 'environmentId'
+                self.assertEqual(settings[field], plan[field])
+                deployments[identifier] = {'id': identifier, 'properties': {'provisioningState': 'Succeeded',
+                    'outputs': {key: {'value': value} for key, value in verified[target].items()}}}
+            return {'statusCode': 200, 'body': deployments[identifier]} if identifier in deployments else {'statusCode': 404}
+
+        transport.request.side_effect = request
+        digests = {'relay': 'sha256:' + 'b' * 64, 'processor': 'sha256:' + 'c' * 64}
+        def deploy():
+            return payload_audit.deploy_workloads(config, outputs, transport, mock.Mock(), self.workspace)
+
+        with (mock.patch.object(payload_audit, '_build_image', side_effect=lambda *args: digests[args[-1]]),
+              mock.patch.object(lifecycle, 'run', side_effect=lambda args: {'module': Path(args[-2]).name})):
+            deployed = deploy()
+            self.assertEqual(deployed['backendRouteId'], route_id)
+            self.assertEqual(deployed['indexJobId'], verified[monitor]['indexJobId'])
+            self.assertEqual(writes, [group, monitor])
+            writes.clear()
+            deploy()
+            self.assertEqual(writes, [])
+            digests['processor'] = 'sha256:' + 'd' * 64
+            deploy()
+            self.assertEqual(writes, [monitor])
+            plan['replayDays'] += 1
+            deploy()
+            self.assertEqual(writes, [monitor, monitor])
+            plan['capacity']['cpu'] = 2
+            deploy()
+            self.assertEqual(writes, [monitor, monitor, group])
+            for target, field, wrong in ((group, 'backendRouteId', environment_id + '/httpRouteConfigs/different'),
+                                         (group, 'backendHost', 'other.aca.example.com'),
+                                         (monitor, 'indexJobId', f'{app_scope}/jobs/{job_name}')):
+                deployments.clear()
+                with (self.subTest(field=field), mock.patch.dict(verified[target], {field: wrong}),
+                      self.assertRaisesRegex(ValueError, 'differ from the selected environment')):
+                    deploy()
 
     def test_unhealthy_audit_backend_leaves_dns_pending(self):
         self.assertEqual(self.finish(audit_enabled=True, audit_health_error=True), [

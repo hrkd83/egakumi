@@ -41,6 +41,8 @@ python -B scripts/operations/link_notification_domain.py --config "$env:DEPLOY_P
 
 ## 8-2. イメージの取り込み権限、宛先、通信経路を確認する
 
+監視・送信・死活確認の3ジョブと送信用の専用環境は `monitor` に配置します。監視ジョブは `svc` の証明書用環境を共用します。4つのユーザー割り当てマネージドIDは `id` に作成し、権限を必要とする各資源に割り当てます。送信用サブネット、NSG、ルートは `nw` にあります。[配置と名称の一覧](../reference/configuration/parameters.md)
+
 監視・送信・死活確認の3ジョブは、本OSSが[発行](../../.github/workflows/notification-image.yml)し、[取り込み資材](../../scripts/operations/import_notification_image.py)の `IMAGE_DIGEST` に固定した共通イメージを使います。**初回から版の選択やダイジェストの入力は不要です。** [旧設定](../reference/configuration/parameters.md)の `monitoring.notificationSettings.imageDigest` が残っている場合は形式だけを検査し、配備する版の選択には使いません。
 
 8-3で取り込みが必要な場合に備え、対象の非公開ACRを更新してイメージを取り込む権限と、取り込み中だけ信頼済みサービスの例外を許可する承認を確認します。通常の配備では取り込みコマンドを別に実行する必要はありません。

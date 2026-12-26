@@ -32,6 +32,7 @@ from deployment.helpers.pii_foundation import receipt_account_name, receipt_data
 from deployment.helpers.subnet_names import subnet_resource_id
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.key_vault_naming import apim_vault_name, application_vault_name
+from deployment.helpers.registry_naming import registry_name
 from deployment.helpers.credential_image import (
     build_image, checked, read_build_receipt, reusable_image, source_bundle,
 )
@@ -83,7 +84,7 @@ def foundation_inputs(config, state):
         'identityResourceGroup': config['resourceGroupNames']['id'],
         'apimName': apim_name(config), 'vaultName': application_vault_name(stem),
         'apimVaultName': apim_vault_name(stem),
-        'brokerEnvironmentName': f'cae-{stem}-broker', 'registryName': 'acr' + stem.replace('-', ''),
+        'brokerEnvironmentName': f'cae-{stem}-broker', 'registryName': registry_name(stem),
         'sqlServer': f'sql-{stem}.database.windows.net',
     }
     for name, value in expected.items():

@@ -39,19 +39,19 @@ def guid(*parts):
 class NotificationExecutionPagesTests(unittest.TestCase):
     group = '/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-example'
     jobs = group + '/providers/Microsoft.App/jobs'
-    history = jobs + '/job-example-mail/executions'
+    history = jobs + '/caj-example-mail/executions'
     first = history + '?api-version=' + cleanup.API['containerApps']
     paging = '&pageSize=1&skipToken=synthetic%2Bpage%2F2%3D'
     next_link = 'https://management.azure.com' + first + paging
 
     def test_history_follows_same_job_and_preserves_opaque_continuation(self):
-        first = NotificationTransport.collection([{'name': 'job-example-mail-1', 'properties': {'status': 'Succeeded'}}])
+        first = NotificationTransport.collection([{'name': 'caj-example-mail-1', 'properties': {'status': 'Succeeded'}}])
         first['body']['nextLink'] = self.next_link
-        second = NotificationTransport.collection([{'name': 'job-example-mail-2', 'properties': {'status': 'Running'}}])
+        second = NotificationTransport.collection([{'name': 'caj-example-mail-2', 'properties': {'status': 'Running'}}])
         transport = InventoryTransport(FakeTransport(), self.history, [first, second])
         rows = list(cleanup._notification_collection(transport, self.history, 'containerApps'))
         self.assertEqual([item['properties']['status'] for item in rows], ['Succeeded', 'Running'])
-        self.assertEqual([item['id'] for item in rows], [self.history + '/job-example-mail-' + n for n in ('1', '2')])
+        self.assertEqual([item['id'] for item in rows], [self.history + '/caj-example-mail-' + n for n in ('1', '2')])
         self.assertEqual([call['path'] for call in transport.calls], [self.first, self.first + self.paging])
         self.assertEqual(transport.mutations(), [])
 
@@ -67,7 +67,7 @@ class NotificationExecutionPagesTests(unittest.TestCase):
     def test_execution_history_rejects_redirects_duplicate_keys_filters_and_cycles(self):
         for link in (
             self.next_link.replace('management.azure.com', 'other.invalid'),
-            self.next_link.replace('job-example-mail', 'job-example-watch'),
+            self.next_link.replace('caj-example-mail', 'caj-example-watch'),
             self.next_link + '&pageSize=2',
             self.next_link + '&skipToken=other',
             self.next_link + '&$filter=status%20eq%20Succeeded',
@@ -95,12 +95,13 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
             'phase': 'prepare', 'dataLocation': 'Japan', 'domainName': 'alerts.example.com',
         }
         self.write_configuration()
-        base = self.svc_rg + '/providers/Microsoft.App/'
-        self.shared = base + 'managedEnvironments/cae-test-egakumi-certificate'
+        base = self.monitor_rg + '/providers/Microsoft.App/'
+        self.identity_rg = cleanup._rg_id(self.configuration, 'id')
+        self.shared = self.svc_rg + '/providers/Microsoft.App/managedEnvironments/cae-test-egakumi-certificate'
         self.mail = base + 'managedEnvironments/cae-test-egakumi-mail'
         self.subnet = cleanup.subnet_resource_id(self.configuration, 'mail')
         self.managed = '/subscriptions/' + self.configuration['subscriptionId'] + '/resourceGroups/ME-fixture-mail'
-        self.jobs = [base + 'jobs/job-test-egakumi-' + suffix for suffix in ('notify', 'mail', 'watch')]
+        self.jobs = [base + 'jobs/caj-test-egakumi-' + suffix for suffix in ('notify', 'mail', 'watch')]
         prefix = self.monitor_rg + '/providers/Microsoft.Communication/'
         self.email = prefix + 'emailServices/email-test-egakumi-abcdefghijklm'
         self.domain = self.email + '/domains/alerts.example.com'
@@ -112,7 +113,7 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
             self.mail: resource(self.mail, 'Microsoft.App/managedEnvironments', {
                 'provisioningState': 'Succeeded', 'infrastructureResourceGroup': 'ME-fixture-mail',
                 'vnetConfiguration': {'infrastructureSubnetId': self.subnet},
-            }, location='japaneast', module='svc'),
+            }, location='japaneast', module='monitor'),
             self.subnet: {'id': self.subnet, 'properties': {'ipConfigurations': [], 'serviceAssociationLinks': []}},
             self.managed: {'id': self.managed},
             self.email: resource(self.email, 'Microsoft.Communication/emailServices', {'dataLocation': 'Japan'}),
@@ -127,10 +128,10 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
             resources[job] = resource(job, 'Microsoft.App/jobs', {
                 'environmentId': self.shared if job == self.jobs[0] else self.mail,
                 'configuration': {'secrets': [{'name': 'recipients', 'value': 'PRIVATE_SENTINEL'}]},
-            }, location='japaneast', module='monitor' if job == self.jobs[0] else 'svc')
+            }, location='japaneast', module='monitor')
             pull = 'notify-pull' if runtime == 'notify' else 'mail-pull'
             resources[job]['identity'] = {'type': 'UserAssigned', 'userAssignedIdentities': {
-                self.svc_rg + base + pull: {}, self.monitor_rg + base + runtime: {},
+                self.identity_rg + base + pull: {}, self.identity_rg + base + runtime: {},
             }}
         for phase, targets in (('domain', [self.email, self.domain]), ('link', [self.acs])):
             identifier = self.deployment + phase
@@ -141,13 +142,13 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
 
     def add_iam(self, transport):
         principal = guid('synthetic-monitor')
-        identity = self.monitor_rg + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-egakumi-notify'
+        identity = self.identity_rg + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-egakumi-notify'
         transport.resources[identity] = resource(identity, 'Microsoft.ManagedIdentity/userAssignedIdentities',
-                                                 {'principalId': principal}, location='japaneast')
+                                                 {'principalId': principal}, location='japaneast', module='id')
         definitions, grants = [], []
         outbound = guid('synthetic-notification-delivery')
         transport.resources[identity + '-send'] = resource(identity + '-send',
-            'Microsoft.ManagedIdentity/userAssignedIdentities', {'principalId': outbound}, location='japaneast')
+            'Microsoft.ManagedIdentity/userAssignedIdentities', {'principalId': outbound}, location='japaneast', module='id')
         storage = self.svc_rg + '/providers/Microsoft.Storage/storageAccounts/sttestegakumicert'
         for kind, title, groups, target, permissions in (
             ('outbox', 'outbox', [self.svc_rg], storage + '/blobServices/default/containers/notification-outbox',
@@ -235,13 +236,19 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
                 self.assertEqual(transport.mutations(), [])
 
     def test_wrong_environment_subnet_or_locked_retention_blocks_all_changes(self):
-        for case in ('job', 'identity', 'subnet', 'retention'):
+        for case in ('job', 'identity', 'foreign-pull', 'foreign-runtime', 'module', 'subnet', 'retention'):
             with self.subTest(case=case):
                 transport = self.transport()
                 if case == 'job':
                     transport.resources[self.jobs[1]]['properties']['environmentId'] = self.shared
                 elif case == 'identity':
                     transport.resources[self.jobs[0]]['identity']['userAssignedIdentities']['other'] = {}
+                elif case in ('foreign-pull', 'foreign-runtime'):
+                    assigned = transport.resources[self.jobs[1]]['identity']['userAssignedIdentities']
+                    path, = [key for key in assigned if key.endswith('-pull' if case == 'foreign-pull' else '-send')]
+                    assigned[path.replace(self.identity_rg, self.svc_rg)] = assigned.pop(path)
+                elif case == 'module':
+                    transport.resources[self.mail]['tags']['module'] = 'other'
                 elif case == 'subnet':
                     transport.resources[self.mail]['properties']['vnetConfiguration']['infrastructureSubnetId'] = 'other'
                 else:

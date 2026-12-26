@@ -16,6 +16,7 @@ from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name, foundry
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
                                public_tls_vault_name, root_ca_vault_name)
 from .pii_foundation import receipt_account_name
+from .registry_naming import registry_name
 from .subnet_names import SUBNET_NAMES, subnet_resource_id
 
 
@@ -410,7 +411,7 @@ def _verify_firewall_ca_subnet(config, raw_subnets, nw, stem, prefixes, *, requi
             or (p.get('addressPrefixes') or [p.get('addressPrefix')]) != [prefixes['inspection']]
             or _ref(p.get('networkSecurityGroup')) != (nw + 'networkSecurityGroups/nsg-' + stem + '-inspection').casefold()
             or _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-inspection').casefold()
-            or _ref(p.get('natGateway')) != (nw + 'natGateways/nat-' + stem + '-firewall-ca').casefold()
+            or _ref(p.get('natGateway')) != (nw + 'natGateways/ng-' + stem + '-firewall-ca').casefold()
             or p.get('defaultOutboundAccess') is not False):
         raise FixedNsgError('The dedicated Firewall CA subnet differs from the deployment scope')
     return True
@@ -418,7 +419,7 @@ def _verify_firewall_ca_subnet(config, raw_subnets, nw, stem, prefixes, *, requi
 
 def _shared_pe_targets(service_prefix, stem):
     return {
-        'registry': ('acr', service_prefix + 'Microsoft.ContainerRegistry/registries/acr' + stem.replace('-', ''),
+        'registry': ('acr', service_prefix + 'Microsoft.ContainerRegistry/registries/' + registry_name(stem),
                      ['registry'], 'Microsoft.ContainerRegistry/registries', '2023-07-01'),
         'certificateBlob': ('certificate-blob', service_prefix + 'Microsoft.Storage/storageAccounts/st'
                             + stem.replace('-', '') + 'cert', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
@@ -575,7 +576,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     for key, suffix in ACA_ENVIRONMENT_SUFFIXES.items():
         if key not in subnet_groups or not required('ips', key): continue
         # Use the API that returns publicNetworkAccess for internal ACA environments.
-        environment = _read(config, transport, service_prefix + 'Microsoft.App/managedEnvironments/cae-' + stem + suffix,
+        group = groups['monitor' if key in ('index', 'mail') else 'svc']
+        environment = _read(config, transport, group + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
                             'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API,
                             required=key != 'mail' or phase not in ('prepare', 'link'))
         if environment is None:
@@ -619,7 +621,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     }
     if 'relay' in subnet_groups:
         targets['auditEventHub'] = ('audit-event-hub', groups['monitor']
-            + '/providers/Microsoft.EventHub/namespaces/ehns-' + stem + '-audit',
+            + '/providers/Microsoft.EventHub/namespaces/evhns-' + stem + '-audit',
             ['namespace'], 'Microsoft.EventHub/namespaces', '2024-01-01')
     audit_collectors = {'auditPlatformBlob': 'collectPlatform', 'auditFoundryBlob': 'collectDocumentIntelligence'}
     storage_prefix = groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
@@ -674,7 +676,7 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
         if not (required('ipSets', binding)
                 or key == LANGUAGE_ACCOUNT_KEY and required('ipSets', 'piiLanguage')):
             continue
-        pe_id = nw + 'privateEndpoints/pe-' + stem + '-' + suffix
+        pe_id = nw + 'privateEndpoints/pep-' + stem + '-' + suffix
         pending_other = key in archive_locations or key in ('auditPlatformBlob', 'certificateVault',
                                                              'certificateBlob', 'auditEventHub', 'piiReceipts')
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',

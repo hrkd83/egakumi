@@ -5,6 +5,7 @@ param location string
 param tags object
 param capacity object
 param storageAccountName string
+param captureIdentity object
 param relayPrincipalId string
 param indexPrincipalId string
 param diagnosticSettingProperties object
@@ -32,18 +33,12 @@ resource checkpoint 'Microsoft.Storage/storageAccounts/blobServices/containers@2
   name: 'gateway-audit-state'
 }
 
-resource capture 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-${stem}-audit-capture'
-  location: location
-  tags: tags
-}
-
 resource captureWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(archive.id, capture.id, 'audit-capture-write')
+  name: guid(archive.id, captureIdentity.id, 'audit-capture-write')
   scope: archive
   properties: {
     principalType: 'ServicePrincipal'
-    principalId: capture.properties.principalId
+    principalId: captureIdentity.principalId
     roleDefinitionId: subscriptionResourceId(roleDefinitionType, 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')
   }
 }
@@ -76,13 +71,13 @@ resource checkpointWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
 }
 
 resource namespace 'Microsoft.EventHub/namespaces@2024-01-01' = {
-  name: 'ehns-${stem}-audit'
+  name: 'evhns-${stem}-audit'
   location: location
   tags: tags
   sku: { name: capacity.sku, tier: capacity.sku, capacity: capacity.units }
   identity: {
     type: 'UserAssigned'
-    userAssignedIdentities: { '${capture.id}': {} }
+    userAssignedIdentities: { '${captureIdentity.id}': {} }
   }
   properties: {
     disableLocalAuth: true
@@ -116,7 +111,7 @@ output namespaceHost string = '${namespace.name}.servicebus.windows.net'
 output name string = eventHub.name
 output eventHubId string = eventHub.id
 output relaySenderRoleAssignmentId string = sender.id
-output captureIdentityId string = capture.id
-output capturePrincipalId string = capture.properties.principalId
+output captureIdentityId string = captureIdentity.id
+output capturePrincipalId string = captureIdentity.principalId
 output captureWriteRoleAssignmentId string = captureWrite.id
 output archiveContainerId string = archive.id

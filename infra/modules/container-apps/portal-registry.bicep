@@ -9,8 +9,7 @@ param pullIdentityPrincipalId string
 param diagnosticSettingProperties object
 
 resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
-  #disable-next-line BCP334
-  name: 'acr${replace(stem, '-', '')}'
+  name: 'cr${replace(stem, '-', '')}app'
   location: location
   tags: tags
   sku: { name: 'Premium' }
