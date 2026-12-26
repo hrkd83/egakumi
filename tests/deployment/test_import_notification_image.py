@@ -55,11 +55,29 @@ class NotificationImportTests(unittest.TestCase):
         self.assertEqual(cli.ensure(self.ctx, execute=True), "imported")
         self.assertEqual(self.run.call_count, 3)
         command = self.run.call_args_list[1].args[0]
-        self.assertEqual(command[-4:], ["--source", cli.SOURCE + "@" + self.digest,
-                                       "--image", "notification-worker:sha-" + self.digest[7:]])
+        self.assertEqual(command[-4:-1], ["--source", cli.SOURCE + "@" + self.digest, "--image"])
+        self.assertRegex(command[-1], r"^notification-worker:sha-" + self.digest[7:] + r"-[0-9a-f]{32}$")
         self.assertNotIn("--force", command)
         self.assertEqual(self.props["networkRuleBypassOptions"], "None")
         self.ctx.record.assert_called_once()
+        self.assertEqual(self.ctx.record.call_args.args[1]["tag"], command[-1])
+
+    def test_recover_without_overwriting_an_unrecorded_or_legacy_import(self):
+        folder = self.ctx.workspace.state / "operations"
+        folder.mkdir()
+        legacy = {"kind": "notification-image-import", "digest": self.digest, "status": "imported", "bypass": "None"}
+        (folder / "legacy-notification-image-import.json").write_text(json.dumps(legacy), encoding="utf-8")
+        self.ctx.record.side_effect = [OSError("interrupted"), None]
+        with self.assertRaises(OSError):
+            cli.ensure(self.ctx, execute=True)
+        self.assertEqual(self.props["networkRuleBypassOptions"], "None")
+        self.assertEqual(cli.ensure(self.ctx, execute=True), "imported")
+        attempts = [c.args[0] for c in self.run.call_args_list if c.args[0][2] == "import"]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(len({c[-1] for c in attempts} | {"notification-worker:sha-" + self.digest[7:]}), 3)
+        for cmd in attempts:
+            self.assertNotIn("--force", cmd)
+            self.assertEqual(cmd[-3], cli.SOURCE + "@" + self.digest)
 
     def test_reuse_needs_a_successful_import_into_this_registry_generation(self):
         cli.ensure(self.ctx, execute=True)

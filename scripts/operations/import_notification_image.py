@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,8 +86,8 @@ def ensure(ctx, *, execute, deployed_at=None, restore=False):
             return "reuse"
     if not execute:
         return "import"
-    # Never overwrite a tag. Application jobs use the original manifest digest, not this retention tag.
-    tag = REPOSITORY + ":sha-" + IMAGE_DIGEST.removeprefix("sha256:")
+    # 取り込み後の記録保存が中断しても既存タグと競合させない。ジョブは常にダイジェストで参照する。
+    tag = REPOSITORY + ":sha-" + IMAGE_DIGEST.removeprefix("sha256:") + "-" + uuid4().hex
     try:
         run(["az", "acr", "update", *options, "--allow-trusted-services", "true"], timeout=180)
         if _check(ctx, registry, "AzureServices") != generation:
@@ -97,7 +98,7 @@ def ensure(ctx, *, execute, deployed_at=None, restore=False):
         if _check(ctx, registry, "None") != generation:
             raise OperationError("Registry changed during import")
     ctx.record("notification-image-import", {"digest": IMAGE_DIGEST, "status": "imported", "bypass": "None",
-                                            "repository": REPOSITORY, "registryGeneration": generation})
+                                            "repository": REPOSITORY, "registryGeneration": generation, "tag": tag})
     return "imported"
 
 
