@@ -204,7 +204,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 
 例えば、通知の `notify` ジョブは `svc` の証明書用環境を共用します。ジョブ本体は `monitor`、実行用とイメージ取得用のIDは `id`、接続に使うPrivate Endpointは `nw` に配置します。同じ監査機能でも、要求を中継するアプリは `svc`、保存されたデータを検索用に整理するジョブは `monitor` です。
 
-システム割り当てマネージドIDは対象リソースに付随します。BlobコンテナーやVM拡張機能などの子リソースは親の配置に従います。独立して作成するネットワークインターフェイスの推奨略称は `nic` です。Private Endpointに付随するNICはAzureの自動命名を使用できます。
+システム割り当てマネージドIDは対象リソースに付随します。BlobコンテナーやVM拡張機能などの子リソースは親の配置に従います。ネットワークインターフェイスの名前は一時VM用も含めて `nic-` で始めます。各Private Endpointは `customNetworkInterfaceName` でNIC名を指定します。例えば `pep-<stem>-acr` に対応するNICは `nic-<stem>-acr` です。IPアドレスはPrivate Endpointの作成後に、Azureが返したすべてのNICのリソースIDから取得します。
 
 変更時は、Bicepの配備スコープと生成名、所有タグ、スクリプトが組み立てるリソースID、RBACの割り当て先、診断設定、通知リンク、撤去対象を照合します。変更したリソースを下の一覧と関連する合成テストに反映します。
 
@@ -223,14 +223,14 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `configure-windows-management` | Windows管理VMの初期化用Managed Run Command | `rg-<stem>-maint` |
 | `<stem>-windows-monitor` | Windows管理VMのDCR関連付け | `rg-<stem>-maint` |
 | `vm-<stem>-build-<試行ID先頭16桁>` | 新規ビルドが必要なイメージ1件につき作る一時Linux VM | `rg-<stem>-maint` |
-| `vm-<stem>-build-<試行ID先頭16桁>-nic` | 一時ビルドVMのNIC | `rg-<stem>-maint` |
+| `nic-<stem>-build-<試行ID先頭16桁>` | 一時ビルドVMのNIC | `rg-<stem>-maint` |
 | `vm-<stem>-build-<試行ID先頭16桁>-os` | 一時ビルドVMのOSディスク | `rg-<stem>-maint` |
 | `id-<stem>-build-<試行ID先頭16桁>` | イメージ登録用の試行専用マネージドID | `rg-<stem>-id` |
 | `verify-isolation` | 一時ビルドVMのネットワークとSSH設定を検査するManaged Run Command | `rg-<stem>-maint` |
 | `work` | 一時ビルドVMでイメージのビルドと自己検査を行うManaged Run Command | `rg-<stem>-maint` |
 | `push` | 一時ビルドVMで検査済みイメージをACRへ登録するManaged Run Command | `rg-<stem>-maint` |
 | `vm-<stem>-receipt-<試行ID先頭16桁>` | 公開TLSの証跡Blobを読む一時Linux VM | `rg-<stem>-maint` |
-| `vm-<stem>-receipt-<試行ID先頭16桁>-nic` | 一時TLS証跡読み取りVMのNIC | `rg-<stem>-maint` |
+| `nic-<stem>-receipt-<試行ID先頭16桁>` | 一時TLS証跡読み取りVMのNIC | `rg-<stem>-maint` |
 | `vm-<stem>-receipt-<試行ID先頭16桁>-os` | 一時TLS証跡読み取りVMのOSディスク | `rg-<stem>-maint` |
 | `id-<stem>-receipt-<試行ID先頭16桁>` | TLS証跡読み取り用の試行専用マネージドID | `rg-<stem>-id` |
 | `verify-isolation` | 一時TLS証跡読み取りVMのネットワークとSSH設定を検査するManaged Run Command | `rg-<stem>-maint` |
@@ -278,6 +278,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `ng-<stem>-firewall-ca` | Firewall検査用CA Job専用NAT Gateway | `rg-<stem>-nw` |
 | `pip-<stem>-firewall-ca-egress` | Firewall検査用CA Jobの送信用Public IP | `rg-<stem>-nw` |
 | `pip-apim-<stem>-<apimInstanceId>-management` | APIMの管理用Public IP | `rg-<stem>-nw` |
+| `nic-<stem>-<用途>` | 各Private EndpointのNIC。`<用途>` は対応するPrivate Endpointと同じ | `rg-<stem>-nw` |
 | `pep-<stem>-acr` | 非公開ACRへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pep-<stem>-kv` | アプリ用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pep-<stem>-kv-api` | APIM用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |

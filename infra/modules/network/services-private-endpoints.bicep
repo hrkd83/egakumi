@@ -29,7 +29,7 @@ resource foundryLanguagePe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-language-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-foundry-language'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -50,7 +50,7 @@ resource foundryAudioPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-audio-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-foundry-audio'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -69,7 +69,7 @@ resource foundryCreativePe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-creative-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-foundry-creative'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -88,7 +88,7 @@ resource foundryWorkflowPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-workflow-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-foundry-workflow'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'foundry'
@@ -107,7 +107,7 @@ resource documentPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-foundry-document-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-foundry-document'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'document'
@@ -130,7 +130,7 @@ resource vaultPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-kv-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-kv'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'vault'
@@ -150,7 +150,7 @@ resource apimVaultPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   location: location
   tags: tags
   properties: {
-    customNetworkInterfaceName: 'pep-${resourcePrefix}-kv-api-nic'
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-kv-api'
     subnet: { id: privateEndpointSubnetId }
     privateLinkServiceConnections: [{
       name: 'vault'

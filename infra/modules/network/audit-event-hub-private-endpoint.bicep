@@ -30,6 +30,7 @@ resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
   location: location
   tags: tags
   properties: {
+    customNetworkInterfaceName: 'nic-${resourcePrefix}-audit-event-hub'
     subnet: { id: pepSubnetId }
     privateLinkServiceConnections: [{
       name: 'namespace'

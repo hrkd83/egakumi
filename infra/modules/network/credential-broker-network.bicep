@@ -43,6 +43,7 @@ resource endpoint 'Microsoft.Network/privateEndpoints@2025-01-01' = {
   location: location
   tags: tags
   properties: {
+    customNetworkInterfaceName: 'nic-${stem}-sql'
     subnet: { id: pepSubnetId }
     privateLinkServiceConnections: [{ name: 'sql', properties: { privateLinkServiceId: sqlServerId, groupIds: ['sqlServer'] } }]
   }

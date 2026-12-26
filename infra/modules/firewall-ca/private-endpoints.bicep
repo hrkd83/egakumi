@@ -24,6 +24,7 @@ resource vaultEndpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for v
   location: location
   tags: ownershipTags
   properties: {
+    customNetworkInterfaceName: 'nic-${resourceStem}-kv-${vault.suffix}'
     subnet: { id: privateEndpointSubnetResourceId }
     privateLinkServiceConnections: [{
       name: 'vault'

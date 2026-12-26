@@ -114,7 +114,8 @@ class Worker:
 
     @property
     def nic_id(self):
-        return _group(self.config, 'maint') + '/providers/Microsoft.Network/networkInterfaces/' + self.name + '-nic'
+        return (_group(self.config, 'maint') + '/providers/Microsoft.Network/networkInterfaces/nic-'
+                + self.name.removeprefix('vm-'))
 
     @property
     def disk_id(self):
@@ -597,7 +598,7 @@ def recover_workers(config, transport, *, stop_active=False, sleep=time.sleep):
                (identities, IDENTITY_API, 'identity_id', _validate_identity)]
     candidates = {}
     for path, api, id_attribute, validate in sources:
-        resource_prefix = 'id-' if id_attribute == 'identity_id' else 'vm-'
+        resource_prefix = {'identity_id': 'id-', 'nic_id': 'nic-'}.get(id_attribute, 'vm-')
         prefixes = tuple(resource_prefix + _worker_prefix(config, kind).casefold() for kind in ('build', 'receipt'))
         for item in _inventory(path, api, transport):
             tags = item.get('tags') or {}
