@@ -56,7 +56,7 @@
 | --- | --- |
 | PowerShell | インデントはスペース4つ。関数は承認済み動詞による`Verb-Noun`、引数は`PascalCase`を使います。公開スクリプト・関数は[コメントベースヘルプ](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_comment_based_help)で`.SYNOPSIS`・`.DESCRIPTION`・`.PARAMETER`・`.EXAMPLE`等を記述し、必要権限・変更対象・失敗時の状態を説明します。 |
 | Bash・shell | shebangと対応シェルを明示し、インデントは既存ファイルのスペースに揃えます。変数展開を引用し、配列で引数境界を保ち、終了コードと一時ファイルの回収を扱います。[Shell Style Guide](https://google.github.io/styleguide/shellguide.html)のコメント構成を参考に、冒頭で目的・実行環境、関数前で引数・出力・終了状態・副作用を説明します。 |
-| Bicep・bicepparam | [Bicepの推奨事項](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/best-practices)を基準とし、インデントはスペース2つ、シンボルは`camelCase`を使います。公開パラメーターは`@description`で用途・単位・範囲を示し、機密入力には`@secure`を使います。複雑な依存・保持条件は`//`で説明します。Azure資源名は本書のリソースの命名規則に従います。 |
+| Bicep・bicepparam | [Bicepの推奨事項](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/best-practices)を基準とし、インデントはスペース2つ、シンボルは`camelCase`を使います。公開パラメーターは`@description`で用途・単位・範囲を示し、機密入力には`@secure`を使います。複雑な依存・保持条件は`//`で説明します。Azureリソースは[命名・配置仕様](docs/reference/configuration/parameters.md#構築時のリソース配置)に従います。 |
 | APIM policy XML・埋込みC#式 | インデントは周辺XMLに合わせ、ポリシーの適用順・継承・失敗時の応答を追える構成にします。XMLコメントでポリシーの目的・認可境界・順序の理由を説明し、C#式は処理を短く分け、外部値を検証してから使います。生成処理を変えたときは生成後のXML・式も検証します。 |
 | SQL ServerのSQL | 既存schema・表・列・procedureの命名を維持し、SQLキーワードは大文字、処理単位を改行して記述します。migration冒頭の`--`コメントで目的・適用順・データへの影響を説明します。値はパラメーターで渡し、更新のトランザクション境界・権限・再実行時の扱いを明示します。 |
 | KQL | `let`で定義する値や集計の目的が分かる名前を使い、パイプラインを改行します。`//`コメントで対象期間・出典・相関キー・欠測や重複の扱いを説明します。 |
