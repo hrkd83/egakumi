@@ -20,8 +20,7 @@ _TYPES = {
 # 通常のログ規則の KQL は PUT しない。固有の集計・条件で規則の取り違えを防ぐ。
 _BASE = {"appi-ingestion-high": "IngestedGB = sum(_BilledSize)", "audit-write-failed": "AuditWriteFailures(StorageBlobLogs", "api-failure-rate": "FailureRate=",
          "apim-gateway-logs-missing": "MissingIntervals"}
-_PAYLOAD = {"payload-audit-loss": "audit_loss ", "payload-capture-stalled": "| where SaveStopped",
-            "payload-capture-delayed": "| where BacklogDelayed", "payload-capture-failed": "AZMSArchiveLogs",
+_PAYLOAD = {"payload-audit-loss": "audit_loss ", "payload-capture-failed": "AZMSArchiveLogs",
             "payload-audit-gap": "let AuditConsole =", "payload-index-stale": "arg_max(TimeGenerated, Lag)",
             "payload-index-failed": "record.auditIndexFailure"}
 _CERT = {"certificate-worker-failed": "certificate-job-failed", "certificate-worker-stale": "certificate-job:succeeded",
@@ -230,7 +229,7 @@ def _desired(ctx, rule, body):
     key, kind = rule.key, rule.kind
     group = _group_id(ctx, "cert" if kind == "normal" else "ops")
     _same_scopes(props["scopes"], rule.scopes)
-    enabled = key not in ("payload-capture-stalled", "payload-capture-delayed")
+    enabled = True
     if kind == "log" and key != _CA and not key.startswith("payload-"):
         enabled = ctx.config["monitoring"]["enableLogAlerts"]
     _require(props["enabled"] is enabled)

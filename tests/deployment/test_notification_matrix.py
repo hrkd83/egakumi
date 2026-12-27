@@ -50,6 +50,7 @@ def checklist(rows):
     yield "合成試験のみ合格。実送信は0通です。各行は独立した条件で、件数は1宛先あたりの期待値です。"
     yield "障害は初回の1時間後と25時間後に継続、25時間5分後に復旧する例です。日報は1日分です。"
     yield "標準はAzure Monitorの標準メールです。実受信欄には初回・継続・復旧・標準の実数を記録します。"
+    yield "payload-capture-backlog は30分間の滞留を監視します。日本語メールの通知条件は notify が保存状況から個別に判定します。"
     yield ""
     yield "| 番号 | 規則 | 条件 | 日本語件名（初回） | 初回 | 継続 | 復旧 | 標準 | 合成 | 設定 | 実受信 |"
     yield "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |"
@@ -362,24 +363,41 @@ class NotificationMatrixTests(unittest.TestCase):
         problems = list(platform_health.payload(azure, targets, state))
         healthy = list(platform_health.payload(azure, targets, state))
         warnings = list(platform_health.payload(azure, targets, state))
-        for rule, code in (("payload-audit-gap", "audit-gap"), ("payload-capture-stalled", "capture-progress"),
-                           ("payload-index-failed", "index"),
+        for rule, code in (("payload-audit-gap", "audit-gap"), ("payload-index-failed", "index"),
                            *(("payload-audit-loss", "loss-" + reason) for reason in platform_health.LOSS_REASONS)):
             kind = "platform." + code
             self.scenario(rule, kind, "重大", matching(problems, kind), matching(healthy, kind))
-        # Capture の滞留は個別の重複通知を出さず、進捗の判定にまとめる。
-        for rule, kind in (("payload-capture-delayed", "platform.capture-progress"),
-                           ("payload-index-stale", "platform.index")):
-            self.scenario(rule, kind, "警告", matching(warnings, kind), matching(healthy, kind))
-        state = {}
-        # 保存停止と滞留が重なった場合も CaptureBacklog 由来の同一障害を単一の通知に集約。
+        self.scenario("payload-index-stale", "platform.index", "警告",
+                      matching(warnings, "platform.index"), matching(healthy, "platform.index"))
+
+        # 同じ CaptureBacklog を使い、notify は保存件数も含めて停止と滞留を区別する。
+        rule = "payload-capture-backlog"
         kind = "platform.capture-progress"
-        delivery.plan(state, "stg", CHECK, [matching(source, kind) for source in (warnings, problems)], structured=True)
+        for source, level, duration, trigger in (
+            (problems, "重大", "15分", "保存待ちがあり15分間保存が停止"),
+            (warnings, "警告", "90分", "保存待ちが90分間継続"),
+        ):
+            notice = matching(source, kind)
+            self.assertIn(duration, notice["detail"])
+            self.scenario(rule, kind, level, notice, matching(healthy, kind), trigger=trigger)
+
+        # 両条件が同時に成立しても重大1件。次回の欠測で復旧を通知しない。
+        azure.logs.side_effect = [
+            [], [], [dict(SaveStopped=True, BacklogDelayed=True)], [], [dict(lag=0)],
+            [], [], [dict(SaveStopped=False, BacklogDelayed=False, Cleared=False)], [], [dict(lag=0)],
+        ]
+        combined, = platform_health.payload(azure, targets, state)
+        self.assertEqual((combined["kind"], combined["severity"]), (kind, "重大"))
+        missing = list(platform_health.payload(azure, targets, state))
+        self.assertEqual(missing, [])
+        state = {}
+        delivery.plan(state, "stg", CHECK, [matching(warnings, kind), combined], structured=True)
+        delivery.plan(state, "stg", CHECK + timedelta(minutes=5), missing, structured=True)
+        self.assertIn(combined["key"], state["incidents"])
         issue, = state["outbox"]
         self.assertEqual((issue["kind"], issue["level"]), (kind, "重大"))
-        subject = self.check_mail(issue, "重大", preview="集約 01　payload-capture-backlog")
-        self.rows.append(Case("集約 01", "payload-capture-backlog", "保存停止と滞留の同時検知のみ", subject, 1, 0, 0))
-        self.covered.add("payload-capture-backlog")
+        subject = self.check_mail(issue, "重大", preview="集約 01　" + rule)
+        self.rows.append(Case("集約 01", rule, "保存停止と滞留を同時検知後に欠測", subject, 1, 0, 0))
 
     def certificate_jobs(self):
         azure = Mock(profile="prod", targets=dict(certificateEnvironment="cert", firewallEnvironment="ca",
