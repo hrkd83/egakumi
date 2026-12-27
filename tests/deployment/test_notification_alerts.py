@@ -55,7 +55,7 @@ class Fixture:
             prefix, kind, _ = alerts._TYPES[rule.kind]
             key = rule.key
             target = monitor + kind + "/" + prefix + "-fixture-" + key
-            props = {"scopes": list(rule.scopes), "enabled": key not in ("payload-capture-stalled", "payload-capture-delayed"),
+            props = {"scopes": list(rule.scopes), "enabled": True,
                      "description": "retain", "severity": 3}
             body = {"id": target, "type": kind, "location": "global", "properties": props, "tags": dict(self.tags)}
             group = monitor + "Microsoft.Insights/actionGroups/ag-fixture-"
@@ -481,7 +481,7 @@ class AlertCutoverTests(unittest.TestCase):
     def test_cutover_is_idempotent_and_preserves_detection(self):
         ctx = Fixture()
         prepared = alerts.plan(ctx)
-        expected = {"targeted": 36, "changes": 36}
+        expected = {"targeted": 34, "changes": 34}
         self.assertEqual(alerts.summary(prepared), expected)
         self.assertNotIn("fixture", repr(prepared))
         self.assertFalse(ctx.writes)
@@ -494,7 +494,11 @@ class AlertCutoverTests(unittest.TestCase):
                 self.assertEqual(method, "PATCH")
                 self.assertEqual(set(body["properties"]), {"actions"})
         rules = ctx.by_key
-        self.assertFalse(rules["payload-capture-delayed"]["properties"]["enabled"])
+        backlog = rules["payload-capture-backlog"]["properties"]
+        self.assertTrue(backlog["enabled"])
+        self.assertEqual(backlog["scopes"], [ctx.saved["payloadAuditMonitoring"]["eventHubNamespaceId"]])
+        self.assertEqual(backlog["criteria"]["allOf"][0]["metricName"], "CaptureBacklog")
+        self.assertEqual(backlog["actions"], [])
         self.assertEqual(rules["agw-unhealthy-backend"]["properties"]["criteria"]["allOf"][0]["threshold"], 47)
         self.assertEqual(rules["public-tls-normal"]["properties"]["actions"],
                          {"actionGroups": [], "actionProperties": {"Email.Subject": "keep"}})

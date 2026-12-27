@@ -198,11 +198,8 @@ class MonitoringActivityAlertTests(unittest.TestCase):
             ("apim-gateway-logs-missing", "PT1H", 2, [
                 'let ApiResource = "/synthetic/apim"', "cutoff = bin(ago(30m), 5m)",
                 "MetricName =~ 'Requests' and Total > 0", "join kind=leftanti arrivals on Slot"]),
-            ("payload-capture-stalled", "PT2H", 1, [
-                'let CaptureResource = "/synthetic/events"', "Pending > 0 and Saved == 0",
-                "StoppedIntervals == 3", "| where SaveStopped"]),
-            ("payload-capture-delayed", "PT2H", 3, [
-                "endTime - 90m", "WaitingIntervals == 18", "| where BacklogDelayed and not(SaveStopped)"]),
+            ("payload-capture-failed", "PT30M", 2, [
+                "union isfuzzy=true AZMSArchiveLogs", '| where _ResourceId =~ "/synthetic/events"']),
             ("payload-index-stale", "PT30M", 3, [
                 "where TimeGenerated > ago(30m)", "arg_max(TimeGenerated, Lag)", "isnull(Lag) or Lag > 1800"]),
             ("payload-index-failed", "PT30M", 2, [
@@ -228,9 +225,19 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         for key in ("agw-unhealthy-backend", "firewall-unhealthy"):
             self.assertEqual(metrics[key]["window"], "PT5M")
 
-    def test_capture_backlog_alert_uses_one_delivery_path_at_a_time(self):
+    def test_notification_capture_query_checks_completed_intervals_and_recovery(self):
+        query = (CORE / "infra/modules/monitoring/payload-capture-progress.kql").read_text(encoding="utf-8")
+        for clause in (
+                "_ResourceId =~ CaptureResource", "endTime - 90m and TimeGenerated < endTime",
+                "by Slot=bin(TimeGenerated, 5m)", "WaitingIntervals=countif(Pending > 0)",
+                "Slot >= endTime - 15m and Pending > 0 and Saved == 0",
+                "SaveStopped=StoppedIntervals == 3", "BacklogDelayed=WaitingIntervals == 18",
+                "Slot == endTime - 5m and Pending == 0 and Saved > 0"):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, query)
+
+    def test_capture_backlog_metric_monitors_the_audit_namespace(self):
         metrics = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/metricAlerts")
-        logs = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/scheduledQueryRules")
         params = {"location": "synthetic", "payloadAuditMonitoring": {"eventHubNamespaceId": "/synthetic/events"}}
         direct = PolicyExpression(self.variables["captureBacklogMetrics"], self.variables)
         self.assertEqual(direct.evaluate({**params, "payloadAuditMonitoring": {}}), [])
@@ -240,15 +247,17 @@ class MonitoringActivityAlertTests(unittest.TestCase):
                          ("payload-capture-backlog", "/synthetic/events", "CaptureBacklog", "Minimum",
                           "GreaterThan", 0, "PT30M", "PT5M", 3))
         self.assertIs(metrics["properties"]["enabled"], True)
+
+    def test_payload_alerts_stay_enabled_independently_of_general_log_alerts(self):
+        logs = next(item for item in self.template["resources"] if item["type"] == "Microsoft.Insights/scheduledQueryRules")
+        rules = list(self.log_rules().values())
+        enabled = PolicyExpression(logs["properties"]["enabled"], self.variables, cache={"queryDefinitions": rules})
         for log_alerts in (False, True):
-            cases = [("payload-capture-stalled", False), ("payload-capture-delayed", False),
-                     ("payload-capture-failed", True), ("payload-audit-gap", True),
-                     ("apim-gateway-logs-missing", log_alerts)]
-            reader = PolicyExpression(logs["properties"]["enabled"], self.variables,
-                                      cache={"queryDefinitions": [{"key": key} for key, _ in cases]})
-            for index, (key, expected) in enumerate(cases):
+            for index, rule in enumerate(rules):
+                key = rule["key"]
                 with self.subTest(logs=log_alerts, key=key):
-                    self.assertIs(reader.evaluate({**params, "enableLogAlerts": log_alerts}, index), expected)
+                    self.assertIs(enabled.evaluate({"enableLogAlerts": log_alerts}, index),
+                                  log_alerts or key.startswith("payload-"))
 
     def test_incremental_deployment_skips_only_rules_with_existing_routes_and_their_grants(self):
         for copy_name, variable, prefix in (
@@ -276,7 +285,7 @@ class MonitoringActivityAlertTests(unittest.TestCase):
         tables = re.findall(r"union isfuzzy=true (\w+), \(datatable\([^)]*\)\[\]\)", rendered)
         self.assertEqual(Counter(tables), {
             "ApiManagementGatewayLogs": 3,
-            "AzureMetrics": 2,
+            "AzureMetrics": 1,
             "ContainerAppConsoleLogs": 3,
             "AZMSArchiveLogs": 1,
             "AGWAccessLogs": 1,

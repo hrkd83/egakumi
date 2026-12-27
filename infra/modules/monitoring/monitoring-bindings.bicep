@@ -252,7 +252,6 @@ var payloadIndexLogs = payloadAuditEnabled ? join([
   '| where _ResourceId =~ "${payloadAuditMonitoring.indexEnvironmentId}" and ContainerName =~ "indexer"'
   '| where JobName =~ "${payloadAuditMonitoring.indexJobName}" or JobName startswith "${payloadAuditMonitoring.indexJobName}-"'
 ], '\n') : ''
-var captureProgress = payloadAuditEnabled ? 'let CaptureResource = "${payloadAuditMonitoring.eventHubNamespaceId}";\n${loadTextContent('./payload-capture-progress.kql')}' : ''
 var payloadAuditQueries = payloadAuditEnabled ? [
   {
     key: 'payload-audit-loss'
@@ -262,24 +261,6 @@ var payloadAuditQueries = payloadAuditEnabled ? [
     measure: ''
     threshold: 0
     severity: 1
-  }
-  {
-    key: 'payload-capture-stalled'
-    query: '${captureProgress}\n| where SaveStopped'
-    range: 'PT2H'
-    aggregation: 'Count'
-    measure: ''
-    threshold: 0
-    severity: 1
-  }
-  {
-    key: 'payload-capture-delayed'
-    query: '${captureProgress}\n| where BacklogDelayed and not(SaveStopped)'
-    range: 'PT2H'
-    aggregation: 'Count'
-    measure: ''
-    threshold: 0
-    severity: 3
   }
   {
     key: 'payload-capture-failed'
@@ -356,8 +337,8 @@ resource logAlerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for de
   identity: { type: 'SystemAssigned' }
   properties: {
     displayName: definition.key
-    // 滞留の直接監視と同時に発報させない。保存自体のエラーは常に別の監視を継続する。
-    enabled: !contains(['payload-capture-stalled', 'payload-capture-delayed'], definition.key) && (enableLogAlerts || startsWith(definition.key, 'payload-'))
+    // 本文監査のログ監視は一般のログ監視設定にかかわらず有効にする。
+    enabled: enableLogAlerts || startsWith(definition.key, 'payload-')
     autoMitigate: true
     severity: definition.severity
     scopes: [workspace.id]
