@@ -17,7 +17,8 @@ from operations import firewall_ca_shared as shared
 
 
 VAULT = "https://" + "kv-fixture-firewall" + ".vault.azure.net"
-BLOB_URL = "https://" + "syntheticfwall" + ".blob.core.windows.net/firewall-control/current.json"
+BLOB_ORIGIN = "https://" + "syntheticfwall" + ".blob.core.windows.net"
+BLOB_URL = BLOB_ORIGIN + "/firewall-control/current.json"
 OLD = {"slot": "a", "secretId": f"{VAULT}/secrets/{shared.SLOT_NAMES['a']}/{'a' * 32}",
        "certificateSha256": "1" * 64}
 NEW = {"slot": "b", "secretId": f"{VAULT}/secrets/{shared.SLOT_NAMES['b']}/{'b' * 32}",
@@ -83,6 +84,43 @@ class BlobStateTests(unittest.TestCase):
         self.http = Mock()
         self.state = shared.BlobState(BLOB_URL, token=lambda: "synthetic-bearer", transport=self.http)
 
+    def test_only_the_exact_observation_blob_has_the_larger_read_and_write_limit(self):
+        @contextmanager
+        def response(status, payload=b""):
+            yield SimpleNamespace(status=status, headers={"etag": '"fixture"'}, read=BytesIO(payload).read)
+
+        self.assertEqual(shared.MAX_SHARED_BYTES, 128 * 1024)
+        self.assertEqual(shared.MAX_OBSERVATION_BYTES, 4 * 1024 * 1024)
+        self.assertTrue(issubclass(shared.SharedStateSizeError, shared.SharedStateError))
+        paths = {
+            "notifications/state.json": shared.MAX_OBSERVATION_BYTES,
+            "notifications/State.json": shared.MAX_SHARED_BYTES,
+            "notifications/nested/state.json": shared.MAX_SHARED_BYTES,
+            "notifications/queue.json": shared.MAX_SHARED_BYTES,
+            "notification-outbox/queue.json": shared.MAX_SHARED_BYTES,
+            "notification-outbox/state.json": shared.MAX_SHARED_BYTES,
+            "firewall-control/current.json": shared.MAX_SHARED_BYTES,
+        }
+        http = shared.AzureHttp()
+        for path, limit in paths.items():
+            with self.subTest(path=path), patch.object(http._opener, "open") as send:
+                store = shared.BlobState(BLOB_ORIGIN + "/" + path, token=lambda: "synthetic-bearer", transport=http)
+                value = "x" * (limit - len(b'{"data":""}'))
+                send.return_value = response(201)
+                store.initialize({"data": value})
+                payload = send.call_args.args[0].data
+                self.assertEqual(len(payload), limit)
+                with self.assertRaises(shared.SharedStateSizeError):
+                    store.initialize({"data": value + "x"})
+                send.assert_called_once()
+
+                send.return_value = response(200, payload)
+                self.assertEqual(store.read().document["data"], value)
+                # A trailing space keeps the JSON valid while exceeding the wire limit by one byte.
+                send.return_value = response(200, payload + b" ")
+                with self.assertRaises(shared.SharedStateSizeError):
+                    store.read()
+
     def test_blob_read_exposes_only_recognized_azure_error_metadata(self):
         for code, expected in (("AuthorizationPermissionMismatch", "AuthorizationPermissionMismatch"),
                                ("arbitrary-private-data", None)):
@@ -124,7 +162,8 @@ class BlobStateTests(unittest.TestCase):
         self.assertEqual(self.http.request.call_count, 2)
 
     def test_lease_renew_and_replace_require_storage_concurrency_conditions(self):
-        def rest(method, url, *, headers, body):
+        def rest(method, url, *, headers, body, limit=shared.MAX_SHARED_BYTES):
+            self.assertEqual(limit, shared.MAX_SHARED_BYTES)
             action = headers.get("x-ms-lease-action")
             if action == "acquire":
                 self.assertEqual(url, BLOB_URL + "?comp=lease")

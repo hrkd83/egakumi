@@ -390,10 +390,59 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
              mock.patch.object(lifecycle, "_prepare_windows_bootstrap", return_value="PRIVATE_SERIAL_FIXTURE") as prepare, \
              contextlib.redirect_stdout(io.StringIO()):
             lifecycle.preprovision(self.config)
-        prepare.assert_called_once_with(self.config, transport)
+        self.assertEqual(prepare.call_args_list, [
+            mock.call(self.config, transport, existing_vm_out={}, recorded_vm=None),
+            mock.call(self.config, transport, existing_vm_out={}, recorded_vm={}),
+        ])
         values = json.loads(self.paths.parameters.read_text(encoding="utf-8"))["parameters"]
         self.assertEqual(values["managementAdminPassword"]["value"], "PRIVATE_SERIAL_FIXTURE")
         self.assertNotIn("PRIVATE_SERIAL_FIXTURE", json.dumps(values["configuration"]))
+
+    def test_management_identity_bindings_are_discovered_and_checked_again_before_core(self):
+        path = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/rg-shared/"
+                "providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-shared-example")
+        binding = {"id": lifecycle._management_vm_id(self.config), "tenantId": self.config["tenantId"],
+                   "vmId": "33333333-3333-3333-3333-333333333333", "principalId": "22222222-2222-2222-2222-222222222222",
+                   "type": "SystemAssigned, UserAssigned", "userAssignedIdentities": {path: {
+                       "principalId": "44444444-4444-4444-4444-444444444444",
+                       "clientId": "55555555-5555-5555-5555-555555555555"}}}
+        for changed in (False, True):
+            def discover(config, transport, *, existing_vm_out, recorded_vm):
+                existing_vm_out.update(copy.deepcopy(binding))
+                if recorded_vm:
+                    self.assertEqual(recorded_vm, binding)
+                    if changed:
+                        existing_vm_out.update(type="SystemAssigned", userAssignedIdentities={})
+                return ""
+
+            with (self.subTest(changed=changed), mock.patch.object(lifecycle, "local_preflight"),
+                  mock.patch.object(lifecycle, "azure_preflight"), mock.patch.object(lifecycle, "register_providers"),
+                  mock.patch.object(lifecycle, "ArmTransport", return_value=self.preprovision_transport()),
+                  mock.patch.object(lifecycle, "_save_deployment_state"),
+                  mock.patch.object(lifecycle, "capacity_preflight"), mock.patch.object(lifecycle, "lock_and_verify_policies"),
+                  mock.patch.object(lifecycle, "load_secret_inputs", return_value={}),
+                  mock.patch.object(lifecycle, "deploy_monitoring", return_value=self.outputs()),
+                  mock.patch.object(lifecycle, "configure_app_insights_cap"),
+                  mock.patch.object(lifecycle, "_prepare_windows_bootstrap", side_effect=discover) as prepare,
+                  contextlib.redirect_stdout(io.StringIO())):
+                if changed:
+                    with self.assertRaisesRegex(lifecycle.DeploymentError, "identity assignments changed"):
+                        lifecycle.preprovision(self.config)
+                    self.assertFalse(self.paths.parameters.exists())
+                else:
+                    lifecycle.preprovision(self.config)
+                    values = json.loads(self.paths.parameters.read_text())["parameters"]
+                    management = values["configuration"]["value"]["management"]
+                    self.assertEqual(management["existingUserAssignedIdentities"], {path: {}})
+                    self.assertNotIn("existingUserAssignedIdentities", self.config["management"])
+                self.assertEqual(prepare.call_count, 2)
+
+    def test_management_assignment_cannot_come_from_configuration_or_secrets(self):
+        injected = {"existingUserAssignedIdentities": {"<MANAGED_IDENTITY_RESOURCE_ID>": {}}}
+        with mock.patch.dict(self.config["management"], injected), self.assertRaises(lifecycle.DeploymentError):
+            lifecycle.parameters(self.config, "core")
+        with self.assertRaises(lifecycle.DeploymentError):
+            lifecycle.parameters(self.config, "core", secrets={"configuration": {"management": injected}})
 
     def test_preprovision_passes_the_verified_broker_mode_as_a_boolean(self):
         self.config["credentialBroker"]["zoneRedundant"] = "auto"

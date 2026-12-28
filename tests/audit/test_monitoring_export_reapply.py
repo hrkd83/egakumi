@@ -5,15 +5,16 @@ import contextlib
 import copy
 import io
 import json
-from pathlib import Path
-import stat
+import os
 import unittest
 from unittest import mock
 
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.lifecycle_fixtures import LifecycleFixture, ScriptedTransport
 from deployment import lifecycle
+from deployment.helpers import private_permissions
 from deployment.helpers.log_privacy import EXPORT_TABLES, resource_ids
+from deployment.helpers.powershell_runtime import locate_powershell
 
 
 class Clock:
@@ -34,6 +35,19 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
     def setUpClass(cls):
         cls.template = compile_bicep('infra/main.bicep')
         cls.tables = list(EXPORT_TABLES)
+
+    def setUp(self):
+        # 共通fixtureが隔離する環境変数とACL処理のうち、合成記録の実権限検査だけを戻す。
+        if os.name == 'nt':
+            pwsh = locate_powershell()
+            owner_acl = private_permissions._windows_owner_acl
+        super().setUp()
+        if os.name == 'nt':
+            self.enterContext(mock.patch.dict(os.environ, WORKFORCE_PWSH=pwsh))
+            self.enterContext(mock.patch.object(private_permissions, '_windows_owner_acl', owner_acl))
+            self.enterContext(mock.patch.multiple(lifecycle,
+                check_private_permissions=private_permissions.check_private_permissions,
+                protect_new_path=private_permissions.protect_new_path))
 
     def responses(self):
         ids = resource_ids(self.config)
@@ -75,11 +89,11 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
                 if method == 'PUT' and put_index == 2:
                     files = list(test.paths.state.glob('monitoring-reapply-*.json'))
                     test.assertEqual(len(files), 1)
+                    private_permissions.check_private_permissions(files[0])
                     record = json.loads(files[0].read_text())
                     test.assertEqual(record['status'], 'reapply-intent')
                     test.assertEqual(record['initialDeploymentState'], 'Failed')
                     test.assertEqual(record['additionalPutAttempts'], 1)
-                    test.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
                     test.assertIs(body, self.calls[0]['body'])
                     test.assertEqual(path, self.calls[0]['path'])
                     self.intent_before_put = True
@@ -114,8 +128,7 @@ class MonitoringExportReapplyTests(LifecycleFixture, unittest.TestCase):
              mock.patch.object(lifecycle, 'discover_existing_apim_egress_fqdns', return_value=[]), \
              mock.patch.object(lifecycle, 'discover_existing_portal_app', return_value=False), \
              mock.patch.object(lifecycle, '_record_monitoring_reapply', side_effect=record_then_expire, create=True), \
-             mock.patch.object(lifecycle.time, 'monotonic', side_effect=clock.monotonic), \
-             mock.patch.object(lifecycle.time, 'sleep', side_effect=clock.sleep), \
+             mock.patch.object(lifecycle, 'time', clock), \
              contextlib.redirect_stdout(io.StringIO()):
             try:
                 output = lifecycle.deploy_monitoring(self.config, preserve_collection=True)

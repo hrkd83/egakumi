@@ -113,6 +113,7 @@ from .helpers.log_privacy import (
 )
 from .helpers.apim_preflight import verify_apim_name, ApimPreflightError
 from .helpers.apim_naming import apim_instance_id
+from .helpers.management_inventory import _guid as _management_guid
 from .helpers.apim_generations import assert_current_instance, verify_state as verify_apim_state
 from .helpers.capacity import verify_capacity
 from .helpers.powershell_runtime import locate_powershell, powershell_environment
@@ -425,6 +426,7 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                existing_route_table_routes: dict | None = None,
                existing_apim_hostname_configurations: dict | None = None,
                existing_apim_custom_properties: dict | None = None,
+               existing_management_vm: dict | None = None,
                existing_portal_app: bool = False,
                existing_alert_routes: list[str] | None = None,
                existing_apim_egress_fqdns: list[str] | None = None,
@@ -433,6 +435,15 @@ def parameters(config: dict, phase: str, *, secrets: dict | None = None,
                diagnostic_setting_properties: dict | None = None) -> dict:
     """公開設定と必要時だけ秘密入力をまとめ、Bicep用パラメーター形式へ変換する。"""
     configuration = build_bicep_configuration(config)
+    # 管理VMの割当は公開設定から受け取らず、当該VMの読取結果だけから生成する。
+    if (any(key.casefold() == "existinguserassignedidentities" for key in configuration["management"])
+            or any(key.casefold() == "configuration" for key in secrets or {})):
+        raise DeploymentError("Management identity assignments must come from the existing VM")
+    if existing_management_vm:
+        if phase != "core" or (secrets or {}).get("managementAdminPassword"):
+            raise DeploymentError("Cannot use an existing VM binding for a new deployment")
+        configuration["management"]["existingUserAssignedIdentities"] = _management_identity_ids(
+            config, existing_management_vm)
     configuration["services"].pop("modelDeployments", None)
     configuration["monitoring"].pop("operatorEmailAddresses")
     # 検証済みの既存宛先は内部の生成集合だけへ引き継ぐ。元のparamsやAPI定義を
@@ -482,8 +493,39 @@ def _management_vm_id(config: dict) -> str:
             f"/providers/Microsoft.Compute/virtualMachines/vm-{config['resourceStem']}-management")
 
 
-def _prepare_windows_bootstrap(config: dict, transport: ArmTransport) -> str:
+def _management_identity_ids(config: dict, binding: dict) -> dict:
+    """同一VMの実割当を検証し、読取専用のprincipalIdやclientIdはPUTに含めない。"""
+    if (not isinstance(binding, dict)
+            or str(binding.get("id", "")).casefold() != _management_vm_id(config).casefold()
+            or str(binding.get("tenantId", "")).casefold() != config["tenantId"].casefold()
+            or not all(_management_guid(binding.get(k)) for k in ("vmId", "tenantId", "principalId"))):
+        raise DeploymentError("Management VM identity belongs to another VM or tenant")
+    assigned = binding.get("userAssignedIdentities")
+    expected = ["systemassigned", "userassigned"] if assigned else ["systemassigned"]
+    actual = sorted(part.strip().casefold() for part in str(binding.get("type")).split(","))
+    if actual != expected or not isinstance(assigned, dict):
+        raise DeploymentError("Unexpected management VM identity type or assignments")
+    scope = re.escape(f"/subscriptions/{config['subscriptionId']}/resourceGroups/")
+    pattern = (scope + r"[\w().-]{1,90}(?<!\.)/providers/Microsoft\.ManagedIdentity/"
+               r"userAssignedIdentities/[a-z0-9][a-z0-9_-]{2,127}")
+    seen = set()
+    for path, entry in assigned.items():
+        if (not isinstance(path, str) or not re.fullmatch(pattern, path, re.IGNORECASE | re.ASCII)
+                or path.casefold() in seen or not isinstance(entry, dict)
+                or str(entry.get("tenantId", config["tenantId"])).casefold() != config["tenantId"].casefold()
+                or not all(_management_guid(entry.get(k)) for k in ("principalId", "clientId"))):
+            raise DeploymentError("Unexpected management VM user-assigned identity")
+        seen.add(path.casefold())
+    return {path: {} for path in assigned}
+
+
+def _prepare_windows_bootstrap(config: dict, transport: ArmTransport, *, existing_vm_out: dict | None = None,
+                               recorded_vm: dict | None = None) -> str:
     """固定名の新規Windows VMにだけ、初期化で失効するランダムパスワードを渡す。"""
+    if existing_vm_out is not None and existing_vm_out:
+        raise DeploymentError("Management VM discovery requires an empty result")
+    if recorded_vm is not None and not isinstance(recorded_vm, dict):
+        raise DeploymentError("Invalid management VM deployment record")
     vm_id = _management_vm_id(config)
     group_id = vm_id.rsplit("/providers/", 1)[0]
     response = transport.request("GET", group_id + "?api-version=2024-03-01")
@@ -499,14 +541,32 @@ def _prepare_windows_bootstrap(config: dict, transport: ArmTransport) -> str:
     vm_response = transport.request("GET", vm_id + "?api-version=2024-11-01")
     vm = require_success(vm_response, "Read existing management VM", allowed=(200, 404))
     if vm_response["statusCode"] == 404:
+        if recorded_vm:
+            raise DeploymentError("The recorded management VM is missing")
         return "aA7!" + token_urlsafe(32)
     properties = vm.get("properties", {})
     if (response["statusCode"] != 200 or str(vm.get("id", "")).casefold() != vm_id.casefold()
+            or str(vm.get("name", "")).casefold() != vm_id.rsplit("/", 1)[1].casefold()
+            or str(vm.get("type", "")).casefold() != "microsoft.compute/virtualmachines"
+            or vm.get("tags", {}).get("module") != "maint"
             or not same_azure_location(vm.get("location"), config["location"])
             or any(vm.get("tags", {}).get(key) != value for key, value in owned_tags.items())
             or properties.get("storageProfile", {}).get("osDisk", {}).get("osType") != "Windows"
             or properties.get("osProfile", {}).get("adminUsername", "").casefold() != config["management"]["adminUsername"].casefold()):
         raise DeploymentError("The existing fixed management VM is not the selected Windows management VM")
+    identity = vm.get("identity")
+    if not isinstance(identity, dict):
+        raise DeploymentError("Cannot confirm the existing management VM identity")
+    assigned = identity.get("userAssignedIdentities")
+    binding = {"id": vm["id"], "vmId": properties.get("vmId"), "type": identity.get("type"),
+               "tenantId": identity.get("tenantId"), "principalId": identity.get("principalId"),
+               "userAssignedIdentities": {} if assigned is None else assigned}
+    _management_identity_ids(config, binding)
+    if recorded_vm and any(str(recorded_vm.get(key, "")).casefold() != binding[key].casefold()
+                           for key in ("id", "vmId", "principalId", "tenantId")):
+        raise DeploymentError("The existing management VM does not match the recorded VM")
+    if existing_vm_out is not None:
+        existing_vm_out.update(copy.deepcopy(binding))
     return ""
 
 
@@ -751,12 +811,13 @@ def capacity_preflight(config: dict, transport: ArmTransport) -> dict:
     vm_response = transport.request("GET", vm_id + "?api-version=2024-07-01")
     vm_body = require_success(vm_response, "Read current management VM allocation", allowed=(200, 404))
     vm = vm_body if vm_response["statusCode"] == 200 else None
-    verify_receipt_store(config, transport, require_ready=False)
+    existing_receipts = verify_receipt_store(config, transport, require_ready=False)
     broker_zone_mode = (_existing_broker_sql_zone_mode(config, transport)
                         if config.get("credentialBroker", {}).get("zoneRedundant") == "auto" else None)
     report = verify_capacity(config, run, existing_resources={"vm": vm}, check_models=False,
                              existing_broker_sql_zone_redundant=broker_zone_mode,
                              check_build_worker=True)
+    report["existingReceiptAccount"] = existing_receipts
     protected_json((local_paths(config, ROOT).state / "capacity.json"), report)
     if report["status"] != "verified":
         codes = sorted({issue["code"] for issue in report["issues"]})
@@ -1011,6 +1072,8 @@ def _record_monitoring_reapply(config: dict, proof: dict) -> tuple[Path, dict]:
     with os.fdopen(handle, 'w') as stream:
         if os.name != 'nt':
             os.fchmod(stream.fileno(), 0o600)
+        else:
+            protect_new_path(Path(name))
         json.dump(record, stream, indent=2); stream.write('\n')
         stream.flush(); os.fsync(stream.fileno())
     if os.name != 'nt':
@@ -1218,7 +1281,7 @@ def _validate_parameter_registrations(config: dict, source: Path) -> None:
     workspace.check_selection(config)
 
 
-def prepare_immutability(storage: dict, transport: ArmTransport) -> list[str]:
+def prepare_immutability(storage: dict, transport: ArmTransport, *, verify_existing=False) -> list[str]:
     """既存 Locked を個別に保持し、追加・未ロックの保存先だけを管理できるようにする。
 
     全体を更新しないフラグでは、運用中の保存先へ新しいカテゴリを追加できない。
@@ -1233,10 +1296,22 @@ def prepare_immutability(storage: dict, transport: ArmTransport) -> list[str]:
     retained = []
     for path, response in zip(policies, states):
         if response["statusCode"] == 404:
+            if verify_existing and storage["immutabilityMode"] != "Disabled":
+                raise DeploymentError("Current audit retention policy is missing")
             continue
         policy = (response.get("body") or {})
         properties = policy.get("properties", {})
         period = properties.get("immutabilityPeriodSinceCreationInDays")
+        if verify_existing:
+            if str(policy.get("id", "")).casefold() != path.casefold():
+                raise DeploymentError("Current audit retention policy identity differs")
+            if storage["immutabilityMode"] == "Disabled":
+                if properties.get("state") != "Deleted" or period != 0:
+                    raise DeploymentError("Current audit retention must not be disabled")
+            elif (properties.get("state") != storage["immutabilityMode"]
+                  or not _audit_policy_matches(storage, properties)
+                  or (properties["state"] == "Unlocked" and period != storage["retentionInDays"])):
+                raise DeploymentError("Current audit retention does not match the selected protection")
         # 削除済みポリシーでもHTTP 200のメタデータが返る。
         # 実在するUnlockedはここで保持せず、必要な期間を次の配備で適用する。
         if properties.get("state") == "Deleted" and type(period) is int and period == 0:
@@ -1420,6 +1495,57 @@ def _deploy_firewall_renewal(config, state, workspace, transport):
                                                    existing_alert_routes=routes)
 
 
+def _monitoring_preservation(config, transport, deployment, state):
+    """再配備で保持する監査設定を、選択環境の台帳とARMの読取結果から決める。"""
+    previous_outputs = deployment.get("properties", {}).get("outputs", {})
+    previous_monitoring = previous_outputs.get("monitoring", {}).get("value", {})
+    storage = previous_outputs.get("auditStorage", {}).get("value", {})
+    workspace_id = previous_monitoring.get("workspaceId")
+    export_resources = log_privacy_resource_ids(config)
+    different_workspace = bool(workspace_id) and (
+        not isinstance(workspace_id, str) or workspace_id.casefold() != export_resources["workspace"].casefold())
+    if different_workspace:
+        # 履歴と現行の保存先が異なる場合は、過去の出力から保持設定の照合先を選ばない。
+        from .helpers.monitoring_checkpoint import verify_current_monitoring
+        verify_current_monitoring(config, transport, deployment, state)
+        storage = state["storage"]
+        previous_monitoring = state["monitoring"]
+    retained_policy_ids = []
+    if storage:
+        requested_storage = {**storage, "retentionInDays": config["monitoring"]["auditRetentionDays"]}
+        retained_policy_ids = prepare_immutability(requested_storage, transport, verify_existing=different_workspace)
+        if retained_policy_ids and config["monitoring"]["auditImmutabilityMode"] != "Locked":
+            raise DeploymentError("Existing audit retention is Locked; configuration cannot weaken it")
+    preserve_collection = previous_monitoring.get("auditCollectionEnabled", False)
+    # 前段の監視配備だけでは直近の収集状態を表せない場合がある。前回コアの成功出力も
+    # 調べ、再upによって有効なログ収集を弱めない。
+    preserve_collection = preserve_collection or state.get("monitoring", {}).get("auditCollectionEnabled", False)
+    preserve_agent_content_export = False
+    if workspace_id:
+        export_id = export_resources["export"]
+        actual_export = transport.request("GET", export_id + "?api-version=2023-09-01")
+        export = require_success(actual_export, "Read current workspace audit export",
+                                 allowed=(200,) if different_workspace else (200, 404))
+        if actual_export["statusCode"] == 200:
+            props = export.get("properties", {})
+            destination = props.get("destination")
+            target = destination.get("resourceId") if isinstance(destination, dict) else None
+            tables = props.get("tableNames")
+            if (str(export.get("id", "")).casefold() != export_id.casefold()
+                    or not isinstance(target, str) or target.casefold() != export_resources["storage"].casefold()
+                    or not isinstance(tables, list) or not all(isinstance(table, str) for table in tables)
+                    or type(props.get("enable")) is not bool):
+                raise DeploymentError("Current workspace audit export or destination could not be verified")
+            preserve_collection = preserve_collection or props["enable"]
+            preserve_agent_content_export = props["enable"] and ARCHIVE["agentContentTable"].casefold() in {
+                table.casefold() for table in tables}
+            if different_workspace:
+                expected = [*EXPORT_TABLES, ARCHIVE["agentContentTable"]] if preserve_agent_content_export else EXPORT_TABLES
+                if not props["enable"] or sorted(tables) != sorted(expected):
+                    raise DeploymentError("Current workspace audit export is inactive or has different tables")
+    return retained_policy_ids, preserve_collection, preserve_agent_content_export
+
+
 def _preprovision(config: dict) -> None:
     """検査→Provider登録→固定名・利用枠確認→監査基盤→コア入力の順に準備する。
 
@@ -1482,7 +1608,9 @@ def _preprovision(config: dict) -> None:
     from .helpers.build_worker import recover_workers
 
     recover_workers(config, transport)
-    bootstrap_password = _prepare_windows_bootstrap(config, transport)
+    existing_management_vm = {}
+    recorded_vm = state.get("outputs", {}).get("managementVm") if same_environment else None
+    _prepare_windows_bootstrap(config, transport, existing_vm_out=existing_management_vm, recorded_vm=recorded_vm)
     secrets = {**load_secret_inputs(config), **prepare_ingress_secrets(config, ROOT, protected_json)}
     secrets["ingressSecretRegistration"] = plan_secret_registration(config, ROOT, transport, secrets)
     # 固定名の競合は有料の監視・ネットワーク作成より前に検出する。
@@ -1497,15 +1625,15 @@ def _preprovision(config: dict) -> None:
         **apim_name_check, "observedAtUtc": datetime.now(timezone.utc).isoformat(),
     })
     previous_response = transport.request("GET", f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Resources/deployments/{config['resourceStem']}-monitoring?api-version=2022-09-01")
-    previous_outputs = require_success(previous_response, "Read prior monitoring deployment", allowed=(200, 404)).get("properties", {}).get("outputs", {})
+    previous_deployment = require_success(previous_response, "Read prior monitoring deployment", allowed=(200, 404))
     capacity_report = capacity_preflight(config, transport)
-    core_config = config
+    core_config = {**config, "existingReceiptAccount": capacity_report.get("existingReceiptAccount") is True}
     image = config["management"]["imageReference"]
     if image["version"] == "latest":
         version = capacity_report.get("vm", {}).get("image", {}).get("version", "")
         if not re.fullmatch(r"\d+\.\d+\.\d+", version):
             raise DeploymentError("Capacity preflight did not resolve the Windows Marketplace image version")
-        core_config = {**config, "management": {**config["management"],
+        core_config = {**core_config, "management": {**config["management"],
                                                 "imageReference": {**image, "version": version}}}
     if config.get("credentialBroker", {}).get("zoneRedundant") == "auto":
         broker_zone_mode = capacity_report.get("sqlZoneRedundancy", {}).get("brokerZoneRedundant")
@@ -1515,39 +1643,8 @@ def _preprovision(config: dict) -> None:
             **config["credentialBroker"], "zoneRedundant": broker_zone_mode,
         }}
     # 第3段階: 既存の監査保存先を照合する。保持設定や証跡を初期化しない。
-    previous = {"storage": previous_outputs.get("auditStorage", {}).get("value", {})}
-    retained_policy_ids = []
-    if previous.get("storage"):
-        requested_storage = {**previous["storage"], "retentionInDays": config["monitoring"]["auditRetentionDays"]}
-        retained_policy_ids = prepare_immutability(requested_storage, transport)
-        if retained_policy_ids and config["monitoring"]["auditImmutabilityMode"] != "Locked":
-            raise DeploymentError("Existing audit retention is Locked; configuration cannot weaken it")
-    preserve_collection = previous_outputs.get("monitoring", {}).get("value", {}).get("auditCollectionEnabled", False)
-    # 前段の監視配備だけでは直近の収集状態を表せない場合がある。前回コアの成功出力も
-    # 調べ、再upによって有効なログ収集を弱めない。
-    if same_environment:
-        preserve_collection = preserve_collection or state.get("monitoring", {}).get("auditCollectionEnabled", False)
-    preserve_agent_content_export = False
-    if previous_outputs.get("monitoring", {}).get("value", {}).get("workspaceId"):
-        export_resources = log_privacy_resource_ids(config)
-        workspace_id = previous_outputs["monitoring"]["value"]["workspaceId"]
-        if not isinstance(workspace_id, str) or workspace_id.casefold() != export_resources["workspace"].casefold():
-            raise DeploymentError("Previous monitoring workspace does not match the configured workspace")
-        export_id = export_resources["export"]
-        actual_export = transport.request("GET", export_id + "?api-version=2023-09-01")
-        export = require_success(actual_export, "Read current workspace audit export", allowed=(200, 404))
-        if actual_export["statusCode"] == 200:
-            props = export.get("properties", {})
-            destination = props.get("destination")
-            target = destination.get("resourceId") if isinstance(destination, dict) else None
-            tables = props.get("tableNames")
-            if (str(export.get("id", "")).casefold() != export_id.casefold()
-                    or not isinstance(target, str) or target.casefold() != export_resources["storage"].casefold()
-                    or not isinstance(tables, list) or not all(isinstance(table, str) for table in tables)
-                    or type(props.get("enable")) is not bool):
-                raise DeploymentError("Current workspace audit export or destination could not be verified")
-            preserve_collection = preserve_collection or props["enable"]
-            preserve_agent_content_export = props["enable"] and "appgenaicontent" in {table.casefold() for table in tables}
+    retained_policy_ids, preserve_collection, preserve_agent_content_export = _monitoring_preservation(
+        config, transport, previous_deployment, state if same_environment else {})
     # 第4段階: コアの操作ログを受け取れるよう、監視・監査の保存先を先に作る。
     # 実際のResource IDを直ちに記録し、途中失敗でも撤去時に同じ対象を辿れるようにする。
     monitoring_diagnostics = prepare_diagnostic_settings(config, transport, "monitoring", preserve_collection)
@@ -1584,6 +1681,12 @@ def _preprovision(config: dict) -> None:
     # 監視RGの作成後、TLS正常通知を含む最初の規則を配備する前に読み取る。
     existing_alert_routes = _existing_alert_routes(config, transport)
 
+    # 監視配備中に管理VMや割当が変わっていれば、古い割当を再適用しない。
+    current_vm = {}
+    bootstrap_password = _prepare_windows_bootstrap(config, transport, existing_vm_out=current_vm,
+                                                    recorded_vm=existing_management_vm)
+    if current_vm != existing_management_vm:
+        raise DeploymentError("Management VM identity assignments changed during preparation")
     secrets["managementAdminPassword"] = bootstrap_password
     write_arm_parameters(config, parameters(core_config, "core", secrets=secrets,
         manage_policies=config["monitoring"]["auditImmutabilityMode"] != "Locked",
@@ -1592,6 +1695,7 @@ def _preprovision(config: dict) -> None:
         existing_route_table_routes=existing_routes,
         existing_apim_hostname_configurations=existing_apim_hostnames,
         existing_apim_custom_properties=existing_apim_custom_properties,
+        existing_management_vm=existing_management_vm,
         existing_portal_app=existing_portal_app,
         existing_alert_routes=existing_alert_routes,
         existing_apim_egress_fqdns=existing_apim_egress_fqdns,

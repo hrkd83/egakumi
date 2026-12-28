@@ -22,6 +22,7 @@ from uuid import uuid4
 STORAGE_API = "2023-11-03"
 STORAGE_AUDIENCE = "https://storage.azure.com/"
 MAX_SHARED_BYTES = 128 * 1024
+MAX_OBSERVATION_BYTES = 4 * 1024 * 1024
 MAX_ERROR_BYTES = 4096
 LEASE_SECONDS = 60
 RENEW_SECONDS = 20
@@ -80,6 +81,10 @@ class SharedStateError(RuntimeError):
     """The shared control record or lease could not be verified."""
 
 
+class SharedStateSizeError(SharedStateError):
+    """A bounded response or serialized state exceeded its byte limit."""
+
+
 class SharedStateConflict(SharedStateError):
     """An existing record, Blob lease, or stale ETag blocked an operation."""
 
@@ -136,7 +141,7 @@ class AzureHttp:
             with self._opener.open(request, timeout=timeout) as response:
                 payload = response.read(limit + 1)
                 if len(payload) > limit:
-                    raise SharedStateError("The Azure response exceeds the control record size limit")
+                    raise SharedStateSizeError("The Azure response exceeds the control record size limit")
                 return response.status, {key.lower(): value for key, value in response.headers.items()}, payload
         except HTTPError as error:
             try:
@@ -398,15 +403,15 @@ def renewal_reason(document, attributes, trust, *, rehearsal=None, now):
     return None
 
 
-def _encode(document):
+def _encode(document, *, limit=None):
     if not isinstance(document, dict):
         raise SharedStateError("The shared control record must be a JSON object")
     try:
         payload = json.dumps(document, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
     except (TypeError, ValueError):
         raise SharedStateError("The shared control record is not serializable") from None
-    if len(payload) > MAX_SHARED_BYTES:
-        raise SharedStateError("The shared control record exceeds the size limit")
+    if len(payload) > (MAX_SHARED_BYTES if limit is None else limit):
+        raise SharedStateSizeError("The shared control record exceeds the size limit")
     return payload
 
 
@@ -418,15 +423,19 @@ class BlobState:
         if not match or "--" in match["container"] or not callable(token):
             raise SharedStateError("Select one explicit Azure Blob endpoint and storage token supplier")
         self._url = blob_url
+        # Only the notification monitor keeps per-resource change history.
+        # Queues, heartbeats and CA state retain their smaller bound.
+        self._observation = (match["container"], match["blob"]) == ("notifications", "state.json")
         self._token = token
         self._transport = transport or AzureHttp()
 
     def _request(self, operation, method, *, body=None, headers=None, lease_action=False):
         url = self._url + "?comp=lease" if lease_action else self._url
+        options = {"limit": MAX_OBSERVATION_BYTES} if self._observation and method == "GET" else {}
         return request_with_diagnostics(self._transport, operation, method, url, headers={
             **authorization(self._token()), "x-ms-version": STORAGE_API,
             "x-ms-date": formatdate(usegmt=True), **(headers or {}),
-        }, body=body)
+        }, body=body, **options)
 
     @staticmethod
     def _checked(operation, status, response, expected):
@@ -448,7 +457,7 @@ class BlobState:
         return self._read(missing_ok=missing_ok)
 
     def _put(self, document, conditions):
-        payload = _encode(document)
+        payload = _encode(document, limit=MAX_OBSERVATION_BYTES if self._observation else None)
         status, response, _ = self._request("blob-write", "PUT", body=payload, headers={
             "x-ms-blob-type": "BlockBlob", "Content-Type": "application/json", **conditions,
         })

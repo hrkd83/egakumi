@@ -52,6 +52,10 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
     def test_receipt_database_is_private_and_grants_only_receipt_operations(self):
         template = compile_bicep('infra/modules/services/pii-receipts.bicep')
         rows = {resource['type'].rsplit('/', 1)[-1]: resource for resource in template['resources']}
+        self.assertIs(template['parameters']['existingAccount']['defaultValue'], False)
+        self.assertEqual(rows['databaseAccounts']['condition'], "[not(parameters('existingAccount'))]")
+        for child in ('sqlDatabases', 'containers', 'sqlRoleDefinitions', 'sqlRoleAssignments'):
+            self.assertNotIn('condition', rows[child])
         self.assertEqual(rows['databaseAccounts']['name'], "[format('cosno-{0}-pii', parameters('stem'))]")
         self.assertEqual(template['variables']['databaseName'], "[format('cosmos-{0}-masking', parameters('stem'))]")
         self.assertEqual(rows['sqlDatabases']['properties']['resource']['id'], "[variables('databaseName')]")
@@ -70,6 +74,41 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(grant['principalId'], "[parameters('runtimePrincipalId')]")
         self.assertIn('/dbs/{1}/colls/{2}', grant['scope'])
         self.assertIn("variables('databaseName'), 'receipts'", grant['scope'])
+
+    def test_existing_receipt_account_requires_the_configured_storage_contract(self):
+        from unittest.mock import Mock
+        from deployment.arm_response import DeploymentError
+        from deployment.helpers.pii_foundation import verify_receipt_store
+        from deployment.helpers.tags import resource_tags
+
+        config = dict(resourceStem='test-example', environmentName='test', productName='example',
+                      subscriptionId='<AZURE_SUBSCRIPTION_ID>', resourceGroupNames={'svc': 'rg-test-example-svc'},
+                      location='japaneast')
+        kind = 'Microsoft.DocumentDB/databaseAccounts'
+        account_id = ('/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-test-example-svc/providers/'
+                      + kind + '/cosno-test-example-pii')
+        props = dict(provisioningState='Succeeded', disableLocalAuth=True, publicNetworkAccess='Disabled',
+                     capabilities=[{'name': 'EnableServerless'}], minimalTlsVersion='Tls12',
+                     disableKeyBasedMetadataWriteAccess=True, databaseAccountOfferType='Standard',
+                     consistencyPolicy={'defaultConsistencyLevel': 'Session'},
+                     locations=[dict(locationName='Japan East', failoverPriority=0)])
+        missing = {'statusCode': 404, 'body': {}}
+        transport = Mock()
+        transport.request.return_value = missing
+        self.assertIs(verify_receipt_store(config, transport, require_ready=False), False)
+        for field, changed in (('minimalTlsVersion', 'Tls'), ('locations', []), ('consistencyPolicy', {}),
+                               ('disableKeyBasedMetadataWriteAccess', False), ('databaseAccountOfferType', 'other'),
+                               ('publicNetworkAccess', 'Enabled'), ('valid', True)):
+            with self.subTest(field=field):
+                account = dict(id=account_id, type=kind, location=config['location'], kind='GlobalDocumentDB',
+                               tags=resource_tags(config, 'svc'), properties={**props, field: changed})
+                transport.request.side_effect = [{'statusCode': 200, 'body': account}, missing]
+                if field == 'valid':
+                    self.assertIs(verify_receipt_store(config, transport, require_ready=False), True)
+                else:
+                    with self.assertRaises(DeploymentError):
+                        verify_receipt_store(config, transport, require_ready=False)
+        self.assertTrue(all(call.args[0] == 'GET' for call in transport.request.call_args_list))
 
     def test_each_foundry_has_its_own_project_and_the_language_alias(self):
         main = self.templates["main"]
