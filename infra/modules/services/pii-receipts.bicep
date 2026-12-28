@@ -5,10 +5,12 @@ param location string
 param tags object
 param runtimePrincipalId string
 param languageAccountName string
+param existingAccount bool = false
 
 var databaseName = 'cosmos-${stem}-masking'
 
-resource account 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
+// 同じ所有・保護設定を検証したアカウントは再作成せず、配下の構成だけを管理する。
+resource account 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = if (!existingAccount) {
   name: 'cosno-${stem}-pii'
   location: location
   tags: tags
@@ -41,11 +43,11 @@ resource container 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/container
 }
 resource receiptRole 'Microsoft.DocumentDB/databaseAccounts/sqlRoleDefinitions@2024-11-15' = {
   parent: account
-  name: guid(account.id, 'pii-receipt-reader-writer')
+  name: guid(account!.id, 'pii-receipt-reader-writer')
   properties: {
     roleName: 'PII receipt reader and writer'
     type: 'CustomRole'
-    assignableScopes: [account.id]
+    assignableScopes: [account!.id]
     permissions: [{
       dataActions: [
         'Microsoft.DocumentDB/databaseAccounts/readMetadata'
@@ -63,14 +65,14 @@ resource receiptGrant 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@
   properties: {
     principalId: runtimePrincipalId
     roleDefinitionId: receiptRole.id
-    scope: '${account.id}/dbs/${database.name}/colls/${container.name}'
+    scope: '${account!.id}/dbs/${database.name}/colls/${container.name}'
   }
 }
 resource language 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = { name: languageAccountName }
 
-output id string = account.id
+output id string = account!.id
 output settings object = {
-  cosmosEndpoint: account.properties.documentEndpoint
+  cosmosEndpoint: account!.properties.documentEndpoint
   database: database.name
   container: container.name
   languageEndpoint: 'https://${language.name}.cognitiveservices.azure.com'

@@ -20,6 +20,8 @@ param subnetId string
 @minLength(1)
 @description('Windowsイベントと性能値を収集するDCRのID。')
 param windowsDataCollectionRuleId string
+@description('同じ管理VMの再配備時に、既存の割当を維持するために実機から確認したID。')
+param existingUserAssignedIdentities object = {}
 @description('管理VMのサイズ。リージョンの利用枠とディスク・NICの対応を事前確認します。')
 param vmSize string = 'Standard_D2s_v5'
 @description('Entra RDPとAzure Update Managerに対応する、Desktop Experience付きのWindows Server x64 Gen2イメージ。')
@@ -82,7 +84,10 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-11-01' = {
   name: 'vm-${resourceStem}-management'
   location: location
   tags: tags
-  identity: { type: 'SystemAssigned' }
+  identity: empty(existingUserAssignedIdentities) || !empty(adminPassword) ? { type: 'SystemAssigned' } : {
+    type: 'SystemAssigned, UserAssigned'
+    userAssignedIdentities: existingUserAssignedIdentities
+  }
   properties: {
     hardwareProfile: { vmSize: vmSize }
     securityProfile: {

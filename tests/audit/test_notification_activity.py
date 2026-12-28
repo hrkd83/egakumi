@@ -3,8 +3,10 @@ from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import unittest
+from unittest.mock import Mock
 
 from tests import REPOSITORY
+from operations import firewall_ca_shared as shared
 
 
 spec = importlib.util.spec_from_file_location("notification_activity", REPOSITORY / "apps/notification-worker/activity.py")
@@ -100,6 +102,42 @@ class ActivityTests(unittest.TestCase):
         changes = self.observe(5)
         self.assertEqual(len(changes), 6)
         self.assertEqual([item["kind"] for item in changes].count("activity.diagnostics-deleted"), 1)
+
+    def test_bulk_redeployment_keeps_diagnostic_history_without_duplicate_notifications(self):
+        def redeployment(minute):
+            return [self.event("Microsoft.Insights/diagnosticSettings/write", f"diagnostic-{i}", minute,
+                               ActivityStatusValue="Succeeded", Logs=[{"enabled": True}],
+                               Destinations={"workspace": "fixture-a"}) for i in range(1000)]
+
+        self.api.events = redeployment(0)
+        self.assertEqual(self.observe(), [])
+        self.assertEqual(len(self.state["changes"]), 1000)
+        document = {"schema": 1, "activity": self.state}
+        with self.assertRaises(shared.SharedStateSizeError):
+            shared._encode(document)
+
+        http = Mock()
+        url = "https://" + "syntheticnotify" + ".blob.core.windows.net/notifications/state.json"
+        store = shared.BlobState(url, token=lambda: "synthetic-bearer", transport=http)
+        http.request.return_value = 201, {"etag": '"first"'}, b""
+        store.initialize(document)
+        payload = http.request.call_args.kwargs["body"]
+        self.assertGreater(len(payload), shared.MAX_SHARED_BYTES)
+        self.assertNotIn(b"/fixture", payload)
+        self.assertNotIn(b"PRIVATE_SENTINEL", payload)
+        http.request.return_value = 200, {"etag": '"first"'}, payload
+        self.state = store.read().document["activity"]
+        self.assertEqual(self.state, document["activity"])
+
+        self.api.events = redeployment(5)
+        self.assertEqual(self.observe(5), [])
+        self.api.events = redeployment(10)
+        self.api.events[0]["Destinations"] = {"workspace": "fixture-b"}
+        notice, = self.observe(10)
+        self.assertEqual(notice["kind"], "activity.diagnostics-target")
+        self.api.events[0]["TimeGenerated"] = (CLOCK + timedelta(minutes=15)).isoformat()
+        self.assertEqual(self.observe(15), [])
+        self.assertEqual(len(self.state["changes"]), 1000)
 
     def test_failed_operations_do_not_change_configuration_or_repeat_in_overlapping_intervals(self):
         diag = "Microsoft.Insights/diagnosticSettings/write"

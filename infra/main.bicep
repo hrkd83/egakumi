@@ -319,6 +319,7 @@ module management 'modules/management/management.bicep' = if (deployCore) {
     tags: moduleTags.maint
     subnetId: network!.outputs.subnetIds.management
     windowsDataCollectionRuleId: monitoring.outputs.monitoring.windowsDataCollectionRuleId
+    existingUserAssignedIdentities: managementConfig.?existingUserAssignedIdentities ?? {}
     vmSize: managementConfig.vmSize
     imageReference: managementConfig.imageReference
     diskControllerType: managementConfig.diskControllerType
@@ -753,6 +754,7 @@ module piiReceipts 'modules/services/pii-receipts.bicep' = if (deployCore) {
     tags: moduleTags.svc
     runtimePrincipalId: credentialRuntimeIdentity!.outputs.identity.principalId
     languageAccountName: serviceNames.foundryLanguage
+    existingAccount: configuration.?existingReceiptAccount ?? false
   }
   dependsOn: [services]
 }

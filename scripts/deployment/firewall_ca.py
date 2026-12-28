@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 import ipaddress
 import json
@@ -13,7 +14,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from operations.firewall_ca_shared import REHEARSAL_INTERVAL_DAYS, SLOT_NAMES, certificate_entry
-from .arm_response import DeploymentError, require_success
+from .arm_response import DeploymentError, require_success, same_azure_location
 from .helpers.certificate_jobs import _next_url, _response_execution_id
 from .helpers.configuration import build_bicep_configuration
 from .helpers.diagnostics import DiagnosticPreservationError, ensure_firewall_ca_logs
@@ -193,14 +194,17 @@ class FirewallCa:
             "auditEnabled": "relay" in config["network"]["subnetPrefixes"],
         }
 
-    def _shared_arguments(self, dependencies):
+    def _shared_ids(self):
         stem = self.stem.replace("-", "")
-        expected = {
+        return {
             "certificateRegistryId": self.group_id + "/providers/Microsoft.ContainerRegistry/registries/" + registry_name(self.stem),
             "certificateStorageAccountId": self.group_id + "/providers/Microsoft.Storage/storageAccounts/st" + stem + "cert",
             "logAnalyticsResourceId": self.monitor + "/providers/Microsoft.OperationalInsights/workspaces/log-" + self.stem,
             "imagePullIdentityId": self.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-" + self.stem + "-cert-pull",
         }
+
+    def _shared_arguments(self, dependencies):
+        expected = self._shared_ids()
         if any(not isinstance(dependencies.get(key), str) or dependencies[key].casefold() != identifier.casefold()
                for key, identifier in expected.items()):
             raise DeploymentError("Firewall CA dependencies do not match the shared environment resources")
@@ -222,15 +226,33 @@ class FirewallCa:
             appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {}, rehearsal=rehearsal or {},
             rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [])
 
+    def _owned(self, identifier, api, module, *, location=None, optional=False):
+        """Only look up IDs derived from the selected configuration."""
+        resource = self._arm("GET", identifier, api, ok=(200, 404) if optional else (200,))
+        if optional and resource["statusCode"] == 404:
+            if (resource.get("error") or {}).get("code") not in ("ResourceNotFound", "NotFound", "ContainerAppJobNotFound"):
+                raise DeploymentError("Cannot confirm the absence of a Firewall CA job")
+            return None
+        tags = resource.get("tags")
+        props = resource.get("properties")
+        kind = identifier.split("/providers/")[1].rsplit("/", 1)[0]
+        if (str(resource.get("id")).casefold() != identifier.casefold()
+                or str(resource.get("type")).casefold() != kind.casefold()
+                or not same_azure_location(resource.get("location"), location or self.config["location"])
+                or not isinstance(tags, dict) or tags.get("module") != module
+                or any(tags.get(key) != self.tags[key] for key in ("azd-product", "azd-env-name"))
+                or not isinstance(props, dict) or props.get("provisioningState", "Succeeded") != "Succeeded"):
+            raise DeploymentError("Firewall CA resource ownership or readiness could not be confirmed")
+        return resource
+
     def _registry_properties(self, dependencies):
         registry_id = self._shared_arguments(dependencies)["certificateRegistryId"]
-        registry = self._arm("GET", registry_id, ACR_API)
+        registry = self._owned(registry_id, ACR_API, "svc")
         props = registry["properties"]
         registry_server = registry_id.rsplit("/", 1)[1] + ".azurecr.io"
-        if (registry["id"].casefold() != registry_id.casefold() or props["publicNetworkAccess"] != "Disabled"
-                or props["adminUserEnabled"] is not False or props["anonymousPullEnabled"] is not False
-                or props["networkRuleBypassAllowedForTasks"] is not False or props["loginServer"] != registry_server
-                or any(registry.get("tags", {}).get(key) != self.tags[key] for key in ("azd-product", "azd-env-name"))):
+        if (props.get("publicNetworkAccess") != "Disabled"
+                or props.get("adminUserEnabled") is not False or props.get("anonymousPullEnabled") is not False
+                or props.get("networkRuleBypassAllowedForTasks") is not False or props.get("loginServer") != registry_server):
             raise DeploymentError("Unexpected shared registry network or authentication settings")
         return props
 
@@ -243,6 +265,7 @@ class FirewallCa:
             props = self._registry_properties(dependencies)
         if props["networkRuleBypassOptions"] != "None":
             raise DeploymentError("The CA registry import exception was not removed")
+        return props
 
     def _import(self, dependencies, source, digest):
         self._seal_registry(dependencies)
@@ -259,20 +282,19 @@ class FirewallCa:
 
     def _verify_shared_services(self, dependencies):
         resources = self._shared_arguments(dependencies)
-        self._seal_registry(dependencies)
         storage_id = resources["certificateStorageAccountId"]
-        storage = self._arm("GET", storage_id, "2025-01-01")
+        storage = self._owned(storage_id, "2025-01-01", "svc")
         settings = storage["properties"]
-        if (storage["id"].casefold() != storage_id.casefold()
-                or settings.get("publicNetworkAccess") != "Disabled"
+        if (settings.get("publicNetworkAccess") != "Disabled"
                 or settings.get("allowSharedKeyAccess") is not False or settings.get("allowBlobPublicAccess") is not False
                 or settings.get("supportsHttpsTrafficOnly") is not True
                 or settings.get("networkAcls", {}).get("bypass") != "None"):
             raise DeploymentError("Unexpected shared certificate Storage authentication or network settings")
-        workspace_id = resources["logAnalyticsResourceId"]
-        workspace = self._arm("GET", workspace_id, "2023-09-01")
-        if workspace["id"].casefold() != workspace_id.casefold():
-            raise DeploymentError("The selected monitoring workspace could not be verified")
+        self._owned(resources["logAnalyticsResourceId"], "2023-09-01", "monitor")
+        identity = self._owned(resources["imagePullIdentityId"], "2023-01-31", "id")
+        if not identity["properties"].get("principalId"):
+            raise DeploymentError("The Firewall CA pull identity could not be verified")
+        return self._seal_registry(dependencies)
 
     @staticmethod
     def _bootstrap_execution_id(execution, job_id, image, nonce):
@@ -286,32 +308,106 @@ class FirewallCa:
             return execution_id
         return None
 
-    def _find_bootstrap_execution(self, job_id, image, nonce):
+    def _execution_rows(self, job_id):
         root = job_id + "/executions"
         path = root + "?api-version=" + APP_API
         seen = set()
-        matches = {}
         for _ in range(20):
             if path in seen:
                 break
             seen.add(path)
             response = require_success(self.arm.request("GET", path), "List Firewall CA Job executions", allowed=(200,))
-            rows = response.get("value", [])
+            rows = response.get("value")
             if not isinstance(rows, list):
                 raise DeploymentError("Invalid Firewall CA Job execution list")
-            for row in rows:
-                execution_id = self._bootstrap_execution_id(row, job_id, image, nonce)
-                if execution_id:
-                    matches[execution_id.casefold()] = execution_id
+            yield from rows
             if not response.get("nextLink"):
-                if len(matches) > 1:
-                    raise DeploymentError("Multiple Firewall CA Job executions used the same bootstrap nonce")
-                return next(iter(matches.values()), None)
+                return
             try:
                 path = _next_url(response["nextLink"], root)
             except ValueError:
                 raise DeploymentError("Invalid Firewall CA Job execution list location") from None
         raise DeploymentError("The Firewall CA Job execution list could not be checked in full")
+
+    def _find_bootstrap_execution(self, job_id, image, nonce):
+        matches = {}
+        for row in self._execution_rows(job_id):
+            execution_id = self._bootstrap_execution_id(row, job_id, image, nonce)
+            if execution_id:
+                matches[execution_id.casefold()] = execution_id
+        if len(matches) > 1:
+            raise DeploymentError("Multiple Firewall CA Job executions used the same bootstrap nonce")
+        return next(iter(matches.values()), None)
+
+    def _ran_current_image(self, job_id, image, created):
+        for row in self._execution_rows(job_id):
+            execution_id = _response_execution_id(row, job_id)
+            if not execution_id or not isinstance(row.get("properties"), dict):
+                raise DeploymentError("Unexpected Firewall CA execution scope")
+            props = row["properties"]
+            if props.get("status") != "Succeeded":
+                continue
+            try:
+                started = datetime.fromisoformat(props["startTime"].replace("Z", "+00:00"))
+                if started <= created or started > datetime.now(timezone.utc):
+                    continue
+            except (KeyError, ValueError, TypeError, AttributeError):
+                raise DeploymentError("Invalid Firewall CA execution time") from None
+            if not (props.get("template") or {}).get("containers"):
+                detail = self._arm("GET", execution_id, APP_API)
+                if (_response_execution_id(detail, job_id) != execution_id
+                        or detail["properties"].get("status") != "Succeeded"
+                        or detail["properties"].get("startTime") != props["startTime"]):
+                    raise DeploymentError("Firewall CA execution changed during verification")
+                props = detail["properties"]
+            containers = (props.get("template") or {}).get("containers") or []
+            if (isinstance(containers, list) and len(containers) == 1 and isinstance(containers[0], dict)
+                    and containers[0].get("image") == image):
+                return True
+        return False
+
+    def _runtime_image_in_use(self, dependencies, image, registry):
+        # A deployment output alone cannot prove an image was pulled from
+        # this generation of the registry, even when its name is unchanged.
+        try:
+            created = datetime.fromisoformat(registry["creationDate"].replace("Z", "+00:00"))
+            if created.tzinfo is None or created > datetime.now(timezone.utc):
+                raise ValueError()
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise DeploymentError("Cannot verify the current Firewall CA registry generation") from None
+        environment = self.group_id + "/providers/Microsoft.App/managedEnvironments/cae-" + self.stem + "-firewall-ca"
+        pull = dependencies["imagePullIdentityId"].casefold()
+        jobs = []
+        for kind in ("scheduler", "issuer", "applier"):
+            name = f"caj-{self.stem}-ca-{kind}"
+            if len(name) > 31:
+                name = f"caj-{self.stem}-{kind}"
+            job_id = self.group_id + "/providers/Microsoft.App/jobs/" + name
+            job = self._owned(job_id, APP_API, "svc", optional=True)
+            if job is None:
+                continue
+            runner = (self.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-"
+                      + self.stem + "-ca-" + kind)
+            props = job["properties"]
+            config = props.get("configuration") or {}
+            registries = config.get("registries") or []
+            containers = (props.get("template") or {}).get("containers") or []
+            assigned = (job.get("identity") or {}).get("userAssignedIdentities")
+            if (job["tags"].get("purpose") != PURPOSE or props.get("provisioningState") != "Succeeded"
+                    or str(props.get("environmentId")).casefold() != environment.casefold()
+                    or not isinstance(assigned, dict) or {k.casefold() for k in assigned} != {runner.casefold(), pull}
+                    or config.get("triggerType") != "Schedule"
+                    or not isinstance(registries, list) or len(registries) != 1 or not isinstance(registries[0], dict)
+                    or registries[0].get("username") or registries[0].get("passwordSecretRef")
+                    or str(registries[0].get("identity")).casefold() != pull
+                    or registries[0].get("server") != registry["loginServer"]
+                    or not isinstance(containers, list) or len(containers) != 1 or not isinstance(containers[0], dict)
+                    or containers[0].get("name") != "worker"
+                    or containers[0].get("args") != ["-B", "/app/firewall_ca_worker.py", kind]):
+                raise DeploymentError("Unexpected Firewall CA scheduled job ownership or configuration")
+            if containers[0].get("image") == image:
+                jobs.append(job_id)
+        return len(jobs) == 3 and all(self._ran_current_image(job, image, created) for job in jobs)
 
     def _run_bootstrap(self, job_id, image, nonce):
         start = self.arm.request("POST", job_id + "/start?api-version=" + APP_API)
@@ -375,20 +471,61 @@ class FirewallCa:
             raise DeploymentError("The initial Firewall CA receipt does not match the selected ownership")
         return trust, active
 
+    def _network_dependencies(self, recorded):
+        # Keep the original subnet as an ownership check. Derive all new
+        # destinations from the selected configuration and verify them in ARM.
+        worker = subnet_resource_id(self.config, "inspection")
+        pep = subnet_resource_id(self.config, "pep")
+        if (not isinstance(recorded, dict)
+                or str(recorded.get("workerSubnetResourceId")).casefold() != worker.casefold()):
+            raise DeploymentError("Firewall CA prerequisite record returned a different subnet")
+        net = self.nw + "/providers/Microsoft.Network/"
+        ids = {
+            **self._shared_ids(),
+            "virtualNetworkResourceId": worker.rsplit("/subnets/", 1)[0],
+            "privateEndpointSubnetResourceId": pep,
+            "vaultPrivateDnsZoneResourceId": net + "privateDnsZones/privatelink.vaultcore.azure.net",
+            "workerSubnetResourceId": worker,
+            "workerSubnetPrefix": self.config["network"]["subnetPrefixes"]["inspection"],
+            "workerRouteTableResourceId": net + "routeTables/rt-" + self.stem + "-inspection",
+            "workerNetworkSecurityGroupResourceId": net + "networkSecurityGroups/nsg-" + self.stem + "-inspection",
+            "registryPrivateEndpointResourceId": net + "privateEndpoints/pep-" + self.stem + "-acr",
+            "blobPrivateEndpointResourceId": net + "privateEndpoints/pep-" + self.stem + "-certificate-blob",
+        }
+        for key in ("virtualNetworkResourceId", "workerRouteTableResourceId", "workerNetworkSecurityGroupResourceId"):
+            self._owned(ids[key], NETWORK_API, "nw")
+        self._owned(ids["vaultPrivateDnsZoneResourceId"], "2024-06-01", "nw", location="global")
+        for role, identifier in (("inspection", worker), ("pep", pep)):
+            subnet = self._arm("GET", identifier, NETWORK_API)
+            props = subnet.get("properties")
+            if (str(subnet.get("id")).casefold() != identifier.casefold() or not isinstance(props, dict)
+                    or props.get("addressPrefix") != self.config["network"]["subnetPrefixes"][role]
+                    or props.get("provisioningState") != "Succeeded"):
+                raise DeploymentError("Firewall CA subnet differs from the selected address plan")
+            if role == "inspection":
+                for field, key in (("routeTable", "workerRouteTableResourceId"),
+                                   ("networkSecurityGroup", "workerNetworkSecurityGroupResourceId")):
+                    if str((props.get(field) or {}).get("id")).casefold() != ids[key].casefold():
+                        raise DeploymentError("Firewall CA subnet has unexpected network bindings")
+        for group, target in (("registry", "certificateRegistryId"), ("blob", "certificateStorageAccountId")):
+            endpoint = self._owned(ids[group + "PrivateEndpointResourceId"], NETWORK_API, "nw")["properties"]
+            links = endpoint.get("privateLinkServiceConnections")
+            if (not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict)
+                    or endpoint.get("manualPrivateLinkServiceConnections")
+                    or str((endpoint.get("subnet") or {}).get("id")).casefold() != pep.casefold()):
+                raise DeploymentError("Unexpected Firewall CA private endpoint configuration")
+            link = links[0].get("properties") or {}
+            if (str(link.get("privateLinkServiceId")).casefold() != ids[target].casefold()
+                    or link.get("groupIds") != [group]
+                    or (link.get("privateLinkServiceConnectionState") or {}).get("status") != "Approved"):
+                raise DeploymentError("Unverified Firewall CA private endpoint destination")
+        return ids
+
     def _prerequisites(self, diagnostics=None):
         name = f"{self.stem}-firewall-ca-prerequisites"
         prior = self._deployment(name, subscription=True)
         if prior is not None:
-            dependencies = prior["dependencies"]
-            worker_subnet = dependencies["workerSubnetResourceId"]
-            expected_subnet = subnet_resource_id(self.config, "inspection")
-            if not isinstance(worker_subnet, str) or worker_subnet.casefold() != expected_subnet.casefold():
-                raise DeploymentError("Firewall CA prerequisite record returned a different subnet")
-            subnet = self._arm("GET", worker_subnet, NETWORK_API)
-            if (subnet["id"].casefold() != expected_subnet.casefold()
-                    or subnet["properties"].get("addressPrefix") != self.config["network"]["subnetPrefixes"]["inspection"]):
-                raise DeploymentError("Firewall CA subnet differs from the selected address plan")
-            return dependencies
+            return self._network_dependencies(prior.get("dependencies"))
         if diagnostics is None:
             raise DeploymentError("The verified Firewall CA infrastructure preparation is missing")
         net = self.nw + "/providers/Microsoft.Network"
@@ -647,8 +784,8 @@ class FirewallCa:
         previous_runtime = self._renewal_receipt(image[1], resume=True)
         bootstrap = self._deployment("firewall-ca-bootstrap")
         dependencies = self._prerequisites()
-        if not isinstance(previous_runtime, _FailedRenewal):
-            self._verify_shared_services(dependencies)
+        failed = isinstance(previous_runtime, _FailedRenewal)
+        registry = self._registry_properties(dependencies) if failed else self._verify_shared_services(dependencies)
         reference = self._deployment(INITIAL_REFERENCE)
         if not bootstrap or not reference:
             raise DeploymentError("Initial Firewall CA setup is required before deploying renewal")
@@ -684,8 +821,8 @@ class FirewallCa:
         if rotate:
             probe["portal"] = {"url": "https://" + portal_host + "/api/health",
                                "ip": portal_ip, "subnetPrefix": str(portal_network)}
-        image_ref = f"{bootstrap['registryLoginServer']}/firewall-ca@{image[1]}"
-        if isinstance(previous_runtime, _FailedRenewal):
+        image_ref = f"{registry['loginServer']}/firewall-ca@{image[1]}"
+        if failed:
             if not self._get_group():
                 raise DeploymentError("Cannot resume Firewall CA renewal without the owned service group")
             if not rotate:
@@ -694,15 +831,14 @@ class FirewallCa:
                 dependencies, "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
                 gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes))
             self._verify_shared_services(dependencies)
-            previous_runtime = None  # A failed deployment does not prove that its image is present.
+        reuse = not failed and self._runtime_image_in_use(dependencies, image_ref, registry)
         self._deploy("firewall-ca-probe", "probe.bicep", group=self.nw_group,
                      firewallPolicyId=self.policy_id, firewallIp=firewall_ip,
                      workerRouteTableId=dependencies["workerRouteTableResourceId"],
                      workerNsgId=dependencies["workerNetworkSecurityGroupResourceId"],
                      workerSubnetPrefix=dependencies["workerSubnetPrefix"], probeIp=ip, probeHost=host, probePath=path,
                      portalProbe=portal_probe)
-        known = (previous_runtime, self._deployment("firewall-ca-first-job"))
-        if not any(item and item.get("image") == image_ref for item in known):
+        if not reuse:
             image_ref = self._import(dependencies, *image)
         self._runtime(dependencies, "firewall-ca-renewal", "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
                       gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes)

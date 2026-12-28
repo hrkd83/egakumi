@@ -22,7 +22,7 @@ class WindowsManagementTemplateTests(unittest.TestCase):
         parameters = self.vm["parameters"]
         self.assertEqual(parameters["adminPassword"]["type"].lower(), "securestring")
         vm, = resources(self.vm, "Microsoft.Compute/virtualMachines")
-        self.assertEqual(vm["identity"]["type"], "SystemAssigned")
+        self.assertEqual(parameters["existingUserAssignedIdentities"]["defaultValue"], {})
         self.assertEqual(vm["properties"]["storageProfile"]["osDisk"]["osType"], "Windows")
         self.assertEqual(vm["properties"]["securityProfile"]["securityType"], "TrustedLaunch")
         defaults = {name: definition["defaultValue"] for name, definition in parameters.items()
@@ -46,6 +46,19 @@ class WindowsManagementTemplateTests(unittest.TestCase):
                     self.assertEqual(value["adminPassword"], password)
                 else:
                     self.assertNotIn("adminPassword", value)
+
+    def test_only_reapplication_can_preserve_existing_user_assigned_identities(self):
+        vm, = resources(self.vm, "Microsoft.Compute/virtualMachines")
+        identity = PolicyExpression(vm["identity"], {})
+        path = ("/subscriptions/<AZURE_SUBSCRIPTION_ID>/resourceGroups/rg-shared/"
+                "providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-shared-example")
+        for password, existing in (("SyntheticFixture#2", {}), ("SyntheticFixture#2", {path: {}}),
+                                   ("", {}), ("", {path: {}})):
+            with self.subTest(initial_creation=bool(password), assigned=bool(existing)):
+                actual = identity.evaluate({"adminPassword": password, "existingUserAssignedIdentities": existing})
+                expected = {"type": "SystemAssigned"} if password or not existing else {
+                    "type": "SystemAssigned, UserAssigned", "userAssignedIdentities": existing}
+                self.assertEqual(actual, expected)
 
     def test_vm_has_a_private_nic_entra_login_and_its_windows_monitoring_association(self):
         nic, = resources(self.vm, "Microsoft.Network/networkInterfaces")

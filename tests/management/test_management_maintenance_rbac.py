@@ -98,7 +98,16 @@ class ManagementMaintenanceRbacTests(unittest.TestCase):
         resources = resources.values() if isinstance(resources, dict) else resources
         machine, = [item for item in resources if item['type'] == 'Microsoft.Compute/virtualMachines']
         self.assertEqual(machine['properties']['storageProfile']['osDisk']['osType'], 'Windows')
-        self.assertEqual(machine['identity']['type'], 'SystemAssigned')
+        self.assertEqual(evaluate(self.vm, machine['identity'], {
+            'adminPassword': 'SyntheticFixture#2', 'existingUserAssignedIdentities': {}}), {'type': 'SystemAssigned'})
+        deployments = self.core['resources']
+        deployments = deployments.values() if isinstance(deployments, dict) else deployments
+        module, = [item['properties']['parameters'] for item in deployments
+                   if 'existingUserAssignedIdentities' in item.get('properties', {}).get('parameters', {})]
+        for existing in ({}, {'<MANAGED_IDENTITY_RESOURCE_ID>': {}}):
+            config = {'management': {'existingUserAssignedIdentities': existing} if existing else {}}
+            self.assertEqual(evaluate(self.core, module['existingUserAssignedIdentities']['value'],
+                                      {'configuration': config}), existing)
         extensions = [item['properties'] for item in resources
                       if item['type'] == 'Microsoft.Compute/virtualMachines/extensions']
         login, = [item for item in extensions if item['type'] == 'AADLoginForWindows']

@@ -1,4 +1,5 @@
 """第08章の個別配備、通知の一括切替を合成環境で確認する。"""
+from copy import deepcopy
 import io
 import json
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from deployment import deploy_notification as deploy
 from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS
+from tests.deployment.test_notification_cleanup import NotificationTransport, guid, resource
 from tests.deployment.test_notification_preflight import STEM, REGULAR, job, mail, monitor
 from tests.support.bicep_helpers import compile_bicep
 
@@ -237,7 +239,8 @@ class NotificationDeploymentTests(unittest.TestCase):
         deployment = service + "/providers/Microsoft.Resources/deployments/" + STEM + "-notification-outbox"
         resources = {
             container: {"id": container, "properties": {"publicAccess": "None", "metadata": {"delivery": "live"}}},
-            deployment: {"id": deployment, "properties": {"outputResources": [{"id": container}]}},
+            deployment: {"id": deployment, "properties": {"provisioningState": "Succeeded",
+                                                          "outputResources": [{"id": container}]}},
         }
 
         def read(transport, path, kind):
@@ -245,9 +248,15 @@ class NotificationDeploymentTests(unittest.TestCase):
                 return None
             return resources[path]
 
+        self.ctx.request.return_value = {"statusCode": 200, "body": resources[deployment]}
         with patch.object(deploy.cleanup, "_notification_read", side_effect=read), \
                 patch.object(deploy.cleanup, "_notification_iam"):
             deploy._guard_existing(self.ctx, "live", [])
+            self.ctx.request.assert_called_once_with("GET", deployment, deploy.DEPLOYMENT_API)
+            for state in ("Running", "Failed", "Canceled", "Unknown"):
+                with self.subTest(state=state), patch.dict(resources[deployment]["properties"], provisioningState=state), \
+                        self.assertRaises(deploy.OperationError):
+                    deploy._guard_existing(self.ctx, "live", [])
             for key in ("hasImmutabilityPolicy", "hasLegalHold"):
                 with self.subTest(key=key), patch.dict(resources[container]["properties"], {key: True}), \
                         self.assertRaises(deploy.OperationError):
@@ -309,6 +318,245 @@ class NotificationDeploymentTests(unittest.TestCase):
             with self.assertRaises(deploy.OperationError):
                 deploy._deploy(self.ctx, "workloads", self.inputs, {})
             self.ctx.request.assert_called_once()
+
+    def earlier_registry(self, state="Succeeded"):
+        reply = deepcopy(self.record(state, "earlier", timestamp="2025-10-01T10:00:00Z"))
+        saved = reply["body"]["properties"]["parameters"]
+        saved["registryName"]["value"] = "crsamplehistory"
+        saved["registryServer"]["value"] = "crsamplehistory.azurecr.io"
+        targets = saved["targets"]["value"]
+        for key in ("workspace", "payloadEventHub"):
+            if key in targets:
+                targets[key] += "-previous"
+        return reply
+
+    def live_outbox(self):
+        cfg = self.ctx.config
+        service = deploy.cleanup._rg_id(cfg, "svc")
+        registry = service + "/providers/Microsoft.ContainerRegistry/registries/" + self.plan["registryName"]
+        storage = service + "/providers/Microsoft.Storage/storageAccounts/" + self.plan["storageAccountName"]
+        self.ctx.state["outputs"]["certificateBootstrap"].update(registryId=registry, storageAccountId=storage)
+        container = storage + "/blobServices/default/containers/notification-outbox"
+        role = service + "/providers/Microsoft.Authorization/roleDefinitions/" + guid(service, "notification-outbox")
+        _, scopes, actions, data = deploy.cleanup._notification_roles(cfg, None)["outbox"]
+        assets = {
+            registry: resource(registry, "Microsoft.ContainerRegistry/registries", {
+                "loginServer": self.plan["registryServer"], "publicNetworkAccess": "Disabled",
+                "adminUserEnabled": False, "anonymousPullEnabled": False, "networkRuleBypassAllowedForTasks": False,
+                "networkRuleBypassOptions": "None", "provisioningState": "Succeeded", "creationDate": "2025-01-01T00:00:00Z",
+            }, location=cfg["location"], module="svc"),
+            storage: resource(storage, "Microsoft.Storage/storageAccounts", {
+                "provisioningState": "Succeeded", "publicNetworkAccess": "Disabled",
+                "allowBlobPublicAccess": False, "allowSharedKeyAccess": False,
+            }, location=cfg["location"], module="svc"),
+            container: resource(container, "Microsoft.Storage/storageAccounts/blobServices/containers",
+                                {"publicAccess": "None", "metadata": {"delivery": "live"}}),
+            role: {"id": role, "properties": {"type": "CustomRole", "assignableScopes": scopes,
+                   "roleName": "Notification outbox " + cfg["resourceGroupNames"]["svc"],
+                   "permissions": [{"actions": actions, "dataActions": data}]}},
+        }
+        for name in ("notify", "notify-send", "notify-pull", "mail-pull"):
+            path = deploy.cleanup._notification_identity(cfg, name)
+            subject = guid(name)
+            assets[path] = resource(path, "Microsoft.ManagedIdentity/userAssignedIdentities",
+                                    {"principalId": subject, "clientId": guid(name, "client")},
+                                    location=cfg["location"], module="id")
+            if name in ("notify", "notify-send"):
+                assignment = container + "/providers/Microsoft.Authorization/roleAssignments/" + guid(container, subject, role)
+                assets[assignment] = {"id": assignment, "properties": {"scope": container, "roleDefinitionId": role,
+                                      "principalId": subject, "principalType": "ServicePrincipal"}}
+        self.ctx.transport = NotificationTransport(assets)
+        self.ctx.verify_resource.side_effect = lambda path, *_: self.ctx.transport.resources[path]
+        jobs = active()
+        for key, item in jobs.items():
+            pull = deploy.cleanup._notification_identity(cfg, "notify-pull" if key == "notify" else "mail-pull")
+            item["configuration"]["registries"] = [{"server": self.plan["registryServer"], "identity": pull}]
+            targets = self.plan["targets"]
+            env = {"AZURE_CLIENT_ID": guid("notify" if key == "notify" else "notify-send", "client"),
+                   "NOTIFICATION_PROFILE": self.plan["profile"]}
+            if key == "notify":
+                env.update(NOTIFICATION_TARGETS=json.dumps(targets), NOTIFICATION_WORKSPACE_ID=targets["workspace"],
+                           NOTIFICATION_STEM=STEM, NOTIFICATION_SUBSCRIPTION_ID=cfg["subscriptionId"],
+                           NOTIFICATION_RESOURCE_GROUP=cfg["resourceGroupNames"]["monitor"])
+            else:
+                env.update(NOTIFICATION_PRODUCT_NAME=cfg["productName"], NOTIFICATION_ENVIRONMENT_NAME=cfg["environmentName"],
+                           NOTIFICATION_DOMAIN="alerts.example.com", NOTIFICATION_PORTAL_RESOURCES=json.dumps({
+                               "workspace": targets["workspace"], "payloadEventHub": targets.get("payloadEventHub", ""),
+                               "payloadAppName": targets.get("payloadAppName", ""),
+                               "payloadIndexJobName": targets.get("payloadIndexJobName", "")}))
+            item["template"]["containers"][0]["env"].extend({"name": k, "value": v} for k, v in env.items())
+        return jobs, container, role
+
+    def enable_payload_audit(self):
+        group = deploy.cleanup._rg_id(self.ctx.config, "monitor")
+        service = deploy.cleanup._rg_id(self.ctx.config, "svc")
+        hub = group + "/providers/Microsoft.EventHub/namespaces/evhns-" + STEM + "-audit"
+        environment = "/providers/Microsoft.App/managedEnvironments/cae-" + STEM + "-audit"
+        app_name = "ca-" + STEM + "-audit"
+        job_name = "caj-" + STEM + "-audit-index"
+        self.ctx.config["network"]["subnetPrefixes"]["relay"] = "192.0.2.64/27"
+        self.ctx.state["outputs"]["ingressMonitoringPlan"]["payloadAuditMonitoring"] = {
+            "environmentId": service + environment, "appName": app_name,
+            "indexEnvironmentId": group + environment + "-index", "indexJobName": job_name, "eventHubNamespaceId": hub}
+        self.plan["targets"].update(payloadEnvironment=service + environment, payloadAppName=app_name,
+                                    payloadIndexEnvironment=group + environment + "-index",
+                                    payloadIndexJobName=job_name, payloadEventHub=hub)
+        return service + environment + "-index"
+
+    def test_foundation_checks_audit_scope_and_names_even_if_outputs_agree(self):
+        previous = self.enable_payload_audit()
+        self.assertEqual(deploy._foundation(self.ctx), self.plan)
+        ingress = self.ctx.state["outputs"]["ingressMonitoringPlan"]["payloadAuditMonitoring"]
+        for field, key in (("indexEnvironmentId", "payloadIndexEnvironment"), ("indexJobName", "payloadIndexJobName"),
+                           ("environmentId", "payloadEnvironment"), ("appName", "payloadAppName"),
+                           ("eventHubNamespaceId", "payloadEventHub")):
+            value = previous if field == "indexEnvironmentId" else ingress[field] + "-other"
+            with (self.subTest(field=field), patch.dict(ingress, {field: value}),
+                  patch.dict(self.plan["targets"], {key: value}), self.assertRaises(deploy.OperationError)):
+                deploy._foundation(self.ctx)
+        self.ctx.request.assert_not_called()
+
+    def test_index_history_must_belong_to_same_foundation_and_same_job(self):
+        previous = self.enable_payload_audit()
+        for changed in (False, True):
+            reply = self.earlier_registry() if changed else deepcopy(self.record("Succeeded"))
+            saved = reply["body"]["properties"]["parameters"]["targets"]["value"]
+            saved["payloadIndexEnvironment"] = previous
+            self.ctx.request.return_value = reply
+            _, history = deploy._deployment(self.ctx, "workloads", self.inputs)
+            self.assertTrue(deploy._requires_live_verification(history, self.inputs))
+            for invalid in (previous.replace("<AZURE_SUBSCRIPTION_ID>", "<OTHER_SUBSCRIPTION_ID>"),
+                            previous.replace("-svc/", "-other/"), previous.replace("managedEnvironments", "jobs"),
+                            previous + "-other"):
+                with (self.subTest(changed=changed, scope=invalid), patch.dict(saved, {"payloadIndexEnvironment": invalid}),
+                      self.assertRaises(deploy.OperationError)):
+                    deploy._deployment(self.ctx, "workloads", self.inputs)
+            with patch.dict(saved, {"payloadIndexJobName": "other"}), self.assertRaises(deploy.OperationError):
+                deploy._deployment(self.ctx, "workloads", self.inputs)
+            with self.assertRaises(deploy.OperationError):
+                deploy._deploy(self.ctx, "workloads", self.inputs, {})
+        self.assertTrue(all(c.args[0] == "GET" for c in self.ctx.request.call_args_list))
+
+    def test_changed_index_group_requires_current_jobs_even_with_successful_outbox_history(self):
+        previous = self.enable_payload_audit()
+        history = deepcopy(self.record("Succeeded")["body"]["properties"])
+        history["parameters"]["targets"]["value"]["payloadIndexEnvironment"] = previous
+        delivery = (deploy.cleanup._rg_id(self.ctx.config, "svc") + "/providers/Microsoft.Resources/deployments/"
+                    + STEM + "-notification-outbox")
+        for case in ("valid", "notify", "mail", "watch"):
+            jobs, container, _ = self.live_outbox()
+            self.ctx.request.return_value = {"statusCode": 200, "body": {
+                "id": delivery, "properties": {"provisioningState": "Succeeded", "outputResources": [{"id": container}]}}}
+            with self.subTest(case=case), patch.object(deploy.notification_alerts, "verify_health") as health:
+                if case == "valid":
+                    deploy._guard_existing(self.ctx, "live", [], jobs, history)
+                    health.assert_called_once_with(self.ctx)
+                else:
+                    env = jobs[case]["template"]["containers"][0]["env"]
+                    name = "NOTIFICATION_TARGETS" if case == "notify" else "NOTIFICATION_PORTAL_RESOURCES"
+                    entry = next(item for item in env if item["name"] == name)
+                    change = {"payloadIndexEnvironment": previous} if case == "notify" else {"payloadIndexJobName": "other"}
+                    entry["value"] = json.dumps({**json.loads(entry["value"]), **change})
+                    with self.assertRaises(deploy.OperationError):
+                        deploy._guard_existing(self.ctx, "live", [], jobs, history)
+                    health.assert_not_called()
+                self.assertEqual(self.ctx.transport.mutations(), [])
+
+    def test_plan_reuses_only_verified_live_jobs_and_does_not_date_the_new_registry_from_history(self):
+        self.enable_payload_audit()
+        jobs, container, _ = self.live_outbox()
+        history = self.earlier_registry()
+        self.ctx.request.side_effect = [history, {"statusCode": 404},
+                                        {"statusCode": 200, "body": self.ctx.transport.resources[container]}]
+        with (patch.object(deploy, "_check_executions"), patch.object(deploy, "_template"),
+              patch.object(deploy.notification_preflight, "verify", return_value=(jobs, [])),
+              patch.object(deploy.notification_alerts, "verify_health") as health,
+              patch.object(deploy.notification_alerts, "guard_health_rules", return_value=0),
+              patch.object(deploy.notification_alerts, "plan", return_value=[]),
+              patch.object(deploy.notification_alerts, "summary", return_value={"changes": 0}),
+              patch.object(deploy.notification_network, "plan", return_value=None),
+              patch.object(deploy.notification_image, "ensure", return_value="reuse") as ensure):
+            plan = deploy._runtime(self.ctx, SimpleNamespace(execute=False), "live")
+        self.assertEqual(plan["delivery"], "live")
+        ensure.assert_called_once_with(self.ctx, execute=False, deployed_at=None)
+        health.assert_called_once_with(self.ctx)
+        self.assertEqual(self.ctx.transport.mutations(), [])
+        self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], ["GET", "GET", "GET"])
+
+    def test_missing_outbox_history_requires_live_private_delivery_and_both_dedicated_grants(self):
+        for case in ("live", "missing", "foreign", "read", "paused", "owner", "public", "image", "job", "identity",
+                     "registry", "targets", "queue", "health", "forbidden", "empty"):
+            jobs, container, role = self.live_outbox()
+            resources = self.ctx.transport.resources
+            grant = next(key for key in resources if "/roleAssignments/" in key)
+            storage = resources[container.split("/blobServices/")[0]]
+            job_config = jobs["mail"]["configuration"]
+            app = jobs["mail"]["template"]["containers"][0]
+            if case == "missing":
+                del resources[grant]
+            if case == "foreign":
+                resources[grant]["properties"]["principalId"] = guid("another")
+            if case == "read":
+                resources[role]["properties"]["permissions"][0]["actions"] = []
+            if case == "paused":
+                resources[container]["properties"]["metadata"]["delivery"] = "paused"
+            if case == "owner":
+                storage["tags"]["module"] = "other"
+            if case == "public":
+                storage["properties"]["publicNetworkAccess"] = "Enabled"
+            if case == "image":
+                app["image"] = "example.invalid/notification-worker@" + DIGEST
+            if case == "job":
+                del jobs["watch"]
+            if case == "identity":
+                job_config["registries"][0]["identity"] = deploy.cleanup._notification_identity(self.ctx.config, "notify-pull")
+            if case == "registry":
+                job_config["registries"][0]["server"] = "example.invalid"
+            if case in ("targets", "queue"):
+                name = "NOTIFICATION_PORTAL_RESOURCES" if case == "targets" else "NOTIFICATION_OUTBOX_URL"
+                next(entry for entry in app["env"] if entry["name"] == name)["value"] = "{}"
+            status = {"forbidden": 403, "empty": 200}.get(case, 404)
+            self.ctx.request.return_value = {"statusCode": status, "body": None}
+            failure = deploy.OperationError("unhealthy") if case == "health" else None
+            with self.subTest(case=case), patch.object(deploy.notification_alerts, "verify_health", side_effect=failure):
+                if case == "live":
+                    deploy._guard_existing(self.ctx, "live", [], jobs)
+                else:
+                    with self.assertRaises((deploy.OperationError, deploy.cleanup.CleanupError,
+                                            deploy.notification_preflight.NotificationConflict)):
+                        deploy._guard_existing(self.ctx, "live", [], jobs)
+                self.assertEqual(self.ctx.transport.mutations(), [])
+
+    def test_prior_registry_does_not_allow_other_scopes_or_drift_during_deployment(self):
+        for key in ("workspace", "apim", "registryServer", "tags", "environmentId"):
+            reply = self.earlier_registry()
+            fields = reply["body"]["properties"]["parameters"]
+            if key in fields:
+                fields[key]["value"] = "other"
+            else:
+                fields["targets"]["value"][key] = "other"
+            self.ctx.request.return_value = reply
+            with self.subTest(key=key), self.assertRaises(deploy.OperationError):
+                deploy._deployment(self.ctx, "workloads", self.inputs)
+        for status in ("Running", "Failed", "Canceled"):
+            self.ctx.request.return_value = self.earlier_registry(status)
+            with self.subTest(status=status), self.assertRaises(deploy.OperationError):
+                deploy._deployment(self.ctx, "workloads", self.inputs)
+        old = self.earlier_registry()
+        history = old["body"]["properties"]
+        mismatched = self.earlier_registry()
+        mismatched["body"]["properties"]["correlationId"] = "new"
+        for first, last, expected in ((mismatched, old, ["GET"]), (old, mismatched, ["GET", "PUT", "GET", "GET"]),
+                                      (old, self.record("Succeeded"), ["GET", "PUT", "GET", "GET"])):
+            self.ctx.request.reset_mock()
+            self.ctx.request.side_effect = [first, self.record("Accepted"), old, last]
+            with patch.object(deploy.time, "sleep"):
+                if first is mismatched or last is mismatched:
+                    with self.assertRaises(deploy.OperationError):
+                        deploy._deploy(self.ctx, "workloads", self.inputs, {}, history)
+                else:
+                    deploy._deploy(self.ctx, "workloads", self.inputs, {}, history)
+            self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], expected)
 
     def test_incremental_put_once_waits_for_new_operation(self):
         old = self.record("Succeeded", "old")

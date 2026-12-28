@@ -266,6 +266,7 @@ class DeploymentOutputsTests(unittest.TestCase):
                        "firewall-ca-renewal": firewall_ca._FailedRenewal(saved)}
         with patch.multiple(
             self.ca, _deployment=Mock(side_effect=deployments.get), _get_group=Mock(return_value=True),
+            _registry_properties=Mock(return_value={"loginServer": "registry.example.com"}),
             _verify_shared_services=Mock(), _shared_arguments=Mock(return_value={}), _seed=Mock(),
             _prerequisites=Mock(return_value=dependencies), _verify_initial=Mock(return_value=(trust, None)),
             _live_pin=Mock(), _owned_gateway=Mock(return_value=self.gateway),
@@ -320,7 +321,9 @@ class DeploymentOutputsTests(unittest.TestCase):
         deployments = {"firewall-ca-bootstrap": {"registryLoginServer": "registry.example.com"},
                        "firewall-ca-initial-reference": {"reference": {}}, "firewall-ca-first-job": {"image": self.image}}
         with patch.multiple(
-            self.ca, _deployment=Mock(side_effect=deployments.get), _verify_shared_services=Mock(), _seed=Mock(),
+            self.ca, _deployment=Mock(side_effect=deployments.get), _seed=Mock(),
+            _verify_shared_services=Mock(return_value={"loginServer": "registry.example.com"}),
+            _runtime_image_in_use=Mock(return_value=True),
             _prerequisites=Mock(return_value={"workerNetworkSecurityGroupResourceId": "fixture-nsg",
                                              "workerRouteTableResourceId": "fixture-route",
                                              "workerSubnetPrefix": "203.0.113.0/27"}),
@@ -353,7 +356,7 @@ class DeploymentOutputsTests(unittest.TestCase):
             "apimPrivateIp": "198.51.100.5",
         }
         deployments = {
-            "firewall-ca-bootstrap": {"registryLoginServer": "registry.example.com"},
+            "firewall-ca-bootstrap": {"registryLoginServer": "unrelated.example.com"},
             "firewall-ca-initial-reference": {"reference": {}},
             "firewall-ca-first-job": {"image": self.image},
         }
@@ -371,7 +374,8 @@ class DeploymentOutputsTests(unittest.TestCase):
                         "workerRouteTableResourceId": "fixture-route-table",
                         "workerSubnetPrefix": "203.0.113.0/27",
                     }),
-                    _verify_shared_services=Mock(),
+                    _verify_shared_services=Mock(return_value={"loginServer": "registry.example.com"}),
+                    _runtime_image_in_use=Mock(return_value=True),
                     _seed=Mock(),
                     _verify_initial=Mock(return_value=({"auditEnabled": enabled}, None)),
                     _live_pin=Mock(),
@@ -382,6 +386,7 @@ class DeploymentOutputsTests(unittest.TestCase):
                     _runtime=runtime,
                 ):
                     self.ca.deploy_renewal(tuple(self.image.split("@", 1)), {"gatewayPlan": plan})
+                    self.assertEqual(runtime.call_args.args[3], self.image)
 
                 self.assertEqual(runtime.call_args.kwargs["probe"], {
                     "url": f"https://{host}{path}",
@@ -389,6 +394,189 @@ class DeploymentOutputsTests(unittest.TestCase):
                     "subnetPrefix": self.ca.config["network"]["subnetPrefixes"][role],
                     "expectedBody": expected_body,
                 })
+
+
+class CurrentResourcesTests(unittest.TestCase):
+    """Synthetic ARM responses for the resources declared by the CA modules."""
+
+    def setUp(self):
+        self.resources = {}
+        config = {
+            "subscriptionId": "<AZURE_SUBSCRIPTION_ID>", "resourceStem": "dev-example",
+            "resourceGroupNames": {k: "rg-dev-example-" + k for k in ("svc", "id", "nw", "monitor")},
+            "location": "example", "productName": "example", "environmentName": "dev",
+            "network": {"subnetPrefixes": {"inspection": "192.0.2.0/27", "pep": "198.51.100.0/27"}},
+        }
+        self.ca = FirewallCa(config, Mock(), Mock(), Path("infra"), Mock(), Mock())
+        self.ca.arm.request.side_effect = self.read
+        self.ids = self.ca._shared_ids()
+        server = self.ids["certificateRegistryId"].rsplit("/", 1)[1] + ".azurecr.io"
+        self.registry = {"loginServer": server, "creationDate": "2024-01-01T00:00:00Z",
+                         "publicNetworkAccess": "Disabled", "adminUserEnabled": False, "anonymousPullEnabled": False,
+                         "networkRuleBypassAllowedForTasks": False, "networkRuleBypassOptions": "None"}
+        self.image = self.registry["loginServer"] + "/firewall-ca@sha256:" + "e" * 64
+
+    def read(self, method, path, *, body=None):
+        self.assertEqual(method, "GET")
+        self.assertIsNone(body)
+        return self.resources[path.split("?")[0]]
+
+    def resource(self, identifier, module, **props):
+        item = {"id": identifier, "type": identifier.split("/providers/")[1].rsplit("/", 1)[0],
+                "location": "example", "tags": {**self.ca.tags, "module": module},
+                "properties": {"provisioningState": "Succeeded", **props}}
+        self.resources[identifier] = {"statusCode": 200, "body": item}
+        return item
+
+    def network(self):
+        ca, config = self.ca, self.ca.config
+        net = ca.nw + "/providers/Microsoft.Network/"
+        subnet = subnet_resource_id(config, "inspection")
+        pep = subnet_resource_id(config, "pep")
+        self.resource(subnet.rsplit("/subnets/", 1)[0], "nw")
+        self.resource(net + "privateDnsZones/privatelink.vaultcore.azure.net", "nw")["location"] = "global"
+        route = self.resource(net + "routeTables/rt-dev-example-inspection", "nw")
+        group = self.resource(net + "networkSecurityGroups/nsg-dev-example-inspection", "nw")
+        self.resource(subnet, "nw", addressPrefix=config["network"]["subnetPrefixes"]["inspection"],
+                      routeTable={"id": route["id"]}, networkSecurityGroup={"id": group["id"]})
+        self.resource(pep, "nw", addressPrefix=config["network"]["subnetPrefixes"]["pep"])
+        for suffix, kind, target in (("acr", "registry", "certificateRegistryId"),
+                                     ("certificate-blob", "blob", "certificateStorageAccountId")):
+            self.resource(net + "privateEndpoints/pep-dev-example-" + suffix, "nw", subnet={"id": pep},
+                          privateLinkServiceConnections=[{"properties": {
+                              "privateLinkServiceId": self.ids[target], "groupIds": [kind],
+                              "privateLinkServiceConnectionState": {"status": "Approved"},
+                          }}])
+        self.resource(self.ids["certificateRegistryId"], "svc", **self.registry)
+        self.resource(self.ids["certificateStorageAccountId"], "svc", publicNetworkAccess="Disabled",
+                      allowSharedKeyAccess=False, allowBlobPublicAccess=False, supportsHttpsTrafficOnly=True,
+                      networkAcls={"bypass": "None"})
+        self.resource(self.ids["logAnalyticsResourceId"], "monitor")
+        self.resource(self.ids["imagePullIdentityId"], "id", principalId="<PULL_IDENTITY_PRINCIPAL>")
+        recorded = {"workerSubnetResourceId": subnet, "certificateRegistryId": "unrelated",
+                    "logAnalyticsResourceId": "unrelated", "registryPrivateEndpointResourceId": "unrelated"}
+        self.ca._deployment = Mock(return_value={"dependencies": recorded})
+        return recorded
+
+    def test_rebuilds_owned_dependencies_without_changing_the_receipt(self):
+        recorded = self.network()
+        dependencies = self.ca._prerequisites()
+        self.assertEqual(self.ca._verify_shared_services(dependencies)["loginServer"], self.registry["loginServer"])
+        self.assertEqual(dependencies["logAnalyticsResourceId"], self.ids["logAnalyticsResourceId"])
+        self.assertEqual(recorded["certificateRegistryId"], "unrelated")
+        self.assertIn(dependencies["registryPrivateEndpointResourceId"], self.resources)
+        self.ca.run.assert_not_called()
+
+    def test_mismatched_subnet_or_private_service_is_rejected(self):
+        recorded = self.network()
+        with patch.dict(recorded, workerSubnetResourceId="another"), self.assertRaises(DeploymentError):
+            self.ca._prerequisites()
+        pe = self.ca.nw + "/providers/Microsoft.Network/privateEndpoints/pep-dev-example-acr"
+        props = self.resources[pe]["body"]["properties"]
+        link = props["privateLinkServiceConnections"][0]["properties"]
+        for values in ({"privateLinkServiceId": "unrelated"}, {"groupIds": ["blob"]},
+                       {"privateLinkServiceConnectionState": {"status": "Pending"}}):
+            with self.subTest(values=values), patch.dict(link, values), self.assertRaises(DeploymentError):
+                self.ca._prerequisites()
+        with patch.dict(props, subnet={"id": "another"}), self.assertRaises(DeploymentError):
+            self.ca._prerequisites()
+
+    def test_shared_resources_must_belong_to_the_configured_environment(self):
+        self.network()
+        for key, identifier in self.ids.items():
+            item = self.resources[identifier]["body"]
+            for field in ("id", "location", "tags", "type"):
+                with self.subTest(key=key, field=field), patch.dict(item, {field: "other"}), self.assertRaises(DeploymentError):
+                    self.ca._verify_shared_services(self.ids)
+        self.ca.run.assert_not_called()
+
+    def jobs(self):
+        svc = self.ca.group_id + "/providers/Microsoft.App/"
+        pull = self.ids["imagePullIdentityId"]
+        for kind in ("scheduler", "issuer", "applier"):
+            runner = self.ca.id_group_id + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-dev-example-ca-" + kind
+            job_id = svc + "jobs/caj-dev-example-ca-" + kind
+            container = {"name": "worker", "image": self.image, "args": ["-B", "/app/firewall_ca_worker.py", kind]}
+            job = self.resource(job_id, "svc", environmentId=svc + "managedEnvironments/cae-dev-example-firewall-ca",
+                                configuration={"triggerType": "Schedule", "registries": [
+                                    {"server": self.registry["loginServer"], "identity": pull}]},
+                                template={"containers": [container]})
+            job["identity"] = {"userAssignedIdentities": {runner: {}, pull: {}}}
+            row = {"id": job_id + "/executions/test-run", "properties": {
+                "status": "Succeeded", "startTime": "2024-01-02T00:00:00Z",
+                "template": {"containers": [dict(container)]},
+            }}
+            self.resources[job_id + "/executions"] = {"statusCode": 200, "body": {"value": [row]}}
+        return job, row
+
+    def reuse(self):
+        return self.ca._runtime_image_in_use(self.ids, self.image, self.registry)
+
+    def test_reuse_requires_all_three_jobs_and_executions_in_the_current_registry_generation(self):
+        job, row = self.jobs()
+        self.assertTrue(self.reuse())
+        with patch.dict(row["properties"], startTime="2023-01-01T00:00:00Z"):
+            self.assertFalse(self.reuse())
+        with patch.dict(row["properties"], status="Failed"):
+            self.assertFalse(self.reuse())
+        for obj in (job, row):
+            with patch.dict(obj["properties"]["template"]["containers"][0], image="other"):
+                self.assertFalse(self.reuse())
+        with patch.dict(row, id="unrelated"), self.assertRaises(DeploymentError):
+            self.reuse()
+        with patch.dict(self.registry, creationDate="invalid"), self.assertRaises(DeploymentError):
+            self.reuse()
+
+    def test_job_readback_must_identify_the_owned_pull_and_execution_identities(self):
+        job, _ = self.jobs()
+        registration = job["properties"]["configuration"]["registries"][0]
+        for obj, values in ((registration, {"identity": "other"}), (registration, {"server": "other.example.com"}),
+                            (job, {"identity": {}}), (job["properties"], {"environmentId": "other"}),
+                            (job["tags"], {"purpose": "unrelated"})):
+            with self.subTest(values=values), patch.dict(obj, values), self.assertRaises(DeploymentError):
+                self.reuse()
+
+    def test_execution_detail_is_checked_when_the_list_omits_the_image(self):
+        _, row = self.jobs()
+        item = {"id": row["id"], "properties": dict(row["properties"])}
+        self.resources[item["id"]] = {"statusCode": 200, "body": item}
+        row["properties"].pop("template")
+        self.assertTrue(self.reuse())
+        with patch.dict(item, id="another"), self.assertRaises(DeploymentError):
+            self.reuse()
+
+    def test_current_registry_and_real_jobs_determine_import_even_with_matching_deployment_image(self):
+        self.network()
+        _, row = self.jobs()
+        ca = self.ca
+        ca.config["network"]["subnetPrefixes"]["apim"] = "198.51.100.0/27"
+        plan = {"apimHostName": "apim.example.com", "apimPrivateIp": "198.51.100.5"}
+        self.resource(ca.firewall_id, "nw", ipConfigurations=[{"properties": {"privateIPAddress": "192.0.2.4"}}])
+        self.resource(ca.policy_id, "nw")
+        deployments = {
+            ca.stem + "-firewall-ca-prerequisites": ca._deployment.return_value,
+            "firewall-ca-bootstrap": {"registryLoginServer": "unrelated.example.com"},
+            "firewall-ca-initial-reference": {"reference": {}},
+            "firewall-ca-first-job": {"image": self.image},
+            "firewall-ca-renewal": {"image": self.image},
+        }
+        ca._deployment.side_effect = lambda name, **kwargs: deployments[name]
+        for status, imports in (("Succeeded", 0), ("Failed", 1)):
+            with self.subTest(status=status), patch.dict(row["properties"], status=status), patch.multiple(
+                ca, _seed=Mock(), _verify_initial=Mock(return_value=({"auditEnabled": False}, None)),
+                _live_pin=Mock(), _deploy=Mock(), _import=Mock(return_value=self.image), _runtime=Mock(),
+            ):
+                ca.deploy_renewal(("source", self.image.split("@")[1]), {"gatewayPlan": plan})
+                self.assertEqual(ca._import.call_count, imports)
+                self.assertEqual(ca._runtime.call_args.args[3], self.image)
+
+    def test_first_deployment_and_unreadable_job_are_distinct(self):
+        job, _ = self.jobs()
+        self.resources[job["id"]] = {"statusCode": 404, "body": {"error": {"code": "ResourceNotFound"}}}
+        self.assertFalse(self.reuse())
+        self.resources[job["id"]] = {"statusCode": 403}
+        with self.assertRaises(DeploymentError):
+            self.reuse()
 
 
 class RehearsalDeploymentTests(unittest.TestCase):

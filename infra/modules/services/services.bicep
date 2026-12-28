@@ -165,6 +165,7 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
     publicIpAddressId: apimManagementPublicIpId
     publicNetworkAccess: 'Enabled'
     developerPortalStatus: 'Disabled'
+    legacyPortalStatus: 'Disabled'
     // 他用途の既存domainはowned GETから保持し、旧gRPC専用domainは後処理で照合して撤去します。
     // https://learn.microsoft.com/azure/azure-resource-manager/templates/deployment-modes#incremental-mode
     hostnameConfigurations: existingApimHostnameConfigurations[?names.apim] ?? []

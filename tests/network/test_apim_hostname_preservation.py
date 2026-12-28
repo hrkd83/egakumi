@@ -240,6 +240,7 @@ class ApimHostnameBicepTests(unittest.TestCase):
         self.assertIn("sku", apim)
         self.assertIn("virtualNetworkConfiguration", apim["properties"])
         self.assertEqual(apim["properties"]["developerPortalStatus"], "Disabled")
+        self.assertEqual(apim["properties"]["legacyPortalStatus"], "Disabled")
         self.assertFalse(any(resource["type"].startswith("Microsoft.ApiManagement/service/apis")
                              or resource["type"] == "Microsoft.ApiManagement/service/policies"
                              for resource in nested_resources))

@@ -108,7 +108,8 @@ def existing_workspace_link(config: dict, transport) -> str:
 def desired_dcr(config: dict) -> dict:
     """Bicepと同じJSON正本から、Workspace専用変換の定義を作る。"""
     ids = resource_ids(config)
-    tags = resource_tags(config, "monitor", deployment="script")
+    # 変換規則は監視モジュールが所有する。リンクの確認時にも同じ配備タグを使う。
+    tags = resource_tags(config, "monitor")
     return {"location": config["location"], "kind": "WorkspaceTransforms", "tags": tags, "properties": {
         "dataSources": {}, "destinations": {"logAnalytics": [{"name": "law-core", "workspaceResourceId": ids["workspace"]}]},
         "dataFlows": [{"streams": ["Microsoft-Table-" + table], "destinations": ["law-core"], "transformKql": query}

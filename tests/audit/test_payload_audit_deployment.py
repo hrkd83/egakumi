@@ -103,7 +103,8 @@ class PayloadDefinitionTests(unittest.TestCase):
                     startup_check="true")
                 self.assertIn("/" + name + ":build-", script)
                 self.assertNotIn("inspection_mock.py", script)
-                subprocess.run(["bash", "-n"], input=script, text=True, check=True, capture_output=True)
+                # Windows のテキストモードで LF が CRLF に変換されるのを防ぐ。
+                subprocess.run(["bash", "-n"], input=script.encode("utf-8"), check=True, capture_output=True)
 
 
 class CaptureWorkflowTests(unittest.TestCase):

@@ -13,7 +13,7 @@ from uuid import UUID
 
 sys.dont_write_bytecode = True
 
-from firewall_ca_shared import BlobState, SharedStateError, STORAGE_API, STORAGE_AUDIENCE, authorization
+from firewall_ca_shared import BlobState, SharedStateError, SharedStateSizeError, STORAGE_API, STORAGE_AUDIENCE, authorization
 from delivery import health_signal, locked, plan, publish, validate_queue
 import mailer
 import activity
@@ -276,7 +276,9 @@ if __name__ == "__main__":
         os.environ.get("NOTIFICATION_MODE"), "notification-worker")
     try:
         run(os.environ)
-    except Exception:
+    except Exception as error:
+        if isinstance(error, SharedStateSizeError):
+            print(job + ":size-limit", flush=True)
         print(job + ":failed", flush=True)
         raise SystemExit(1) from None
     print(job + ":healthy", flush=True)
