@@ -22,7 +22,7 @@ REST = POLICIES / "api-templates/rest/rest.xml"
 MODE = "X-PII-Masking"
 
 
-CSHARP = r'''
+CONTEXT = r'''
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -66,6 +66,10 @@ public static class Extensions {
         return variables.TryGetValue(key, out var value) && value is T ? (T)value : fallback;
     }
 }
+'''
+
+
+CSHARP = CONTEXT + r'''
 public static class InferenceMaskingFixture {
     public static int Control(Context context) { __CONTROL__ }
     public static JObject Prepare(Context context) { __PREPARE__ }
@@ -175,6 +179,25 @@ public static class InferenceMaskingFixture {
 '''
 
 
+VALIDATION_ADAPTER = CONTEXT + r'''
+public static class InferenceMaskingFixture {
+    static string RequestBody(Context context) { __REQUEST__ }
+    static string Reply(Context context) { __REPLY__ }
+
+    public static string Run(string cases) {
+        var sample = JObject.Parse(cases);
+        var context = new Context();
+        context.Variables["gatewayPiiMaskSpanRequest"] = sample["request"].ToString(Formatting.None);
+        context.Variables["gatewayPiiMaskSpanResponse"] = new Response {
+            StatusCode = 200, Body = new Body { Data = sample["response"].ToString(Formatting.None) }
+        };
+        return new JObject(new JProperty("request", JObject.Parse(RequestBody(context))),
+                           new JProperty("reply", JObject.Parse(Reply(context)))).ToString(Formatting.None);
+    }
+}
+'''
+
+
 def run_fixture(source, cases):
     with tempfile.TemporaryDirectory(prefix="core-inference-pii-") as directory:
         path = Path(directory)
@@ -270,11 +293,9 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertIsNotNone(invalid_output)
 
     def test_isolated_validation_exercises_production_extraction_and_receipts_at_separate_scopes(self):
-        from validation.pii.exercise import fixture_rows
         from validation.pii.policy import CONSUMPTION_POLICY_BYTES, LANGUAGE_AUDIENCE, masking_api_policy, masking_policy
-        keep = {tag for tag, case in fixture_rows().items() if not case["mask"]}
         api = masking_api_policy()
-        operation = masking_policy("fixture-language", keep=keep)
+        operation = masking_policy("fixture-language")
         for source in (api, operation):
             self.assertLessEqual(len(source.encode()), CONSUMPTION_POLICY_BYTES)
         extraction = ET.fromstring(api)
@@ -285,7 +306,83 @@ class InferencePiiMaskingTests(unittest.TestCase):
         self.assertNotIn("core-credential-broker-secret", operation)
         send = request.find(".//send-request")
         self.assertEqual(send.find("./authentication-managed-identity").get("resource"), LANGUAGE_AUDIENCE)
-        self.assertTrue(send.findtext("./set-url").endswith("/language/:analyze-text?api-version=2025-11-01"))
+        self.assertTrue(send.findtext("./set-url").endswith("/language/:analyze-text?api-version=2026-05-01"))
+
+    def test_inference_table_and_resume_require_the_broker_policy(self):
+        from validation.pii.exercise import VerificationError, fixture_rows, pii_rules, verification_report
+
+        cases = fixture_rows()
+        self.assertEqual(195, len(cases))
+        self.assertEqual({key for key, row in cases.items() if not row["mask"]}, pii_rules.PRESERVED)
+        self.assertEqual(17, len(pii_rules.PRESERVED))
+        for tag in ("Date", "Age", "DateOfBirth", "IPAddress", "ExpirationDate"):
+            self.assertFalse(cases[tag]["mask"])
+        for tag in ("PhoneNumber", "BankAccountNumber"):
+            self.assertTrue(cases[tag]["mask"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results.json"
+            report = verification_report(path, cases)
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual(report, verification_report(path, cases))
+            for field in ("currentApi", "modelVersion", "policy"):
+                with self.subTest(field=field):
+                    path.write_text(json.dumps({**report, field: "other"}), encoding="utf-8")
+                    with self.assertRaises(VerificationError):
+                        verification_report(path, cases)
+            del report["policy"]
+            path.write_text(json.dumps(report), encoding="utf-8")
+            with self.assertRaises(VerificationError):
+                verification_report(path, cases)
+
+    def test_verification_matches_category_or_type_only_at_the_expected_target(self):
+        from validation.pii.exercise import detection_status
+
+        case = {"text": "🍎 24", "target": "24"}
+        entities = [{"offset": 0, "length": 2, "category": "Person"},
+                    {"offset": 3, "length": 2, "category": "Numeric", "type": "Age"}]
+        self.assertEqual("expected_tag_detected", detection_status("Age", case, entities))
+        self.assertEqual("expected_tag_detected", detection_status("Numeric", case, entities))
+        self.assertEqual("different_tag_on_target", detection_status("Person", case, entities))
+
+    @unittest.skipUnless(PWSH, "PowerShell with bundled Newtonsoft.Json is required")
+    def test_validation_adapter_matches_broker_parameters_and_masks_returned_entities(self):
+        from validation.pii.exercise import expected_mask
+        from validation.pii.policy import masking_policy, pii_rules
+
+        operation = ET.fromstring(masking_policy("fixture-language"))
+        request = operation.findtext(".//send-request/set-body").strip()
+        reply = operation.find(".//set-variable[@name='gatewayPiiMaskSpanReply']").get("value").strip()
+        source = VALIDATION_ADAPTER.replace("__REQUEST__", request[2:-1]).replace("__REPLY__", reply[2:-1])
+        text = "ABCDEFGHIJKLMNOP"
+        tags = [
+            {"category": "Age"}, {"category": "PersonType"}, {"category": "Quantity"},
+            {"category": "DateTime", "type": "DateOfBirth"}, {"category": "Date"},
+            {"category": "DateOfBirth"}, {"category": "ExpirationDate"}, {"category": "IPAddress"},
+            {"category": "Numeric", "type": "Age"}, {"category": "Numeric", "type": "Quantity"},
+            {"category": "Numeric", "type": "Number"},
+            {"category": "Numeric"}, {"category": "Numeric", "type": "BankAccountNumber"},
+            {"category": "Numeric", "type": "Unknown"}, {"category": "Unlisted", "type": "Age"},
+            {"category": "PhoneNumber", "confidenceScore": 0.4},
+        ]
+        entities = [{**tag, "offset": index, "length": 1} for index, tag in enumerate(tags)]
+        # 重なった保持範囲をマスク対象から差し引かない。
+        entities.append({"category": "Email", "offset": 1, "length": 2})
+        docs = [{"id": "0", "language": "en", "text": text}]
+        result = run_fixture(source, {
+            "request": {"schemaVersion": 1, "documents": docs},
+            "response": {"kind": "PiiEntityRecognitionResults", "results": {
+                "modelVersion": pii_rules.MODEL_VERSION, "errors": [],
+                "documents": [{"id": "0", "warnings": [], "entities": entities}],
+            }},
+        })
+        self.assertEqual(result["request"], {
+            "kind": "PiiEntityRecognition", "analysisInput": {"documents": docs}, "parameters": pii_rules.PARAMETERS,
+        })
+        self.assertEqual({"loggingOptOut", "modelVersion", "stringIndexType"}, set(result["request"]["parameters"]))
+        spans = [{"offset": index, "length": 1} for index in range(11, len(text))]
+        spans.append({"offset": 1, "length": 2})
+        self.assertEqual({"schemaVersion": 1, "documents": [{"id": "0", "spans": spans}]}, result["reply"])
+        self.assertEqual("A**DEFGHIJK" + "*" * 5, expected_mask(text, entities))
 
     def test_masking_output_avoids_linq_grouping_type_rejected_by_apim(self):
         # Azure rejected the IGrouping returned from GroupBy during policy publication.

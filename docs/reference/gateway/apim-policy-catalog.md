@@ -136,7 +136,9 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 | `false` | 通常の認証・認可を通過した後、モデル入力と Web 検索の双方でマスキングを省略する。PII 用の検査記録も作らない。購読キーと Entra Bearer のどちらでも指定できる。 |
 | 空、不正値、複数値 | 400を返す。 |
 
-Broker は保持する14カテゴリを判定し、それ以外の検出範囲を返す。範囲が重なる場合は、重なった部分もマスクする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
+推論入力では、Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使う。Broker は応答の `category` と `type` からマスク範囲を決める。公式の195カテゴリのうち17カテゴリと、`PersonType`、`Quantity`、`DateTime` を保持する。`Numeric` は `type` が `Age`、`Quantity`、`Number` の場合だけ保持する。保持範囲とマスク範囲が重なる箇所はマスクする。 [推論時の検出条件とマスキング一覧](pii-masking-categories.md)
+
+`X-PII-Masking: true` でも、保持対象と判定された人名、生年月日、年齢、IP アドレスなどがそのままモデルに渡る場合がある。変更後の保持条件での実環境の受入試験は未実施。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の検出設定を使う。
 
 マスキングモードでは、JSON から会話本文、指示、ツール結果や引数、定義の説明など既知のテキスト欄を抽出して検査する。抽出対象外のプロトコル項目や拡張項目、画像・ファイル・音声の項目はPIIマスキングの対象外とする。Codex の `agent_message` 内では `input_text` のテキストを検査し、`encrypted_content` は復号せず値を保持する。暗号化された値の平文はこの Gateway の検査範囲外となる。
 

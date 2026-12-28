@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import json
 from threading import Event
 from types import SimpleNamespace
+import unittest
 from unittest.mock import Mock, patch
 
 import httpx
@@ -12,8 +13,9 @@ from fastapi.testclient import TestClient
 
 from credential_broker.app import create_app
 from credential_broker.pii_backend import CosmosReceipts, PiiBackend
-from credential_broker.pii_language import LanguageDetector, MODEL_VERSION, POLICY
+from credential_broker.pii_language import LanguageDetector, mask_ranges
 from credential_broker.pii_reuse import InspectionBudget, PiiReuse
+from credential_broker.pii_rules import MODEL_VERSION, POLICY
 from credential_broker.pii_stream import SpanResponse
 from _broker_support import BrokerTestCase, KEY
 
@@ -34,10 +36,15 @@ class AzureDouble:
             self.rows[(row["id"], row["pk"])] = row
 
     def language(self, request):
+        assert str(request.url) == "https://example.com/language/:analyze-text?api-version=2026-05-01"
         assert request.headers["Authorization"].startswith("Bearer ")
         body = json.loads(request.content)
-        assert body["parameters"] == {"loggingOptOut": True, "modelVersion": MODEL_VERSION,
-                                      "stringIndexType": "Utf16CodeUnit"}
+        assert body["kind"] == "PiiEntityRecognition"
+        assert body["parameters"] == {
+            "loggingOptOut": True,
+            "modelVersion": "2026-05-01",
+            "stringIndexType": "Utf16CodeUnit",
+        }
         docs = body["analysisInput"]["documents"]
         assert 0 < len(docs) <= 5
         rows = []
@@ -47,6 +54,47 @@ class AzureDouble:
                 {"offset": 2, "length": 1, "category": "Email"}] if doc["text"].startswith("😀") else []})
         return httpx.Response(200, json={"kind": "PiiEntityRecognitionResults",
             "results": {"modelVersion": MODEL_VERSION, "errors": [], "documents": rows[::-1]}})
+
+
+class LanguageMaskTests(unittest.TestCase):
+    def spans(self, text, entities):
+        reply = {"kind": "PiiEntityRecognitionResults", "results": {
+            "modelVersion": MODEL_VERSION, "errors": [], "documents": [
+                {"id": "0", "warnings": [], "entities": entities}]}}
+        return mask_ranges(reply, [("en", text)])[0]
+
+    def test_preserves_selected_categories_and_generic_quantities(self):
+        for tag in ("Person", "Organization", "JPMyNumberCorporate", "Age", "City", "State",
+                    "GPE", "Location", "Airport", "URL", "SWIFTCode", "ABARoutingNumber", "SortCode",
+                    "Date", "DateOfBirth", "ExpirationDate", "IPAddress", "PersonType", "DateTime", "Quantity"):
+            with self.subTest(category=tag):
+                entity = {"category": tag, "confidenceScore": 1.0, "offset": 0, "length": 6}
+                self.assertEqual([], self.spans("sample", [entity]))
+
+        for category, kind in (
+                ("DateTime", "Date"), ("DateTime", "DateAndTime"), ("DateTime", "DateOfBirth"),
+                ("DateTime", "ExpirationDate"), ("Quantity", "Age"), ("Quantity", "Number"),
+                ("Numeric", "Age"), ("Numeric", "Quantity"), ("Numeric", "Number")):
+            with self.subTest(category=category, kind=kind):
+                entity = {"category": category, "type": kind, "offset": 0, "length": 4}
+                self.assertEqual([], self.spans("1234", [entity]))
+
+    def test_masks_returned_sensitive_ranges_without_a_score_threshold(self):
+        for category, kind in (
+                ("PhoneNumber", "PhoneNumber"), ("Email", "Email"), ("Address", "Address"),
+                ("BankAccountNumber", "BankAccountNumber"), ("DriversLicenseNumber", "DriversLicenseNumber"),
+                ("JPMyNumberPersonal", "JPMyNumberPersonal"), ("Numeric", "BankAccountNumber"),
+                ("Numeric", "Unknown"), ("Numeric", None), ("Unknown", "Age"), (None, None)):
+            with self.subTest(category=category, kind=kind):
+                entity = {"category": category, "type": kind, "offset": 0, "length": 4,
+                          "confidenceScore": 0.1}
+                self.assertEqual([[0, 4]], self.spans("1234", [entity]))
+
+    def test_overlapping_job_title_cannot_expose_an_email_address(self):
+        email = "editor@example.com"
+        entities = [{"category": "PersonType", "offset": 0, "length": 6},
+                    {"category": "Email", "offset": 0, "length": len(email)}]
+        self.assertEqual([[0, len(email)]], self.spans(email, entities))
 
 
 class PiiBackendTests(BrokerTestCase):
@@ -213,7 +261,9 @@ class PiiBackendTests(BrokerTestCase):
             for change, expected in [
                 ({"warnings": [{"code": "DocumentTruncated"}]}, 413),
                 ({"warnings": [{"code": "other"}]}, 502), ({"id": "2"}, 502),
-                ({"entities": [{"category": "Person", "offset": 0, "length": 90}]}, 502)]:
+                ({"entities": [{"category": "Person", "offset": 0, "length": 90}]}, 502),
+                ({"entities": [{"category": "PersonType", "offset": -1, "length": 1}]}, 502),
+                ({"entities": [{"category": "Numeric", "type": "Age", "offset": 2, "length": 3}]}, 502)]:
                 def reply(request):
                     data = json.loads(json.dumps(base))
                     data["results"]["documents"][0].update(change)
