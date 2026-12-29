@@ -44,7 +44,9 @@ from deployment.helpers.apim_authentication import (
     validate_common_authentication_policy, validate_common_named_value, merge_common_authentication_policy,
     read_managed_entra_authentication, transition_common_authentication_policy, ENTRA_OPEN_PRODUCT_ID,
 )
-from deployment.helpers.apim_common_authentication import AUTHENTICATION_FRAGMENT_IDS
+from deployment.helpers.apim_common_authentication import (
+    AUTHENTICATION_FRAGMENT_IDS, COMMON_AUTHENTICATION_FRAGMENT_ID, render_common_authentication_fragment,
+)
 from deployment.helpers import ingress
 from deployment.helpers import credential_login
 from deployment.helpers.credential_pools import physical_providers, resource_names
@@ -278,6 +280,39 @@ def _authentication_fragment_source(source):
     return result
 
 
+# 公開済み 8dbcbed5 の共通認証フラグメント全文の XML 構造。移行前の読取りにだけ使用する。
+_PRE_RELAY_AUTHENTICATION = {
+    "bc7669f5ae4cc76ea84be5f610e4bc4563f89ed717500906019475b3122de091": False,
+    "ffc85b3b9c7e4a90354bed9706196eb1ae4b4ee4748e6819bc9bf0f4a47ff95e": True,
+}
+
+
+def _previous_authentication_scope(fragments):
+    """既知の旧版だけを、同じ Entra 有効状態の現行配置と照合する。元の XML は保持する。"""
+    name = COMMON_AUTHENTICATION_FRAGMENT_ID
+    if name not in fragments:
+        return fragments
+    digest = entra_publication._policy_digest(entra_publication._xml(fragments[name], fragment=True))
+    if digest not in _PRE_RELAY_AUTHENTICATION:
+        return fragments
+    current = render_common_authentication_fragment(entra_enabled=_PRE_RELAY_AUTHENTICATION[digest])
+    return {**fragments, name: current}
+
+
+def _previous_publication_manifest(source, apim_id, names, global_policy):
+    """配置検査用の写しと、Azure での全文・ETag 照合に使う未編集の旧生成元を分ける。"""
+    fragments = _authentication_fragment_source(source)
+    reviewed = _previous_authentication_scope(fragments)
+    scope = None
+    if reviewed is not fragments:
+        suffix = "/policyFragments/" + COMMON_AUTHENTICATION_FRAGMENT_ID
+        policies = [{**entry, "value": reviewed[COMMON_AUTHENTICATION_FRAGMENT_ID]}
+                    if entry.get("suffix") == suffix else entry for entry in source["policies"]]
+        scope = entra_publication.source_manifest({**source, "policies": policies}, apim_id, names, global_policy)
+    original = entra_publication.source_manifest(source, apim_id, names, global_policy, scope_manifest=scope)
+    return original, scope
+
+
 def _read_authentication_fragments(xml, apim_id, transport):
     """実Globalが呼ぶ認証部品をraw XMLで取得する。IDだけを検証済み本文の代わりにしない。"""
     result = {}
@@ -316,8 +351,9 @@ def checkpoint_authentication(saved, plan):
             raise ValueError("The protected authentication NamedValue expectations are inconsistent")
     elif observed != {}:
         raise ValueError("The disabled authentication source must not declare Entra NamedValues")
+    prior = _previous_authentication_scope(_authentication_fragment_source(saved["source"]))
     parsed = read_managed_entra_authentication(saved["globalPolicy"], plan.get("credentialLogin"), expected_entra=entra,
-                                              fragments=_authentication_fragment_source(saved["source"]))
+                                              fragments=prior)
     if (parsed or {"enabled": False}) != entra:
         raise ValueError("The protected global authentication source is inconsistent")
     names = {entry.get("name") for entry in saved["source"].get("apis", []) if isinstance(entry, dict)}
@@ -1033,11 +1069,12 @@ def verify_common_authentication(plan, transport):
         merged, changed = merge_common_authentication_policy(None, plan.get("credentialLogin"),
                                                             entra=plan.get("entraAuthentication"))
     else:
+        reviewed = _previous_authentication_scope(fragments)
         prior_entra = read_managed_entra_authentication(current_xml, plan.get("credentialLogin"),
-                                                       expected_entra=plan.get("previousEntraAuthentication"), fragments=fragments)
+                                                       expected_entra=plan.get("previousEntraAuthentication"), fragments=reviewed)
         merged, changed = transition_common_authentication_policy(current_xml, plan.get("credentialLogin"),
                                                                   previous_entra=prior_entra, entra=plan.get("entraAuthentication"),
-                                                                  previous_fragments=fragments)
+                                                                  previous_fragments=reviewed)
     headers = {"If-None-Match": "*"} if missing else ({"If-Match": _etag(response)} if changed else {})
     for name, expected in plan["commonAuthentication"].items():
         response = transport.request("GET", plan["apimId"] + "/namedValues/" + name + "?api-version=" + APIM_API)
@@ -1540,7 +1577,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
                 merged, policy_changed = transition_common_authentication_policy(
                     authentication_policy["previousValue"], plan.get("credentialLogin"),
                     previous_entra=authentication_policy["previousEntra"], entra=effective_entra,
-                    previous_fragments=authentication_policy.get("previousFragments", {}))
+                    previous_fragments=_previous_authentication_scope(authentication_policy.get("previousFragments", {})))
                 authentication_policy.update(value=merged, changed=policy_changed, entraAuthentication=effective_entra)
         if prior_source is None and prior_response.get("statusCode") == 404 and not checkpoint_present and not authentication_policy["previousEntra"]:
             fresh_snapshot = entra_publication.read_fresh_publication(plan, transport)
@@ -1562,7 +1599,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             new_api_ids = {plan["apimId"] + "/apis/" + name for name in addition_names}
             if not new_api_ids <= set(plan["publishedApiIds"]):
                 raise ValueError("An API without protected source must be selected for explicit closed publication")
-            current_manifest = entra_publication.source_manifest(
+            current_manifest, preflight_scope_manifest = _previous_publication_manifest(
                 prior_source, plan["apimId"], old_names | (new_names & represented_names),
                 authentication_policy["previousValue"])
             current_manifest = entra_publication.verified_pii_retry_manifest(

@@ -99,6 +99,13 @@ def models_response(client_version: str) -> dict:
     for priority, item in enumerate(_deployments(), start=1):
         name = item["name"]
         model = deepcopy(_ASTRA) if item["model"] == _ASTRA["slug"] else _generic_model(name)
+        if item["model"].casefold() == "model-router":
+            # 転送先によっては none や個別の関数スキーマの最上位にある anyOf を受理しない。
+            model.update(
+                default_reasoning_level="medium",
+                supported_reasoning_levels=[{"effort": "medium", "description": "Standard reasoning for Model Router."}],
+                tool_mode="code_mode_only",
+            )
         if version < _version(model["minimal_client_version"]):
             continue
         model.update(slug=name, priority=priority)

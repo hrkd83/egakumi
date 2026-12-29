@@ -1,8 +1,11 @@
 """本文監査の配備に必要な権限と構築順を合成のARM応答で確認する。"""
 from pathlib import Path
 from contextlib import contextmanager
+import io
 import json
 import subprocess
+import tarfile
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
@@ -90,6 +93,32 @@ class PayloadDefinitionTests(unittest.TestCase):
         self.assertIn("gateway-audit-payload", capture_grant["scope"])
         self.assertEqual(capture_grant["properties"]["principalId"], "[parameters('captureIdentity').principalId]")
         self.assertIn(payload_capture.BLOB_CONTRIBUTOR, capture_grant["properties"]["roleDefinitionId"])
+
+    def test_relay_archive_contains_only_the_host_project_and_both_sets_of_runtime_sources(self):
+        root = Path(__file__).resolve().parents[2]
+        host = root / "apps/gateway-audit/relay"
+        responses = root / "apps/responses-relay"
+        expected = [host / "Dockerfile", host / "GatewayAuditRelay.csproj",
+                    *host.glob("*.cs"), *responses.glob("*.cs")]
+        data, _ = image_build.source_bundle(payload_audit._sources(root, "relay"))
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            self.assertCountEqual(archive.getnames(), [path.name for path in expected])
+            for path in expected:
+                self.assertEqual(archive.extractfile(path.name).read(), path.read_bytes().replace(b"\r\n", b"\n"))
+
+    def test_relay_sources_require_both_directories_and_unique_flat_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            host = root / "apps/gateway-audit/relay"
+            responses = root / "apps/responses-relay"
+            host.mkdir(parents=True)
+            (host / "Program.cs").write_text("class Host {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "both required"):
+                payload_audit._sources(root, "relay")
+            responses.mkdir()
+            (responses / "program.cs").write_text("class Synthetic {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Duplicate relay source"):
+                payload_audit._sources(root, "relay")
 
     def test_both_build_contexts_render_as_valid_shell_with_only_public_inputs(self):
         root = Path(__file__).resolve().parents[2]

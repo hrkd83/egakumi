@@ -52,8 +52,10 @@ internal static class ForwardingTests
         context.Response.Body = new ObservedStream(output, onWrite: response);
         var handler = new SyntheticUpstream(upstream.Reader.AsStream(), sse);
         using var invoker = new HttpMessageInvoker(handler);
+        var transformer = ApimRequestTransformer.Select(context)
+            ?? throw new InvalidOperationException("Responses POST was rejected");
         var forward = forwarder.SendAsync(context, "https://apim.example.com", invoker,
-            new ForwarderRequestConfig(), new ApimRequestTransformer());
+            new ForwarderRequestConfig(), transformer);
 
         if (sse)
         {
@@ -94,6 +96,8 @@ internal static class ForwardingTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            Require(request.RequestUri?.PathAndQuery == "/models/openai/v1/responses?q=synthetic-query",
+                "Responses POST route changed");
             RequestBody = await request.Content!.ReadAsByteArrayAsync(token);
             var content = new StreamContent(body);
             content.Headers.ContentType = new MediaTypeHeaderValue(sse ? "text/event-stream" : "application/json");

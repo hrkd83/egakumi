@@ -26,6 +26,8 @@ service.xml の STEP5で監査用の認証済み利用者情報を準備
 
 キー用ヘッダーがあればキー認証を選び、キーがなければBearerを検証する。不正なキーの要求は401で終了する。Bearerでは初期構築の`core-entra-model-users`を受け付ける。`manual-`で始まるAPIは、管理者が関連付けた`manual-entra-users`も受け付ける。共通認証後、手動APIのポリシーが専用Productへの所属を照合する。いずれも同じEntraトークン検証と会社設定の確認を通る。[手動追加の設定](../../../portal-examples/README.md)を参照する。
 
+Responses の内部 API `core-responses-ws` と `core-responses-guard` は、専用の `core-responses-relay-users` と中継のマネージド ID の検証済み印を両方確認してから、同じ本人 Bearer 検証へ進む。標準・手動 Product や購読キーでは利用できない。専用 Product からほかの API を呼ぶこともできない。[内部経路の検証](../../../../../responses-relay/README.md)を参照する。
+
 | C#の区画 | XMLで設定する変数 | 処理 |
 | --- | --- | --- |
 | `key-request-validation` | `gatewayAuthenticationFailure` | APIMが確認した購読の存在・ID、キーの空値／値数、URLでのキー指定を確認する |

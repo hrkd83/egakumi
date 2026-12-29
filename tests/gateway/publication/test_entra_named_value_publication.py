@@ -19,8 +19,30 @@ from deployment.helpers.apim_audit import render_audit_fragments
 from deployment.helpers.apim_ingress import TRUSTED_INGRESS_ID, render_trusted_ingress_fragment
 from deployment.helpers.apim_browser_exception import BROWSER_EXCEPTION_ID, render_browser_exception_fragment
 from deployment.helpers.apim_common_authentication import render_common_authentication_fragments
+from deployment.helpers import apim_common_authentication as authentication
 
 publish = legacy.publish
+
+
+def pre_relay_authentication(enabled):
+    """8dbcbed5 のキーと Bearer の入口条件で合成 XML を生成する。実環境の XML は使わない。"""
+    extract = authentication.extract_common_authentication_sections
+
+    def previous(source):
+        sections = extract(source)
+        key = sections["key-request-validation"]
+        sections["key-request-validation"] = (key[:key.index("    // 内部の Responses")] +
+                                               key[key.index("    // 設定されたキー用ヘッダー名"):])
+        bearer = sections["bearer-request-validation"]
+        sections["bearer-request-validation"] = (
+            bearer[:bearer.index("    var api = context.Api?.Id")] +
+            '    if (product != "__ENTRA_OPEN_PRODUCT_ID__"\n'
+            '        && (product != "manual-entra-users" || !(context.Api?.Id ?? "").StartsWith("manual-", StringComparison.Ordinal))) {\n' +
+            bearer[bearer.index('        return "Invalid bearer context";'):])
+        return sections
+
+    with mock.patch.object(authentication, "extract_common_authentication_sections", previous):
+        return authentication.render_common_authentication_fragment(entra_enabled=enabled)
 
 
 def configured():
@@ -120,6 +142,42 @@ class EntraFoundationPublicationTests(unittest.TestCase):
 
 
 class IndependentAuthenticationCheckpointTests(unittest.TestCase):
+    def test_pre_relay_authentication_is_read_only_and_bound_to_the_exact_previous_xml(self):
+        suffix = "/policyFragments/core-common-authentication"
+        for enabled in (True, False):
+            base, plan, inventory, _, global_policy, saved = checkpoint_fixture(entra_enabled=enabled)
+            previous = pre_relay_authentication(enabled)
+            rid = plan["apimId"] + suffix
+            next(p for p in saved["source"]["policies"] if p["suffix"] == suffix)["value"] = previous
+            inventory[rid]["body"]["properties"]["value"] = previous
+            inventory[plan["apimId"] + "/policies/policy"]["body"]["properties"]["value"] = global_policy
+            state = {**base.state, "apiPublicationSourceCheckpoint": saved}
+            before = copy.deepcopy(saved)
+            plan = publish.prepare_plan(base.config, state)
+            reviewed = publish.verify_common_authentication(plan, legacy.Transport(copy.deepcopy(inventory)))
+            self.assertEqual(reviewed["previousFragments"]["core-common-authentication"], previous)
+            names = {api["name"] for api in saved["source"]["apis"]}
+            original, scope = publish._previous_publication_manifest(saved["source"], plan["apimId"], names, global_policy)
+            self.assertEqual(original.policies[rid], previous)
+            self.assertEqual(scope.policies[rid], authentication.render_common_authentication_fragment(entra_enabled=enabled))
+            self.assertEqual(saved, before)
+            with self.assertRaises(ValueError):
+                publication._same_xml(scope.policies[rid], original.policies[rid], fragment=True)
+            with self.assertRaises(ValueError):
+                publication.source_manifest(saved["source"], plan["apimId"], names, global_policy)
+            with self.assertRaises(ValueError):
+                publish.source_checkpoint(plan, saved["source"], global_policy)
+
+            altered = previous.replace("Invalid subscription key", "changed", 1)
+            inventory[rid]["body"]["properties"]["value"] = altered
+            with self.assertRaises(ValueError):
+                publish.verify_common_authentication(plan, legacy.Transport(inventory))
+            next(p for p in saved["source"]["policies"] if p["suffix"] == suffix)["value"] = altered
+            with self.assertRaises(ValueError):
+                publish.prepare_plan(base.config, state)
+            with self.assertRaises(ValueError):
+                publish._previous_publication_manifest(saved["source"], plan["apimId"], names, global_policy)
+
     def test_checkpoint_preserves_old_api_source_and_restores_independent_expectations(self):
         for enabled in (False, True):
             base, plan, _, source, global_policy, saved = checkpoint_fixture(entra_enabled=enabled)
@@ -279,6 +337,8 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
 
         base, _, _ = configured()
         calls = []
+        catalog = json.dumps({"schemaVersion": 1, "models": [
+            {"name": "synthetic-deployment", "model": "synthetic-base", "version": "1"}]})
 
         def deploy(_config, values, _template, _transport):
             calls.append(('gateway', values['deployApplication']))
@@ -290,17 +350,17 @@ class EntraNamedValueInfrastructureTests(unittest.TestCase):
 
         with mock.patch.object(deploy_gateway, 'configure_gateway_waf', return_value={}):
             deploy_gateway.deploy_release(
-                base.config, base.state, {'deployApplication': False, 'imageDigest': ''},
+                base.config, base.state, {'deployApplication': False, 'imageDigest': '', 'responsesCatalog': catalog},
                 {'gateway': gateway, 'apis': {}}, object(), deploy=deploy,
                 schema_wait=lambda *_: calls.append('schema-ready'),
-                readiness_wait=lambda *_: calls.append('broker-ready'),
+                readiness_wait=lambda *_, expected_catalog: calls.append(('broker-ready', expected_catalog)),
                 refresh=lambda *_: calls.append('apim-settings-ready'),
                 publish=lambda *_: calls.append('publish'),
                 client_prepare=lambda *_, **_options: None, progress=lambda *_, **_options: None,
                 sql_migrate=sql_migrate,
             )
         self.assertEqual(calls, [('gateway', False), 'schema-ready', ('gateway', True),
-                                 'broker-ready', 'apim-settings-ready', 'publish'])
+                                 ('broker-ready', catalog), 'apim-settings-ready', 'publish'])
 
 
 if __name__ == "__main__":

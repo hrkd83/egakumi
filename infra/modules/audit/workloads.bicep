@@ -5,6 +5,9 @@ param plan object
 @maxLength(71)
 param relayDigest string
 
+@description('両方の内部 API と利用者認証の確認後に限り、既存 Gateway の Entra アプリ ID を指定する。空なら HTTP を維持する。')
+param responsesGatewayAppId string = ''
+
 var commonIdentity = { '${plan.pullIdentityId}': {} }
 var registry = { server: plan.registryServer, identity: plan.pullIdentityId }
 var pullIdentitySettings = { identity: plan.pullIdentityId, lifecycle: 'None' }
@@ -41,12 +44,15 @@ resource relay 'Microsoft.App/containerApps@2025-07-01' = {
         name: 'relay'
         image: '${plan.registryServer}/gateway-audit-relay@${relayDigest}'
         resources: { cpu: plan.capacity.cpu, memory: plan.capacity.memory }
-        env: [
+        env: concat([
           { name: 'APIM_GATEWAY_HOST', value: plan.apimGatewayHost }
           { name: 'AUDIT_EVENT_HUB_NAMESPACE', value: plan.eventHubHost }
           { name: 'AUDIT_EVENT_HUB_NAME', value: plan.eventHubName }
           { name: 'AUDIT_AZURE_CLIENT_ID', value: plan.relay.clientId }
-        ]
+        ], empty(responsesGatewayAppId) ? [] : [
+          { name: 'RESPONSES_GATEWAY_APP_ID', value: responsesGatewayAppId }
+          { name: 'RESPONSES_WEBSOCKETS_ENABLED', value: 'true' }
+        ])
         probes: [
           { type: 'Startup', httpGet: { path: healthPath, port: 8080 }, periodSeconds: 5, failureThreshold: 24 }
           { type: 'Readiness', httpGet: { path: healthPath, port: 8080 }, periodSeconds: 5, failureThreshold: 3 }

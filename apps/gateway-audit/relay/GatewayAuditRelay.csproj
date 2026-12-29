@@ -6,6 +6,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <!-- The private image builder puts both source directories beside this project. -->
+    <Compile Include="../../responses-relay/*.cs" Link="ResponsesRelay/%(Filename)%(Extension)"
+             Condition="'$(FlatRelaySources)' != 'true'" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Messaging.EventHubs" Version="5.12.2" />
     <PackageReference Include="Yarp.ReverseProxy" Version="2.3.0" />
