@@ -26,7 +26,7 @@ try {
   var settings = JObject.Parse((string)context.Variables["gatewayControlSettings"]);
   var profile = (string)settings["piiMaskingOperations"][context.Operation.Id];
   if (profile != "chat" && profile != "responses" && profile != "prompt") { return new JObject(new JProperty("status", 500)); }
-  // Responses の外側の本文には、前段で検証したモデルの受付上限を使います。
+  // Responses の外側の本文には、前段で検証した操作の受付上限を使います。
   if (profile != "responses" && System.Text.Encoding.UTF8.GetByteCount(rawBody) > 4194304) { return tooLarge; }
   // 日時形式を含め、JSONの文字列を型変換しません。
   var propertySuffix = new System.Text.RegularExpressions.Regex(@"\G\s*:",

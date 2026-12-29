@@ -152,7 +152,7 @@ def api_fixture():
 
 
 def profiled_api_fixture():
-    """Responses操作に基本設定とモデル別差分を持つ合成契約を作る。"""
+    """複数の配備候補を持つResponses操作の合成契約を作る。"""
     raw = api_fixture()
     api = raw["apiDefinitions"][0]
     api.update(name="openai-inference-v1", path="models/openai/v1", serviceClass="platform")
@@ -161,10 +161,7 @@ def profiled_api_fixture():
     model = copy.deepcopy(raw["services"]["modelDeployments"][0])
     model.update(name="gpt-secondary", modelName="gpt-secondary")
     raw["services"]["modelDeployments"].append(model)
-    constraint.update(allowedModels=["gpt-approved", "gpt-secondary"], modelSettings={
-        "gpt-approved": {"settingId": "response"},
-        "gpt-secondary": {"settingId": "secondary", "maxRequestBytes": 2048000, "maxOutputTokens": 512},
-    })
+    constraint["allowedModels"] = ["gpt-approved", "gpt-secondary"]
     return raw
 
 

@@ -4,7 +4,7 @@
 
 JObject body;
 try {
-  // 本文は一度だけ消費して読みます。前段のサイズ・利用枠確認とaliasの反映は完了しています。
+  // 本文は一度だけ消費して読みます。前段のサイズ・利用枠確認は完了しています。
   var rawBody = context.Request.Body.As<string>();
   // JSON文字列値だけ~を一つ足してDate解析を避け、解析後に一つだけ戻します。
   // 元の~・空文字・escapeを保持し、property名とコメントは原文のままです。

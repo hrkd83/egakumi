@@ -89,9 +89,6 @@ public static class StandardAuthFixture {
     continue;
    }
    c.Variables["gatewayCommonAuthenticationValidated"] = true;
-   // 実APIで先行する操作設定準備の成功結果を、直接式fixtureにも用意します。
-   c.Variables["gatewayOperationSelection"] = new JObject(new JProperty("allowed", true),
-      new JProperty("settingId", "")).ToString(Formatting.None);
    results[(string)item["id"]] = new JObject(new JProperty("http", JObject.Parse(Http(c))),
       new JProperty("protocol", JObject.Parse(Protocol(c))), new JProperty("mcp", JObject.Parse(Mcp(c))));
   }

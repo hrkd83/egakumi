@@ -17,7 +17,7 @@ from validation.waf_contracts import (APP_GROUPS, CATALOG, MANIFEST, approved_gr
 class WireContractTests(unittest.TestCase):
     def tree(self, folder):
         root = Path(folder)
-        for name in (CATALOG, MANIFEST, 'apps/api-gateway/public-bindings.json', 'apps/api-gateway/model-capabilities.json'):
+        for name in (CATALOG, MANIFEST, 'apps/api-gateway/public-bindings.json', 'apps/foundry/model-capabilities.json'):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -27,6 +27,17 @@ class WireContractTests(unittest.TestCase):
 
     def test_static_bicep_asset_is_the_exact_deterministic_rendering(self):
         self.assertEqual(render(check=True), generated_manifest())
+
+    def test_codex_catalog_has_no_body_or_exclusion_profile(self):
+        rows = [r for r in contract_inventory() if r['operation'] == 'codex-models']
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row['api'], row['method'], row['urlTemplate'], row['transport']),
+                         ('openai-inference-v1', 'GET', '/codex/models', 'http'))
+        self.assertIsNone(row['model'])
+        self.assertEqual(row['bodyFormat'], 'none')
+        self.assertEqual(row['profiles'], [])
+        self.assertTrue(row['waf_applicable'])
 
     def test_canonical_media_type_is_reused_at_message_and_tool_result_positions(self):
         catalog = load_contracts()
@@ -49,6 +60,14 @@ class WireContractTests(unittest.TestCase):
         for name, kind in expected.items():
             self.assertEqual(fields[name]['data_type'], kind)
             self.assertEqual(set(fields[name]['groups']), APP_GROUPS)
+
+    def test_flux_routes_bind_each_catalog_operation_to_the_image_contract(self):
+        rows = [row for row in contract_inventory() if row['api'] == 'blackforest-images-v1']
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(
+            {(row['operation'], row['model'], row['urlTemplate'], tuple(row['profiles'])) for row in rows},
+            {(f'flux2-{variant}-{action}', f'FLUX.2-{variant}', f'/flux-2-{variant}/{suffix}', ('g-images',))
+             for variant in ('flex', 'pro') for action, suffix in (('generate', 'generations'), ('edit', 'edits'))})
 
     def test_all_confirmed_flux_slots_share_one_opaque_type(self):
         fields = {f['selector']: f for f in contract_fields('g-images') if f['groups']}
@@ -134,16 +153,16 @@ class WireContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = self.tree(folder)
             path = root / 'apps/api-gateway/apis/openai-images-v1.json'
-            value = json.loads(path.read_text())
+            value = json.loads(path.read_text(encoding='utf-8'))
             value['operations'].append({'name': 'future-operation', 'method': 'POST', 'urlTemplate': '/future'})
-            path.write_text(json.dumps(value))
+            path.write_text(json.dumps(value), encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'Unreviewed published operation'):
                 contract_inventory(root)
 
     def test_model_add_remove_changes_inventory_without_changing_model_waf_patterns(self):
         with tempfile.TemporaryDirectory() as folder:
             root = self.tree(folder)
-            path = root / 'apps/api-gateway/model-capabilities.json'
+            path = root / 'apps/foundry/model-capabilities.json'
             value = json.loads(path.read_text(encoding='utf-8'))
             catalog = value['operationModels']['openai-images-v1']
             old_models = catalog['image-edit']
@@ -207,10 +226,10 @@ class WireContractTests(unittest.TestCase):
             require_source_routes(apis)
 
     def test_inventory_includes_fixed_session_and_public_binding_models(self):
-        apis = {json.loads(p.read_text())['name']: json.loads(p.read_text())
-                for p in (ROOT / 'apps/api-gateway/apis').glob('*.json')}
+        apis = [json.loads(p.read_text(encoding='utf-8'))
+                for p in (ROOT / 'apps/api-gateway/apis').glob('*.json')]
         inventory = contract_inventory()
-        for api in apis.values():
+        for api in apis:
             expected = set(api.get('websocket', {}).get('session', {}).get('models', []))
             expected.update(c['model'] for c in api.get('authorization', {}).get('operationConstraints', {}).values()
                             if c.get('model'))
@@ -242,7 +261,7 @@ class WireContractTests(unittest.TestCase):
         inventory = contract_inventory()
         api_files = list((ROOT / 'apps/api-gateway/apis').glob('*.json'))
         expected = {(a['name'], op['name']) for file in api_files
-                    for a in [json.loads(file.read_text())] for op in a.get('operations', [])}
+                    for a in [json.loads(file.read_text(encoding='utf-8'))] for op in a.get('operations', [])}
         self.assertEqual({(r['api'], r['operation']) for r in inventory}, expected)
         catalog = load_contracts()
         self.assertTrue(catalog['transportContracts'])

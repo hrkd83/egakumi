@@ -4,7 +4,7 @@ APIMへの公開設定は、標準APIの再配備と、構築後にAzureポー�
 
 ## API・ポリシー・購読を変更する
 
-- **標準API**の公開操作、モデル別設定、入力制約を変えるときはAPI定義を更新し、Gatewayを配備します。操作ポリシーはAPI定義から生成します。 [API定義](../../apps/api-gateway/apis/) · [共通ポリシーの改修](../../DEVELOPMENT.md#apim共通ポリシーを改修する)
+- **標準API**の公開操作、転送先、入力制約を変えるときはAPI定義を更新し、Gatewayを配備します。操作ポリシーはAPI定義から生成します。 [API定義](../../apps/api-gateway/apis/) · [共通ポリシーの改修](../../DEVELOPMENT.md#apim共通ポリシーを改修する)
 - **独自API**は管理者がAzureポータルでAPIと操作を登録し、Product所属・購読設定・固定の下流宛先と認証・公開パス・監査を設定します。`<base />`で共通処理を継承し、有効なポリシーを確認します。標準APIとのID重複を避け、所有者と変更点を運用台帳に残します。Gateway配備は登録対象外の独自APIを保持します。 [Claudeを追加する例](claude-messages.md)
 - **標準APIの認証**はOAuthを使います。購読キーが必要な場合だけ管理者がAzureポータルのAPIMで製品 `Released APIs` を選び、購読を作成します。 [例外発行と利用上限](access-and-keys.md)
 
@@ -24,43 +24,49 @@ HTTP操作は `operations[].queryObservation`、生成MCPは `mcp.queryObservati
 
 解析開始では、`model` の単一値と申告されたリクエストサイズを確認し、選択したモデルを固定のDocument Intelligence宛先へ渡します。文書・MIME・モデルの適否は提供元が判定します。状態取得はチケットと本人・対象・期限を照合し、APIの対応版で実行します。このAPIを変更する場合は開始と状態取得を同じAPI定義から配備し、正常系と拒否を確認してください。 [公開APIの契約](../reference/gateway/document-analysis.md) · [統合テスト](../testing/integration-tests.md)
 
-## 変更する箇所
-
-隔離した検証環境では、標準の `apps/api-gateway/apis/openai-inference-v1.json` の対象モデルについて、次の1箇所を変更して本文サイズの境界と切戻しを確認できます。
-
-```text
-authorization.operationConstraints["chat-completions"]
-  .modelSettings["<MODEL_DEPLOYMENT_NAME>"].maxRequestBytes
-```
-
-`<MODEL_DEPLOYMENT_NAME>`には、能力表の `openai-inference-v1`・`chat-completions` に対応し、接続先に配備済みの検証モデル名を指定する。対象モデルの差分に`maxRequestBytes`があれば元の値を、なければ未指定だったことと操作の基本値を保護記録へ控える。隔離した試験だけ、そのモデルの差分へ4096 bytesを設定する。現在の標準AI定義は500 MiB（524,288,000 bytes）であり、4096を通常利用の推奨値にはしない。復旧時は元の値または未指定へ戻す。
-
-操作の`maxRequestBytes`は、配備時に基本値とモデル別差分の最大値へ集約され、モデルを選ぶ前の本文確認で使われる。今回のように1モデルの差分だけを4096にした場合は、大きい基本値が残るため操作の集約値も残り、選択後の本文検査でそのモデルの4096が適用される。基本値や全モデルの設定を一括変更せず、モデル選択後の有効設定を照合する。`settingId`は監査用ラベルであり、設定の検索キーには使わない。
-
 ## ChatとResponsesでFoundryの配備を使う
 
-公開済みの `POST /models/openai/v1/chat/completions` と `POST /models/openai/v1/responses` では、本文の `model` に、操作の接続先である language 用 Foundry アカウントの配備名を指定します。APIM はモデル別設定がない配備名にも操作の基本設定を適用し、同じ Foundry アカウントへ転送します。例えば `gpt-6.3-astra` を使うには、その配備が接続先に存在し、使う操作に対応していることを確認します。Chat と Responses の対応はそれぞれ、合成の短い入力で応答を確かめます。
+公開済みの `POST /models/openai/v1/chat/completions` と `POST /models/openai/v1/responses` では、本文の `model` に、操作の接続先である language 用 Foundry アカウントの配備名を指定します。APIM は操作 ID で制約を選び、配備名をそのまま転送します。例えば `gpt-6.3-astra` を使うには、その配備が接続先に存在し、使う操作に対応していることを確認します。Chat と Responses の対応はそれぞれ、合成の短い入力で応答を確かめます。
 
-この場合、新しい配備名を使うためだけに APIM を再配備する必要はありません。Portal に掲載する場合は、能力表の `entries` に対象操作と配備名を記載し、検証済みの Foundry 配備記録を使って Portal を更新します。操作を新設する場合やモデル別設定を変える場合には、Gateway の公開設定も更新します。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補) · [モデル変更後に反映する範囲](foundry.md#モデル変更後に反映する範囲)
+この場合、新しい配備名を使うためだけに APIM を再配備する必要はありません。Portal に掲載する場合は、[モデル能力表](../../apps/foundry/model-capabilities.json) の `entries` に対象操作と配備名を記載し、検証済みの Foundry 配備記録を使って Portal を更新します。出力トークン項目名は [Portal の要求設定](../../apps/portal/lib/model-request-options.ts) で確認します。操作を新設する場合や本文上限・転送先を変える場合には、Gateway の公開設定も更新します。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補) · [モデル変更後に反映する範囲](foundry.md#モデル変更後に反映する範囲)
 
-## モデル名の別名を設定する
+標準 API と追加 API の共通処理では、モデル名を別名から変換しません。従来の別名に依存する呼び出し元は、Foundry にある配備名を直接送るように変更します。操作ごとの本文上限、Responses の保存指定、対象操作の PII マスクは引き続き適用します。監査の `operationId` で操作を、`targetModel` で要求した配備名を確認します。 [監査識別情報](../reference/audit/audit-identification.md) · [Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定) · [PIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
-JSON本文に`model`を持つFoundry OpenAIのChat／Responsesでは、操作直下の`modelAliases`に別名と実配備名の対応表を定義できる。XMLやモデル別差分へ対応表を書かない。標準定義では`responses-create.modelAliases`に`{"codex-auto-review":"gpt-5.6-luna"}`を設定する。これはGateway側のモデル選択であり、OpenAI側の内部モデルが同一という意味ではない。
+## Codexの掲載モデルを確認する
 
-対応先には、同じ操作の能力表にある配備済みのモデル名を指定する。別名は `modelAliases` だけに記載する。既存モデル名の上書き、別名の連鎖・循環、ワイルドカード、別操作への引継ぎは許可しない。
+Codex のモデル選択欄には [Broker の配布データ](../../apps/credential-broker/credential_broker/codex_models.json) を使います。現在の掲載対象は `gpt-6.3-astra` の1件です。Gateway 配備時に各 `slug` を Responses の候補と検証済みの配備記録に照らし、全件を提供できる場合に `GET /models/openai/v1/codex/models` を公開計画に含めます。APIM は要求ごとにモデル名や件数を固定値と照合しません。対応するクライアント版で [Codex 用カタログ](../../apps/api-gateway/policies/snippets/request/codex-models/README.md) の応答と選択欄を確認します。
 
-処理順は共通のキー／Bearer認証、操作・モデル設定の自動選択と別名解決、認証結果の引き渡し、選択後の本文サイズと操作の対象検査、`model`の変換、監査・利用枠・native token制限、保存指定の変換、対象操作のPIIマスキング、下流認証と転送とする。モデル選択に本文JSONを読む場合は、その解析前にも元の受信byte数を確認する。有効なモデル設定は操作の基本設定に、モデル名に対応する`modelSettings`の差分を適用して得る。モデル別の出力項目・上限・固定URIの設定は維持する。標準Responsesでのツールと参照の条件、`store=false`などの保存指定は[Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定)を参照する。対象操作とヘッダーの受付条件は[PIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)を参照する。別名への認証・権限・利用上限も同じ条件で適用する。SSE応答はそのまま返す。
+## HTTP API の操作設定を切り替える
 
-監査の`targetModel`には、文字種・長さの条件を満たす要求上の転送先モデル名を記録する。一覧外の名前も対象になる。設定済み別名を変換した場合だけ`requestedModel`と`modelAliasApplied:true`も記録する。この識別情報には本文や資格情報を含めない。 [監査識別情報](../reference/audit/audit-identification.md)
+APIM の増分配備では、[操作制約を返す部品](../../apps/api-gateway/policies/fragments/request/core-api-operation-constraint/README.md) を別 ID の `core-api-operation-constraint` で登録してから、各 HTTP API の参照を更新します。従来の `core-api-operation-settings` を直接上書きすると、切替前の API が従来の出力を取得できず、要求が 500 で失敗します。
 
-## 変更前の準備
+反映後に各 HTTP API の有効なポリシーから、新しい部品が本文サイズの検査より先に呼ばれることを確認します。旧部品は、利用中の API、手動設定、切戻し用リビジョンからの参照がすべてなくなるまで残します。
+
+## FLUX 2の公開パスを移行する
+
+共通プレフィックスは `/models/blackforestlabs/v1` です。各クライアントは `POST` の送信先を次の表に従って変更し、本文にも選んだ経路の配備名を指定します。旧 URL からの自動転送はありません。
+
+| 旧パス | flex の移行先 | pro の移行先 |
+| --- | --- | --- |
+| `/flux-2/generations` | `/flux-2-flex/generations` | `/flux-2-pro/generations` |
+| `/flux-2/edits` | `/flux-2-flex/edits` | `/flux-2-pro/edits` |
+
+1. 旧経路を使う利用先と APIM の操作・リビジョンを確認し、Gateway、WAF、Portal、各クライアントの切替時期と復旧手順を合わせます。
+2. [操作と固定転送先](../reference/gateway/api-contracts.md#flux-2の生成編集)を配備計画と照合します。増分配備では旧操作が残り得ます。旧操作 `flux2-generate` と `flux2-edit` の公開停止を別途計画し、反映後に APIM の操作一覧と有効なポリシーを読み戻します。
+3. 配備済みの各経路で合成入力を使って生成・編集を確認します。生成では `prompt` のマスクを確認します。編集では `X-PII-Masking` を送ると 400 になり、省略すると編集指示も画像もマスクされません。個人情報を含まない合成入力を使います。監査では操作と要求の配備名を照合します。旧経路の公開停止と既存の認証・購読の維持も確認します。
+
+## Chatの本文上限を検証する
+
+以下は、隔離した検証環境で [標準の推論 API](../../apps/api-gateway/apis/openai-inference-v1.json) の本文上限を確認する手順です。`authorization.operationConstraints["chat-completions"].maxRequestBytes` を一時的に 4096 bytes に変更します。**同じ操作を使うすべての配備名に適用されます。** 通常の標準 AI 定義は 500 MiB（524,288,000 bytes）です。
+
+### 変更前の準備
 
 1. 同じ環境のparams・state・APIM識別子と、同時実行中の配備がないことを確認する。
-2. API定義の変更前を保存し、試験用差分が対象モデルの`maxRequestBytes`一箇所だけになることを確認する。他人の未確定差分を含めない。
+2. API定義の変更前を保存し、試験用差分が対象操作の`maxRequestBytes`一箇所だけになることを確認する。他人の未確定差分を含めない。
 3. `chat-completions` の検証対象として選んだ配備済みモデルと、対象APIを呼べる本人のBearerを使う。トークンを引数・通常ログへ出さない。
 4. 実値・試行結果・要求ファイルは `.local/<environment>/evidence/<work-id>/` に保護保存する。
 
-## 計画して反映する
+### 計画して反映する
 
 ```sh
 python3 -B scripts/operations/release.py --component gateway --config "$DEPLOY_PARAMS_FILE"
@@ -76,20 +82,20 @@ Gateway配備はBroker・CM・SQL・API・WAFを照合する。計画は実Found
 
 今回の終了コードと配備記録を確認する。古い成功JSONやhealthだけを、今回のAPI更新成功の証拠にしない。
 
-## 正常と拒否を確認する
+### 正常と拒否を確認する
 
-要求先は既存の `/models/openai/v1/chat/completions`とし、上限を変更した検証モデル名を本文の`model`に指定する。基本設定とモデル別差分から、変更した上限が選ばれることを事前に照合する。本文は通常の合成テキストだけを使い、画像・SQL攻撃文字列等を混ぜない。
+要求先は既存の `/models/openai/v1/chat/completions` とし、配備済みの検証モデル名を本文の `model` に指定する。対象操作の本文上限が 4096 bytes であることを事前に照合する。本文は通常の合成テキストだけを使い、画像・SQL攻撃文字列等を混ぜない。
 
-- **正常** 有効な本人Bearerを使い、上限を変更した配備名で小さいJSONを1回送る。モデルの正常応答を確認する。
+- **正常** 有効な本人Bearerを使い、選んだ配備名で小さいJSONを1回送る。モデルの正常応答を確認する。
 - **境界** 同じ正しいJSON構造で、送信するUTF-8本文全体が4096 bytesと4097 bytesになる2種類を用意する。差は`messages[].content`の合成文字列だけにする。空白・改行・JSON記号もbytesへ含める。
 - 4096 bytesは本文サイズ検査を通過し、4097 bytesはAPIMの413／`REQUEST_TOO_LARGE`となることを確認する。403だけを本文上限の成功と数えない。
-- ほかのモデルの差分・操作の基本設定・別APIの上限が今回の試験で変わっていないことを、定義と配備先の対象設定で確認する。
+- 同じ操作で複数の配備名を使える場合は別の配備名でも同じ境界を確認する。ほかの操作や API の上限が変わっていないことを、定義と配備先の設定で照合する。
 
 要求のstatus・公開エラーコード・本文のbyte数だけを必要範囲で記録する。認証ヘッダーを作業票や通常ログに保存しない。
 
-## 元へ戻す
+### 元へ戻す
 
-1. 対象モデルの`maxRequestBytes`だけを変更前の値へ戻す。元が未指定なら追加した項目を削除し、既存のほかの差分は残して照合する。
+1. 対象操作の `maxRequestBytes` を変更前の値へ戻す。既存のほかの差分は維持する。
 2. Gの計画を確認し、同じコマンドに`--execute`を付けて反映する。全体ポリシーやAPI自体を削除しない。
 3. 元の上限が4097 bytes以上なら、先ほどの4097 bytesの正常JSONが本文サイズ検査を通過し、通常要求も成功することを確認する。
 4. 最終のソース・配備先設定が変更前に戻ったことと、他API・既存の購読の保持を記録する。専用要求ファイル等の保持・回収も決める。

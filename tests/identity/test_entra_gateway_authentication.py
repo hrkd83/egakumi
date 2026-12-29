@@ -561,7 +561,6 @@ public static class EntraFixture {
    if (item.Property("controlRaw") != null) c.Variables["gatewayControlSettings"]=
      item["controlRaw"].Type == JTokenType.Null ? null : (string)item["controlRaw"];
    c.Variables["gatewayAuditModel"] = (string)item["model"] ?? "synthetic-model";
-   if (item["model"] != null) c.Variables["gatewayEffectiveModel"] = (string)item["model"];
    var result = new JObject(new JProperty("status", Authenticate(c)), new JProperty("nativeOutput", c.Variables.ContainsKey("gatewayValidatedToken")));
    result["bearerRequest"] = ((JObject)item["headers"]).Property("X-Gateway-Key") == null;
    result["headers"] = JObject.FromObject(c.ResponseHeaders);
@@ -599,9 +598,6 @@ public static class EntraFixture {
      c.Variables["gatewayUserAuthentication"] = user.ToString(Formatting.None);
     }
     if ((bool?)item["dropMarker"] == true) c.Variables.Remove("gatewayEntraAuthenticationValidated");
-    // 実APIでは先行する操作設定の準備が成功した結果を、この位置より前に保存します。
-    c.Variables["gatewayOperationSelection"] = new JObject(new JProperty("allowed", true),
-      new JProperty("settingId", "")).ToString(Formatting.None);
     c.Variables["gatewayDecision"] = Decision(c);
     result["decision"] = JObject.Parse((string)c.Variables["gatewayDecision"]);
     if ((bool?)item["httpDecisionOnly"] != true) {

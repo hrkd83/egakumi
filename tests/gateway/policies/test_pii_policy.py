@@ -149,10 +149,6 @@ public static class PiiPolicyFixture {
           continue;
         }
         context.Variables["gatewayCommonAuthenticationValidated"]=true;
-        // 実際のHTTP処理では、操作設定の選択が本人情報の引渡しより先に完了します。
-        // この単体fixtureでは、その最小の成功結果だけを用意します。
-        context.Variables["gatewayOperationSelection"]=new JObject(
-          new JProperty("allowed",true), new JProperty("settingId","")).ToString(Formatting.None);
         var decision = mode == "mcp" ? McpAuth(context) : RestAuth(context);
         context.Variables["gatewayDecision"] = decision;
         var decisionResult = JObject.Parse(decision);

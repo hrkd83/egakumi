@@ -1,7 +1,25 @@
 {
   "schemaVersion": 1,
   "operationModels": {
+    "blackforest-images-v1": {
+      "flux2-flex-generate": [
+        "FLUX.2-flex"
+      ],
+      "flux2-pro-generate": [
+        "FLUX.2-pro"
+      ],
+      "flux2-flex-edit": [
+        "FLUX.2-flex"
+      ],
+      "flux2-pro-edit": [
+        "FLUX.2-pro"
+      ]
+    },
     "cohere-inference-v1": {
+      "cohere-embeddings": [
+        "Cohere-Embed-V5-Fast",
+        "Cohere-Embed-V5-Pro"
+      ],
       "rerank": [
         "Cohere-rerank-v4.0-fast",
         "Cohere-rerank-v4.0-pro",
@@ -31,6 +49,12 @@
         "gpt-image-2.5-flare",
         "gpt-image-2.5-sunburst",
         "gpt-image-2"
+      ]
+    },
+    "openai-embeddings-v1": {
+      "embeddings": [
+        "text-embedding-3-small",
+        "text-embedding-3-large"
       ]
     }
   },

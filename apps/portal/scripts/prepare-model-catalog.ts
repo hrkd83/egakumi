@@ -9,8 +9,6 @@ const constraintSchema = z.looseObject({
   kind: z.string().optional(),
   model: z.string().optional(),
   allowedModels: modelList.optional(),
-  embeddingDimensionsByModel: z.record(identifier, z.unknown()).optional(),
-  modelSettings: z.record(identifier, z.looseObject({ backendUrlTemplate: z.string().optional() })).optional(),
 });
 const definitionSchema = z.object({
   name: z.string().min(1),
@@ -62,15 +60,7 @@ export type ModelCatalogPaths = { sourceDirectory?: string; snapshotFile?: strin
 /** 公開Document契約の読取先と、Portalへ同梱する小さな生成物の出力先です。 */
 export type DocumentContractPaths = { schemaFile?: string; snapshotFile?: string };
 
-/** モデル固有の契約が全候補を表す操作は、その定義順で掲載します。 */
-function catalogModels(constraint: z.infer<typeof constraintSchema>, entries: string[], listed?: string[]) {
-  if (constraint.kind === "textEmbeddings") return Object.keys(constraint.embeddingDimensionsByModel ?? {});
-  const settings = constraint.modelSettings ?? {};
-  if (Object.values(settings).some((setting) => "backendUrlTemplate" in setting)) return Object.keys(settings);
-  return entries.length ? entries : [...(listed ?? [])];
-}
-
-/** PythonのGateway展開と同じ正本から、従来のスナップショット形式へ候補と出力上限を展開します。 */
+/** Foundryの能力表から、Portalの操作ごとに候補と出力上限を展開します。 */
 export function applyModelCapabilities(definitions: z.infer<typeof definitionSchema>[], capabilities: z.infer<typeof capabilitySourceSchema>) {
   const result = structuredClone(definitions);
   for (const api of result) for (const [operation, constraint] of Object.entries(api.authorization.operationConstraints)) {
@@ -83,12 +73,9 @@ export function applyModelCapabilities(definitions: z.infer<typeof definitionSch
       websocket.allowedModels = [...entries.keys()];
     }
     if (!constraint.allowedModels && ["bodyModel", "statelessResponses", "textEmbeddings", "pathModel", "rerank"].includes(constraint.kind ?? "")) {
-      const models = catalogModels(constraint, [...entries.keys()], capabilities.operationModels?.[api.name]?.[operation]);
-      if (!models.length) throw new Error("Missing operation model catalog");
-      if (Object.keys(constraint.modelSettings ?? {}).some((model) => !models.includes(model))) {
-        throw new Error("Model settings have no matching catalog entry");
-      }
-      constraint.allowedModels = models;
+      const models = entries.size ? [...entries.keys()] : capabilities.operationModels?.[api.name]?.[operation];
+      if (!models?.length) throw new Error("Missing operation model catalog");
+      constraint.allowedModels = [...models];
     }
     if (!entries.size) continue;
     const models = constraint.allowedModels ?? (constraint.model ? [constraint.model] :
@@ -98,7 +85,7 @@ export function applyModelCapabilities(definitions: z.infer<typeof definitionSch
       if (!entry) throw new Error("A published model has no verified capability entry");
       return entry;
     });
-    // 能力表は操作にまとめ、モデル別の設定差分や別名へ複製しません。
+    // 出力上限は操作ごとにまとめ、可変上限のモデルでは null を保ちます。
     constraint.maxOutputTokensByModel = Object.fromEntries(values.map((entry) => [entry.modelId, entry.maxOutputTokens]));
     constraint.outputTokenLimitKinds = Object.fromEntries(values.map((entry) => [entry.modelId, entry.limitKind]));
     const maximum = values.map((entry) => entry.maxOutputTokens).filter((value): value is number => value !== null);
@@ -154,7 +141,7 @@ export async function prepareDocumentContract(paths: DocumentContractPaths = {})
 }
 
 /**
- * Gatewayの正本から、Portalのビルド範囲内へカタログのスナップショットを生成します。
+ * Gatewayの操作定義とFoundryの能力表から、Portalのビルド範囲内へカタログのスナップショットを生成します。
  * @remarks Dockerでは配備スクリプトが同じスナップショットを同梱します。
  * 正本のないコンテナー内だけは、同梱内容を検査して再利用します。
  * @returns 生成したか再利用したかと、含まれるModel API数。
@@ -186,7 +173,7 @@ export async function prepareModelCatalog(paths: ModelCatalogPaths = {}) {
     }
   }
   let capabilities: z.infer<typeof capabilitySourceSchema> | undefined;
-  try { capabilities = capabilitySourceSchema.parse(JSON.parse(await readFile(paths.capabilitiesFile ?? resolve(sourceDirectory, "../model-capabilities.json"), "utf8"))); }
+  try { capabilities = capabilitySourceSchema.parse(JSON.parse(await readFile(paths.capabilitiesFile ?? resolve(sourceDirectory, "../../foundry/model-capabilities.json"), "utf8"))); }
   catch (error) { if (!isMissing(error) || !paths.sourceDirectory) throw error; }
   const snapshot = snapshotSchema.parse({
     schemaVersion: 1,

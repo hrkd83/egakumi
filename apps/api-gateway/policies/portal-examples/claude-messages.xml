@@ -5,7 +5,7 @@
     <include-fragment id="core-api-settings" fragment-id="core-api-settings" />
     <base />
     <include-fragment fragment-id="core-api-request-preparation" />
-    <include-fragment fragment-id="core-api-operation-settings" />
+    <include-fragment fragment-id="core-api-operation-constraint" />
     <include-fragment fragment-id="core-api-authentication-result" />
     <choose>
       <when condition="@(!(bool)JObject.Parse((string)context.Variables[&quot;gatewayDecision&quot;])[&quot;allowed&quot;])">
@@ -48,7 +48,6 @@
       </when>
     </choose>
     <!-- 文書化した上限の受信バイト数だけを確認します。提供元のJSON契約は提供元が検証します。 -->
-    <set-variable name="gatewayOperationConstraint" value="@(JObject.Parse((string)context.Variables[&quot;gatewayOperationSelection&quot;])[&quot;constraint&quot;].ToString(Newtonsoft.Json.Formatting.None))" />
     <include-fragment fragment-id="core-model-limits" />
     <choose>
       <when condition="@(!(bool)JObject.Parse((string)context.Variables[&quot;gatewayLimitDecision&quot;])[&quot;allowed&quot;])">

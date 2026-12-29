@@ -1,7 +1,7 @@
 """実監査XMLのモデル名取得を合成C#コンテキストで検証する。
 
 登録一覧を理由に新しいモデルの監査情報を落とさないことと、既存の文字数・
-文字種の条件、alias後のモデル、本文を読まない共通監査を確認する。
+文字種の条件、申告されたモデル、本文を読まない共通監査を確認する。
 Azureへの適用やログ到達を再現する試験ではない。
 """
 import copy
@@ -26,7 +26,7 @@ POLICIES = CORE / "apps/api-gateway/policies"
 def expression(filename, xpath, attribute="value"):
     node = ET.fromstring(render_audit_policy(policy_fixture_path(POLICIES, filename).read_text(encoding="utf-8"))).find(xpath)
     if node is None:
-        raise AssertionError("Expected the actual audit or alias policy expression")
+        raise AssertionError("Expected the actual audit policy expression")
     value = (node.get(attribute) if attribute else node.text).strip()
     if value.startswith("@{") and value.endswith("}"):
         return value[2:-1]
@@ -70,8 +70,6 @@ public class Context {
 public static class AuditModelFixture {
   public static string BodyModel(Context context) { __BODY_MODEL__ }
   public static string AuditModel(Context context) { __AUDIT_MODEL__ }
-  public static bool AliasRequired(Context context) { __ALIAS_REQUIRED__ }
-  public static string AliasBody(Context context) { __ALIAS_BODY__ }
   public static string Run(string input) {
     var results = new JObject();
     foreach (JObject item in JArray.Parse(input)) {
@@ -94,13 +92,6 @@ public static class AuditModelFixture {
         foreach (var parameter in ((JObject)item["parameters"]).Properties())
           context.Request.MatchedParameters[parameter.Name] = (string)parameter.Value;
       }
-      var aliasReads = 0;
-      if (item["selection"] is JObject) {
-        context.Variables["gatewayOperationSelection"] = item["selection"].ToString(Formatting.None);
-        context.Variables["gatewayEffectiveModel"] = (string)item["selection"]["effectiveModel"];
-        if (AliasRequired(context)) context.Request.Body.Text = AliasBody(context);
-        aliasReads = context.Request.Body.Reads;
-      }
       if ((bool?)item["bodyReader"] == true)
         context.Variables["gatewayAuditBodyModel"] = BodyModel(context);
       else if (item["preparedBodyModel"] != null)
@@ -111,8 +102,7 @@ public static class AuditModelFixture {
         new JProperty("model", model),
         new JProperty("bodyModel", context.Variables.ContainsKey("gatewayAuditBodyModel")
           ? (string)context.Variables["gatewayAuditBodyModel"] : null),
-        new JProperty("aliasReads", aliasReads),
-        new JProperty("bodyReads", beforeCommon - aliasReads),
+        new JProperty("bodyReads", beforeCommon),
         new JProperty("commonReads", context.Request.Body.Reads - beforeCommon),
         new JProperty("preserved", context.Request.Body.Preserved),
         new JProperty("bodyAfter", context.Request.Body.Text));
@@ -165,7 +155,7 @@ class AuditModelExpressionTests(unittest.TestCase):
                     constraint={"kind": kind, "parameter": "deployment"},
                     bodyReader=kind != "pathModel", body={"model": model},
                     parameters={"deployment": model})
-        for index, model in enumerate(("x" * 160, "model-v6.2_sol", "MODEL-1")):
+        for index, model in enumerate(("x" * 160, "model-v6.2_sol", "MODEL-1", "42")):
             add("valid-format", f"valid-{index}", model,
                 constraint={"kind": "bodyModel"}, bodyReader=True, body={"model": model})
 
@@ -177,8 +167,14 @@ class AuditModelExpressionTests(unittest.TestCase):
         for name, raw in (("broken", "{"), ("scalar", "7"), ("null", "null"), ("missing", "")):
             add("unreadable", "raw-body-" + name, "",
                 constraint={"kind": "bodyModel"}, bodyReader=True, rawBody=raw)
-        add("unreadable", "numeric-model-existing-conversion", "42",
-            constraint={"kind": "bodyModel"}, bodyReader=True, body={"model": 42})
+        for kind in ("bodyModel", "statelessResponses", "textEmbeddings", "rerank"):
+            for field, value in (("number", 42), ("boolean", True)):
+                add("unreadable", f"model-{kind}-{field}", "",
+                    constraint={"kind": kind}, bodyReader=True, body={"model": value})
+        for name, model, expected in (("route", "synthetic-route", "synthetic-route"),
+                                      ("invalid", "synthetic/path", ""), ("long", "x" * 161, "")):
+            add("selected", f"selected-{name}", expected, constraint={"kind": "bodyModel"},
+                bodyReader=True, body={"model": model})
 
         for kind in ("bodyModel", "pathModel", "registeredOperation"):
             add("common", "websocket-" + kind, "future-model",
@@ -208,20 +204,10 @@ class AuditModelExpressionTests(unittest.TestCase):
             add("settings", name, "", constraint={"kind": "bodyModel"},
                 bodyReader=True, body={"model": "future-model"}, **overrides)
 
-        for name, requested, effective in (("rewritten", "synthetic-alias", "future-model"),
-                                            ("direct", "future-model", "future-model"),
-                                            ("no-effective", "future-model", "")):
-            add("alias", "alias-" + name, effective or requested,
-                constraint={"kind": "statelessResponses", "allowedModels": ["registered-model"]},
-                bodyReader=True, body={"model": requested, "input": "SYNTHETIC_INPUT", "stream": True},
-                selection={"requestedModel": requested, "effectiveModel": effective})
-
         source = SOURCE
         for marker, filename, xpath, attribute in (
             ("__BODY_MODEL__", "audit-body-model.xml", './set-variable[@name="gatewayAuditBodyModel"]', "value"),
             ("__AUDIT_MODEL__", "audit-context.xml", './set-variable[@name="gatewayAuditModel"]', "value"),
-            ("__ALIAS_REQUIRED__", "rest.xml", './inbound/choose[@id="core-model-alias"]/when', "condition"),
-            ("__ALIAS_BODY__", "rest.xml", './inbound/choose[@id="core-model-alias"]/when/set-body', None),
         ):
             source = source.replace(marker, expression(filename, xpath, attribute))
         with tempfile.TemporaryDirectory(prefix="core-audit-model-") as temporary:
@@ -267,15 +253,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
     def test_internal_audit_read_failures_keep_empty_model(self):
         self.assert_group("settings")
 
-    def test_alias_normalization_preserves_other_input_and_audits_actual_model(self):
-        self.assert_group("alias")
-        original = {case["name"]: case for case in self.cases}
-        for name in self.groups["alias"]:
-            result = self.results[name]
-            expected = copy.deepcopy(original[name]["body"])
-            expected["model"] = self.expected[name]
-            self.assertEqual(json.loads(result["bodyAfter"]), expected)
-            self.assertEqual(result["aliasReads"], int(name == "alias-rewritten"))
+    def test_audit_reads_requested_model_once(self):
+        self.assert_group("selected")
+        for name in self.groups["selected"]:
+            self.assertEqual(self.results[name]["bodyReads"], 1, name)
 
     def test_common_audit_never_reads_body_and_http_reader_preserves_it(self):
         original = {case["name"]: case for case in self.cases}
@@ -284,8 +265,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(result["commonReads"], 0)
                 self.assertTrue(result["preserved"])
                 case = original[name]
-                if name not in self.groups["alias"]:
-                    expected_body = case.get("rawBody", json.dumps(case.get("body", {}), separators=(",", ":"), ensure_ascii=False))
-                    self.assertEqual(result["bodyAfter"], expected_body)
+                expected_body = case.get("rawBody", json.dumps(case.get("body", {}), separators=(",", ":"), ensure_ascii=False))
+                self.assertEqual(result["bodyAfter"], expected_body)
                 if not case.get("bodyReader"):
                     self.assertEqual(result["bodyReads"], 0)

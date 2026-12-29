@@ -1,4 +1,4 @@
-"""Operation defaults and model overrides preserve authorization and backend boundaries."""
+"""Operation limits and fixed routes preserve authorization and backend boundaries."""
 import copy
 import unittest
 from tests import REPOSITORY
@@ -12,8 +12,6 @@ AUDIENCE = '22222222-2222-4222-8222-222222222222'
 def contract():
     constraint = {'kind':'bodyModel','allowedModels':['text-model','vision-model'],'bodyFormat':'json',
         'maxRequestBytes':32768,'maxOutputTokens':128,'outputTokenParameter':'max_tokens'}
-    settings = {'text-model': {'settingId': 'chat'},
-        'vision-model': {'settingId': 'vision', 'maxRequestBytes': 262144}}
     return {'name':'openai-inference-v1','displayName':'Inference','serviceClass':'platform',
         'apiType':'http','path':'models/openai/v1','backendService':'foundryOpenAi',
         'backendAudience':'https://cognitiveservices.azure.com',
@@ -21,7 +19,7 @@ def contract():
         'operations':[{'name':'chat-completions','displayName':'Chat','method':'POST',
             'urlTemplate':'/chat/completions','templateParameters':[]}],
         'authorization':{'mode':'subscriptionKey',
-            'operationConstraints':{'chat-completions':dict(constraint,modelSettings=settings)}}}
+            'operationConstraints':{'chat-completions':constraint}}}
 
 class ApiContractConfigurationTests(unittest.TestCase):
     def normalize(self, api):
@@ -56,7 +54,7 @@ class ApiContractConfigurationTests(unittest.TestCase):
                     self.assertEqual(normalized['authorization']['operationConstraints']['chat-completions']['requestBodySizeCheck'], mode)
                     self.assertEqual(self.normalize(normalized), normalized)
 
-    def test_request_body_size_check_rejects_invalid_values_formats_and_model_scope(self):
+    def test_request_body_size_check_rejects_invalid_values_and_formats(self):
         for value in ('', 'buffered', None, False, 1, [], {}):
             api = contract()
             api['authorization']['operationConstraints']['chat-completions']['requestBodySizeCheck'] = value
@@ -69,11 +67,6 @@ class ApiContractConfigurationTests(unittest.TestCase):
                 constraint['bodyFormat'] = body_format
             api['authorization']['operationConstraints']['chat-completions'] = constraint
             with self.subTest(format=body_format), self.assertRaisesRegex(ConfigurationError, 'requestBodySizeCheck'):
-                self.normalize(api)
-        for mode in ('actual', 'declared'):
-            api = contract()
-            api['authorization']['operationConstraints']['chat-completions']['modelSettings']['text-model']['requestBodySizeCheck'] = mode
-            with self.subTest(model_mode=mode), self.assertRaisesRegex(ConfigurationError, 'requestBodySizeCheck'):
                 self.normalize(api)
 
     def test_editor_schemas_restrict_declared_body_size_check_to_explicit_upload_formats(self):
@@ -94,110 +87,30 @@ class ApiContractConfigurationTests(unittest.TestCase):
                 self.assertTrue(list(validator.iter_errors({**base, 'requestBodySizeCheck': 'declared'})))
             with self.subTest(schema=name, existing_default=True):
                 self.assertEqual(list(validator.iter_errors(contract()['authorization']['operationConstraints']['chat-completions'])), [])
-            nested = contract()['authorization']['operationConstraints']['chat-completions']
-            nested['modelSettings']['text-model']['requestBodySizeCheck'] = 'actual'
-            with self.subTest(schema=name, model_scope=True):
-                self.assertTrue(list(validator.iter_errors(nested)))
 
-    def test_operation_model_alias_targets_existing_allowed_deployment(self):
+    def test_custom_output_limit_is_validated_even_without_portal_parameter(self):
         api = contract()
-        api['authorization']['operationConstraints']['chat-completions']['modelAliases'] = {'synthetic-review': 'text-model'}
-        result = self.normalize(api)['authorization']['operationConstraints']['chat-completions']
-        self.assertEqual(result['modelAliases'], {'synthetic-review': 'text-model'})
-        self.assertEqual(result['allowedModels'], ['text-model', 'vision-model'])
-        self.assertNotIn('modelAliases', result['modelSettings']['text-model'])
-
-    def test_model_alias_rejects_shadowing_chains_unallowed_targets_and_model_scope(self):
-        for aliases in ({}, [], {'bad*': 'text-model'}, {'text-model': 'text-model'}, {'vision-model': 'text-model'},
-                {'synthetic-review': 'unregistered'}, {'synthetic-review': 1},
-                {'first': 'second', 'second': 'text-model'}, {'self': 'self'}):
-            api = contract()
-            api['authorization']['operationConstraints']['chat-completions']['modelAliases'] = aliases
-            with self.subTest(aliases=aliases), self.assertRaises(ConfigurationError):
+        constraint = api["authorization"]["operationConstraints"]["chat-completions"]
+        constraint.pop("outputTokenParameter")
+        for value in (None, False, -1, "128"):
+            constraint["maxOutputTokens"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigurationError, "maxOutputTokens"):
                 self.normalize(api)
-        api = contract()
-        api['authorization']['operationConstraints']['chat-completions']['modelSettings']['text-model']['modelAliases'] = {'synthetic-review': 'text-model'}
-        with self.assertRaisesRegex(ConfigurationError, 'modelAliases'):
-            self.normalize(api)
 
-    def test_model_settings_preserve_limits_while_outer_envelope_bounds_bytes(self):
-        result=self.normalize(contract())['authorization']['operationConstraints']['chat-completions']
-        self.assertEqual(result['maxRequestBytes'],262144)
-        self.assertEqual([p['maxRequestBytes'] for p in result['modelSettings'].values()],[32768,262144])
-        self.assertEqual(result['allowedModels'],['text-model','vision-model'])
-
-
-    def test_invalid_nested_model_settings_and_contract_overrides_are_rejected(self):
-        mutations=[lambda c:c.update(defaultProfile='other'),
-            lambda c:c['modelSettings']['text-model'].update(settingId='invalid*'),
-            lambda c:c['modelSettings']['text-model'].update(modelSettings={}),
-            lambda c:c['modelSettings'].update({'unregistered-model': {}}),
-            lambda c:c['modelSettings']['text-model'].update(allowedModels=['unregistered-model']),
-            lambda c:c['modelSettings']['text-model'].update(bodyFormat='binary')]
-        for mutate in mutations:
-            api=contract();mutate(api['authorization']['operationConstraints']['chat-completions'])
-            with self.assertRaises(ConfigurationError):self.normalize(api)
-
-    def test_partial_and_empty_model_settings_keep_base_fallback(self):
-        for settings in ({}, {'vision-model': {'outputTokenParameter': 'max_completion_tokens'}}):
-            api = contract()
-            api['authorization']['operationConstraints']['chat-completions']['modelSettings'] = settings
-            result = self.normalize(api)['authorization']['operationConstraints']['chat-completions']
-            self.assertEqual(result['maxRequestBytes'], 32768)
-            self.assertEqual(result['allowedModels'], ['text-model', 'vision-model'])
-            self.assertEqual(result['modelSettings'], settings)
-
-    def test_normalization_is_idempotent_and_preserves_unlisted_model_size(self):
-        api = contract()
-        api['authorization']['operationConstraints']['chat-completions']['modelSettings'].pop('text-model')
-        normalized = self.normalize(api)
-        constraint = normalized['authorization']['operationConstraints']['chat-completions']
-        self.assertEqual(constraint['maxRequestBytes'], 262144)
-        self.assertEqual(constraint['modelSettings']['text-model']['maxRequestBytes'], 32768)
-        self.assertEqual(self.normalize(normalized), normalized)
-
-    def test_top_level_limit_tables_are_replaced_without_partial_merge(self):
-        api = contract()
-        constraint = api['authorization']['operationConstraints']['chat-completions']
-        constraint['integerLimits'] = {'shared': {'minimum': 0, 'maximum': 10}}
-        constraint['modelSettings']['vision-model']['integerLimits'] = {'special': {'minimum': 1, 'maximum': 2}}
-        result = self.normalize(api)['authorization']['operationConstraints']['chat-completions']
-        self.assertEqual(set(result['integerLimits']), {'shared'})
-        self.assertEqual(set(result['modelSettings']['vision-model']['integerLimits']), {'special'})
-
-    def test_model_routing_requires_routes_for_every_allowed_model(self):
+    def test_flux_routes_use_fixed_relative_provider_paths(self):
         from catalog.standard_apis import load_api_definitions, API_DEFINITION_DIRECTORY
-        base = next(api for api in load_api_definitions(API_DEFINITION_DIRECTORY) if api['name'] == 'blackforest-images-v1')
-        normalize = lambda api: _apis([api], {'FLUX.2-flex', 'FLUX.2-pro'},
-            'https://gateway.example.com', {'subscriptionKeyHeader': 'api-key'})
-        self.assertEqual(normalize(base)[0]['backendService'], 'foundryServices')
-        for mutation in ('missing-entry', 'missing-route', 'invalid-route'):
-            api = copy.deepcopy(base)
-            settings = api['authorization']['operationConstraints']['flux2-generate']['modelSettings']
-            if mutation == 'missing-entry': settings.pop('FLUX.2-pro')
-            if mutation == 'missing-route': settings['FLUX.2-pro'].pop('backendUrlTemplate')
-            if mutation == 'invalid-route': settings['FLUX.2-pro']['backendUrlTemplate'] = 'https://untrusted.example.com/path'
-            with self.subTest(mutation=mutation), self.assertRaises(ConfigurationError):
-                normalize(api)
-
-    def test_editor_schemas_accept_model_differences_and_reject_old_or_nested_selection(self):
-        from tests.support.schema_helpers import local_schema_validator, read_schema
-        constraint = contract()['authorization']['operationConstraints']['chat-completions']
-        constraint['modelAliases'] = {'synthetic-review': 'text-model'}
-        for name in ('configuration', 'params'):
-            schema = read_schema(name)
-            validator = local_schema_validator({'$schema': schema['$schema'], '$ref': '#/$defs/operationConstraint', '$defs': schema['$defs']})
-            with self.subTest(schema=name):
-                self.assertEqual(list(validator.iter_errors(constraint)), [])
-            for field, value in (('profiles', []), ('defaultProfile', 'chat')):
-                broken = dict(constraint, **{field: value})
-                with self.subTest(schema=name, field=field):
-                    self.assertTrue(list(validator.iter_errors(broken)))
-            for field, value in (('modelSettings', {}), ('allowedModels', ['text-model']), ('modelAliases', {})):
-                broken = copy.deepcopy(constraint)
-                broken['modelSettings']['text-model'][field] = value
-                with self.subTest(schema=name, nested_field=field):
-                    self.assertTrue(list(validator.iter_errors(broken)))
+        base, = load_api_definitions(API_DEFINITION_DIRECTORY / "blackforest-images-v1.json")
+        def normalize(api):
+            return _apis([api], {"FLUX.2-flex", "FLUX.2-pro"}, "https://gateway.example.com",
+                         {"subscriptionKeyHeader": "api-key"})[0]
+        actual = normalize(base)
+        self.assertEqual(actual["backendService"], "foundryServices")
+        self.assertEqual(normalize(actual), actual)
+        for route in ("https://untrusted.example.com/path", "/providers/{model}", "/providers/*"):
+            invalid = copy.deepcopy(base)
+            invalid["operations"][0]["backendUrlTemplate"] = route
+            with self.subTest(route=route), self.assertRaisesRegex(ConfigurationError, "backendUrlTemplate"):
+                normalize(invalid)
 
     def test_sample_classification_cannot_be_marked_as_platform(self):
         api=contract();api['name']='sample-inference-v1'

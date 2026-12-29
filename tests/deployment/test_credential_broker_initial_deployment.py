@@ -83,15 +83,25 @@ class InitialDeploymentTests(unittest.TestCase):
             app = root / 'apps/credential-broker'
             (app / 'credential_broker').mkdir(parents=True)
             (app / 'sql').mkdir()
-            for name in ('Dockerfile', 'requirements.txt', 'credential_broker/app.py', 'sql/001.sql'):
+            files = {'Dockerfile', 'requirements.txt', 'credential_broker/app.py', 'sql/001.sql',
+                     'credential_broker/codex_models.json', 'credential_broker/codex_models.LICENSE.txt'}
+            for name in files:
                 (app / name).write_bytes(b'public\r\n')
             (app / 'secret.txt').write_text('must-not-travel')
             (app / 'credential_broker/local-session.json').write_text('must-not-travel')
             data, source_hash = image.source_bundle(root)
             with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
-                self.assertEqual(set(archive.getnames()), {'Dockerfile', 'requirements.txt', 'credential_broker/app.py', 'sql/001.sql'})
+                self.assertEqual(set(archive.getnames()), files)
             (app / 'Dockerfile').write_bytes(b'public\n')
             self.assertEqual(image.source_bundle(root), (data, source_hash))
+
+    def test_codex_metadata_and_license_ship_with_the_catalog_handler(self):
+        data, _ = image.source_bundle()
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+            self.assertIn('credential_broker/codex_catalog.py', archive.getnames())
+            catalog = json.load(archive.extractfile('credential_broker/codex_models.json'))
+            self.assertEqual([item['slug'] for item in catalog['models']], ['gpt-6.3-astra'])
+            self.assertIn(b'Copyright 2025 OpenAI', archive.extractfile('credential_broker/codex_models.LICENSE.txt').read())
 
     def test_idle_cleanup_schema_is_included_in_the_same_broker_image(self):
         data, _ = image.source_bundle()

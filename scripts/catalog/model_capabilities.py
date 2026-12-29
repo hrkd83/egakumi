@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-CAPABILITIES_FILE = Path(__file__).resolve().parents[2] / "apps/api-gateway/model-capabilities.json"
+CAPABILITIES_FILE = Path(__file__).resolve().parents[2] / "apps/foundry/model-capabilities.json"
 LIMIT_KINDS = {"documented", "dynamic", "unsupported", "unverified"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
 MODEL_OPERATIONS = {"bodyModel", "statelessResponses", "textEmbeddings", "pathModel", "rerank"}
@@ -77,22 +77,18 @@ def load_model_capabilities(path=CAPABILITIES_FILE):
     return value
 
 
-def _catalog_models(constraint, entries, listed):
-    """同じ操作のモデルを複数の正本で管理せず、掲載順を保つ。"""
-    settings = constraint.get("modelSettings", {})
-    if constraint["kind"] == "textEmbeddings":
-        models = list(constraint.get("embeddingDimensionsByModel", {}))
-    elif any("backendUrlTemplate" in item for item in settings.values()):
-        models = list(settings)
-    else:
-        models = list(entries) if entries else list(listed)
-    if not models or not settings.keys() <= set(models):
-        raise ValueError("Missing operation model catalog or no verified capability entry for a model setting")
-    return models
+def codex_catalog_models() -> set[str]:
+    """Brokerが配布する候補を配備検査にだけ使い、APIMには転記しない。"""
+    path = CAPABILITIES_FILE.parents[1] / "credential-broker/credential_broker/codex_models.json"
+    models = json.loads(path.read_text(encoding="utf-8"))["models"]
+    names = [item["slug"] for item in models]
+    if not names or not all(map(_identifier, names)) or len(set(names)) != len(names):
+        raise ValueError("Invalid Codex catalog model identifiers")
+    return set(names)
 
 
-def apply_model_capabilities(definitions, capabilities=None, bindings=None):
-    """掲載候補を従来の内部形式へ展開し、出力上限を操作ごとに一度だけ付与する。"""
+def apply_model_capabilities(definitions, capabilities=None, bindings=None, *, include_limits=True):
+    """配備確認用の候補を展開する。モデル別の表示用上限はPortalにだけ渡す。"""
     capabilities = capabilities if capabilities is not None else load_model_capabilities()
     bindings = bindings or {}
     index = {}
@@ -107,12 +103,15 @@ def apply_model_capabilities(definitions, capabilities=None, bindings=None):
         for operation, constraint in api.get("authorization", {}).get("operationConstraints", {}).items():
             entries = index.get((api["name"], operation), {})
             if "allowedModels" not in constraint and constraint.get("kind") in MODEL_OPERATIONS:
-                constraint["allowedModels"] = _catalog_models(constraint, entries, catalog.get(operation, []))
+                models = list(entries) or list(catalog.get(operation, []))
+                if not models:
+                    raise ValueError("Missing operation model catalog")
+                constraint["allowedModels"] = models
             if "defaultModel" in websocket and "allowedModels" not in websocket:
                 if websocket["defaultModel"] not in entries:
                     raise ValueError("Default WebSocket model has no verified capability entry")
                 websocket["allowedModels"] = list(entries)
-            if not entries:
+            if not entries or (not include_limits and constraint["kind"] != "realtimeCreate"):
                 continue
             models = (
                 constraint.get("allowedModels")
@@ -129,8 +128,9 @@ def apply_model_capabilities(definitions, capabilities=None, bindings=None):
             if not resolved or any(model not in entries for model in resolved):
                 raise ValueError("A published model has no verified capability entry")
             limits = {model: entries[model]["maxOutputTokens"] for model in resolved}
-            constraint["maxOutputTokensByModel"] = limits
-            constraint["outputTokenLimitKinds"] = {model: entries[model]["limitKind"] for model in resolved}
+            if include_limits:
+                constraint["maxOutputTokensByModel"] = limits
+                constraint["outputTokenLimitKinds"] = {model: entries[model]["limitKind"] for model in resolved}
             numbers = [number for number in limits.values() if number is not None]
             constraint["maxOutputTokens"] = max(numbers) if numbers else None
     return result

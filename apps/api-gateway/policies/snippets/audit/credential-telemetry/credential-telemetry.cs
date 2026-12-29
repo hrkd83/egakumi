@@ -91,7 +91,6 @@ try {
       record["verifiedTenantId"]=user["tenantId"]; record["verifiedPrincipalId"]=user["principalId"];
       record["verifiedClientId"]=(string)user["clientId"]??"";
     } else { record["authorization"]="unconfirmed"; }
-    if(decision["profileId"]?.Type==JTokenType.String) { record["profileId"]=decision["profileId"]; }
   } else if(allowed) { record["authorization"]="unconfirmed"; }
   var settings=JObject.Parse((string)context.Variables["gatewayAuditSettings"]);
   foreach(var field in new [] { "backendService","backendAuthentication","measurementRole","serviceClass" }) { record[field]=settings[field]; }

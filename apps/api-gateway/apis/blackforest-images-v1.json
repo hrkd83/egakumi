@@ -9,27 +9,48 @@
   "subscriptionKeyHeader": "api-key",
   "operations": [
     {
-      "name": "flux2-generate",
-      "displayName": "Image Generation",
+      "name": "flux2-flex-generate",
+      "displayName": "Image Generation (Flex)",
       "method": "POST",
-      "urlTemplate": "/flux-2/generations",
+      "urlTemplate": "/flux-2-flex/generations",
       "templateParameters": [],
       "piiMasking": "prompt",
+      "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-flex?api-version=preview",
       "inputContract": {}
     },
     {
-      "name": "flux2-edit",
-      "displayName": "Image Editing",
+      "name": "flux2-pro-generate",
+      "displayName": "Image Generation (Pro)",
       "method": "POST",
-      "urlTemplate": "/flux-2/edits",
+      "urlTemplate": "/flux-2-pro/generations",
       "templateParameters": [],
+      "piiMasking": "prompt",
+      "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-pro?api-version=preview",
+      "inputContract": {}
+    },
+    {
+      "name": "flux2-flex-edit",
+      "displayName": "Image Editing (Flex)",
+      "method": "POST",
+      "urlTemplate": "/flux-2-flex/edits",
+      "templateParameters": [],
+      "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-flex?api-version=preview",
+      "inputContract": {}
+    },
+    {
+      "name": "flux2-pro-edit",
+      "displayName": "Image Editing (Pro)",
+      "method": "POST",
+      "urlTemplate": "/flux-2-pro/edits",
+      "templateParameters": [],
+      "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-pro?api-version=preview",
       "inputContract": {}
     }
   ],
   "authorization": {
     "mode": "subscriptionKey",
     "operationConstraints": {
-      "flux2-generate": {
+      "flux2-flex-generate": {
         "kind": "bodyModel",
         "bodyFormat": "json",
         "maxRequestBytes": 524288000,
@@ -48,19 +69,9 @@
             "jpeg",
             "png"
           ]
-        },
-        "modelSettings": {
-          "FLUX.2-flex": {
-            "settingId": "flex",
-            "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-flex?api-version=preview"
-          },
-          "FLUX.2-pro": {
-            "settingId": "pro",
-            "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-pro?api-version=preview"
-          }
         }
       },
-      "flux2-edit": {
+      "flux2-pro-generate": {
         "kind": "bodyModel",
         "bodyFormat": "json",
         "maxRequestBytes": 524288000,
@@ -79,16 +90,48 @@
             "jpeg",
             "png"
           ]
-        },
-        "modelSettings": {
-          "FLUX.2-flex": {
-            "settingId": "flex",
-            "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-flex?api-version=preview"
+        }
+      },
+      "flux2-flex-edit": {
+        "kind": "bodyModel",
+        "bodyFormat": "json",
+        "maxRequestBytes": 524288000,
+        "integerLimits": {
+          "num_images": {
+            "minimum": 1,
+            "maximum": 1
           },
-          "FLUX.2-pro": {
-            "settingId": "pro",
-            "backendUrlTemplate": "/providers/blackforestlabs/v1/flux-2-pro?api-version=preview"
+          "n": {
+            "minimum": 1,
+            "maximum": 1
           }
+        },
+        "stringChoices": {
+          "output_format": [
+            "jpeg",
+            "png"
+          ]
+        }
+      },
+      "flux2-pro-edit": {
+        "kind": "bodyModel",
+        "bodyFormat": "json",
+        "maxRequestBytes": 524288000,
+        "integerLimits": {
+          "num_images": {
+            "minimum": 1,
+            "maximum": 1
+          },
+          "n": {
+            "minimum": 1,
+            "maximum": 1
+          }
+        },
+        "stringChoices": {
+          "output_format": [
+            "jpeg",
+            "png"
+          ]
         }
       }
     }

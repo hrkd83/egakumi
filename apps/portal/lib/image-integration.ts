@@ -1,4 +1,5 @@
 import type { ImageGenerationModel } from "./model-types.ts";
+import { isImageGenerationRoute } from "./image-routes.ts";
 import { imageGenerationInputSchema, MAX_IMAGE_PROMPT_CHARACTERS, type ImageGenerationInput } from "./image-request.ts";
 import type { IntegrationLanguage } from "./model-integration.ts";
 
@@ -30,8 +31,7 @@ export function buildImageGenerationRequest(model: ImageGenerationModel, input: 
 export function getImageGenerationEndpoint(model: ImageGenerationModel, origin: string): string {
   const base = new URL(origin);
   if (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash) throw new TypeError("A public HTTPS origin is required");
-  const expected = model.operationId === "image-generate" ? "/models/openai-images/v1/generations" : "/models/blackforestlabs/v1/flux-2/generations";
-  if (model.path !== expected) throw new TypeError("An approved image generation path is required");
+  if (!isImageGenerationRoute(model)) throw new TypeError("An approved image generation path is required");
   return new URL(model.path, base).href;
 }
 

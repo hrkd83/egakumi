@@ -12,8 +12,9 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from .caller import UserCaller
+from .caller import UserCaller, storage_fields
 from .cm import CmClient
+from .codex_catalog import models_response
 from .identity import OidcClient
 from .obo import GraphOboClient, GraphOboError
 from .pii_language import LanguageRejected
@@ -188,6 +189,21 @@ def create_app(service=None, *, pii_backend=None):
             raise BrokerError("PiiMaskingUnavailable", 503)
         app.state.pii.ensure_ready()
         return {"status": "ok"}
+
+    @app.get("/internal/codex/models")
+    def codex_models(request: Request):
+        # 共有鍵は boundary で照合済み。APIM が検証した主体の形式も確認する。
+        try:
+            storage_fields(trusted_caller(request))
+        except ValueError:
+            raise BrokerError("ConnectionNotAuthorized", 403) from None
+        params = request.query_params
+        if set(params) != {"client_version"} or len(params.getlist("client_version")) != 1:
+            raise BrokerError("InvalidRequest", 400)
+        try:
+            return JSONResponse(models_response(params["client_version"]))
+        except ValueError:
+            raise BrokerError("InvalidRequest", 400) from None
 
     async def pii_slot():
         # 鍵は共通ミドルウェアで照合済み。満杯の場合に本文を読み込んで待機しない。

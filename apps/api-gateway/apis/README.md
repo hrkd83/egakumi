@@ -6,7 +6,7 @@
 
 | ファイル | 主な機能 |
 | --- | --- |
-| [openai-inference-v1.json](openai-inference-v1.json) | Chat Completions・Responses |
+| [openai-inference-v1.json](openai-inference-v1.json) | Chat Completions・Responses・[Codex用モデル一覧](../policies/snippets/request/codex-models/README.md) |
 | [openai-embeddings-v1.json](openai-embeddings-v1.json) | OpenAI埋め込み |
 | [cohere-inference-v1.json](cohere-inference-v1.json) | Cohere埋め込み・リランキング |
 | [openai-images-v1.json](openai-images-v1.json) | OpenAI画像生成・編集 |
@@ -32,17 +32,19 @@ OpenAIの`POST /models/openai-embeddings/v1/embeddings`とCohereの`POST /models
 
 OpenAIの`api-version`例外とCohere Embedのquery禁止を、この入力検査には残しません。共通認証によるURLへの`api-key`／`subscription-key`指定の拒否は維持します。Cohereの既存の接続先`/providers/cohere/v2/embed`を含むURI転送とWAFの除外は別に管理し、未棚卸です。この改修だけで任意のqueryが下流へ転送されることや、指定したAPI版をモデルが受け付けることは保証しません。[OpenAI Embeddings v1のAPI版](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/embeddings)
 
-本文は既存のモデル・入力型・次元・受信byte制約を維持します。OpenAIの`input`は文字列、文字列配列、非負整数のtoken配列、token配列の配列を扱い、Cohereの`texts`は文字列配列を扱います。許可されたnative optionの扱いと、本文を変更せず転送する動作は維持します。
+APIM は本文サイズを確認し、埋め込みの本文をそのまま転送します。モデル・入力型・次元の適否は提供元が判定します。Portal の試用画面で選べる次元は [モデルごとの要求設定](../../portal/lib/model-request-options.ts) で管理します。
 
 ## モデルを追加する
 
 Foundry の配備候補は `apps/foundry/models.json` で管理します。Gateway の公開計画と Portal の掲載・試用には、操作ごとの候補と、同じ Foundry アカウントの検証済み配備記録を使います。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [Foundryモデルの個別配備](../../../docs/setup/14-deploy-foundry.md)
 
-Chat Completions と Responses の候補を増やすときは、`model-capabilities.json` の `entries` に対応する操作と配備名を記載します。操作の基本設定で呼べるモデルは、このフォルダーの JSON に名前を追記する必要がありません。 [モデル能力表](../model-capabilities.json) · [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
+Chat Completions と Responses の候補を増やすときは、[モデル能力表](../../foundry/model-capabilities.json) の `entries` に対応する操作と配備名を記載します。埋め込みや OpenAI 画像、FLUXの候補は `operationModels` に追加します。操作の基本設定で呼べるモデルは、このフォルダーの JSON に名前を追記する必要がありません。 [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
 
 ## 変更する場所
 
-操作の基本設定と、任意のモデル名別差分`modelSettings`を対象APIのJSONで管理します。クライアントはAPI・操作と本文のモデル名を指定し、APIMがモデル名・別名から内部設定を自動選択します。別名は操作直下の`modelAliases`にまとめます。
+HTTP の操作設定は操作 ID で選びます。Chat、Responses、画像生成の本文にある `model` の必須・型は提供元が判定します。FLUX は flex と pro それぞれに生成・編集を用意し、操作直下の `backendUrlTemplate` に固定の転送先を指定します。
+
+テキストの出力トークン項目名、画像の `quality`、埋め込み次元は [Portal の要求設定](../../portal/lib/model-request-options.ts) で管理します。APIM の実行設定と API 説明には、掲載候補の一覧やモデルごとの出力上限を含めません。
 
 非JSON操作の本文サイズ確認は、操作の基本設定の`requestBodySizeCheck`で指定します。未指定／`actual`は共有部品で申告・実受信サイズを、`declared`は申告サイズだけを確認します。標準の音声認識・音声ファイルの文字起こし・画像編集・音声合成・Document解析の5操作に`declared`を指定します。前の3操作はサイズ検査だけの本文全量読取りを省き、申告がない場合などの実サイズによる独自413は行いません。音声合成は[SSML部品](../policies/fragments/request/core-speech-ssml-guard/README.md)で本文を一度読み、実サイズと既存の宣言条件を確認します。共有部品の申告超過による早期413は維持します。Document解析もサイズ確認だけの全量読取りを撤去し、原本と提供元JSONを本文変換なしで転送します。[共有の本文サイズ確認](../policies/fragments/request/core-model-limits/README.md)を参照してください。
 
@@ -54,7 +56,7 @@ URLクエリの観測対象は、HTTPの`operations[].queryObservation`、生成
 
 BicepはHTTPの操作ID辞書`queryObservations`、またはMCPのHTTPメソッドと公開相対path辞書`mcpQueryObservations`を生成します。公開pathと下流サーバーの`uriTemplate`は区別します。[クエリ観測部品](../policies/fragments/request/core-query-observation/README.md)は有無・複数値を記録するためのJSONを作り、拒否modeや共有設定は使いません。観測はキー／Bearer認証やAPI入力検査の代わりにはならず、URI変換・WAFも変更しないため、観測ラベルを付けるだけでqueryが下流へ通るとは扱いません。観測専用化のローカル改修・検証とAzure反映・読戻しは完了しました。キー／BearerのResponses JSON・SSEなど共通処理の限定受入は確認済みですが、観測を含む全入口の受入は未完了です。旧`queryGuard`参照・旧fragment・旧Named Valueは参照消滅を確認して退役し、不在の読戻しも完了しました。現行定義には使いません。
 
-- APIの公開パス、操作、モデル別設定、要求上限、下流接続、`Released APIs` への所属は、対象APIのJSONで変更します。
+- APIの公開パス、操作、要求上限、下流接続、`Released APIs` への所属は、対象APIのJSONで変更します。
 - `released: true` のAPIと生成MCPは、手動発行する購読の対象製品 `Released APIs` に関連付けます。標準19 APIはすべて `true` です。省略・`false` はこの製品の対象外です。製品から外す場合は `false` へ変更してGatewayを配備します。OAuth用の製品への所属はこの設定に依存しません。
 - CM共通定義・ログインセッション設定はconfig、アプリ登録・秘密参照と環境固有のID・公開ホスト名はparamsで管理します。標準Graphは双方の`credentialProviders.graphDelegated`、追加providerは`additional[]`で定義／登録を分けます。APIファイルには、そのAPIが必要とする本人接続の条件だけを持たせます。
 - 共通ポリシーは[../policies/](../policies/)、APIMへ登録する入出力スキーマは[../schemas/](../schemas/)で管理します。

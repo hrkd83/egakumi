@@ -20,11 +20,11 @@ HTTP行はAll operationsに、WebSocket行はonHandshakeに共通テンプレー
 
 | 分類 | API正本 | 公開prefix | 操作ID | スコープ・操作別資材 |
 | --- | --- | --- | --- | --- |
-| テキスト生成 | [openai-inference-v1](../../apis/openai-inference-v1.json) | `models/openai/v1` | `chat-completions`、`responses-create` | HTTP。`chat-completions`、`responses-create`をAPIスコープで選択 |
+| テキスト生成 | [openai-inference-v1](../../apis/openai-inference-v1.json) | `models/openai/v1` | `chat-completions`、`responses-create`、`codex-models` | HTTP。`chat-completions`、`responses-create`をAPIスコープで選択 |
 | 埋め込み | [openai-embeddings-v1](../../apis/openai-embeddings-v1.json) | `models/openai-embeddings/v1` | `embeddings` | HTTP |
 | 埋め込み・リランク | [cohere-inference-v1](../../apis/cohere-inference-v1.json) | `models/cohere/v1` | `cohere-embeddings`、`rerank` | HTTP。`cohere-embeddings`と`rerank`は同じAPIの別操作 |
 | 画像生成・編集 | [openai-images-v1](../../apis/openai-images-v1.json) | `models/openai-images/v1` | `image-generate`、`image-edit` | HTTP |
-| 画像生成・編集 | [blackforest-images-v1](../../apis/blackforest-images-v1.json) | `models/blackforestlabs/v1` | `flux2-generate`、`flux2-edit` | HTTP |
+| 画像生成・編集 | [blackforest-images-v1](../../apis/blackforest-images-v1.json) | `models/blackforestlabs/v1` | `flux2-flex-generate`、`flux2-pro-generate`、`flux2-flex-edit`、`flux2-pro-edit` | HTTP |
 | 音声STT／TTS | [azure-speech-v1](../../apis/azure-speech-v1.json) | `models/azure-speech/v1` | `tts`、`stt` | HTTP。TTSのみ[SSML部品](../fragments/request/core-speech-ssml-guard/) |
 | 音声STT | [openai-audio-v1](../../apis/openai-audio-v1.json) | `models/openai-audio/v1` | `audio-transcriptions` | HTTP |
 | リアルタイム音声 | [openai-realtime-control-v1](../../apis/openai-realtime-control-v1.json) | `models/openai-realtime/v1` | `realtime-create`、`realtime-hangup` | HTTP。[realtime-create](../operation-policies/realtime/realtime-create.xml)と[realtime-hangup](../operation-policies/realtime/realtime-hangup.xml)は同名の操作に適用 |

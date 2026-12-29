@@ -28,7 +28,6 @@ try {
   }
   if (kind == "bodyModel" || kind == "textEmbeddings" || kind == "rerank") {
     // この部品ではモデル値を使いません。型確認だけの本文読取りを省き、提供元へ渡します。
-    // モデル別設定とaliasの選択が必要な場合は、先行処理が必要な確認を行います。
     return accepted;
   }
   if (kind == "statelessResponses") {

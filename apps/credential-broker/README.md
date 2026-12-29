@@ -12,6 +12,14 @@ Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に�
 
 Graph OBOでは、Broker本体に割り当てた専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得します。同じテナントの`egakumi-api`に登録したフェデレーション資格情報を使い、このトークンをクライアント認証に渡します。利用者トークンの照合とGraphへの交換は要求ごとに行います。 [Microsoft EntraのマネージドIDフェデレーション](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
+## Codex のモデルカタログ
+
+APIM が検証済みの主体を添えて `GET /internal/codex/models?client_version=0.178.0` を呼び出します。Broker は共有鍵とユーザーまたは購読のヘッダーを検証します。クエリにはプレリリースの接尾辞を除いた `client_version` を 1 件だけ指定します。数字 3 組をピリオドで区切り、各組は 1〜9 桁で、0 以外は先頭のゼロを付けません。
+
+初回の確認では、0.177.0 以上のクライアントに `gpt-6.3-astra` だけを掲載し、古い版には空の `models` 配列を返します。両方とも HTTP 200 です。候補の絞り込みは Codex の一覧表示に適用します。モデルを直接指定した推論要求の認可は推論 API が担当します。
+
+[同梱データ](credential_broker/codex_models.json)は [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から対象の 1 件を抽出しました。標準処理に限定するため `service_tiers` と `additional_speed_tiers` を空にし、`prefer_websockets` を false に変更しました。更新時は [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。リクエスト処理中の外部カタログ取得はありません。
+
 ## PIIの検査記録
 
 Entra Bearer ではテナントとユーザーの組、購読キーでは APIM の購読を照合範囲に使います。同じ購読を使うクライアントは同じ範囲に属します。メモリに保持する検出範囲はプロセス全体で最大 65,536 個です。上限から外れた検査記録は Cosmos DB から再取得します。

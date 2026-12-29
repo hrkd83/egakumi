@@ -62,19 +62,8 @@ if (format == "binary" || format == "multipart" || format == "text") {
     result["code"] = declaredSizeOnly ? "DECLARED_SIZE_ONLY" : "BOUNDED_UPLOAD";
     return result.ToString(Newtonsoft.Json.Formatting.None);
 }
-// JSONのサイズ確認には、モデル選択で測定済みの元本文バイト数があれば使います。
-// 先行処理からここまで本文を書き換えないため、サイズだけの全量再読取りを省けます。
-long? measuredBytes = null;
-try {
-    if (context.Variables.ContainsKey("gatewayOperationSelection")) {
-        measuredBytes = (long?)JObject.Parse((string)context.Variables["gatewayOperationSelection"])["requestBodyBytes"];
-    }
-} catch {
-    // 内部結果の読取り失敗は設定不備500です。クライアントの本文解析とは区別します。
-    return result.ToString(Newtonsoft.Json.Formatting.None);
-}
-// モデル選択で本文を読まない操作など、測定値がなければ従来どおり元本文を測定します。
-var receivedBytes = measuredBytes ?? (context.Request.Body == null ? 0L : context.Request.Body.As<byte[]>(preserveContent: true).Length);
+// JSONの元本文を保持し、操作の上限と比較します。
+var receivedBytes = context.Request.Body == null ? 0L : context.Request.Body.As<byte[]>(preserveContent: true).Length;
 // 操作の種類から、PIIの受信サイズ枠を選びます。
 var kind = (string)constraint["kind"];
 // PIIはJSONのエスケープで送信サイズが増えるため、設定枠の6倍を受信枠にします。

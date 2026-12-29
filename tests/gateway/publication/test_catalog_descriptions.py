@@ -37,7 +37,7 @@ class CatalogDescriptionTests(unittest.TestCase):
                 self.assertNotIn(forbidden, description)
         self.assertIn("Model Gateway", description)
         self.assertIn("標準の接続方法は未設定", description)
-        self.assertIn("gpt-approved [OpenAI/gpt-approved, v=2026-01-01]", description)
+        self.assertIn("POST /responses", description)
         self.assertIn("実機の試験結果は別記録", description)
 
     def test_copyable_endpoint_links_end_before_japanese_protocol_explanations(self):
@@ -139,35 +139,34 @@ class CatalogDescriptionTests(unittest.TestCase):
                 urls = re.findall(r"https://\S+", describe_api(config, api, generated_mcp=True))
                 self.assertEqual(urls, [f"https://api.enterprise.example/{path}/mcp"])
 
-    def test_many_models_are_explicitly_summarized(self):
+    def test_description_is_stable_across_foundry_inventory_updates(self):
         config = public_contract()
         api = config["apiDefinitions"][0]
+        previous = describe_api(config, api)
         api["authorization"]["operationConstraints"]["responses-create"]["allowedModels"] = ["model-" + str(index) for index in range(6)]
         description = describe_api(config, api)
-        self.assertIn("登録モデル: model-0, model-1 ほか4件", description)
+        self.assertEqual(description, previous)
         self.assertLessEqual(len(description), 1000)
 
-    def test_service_class_and_model_settings_publish_each_model_limit(self):
+    def test_service_class_and_operation_limit_are_published(self):
         config = public_contract()
         api = config["apiDefinitions"][0]
         api["serviceClass"] = "sample"
         api["authorization"]["operationConstraints"] = {"chat-completions": {
-            "kind": "bodyModel", "allowedModels": ["plain-approved", "vision-approved"], "maxRequestBytes": 4096,
-            "modelSettings": {"plain-approved": {"settingId": "chat", "maxRequestBytes": 2048},
-                              "vision-approved": {"settingId": "vision"}}}}
+            "kind": "bodyModel", "allowedModels": ["plain-approved", "vision-approved"], "maxRequestBytes": 4096}}
         description = describe_api(config, api)
         self.assertIn("提供区分: 別配備サンプルAPI", description)
-        self.assertIn("plain-approved, vision-approved", description)
-        self.assertIn("要求上限byte=2048, 4096", description)
+        self.assertNotIn("plain-approved", description)
+        self.assertIn("要求上限byte=4096", description)
         self.assertLessEqual(len(description), 1000)
 
-    def test_websocket_allowed_models_and_default_are_in_catalog(self):
+    def test_websocket_description_explains_protocol_independent_of_model_candidates(self):
         config = public_contract()
         api = config["apiDefinitions"][0]
         api.update(apiType="websocket", websocket={"allowedModels": ["realtime", "realtime-mini"],
                    "defaultModel": "realtime", "queryParameters": {"api-version": "fixture"}})
         api["authorization"]["operationConstraints"] = {"invoke": {"kind": "registeredOperation"}}
-        self.assertIn("登録モデル: realtime, realtime-mini", describe_api(config, api))
+        self.assertIn("双方向WSS", describe_api(config, api))
 
     def test_oversized_public_contract_is_rejected_in_free_configuration_validation(self):
         config = api_fixture()

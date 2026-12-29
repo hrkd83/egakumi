@@ -26,13 +26,13 @@ HTTPの`operations[].inputContract`に空のオブジェクトを明示します
 
 ## 選ぶ対象と現在の判定
 
-今回の標準対象は従来の13操作だけです。
+標準対象は以下の15操作です。
 
 | API | 入力検査を明示する操作 |
 | --- | --- |
 | `openai-inference-v1` | `chat-completions`・`responses-create` |
 | `openai-images-v1` | `image-generate`・`image-edit` |
-| `blackforest-images-v1` | `flux2-generate`・`flux2-edit` |
+| `blackforest-images-v1` | `flux2-flex-generate`・`flux2-pro-generate`・`flux2-flex-edit`・`flux2-pro-edit` |
 | `openai-embeddings-v1` | `embeddings` |
 | `cohere-inference-v1` | `cohere-embeddings`・`rerank` |
 | `microsoft-decision-v1` | `systemone` |
@@ -41,7 +41,7 @@ HTTPの`operations[].inputContract`に空のオブジェクトを明示します
 
 この表は移行範囲を示すもので、C#に組み込むAPI名の一覧ではありません。既存のLive・Realtime・PII、生成MCP、WebSocket、外部MCPへ、この入力検査を自動追加しません。将来のHTTPサービスは、その操作定義で入力契約を明示できます。
 
-現在の13操作はPOSTで登録されており、Content-Typeは1値必要です。`TryGetValue`で値の配列を一度だけ取得し、欠落または値が1つでなければ不適合とします。唯一の値を`;`で分けて先頭のMIME部分を取り、前後の空白を除いて空なら不適合とします。空値・空白だけの値・`; charset=utf-8`のようにMIME部分がない宣言も拒否します。
+現在の15操作はPOSTで登録されており、Content-Typeは1値必要です。`TryGetValue`で値の配列を一度だけ取得し、欠落または値が1つでなければ不適合とします。唯一の値を`;`で分けて先頭のMIME部分を取り、前後の空白を除いて空なら不適合とします。空値・空白だけの値・`; charset=utf-8`のようにMIME部分がない宣言も拒否します。
 
 MIMEの種類を会社設定の一覧と比較しないため、`application/json`以外でも、この共通条件だけを満たせば後続へ進みます。`charset`やmultipartの`boundary`を含め、宣言自体は書き換えません。MIMEやパラメーターの完全な構文パーサーは追加せず、既存HTTP／WAFの構文保護を維持します。メソッドの照合はAPIMの操作登録へ任せ、URLクエリの未知名・複数値・任意の`api-version`もこの部品では拒否しません。
 
@@ -77,6 +77,6 @@ URI書換えや`copy-unmatched-params`、App GatewayのWAF除外は別の設定�
 
 ## 今回の整理と未判断の範囲
 
-検査対象の選択と部品構成の整理、クエリ制限とメソッド再確認の撤去、Content-Type取得の簡潔化に加え、この入口のMIME許可一覧比較を撤去する方針を承認しました。宣言の存在・単一値・非空MIME部分だけを確認します。不備時の監査と400応答を維持し、理由と結果変数をこの検査の実態に合わせて改名する方針も承認済みです。短い拒否フローは共有HTTP APIテンプレートへ残します。後続の設定選択は`core-api-operation-settings`へ整理しています。本文／モデル制約・URI書換え・Speech転送・WAFに残る処理は、それぞれの棚卸で扱います。
+検査対象の選択と部品構成の整理、クエリ制限とメソッド再確認の撤去、Content-Type取得の簡潔化に加え、この入口のMIME許可一覧比較を撤去する方針を承認しました。宣言の存在・単一値・非空MIME部分だけを確認します。不備時の監査と400応答を維持し、理由と結果変数をこの検査の実態に合わせて改名する方針も承認済みです。短い拒否フローは共有HTTP APIテンプレートへ残します。後続の設定選択は`core-api-operation-constraint`へ整理しています。本文／モデル制約・URI書換え・Speech転送・WAFに残る処理は、それぞれの棚卸で扱います。
 
 入口検査と不備時の400監査はローカル整備済みで、承認済みソースのAzure反映・読戻しは完了しました。空本文でContent-Type宣言がない要求の400と、それに対応する拒否理由・AppGW監査の相関を実接続で確認しました。APIM共通処理の限定受入は[管理構成](../../../README.md)に記載しています。その他のContent-Type不備・大本文413・その他の経路／モデルは未検証で、受入全体は未完了です。ローカルの生成・検証、Azure反映・読戻し、実接続と監査の受入を区別します。この整理だけで、モデル機能の制約がなくなったことや、すべてのクエリが下流へ転送されることを確認したとは扱いません。

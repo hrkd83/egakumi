@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import copy
 
+from catalog.model_capabilities import codex_catalog_models
 from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS, model_account
 
-
-MODEL_MAPS = ("modelSettings", "maxOutputTokensByModel", "outputTokenLimitKinds", "embeddingDimensionsByModel")
+MODEL_MAPS = ("maxOutputTokensByModel", "outputTokenLimitKinds")
 
 
 def _select_websocket_models(api: dict, available: set[str]) -> list[str] | None:
@@ -30,12 +30,6 @@ def _restrict_constraint(constraint: dict, models: list[str]) -> None:
     for field in MODEL_MAPS:
         if field in constraint:
             constraint[field] = {name: value for name, value in constraint[field].items() if name in models}
-    if "modelAliases" in constraint:
-        aliases = {name: target for name, target in constraint["modelAliases"].items() if target in models}
-        if aliases:
-            constraint["modelAliases"] = aliases
-        else:
-            del constraint["modelAliases"]
     if "maxOutputTokensByModel" in constraint:
         values = constraint["maxOutputTokensByModel"].values()
         constraint["maxOutputTokens"] = max((value for value in values if value is not None), default=None)
@@ -69,6 +63,10 @@ def _project_operations(api: dict, models_by_account: dict[str, set[str]]) -> bo
             _restrict_constraint(constraint, models)
         retained.add(name)
 
+    if "codex-models" in retained:
+        responses = constraints.get("responses-create", {})
+        if "responses-create" not in retained or not codex_catalog_models() <= set(responses.get("allowedModels", [])):
+            retained.remove("codex-models")
     if not any(constraints[name]["kind"] == "realtimeCreate" for name in retained):
         retained = {name for name in retained if constraints[name]["kind"] != "realtimeHangup"}
     if not retained:
@@ -100,3 +98,20 @@ def project_foundry_apis(definitions: list[dict], deployments: list[dict]) -> li
         if not (observer := api.get("websocket", {}).get("realtimeObserver"))
         or _call_route(model_account(api), observer) in call_routes
     ]
+
+
+def apim_definitions(definitions: list[dict]) -> list[dict]:
+    """配備先との照合後、Gateway の初回配備と再公開へ同じ実行設定を渡す。"""
+    result = copy.deepcopy(definitions)
+    for api in result:
+        for item in api["authorization"]["operationConstraints"].values():
+            for key in ("allowedModels", "maxOutputTokensByModel", "outputTokenLimitKinds",
+                        "outputTokenParameter", "embeddingInputField"):
+                item.pop(key, None)
+            if item["kind"] != "realtimeCreate":
+                item.pop("maxOutputTokens", None)
+        socket = api.get("websocket", {})
+        socket.pop("allowedModels", None)
+        if "session" in socket:
+            socket["session"].pop("models", None)
+    return result

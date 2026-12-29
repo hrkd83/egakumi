@@ -115,7 +115,6 @@ public static class AgentTraceFixture {
       var surface = (string)item["surface"] ?? "http";
       var result = new JObject(new JProperty("traceRan", false));
       context.Variables["gatewayKeyHeader"] = "Ocp-Apim-Subscription-Key";
-      context.Variables["gatewayOperationSelection"] = "{\"settingId\":\"\"}";
       if ((string)item["method"] == "user" || (bool?)item["withBearer"] == true)
         context.Request.Headers["Authorization"] = new string[] { "Bearer SYNTHETIC_TOKEN" };
       if (item["parent"] is JArray)

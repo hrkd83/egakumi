@@ -34,7 +34,7 @@ class ManualPortalPolicyTests(unittest.TestCase):
         inbound = root.find("inbound")
         self.assertEqual([node.tag for node in list(inbound)[:4]], ["set-variable", "include-fragment", "base", "include-fragment"])
         self.assertEqual([node.get("fragment-id") for node in list(inbound)[3:6]],
-                         ["core-api-request-preparation", "core-api-operation-settings", "core-api-authentication-result"])
+                         ["core-api-request-preparation", "core-api-operation-constraint", "core-api-authentication-result"])
         seed, audit, controls = base64.b64decode(inbound[0].get("value")).decode().splitlines()
         self.assertEqual(seed, "http")
         self.assertEqual(json.loads(audit)["backendAuthentication"], "managedIdentity")

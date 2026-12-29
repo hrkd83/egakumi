@@ -15,7 +15,8 @@ from tests.gateway.publication.test_api_protocols import bound_coverage, bound_e
 STANDARD_OPERATIONS = {
     ('openai-inference-v1', 'chat-completions'), ('openai-inference-v1', 'responses-create'),
     ('openai-images-v1', 'image-generate'), ('openai-images-v1', 'image-edit'),
-    ('blackforest-images-v1', 'flux2-generate'), ('blackforest-images-v1', 'flux2-edit'),
+    ('blackforest-images-v1', 'flux2-flex-generate'), ('blackforest-images-v1', 'flux2-flex-edit'),
+    ('blackforest-images-v1', 'flux2-pro-generate'), ('blackforest-images-v1', 'flux2-pro-edit'),
     ('openai-embeddings-v1', 'embeddings'), ('cohere-inference-v1', 'cohere-embeddings'),
     ('cohere-inference-v1', 'rerank'), ('openai-audio-v1', 'audio-transcriptions'),
     ('azure-speech-v1', 'stt'), ('azure-speech-v1', 'tts'), ('microsoft-decision-v1', 'systemone'),
@@ -110,7 +111,7 @@ class InputContractSelectionTests(unittest.TestCase):
         inbound = list(root.find('inbound'))
         calls = root.findall('inbound/include-fragment[@fragment-id="core-api-input-validation"]')
         self.assertEqual(len(calls), 1)
-        selection = root.find('inbound/include-fragment[@fragment-id="core-api-operation-settings"]')
+        selection = root.find('inbound/include-fragment[@fragment-id="core-api-operation-constraint"]')
         preparation = root.find('inbound/include-fragment[@fragment-id="core-api-request-preparation"]')
         observation = root.find('inbound/include-fragment[@fragment-id="core-query-observation"]')
         self.assertLess(inbound.index(preparation), inbound.index(observation))

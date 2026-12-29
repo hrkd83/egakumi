@@ -251,7 +251,7 @@ class InferencePiiMaskingTests(unittest.TestCase):
         expected = {
             "openai-inference-v1.json": {"chat-completions": "chat", "responses-create": "responses"},
             "openai-images-v1.json": {"image-generate": "prompt"},
-            "blackforest-images-v1.json": {"flux2-generate": "prompt"},
+            "blackforest-images-v1.json": {"flux2-flex-generate": "prompt", "flux2-pro-generate": "prompt"},
         }
         for name, profiles in expected.items():
             with self.subTest(api=name):

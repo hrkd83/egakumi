@@ -596,18 +596,12 @@ def _normalize_api_backend(api: dict, p: str, api_type: str):
 
 
 def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict,
-                                    deployed_models: set[str], q: str, *, allow_model_settings: bool = True):
-    """操作の基本設定とモデル別の差分を、同じ契約で検査する。"""
+                                    deployed_models: set[str], q: str):
+    """操作ごとの入力、上限、転送先の契約を検査する。"""
     p, op_name = q, operation["name"]
     backend, api_type, mode = api["backendService"], api["apiType"], api["authorization"]["mode"]
-    _object(constraint, q, {"kind", "parameter", "allowedModels", "maxRequestBytes", "maxOutputTokens", "maxOutputTokensByModel", "outputTokenLimitKinds", "initialOutputTokens", "outputTokenParameter", "modelVersion", "allowedLanguages", "allowedWarningCodes", "bodyFormat", "requestBodySizeCheck", "contentTypes", "allowedMethods", "integerLimits", "arrayLimits", "stringChoices", "model", "sessionTtlSeconds", "publicCallPath", "modelSettings", "backendUrlTemplate", "maxResponseBytes", "apiVersion", "timeoutSeconds", "embeddingDimensionsByModel", "embeddingInputField", "modelAliases"})
+    _object(constraint, q, {"kind", "parameter", "allowedModels", "maxRequestBytes", "maxOutputTokens", "maxOutputTokensByModel", "outputTokenLimitKinds", "initialOutputTokens", "outputTokenParameter", "modelVersion", "allowedLanguages", "allowedWarningCodes", "bodyFormat", "requestBodySizeCheck", "contentTypes", "allowedMethods", "integerLimits", "arrayLimits", "stringChoices", "model", "sessionTtlSeconds", "publicCallPath", "maxResponseBytes", "apiVersion", "timeoutSeconds", "embeddingInputField"})
     kind = _choice(constraint.get("kind"), q + ".kind", ("registeredOperation", "pathModel", "bodyModel", "textEmbeddings", "rerank", "statelessResponses", "hostedAgentPost", "a2aJsonRpc", "realtimeCreate", "realtimeHangup", "liveCreate", "pii", "documentAnalysis", "documentAnalysisStatus"))
-    # モデル別の上流URIは、登録時に検査した固定表としてBicepへ渡します。
-    # 本文のモデル名から、そのモデルに対応する転送先を一意に選びます。
-    if "backendUrlTemplate" in constraint:
-        if allow_model_settings or kind != "bodyModel" or backend != "foundryServices" or "backendUrlTemplate" in operation:
-            _fail(q + ".backendUrlTemplate", "requires a Foundry provider JSON model setting with model-owned routing")
-        _backend_url_template(constraint["backendUrlTemplate"], q + ".backendUrlTemplate", set())
     if kind == "statelessResponses" and (operation["method"] != "POST" or operation["urlTemplate"] != "/responses" or backend != "foundryOpenAi"):
         _fail(q, "statelessResponses permits only resource Models POST /responses on foundryOpenAi")
     if "backendUrlTemplate" in operation and not ((backend in ("external") and kind in ("registeredOperation", "bodyModel", "pathModel", "hostedAgentPost", "a2aJsonRpc")) or (backend == "foundryOpenAi" and kind == "pathModel") or (backend == "foundryServices" and kind in ("bodyModel", "textEmbeddings", "rerank", "hostedAgentPost"))):
@@ -705,27 +699,10 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
             _fail(q, "textEmbeddings permits only provider input array bounds")
         if (openai and constraint["stringChoices"]) or (cohere and constraint["stringChoices"] != {"input_type": ["search_document", "search_query", "classification", "clustering"]}):
             _fail(q, "textEmbeddings requires the registered provider purpose choices")
-        dimensions = _object(constraint.get("embeddingDimensionsByModel"), q + ".embeddingDimensionsByModel")
-        allowed = _strings(constraint.get("allowedModels"), q + ".allowedModels", minimum=1)
-        if set(dimensions) != set(allowed):
-            _fail(q + ".embeddingDimensionsByModel", "must cover exactly the approved deployment aliases")
-        for name, bounds in dimensions.items():
-            path = q + ".embeddingDimensionsByModel." + name
-            _object(bounds, path, {"default", "maximum", "allowed"})
-            maximum = _integer(bounds.get("maximum"), path + ".maximum", 1, 9223372036854775807)
-            default = _integer(bounds.get("default"), path + ".default", 1, maximum)
-            if cohere and "allowed" not in bounds:
-                _fail(path + ".allowed", "Cohere requires explicit evaluated dimension choices")
-            if "allowed" in bounds:
-                values = _list(bounds["allowed"], path + ".allowed", minimum=1)
-                for value in values:
-                    _integer(value, path + ".allowed", 1, maximum)
-                if len(set(values)) != len(values) or default not in values or maximum not in values:
-                    _fail(path + ".allowed", "must contain distinct dimensions including the default and maximum")
         if any(name in constraint for name in ("maxOutputTokens", "maxOutputTokensByModel", "outputTokenLimitKinds", "outputTokenParameter", "initialOutputTokens")):
             _fail(q, "textEmbeddings has vector dimensions, not generation output-token limits")
-    elif "embeddingDimensionsByModel" in constraint or "embeddingInputField" in constraint:
-        _fail(q + ".embeddingDimensionsByModel", "belongs only to the textEmbeddings contract")
+    elif "embeddingInputField" in constraint:
+        _fail(q + ".embeddingInputField", "belongs only to the textEmbeddings contract")
     model_limits = constraint.get("maxOutputTokensByModel")
     if model_limits is not None:
         _object(model_limits, q + ".maxOutputTokensByModel")
@@ -747,9 +724,10 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
         _fail(q + ".outputTokenLimitKinds", "requires model-specific limits")
     if "initialOutputTokens" in constraint and kind != "realtimeCreate":
         _fail(q + ".initialOutputTokens", "is reserved for the initial Realtime session setting")
-    if kind == "statelessResponses" or "outputTokenParameter" in constraint or (kind in ("bodyModel", "pathModel") and "chat/completions" in operation["urlTemplate"]):
+    if "outputTokenParameter" in constraint or "maxOutputTokens" in constraint:
         if model_limits is None or constraint.get("maxOutputTokens") is not None:
             _integer(constraint.get("maxOutputTokens"), q + ".maxOutputTokens", 1, 9223372036854775807)
+    if "outputTokenParameter" in constraint:
         token_parameter = _choice(constraint.get("outputTokenParameter"), q + ".outputTokenParameter", ("max_output_tokens", "max_completion_tokens", "max_tokens"))
         if kind == "statelessResponses" and token_parameter != "max_output_tokens":
             _fail(q + ".outputTokenParameter", "Responses requires max_output_tokens")
@@ -764,21 +742,6 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
         allowed = _strings(constraint.get("allowedModels"), q + ".allowedModels", minimum=1)
         if backend in ("foundryOpenAi", "foundryServices") and not set(allowed) <= deployed_models:
             _fail(q + ".allowedModels", "must reference explicitly configured model deployments")
-    # Aliases are operation-owned names for existing deployments, never new
-    # permissions, deployments or a chain of routing instructions.
-    if "modelAliases" in constraint:
-        if not allow_model_settings or api_type != "http" or backend != "foundryOpenAi" or kind not in ("bodyModel", "statelessResponses") or body_format != "json":
-            _fail(q + ".modelAliases", "requires a Foundry OpenAI JSON model operation")
-        aliases = _object(constraint["modelAliases"], q + ".modelAliases")
-        if not 1 <= len(aliases) <= 32:
-            _fail(q + ".modelAliases", "must contain 1 through 32 exact aliases")
-        for alias, target in aliases.items():
-            if not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", alias):
-                _fail(q + ".modelAliases", "must use exact safe model identifiers")
-            if alias in deployed_models or alias in allowed:
-                _fail(q + ".modelAliases", "aliases must not shadow deployed or allowed models")
-            if not isinstance(target, str) or target not in allowed or target not in deployed_models or target in aliases:
-                _fail(q + ".modelAliases", "targets must be directly allowed existing deployments; alias chains are prohibited")
     if kind == "pathModel":
         param = _string(constraint.get("parameter"), q + ".parameter")
         if param not in {item["name"] for item in operation["templateParameters"]}:
@@ -827,49 +790,6 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
             _fail(q + ".timeoutSeconds", "document analysis is asynchronous; no Gateway processing deadline is applied")
     elif any(field in constraint for field in ("maxResponseBytes", "apiVersion", "timeoutSeconds")):
         _fail(q, "document response bounds and API version belong only to documentAnalysis")
-
-    if "modelSettings" not in constraint:
-        return
-    if not allow_model_settings or api_type != "http" or kind not in ("bodyModel", "statelessResponses") or body_format != "json":
-        _fail(q + ".modelSettings", "requires a non-recursive JSON model operation")
-    settings = _object(constraint["modelSettings"], q + ".modelSettings")
-    # 許可モデルは基本設定が管理します。この表は設定の差分だけを持ち、
-    # 未指定モデルへは基本設定を使います。入れ子の制限表は項目単位で置換します。
-    override_fields = {"kind", "parameter", "maxRequestBytes", "maxOutputTokens", "initialOutputTokens", "outputTokenParameter", "modelVersion", "allowedLanguages", "allowedWarningCodes", "bodyFormat", "contentTypes", "allowedMethods", "integerLimits", "arrayLimits", "stringChoices", "model", "sessionTtlSeconds", "publicCallPath", "backendUrlTemplate", "settingId"}
-    base = {key: copy.deepcopy(value) for key, value in constraint.items() if key not in ("modelSettings", "modelAliases")}
-    base_bytes = constraint["maxRequestBytes"]
-    for model, entry in settings.items():
-        if not isinstance(model, str) or model not in constraint["allowedModels"]:
-            _fail(q + ".modelSettings", "must identify an allowed model in this operation")
-        label = q + ".modelSettings." + model
-        _object(entry, label, override_fields)
-        if "settingId" in entry:
-            setting_id = _string(entry["settingId"], label + ".settingId", maximum=64)
-            if not API_NAME.fullmatch(setting_id):
-                _fail(label + ".settingId", "must be a setting identifier")
-        item = {**copy.deepcopy(base), **{key: copy.deepcopy(value) for key, value in entry.items() if key != "settingId"}}
-        if item.get("kind") != kind or item.get("bodyFormat", "json") != "json":
-            _fail(label, "must retain this operation's JSON model contract")
-        # 検査用だけに能力表を当該モデルへ絞ります。配備データには基本表を
-        # 一度だけ保存し、モデル別差分へ全モデルの表を複製しません。
-        item["allowedModels"] = [model]
-        if "maxOutputTokensByModel" in item:
-            item["maxOutputTokensByModel"] = {model: item["maxOutputTokensByModel"][model]}
-            item["outputTokenLimitKinds"] = {model: item["outputTokenLimitKinds"][model]}
-            if "maxOutputTokens" not in entry:
-                item["maxOutputTokens"] = item["maxOutputTokensByModel"][model]
-        _normalize_operation_constraint(item, api, operation, deployed_models, label, allow_model_settings=False)
-        for field in set(entry) - {"settingId"}:
-            entry[field] = copy.deepcopy(item[field])
-    if any("backendUrlTemplate" in entry for entry in settings.values()) and any(
-            "backendUrlTemplate" not in settings.get(model, {}) for model in constraint["allowedModels"]):
-        _fail(q + ".modelSettings", "each allowed model must specify its fixed upstream route when model routing is used")
-    # モデル選択前には最大の本文上限を使います。拡大後も、もとの基本上限を
-    # 使うモデルには差分を補い、モデルごとの受付上限を変えません。
-    constraint["maxRequestBytes"] = max([base_bytes] + [entry.get("maxRequestBytes", base_bytes) for entry in settings.values()])
-    if constraint["maxRequestBytes"] != base_bytes:
-        for model in constraint["allowedModels"]:
-            settings.setdefault(model, {}).setdefault("maxRequestBytes", base_bytes)
 
 
 def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
@@ -992,6 +912,26 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
                 validate_input_contract(operation, api_type)
             except ValueError as error:
                 _fail(p + ".operations." + op_name + ".inputContract", str(error))
+        # 掲載候補はBrokerの配布物から確認し、APIMの操作設定には含めない。固定の内部処理を
+        # 別の公開操作や転送先へ付け替えたり、未配備のモデルを案内したりしない。
+        for operation in operations:
+            if (operation["name"] != "codex-models"
+                    and not (path == "models/openai/v1" and operation["urlTemplate"] == "/codex/models")):
+                continue
+            from catalog.model_capabilities import codex_catalog_models
+            catalog = constraints[operation["name"]]
+            responses = constraints.get("responses-create", {})
+            if (name != "openai-inference-v1" or path != "models/openai/v1" or api_type != "http"
+                    or backend != "foundryOpenAi" or api.get("foundry") != "foundryLanguage"
+                    or operation["name"] != "codex-models" or operation["method"] != "GET"
+                    or operation["urlTemplate"] != "/codex/models" or operation["templateParameters"]
+                    or {"backendOverride", "backendUrlTemplate", "staticResponse"} & operation.keys()
+                    or catalog["kind"] != "registeredOperation" or catalog["bodyFormat"] != "none"
+                    or "model" in catalog
+                    or responses.get("kind") != "statelessResponses"
+                    or not codex_catalog_models() <= set(responses.get("allowedModels", []))
+                    or any("backendOverride" in op and op["name"] == "responses-create" for op in operations)):
+                _fail(p + ".operations", "Codex catalog requires the matching deployed Responses model and fixed GET route")
         # 通話の作成と終了は同じ経路・期限の対にする。作成だけ公開して
         # 終了操作が欠ける設定は受け付けない。
         realtime = [item for item in constraints.values() if item["kind"] in ("realtimeCreate", "realtimeHangup")]
@@ -1930,9 +1870,10 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     if gateway.get('skuName') == 'WAF_v2' and not gateway.get('existingWafPolicyId'):
         from .waf_body import managed_ai_paths
         managed_ai_paths({'apiDefinitions': result['infrastructureApiDefinitions']})
+    from catalog.foundry_projection import apim_definitions, project_foundry_apis
     if foundry_models is not None and result['apiDefinitions']:
-        from catalog.foundry_projection import project_foundry_apis
         result['apiDefinitions'] = project_foundry_apis(result['apiDefinitions'], foundry_models)
+    result['apiDefinitions'] = apim_definitions(result['apiDefinitions'])
     # エディター用のschema/commentはローカルに保持し、取得やARMへの送信はしない。
     result.pop("$schema", None)
     result.pop("$comment", None)

@@ -112,7 +112,8 @@ class FreshCloneReadinessTests(unittest.TestCase):
                     "infra/modules/monitoring/audit-archive.json",
                     "infra/modules/network/nsg/core-rules.json", "infra/modules/network/subnet-names.json",
                     "apps/api-gateway/waf-input-contracts.json", "apps/api-gateway/waf-data-exclusions.json",
-                    "apps/api-gateway/apis/*.json", "apps/api-gateway/schemas/*.json", "apps/api-gateway/model-capabilities.json",
+                    "apps/api-gateway/apis/*.json", "apps/api-gateway/schemas/*.json", "apps/foundry/model-capabilities.json",
+                    "apps/credential-broker/credential_broker/codex_models.json",
                     "apps/api-gateway/public-bindings.json", "apps/foundry/models.json")
         for pattern in patterns:
             for source in CORE.glob(pattern):

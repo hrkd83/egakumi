@@ -34,6 +34,7 @@ from uuid import UUID, uuid4
 import wave
 import zlib
 
+from catalog.standard_apis import API_DEFINITION_DIRECTORY, load_api_definitions
 from clients.integration_client import auth_headers, correlations, json_shape, synthetic_body
 from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
@@ -45,7 +46,6 @@ DOCUMENT = "/tools/documents/v1"
 SPEECH = "/models/azure-speech/v1"
 TRANSCRIBE = "/models/openai-audio/v1/deployments/gpt-transcribe/transcriptions"
 OPENAI_IMAGE = "/models/openai-images/v1"
-FLUX = "/models/blackforestlabs/v1/flux-2"
 GRAPH = "/tools/graph/v1/me"
 MCP = "/tools/pii-v1-mcp/mcp"
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -306,7 +306,6 @@ def speech_cases(probe, models):
 
 def image_cases(probe, models):
     openai = [name for name in ("gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst") if name in models]
-    flux = [name for name in ("FLUX.2-pro", "FLUX.2-flex") if name in models]
     fixture = png_fixture()
     if openai:
         common = {"prompt": PROMPT, "size": "1024x1024", "quality": "low", "output_format": "png"}
@@ -319,16 +318,24 @@ def image_cases(probe, models):
     else:
         probe.unavailable("openai-image-generate", "noPublishedModelInState")
         probe.unavailable("openai-image-edit", "noPublishedModelInState")
-    if flux:
-        common = {"prompt": PROMPT, "output_format": "jpeg"}
-        probe.json("flux-image-generate", "POST", FLUX + "/generations",
-                   body={**common, "model": flux[0]}, check=image_shape)
-        probe.json("flux-image-edit", "POST", FLUX + "/edits",
-                   body={**common, "model": flux[min(1, len(flux) - 1)],
-                         "input_image": base64.b64encode(fixture).decode("ascii")}, check=image_shape)
-    else:
-        probe.unavailable("flux-image-generate", "noPublishedModelInState")
-        probe.unavailable("flux-image-edit", "noPublishedModelInState")
+    # 配備名はFoundryの候補、公開パスは同じ操作の定義から取得する。
+    api, = load_api_definitions(API_DEFINITION_DIRECTORY / "blackforest-images-v1.json")
+    paths = {op["name"]: "/" + api["path"] + op["urlTemplate"] for op in api["operations"]}
+    constraints = api["authorization"]["operationConstraints"]
+    for action, variants in (("generate", ("pro", "flex")), ("edit", ("flex", "pro"))):
+        case = "flux-image-" + action
+        for variant in variants:
+            operation = f"flux2-{variant}-{action}"
+            model, = constraints[operation]["allowedModels"]
+            if model not in models:
+                continue
+            body = {"model": model, "prompt": PROMPT, "output_format": "jpeg"}
+            if action == "edit":
+                body["input_image"] = base64.b64encode(fixture).decode("ascii")
+            probe.json(case, "POST", paths[operation], body=body, check=image_shape)
+            break
+        else:
+            probe.unavailable(case, "noPublishedModelInState")
 
 
 def graph_case(probe, subject):

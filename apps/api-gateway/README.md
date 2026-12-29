@@ -34,7 +34,7 @@ queryの[観測部品](policies/fragments/request/core-query-observation/README.
 | [schemas/](schemas/) | APIMへ登録するAPI入出力のスキーマ。PIIのJSON契約は[pii.json](schemas/pii.json) |
 | [apis/](apis/) | `<API名>.json`で管理する標準API。1ファイルに1つのAPIオブジェクトを配置 |
 | [public-bindings.json](public-bindings.json) | API定義で共用する公開モデル名とAPI版。Gateway配備とPortalのカタログ生成が同じ値を参照 |
-| [model-capabilities.json](model-capabilities.json) | API・操作・モデル別の公表出力上限、確認元URL、確認日。不定・未対応・未確認を数値と区別する |
+| [Foundry モデル能力表](../foundry/model-capabilities.json) | API・操作・モデル別の公表出力上限、確認元URL、確認日。不定・未対応・未確認を数値と区別する |
 | [deploy/](deploy/README.md) | Gatewayの統合配備とAPI登録 |
 
 登録方法は[Gatewayの更新手順](../../docs/operations/deployment.md#同じ環境を更新する)を参照してください。指定APIと関連資源の配備成功後、Bearerと購読キーの共通認可を全体ポリシーへ統合します。同じIDをGUIでも編集する場合は設定の競合を確認します。
@@ -49,7 +49,7 @@ WebSocket APIを登録すると、既存の監査用診断設定`core-audit`の�
 
 Voice Liveのモデル・API版の既定値は`public-bindings.json`にまとめています。ここには公開可能な識別子だけを置き、エンドポイント・テナント・秘密情報を追加しません。Portalはこの4項目だけを解決したスナップショットをイメージへ同梱します。Gateway側のバックエンドや認証のバインドは従来どおり配備処理が解決します。
 
-生成上限は`model-capabilities.json`を正本とし、既存のprofile IDを保って`maxOutputTokensByModel`へ展開します。HTTPの生成操作は要求したモデルの値で検査し、Portalも同じデータを表示・検証します。Model Routerのように上限が変わる場合は`dynamic`、設定自体がない場合は`unsupported`、数値を確認できない場合は`unverified`とし、512等の推測値を補いません。要求の初期値とモデル上限は分けて扱います。
+Foundry の能力表は、配備先の照合と Portal の表示に使います。Portal が送信する出力トークン項目や埋め込み次元、画像品質は [Portal の要求設定](../portal/lib/model-request-options.ts) にあります。APIM は Chat と Responses で共通の本文条件を適用し、出力上限の判定は提供元に委ねます。監査では操作 ID と対象モデルを記録します。
 
 WebSocket確立後のフレームやWebRTCメディアはAPIMのHTTPポリシーでは検査しません。Realtimeの`initialOutputTokens`は開始時の初期値です。Voice Liveはモデル最大32,768と、数値指定のAPI上限4,096を区別し、モデル最大を明示選択した場合だけ公式の`inf`を使用します。
 

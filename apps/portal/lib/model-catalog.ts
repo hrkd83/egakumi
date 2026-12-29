@@ -1,12 +1,13 @@
 import "server-only";
 import { MAX_RUNTIME_ARRAY_LENGTH } from "./model-runtime-limits.ts";
+import { imageGenerationRoutes } from "./image-routes.ts";
+import { embeddingDimensionsFor, imageQualityOptions, textOutputTokenParameter } from "./model-request-options.ts";
 import { z } from "zod";
 import snapshot from "./generated/model-api-definitions.json" with { type: "json" };
 import type { EmbeddingModel, ImageGenerationModel, ModelCategory, ModelCategoryId, ModelOperation, ModelProviderId, RealtimeModel, SpeechModel, TextGenerationModel, TextModelProviderId } from "./model-types.ts";
 import type { RerankModel } from "./rerank-types.ts";
 import type { DecisionModel } from "./decision-types.ts";
 
-const outputTokenParameterSchema = z.enum(["max_completion_tokens", "max_tokens", "max_output_tokens"]);
 const integerLimitSchema = z.object({ minimum: z.number().int(), maximum: z.number().int(), required: z.boolean().optional() });
 const outputLimitFields = {
   maxOutputTokens: z.number().int().positive().nullable().optional(),
@@ -18,34 +19,14 @@ const operationLimits = {
   integerLimits: z.record(z.string(), integerLimitSchema).optional(),
   stringChoices: z.record(z.string(), z.array(z.string()).min(1)).optional(),
 };
-/** モデル別に上書きできる、カタログが使う操作設定です。設定IDは利用者へ公開しません。 */
-const modelSettingSchema = z.object({
-  settingId: z.string().optional(),
-  maxRequestBytes: z.number().int().positive().optional(),
-  ...outputLimitFields,
-  outputTokenParameter: outputTokenParameterSchema.optional(),
-  ...operationLimits,
-});
-/** 次元の既定値・上限・列挙をAPI正本から読み、モデル名による推測をしません。 */
-const embeddingDimensionsSchema = z.object({
-  default: z.number().int().positive(),
-  maximum: z.number().int().positive(),
-  allowed: z.array(z.number().int().positive()).min(1).optional(),
-}).strict().refine((value) => value.default <= value.maximum && (!value.allowed ||
-  (new Set(value.allowed).size === value.allowed.length && value.allowed.includes(value.default) &&
-   value.allowed.includes(value.maximum) && value.allowed.every((item) => item <= value.maximum))));
-
 const constraintSchema = z.object({
   kind: z.string().optional(),
-  embeddingDimensionsByModel: z.record(z.string(), embeddingDimensionsSchema).optional(),
   bodyFormat: z.string().optional(),
   contentTypes: z.array(z.string()).optional(),
   allowedModels: z.array(z.string()).optional(),
   model: z.string().optional(),
-  modelSettings: z.record(z.string(), modelSettingSchema).optional(),
   maxRequestBytes: z.number().int().positive().optional(),
   ...outputLimitFields,
-  outputTokenParameter: outputTokenParameterSchema.optional(),
   ...operationLimits,
 });
 const definitionSchema = z.object({
@@ -116,18 +97,12 @@ const capabilities = z.object({ schemaVersion: z.literal(1), entries: z.array(z.
 })) }).optional().parse((snapshot as Record<string, unknown>).modelCapabilities);
 
 /** nullも有効な「固定上限なし」の値として保持し、外側の数値へ誤って戻しません。 */
-function outputLimitFor(constraint: z.infer<typeof modelSettingSchema>, modelId: string): number | null | undefined {
+function outputLimitFor(constraint: z.infer<typeof constraintSchema>, modelId: string): number | null | undefined {
   if (constraint.maxOutputTokensByModel) {
     if (!Object.hasOwn(constraint.maxOutputTokensByModel, modelId)) throw new Error("Model output limit is missing");
     return constraint.maxOutputTokensByModel[modelId];
   }
   return constraint.maxOutputTokens;
-}
-
-/** 操作の基本設定にモデル別項目を上書きします。入れ子の表も項目単位で置き換え、再結合しません。 */
-function modelSettingsFor(constraint: z.infer<typeof constraintSchema>, modelId: string): z.infer<typeof modelSettingSchema> {
-  const { modelSettings, ...base } = constraint;
-  return { ...base, ...modelSettings?.[modelId] };
 }
 
 /** JSONで宣言されたAPIの機能をタブへ割り当てます。Cohereだけ操作単位で分けます。 */
@@ -196,10 +171,9 @@ function providerFor(model: string): { providerId: TextModelProviderId; provider
 }
 
 /**
- * テキスト生成モデルを、操作の基本設定とモデル別設定から作ります。
+ * テキスト生成モデルを、公開操作・能力表とPortalの送信仕様から作ります。
  * @remarks 両形式を使えるモデルは、同じ実モデル名のまま操作ごとに一覧へ含めます。
  * 選択時はモデル名とoperationIdの組合せで識別し、片方のAPIへ暗黙に置き換えません。
- * モデル別設定がない項目は操作の基本設定を使い、設定IDや転送先は画面へ渡しません。
  */
 export function getTextGenerationModels(): TextGenerationModel[] {
   const definition = definitions.find((item) => item.name === "openai-inference-v1");
@@ -211,18 +185,17 @@ export function getTextGenerationModels(): TextGenerationModel[] {
     if (!operation) continue;
     if (!constraint) throw new Error("Text generation API definition is incomplete");
     for (const id of constraint.allowedModels ?? []) {
-      const settings = modelSettingsFor(constraint, id);
-      const maxRequestBytes = settings.maxRequestBytes;
-      const maxOutputTokens = outputLimitFor(settings, id);
-      const outputTokenParameter = settings.outputTokenParameter;
-      if (!maxRequestBytes || maxOutputTokens === undefined || !outputTokenParameter) {
+      const maxRequestBytes = constraint.maxRequestBytes;
+      const maxOutputTokens = outputLimitFor(constraint, id);
+      const outputTokenParameter = textOutputTokenParameter(operationId, id);
+      if (!maxRequestBytes || maxOutputTokens === undefined) {
         throw new Error("Text generation model settings are incomplete");
       }
       models.push({
         id, label: id, ...providerFor(id), apiId: definition.name, operationId,
         path: `/${definition.path}${operation.urlTemplate}`,
-        maxRequestBytes, maxOutputTokens, minOutputTokens: settings.integerLimits?.[outputTokenParameter]?.minimum ?? (operationId === "responses-create" ? 16 : 1),
-        outputTokenParameter, outputTokenLimitKind: settings.outputTokenLimitKinds?.[id] ?? "configured",
+        maxRequestBytes, maxOutputTokens, minOutputTokens: operationId === "responses-create" ? 16 : 1,
+        outputTokenParameter, outputTokenLimitKind: constraint.outputTokenLimitKinds?.[id] ?? "configured",
       });
     }
   }
@@ -241,14 +214,12 @@ export function getEmbeddingModels(): EmbeddingModel[] {
     const constraint = definition?.authorization.operationConstraints[operationId];
     const maxInputs = constraint?.arrayLimits?.[providerId === "openai" ? "input" : "texts"] ?? MAX_RUNTIME_ARRAY_LENGTH;
     if (!definition || !operation) continue;
-    if (!constraint?.maxRequestBytes || !maxInputs || constraint.kind !== "textEmbeddings" || !constraint.embeddingDimensionsByModel) throw new Error("Embedding API definition is incomplete");
+    if (!constraint?.maxRequestBytes || !maxInputs || constraint.kind !== "textEmbeddings") throw new Error("Embedding API definition is incomplete");
     for (const id of constraint.allowedModels ?? []) {
-      const embeddingDimensions = constraint.embeddingDimensionsByModel[id];
-      if (!embeddingDimensions || (providerId === "cohere" && !embeddingDimensions.allowed)) throw new Error("Embedding dimension contract is missing");
       models.push({ id, label: id, providerId, provider, apiId, operationId,
         path: `/${definition.path}${operation.urlTemplate}`, maxRequestBytes: constraint.maxRequestBytes,
         maxInputs, inputTypes: constraint.stringChoices?.input_type ?? [],
-        embeddingDimensions: { ...embeddingDimensions, ...(embeddingDimensions.allowed ? { allowed: [...embeddingDimensions.allowed] } : {}) } });
+        embeddingDimensions: embeddingDimensionsFor(providerId, id) });
     }
   }
   return models;
@@ -283,31 +254,27 @@ export function getDecisionModels(): DecisionModel[] {
   }));
 }
 
-/** 画像生成のサイズ・品質・画像形式を、操作の基本設定とモデル別設定から取得します。 */
+/** 画像生成の操作ごとの設定に、Portalで選べるモデル別の品質を加えます。 */
 export function getImageGenerationModels(): ImageGenerationModel[] {
   const models: ImageGenerationModel[] = [];
-  for (const [apiId, operationId, providerId, provider] of [
-    ["openai-images-v1", "image-generate", "openai", "OpenAI"],
-    ["blackforest-images-v1", "flux2-generate", "black-forest-labs", "Black Forest Labs"],
-  ] as const) {
+  for (const { apiId, operationId, providerId, provider, path } of imageGenerationRoutes) {
     const definition = definitions.find((item) => item.name === apiId);
     const operation = definition?.operations.find((item) => item.name === operationId);
     const constraint = definition?.authorization.operationConstraints[operationId];
     if (!definition || !operation) continue;
-    if (!constraint?.maxRequestBytes) throw new Error("Image generation API definition is incomplete");
+    if (!constraint?.maxRequestBytes || operation.method !== "POST" || path !== `/${definition.path}${operation.urlTemplate}`) {
+      throw new Error("Image generation API definition is incomplete or inconsistent");
+    }
     for (const id of constraint.allowedModels ?? []) {
-      const settings = modelSettingsFor(constraint, id);
-      const choices = settings.stringChoices;
-      const limits = settings.integerLimits;
+      const choices = constraint.stringChoices;
+      const limits = constraint.integerLimits;
       const width = limits?.width;
       const height = limits?.height;
       const formats = (choices?.output_format ?? (providerId === "openai" ? ["png", "jpeg", "webp"] : ["png", "jpeg"])).filter((format): format is "png" | "jpeg" | "webp" => format === "png" || format === "jpeg" || format === "webp");
-      models.push({ id, label: id, providerId, provider, apiId, operationId,
-        path: `/${definition.path}${operation.urlTemplate}`,
-        maxRequestBytes: settings.maxRequestBytes ?? constraint.maxRequestBytes,
+      models.push({ id, label: id, providerId, provider, apiId, operationId, path,
+        maxRequestBytes: constraint.maxRequestBytes,
         sizes: choices?.size ?? (providerId === "openai" ? ["1024x1024", "1536x1024", "1024x1536", "auto"] : []),
-        qualities: choices?.quality ?? (providerId === "openai" ? (id.startsWith("gpt-image-2.5") ? ["auto", "low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"]) : []),
-        qualityRestricted: choices?.quality !== undefined,
+        ...imageQualityOptions(providerId, id),
         formats,
         minImages: limits?.[providerId === "openai" ? "n" : "num_images"]?.minimum ?? 1,
         maxImages: limits?.[providerId === "openai" ? "n" : "num_images"]?.maximum ?? (providerId === "openai" ? 10 : 1),

@@ -65,8 +65,7 @@ class ApiFoundationProjectionTests(unittest.TestCase):
         self.assertNotIn('profiles', constraint)
         self.assertNotIn('backendUrl', projected)
         self.assertNotIn('backendAuthentication', projected)
-        self.assertEqual(projected['authorization']['operationConstraints']['chat']['allowedModels'], ['private-deployment-name'])
-        projected['authorization']['operationConstraints']['chat']['allowedModels'].append('another-public-deployment')
+        self.assertNotIn('allowedModels', constraint)
         constraint['contentTypes'].append('application/octet-stream')
         self.assertEqual(api, before)
 

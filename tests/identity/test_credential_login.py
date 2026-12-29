@@ -489,7 +489,7 @@ class CredentialExpressionTests(unittest.TestCase):
    add("caller-"+label,"connection:credentialCallerId:0",subscription=None if label in ("user","legacy-markers") else "sub-a",variables=variables)
   # 親の引渡し成功後に旧情報を壊し、CMが読まないことをアクセス回数と実式で確認します。
   for protocol in ('http','mcp'):
-   handoff_variables={"gatewayOperationSelection":{"settingId":""},"gatewayCredentialConnection":credential_login.encode(config)}
+   handoff_variables={"gatewayCredentialConnection":credential_login.encode(config)}
    for label,subscription,identity,after in (
     ('key','sub-a',{},broken_legacy), ('user',None,user_variables,broken_legacy),
     ('user-unvalidated',None,{**user_variables,"gatewayEntraAuthenticationValidated":False},{}),

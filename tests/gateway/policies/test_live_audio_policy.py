@@ -1,4 +1,4 @@
-"""Liveの実ポリシー式と、モデル別上流・音声接続定義の拒否条件を検査する。"""
+"""Liveの実ポリシー式と、操作別上流・音声接続定義の拒否条件を検査する。"""
 import copy
 import json
 import os
@@ -31,7 +31,7 @@ class LiveConfigurationTests(unittest.TestCase):
             api = apis[name]
             self.assertEqual(api['authorization']['mode'], 'subscriptionKey')
             self.assertEqual(api['websocket'], {'queryParameters':query, 'session':{'kind':kind, 'models':models}})
-            self.assertIn(models[0], describe_api(config, api))
+            self.assertIn('sessionイベント', describe_api(config, api))
             self.assertNotIn('allowedModels', api['websocket'])
         for mutation in ('wrongEndpoint', 'wrongIntent', 'modelQuery', 'undeployedModel', 'queryModelSelection', 'keyAuthentication'):
             raw = bound_coverage()
@@ -45,18 +45,14 @@ class LiveConfigurationTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(configuration.ConfigurationError):
                 configuration.normalize_configuration(raw, base_directory=CORE / 'infra/config')
 
-    def test_model_routing_is_a_complete_fixed_table(self):
-        for mutation in ('foreignHost', 'policyExpression', 'credentialQuery', 'partialTable', 'operationAndModelRoute'):
+    def test_flux_operation_requires_a_safe_relative_backend_route(self):
+        for template in ('https://other.example.com/provider', '/providers/@(context.Request.Url)',
+                         '/providers/flux?api-key=synthetic', '/providers/{unregistered}'):
             raw = bound_coverage()
             api = next(a for a in raw['apiDefinitions'] if a['name'] == 'blackforest-images-v1')
-            c = api['authorization']['operationConstraints']['flux2-generate']
-            setting = c['modelSettings'][c['allowedModels'][0]]
-            if mutation == 'foreignHost': setting['backendUrlTemplate'] = 'https://other.example.com/provider'
-            if mutation == 'policyExpression': setting['backendUrlTemplate'] = '/providers/@(context.Request.Url)'
-            if mutation == 'credentialQuery': setting['backendUrlTemplate'] = '/providers/flux?api-key=synthetic'
-            if mutation == 'partialTable': setting.pop('backendUrlTemplate')
-            if mutation == 'operationAndModelRoute': api['operations'][0]['backendUrlTemplate'] = '/providers/other'
-            with self.subTest(mutation=mutation), self.assertRaises(configuration.ConfigurationError):
+            operation = next(o for o in api['operations'] if o['name'] == 'flux2-flex-generate')
+            operation['backendUrlTemplate'] = template
+            with self.subTest(template=template), self.assertRaises(configuration.ConfigurationError):
                 configuration.normalize_configuration(raw, base_directory=CORE / 'infra/config')
 
     def test_live_control_is_fixed_model_key_authorized_and_bounded_json(self):

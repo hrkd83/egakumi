@@ -65,14 +65,18 @@ class InitialModelTests(unittest.TestCase):
 
     def test_text_api_models_match_capabilities_and_are_deployed(self):
         definition, = load_api_definitions(API_DEFINITION_DIRECTORY / "openai-inference-v1.json")
-        capabilities = json.loads((CORE / "apps/api-gateway/model-capabilities.json").read_text(encoding="utf-8"))
+        capabilities = json.loads((CORE / "apps/foundry/model-capabilities.json").read_text(encoding="utf-8"))
         api_models = set()
-        for name, operation in definition["authorization"]["operationConstraints"].items():
+        constraints = definition["authorization"]["operationConstraints"]
+        self.assertEqual(set(constraints), {"chat-completions", "responses-create", "codex-models"})
+        self.assertEqual(constraints["codex-models"]["kind"], "registeredOperation")
+        for name in ("chat-completions", "responses-create"):
+            operation = constraints[name]
             expected = [entry["modelId"] for entry in capabilities["entries"]
                         if definition["name"] in entry["apiIds"] and name in entry["operationIds"]]
             self.assertEqual(operation["allowedModels"], expected)
             self.assertEqual(expected[:len(CODEX_TEXT_MODELS)], list(CODEX_TEXT_MODELS))
-            self.assertLessEqual(set(operation.get("modelSettings", {})), set(expected))
+            self.assertEqual(operation["kind"], "bodyModel" if name == "chat-completions" else "statelessResponses")
             api_models.update(operation["allowedModels"])
         capability_models = {
             entry["modelId"] for entry in capabilities["entries"]

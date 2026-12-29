@@ -1,0 +1,39 @@
+<fragment>
+    <!-- Codexの一覧は本人確認・回数制限後に取得します。推論用のヘッダーや本文はBrokerへ渡しません。 -->
+    <choose id="codex-models">
+      <when condition="@(context.Operation.Id == &quot;codex-models&quot;)">
+        <set-variable name="codexClientVersion" value="@{
+        __CODEX_MODELS_VERSION_CSHARP__
+        }" />
+        <choose>
+          <when condition="@(!String.IsNullOrEmpty((string)context.Variables[&quot;codexClientVersion&quot;]))">
+            <send-request mode="new" response-variable-name="codexModelsResponse" timeout="4" ignore-error="true">
+              <set-url>@("{{core-credential-broker-url}}/internal/codex/models?client_version=" + (string)context.Variables["codexClientVersion"])</set-url>
+              <set-method>GET</set-method>
+              <set-header name="X-Core-Broker-Key" exists-action="override"><value>{{core-credential-broker-secret}}</value></set-header>
+              <set-header name="X-Core-Caller-Id" exists-action="@(context.Subscription == null ? &quot;override&quot; : &quot;delete&quot;)">
+                <value>@((string)JObject.Parse((string)context.Variables["gatewayDecision"])["callerId"])</value>
+              </set-header>
+              <set-header name="X-Core-Subscription-Id" exists-action="@(context.Subscription == null ? &quot;delete&quot; : &quot;override&quot;)">
+                <value>@(context.Subscription == null ? "" : context.Subscription.Id)</value>
+              </set-header>
+            </send-request>
+          </when>
+        </choose>
+        <set-variable name="gatewayAuditStatus" value="@{
+        __CODEX_MODELS_STATUS_CSHARP__
+        }" />
+        <set-variable name="gatewayAuditPhase" value="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 400 ? &quot;rejected&quot; : &quot;backend-response&quot;)" />
+        <set-variable name="gatewayAuditCode" value="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 400 ? &quot;INVALID_REQUEST&quot; : &quot;BACKEND_RESPONSE&quot;)" />
+        <include-fragment fragment-id="core-gateway-telemetry" />
+        <!-- Brokerのエラー詳細やレスポンスヘッダーを公開せず、JSONのモデル定義だけを返します。 -->
+        <return-response>
+          <set-status code="@((int)context.Variables[&quot;gatewayAuditStatus&quot;])" reason="@((int)context.Variables[&quot;gatewayAuditStatus&quot;] == 200 ? &quot;OK&quot; : &quot;Catalog request failed&quot;)" />
+          <set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header>
+          <set-header name="Cache-Control" exists-action="override"><value>no-store</value></set-header>
+          <set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header>
+          <set-body>@((int)context.Variables["gatewayAuditStatus"] == 200 ? ((IResponse)context.Variables["codexModelsResponse"]).Body.As&lt;string&gt;() : ((int)context.Variables["gatewayAuditStatus"] == 400 ? "{\"error\":{\"code\":\"InvalidClientVersion\"}}" : "{\"error\":{\"code\":\"CatalogUnavailable\"}}"))</set-body>
+        </return-response>
+      </when>
+    </choose>
+</fragment>

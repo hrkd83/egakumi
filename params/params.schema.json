@@ -825,129 +825,6 @@
         "mode"
       ]
     },
-    "operationModelSettings": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "enum": [
-            "registeredOperation",
-            "pathModel",
-            "bodyModel",
-            "statelessResponses",
-            "hostedAgentPost",
-            "a2aJsonRpc",
-            "realtimeCreate",
-            "realtimeHangup",
-            "pii",
-            "liveCreate"
-          ]
-        },
-        "parameter": {
-          "type": "string"
-        },
-        "maxRequestBytes": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 524288000,
-          "description": "要求全体の受付上限。標準AI APIはClassic APIMの本文バッファー技術上限500 MiB。モデルのファイル単位・token上限は提供元が検査します。"
-        },
-        "maxOutputTokens": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 1,
-          "description": "このモデルに使う出力上限。未指定なら操作の基本設定を使います。モデル能力表がある場合は、そのモデルの公開上限との整合を検査します。"
-        },
-        "outputTokenParameter": {
-          "enum": [
-            "max_output_tokens",
-            "max_completion_tokens",
-            "max_tokens"
-          ]
-        },
-        "modelVersion": {
-          "type": "string"
-        },
-        "allowedLanguages": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 0,
-          "uniqueItems": true,
-          "description": "明示的な利用言語の許可リスト。空配列では提供元が対応言語を検査します。"
-        },
-        "allowedWarningCodes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "bodyFormat": {
-          "enum": [
-            "json",
-            "binary",
-            "multipart",
-            "text",
-            "none"
-          ]
-        },
-        "contentTypes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "allowedMethods": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "integerLimits": {
-          "type": "object"
-        },
-        "arrayLimits": {
-          "type": "object"
-        },
-        "stringChoices": {
-          "type": "object"
-        },
-        "model": {
-          "type": "string"
-        },
-        "sessionTtlSeconds": {
-          "type": "integer",
-          "minimum": 60,
-          "maximum": 3600
-        },
-        "publicCallPath": {
-          "type": "string"
-        },
-        "backendUrlTemplate": {
-          "type": "string",
-          "minLength": 1,
-          "description": "本文のモデル名で選ぶ、登録時に検査した固定の上流相対URI。"
-        },
-        "initialOutputTokens": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Realtime接続作成時の初期値。モデルの最大値とは別に扱う。"
-        },
-        "settingId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-          "description": "監査で使う内部の設定識別名。クライアントが選ぶ値ではありません。"
-        }
-      },
-      "description": "本文のモデル名をキーにした設定差分。未指定項目は操作の基本設定を使い、指定した項目は項目単位で置換します。"
-    },
     "operationConstraint": {
       "type": "object",
       "additionalProperties": false,
@@ -981,7 +858,8 @@
             "type": "string"
           },
           "minItems": 1,
-          "uniqueItems": true
+          "uniqueItems": true,
+          "description": "配備先との照合に使う操作別の候補。APIM の受付判定には使用しません。"
         },
         "requestBodySizeCheck": {
           "type": "string",
@@ -1117,66 +995,12 @@
           "maximum": 524288000,
           "description": "Document結果を解析するAPIM Classicのバッファリング技術上限。"
         },
-        "embeddingDimensionsByModel": {
-          "type": "object",
-          "minProperties": 1,
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "default",
-              "maximum"
-            ],
-            "properties": {
-              "default": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "maximum": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "allowed": {
-                "type": "array",
-                "minItems": 1,
-                "uniqueItems": true,
-                "items": {
-                  "type": "integer",
-                  "minimum": 1
-                }
-              }
-            }
-          },
-          "description": "モデル別の既定埋め込み次元と上限。allowedを省略した場合は1からmaximumまでの整数。"
-        },
         "embeddingInputField": {
           "enum": [
             "input",
             "texts"
           ],
           "description": "登録した埋め込み提供元の入力フィールド。件数制限とは別に扱います。"
-        },
-        "modelAliases": {
-          "type": "object",
-          "minProperties": 1,
-          "maxProperties": 32,
-          "description": "この操作が許可した配備モデルへ直接対応する別名。許可モデルや配備先を追加しません。",
-          "propertyNames": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-          },
-          "additionalProperties": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
-          }
-        },
-        "modelSettings": {
-          "type": "object",
-          "description": "操作の基本設定に重ねるモデル別の差分。許可モデルの一覧はallowedModelsが管理します。",
-          "additionalProperties": {
-            "$ref": "#/$defs/operationModelSettings"
-          }
         }
       },
       "allOf": [

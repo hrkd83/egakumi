@@ -135,6 +135,60 @@ class ModelWafRouteTests(unittest.TestCase):
             self.assertEqual(canonical_policy(transport.resources[identifier]), canonical_policy(previous))
         self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
 
+    def flux_migration(self):
+        config, source, policies = self.fixture()
+        mapping = next(m['properties'] for m in source['properties']['urlPathMaps'] if m['name'] == 'pathmap-protocols')
+        rule = next(r for r in mapping['pathRules'] if r['name'] == 'waf-data-g-images')
+        paths = rule['properties']['paths']
+        paths[:] = [p for p in paths if not p.startswith('/models/blackforestlabs/')]
+        paths.extend(('/models/blackforestlabs/v1/flux-2/edits', '/models/blackforestlabs/v1/flux-2/generations'))
+        return config, ArmMemory(source, policies), mapping, rule
+
+    def test_flux_migration_replaces_only_the_shared_paths_and_is_idempotent(self):
+        for variants in (('flex', 'pro'), ('pro',), ('flex',)):
+            with self.subTest(variants=variants):
+                config, transport, mapping, rule = self.flux_migration()
+                flux = next(a for a in config['apiDefinitions'] if a['name'] == 'blackforest-images-v1')
+                flux['operations'] = [op for op in flux['operations'] if op['name'].split('-')[1] in variants]
+                manifest = {'version': 2, 'profiles': self.profiles}
+                original = transport.resources[GATEWAY_ID]
+                result = reconcile(config, transport, scopes=('gateway',), manifest=manifest)
+                self.assertEqual((result['policyUpdates'], result['azureWrites']), (0, 1))
+                writes = [call for call in transport.calls if call[0] == 'PUT']
+                self.assertEqual((writes[0][1], writes[0][3]), (GATEWAY_ID, {'If-Match': original['etag']}))
+                rule['properties']['paths'] = sorted([
+                    MODEL_WAF_PATHS['g-images'], '/models/openai-images/v1/generations',
+                    *(f'/models/blackforestlabs/v1/flux-2-{variant}/{action}'
+                      for variant in variants for action in ('generations', 'edits'))])
+                self.assertEqual(canonical_gateway(transport.resources[GATEWAY_ID]), canonical_gateway(original))
+                self.assertEqual(reconcile(config, transport, scopes=('gateway',), manifest=manifest)['azureWrites'], 0)
+
+    def test_flux_migration_rejects_ownership_or_route_drift_before_any_write(self):
+        for change in ('policy', 'pool', 'backend', 'rewrite', 'partial', 'neighbor', 'name', 'shared',
+                       'overlap', 'duplicate', 'missing-policy', 'other-resource'):
+            config, transport, mapping, rule = self.flux_migration()
+            current = rule['properties']
+            identifier = policy_id(config, 'g-images')
+            if change == 'policy': current['firewallPolicy'] = {'id': policy_id(config, 'g-base')}
+            elif change == 'pool': current['backendAddressPool'] = {'id': 'another-pool'}
+            elif change == 'backend': current['backendHttpSettings'] = {'id': 'another-backend'}
+            elif change == 'rewrite': current.pop('rewriteRuleSet')
+            elif change == 'partial': current['paths'].pop()
+            elif change == 'neighbor': current['paths'].append('/models/blackforestlabs/v1/other')
+            elif change == 'name': rule['name'] = 'another-route'
+            elif change == 'duplicate': mapping['pathRules'].append(copy.deepcopy(rule))
+            elif change == 'missing-policy': transport.resources.pop(identifier)
+            elif change == 'other-resource':
+                transport.resources[identifier]['properties']['pathBasedRules'] = [{'id': 'another-rule'}]
+            else:
+                other = copy.deepcopy(rule)
+                other['name'] = 'another-rule'
+                other['properties']['paths'] = ['/unrelated'] if change == 'shared' else ['/models/blackforestlabs/v1/*']
+                mapping['pathRules'].append(other)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                reconcile(config, transport, scopes=('gateway',), manifest={'version': 2, 'profiles': self.profiles})
+            self.assertFalse(any(call[0] == 'PUT' for call in transport.calls))
+
     def test_overlap_is_case_insensitive_and_unknown_pattern_grammar_fails(self):
         pattern = MODEL_WAF_PATHS['g-images']
         for other, expected in ((pattern.upper(), True), (pattern[:-1] + 'new-model/edits', True),

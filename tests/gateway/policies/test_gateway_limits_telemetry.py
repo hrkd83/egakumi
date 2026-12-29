@@ -174,8 +174,6 @@ public static class PolicyFixture {
       }
       if (item.Property("controlRaw") != null) context.Variables["gatewayControlSettings"] =
         item["controlRaw"].Type == JTokenType.Null ? null : (string)item["controlRaw"];
-      if (item["selection"] != null) context.Variables["gatewayOperationSelection"] = item["selection"].ToString(Formatting.None);
-      if (item.Property("selectionRaw") != null) context.Variables["gatewayOperationSelection"] = ((JValue)item["selectionRaw"]).Value;
       if (item["auditModel"] != null) context.Variables["gatewayAuditModel"] = (string)item["auditModel"];
       if (item["connectionExpiry"] != null) context.Variables["gatewayConnectionExpiresOn"] = ((JValue)item["connectionExpiry"]).Value;
       if (item["claims"] != null) {
@@ -235,8 +233,7 @@ for marker, value in {
 
 def limit_case(case_id, body, constraint=None):
     """要求と上限を変えた1ケースを組み立て、境界値と拒否理由を比較できるようにする。"""
-    selected = dict(constraint or {"kind": "statelessResponses", "maxRequestBytes": 1024,
-                                   "maxOutputTokens": 100, "outputTokenParameter": "max_output_tokens"})
+    selected = dict(constraint or {"kind": "statelessResponses", "maxRequestBytes": 1024})
     # 本文ありHTTP操作は配備normalizerでjsonを補います。noneを含む明示値は変更しません。
     # 設定不備の試験は、補完後に欠落させるか、明示した不正値をこのまま実式へ渡します。
     selected.setdefault("bodyFormat", "json")
@@ -257,28 +254,23 @@ CASES = [
     limit_case("negative-output-limit", {"input": "synthetic", "max_output_tokens": -1}),
     limit_case("mixed-output-fields", {"input": "synthetic", "max_output_tokens": 10, "max_tokens": 10}),
     limit_case("chat", {"messages": [], "max_completion_tokens": 25},
-               {"kind": "bodyModel", "maxRequestBytes": 1024, "maxOutputTokens": 25, "outputTokenParameter": "max_completion_tokens"}),
+               {"kind": "bodyModel", "maxRequestBytes": 1024}),
     limit_case("chat-alternate-output-field", {"messages": [], "max_output_tokens": 25},
-               {"kind": "bodyModel", "maxRequestBytes": 1024, "maxOutputTokens": 25, "outputTokenParameter": "max_completion_tokens"}),
+               {"kind": "bodyModel", "maxRequestBytes": 1024}),
     limit_case("chat-null-alternate-output-field", {"messages": [], "max_output_tokens": None},
-               {"kind": "bodyModel", "maxRequestBytes": 1024, "maxOutputTokens": 25, "outputTokenParameter": "max_completion_tokens"}),
+               {"kind": "bodyModel", "maxRequestBytes": 1024}),
     limit_case("get-connection", "", {"kind": "registeredOperation", "bodyFormat": "none", "maxRequestBytes": 32768}),
     limit_case("embedding", {"model": "synthetic-embedding", "input": "synthetic text"},
-               {"kind": "bodyModel", "maxRequestBytes": 32768, "allowedModels": ["synthetic-embedding"]}),
+               {"kind": "textEmbeddings", "maxRequestBytes": 32768}),
     limit_case("rerank-invalid-json", "{synthetic malformed JSON",
                {"kind": "rerank", "maxRequestBytes": 1024,
                 "stringChoices": {"quality": ["low"]}}),
-    limit_case("registered-output-only-invalid-json", "{synthetic malformed JSON",
-               {"kind": "registeredOperation", "maxRequestBytes": 1024, "outputTokenParameter": "max_output_tokens"}),
+    limit_case("registered-invalid-json", "{synthetic malformed JSON",
+               {"kind": "registeredOperation", "maxRequestBytes": 1024}),
     limit_case("missing-config", {}, {"kind": "statelessResponses"}),
-    limit_case("unused-output-token-setting", {"max_tokens": 10},
-               {"kind": "statelessResponses", "maxRequestBytes": 1024, "maxOutputTokens": 25, "outputTokenParameter": "max_tokens"}),
+    limit_case("responses-alternate-output-field", {"max_tokens": 10}),
     limit_case("byte-boundary", "あ" * 10, {"kind": "registeredOperation", "maxRequestBytes": 30}),
     limit_case("multibyte-excess", "あ" * 10, {"kind": "registeredOperation", "maxRequestBytes": 29}),
-    {**limit_case("measured-byte-boundary", "あ" * 10, {"kind": "registeredOperation", "maxRequestBytes": 30}),
-     "selection": {"allowed": True, "requestBodyBytes": 30}},
-    {**limit_case("measured-multibyte-excess", "あ" * 10, {"kind": "registeredOperation", "maxRequestBytes": 29}),
-     "selection": {"allowed": True, "requestBodyBytes": 30}},
     {"id": "audit-accepted", "mode": "telemetry", "body": "SENTINEL_RAW_PROMPT",
      "gatewayAuditPhase": "accepted", "gatewayAuditCode": "GATEWAY_ALLOWED",
      "decision": {"allowed": True, "callerId": "subscription:subscription-a", "method": "subscriptionKey", "accessToken": "SENTINEL_ACCESS_TOKEN"},
@@ -321,7 +313,6 @@ for label, raw in (("null", None), ("non-string", 1), ("malformed", "{"), ("arra
     CASES.append({**limit_case(identifier, "SENTINEL_RAW_CLIENT_REQUEST"), "constraintRaw": raw})
 
 # 測定値を含む内部結果を読めない場合も、本文解析の400と区別します。
-CASES.append({**limit_case("selection-reader-malformed", "SENTINEL_RAW_CLIENT_REQUEST"), "selectionRaw": "{"})
 
 UNEXPECTED_LIMITS_CASES = ("unexpected-body-reader", "unexpected-kind-object")
 CASES.append({**limit_case("unexpected-body-reader", "SENTINEL_SYNTHETIC_REQUEST_BODY"), "throwOnByteRead": True, "propagationProbe": True})
@@ -368,8 +359,6 @@ CASES.extend([
 for identifier in ("missing-config", "multibyte-excess", "pii-wire-excess"):
     CASES.append({**next(case for case in CASES if case["id"] == identifier),
                   "id": "limits-audit-" + identifier, "mode": "limits-audit"})
-# モデル選択を使わないJSONには計測値がなく、従来の実サイズ確認を続けます。
-next(case for case in CASES if case["id"] == "byte-boundary")["selection"] = {"allowed": True}
 
 # 認証は共通入口で完了し、認可decisionが未作成/拒否でも主体を保持するケース。
 _subject_tenant = "11111111-1111-4111-8111-111111111111"
@@ -422,19 +411,15 @@ for _id, _api, _operation, _body in (
     ("native-responses-history", "openai-inference-v1", "responses-create", {"model": "gpt-6.1-sol", "input": "a" * 98304}),
     ("native-image-multiple", "openai-images-v1", "image-generate", {"model": "gpt-image-2", "n": 11, "size": "2048x1024", "quality": "high"}),
     ("native-image-default", "openai-images-v1", "image-generate", {"model": "gpt-image-2", "prompt": "synthetic"}),
-    ("native-flux-dimensions", "blackforest-images-v1", "flux2-generate", {"model": "FLUX.2-flex", "width": 2048, "height": 1024}),
-    ("native-flux-multiple-output", "blackforest-images-v1", "flux2-generate", {"model": "FLUX.2-flex", "n": 2, "num_images": 2, "output_format": "synthetic"}),
+    ("native-flux-dimensions", "blackforest-images-v1", "flux2-flex-generate", {"model": "FLUX.2-flex", "width": 2048, "height": 1024}),
+    ("native-flux-multiple-output", "blackforest-images-v1", "flux2-flex-generate", {"model": "FLUX.2-flex", "n": 2, "num_images": 2, "output_format": "synthetic"}),
 ):
     _constraint = json.loads((CORE / "apps/api-gateway/apis" / (_api + ".json")).read_text())["authorization"]["operationConstraints"][_operation]
-    _constraint = dict(_constraint)
-    if "outputTokenParameter" in _constraint:
-        _constraint["maxOutputTokens"] = 2000000
     CASES.append(limit_case(_id, _body, _constraint))
-CASES.append(limit_case("published-token-above-old-ceiling", {"max_tokens": 1500000},
-                       {"kind": "bodyModel", "maxRequestBytes": 1024, "outputTokenParameter": "max_tokens", "maxOutputTokens": 2000000}))
 
-MODEL_LIMITS = {"kind": "bodyModel", "maxRequestBytes": 4096, "maxOutputTokens": 384000,
-                "outputTokenParameter": "max_tokens", "maxOutputTokensByModel": {"small": 128000, "large": 384000, "router": None}}
+MODEL_LIMITS = {"kind": "bodyModel", "maxRequestBytes": 4096}
+CASES.append(limit_case("published-token-above-old-ceiling", {"max_tokens": 1500000},
+                       MODEL_LIMITS))
 CASES.extend([
     limit_case("model-small-boundary", {"model": "small", "max_tokens": 128000}, MODEL_LIMITS),
     limit_case("model-output-above-former-limit", {"model": "small", "max_tokens": 128001}, MODEL_LIMITS),
@@ -510,10 +495,6 @@ for _api, _operation, _mode in NATIVE_UPLOAD_OPERATIONS:
 CASES.append(limit_case("native-rerank-default", {"query": "query", "documents": ["document"] * 17},
                        {"kind": "rerank", "maxRequestBytes": 65536}))
 CASES.append(limit_case("protocol-unread", "opaque protocol frames", {"kind": "registeredOperation", "bodyFormat": "none", "maxRequestBytes": 1024}))
-# JSONサイズ分岐以外は、使わない選択結果のJSONを読まないことも確認します。
-for _case in CASES:
-    if _case["id"] in ("binary-valid", "multipart-valid", "text-valid", "protocol-unread"):
-        _case["selectionRaw"] = "{"
 for _classification in ("platform", "sample", "untrusted-value"):
     CASES.append({"id": "audit-class-" + _classification, "mode": "telemetry", "body": "SENTINEL_RAW_PROMPT",
                   "settings": {"serviceClass": _classification, "backendService": "foundryOpenAi", "backendAuthentication": "managedIdentity",
@@ -583,17 +564,11 @@ for _field in ("arrayLimits", "integerLimits"):
                            {k: v for k, v in RERANK_LIMITS.items() if k != _field}))
 
 
-for label, requested, effective, aliases in (
-    ("valid", "synthetic-review", "synthetic-model", {"synthetic-review": "synthetic-model"}),
-    ("unknown", "SENTINEL_RAW_MODEL", "synthetic-model", {}),
-    ("wrong-target", "synthetic-review", "other-model", {"synthetic-review": "synthetic-model"}),
-    ("unsafe", "SENTINEL_RAW_MODEL/secret", "synthetic-model", {"SENTINEL_RAW_MODEL/secret": "synthetic-model"})):
-    CASES.append({"id": "audit-alias-" + label, "mode": "telemetry", "body": "SENTINEL_RAW_PROMPT",
-        "auditModel": "synthetic-model", "settings": {"llmOperationIds": ["responses-create"]},
-        "selection": {"allowed": True, "requestedModel": requested, "effectiveModel": effective,
-            "constraint": {"modelAliases": aliases}}})
+CASES.append({"id": "audit-flux-operation", "mode": "telemetry", "body": "SENTINEL_RAW_PROMPT",
+              "operation": "flux2-pro-generate", "auditModel": "FLUX.2-flex",
+              "settings": {"llmOperationIds": ["flux2-pro-generate"]}})
 
-for _name in ('audit-mcp-operation-override','audit-alias-valid'):
+for _name in ('audit-mcp-operation-override','audit-flux-operation'):
     _base=next(item for item in CASES if item['id']==_name)
     CASES.append({**_base,'id':_name+'-legacy-mixed','legacySettings':True})
     for _label, _raw in (('malformed', '{broken'), ('null', None), ('blank', ''), ('array', '[]'), ('scalar', '42')):
@@ -799,7 +774,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case_id=case_id):
                 self.assertEqual(self.decision(case_id), {"allowed": True, "status": 200, "code": "REQUEST_WITHIN_LIMITS"})
 
-    def test_model_output_maximum_tables_do_not_restrict_limits(self):
+    def test_model_names_and_output_counts_are_forwarded_unchanged(self):
         for case_id in ("model-small-boundary", "model-large-boundary", "model-router-auto",
                         "model-output-above-former-limit", "model-not-registered"):
             with self.subTest(case_id=case_id):
@@ -822,10 +797,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertTrue(self.results[case_id]["preserved"])
                 self.assertEqual(self.results[case_id]["bodyAfter"], original)
 
-    def test_output_values_and_unused_token_setting_do_not_trigger_json_reads_or_rejections(self):
+    def test_output_values_do_not_trigger_json_reads_or_rejections(self):
         for case_id in ("zero-output-limit", "float-output-limit", "string-output-limit", "bool-output-limit",
-                        "null-output-limit", "negative-output-limit", "unused-output-token-setting",
-                        "registered-output-only-invalid-json"):
+                        "null-output-limit", "negative-output-limit", "responses-alternate-output-field",
+                        "registered-invalid-json"):
             with self.subTest(case_id=case_id):
                 original = next(item["body"] for item in CASES if item["id"] == case_id)
                 self.assertEqual(self.decision(case_id), {"allowed": True, "status": 200, "code": "REQUEST_WITHIN_LIMITS"})
@@ -850,8 +825,8 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             self.assertEqual(self.results[case_id]["reads"], 0, case_id)
             self.assertEqual(self.results[case_id]["bodyAfter"], "SENTINEL_RAW_CLIENT_REQUEST", case_id)
 
-    def test_internal_constraint_and_result_read_failures_are_500_before_request_body_reads(self):
-        for case_id in (*CONSTRAINT_READER_FAILURES, "selection-reader-malformed"):
+    def test_internal_constraint_read_failures_are_500_before_request_body_reads(self):
+        for case_id in CONSTRAINT_READER_FAILURES:
             with self.subTest(case_id=case_id):
                 self.assertEqual(self.decision(case_id), {"allowed": False, "status": 500, "code": "LIMITS_NOT_CONFIGURED"})
                 self.assertEqual(self.results[case_id]["reads"], 0)
@@ -901,12 +876,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(self.results[case_id]["bodyAfter"], "SENTINEL_RAW_CLIENT_REQUEST")
 
     def test_real_utf8_bytes_and_exact_boundary(self):
-        for prefix, byte_reads in (("", 1), ("measured-", 0)):
-            with self.subTest(measured=bool(prefix)):
-                self.assertTrue(self.decision(prefix + "byte-boundary")["allowed"])
-                self.assertEqual(self.decision(prefix + "multibyte-excess"), {"allowed": False, "status": 413, "code": "REQUEST_TOO_LARGE"})
-                self.assertEqual(self.results[prefix + "byte-boundary"]["byteReads"], byte_reads)
-                self.assertEqual(self.results[prefix + "multibyte-excess"]["byteReads"], byte_reads)
+        self.assertTrue(self.decision("byte-boundary")["allowed"])
+        self.assertEqual(self.decision("multibyte-excess"), {"allowed": False, "status": 413, "code": "REQUEST_TOO_LARGE"})
+        for name in ("byte-boundary", "multibyte-excess"):
+            self.assertEqual(self.results[name]["byteReads"], 1)
 
     def test_pii_wire_representation_keeps_its_reserved_byte_boundary(self):
         self.assertEqual(self.decision("pii-wire-boundary"), {"allowed": True, "status": 200, "code": "REQUEST_WITHIN_LIMITS"})
@@ -1003,7 +976,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         self.assertEqual(self.results['audit-mcp-operation-override']['reads'],0)
 
     def test_usage_requires_current_control_settings_and_never_reads_request_body(self):
-        for name in ('audit-mcp-operation-override','audit-alias-valid'):
+        for name in ('audit-mcp-operation-override','audit-flux-operation'):
             with self.subTest(case=name):
                 self.assertEqual(self.decision(name+'-legacy-mixed')['usageStatus'],'none')
                 self.assertEqual(self.results[name+'-legacy-mixed']['reads'],0)
@@ -1035,18 +1008,12 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertNotIn("connectionExpiresOn", record)
                 self.assertNotIn("SENTINEL", json.dumps(record))
 
-    def test_alias_audit_records_only_configured_matching_alias_without_reading_body(self):
-        record = self.decision("audit-alias-valid")
-        self.assertEqual(record["requestedModel"], "synthetic-review")
-        self.assertTrue(record["modelAliasApplied"])
-        self.assertEqual(record["targetModel"], "synthetic-model")
-        for label in ("unknown", "wrong-target", "unsafe"):
-            record = self.decision("audit-alias-" + label)
-            self.assertNotIn("requestedModel", record)
-            self.assertNotIn("modelAliasApplied", record)
-            self.assertNotIn("SENTINEL", json.dumps(record))
-        for label in ("valid", "unknown", "wrong-target", "unsafe"):
-            self.assertEqual(self.results["audit-alias-" + label]["reads"], 0)
+    def test_flux_audit_distinguishes_operation_and_supplied_model_without_rereading_body(self):
+        record = self.decision("audit-flux-operation")
+        self.assertEqual(record["operationId"], "flux2-pro-generate")
+        self.assertEqual(record["targetModel"], "FLUX.2-flex")
+        self.assertNotIn("SENTINEL", json.dumps(record))
+        self.assertEqual(self.results["audit-flux-operation"]["reads"], 0)
 
     def test_audit_is_allowlisted_and_never_reads_a_body(self):
         for case_id in ("audit-accepted", "audit-no-token", "audit-caller-mismatch", "audit-subscription-absent", "audit-denied", "audit-policy-error", "audit-untrusted-values"):

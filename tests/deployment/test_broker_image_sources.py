@@ -44,7 +44,8 @@ class BrokerImageSourcesTests(unittest.TestCase):
                        GIT_AUTHOR_NAME='Synthetic', GIT_AUTHOR_EMAIL='synthetic@example.invalid',
                        GIT_COMMITTER_NAME='Synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
         cls.git('init', '--quiet', '--object-format=sha1')
-        for name in ('Dockerfile', 'requirements.txt', 'credential_broker/app.py', CM, 'sql/001.sql'):
+        for name in ('Dockerfile', 'requirements.txt', 'credential_broker/app.py', CM, 'sql/001.sql',
+                     'credential_broker/codex_models.json', 'credential_broker/codex_models.LICENSE.txt'):
             path = cls.app / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'original\n')
@@ -90,6 +91,8 @@ class BrokerImageSourcesTests(unittest.TestCase):
             'sql/001.sql': ('100644', b'different\n'),
             'credential_broker/app.py': ('100644', b'different\n'),
             'credential_broker/new.py': ('100644', b'new\n'),
+            'credential_broker/codex_models.json': ('100644', b'changed catalog\n'),
+            'credential_broker/codex_models.LICENSE.txt': ('100644', b'changed license\n'),
             'sql/002.sql': ('100644', b'new\n'),
             CM: ('100755', b'updated\n'),
         }

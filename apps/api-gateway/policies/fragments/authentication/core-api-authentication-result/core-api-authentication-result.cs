@@ -42,10 +42,5 @@ if (context.Subscription != null) {
     }
 }
 
-// 先行処理の準備済み結果から、管理側が付けた操作・モデル設定のラベルを読みます。
-var settingId = (string)JObject.Parse((string)context.Variables["gatewayOperationSelection"])["settingId"];
-// 空でなければ既存の監査項目profileIdへ転記します。クライアントのprofile選択ではありません。
-if (!String.IsNullOrEmpty(settingId)) { decision["profileId"] = settingId; }
-
 // 後続処理が共通に参照できるよう、引き渡し結果を1行のJSON文字列にして返します。
 return decision.ToString(Newtonsoft.Json.Formatting.None);

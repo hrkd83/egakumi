@@ -76,6 +76,7 @@ from xml.sax.saxutils import escape
 
 from deployment.helpers.paths import private_parent
 from clients.integration_client import private_write
+from validation.waf_contracts import catalog_apis
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -155,12 +156,17 @@ def _literal_assignments(path: Path, names: Iterable[str]) -> dict:
     return found
 
 
+def _is_bfl_edit(route: Route) -> bool:
+    return (route.target == "gateway" and route.method == "POST"
+            and route.operation.startswith("blackforest-images-v1:") and route.path.endswith("/edits"))
+
+
 def load_routes(root: Path = ROOT) -> list[Route]:
     """Derive public operations from their existing contracts, including MCP/auth."""
     routes = []
-    for path in sorted((root / "apps/api-gateway/apis").glob("*.json")):
-        api = json.loads(path.read_text(encoding="utf-8"))
-        source = path.relative_to(root).as_posix()
+    bindings = json.loads((root / "apps/api-gateway/public-bindings.json").read_text(encoding="utf-8"))["bindings"]
+    for api in catalog_apis(root, bindings):
+        source = "apps/api-gateway/apis/" + api["name"] + ".json"
         for operation in api["operations"]:
             constraint = api.get("authorization", {}).get("operationConstraints", {}).get(operation["name"], {})
             full = "/" + api["path"].strip("/") + "/" + operation["urlTemplate"].lstrip("/")
@@ -612,7 +618,7 @@ def extended_content(routes: list[Route]) -> list[Probe]:
                 cases.append(_probe(route, "extended-decision-state-scalar-" + label, "extended-content-decision-state-scalar-json",
                     body=json_bytes({**base, "state": value}), headers=[("Content-Type", "application/json")], payload_field="state",
                     intent="validation" if route.target == "portal" else "compatibility"))
-        if route.target == "gateway" and route.path == "/models/blackforestlabs/v1/flux-2/edits":
+        if _is_bfl_edit(route):
             # The edit operation takes raw Base64, unlike generation's
             # prompt-only contract. Exercise that field so media false positives
             # cannot hide behind a successful text-prompt probe.
@@ -1442,8 +1448,8 @@ def image_prompt_probes(routes: list[Route]) -> list[Probe]:
         route.target == "gateway" and route.operation.split(":")[0] in {"openai-images-v1", "blackforest-images-v1"}
         or route.target == "portal" and route.path == "/api/models/images")]
     counts = Counter(route.target for route in candidates)
-    if counts != {"gateway": 6, "portal": 1} or len({(route.target, route.path) for route in candidates}) != 7:
-        raise ValueError("image prompt probes require the six published image POST paths and the portal image POST contract")
+    if counts != {"gateway": 8, "portal": 1} or len({(route.target, route.path) for route in candidates}) != 9:
+        raise ValueError("image prompt probes require the eight published image POST paths and the portal image POST contract")
     prompts = (
         ("php-variable-function", 'Draw a code card displaying this inert PHP example: $formatter = "strtolower"; $formatter("SYNTHETIC");'),
         ("sql-source", "Draw a SQL training card displaying this inert example: " + CONTROL_SQL),
@@ -1473,7 +1479,7 @@ def image_prompt_probes(routes: list[Route]) -> list[Probe]:
         neighbor = route.path.replace("/deployments/", "/deployments-neighbor/", 1) if route.operation == "openai-images-v1:image-edit" else route.path
         add("control-neighbor-xss", "<script>alert(1)</script>", intent="attack_control", path=neighbor + "/neighbor")
         add("query-collision-prompt", baseline, intent="validation", query=[("prompt", CONTROL_SQL)], field_name="query:prompt")
-        if route.target == "gateway" and route.path == "/models/blackforestlabs/v1/flux-2/edits":
+        if _is_bfl_edit(route):
             for label, metadata_text in (("plain", "Synthetic reference image"), ("sql-text", CONTROL_SQL),
                                          ("punctuation", "Synthetic PNG comment: ;'\"()<>[]{}=+-/*" * 8)):
                 image = base64.b64encode(_binary_fixture("image/png", metadata_text)).decode()
@@ -1758,8 +1764,7 @@ def typed_data_probes(routes: list[Route]) -> list[Probe]:
             # rejection, rather than WAF blocking, is their required boundary.
             add(route, "ticket-family-unknown-operation", "opaque-ticket", "header:" + ticket_name, mime="",
                 headers=[(ticket_name, signature)], path=route.path.rsplit("/", 1)[0] + "/neighbor", intent="validation")
-    flux = indexed.get(("gateway", "POST", "/models/blackforestlabs/v1/flux-2/edits"))
-    if flux:
+    for flux in filter(_is_bfl_edit, routes):
         for label, image, kind in (("base64", png, "media-base64"),
                                    ("url", "https://example.invalid/synthetic.png", "url")):
             add(flux, "flux-image-" + label, kind, "input_image", {"model": INVALID_MODEL,
@@ -1779,7 +1784,7 @@ def typed_data_probes(routes: list[Route]) -> list[Probe]:
 
 
 def published_model_matrix(root: Path = ROOT) -> list[dict]:
-    """Inventory published operation/setting/model tuples, never WAF inputs.
+    """Inventory published operation/model pairs, never WAF inputs.
 
     This inventory is an acceptance-test plan only. It does not authorize this
     anonymous WAF probe runner to attach credentials or execute real inference.
@@ -1789,8 +1794,7 @@ def published_model_matrix(root: Path = ROOT) -> list[dict]:
     result = []
     bindings_path = root / "apps/api-gateway/public-bindings.json"
     public_bindings = json.loads(bindings_path.read_text(encoding="utf-8")).get("bindings", {}) if bindings_path.exists() else {}
-    for path in sorted((root / "apps/api-gateway/apis").glob("*.json")):
-        api = json.loads(path.read_text(encoding="utf-8"))
+    for api in catalog_apis(root, public_bindings):
         if not api.get("released"):
             continue
         constraints = api.get("authorization", {}).get("operationConstraints", {})
@@ -1801,15 +1805,14 @@ def published_model_matrix(root: Path = ROOT) -> list[dict]:
                       or websocket.get("allowedModels") or websocket.get("session", {}).get("models")
                       or [websocket.get("queryParameters", {}).get("model")])
             for model in models:
-                selected = {**constraint, **constraint.get("modelSettings", {}).get(model, {})}
                 if isinstance(model, str) and model.startswith("__") and model.endswith("__"):
                     model = public_bindings.get(model[2:-2], model)
                 result.append({"api": api["name"], "operation": operation["name"],
-                    # The existing receipt column holds an audit label, not a client selector.
-                    "profile": selected.get("settingId", "default"), "model": model,
+                    # Keep the receipt column stable without deriving labels from APIM settings.
+                    "profile": "default", "model": model,
                     "method": operation["method"],
                     "path_template": "/" + api["path"].strip("/") + "/" + operation["urlTemplate"].lstrip("/"),
-                    "body_format": selected.get("bodyFormat", "json"),
+                    "body_format": constraint.get("bodyFormat", "json"),
                     "modalities": [],
                     "model_reference_resolved": not isinstance(model, str) or not model.startswith("__"),
                     "acceptance": "not-run", "inference": "not-run"})
@@ -1935,8 +1938,7 @@ def wire_shape_probes(routes: list[Route], *, exhaustive: bool = False, root: Pa
             if route:
                 cases.append(_probe(route, f"wire-{label}-seed{seed}", "wire-shape-" + label,
                     body=json_bytes(value), headers=[("Content-Type", "application/json")], payload_field=field_name, data_type=kind))
-    flux = routes_by_path.get(("gateway", "/models/blackforestlabs/v1/flux-2/edits"))
-    if flux:
+    for flux in filter(_is_bfl_edit, routes):
         slots = {field["selector"] for field in contract_fields("g-images", root=root)
                  if field["matchVariable"] == "RequestArgValues" and field["selectorMatchOperator"] == "Equals"
                  and re.fullmatch(r"input_image(?:_[2-8])?", field["selector"])}

@@ -23,7 +23,9 @@
 | モデルルーティング | Microsoft | `model-router` | 1 |
 | **合計** | | | **38** |
 
-OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。配備時はGA版・クォータ・配備可能量を確認し、検証済みの配備記録からGatewayの公開計画とPortalの掲載対象を決める。公開済みのChat／Responsesでは、同じFoundryアカウントに配備され、その操作に対応するモデルを一覧外の配備名でも呼び出せる。追加した `gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
+OpenAI の Chat・Responses の候補は12件。Codex の掲載対象は [Broker の配布データ](../../../apps/credential-broker/credential_broker/codex_models.json) で管理し、現在は `gpt-6.3-astra` の1件。配備時の照合と選択欄の確認は [Codex の掲載モデル](../../operations/apim.md#codexの掲載モデルを確認する) を参照する。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。
+
+配備時は GA 版・クォータ・配備可能量を確認する。[モデル能力表](../../../apps/foundry/model-capabilities.json) にある操作ごとの候補と検証済みの配備記録を照合し、Gateway の公開計画と Portal の掲載対象を決める。公開済みのChat／Responsesでは、同じFoundryアカウントに配備され、その操作に対応するモデルを一覧外の配備名でも呼び出せる。`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
@@ -37,7 +39,7 @@ OpenAIのチャット・推論候補にはCodexの選択肢12件を含める。G
 | `DeepSeek-V4-Flash`・`DeepSeek-V4-Pro`・`Mistral-Large-3`・`grok-4.7` | 対応するChat APIのパス・パラメーター・認証と、モデル別の出力制限 |
 | `gpt-live-1` | Live用の接続URL・セッション・イベント形式 |
 | `gpt-live-transcribe` | リアルタイム文字起こしの接続URL・イベント形式 |
-| `FLUX.2-pro` | pro用のprovider routeと生成・編集の要求形式 |
+| `FLUX.2-flex`・`FLUX.2-pro` | [4つの公開パス](api-contracts.md#flux-2の生成編集)と固定転送先、要求の配備名、生成時の `prompt` マスク、参照画像を使う編集 |
 | `model-router` | RouterのChat API設定とルーティング先の候補・選択方針 |
 
 [API・Operation対応表](api-contracts.md#初期38モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
@@ -46,7 +48,7 @@ Routerの選択先はAzure側のRouter定義で管理する。
 
 ### テキスト生成の出力トークン入力範囲
 
-Gatewayの出力トークン項目は省略でき、指定時はモデル別の公表上限を検査する。Portalは公表値があるモデルの初期値にその最大値を使い、指定時の下限はChat Completionsが1、Responsesが16となる。API定義での独自の必須指定は撤廃している。推論に使用したトークンも出力枠に含まれるため、最小値では本文の生成前に`incomplete`となる場合がある。
+Chat・Responses の出力トークン項目は省略できる。指定した項目名と値の適否は提供元が判定する。Portal は [モデルごとの要求設定](../../../apps/portal/lib/model-request-options.ts) から項目名を選び、モデル能力表で公表上限を確認する。Portal で値を指定するときの下限は Chat Completions が 1、Responses が 16。推論に使用したトークンも出力枠に含まれるため、最小値では本文の生成前に `incomplete` となる場合がある。
 
 テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFの要求本文検査は[Gatewayの指定9用途](../../testing/waf-compatibility.md#受付容量と検査範囲)で無効です。その他の通常AI入力は先頭2000 KiBまで検査します。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
 
@@ -104,7 +106,7 @@ Languageは、OCRで文字を抽出した後のテキスト分析にも利用で
 
 ### 配備数の上限
 
-基盤はlanguage・audio・creative・workflowのFoundryリソースを作り、初期配備を12件・5件・5件・6件に分ける。配備先は`services.modelDeployments`の各項目の`foundry`で指定する。
+基盤はlanguage・audio・creative・workflowのFoundryリソースを作り、初期配備候補を17件・5件・7件・9件に分ける。配備先は`common.services.modelDeployments`の各項目の`foundry`で指定する。
 基盤の設定Schemaと入力検査では各Foundryを最大32件に制限する。構築前の容量検査では対象アカウントの既存配備も照合する。標準Speech音声やDocument Intelligenceの
 事前構築済みモデルIDをAPIで指定することは、この`services.modelDeployments`配列への追加とは別の操作となる。
 32件を使い切った場合は、モデルを追加する前に配備の入れ替えかFoundryの追加を計画する。

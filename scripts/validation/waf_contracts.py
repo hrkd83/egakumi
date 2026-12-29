@@ -379,14 +379,19 @@ def approved_group_scopes(root=ROOT):
             for p in catalog['profiles']}
 
 
+def catalog_apis(root, public_bindings):
+    """モデル候補は試験用の一覧にのみ展開し、WAFの適用範囲は操作の契約から決める。"""
+    capabilities = load_model_capabilities(Path(root) / 'apps/foundry/model-capabilities.json')
+    return apply_model_capabilities(_apis(root), capabilities, public_bindings, include_limits=False)
+
+
 def contract_inventory(root=ROOT):
     """All current model × operation × transport rows; model IDs are test inputs."""
     catalog = load_contracts(root)
     public_bindings = _read(Path(root) / 'apps/api-gateway/public-bindings.json')['bindings']
     bindings = [(p['name'], b) for p in catalog['profiles'] for b in p.get('bindings', [])]
     result = []
-    capabilities = load_model_capabilities(Path(root) / 'apps/api-gateway/model-capabilities.json')
-    for api in apply_model_capabilities(_apis(root), capabilities, public_bindings):
+    for api in catalog_apis(root, public_bindings):
         for op in api.get('operations', []):
             constraint = api.get('authorization', {}).get('operationConstraints', {}).get(op['name'], {})
             profiles = sorted({name for name, b in bindings if 'operation' in b and _operation(api, b)

@@ -308,6 +308,38 @@ def _path_pattern_covers(pattern, path):
     return child.startswith(parent) if wildcard else not child_wildcard and child == parent
 
 
+def _flux_previous_paths(mapping, profile, identifier, pool, backend):
+    """同一の画像専用規則で、生成・編集の旧2経路だけを新経路に置き換える。"""
+    prefix = '/models/blackforestlabs/v1/flux-2'
+    shared = {prefix + '/' + action for action in ('generations', 'edits')}
+    rules = mapping.get('pathRules', [])
+    owned = [rule for rule in rules if rule.get('name') == 'waf-data-g-images']
+    if not any(shared.intersection(rule['properties'].get('paths', [])) for rule in rules):
+        return None
+    if len(owned) != 1:
+        raise ValueError('The shared FLUX paths require one owned image rule')
+    current = owned[0]['properties']
+    if (str(current.get('firewallPolicy', {}).get('id', '')).casefold() != identifier.casefold()
+            or current.get('backendAddressPool') != pool or current.get('backendHttpSettings') != backend
+            or current.get('rewriteRuleSet') != mapping.get('defaultRewriteRuleSet')):
+        raise ValueError('The shared FLUX route owner, backend or rewrite differs')
+    # 公開中の各転送先に生成・編集の両方があり、他の画像経路は変更しない。
+    paths = set(profile['paths'])
+    separate = {path for path in paths if path.startswith(prefix + '-')}
+    pairs = [{f'{prefix}-{variant}/{action}' for action in ('generations', 'edits')}
+             for variant in ('flex', 'pro')]
+    previous = (paths - separate) | shared
+    if (not separate or separate != set().union(*(pair for pair in pairs if pair <= paths))
+            or sorted(current['paths']) != sorted(previous)):
+        raise ValueError('The FLUX change must replace exactly the complete shared image paths')
+    for rule in rules:
+        if rule is not owned[0] and any(path_patterns_overlap(path, target)
+                                       for path in rule['properties'].get('paths', [])
+                                       for target in shared | separate):
+            raise ValueError('Another rule overlaps the FLUX path migration')
+    return previous
+
+
 def _check_model_route_overlaps(mapping, profile, identifier, base_id, pool, backend):
     """Keep the approved model family from taking over independent routes."""
     pattern = MODEL_WAF_PATHS.get(profile['name'])
@@ -710,11 +742,18 @@ def reconcile(config, transport, *, scopes=('gateway', 'portal'), manifest=None,
     # Inspect the original route map before any profile can remove or reorder
     # paths in the candidate update. All Azure PUTs remain after validation.
     model_routing_snapshot = _writable(source)
+    previous_paths = {}
     for profile in profiles:
-        if profile['scope'] != 'gateway' or MODEL_WAF_PATHS.get(profile['name']) not in profile['paths']:
+        if profile['scope'] != 'gateway' or profile['name'] not in MODEL_WAF_PATHS:
             continue
         mapping, pool, backend = _scope_mapping(model_routing_snapshot, expected, profile['scope'])
-        _check_model_route_overlaps(mapping, profile, policy_id(config, profile['name']), base_id, pool, backend)
+        identifier = policy_id(config, profile['name'])
+        if profile['name'] == 'g-images':
+            prior = _flux_previous_paths(mapping, profile, identifier, pool, backend)
+            if prior is not None:
+                previous_paths[identifier] = prior
+                profile = {**profile, 'paths': prior}
+        _check_model_route_overlaps(mapping, profile, identifier, base_id, pool, backend)
     for profile in profiles:
         identifier = policy_id(config, profile['name'])
         owned_keys = ['g-base', *PROTOCOL_POLICY_KEYS[profile['scope']],
@@ -767,7 +806,9 @@ def reconcile(config, transport, *, scopes=('gateway', 'portal'), manifest=None,
                 kept.append(rule)
         observed, existing = read_policy(identifier, optional=True)
         if profile['name'] in DISABLED_GATEWAY_PROFILES:
-            require_gateway_path_owner(source, identifier, profile['paths'], existing)
+            if identifier in previous_paths and existing is None:
+                raise ValueError('The image policy must already exist to migrate FLUX paths')
+            require_gateway_path_owner(source, identifier, previous_paths.get(identifier, profile['paths']), existing)
         desired = desired_policy(base, profile, config, sources + ([existing] if existing else []))
         # Idempotent data policies are generated from the manifest, never accumulated from themselves.
         if existing is None or canonical_policy(existing) != canonical_policy(desired):

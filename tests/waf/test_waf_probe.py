@@ -25,6 +25,36 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 from validation import waf_probe as probe
+from validation.waf_contracts import contract_inventory
+
+
+class PublishedModelInventoryTests(unittest.TestCase):
+    """操作・モデルの掲載情報は、通信試験やそのケース生成から独立して検査する。"""
+
+    def test_published_model_acceptance_plan_is_dynamic_and_does_not_send_inference(self):
+        matrix = probe.published_model_matrix()
+        actual = {(row["api"], row["operation"], row["profile"], row["model"]) for row in matrix}
+        released = {path.stem for path in (ROOT / "apps/api-gateway/apis").glob("*.json")
+                    if json.loads(path.read_text(encoding="utf-8")).get("released")}
+        expected = {(row["api"], row["operation"], "default", row["model"])
+                    for row in contract_inventory() if row["api"] in released}
+        self.assertEqual(actual, expected)
+        self.assertTrue(all(row["acceptance"] == row["inference"] == "not-run" for row in matrix))
+        self.assertTrue(all(row["model_reference_resolved"] for row in matrix))
+        self.assertFalse(any(isinstance(row["model"], str) and row["model"].startswith("__") for row in matrix))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "apps/api-gateway/apis/synthetic.json"
+            path.parent.mkdir(parents=True)
+            api = {"released": True, "name": "synthetic", "path": "models/synthetic", "operations": [
+                {"name": "create", "method": "POST", "urlTemplate": "/create"}], "authorization": {
+                "operationConstraints": {"create": {"kind": "bodyModel", "maxRequestBytes": 128}}}}
+            path.write_text(json.dumps(api), encoding="utf-8")
+            catalog = root / "apps/foundry/model-capabilities.json"
+            catalog.parent.mkdir()
+            catalog.write_text(json.dumps({"schemaVersion": 1, "entries": [],
+                "operationModels": {"synthetic": {"create": ["synthetic-next-model"]}}}), encoding="utf-8")
+            self.assertEqual(probe.published_model_matrix(root)[0]["model"], "synthetic-next-model")
 
 
 class WafProbeTests(unittest.TestCase):
@@ -200,7 +230,8 @@ class WafProbeTests(unittest.TestCase):
             for field in fields:
                 mime, encoded = field.split(",", 1) if field.startswith("data:") else ("audio/wav" if case.payload_field.endswith("input_audio.data") else "image/png", field)
                 fixtures.append((mime.removeprefix("data:").removesuffix(";base64"), base64.b64decode(encoded, validate=True)))
-        self.assertEqual(len(fixtures), 10)
+        # 共通7点と、各編集経路の単一画像1点・複数画像2点。
+        self.assertEqual(len(fixtures), 7 + 2 * 3)
         for mime, content in fixtures:
             if mime == "audio/wav":
                 with wave.open(io.BytesIO(content), "rb") as audio:
@@ -280,15 +311,16 @@ class WafProbeTests(unittest.TestCase):
             if case.intent == "attack_control":
                 self.assertTrue("sibling" in case.case_id or "header" in case.case_id or "neighbor" in case.case_id)
 
-    def test_deployment_routes_use_every_model_in_the_canonical_allowlist(self):
+    def test_deployment_routes_use_every_model_in_the_foundry_catalog(self):
+        catalog = json.loads((ROOT / "apps/foundry/model-capabilities.json").read_text(encoding="utf-8"))
         for path in (ROOT / "apps/api-gateway/apis").glob("*.json"):
             api = json.loads(path.read_text(encoding="utf-8"))
             for operation in api["operations"]:
                 if "{deployment}" not in operation["urlTemplate"]:
                     continue
-                constraint = api["authorization"]["operationConstraints"][operation["name"]]
+                models = catalog["operationModels"][api["name"]][operation["name"]]
                 actual = {route.path for route in self.routes if route.operation == api["name"] + ":" + operation["name"]}
-                expected = {"/" + api["path"] + operation["urlTemplate"].replace("{deployment}", model) for model in constraint["allowedModels"]}
+                expected = {"/" + api["path"] + operation["urlTemplate"].replace("{deployment}", model) for model in models}
                 self.assertEqual(actual, expected)
                 self.assertFalse(any("invalid-model" in route for route in actual))
 
@@ -715,7 +747,7 @@ class WafProbeTests(unittest.TestCase):
 
     def test_jndi_cli_dry_run_selects_only_the_standalone_corpus(self):
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "jndi-plan.json"
+            output = Path(directory) / "evidence" / "jndi-plan.json"
             with patch.object(probe, "run_probe", side_effect=AssertionError("network attempted")):
                 code = probe.main(["--jndi-fields-only", "--dry-run", "--output", str(output)])
             self.assertEqual(code, 0)
@@ -1101,7 +1133,7 @@ class WafProbeTests(unittest.TestCase):
 
     def test_ai_coding_cli_dry_run_is_separate_and_reports_no_bodies_or_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "ai-plan.json"
+            output = Path(directory) / "evidence" / "ai-plan.json"
             with patch.object(probe, "run_probe", side_effect=AssertionError("network attempted")):
                 code = probe.main(["--ai-coding-only", "--dry-run", "--case-filter", "php-variable-function",
                     "--key-file", str(Path(directory) / "missing-secret"), "--output", str(output)])
@@ -1119,24 +1151,23 @@ class WafProbeTests(unittest.TestCase):
         expected = {(route.target, route.path) for route in self.routes if route.method == "POST" and (
             route.target == "gateway" and route.operation.split(":")[0] in {"openai-images-v1", "blackforest-images-v1"}
             or route.target == "portal" and route.path == "/api/models/images")}
-        self.assertEqual(len(expected), 7)
+        self.assertEqual(len(expected), 9)
         self.assertEqual({(case.target, case.path) for case in compatibility}, expected)
-        self.assertEqual(len(cases), 87)
-        self.assertLessEqual(len(cases), 100)
-        self.assertEqual(Counter(case.intent for case in cases), {"compatibility": 52, "attack_control": 28, "validation": 7})
+        self.assertEqual(len(cases), 114)
+        self.assertEqual(Counter(case.intent for case in cases), {"compatibility": 69, "attack_control": 36, "validation": 9})
         self.assertLess(max(len(case.body) for case in cases), 4096)
         self.assertEqual(len(cases), len({case.case_id for case in cases}))
         self.assertEqual([case.case_id for case in cases], [case.case_id for case in probe.image_prompt_probes(self.routes)])
         self.assertTrue(all(case.auth_mode == "anonymous" and case.method == "POST" for case in cases))
         self.assertTrue(all(not any(name.lower() in {"api-key", "authorization", "cookie", "origin"} for name, _ in case.headers) for case in cases))
         self.assertTrue(all(case.category.startswith("image-prompts-") for case in cases))
-        with self.assertRaisesRegex(ValueError, "six published"):
+        with self.assertRaisesRegex(ValueError, "eight published"):
             probe.image_prompt_probes([route for route in self.routes if route.path != "/api/models/images"])
 
     def test_image_prompt_variants_keep_prompt_separate_from_unknown_query_and_neighbor_controls(self):
         cases = probe.image_prompt_probes(self.routes)
         baselines = [case for case in cases if case.category == "image-prompts-baseline"]
-        self.assertEqual(len(baselines), 7)
+        self.assertEqual(len(baselines), 9)
         for baseline in baselines:
             neighbor_path = baseline.path.replace("/deployments/", "/deployments-neighbor/", 1) if "/models/openai-images/v1/deployments/" in baseline.path else baseline.path
             path_cases = [case for case in cases if case.target == baseline.target and case.path in {baseline.path, neighbor_path + "/neighbor"}]
@@ -1201,9 +1232,9 @@ class WafProbeTests(unittest.TestCase):
                 else:
                     self.assertEqual(value["n"], 1)
         media = [case for case in cases if case.category.startswith("image-prompts-flux-base64-")]
-        self.assertEqual(len(media), 3)
+        self.assertEqual(Counter(case.path for case in media), {
+            f"/models/blackforestlabs/v1/flux-2-{variant}/edits": 3 for variant in ("flex", "pro")})
         for case in media:
-            self.assertEqual(case.path, "/models/blackforestlabs/v1/flux-2/edits")
             self.assertEqual(case.payload_field, "input_image")
             image = json.loads(case.body)["input_image"]
             self.assertFalse(image.startswith("data:"))
@@ -1242,13 +1273,13 @@ class WafProbeTests(unittest.TestCase):
 
     def test_image_prompt_cli_dry_run_keeps_new_corpus_separate_and_never_reads_a_key(self):
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "image-plan.json"
+            output = Path(directory) / "evidence" / "image-plan.json"
             with patch.object(probe, "run_probe", side_effect=AssertionError("network attempted")):
                 code = probe.main(["--image-prompts-only", "--dry-run", "--case-filter", "php-variable-function",
                     "--key-file", str(Path(directory) / "missing-secret"), "--output", str(output)])
             self.assertEqual(code, 0)
             report = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(report["selected_case_count"], 7)
+            self.assertEqual(report["selected_case_count"], 9)
             self.assertTrue(all(case["auth_mode"] == "anonymous" for case in report["results"]))
             self.assertTrue(all("body" not in case and "headers" not in case for case in report["results"]))
             self.assertNotIn('$formatter("SYNTHETIC")', json.dumps(report))
@@ -1342,9 +1373,9 @@ class WafProbeTests(unittest.TestCase):
     def test_bfl_edit_probes_include_raw_base64_image_without_broadening_auth(self):
         cases = [case for case in probe.extended_content(self.routes)
                  if case.category == "extended-content-bfl-edit-image-base64"]
-        self.assertEqual(len(cases), 8)
+        self.assertEqual(Counter(case.path for case in cases), {
+            f"/models/blackforestlabs/v1/flux-2-{variant}/edits": 8 for variant in ("flex", "pro")})
         for case in cases:
-            self.assertEqual(case.path, "/models/blackforestlabs/v1/flux-2/edits")
             self.assertEqual(case.payload_field, "input_image")
             self.assertEqual(case.auth_mode, "anonymous")
             value = json.loads(case.body)
@@ -1526,7 +1557,7 @@ class WafProbeTests(unittest.TestCase):
 
     def test_dry_run_requires_no_network_and_does_not_read_key(self):
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "plan.json"
+            output = Path(directory) / "evidence" / "plan.json"
             with patch.object(probe, "run_probe", side_effect=AssertionError("network attempted")):
                 code = probe.main(["--dry-run", "--case-filter", " baseline ", "--key-file",
                                    str(Path(directory) / "missing-secret"), "--output", str(output)])
@@ -1584,7 +1615,9 @@ class WafProbeTests(unittest.TestCase):
     def test_flux_named_slots_and_portal_stt_shapes_come_from_contracts(self):
         cases = probe.wire_shape_probes(self.routes)
         slots = [case for case in cases if case.category == "wire-shape-flux-slot"]
-        self.assertEqual({case.payload_field for case in slots}, {"input_image", *("input_image_" + str(i) for i in range(2, 9))})
+        self.assertEqual({(case.path, case.payload_field) for case in slots},
+            {(f"/models/blackforestlabs/v1/flux-2-{variant}/edits", field)
+             for variant in ("flex", "pro") for field in ("input_image", *("input_image_" + str(i) for i in range(2, 9)))})
         self.assertFalse(any("input_image_9" in (case.payload_field or "") or "input_image_10" in (case.payload_field or "") for case in cases))
         uploads = [case for case in cases if case.category == "wire-shape-stt-upload"]
         models = set()
@@ -1601,32 +1634,6 @@ class WafProbeTests(unittest.TestCase):
         self.assertIn("azure-speech-stt", models)
         self.assertGreaterEqual(len(models), 2)
 
-    def test_published_model_acceptance_plan_is_dynamic_and_does_not_send_inference(self):
-        matrix = probe.published_model_matrix()
-        actual = {(row["api"], row["operation"], row["profile"], row["model"]) for row in matrix}
-        for path in (ROOT / "apps/api-gateway/apis").glob("*.json"):
-            api = json.loads(path.read_text(encoding="utf-8"))
-            if not api.get("released"):
-                continue
-            for operation, constraint in api.get("authorization", {}).get("operationConstraints", {}).items():
-                models = constraint.get("allowedModels") or ([constraint["model"]] if constraint.get("model") else [])
-                for model in models:
-                    selected = constraint.get("modelSettings", {}).get(model, {})
-                    self.assertIn((api["name"], operation, selected.get("settingId", "default"), model), actual)
-        self.assertTrue(all(row["acceptance"] == row["inference"] == "not-run" for row in matrix))
-        self.assertTrue(all(row["model_reference_resolved"] for row in matrix))
-        self.assertFalse(any(isinstance(row["model"], str) and row["model"].startswith("__") for row in matrix))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "apps/api-gateway/apis/synthetic.json"
-            path.parent.mkdir(parents=True)
-            api = {"released": True, "name": "synthetic", "path": "models/synthetic", "operations": [
-                {"name": "create", "method": "POST", "urlTemplate": "/create"}], "authorization": {
-                "operationConstraints": {"create": {"allowedModels": ["synthetic-next-model"],
-                    "modelSettings": {"synthetic-next-model": {"settingId": "text"}}}}}}
-            path.write_text(json.dumps(api), encoding="utf-8")
-            self.assertEqual(probe.published_model_matrix(root)[0]["model"], "synthetic-next-model")
-
     def test_default_required_suite_includes_special_suites_and_incident_subset_is_bounded(self):
         cases = probe.required_corpus(self.routes)
         self.assertLess(len(cases), 1200)
@@ -1635,7 +1642,8 @@ class WafProbeTests(unittest.TestCase):
         self.assertTrue(any("jndi" in case.category for case in cases))
         self.assertTrue(any("image-prompts" in case.category for case in cases))
         incident = probe.incident_corpus(self.routes)
-        self.assertLess(len(incident), 80)
+        # 画像編集は各経路に8入力欄と代表メディア1件がある。
+        self.assertLess(len(incident), 71 + 2 * 9)
         self.assertTrue({case.case_id for case in probe.wire_shape_probes(self.routes)} <= {case.case_id for case in incident})
         exhaustive = probe.required_corpus(self.routes, exhaustive=True)
         self.assertGreater(len(exhaustive), len(cases))
@@ -1721,7 +1729,7 @@ class WafProbeTests(unittest.TestCase):
     def test_live_cli_returns_nonzero_for_a_compatibility_waf_block_without_raw_payloads(self):
         case = next(case for case in probe.wire_shape_probes(self.routes) if case.category == "wire-shape-tool-result-image")
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "synthetic-results.json"
+            output = Path(directory) / "evidence" / "synthetic-results.json"
             def blocked(selected, *_args):
                 return {**probe.metadata(selected), "classification": "waf_block", "status": 403}
             with patch.object(probe, "run_probe", side_effect=blocked):

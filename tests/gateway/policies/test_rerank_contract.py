@@ -180,7 +180,9 @@ class RerankPublicationTests(unittest.TestCase):
 
         settings = evaluate("[__bicep.auditSettings(parameters('apiDefinitions')[0], '', false())]")
         controls = evaluate("[__bicep.controlSettings(parameters('apiDefinitions')[0], '', false())]")
-        self.assertEqual(controls["operationConstraints"]["rerank"], api["authorization"]["operationConstraints"]["rerank"])
+        expected = dict(api["authorization"]["operationConstraints"]["rerank"])
+        expected.pop("allowedModels")
+        self.assertEqual(controls["operationConstraints"]["rerank"], expected)
         self.assertEqual(settings["llmOperationIds"], [])
         self.assertEqual(controls["tokenLimitOperationIds"], [])
         root = ET.fromstring(compiled_policy_value(template, parameters))
