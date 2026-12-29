@@ -1,0 +1,10 @@
+// 直近15分は再試行と取り込みを待つ。後から失敗が増えても未解消の古い失敗を隠さない。
+// 実行者が取れない場合は相関IDを使い、どちらもない失敗は成功に結び付けない。
+Operations
+| where TimeGenerated between (ago(45m) .. now())
+| extend Actor = case(isnotempty(Caller), strcat("caller:", tolower(Caller)),
+    isnotempty(CorrelationId), strcat("operation:", tolower(CorrelationId)), iff(Failed, "failed", "succeeded"))
+| summarize LastFailure=maxif(TimeGenerated, Failed and TimeGenerated <= ago(15m)),
+    LastSuccess=maxif(TimeGenerated, not(Failed)) by Area, Target, Operation, Actor
+| where isnotnull(LastFailure) and (isnull(LastSuccess) or LastSuccess <= LastFailure)
+| summarize Unresolved=count() by Area

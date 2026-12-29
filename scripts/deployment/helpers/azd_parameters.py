@@ -13,11 +13,10 @@ from .paths import checked_environment
 
 ARM_PARAMETERS_ENV = "EGAKUMI_ARM_PARAMETERS_FILE"
 ARM_PARAMETERS_SCHEMA = "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#"
-ARM_REQUIRED_OBJECTS = {"configuration"}
+ARM_REQUIRED_OBJECTS = {"configuration", "monitoringContact"}
 
 # infra/main.bicepの省略可能な入力と同じ既定値。bridgeとの一致は合成テストで検査する。
 ARM_PARAMETER_DEFAULTS = {
-    "notificationSettings": {},
     "phase": "core",
     "managementAdminPassword": "",
     "firewallTlsInspection": {},
@@ -47,7 +46,7 @@ def arm_parameters_reference(environment_name: str) -> str:
 def complete_arm_parameters(document: dict) -> dict:
     """正規ARMドキュメントに、秘密を含まないBicep既定値を補完する。
 
-    schemaとcontentVersionを指定し、必須のconfigurationをオブジェクトとして検査する。
+    schemaとcontentVersionを指定し、必須のconfigurationとmonitoringContactをオブジェクトとして検査する。
     入力を変更せず、未知のparameterやKey Vault reference等の別形式を黙って無視しない。
     返り値に秘密があれば、呼出元は保護した生成入力としてだけ扱う。
     """
@@ -62,12 +61,12 @@ def complete_arm_parameters(document: dict) -> dict:
     if not isinstance(parameters, dict) or set(parameters) - (ARM_REQUIRED_OBJECTS | ARM_PARAMETER_DEFAULTS.keys()):
         raise ValueError("ARM parameter document has unsupported parameters")
     if not ARM_REQUIRED_OBJECTS <= parameters.keys():
-        raise ValueError("ARM parameter document requires configuration")
+        raise ValueError("ARM parameter document requires configuration and monitoringContact")
     for entry in parameters.values():
         if not isinstance(entry, dict) or set(entry) != {"value"}:
             raise ValueError("ARM parameters must use value entries")
     if any(not isinstance(parameters[name]["value"], dict) for name in ARM_REQUIRED_OBJECTS):
-        raise ValueError("ARM configuration must be an object")
+        raise ValueError("Required ARM inputs must be objects")
     result = {
         "$schema": document["$schema"],
         "contentVersion": version,

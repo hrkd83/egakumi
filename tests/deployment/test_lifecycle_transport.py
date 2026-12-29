@@ -264,15 +264,6 @@ class ProviderRegistrationTests(unittest.TestCase):
     def test_standalone_scope_reads_only_registration_fields_from_protected_params(self):
         self.assertEqual(self.read_standalone_scope(management={"encryptionAtHost": True}), self.scope)
 
-    def test_standalone_scope_rejects_invalid_notification_phase_before_registration(self):
-        for settings in (None, [], {}, {"phase": None}, {"phase": ["link"]}, {"phase": "PREPARE"}):
-            with self.subTest(settings=settings), mock.patch.object(lifecycle, "run") as run:
-                with self.assertRaisesRegex(lifecycle.DeploymentError, "notificationSettings.phase"):
-                    self.read_standalone_scope(monitoring={"notificationSettings": settings})
-                run.assert_not_called()
-        with self.assertRaisesRegex(lifecycle.DeploymentError, "monitoring must be an object"):
-            self.read_standalone_scope(monitoring=[])
-
     def assert_provider_commands_only(self, calls):
         for call in calls:
             arguments = call.args[0]
@@ -305,45 +296,17 @@ class ProviderRegistrationTests(unittest.TestCase):
                     sleep.assert_called_once_with(10)
                     self.assert_provider_commands_only(run.call_args_list)
 
-    def test_standalone_preparation_registers_communication_once_and_waits(self):
-        config = self.read_standalone_scope(monitoring={"notificationSettings": {"phase": "prepare"}})
-        namespace = "Microsoft.Communication"
-        states = iter(("NotRegistered", "Registering", "Registered"))
-        operations = []
-
-        def command(arguments):
-            if arguments[arguments.index("--namespace") + 1] != namespace:
-                return {"registrationState": "Registered"}
-            operations.append(arguments[2])
-            return {"registrationState": next(states) if arguments[2] == "show" else "Registering"}
-
-        with mock.patch.object(lifecycle, "run", side_effect=command) as run, \
-             mock.patch.object(lifecycle, "ensure_host_encryption"), \
-             mock.patch.object(lifecycle.time, "sleep") as sleep:
+    def test_standalone_registration_checks_the_standard_providers(self):
+        config = self.read_standalone_scope(monitoring={"operatorEmailAddresses": ["ops@example.com"]})
+        self.assertEqual(config, self.scope)
+        with mock.patch.object(lifecycle, "run", return_value={"registrationState": "Registered"}) as run, \
+             mock.patch.object(lifecycle, "ensure_host_encryption"):
             result = lifecycle.register_providers(config)
         self.assert_provider_commands_only(run.call_args_list)
-        self.assertEqual(operations, ["show", "register", "show", "show"])
-        self.assertEqual(result["registrationRequested"], [namespace])
-        self.assertIn(namespace, result["verifiedRegistered"])
-        sleep.assert_called_once_with(10)
-
-    def test_domain_setup_checks_communication_registration_only_when_needed(self):
-        for phase in (None, "prepare", "link", "live"):
-            monitoring = {"operatorEmailAddresses": ["operator@example.com"]}
-            expected = self.scope.copy()
-            if phase is not None:
-                monitoring["notificationSettings"] = {"phase": phase, "domainName": "alerts.example.com"}
-                expected["monitoring"] = {"notificationSettings": {"phase": phase}}
-            with self.subTest(phase=phase), mock.patch.object(
-                lifecycle, "run", return_value={"registrationState": "Registered"}
-            ) as run, mock.patch.object(lifecycle, "ensure_host_encryption"):
-                config = self.read_standalone_scope(monitoring=monitoring)
-                self.assertEqual(config, expected)
-                result = lifecycle.register_providers(config)
-                checked = [call.args[0][call.args[0].index("--namespace") + 1] for call in run.call_args_list]
-                self.assertEqual(result["verifiedRegistered"], checked)
-                self.assertEqual(checked.count("Microsoft.Communication"), int(phase in ("prepare", "link", "live")))
-                self.assertEqual(result["registrationRequested"], [])
+        checked = [call.args[0][call.args[0].index("--namespace") + 1] for call in run.call_args_list]
+        self.assertEqual(result["verifiedRegistered"], list(lifecycle.PROVIDERS))
+        self.assertEqual(checked, list(lifecycle.PROVIDERS))
+        self.assertEqual(result["registrationRequested"], [])
 
     def test_both_missing_providers_register_once_then_read_completion(self):
         counts = {namespace: 0 for namespace in ("Microsoft.Network", "Microsoft.Compute")}

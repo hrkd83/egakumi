@@ -14,7 +14,7 @@
 
 Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[日本語の監視通知の個別配備](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md)でアプリと稼働中の通知設定を確認します。通知の発報と受信は[全アラート試験](../testing/notification-alerts.md)で確認します。
+初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、Gateway、Portalの順に配備します。[第17章](../setup/17-verify-deployment.md)でアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
 
 構築後のGateway・Portal更新は上表の入口を使います。計画時に保存済みの基盤記録を利用できます。通常の反映では `--execute` を付け、対象環境の入力と稼働中の基盤を照合します。APIM の更新対象は[今回の資材と Azure 上の定義の差分](apim.md#apiポリシー購読を変更する)で決まります。
 
@@ -62,8 +62,6 @@ python3 -B scripts/operations/broker_cm_update.py \
 ```sh
 python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"
 ```
-
-日本語の監視メール用の `Microsoft.Communication` は、保護された入力の `monitoring.notificationSettings.phase` が `prepare`、`link`、`live` のいずれかの場合に登録対象に加わります。`azd up` と単独実行で条件は同じです。登録だけではメールサービスやDNSレコードは作成されません。[送信ドメインの検証手順](../setup/07-notification-dns.md)
 
 一時LinuxワーカーとWindows管理VMのホスト暗号化に使う `Microsoft.Compute/EncryptionAtHost` は、`azd up` の `preprovision` が登録状態を確認して必要時に登録し、Computeプロバイダーに反映します。待機が合計30分を超えた場合や権限不足で止まった場合は、対象サブスクリプションの機能とプロバイダーの登録状態を確認します。
 

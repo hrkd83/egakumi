@@ -297,10 +297,25 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, r"network\.firewall\.sku"):
             self.normalized()
 
+    def test_azure_monitor_validates_action_group_email_recipients(self):
+        addresses = [f"operator-{index}@example.com" for index in range(49)]
+        longest = "a" * (64 - len("@example.com")) + "@example.com"
+        addresses.append(longest)
+        self.parameters["monitoring"]["operatorEmailAddresses"] = addresses
+        normalized = self.normalized()
+        public = configuration.build_bicep_configuration(normalized)
+        self.assertNotIn("operatorEmailAddresses", public["monitoring"])
+        self.assertEqual(normalized["monitoring"]["operatorEmailAddresses"], addresses)
+        for invalid in ([], addresses + ["extra@example.com"], ["a" + longest],
+                        ["team@example.com", "TEAM@example.com"], ["ops"], ["ops..oncall@example.com"]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    configuration.ConfigurationError, r"monitoring\.operatorEmailAddresses"):
+                self.parameters["monitoring"]["operatorEmailAddresses"] = invalid
+                self.normalized()
+
     def test_certificate_covers_exactly_gateway_and_portal_fqdns(self):
         self.parameters["gateway"]["publicHostName"] = "gateway.synthetic.example.com"
         self.parameters["portal"]["publicHostName"] = "portal.synthetic.example.com"
-        self.parameters["monitoring"]["notificationSettings"]["domainName"] = "alerts.synthetic.example.com"
         certificate = self.normalized()["certificate"]
         self.assertEqual(certificate["plugin"], "Azure")
         self.assertEqual(certificate["domainNames"], ["gateway.synthetic.example.com", "portal.synthetic.example.com"])

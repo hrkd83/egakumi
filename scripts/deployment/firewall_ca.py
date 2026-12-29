@@ -215,13 +215,12 @@ class FirewallCa:
         return self._deploy(name, "runtime.bicep", **params)
 
     def _runtime_inputs(self, dependencies, phase, image, trust, *, nonce="", probe=None, rehearsal=None,
-                        gateway_waf_policies=(), existing_alert_routes=()):
+                        gateway_waf_policies=()):
         rotate = phase == "runtime" and _rotation_enabled(self.config, image.rsplit("@", 1)[-1])
         return dict(
             **self._shared_arguments(dependencies),
             location=self.config["location"], resourceStem=self.stem, ownershipTags=self.tags,
             phase=phase, workerImage=image, caTrust=trust, bootstrapNonce=nonce,
-            existingAlertRoutes=list(existing_alert_routes),
             firewallPolicyResourceId=self.policy_id, firewallResourceId=self.firewall_id,
             appGatewayResourceId=self.app_gateway_id, probeTarget=probe or {}, rehearsal=rehearsal or {},
             rootRotationEnabled=rotate, gatewayWafPolicyNames=list(gateway_waf_policies) if rotate else [])
@@ -779,7 +778,7 @@ class FirewallCa:
             time.sleep(5)
         raise DeploymentError("Firewall CA resource deletion could not be confirmed")
 
-    def deploy_renewal(self, image, outputs, *, existing_alert_routes=()):
+    def deploy_renewal(self, image, outputs):
         rotate = _rotation_enabled(self.config, image[1])
         previous_runtime = self._renewal_receipt(image[1], resume=True)
         bootstrap = self._deployment("firewall-ca-bootstrap")
@@ -829,7 +828,7 @@ class FirewallCa:
                 self._gateway_root(self._owned_gateway())
             previous_runtime.require_matching_inputs(self._runtime_inputs(
                 dependencies, "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
-                gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes))
+                gateway_waf_policies=gateway_waf_policies))
             self._verify_shared_services(dependencies)
         reuse = not failed and self._runtime_image_in_use(dependencies, image_ref, registry)
         self._deploy("firewall-ca-probe", "probe.bicep", group=self.nw_group,
@@ -841,4 +840,4 @@ class FirewallCa:
         if not reuse:
             image_ref = self._import(dependencies, *image)
         self._runtime(dependencies, "firewall-ca-renewal", "runtime", image_ref, trust, probe=probe, rehearsal=rehearsal,
-                      gateway_waf_policies=gateway_waf_policies, existing_alert_routes=existing_alert_routes)
+                      gateway_waf_policies=gateway_waf_policies)

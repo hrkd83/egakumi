@@ -84,42 +84,32 @@ class BlobStateTests(unittest.TestCase):
         self.http = Mock()
         self.state = shared.BlobState(BLOB_URL, token=lambda: "synthetic-bearer", transport=self.http)
 
-    def test_only_the_exact_observation_blob_has_the_larger_read_and_write_limit(self):
+    def test_firewall_state_read_and_write_limit(self):
         @contextmanager
         def response(status, payload=b""):
             yield SimpleNamespace(status=status, headers={"etag": '"fixture"'}, read=BytesIO(payload).read)
 
         self.assertEqual(shared.MAX_SHARED_BYTES, 128 * 1024)
-        self.assertEqual(shared.MAX_OBSERVATION_BYTES, 4 * 1024 * 1024)
         self.assertTrue(issubclass(shared.SharedStateSizeError, shared.SharedStateError))
-        paths = {
-            "notifications/state.json": shared.MAX_OBSERVATION_BYTES,
-            "notifications/State.json": shared.MAX_SHARED_BYTES,
-            "notifications/nested/state.json": shared.MAX_SHARED_BYTES,
-            "notifications/queue.json": shared.MAX_SHARED_BYTES,
-            "notification-outbox/queue.json": shared.MAX_SHARED_BYTES,
-            "notification-outbox/state.json": shared.MAX_SHARED_BYTES,
-            "firewall-control/current.json": shared.MAX_SHARED_BYTES,
-        }
         http = shared.AzureHttp()
-        for path, limit in paths.items():
-            with self.subTest(path=path), patch.object(http._opener, "open") as send:
-                store = shared.BlobState(BLOB_ORIGIN + "/" + path, token=lambda: "synthetic-bearer", transport=http)
-                value = "x" * (limit - len(b'{"data":""}'))
-                send.return_value = response(201)
-                store.initialize({"data": value})
-                payload = send.call_args.args[0].data
-                self.assertEqual(len(payload), limit)
-                with self.assertRaises(shared.SharedStateSizeError):
-                    store.initialize({"data": value + "x"})
-                send.assert_called_once()
+        limit = shared.MAX_SHARED_BYTES
+        with patch.object(http._opener, "open") as send:
+            store = shared.BlobState(BLOB_URL, token=lambda: "synthetic-bearer", transport=http)
+            value = "x" * (limit - len(b'{"data":""}'))
+            send.return_value = response(201)
+            store.initialize({"data": value})
+            payload = send.call_args.args[0].data
+            self.assertEqual(len(payload), limit)
+            with self.assertRaises(shared.SharedStateSizeError):
+                store.initialize({"data": value + "x"})
+            send.assert_called_once()
 
-                send.return_value = response(200, payload)
-                self.assertEqual(store.read().document["data"], value)
-                # A trailing space keeps the JSON valid while exceeding the wire limit by one byte.
-                send.return_value = response(200, payload + b" ")
-                with self.assertRaises(shared.SharedStateSizeError):
-                    store.read()
+            send.return_value = response(200, payload)
+            self.assertEqual(store.read().document["data"], value)
+            # A trailing space keeps the JSON valid while exceeding the wire limit by one byte.
+            send.return_value = response(200, payload + b" ")
+            with self.assertRaises(shared.SharedStateSizeError):
+                store.read()
 
     def test_blob_read_exposes_only_recognized_azure_error_metadata(self):
         for code, expected in (("AuthorizationPermissionMismatch", "AuthorizationPermissionMismatch"),

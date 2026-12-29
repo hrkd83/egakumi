@@ -7,9 +7,9 @@ targetScope = 'subscription'
 
 @description('params と config を結合・検証した公開設定。秘密情報は別の secure パラメーターから渡します。')
 param configuration object
-@description('日本語通知の専用設定。メールの配信開始は第08章で個別に適用します。')
+@description('Azure Monitor の標準メール宛先。公開設定と配備出力には含めません。')
 @secure()
-param notificationSettings object = {}
+param monitoringContact object
 @allowed(['monitoring', 'core'])
 @description('監視保存先の準備と共用基盤の配備を分ける内部パラメーター。どちらも azd up の中で実行します。')
 param phase string = 'core'
@@ -80,16 +80,6 @@ var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').pro
 var servicesConfig = configuration.services
 var managementConfig = configuration.management
 var monitoringConfig = configuration.monitoring
-// 第08章の切替前は送信経路のある既存規則を増分配備から外す。
-var existingAlertRoutes = monitoringConfig.?existingAlertRoutes ?? []
-var notificationPhase = empty(notificationSettings)
-  ? ''
-  : !contains(['prepare', 'link', 'live'], notificationSettings.?phase ?? '')
-    ? fail('Choose a valid notification phase.')
-    : notificationSettings.phase == 'live' && !(monitoringConfig.?enableLogAlerts ?? false)
-      ? fail('Enable log monitoring for the notification job.')
-      : notificationSettings.phase
-var notificationSending = notificationPhase == 'live'
 var portalConfig = configuration.portal
 var gatewayConfig = configuration.gateway
 // 公開API配列は変更せず、基盤に必要な経路・本文形式だけを参照します。
@@ -181,13 +171,6 @@ module identity 'modules/certificates/public-tls-identity.bicep' = {
   params: { resourceStem: stem, location: location, tags: moduleTags.id }
 }
 
-// 監視準備の段階で通知専用 ID を作成し、コア構築の前にログ読み取り権限を付けます。
-module certificateNotificationIdentities 'modules/monitoring/certificate-notification-identities.bicep' = {
-  name: '${stem}-cert-notification-identities'
-  scope: idGroup
-  params: { resourceStem: stem, location: location, tags: moduleTags.id }
-}
-
 // 構築中の記録も保存できるよう、監視保存先と収集定義を最初に用意します。
 module monitoring 'modules/monitoring/monitoring.bicep' = {
   name: '${stem}-monitoring'
@@ -203,7 +186,7 @@ module monitoring 'modules/monitoring/monitoring.bicep' = {
     foundryAuditCollectors: foundryAuditCollectors
     tags: moduleTags.monitor
     retentionInDays: monitoringConfig.retentionInDays
-    certificateNotificationPrincipalIds: certificateNotificationIdentities.outputs.principalIds
+    monitoringContact: monitoringContact
     workspaceDailyQuotaGb: monitoringConfig.workspaceDailyQuotaGb
     auditStorageSku: monitoringConfig.auditStorageSku
     auditImmutabilityMode: monitoringConfig.auditImmutabilityMode
@@ -733,8 +716,6 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     blobPrivateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
     // Gateway・Portal の公開証明書を確認するための経路を最初に用意する。
-    notificationMonitoringGroup: notificationSending ? monitorGroup.name : ''
-    notificationTlsHosts: !empty(notificationPhase) ? [gatewayConfig.publicHostName, portalConfig.publicHostName] : []
   }
   dependsOn: [portalNetworkBindings, credentialNetwork, auditPrivateDnsLink]
 }
@@ -864,84 +845,8 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
   keyVaultCertificateSecretId: certificateSecretUri
   certificateIdentityId: identity.outputs.id
 }) : {}
-// Firewall CA は別の配備段階で起動される。runtime.bicep と同じ ACA ジョブの長さ制約を適用する。
-var notificationCaJobs = map(['scheduler', 'issuer', 'applier'], kind => length('caj-${stem}-ca-${kind}') <= 31 ? 'caj-${stem}-ca-${kind}' : 'caj-${stem}-${kind}')
-// 第05章はドメイン準備まで。第08章の通知ジョブを全体再配備で作り直さない。
-module notificationDomain 'modules/monitoring/notification-email.bicep' = if (deployCore && notificationPhase == 'prepare') {
-  name: '${stem}-notification-domain'
-  scope: monitorGroup
-  params: {
-    emailServiceName: 'email-${stem}-${uniqueString(subscription().id, stem, 'notification')}'
-    dataLocation: notificationSettings.dataLocation
-    domainName: notificationSettings.domainName
-    tags: moduleTags.monitor
-  }
-}
-
-// 第08章へ引き渡す共用基盤の出力。宛先・送信元設定・秘密は含めない。
-output notificationPlan object = deployCore && !empty(notificationPhase) ? {
-  stem: stem
-  location: location
-  tags: moduleTags.monitor
-  profile: capacityProfile
-  senderSubnetId: network!.outputs.subnetIds.mail
-  mailPrefix: network!.outputs.subnetPrefixes.mail
-  firewallPolicyName: network!.outputs.firewallPolicyName
-  serviceGroupName: svcGroup.name
-  environmentId: certificateEnvironment!.outputs.id
-  registryServer: portalRegistry!.outputs.server
-  registryName: portalRegistry!.outputs.name
-  networkGroupName: nwGroup.name
-  storageAccountName: certificateStorage!.outputs.storageAccountName
-  targets: union({
-    gateway: resourceId(subscription().subscriptionId, nwGroup.name, 'Microsoft.Network/applicationGateways', 'agw-${stem}')
-    gatewayPublicHost: gatewayConfig.publicHostName
-    portalPublicHost: portalConfig.publicHostName
-    firewall: network!.outputs.firewallId
-    apim: services!.outputs.serviceResourceIds.apim
-    apimPremium: servicesConfig.apimSkuName == 'Premium'
-    appi: monitoring.outputs.monitoring.appInsightsId
-    workspace: monitoring.outputs.monitoring.workspaceId
-    auditPlatform: auditStorage.collectPlatform.id
-    auditDocument: auditStorage.collectDocumentIntelligence.id
-    auditFoundry: map(monitoring.outputs.additionalStorage, entry => entry.value.id)
-    certificateEnvironment: certificateEnvironment!.outputs.id
-    certificateJobName: certificateJobName
-    regions: union([location, documentIntelligenceLocation], map(foundryAuditCollectors, entry => entry.location))
-    resourceGroups: [idGroup.id, nwGroup.id, monitorGroup.id, svcGroup.id, maintGroup.id]
-  }, contains(configuration.network.subnetPrefixes, 'inspection') ? {
-    firewallEnvironment: resourceId(subscription().subscriptionId, svcGroup.name, 'Microsoft.App/managedEnvironments', 'cae-${stem}-firewall-ca')
-    firewallJobs: notificationCaJobs
-  } : {}, payloadAuditEnabled ? {
-    payloadEnvironment: payloadEnvironment!.outputs.plan.environmentId
-    payloadAppName: payloadEnvironment!.outputs.plan.appName
-    payloadIndexEnvironment: payloadIndexEnvironment!.outputs.plan.indexEnvironmentId
-    payloadIndexJobName: payloadIndexEnvironment!.outputs.plan.jobName
-    payloadEventHub: payloadEventHubs!.outputs.namespaceId
-  } : {})
-} : {}
-
-module certificateNotifications 'modules/monitoring/certificate-notifications.bicep' = if (deployCore && !contains(existingAlertRoutes, 'la-${stem}-public-tls-normal')) {
-  name: '${stem}-tls-notifications'
-  scope: monitorGroup
-  params: {
-    location: location
-    resourceStem: stem
-    tags: moduleTags.monitor
-    workspaceName: monitoring.outputs.monitoring.workspaceName
-    notificationIdentityId: certificateNotificationIdentities.outputs.tlsAlertIdentityId
-    certificateType: 'public-tls'
-    environmentResourceId: certificateEnvironment!.outputs.id
-    workerContainerName: 'certificate-worker'
-    jobResults: {
-      '${certificateJobName}': ['tls-check-confirmed', 'tls-version-published']
-    }
-  }
-  dependsOn: [notificationDomain]
-}
 
 output ingressMonitoringPlan object = deployCore ? {
-  notificationLive: notificationPhase == 'live'
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location

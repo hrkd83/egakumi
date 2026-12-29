@@ -1,0 +1,17 @@
+// 操作ログは購読全体から届く。RG とその配下の対象を ID 単位で照合する。
+let Operations = AzureActivity
+| where CategoryValue =~ "Administrative"
+| where ActivityStatusValue in~ ("Success", "Succeeded", "Failure", "Failed")
+| extend Target = tolower(coalesce(ResourceId, _ResourceId)), Operation = tolower(OperationNameValue)
+| where Operation endswith "/write" or Operation endswith "/delete"
+| extend GroupId = extract(@"^(/subscriptions/[^/]+/resourcegroups/[^/]+)(?:/|$)", 1, Target)
+| where GroupId in~ (Groups) or Target =~ ActivityDiagnostic
+| extend Parent = extract(@"^(/subscriptions/[^/]+/resourcegroups/[^/]+/providers/[^/]+/[^/]+/[^/]+)(?:/|$)", 1, Target)
+| extend Area = case(
+    Operation startswith "microsoft.storage/storageaccounts/" and Parent in~ (Archives), "archive",
+    Operation startswith "microsoft.network/" and Parent in~ (Networks), "network",
+    Operation startswith "microsoft.authorization/roleassignments/", "access",
+    Operation startswith "microsoft.insights/diagnosticsettings/", "diagnostic",
+    Operation startswith "microsoft.operationalinsights/workspaces/dataexports/", "export", "")
+| where isnotempty(Area)
+| extend Failed = ActivityStatusValue in~ ("Failed", "Failure");

@@ -27,7 +27,9 @@ param documentIntelligenceAuditStorageName string
 param foundryAuditCollectors array = []
 @description('製品・環境・所有者等を整理するタグ。資格情報や個人情報を入れません。')
 param tags object = {}
-param certificateNotificationPrincipalIds string[]
+@description('運用担当者への標準アラート通知先。')
+@secure()
+param monitoringContact object
 @minValue(90)
 @maxValue(730)
 @description('Log Analytics 内の検索用ログ保持日数。監査 Storage の保管期間とは別です。')
@@ -109,19 +111,21 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   }
 }
 
-// Simple Log Alert の作成時に検証されるため、監視準備中に専用 ID へ直接割り当てます。
-var certificateNotificationReaderRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3b03c2da-16b3-4a49-8834-0f8130efdd3b')
-resource certificateNotificationReaders 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for principalId in certificateNotificationPrincipalIds: {
-  name: guid(workspace.id, principalId, certificateNotificationReaderRoleId)
-  scope: workspace
+// Service Health からも利用できるよう、グローバルのアクショングループを使用します。
+resource operations 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: 'ag-${resourceStem}-ops'
+  location: 'global'
+  tags: tags
   properties: {
-    principalId: principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: certificateNotificationReaderRoleId
-    conditionVersion: '2.0'
-    condition: '(!(ActionMatches{\'Microsoft.OperationalInsights/workspaces/tables/data/read\'})) OR (@Resource[Microsoft.OperationalInsights/workspaces/tables:name] StringEquals \'ContainerAppConsoleLogs\')'
+    groupShortName: 'ops'
+    enabled: true
+    emailReceivers: [for (address, i) in monitoringContact.operatorEmailAddresses: {
+      name: 'operator-${i}'
+      emailAddress: address
+      useCommonAlertSchema: true
+    }]
   }
-}]
+}
 
 // 監査ログのURL、WAF一致値、本文、クエリ本文をLAWへ保存する前に除去します。
 // 監視の配備後に関連付けだけをPATCHし、基盤配備へ実IDを引き継ぎます。

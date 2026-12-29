@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import UUID, uuid5
 
-from deployment.arm_response import same_azure_location
+from deployment.arm_response import collection_page, same_azure_location
 
 from .configuration import API_NAME, RG_KINDS, load_configuration
 from .ingress import apim_name_matches
@@ -63,12 +63,6 @@ AI_ACCOUNT_API = "2025-06-01"
 FIREWALL_CA_PURPOSE = "firewall-tls-inspection-ca"
 FIREWALL_CA_VAULTS = {"firewallRootVault": root_ca_vault_name, "firewallIntermediateVault": intermediate_ca_vault_name}
 API = {
-    "metricAlerts": "2018-03-01",
-    "activityLogAlerts": "2020-10-01",
-    "scheduledQueryRules": "2026-03-01",
-    "communication": "2026-03-18",
-    "authorization": "2022-04-01",
-    "identity": "2023-01-31",
     "groups": "2024-03-01",
     "storage": "2023-05-01",
     "diagnostics": "2021-05-01-preview",
@@ -484,6 +478,11 @@ def _delete_models_first(configuration: dict, current: dict, transport: Transpor
     return summary
 
 
+def _arm_guid(*parts):
+    # ARM の guid() は公開の名前空間とハイフン区切りの引数を用いる UUID v5。
+    return str(uuid5(UUID('11fb06fb-712d-4ddd-98c7-e71bbd588830'), '-'.join(parts)))
+
+
 def _credential_provider_ids(configuration: dict, apim_id: str) -> list[str]:
     """設定した provider 名だけを、所有照合済み APIM の完全な子 ID にする。
 
@@ -581,38 +580,6 @@ def _credential_child_identity(resource_id: str, resource: Mapping, kind: str) -
     return identity
 
 
-def _credential_collection_page(value: str, collection_id: str, api_version: str, *, unfiltered: bool = False) -> str:
-    """継続URLを同じARMホスト・同じ子一覧・同じAPI版に限定する。"""
-    try:
-        if (not isinstance(value, str) or not value
-            or any(ord(character) < 32 or ord(character) == 127 for character in value)):
-            raise ValueError()
-        parsed = urlsplit(value)
-        query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
-        paging = {"api-version", "$skip", "$top", "$skiptoken", "$skipToken"}
-        # Container Apps Jobs の実行履歴だけは独自の改ページ名を使う。
-        if (api_version == API["containerApps"]
-                and re.search(r"/providers/Microsoft\.App/jobs/[^/]+/executions$", collection_id, re.I)):
-            paging.update(("pageSize", "skipToken"))
-            if ("pageSize" in query and not re.fullmatch(r"[1-9][0-9]*", query["pageSize"][0])
-                    or "skipToken" in query and not query["skipToken"][0].strip()):
-                raise ValueError()
-        if (parsed.fragment or parsed.username or parsed.password or parsed.port not in (None, 443)
-            or parsed.scheme not in ("", "https")
-            or parsed.netloc and parsed.hostname != "management.azure.com"
-            or parsed.scheme and not parsed.netloc
-            or parsed.path.casefold() != collection_id.casefold()
-            or query.get("api-version") != [api_version]
-            or unfiltered and (set(query) - paging
-                               or any(len(values) != 1 for values in query.values()))):
-            # 一覧からの消失を証明するとき、継続先へfilter等が追加されて対象が
-            # 除外されないようにする。ページ送り用の値だけを引き継ぐ。
-            raise ValueError()
-        return parsed.path + "?" + parsed.query
-    except (ValueError, AttributeError):
-        _error("credential-child-list-unverified", "OAuth接続または接続権限の一覧の継続先を検証できません。", collection_id)
-
-
 def _credential_child_inventory(parent_id: str, kind: str, transport: Transport) -> list[str]:
     """所有APIM/provider配下の一覧を全ページ読み、直下の正確な子IDだけ返す。
 
@@ -626,7 +593,10 @@ def _credential_child_inventory(parent_id: str, kind: str, transport: Transport)
     page_path = collection_id + "?api-version=" + version
     visited, seen, result = set(), set(), []
     while page_path:
-        path = _credential_collection_page(page_path, collection_id, version, unfiltered=kind == "authorizationProviders")
+        try:
+            path = collection_page(page_path, collection_id, version, unfiltered=kind == "authorizationProviders")
+        except (ValueError, AttributeError):
+            _error("credential-child-list-unverified", "OAuth接続または接続権限の一覧の継続先を検証できません。", collection_id)
         if path in visited or len(visited) >= 1000:
             _error("credential-child-list-unverified", "OAuth接続または接続権限の一覧が循環または過大です。", collection_id)
         visited.add(path)
@@ -1074,7 +1044,6 @@ def _portal_resource_owner(configuration: dict, targets: dict, kind: str, resour
         or str(resource.get("location", "")).replace(" ", "").casefold() != configuration["location"].casefold()
         or not isinstance(tags, Mapping) or tags.get("azd-product") != configuration["productName"]
         or tags.get("azd-env-name") != configuration["environmentName"]
-        or (targets.get('notification') and tags.get('module') != 'monitor')
         or (targets.get('purpose') is not None and tags.get('purpose') != targets['purpose'])):
         _error("portal-owner-mismatch", "PortalのID・名前・種類・region・所有タグが一致しません。", resource_id)
     properties = resource.get("properties")
@@ -1125,8 +1094,8 @@ def _application_infrastructure(configuration: dict, inventory: Any) -> list[dic
     environments = {(service_prefix + suffix).casefold(): service_prefix + suffix
                     for suffix in ('', '-certificate', '-broker', '-audit', '-firewall-ca')}
     monitor_prefix = _rg_id(configuration, 'monitor') + path
-    environments.update({(monitor_prefix + suffix).casefold(): monitor_prefix + suffix
-                         for suffix in ('-audit-index', '-mail')})
+    index_environment = monitor_prefix + '-audit-index'
+    environments[index_environment.casefold()] = index_environment
     own_groups = {_rg_id(configuration, kind).casefold() for kind in ('id', 'nw', 'monitor', 'svc', 'maint')}
     result, seen = [], {}
     for item in inventory:
@@ -1579,8 +1548,6 @@ def _certificate_job_resources(configuration, targets, transport):
         if resource is not None:
             _app_resource_owner(configuration, resource_id, targets['environmentId'], resource,
                                 code='certificate-job-owner-mismatch', purpose=targets.get('purpose'))
-            if targets.get('notification'):
-                _verify_notification_job(configuration, resource_id, resource)
             result.append((resource_id, resource))
     return result
 
@@ -1714,328 +1681,6 @@ def _delete_audit_environment(configuration, targets, transport, *, max_checks, 
     return {'environmentId': identifier, 'status': 'absent', 'subnet': subnet}
 
 
-def _notification_read(transport, identifier, api):
-    return _expect_read(_request(transport, 'GET', identifier, API[api]), identifier)
-
-
-def _notification_check(valid, identifier):
-    if not valid:
-        _error('notification-resource-mismatch', '通知専用の配備先・所有範囲・権限を確認できないため撤去しません。', identifier)
-
-
-def _notification_jobs(configuration):
-    """通知ジョブは監視 RG。判定ジョブだけがサービス RG の証明書用環境を共用する。"""
-    stem = configuration['resourceStem']
-    provider = '/providers/Microsoft.App/'
-    monitor = _rg_id(configuration, 'monitor') + provider
-    name = 'managedEnvironments/cae-' + stem
-    certificate = _rg_id(configuration, 'svc') + provider + name + '-certificate'
-    mail = monitor + name + '-mail'
-    return {key: (monitor + 'jobs/caj-' + stem + '-' + key, environment)
-            for key, environment in (('notify', certificate), ('mail', mail), ('watch', mail))}
-
-
-def _notification_identity(configuration, suffix):
-    return (_rg_id(configuration, 'id') + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-'
-            + configuration['resourceStem'] + '-' + suffix)
-
-
-def _verify_notification_job(configuration, identifier, resource):
-    """共用CAEで同名の別ジョブに入れ替わっていないか、実行・pull用の両IDを照合する。"""
-    suffix = identifier.rsplit('-', 1)[-1]
-    _notification_check(suffix in ('notify', 'mail', 'watch') and resource['tags'].get('module') == 'monitor', identifier)
-    names = ('notify', 'notify-pull') if suffix == 'notify' else ('notify-send', 'mail-pull')
-    expected = [_notification_identity(configuration, name) for name in names]
-    identity = resource.get('identity')
-    assigned = identity.get('userAssignedIdentities') if isinstance(identity, Mapping) else None
-    _notification_check(isinstance(assigned, Mapping) and identity.get('type') == 'UserAssigned'
-                        and len(assigned) == 2 and all(any(_same(key, target) for key in assigned) for target in expected),
-                        identifier)
-
-
-def _notification_collection(transport, identifier, api):
-    """ドメインと権限は全件を照合し、一覧取得失敗を空と扱わない。"""
-    version = API[api]
-    path = identifier + '?api-version=' + version
-    visited = set()
-    while path:
-        path = _credential_collection_page(path, identifier, version, unfiltered=True)
-        _notification_check(path not in visited and len(visited) < 1000, identifier)
-        visited.add(path)
-        page = _expect_read(_request(transport, 'GET', identifier, version, path=path), identifier)
-        _notification_check(page is not None and isinstance(page.get('value'), list), identifier)
-        for item in page['value']:
-            if (identifier.endswith('/executions') and isinstance(item, Mapping) and 'id' not in item
-                    and isinstance(item.get('name'), str) and re.fullmatch('[a-z0-9-]+', item['name'])):
-                item = {**item, 'id': identifier + '/' + item['name']}
-            _notification_check(isinstance(item, Mapping) and isinstance(item.get('id'), str), identifier)
-            yield item
-        path = page.get('nextLink')
-        _notification_check(path is None or isinstance(path, str), identifier)
-
-
-def _notification_properties(configuration, identifier, kind, location, resource, *, module='monitor'):
-    tags = resource.get('tags') if resource else None
-    _notification_check(isinstance(tags, Mapping)
-                        and tags.get('azd-product') == configuration['productName']
-                        and tags.get('azd-env-name') == configuration['environmentName']
-                        and tags.get('module') == module
-                        and _same(resource.get('id'), identifier)
-                        and _same(resource.get('type'), kind)
-                        and _same(resource.get('name'), identifier.rsplit('/', 1)[-1])
-                        and same_azure_location(resource.get('location'), location)
-                        and isinstance(resource.get('properties'), Mapping), identifier)
-    return resource['properties']
-
-
-def _notification_deployment(configuration, transport, suffix, identifiers):
-    """固定モジュールの実配備記録に含まれるIDのみ許可する。"""
-    deployment = (_rg_id(configuration, 'monitor') + '/providers/Microsoft.Resources/deployments/'
-                  + configuration['resourceStem'] + '-notification-' + suffix)
-    record = _notification_read(transport, deployment, 'deployments')
-    properties = record.get('properties') if record else None
-    outputs = properties.get('outputResources') if isinstance(properties, Mapping) else None
-    _notification_check(isinstance(outputs, list) and _same(record.get('id'), deployment)
-                        and all(any(isinstance(item, Mapping) and _same(item.get('id'), target)
-                                    for item in outputs) for target in identifiers), deployment)
-
-
-def _notification_mail(configuration, transport, *, require_history=True):
-    """専用のACS→登録ドメイン→Email Serviceの順に限定する。外部DNSは対象外。"""
-    group = _rg_id(configuration, 'monitor')
-    prefix = group + '/providers/Microsoft.Communication/'
-    inventory = {item for item in _resource_group_inventory(group, transport) or ()
-                 if item.startswith(prefix.casefold()) and '/providers/' not in item[len(prefix):]}
-    if not inventory:
-        return []
-    stem = configuration['resourceStem']
-    settings = configuration['monitoring'].get('notificationSettings')
-    email_prefix = prefix + 'emailServices/email-' + stem + '-'
-    suffixes = [item[len(email_prefix):] for item in inventory
-                if item.startswith(email_prefix.casefold()) and '/' not in item[len(email_prefix):]]
-    _notification_check(settings and len(suffixes) == 1 and re.fullmatch('[a-z2-7]{13}', suffixes[0]), group)
-    email = email_prefix + suffixes[0]
-    domain = email + '/domains/' + settings['domainName']
-    acs = prefix + 'communicationServices/acs-' + stem + '-' + suffixes[0]
-    sender = domain + '/senderUsernames/' + settings.get('senderUsername', 'DoNotReply')
-    default_sender = domain + '/senderUsernames/DoNotReply'
-    _notification_check(inventory <= {item.casefold() for item in (email, domain, acs, sender, default_sender)}, group)
-    if require_history:
-        _notification_deployment(configuration, transport, 'domain', [email, domain])
-    resource = _notification_read(transport, email, 'communication')
-    props = _notification_properties(configuration, email, 'Microsoft.Communication/emailServices', 'global', resource)
-    _notification_check(_same(props.get('dataLocation'), settings['dataLocation']), email)
-    domains = list(_notification_collection(transport, email + '/domains', 'communication'))
-    _notification_check(len(domains) <= 1 and all(_same(item['id'], domain) for item in domains), email)
-    registration = _notification_read(transport, domain, 'communication')
-    _notification_check(bool(domains) == (registration is not None), domain)
-    targets = [email]
-    if registration is not None:
-        props = _notification_properties(configuration, domain, 'Microsoft.Communication/emailServices/domains',
-                                         'global', registration)
-        _notification_check(props.get('domainManagement') == 'CustomerManaged', domain)
-        targets.insert(0, domain)
-        for address in _notification_collection(transport, domain + '/senderUsernames', 'communication'):
-            if not _same(address['id'], default_sender):
-                _notification_check(_same(address['id'], sender) and sender not in targets, domain)
-                if require_history:
-                    _notification_deployment(configuration, transport, 'link', [sender])
-                custom = _notification_read(transport, sender, 'communication')
-                _notification_check(custom and _same(custom.get('id'), sender)
-                                    and isinstance(custom.get('properties'), Mapping)
-                                    and _same(custom['properties'].get('username'), settings.get('senderUsername')), sender)
-                targets.insert(0, sender)
-    service = _notification_read(transport, acs, 'communication')
-    if service is not None:
-        if require_history:
-            _notification_deployment(configuration, transport, 'link', [acs])
-        props = _notification_properties(configuration, acs, 'Microsoft.Communication/communicationServices',
-                                         'global', service)
-        links = props.get('linkedDomains')
-        _notification_check(registration is not None and props.get('disableLocalAuth') is True
-                            and _same(props.get('dataLocation'), settings['dataLocation'])
-                            and isinstance(links, list) and len(links) == 1 and _same(links[0], domain), acs)
-        targets.insert(0, acs)
-    return targets
-
-
-def _arm_guid(*parts):
-    # ARM の guid() は公開の名前空間とハイフン区切りの引数を用いる UUID v5。
-    return str(uuid5(UUID('11fb06fb-712d-4ddd-98c7-e71bbd588830'), '-'.join(parts)))
-
-
-def _notification_roles(configuration, acs):
-    monitor, service, network = (_rg_id(configuration, role) for role in ('monitor', 'svc', 'nw'))
-    blob = 'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/'
-    roles = {
-        'alert-reader': ('alert reader', [monitor], ['Microsoft.AlertsManagement/alerts/read'], []),
-        'billing-reader': ('daily cap reader', [monitor], ['Microsoft.Insights/Components/CurrentBillingFeatures/Read'], []),
-        'metric-reader': ('metric reader', [monitor, service, network], ['Microsoft.Insights/Metrics/Read'], []),
-        'outbox': ('outbox', [service], [blob.removesuffix('blobs/') + 'read'], [blob + 'read', blob + 'write']),
-    }
-    if acs:
-        provider = 'Microsoft.Communication/CommunicationServices/'
-        roles['email-delivery'] = ('email delivery', [monitor], [provider + 'read', provider + 'write'], [])
-    return roles
-
-
-def _notification_grant_targets(configuration, kind, acs):
-    """Bicep の割当スコープ、IDの末尾、guid()の第2引数がprincipalIdかを列挙する。"""
-    monitor, service, network = (_rg_id(configuration, role) for role in ('monitor', 'svc', 'nw'))
-    stem = configuration['resourceStem']
-    if kind == 'email-delivery':
-        yield acs, '-send', False
-    elif kind == 'billing-reader':
-        yield monitor + '/providers/Microsoft.Insights/components/appi-' + stem, '', False
-    elif kind == 'alert-reader':
-        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/log-' + stem, '', False
-    elif kind == 'metric-reader':
-        yield monitor + '/providers/Microsoft.OperationalInsights/workspaces/log-' + stem, '', False
-        yield network + '/providers/Microsoft.Network/applicationGateways/agw-' + stem, '', True
-        yield network + '/providers/Microsoft.Network/azureFirewalls/afw-' + stem, '', True
-        yield service + '/providers/Microsoft.ApiManagement/service/' + apim_name(configuration), '', True
-        for key in ('collectPlatform', 'collectDocumentIntelligence', 'collectFoundry',
-                    *(entry['key'] for entry in foundry_audit_collectors(configuration))):
-            name = audit_storage_account_name(stem, key, document_region=configuration['documentIntelligenceLocation'])
-            yield monitor + '/providers/Microsoft.Storage/storageAccounts/' + name + '/blobServices/default', '', False
-    else:
-        storage = service + '/providers/Microsoft.Storage/storageAccounts/st' + stem.replace('-', '') + 'cert'
-        containers = storage + '/blobServices/default/containers/'
-        yield containers + 'notifications', '', True
-        yield containers + 'notification-outbox', '', True
-        yield containers + 'notification-outbox', '-send', True
-
-
-def _notification_iam(configuration, transport, communication):
-    """手動割当を巻き込まない。通知専用の全割当を照合し、組み込みロールには触れない。"""
-    definitions, grants, allowed, identities = {}, {}, {}, {}
-    scopes = set()
-    acs = next((item for item in communication if '/communicationServices/' in item), None)
-    for kind, (title, groups, actions, data) in _notification_roles(configuration, acs).items():
-        name = _arm_guid(acs if kind == 'email-delivery' else groups[0], 'notification-' + kind)
-        suffix = '/providers/Microsoft.Authorization/roleDefinitions/' + name
-        identifier = groups[0] + suffix
-        role = _notification_read(transport, identifier, 'authorization')
-        if role is None:
-            continue
-        aliases = [identifier, '/subscriptions/' + configuration['subscriptionId'] + suffix]
-        props = role.get('properties')
-        _notification_check(isinstance(props, Mapping) and any(_same(role.get('id'), alias) for alias in aliases)
-                            and (props.get('type') or props.get('roleType')) == 'CustomRole'
-                            and props.get('roleName') == 'Notification ' + title + ' ' + groups[0].rsplit('/', 1)[1],
-                            identifier)
-        resources, permissions = props.get('assignableScopes'), props.get('permissions')
-        _notification_check(isinstance(resources, list) and len(resources) == len(groups)
-                            and all(any(_same(value, group) for value in resources) for group in groups)
-                            and isinstance(permissions, list) and len(permissions) == 1
-                            and isinstance(permissions[0], Mapping), identifier)
-        expected = {'actions': actions, 'dataActions': data, 'notActions': [], 'notDataActions': []}
-        for key, operations in expected.items():
-            values = permissions[0].get(key, [])
-            # 旧版の専用ロールはコンテナーの配信状態を読む操作だけがない。
-            if kind == 'outbox' and key == 'actions' and values == []:
-                continue
-            _notification_check(isinstance(values, list) and len(values) == len(operations)
-                                and all(value in values for value in operations), identifier)
-        definitions[identifier] = aliases
-        scopes.update(groups)
-        for scope, ending, by_principal in _notification_grant_targets(configuration, kind, acs):
-            identity = _notification_identity(configuration, 'notify' + ending)
-            if identity not in identities:
-                target = _notification_read(transport, identity, 'identity')
-                identities[identity] = None
-                if target is not None:
-                    properties = _notification_properties(configuration, identity,
-                        'Microsoft.ManagedIdentity/userAssignedIdentities', configuration['location'], target, module='id')
-                    principal = properties.get('principalId')
-                    _notification_check(isinstance(principal, str) and re.fullmatch(
-                        '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', principal), identity)
-                    identities[identity] = principal
-            principal = identities[identity]
-            if principal:
-                grant = scope + '/providers/Microsoft.Authorization/roleAssignments/' + _arm_guid(
-                    scope, principal if by_principal else identity, identifier)
-                allowed[grant.casefold()] = (grant, scope, principal, identifier)
-
-    for group in sorted(scopes):
-        collection = group + '/providers/Microsoft.Authorization/roleAssignments'
-        for item in _notification_collection(transport, collection, 'authorization'):
-            props = item.get('properties')
-            _notification_check(isinstance(props, Mapping) and isinstance(props.get('roleDefinitionId'), str), group)
-            for identifier, aliases in definitions.items():
-                if not any(_same(props['roleDefinitionId'], alias) for alias in aliases):
-                    continue
-                match = allowed.get(item['id'].casefold())
-                _notification_check(match and match[3] == identifier and _same(props.get('scope'), match[1])
-                                    and _same(props.get('principalId'), match[2]) and not props.get('condition')
-                                    and props.get('principalType') == 'ServicePrincipal', identifier)
-                grants[match[0]] = props
-    return grants, list(definitions)
-
-
-def _notification_preflight(configuration, state, transport):
-    """通知の固定IDと参照先を照合する。宛先を含むジョブ設定は結果へ出さない。"""
-    apps = _notification_jobs(configuration)
-    shared = {
-        'notification': True,
-        'environmentId': apps['notify'][1],
-        'jobIds': [apps['notify'][0]],
-    }
-    jobs = _certificate_job_resources(configuration, shared, transport)
-    mail = {
-        'notification': True,
-        'environmentId': apps['mail'][1],
-        'jobIds': [apps[key][0] for key in ('mail', 'watch')],
-        'subnetId': subnet_resource_id(configuration, 'mail'),
-        'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
-    }
-    sender = _certificate_job_resources(configuration, mail, transport)
-    resource = _read_dedicated_environment(configuration, mail, transport)
-    if sender or resource is not None or 'mail' in configuration['network']['subnetPrefixes'] or any(
-            _same(item['environmentId'], mail['environmentId']) for item in mail['applicationInfrastructure']):
-        _capture_application_infrastructure(configuration, mail, resource)
-    else:
-        mail = None
-    communication = _notification_mail(configuration, transport)
-    iam = _notification_iam(configuration, transport, communication)
-    if not (jobs or mail or communication or any(iam)):
-        return None
-    return {'shared': shared, 'mail': mail, 'communication': communication, 'iam': iam}
-
-
-def _delete_notification_grants(transport, grants, **wait):
-    for grant, props in grants.items():
-        item = _notification_read(transport, grant, 'authorization')
-        if item is not None:
-            _notification_check(_same(item.get('id'), grant) and item.get('properties') == props, grant)
-            _request(transport, 'DELETE', grant, API['authorization'])
-            _wait_absent(transport, grant, API['authorization'], **wait)
-
-
-def _delete_notifications(configuration, targets, transport, **wait):
-    if targets is None:
-        return None
-    # ジョブを停止してから、割当→定義、サービス→ドメイン→親サービスの順で回収する。
-    jobs = _delete_environment_jobs(configuration, targets['shared'], transport, **wait)
-    mail = _delete_certificate_environment(configuration, targets['mail'], transport, **wait)
-    communication = targets['communication']
-    grants, definitions = targets['iam']
-    if grants or definitions:
-        _notification_check(_notification_iam(configuration, transport, communication) == targets['iam'], definitions[0])
-        _delete_notification_grants(transport, grants, **wait)
-        # 一覧と個別GETの両方で割当の消滅を確認し、定義が変更された場合も止める。
-        _notification_check(_notification_iam(configuration, transport, communication) == ({}, definitions), definitions[0])
-        for identifier in definitions:
-            _request(transport, 'DELETE', identifier, API['authorization'])
-            _wait_absent(transport, identifier, API['authorization'], **wait)
-    for index, identifier in enumerate(communication):
-        _notification_check(_notification_mail(configuration, transport) == communication[index:], identifier)
-        _request(transport, 'DELETE', identifier, API['communication'])
-        _wait_absent(transport, identifier, API['communication'], **wait)
-    return {'jobs': jobs, 'mailEnvironment': mail, 'roleAssignments': list(grants), 'roleDefinitions': definitions,
-            'communication': communication, 'status': 'absent'}
-
-
 def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Transport, *,
              max_checks: int = 30, wait_seconds: float = 2,
              apim_max_checks: int = 180, apim_wait_seconds: float = 10,
@@ -2056,8 +1701,6 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     management_targets = _management_preflight(configuration, state, transport)
     portal_targets = _portal_preflight(configuration, state, transport)
     certificate_targets = _certificate_environment_preflight(configuration, state, transport)
-    notification_targets = _notification_preflight(configuration, state, transport)
-    mail_targets = notification_targets and notification_targets['mail']
     firewall_ca_targets = _certificate_environment_preflight(configuration, state, transport, firewall_ca=True)
     audit_targets = _audit_environment_preflight(configuration, state, transport)
     audit_index_targets = _audit_environment_preflight(configuration, state, transport, index=True)
@@ -2120,18 +1763,16 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
 
     if checkpoint is not None:
         inventory = portal_targets['applicationInfrastructure']
-        for environment in (certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets, mail_targets):
+        for environment in (certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
             if environment is not None:
                 inventory = _application_infrastructure(
                     configuration, [*inventory, *environment['applicationInfrastructure']])
         checkpoint([dict(item) for item in inventory])
     if recover_build_workers is not None:
         recover_build_workers()
-    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets, mail_targets):
+    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
         if environment is not None:
             environment['infrastructureFrozen'] = True
-    notifications = _delete_notifications(configuration, notification_targets, transport,
-        max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
     firewall_ca = _delete_certificate_environment(configuration, firewall_ca_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
     models = _delete_models_first(configuration, current, transport,
@@ -2185,8 +1826,6 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
               "activityDiagnostic": {"resourceId": diagnostic_id, "status": "absent", "httpStatus": 404}}
     if certificate is not None:
         result["certificateEnvironment"] = certificate
-    if notifications is not None:
-        result["notifications"] = notifications
     if firewall_ca is not None:
         result["firewallCaEnvironment"] = firewall_ca
     if audit is not None:

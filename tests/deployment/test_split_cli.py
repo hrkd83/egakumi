@@ -47,7 +47,8 @@ class SplitCliTests(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         for relative in ("infra/modules/monitoring/log-privacy.json", "infra/modules/monitoring/audit-archive.json",
                          "infra/modules/network/nsg/core-rules.json",
-                         "infra/modules/network/subnet-names.json"):
+                         "infra/modules/network/subnet-names.json", "apps/foundry/models.json",
+                         "apps/foundry/model-capabilities.json", "apps/credential-broker/credential_broker/codex_models.json"):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(CORE / relative, target)
@@ -99,7 +100,7 @@ class SplitCliTests(unittest.TestCase):
         self.run_cli("deployment/helpers/configuration.py", "render", "--config", self.source, "--output", output)
         check_private_permissions(output)
         rendered = json.loads(output.read_text(encoding="utf-8"))
-        self.assertNotIn("notificationSettings", rendered["monitoring"])
+        self.assertNotIn("operatorEmailAddresses", rendered["monitoring"])
         self.assertNotIn("configFile", rendered)
         self.assertNotIn("$schema", rendered)
         self.assertEqual(rendered["management"]["imageReference"]["publisher"], "MicrosoftWindowsServer")

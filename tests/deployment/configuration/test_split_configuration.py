@@ -605,6 +605,29 @@ class SplitSchemaTests(unittest.TestCase):
             with self.subTest(name=name, kind="merged"):
                 local_schema_validator(schema).validate(merged)
 
+    def test_monitoring_recipients_match_in_both_input_schemas(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema is available in the integration venv")
+        addresses = [f"operator-{index}@example.com" for index in range(49)]
+        addresses.append("a" * 52 + "@example.com")
+        for name in ("params", "configuration"):
+            sample = (json.loads((CORE / "params/dev.example.json").read_text()) if name == "params"
+                      else load_configuration_source(CORE / "params/dev.example.json"))
+            for key in ("subscriptionId", "tenantId"):
+                sample[key] = "11111111-1111-4111-8111-111111111111"
+            adopt_azure_dns_references(sample)
+            validator = local_schema_validator(read_schema(name))
+            sample["monitoring"]["operatorEmailAddresses"] = addresses
+            with self.subTest(name=name):
+                validator.validate(sample)
+            for invalid in ([], addresses + ["*****************"], ["a" + addresses[-1]],
+                            ["****************", "****************"], ["ops"]):
+                with self.subTest(name=name, invalid=invalid), self.assertRaises(jsonschema.ValidationError):
+                    sample["monitoring"]["operatorEmailAddresses"] = invalid
+                    validator.validate(sample)
+
     def test_environment_and_product_name_lengths_match_across_input_schemas(self):
         try:
             import jsonschema

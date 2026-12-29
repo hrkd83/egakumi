@@ -205,22 +205,6 @@ class FixedParameterMaterialsTests(unittest.TestCase):
             roles.setdefault(item["principalId"], set()).add(item["roleDefinitionId"].split("/")[-1])
         self.assertEqual(roles, expected)
 
-    def test_notification_targets_use_subscription_and_owning_resource_group(self):
-        template = self.templates["main"]
-        targets = template["outputs"]["notificationPlan"]["value"]
-        # サブスクリプション配備の resourceId は第1引数をサブスクリプションIDとして扱う。
-        for key, group, resource_type, name in (
-            ("gateway", "nw", "Microsoft.Network/applicationGateways", "agw-{0}"),
-            ("firewallEnvironment", "svc", "Microsoft.App/managedEnvironments", "cae-{0}-firewall-ca"),
-        ):
-            with self.subTest(target=key):
-                self.assertIn(
-                    f"'{key}', resourceId(subscription().subscriptionId, "
-                    f"format('rg-{{0}}-{group}', variables('stem')), "
-                    f"'{resource_type}', format('{name}', variables('stem')))",
-                    targets,
-                )
-
     def test_manual_maintenance_exposes_scopes_without_assigning_audit_reader_to_vm(self):
         template = self.templates["main"]
         supplied = template["outputs"]["ingressMonitoringPlan"]["value"]
@@ -246,83 +230,57 @@ class FixedParameterMaterialsTests(unittest.TestCase):
         self.assertRegex(tls, r"'environmentId', reference\(.*?-certificate-environment'.*?\)\.outputs\.id\.value")
         self.assertIn("'jobName', variables('certificateJobName')", tls)
 
-    def test_notification_phases_keep_settings_secure_and_require_log_monitoring_for_live(self):
-        template = self.templates["main"]
-        self.assertEqual(template["parameters"]["notificationSettings"]["type"], "secureObject")
-        params = {"configuration": {"monitoring": {"enableLogAlerts": True}}, "notificationSettings": {}}
-        stage_expr = "[variables('notificationPhase')]"
-        with self.assertRaisesRegex(ValueError, "notification phase"):
-            expression(template).resolve(stage_expr, {**params, "notificationSettings": {"phase": "unknown"}})
-        domain, = [r for r in resources(template) if "-notification-domain'" in r.get("name", "")]
-        for phase in ("monitoring", "core"):
-            for stage in ("", "prepare", "link", "live"):
-                with self.subTest(phase=phase, stage=stage):
-                    settings = {"phase": stage} if stage else {}
-                    data = {**params, "phase": phase, "notificationSettings": settings}
-                    self.assertEqual(expression(template).resolve(stage_expr, data), stage)
-                    self.assertIs(expression(template).resolve(domain["condition"], data),
-                                  phase == "core" and stage == "prepare")
-        args = domain["properties"]["parameters"]
-        self.assertEqual(set(args), {"emailServiceName", "domainName", "dataLocation", "tags"})
-        self.assertIn("uniqueString(subscription().id, variables('stem'), 'notification')", args["emailServiceName"]["value"])
-        self.assertIn("notificationPlan", template["outputs"])
-        self.assertNotIn("operatorEmailAddresses", json.dumps(template["outputs"]))
-        self.assertNotIn("parameters('notificationSettings')", json.dumps(template["outputs"]))
-        params["configuration"]["monitoring"]["enableLogAlerts"] = False
-        params["notificationSettings"] = {"phase": "live"}
-        with self.assertRaisesRegex(ValueError, "log monitoring"):
-            expression(template).resolve(stage_expr, params)
+    def test_monitoring_recipients_are_secure_and_excluded_from_outputs(self):
+        for name in ("main", "monitoring"):
+            with self.subTest(template=name):
+                template = self.templates[name]
+                self.assertEqual(template["parameters"]["monitoringContact"]["type"], "secureObject")
+                outputs = json.dumps(template["outputs"])
+                self.assertNotIn("operatorEmailAddresses", outputs)
+                self.assertNotIn("parameters('monitoringContact')", outputs)
 
-    def test_only_delivery_enables_acs_while_foundation_sets_up_the_subnet(self):
+    def test_operator_action_group_binds_all_secure_recipients_in_monitor_group(self):
         main = self.templates["main"]
-        network, = [r["properties"] for r in resources(main) if "-certificate-network'" in r.get("name", "")]
-        plan = main["outputs"]["notificationPlan"]["value"]
-        for token in ("senderSubnetId", "outputs.subnetIds.value.mail", "mailPrefix", "outputs.subnetPrefixes.value.mail",
-                      "firewallPolicyName", "targets", "environmentId", "registryServer"):
-            self.assertIn(token, plan)
-        for stage in ("", "prepare", "link", "live"):
-            with self.subTest(stage=stage):
-                mail = stage == "live"
-                values = {
-                    "configuration": {"environmentName": "dev", "productName": "example", "monitoring": {"enableLogAlerts": True}},
-                    "notificationSettings": {"phase": stage} if stage else {},
-                }
-                self.assertEqual(expression(main).resolve(network["parameters"]["notificationMonitoringGroup"], values),
-                                 {"value": "rg-dev-example-monitor" if mail else ""})
+        deployment, = [item for item in resources(main)
+                       if "monitoringContact" in item.get("properties", {}).get("parameters", {})]
+        recipients = ["*******************", "********************"]
+        inputs = {"configuration": {"environmentName": "test", "productName": "example", "tags": {}},
+                  "monitoringContact": {"operatorEmailAddresses": recipients}}
+        reader = expression(main)
+        self.assertEqual(reader.resolve(deployment["resourceGroup"], inputs), "rg-test-example-monitor")
+        args = {name: reader.resolve(deployment["properties"]["parameters"][name]["value"], inputs)
+                for name in ("resourceStem", "tags", "monitoringContact")}
+        module = deployment["properties"]["template"]
+        group, = [item for item in resources(module) if item["type"] == "Microsoft.Insights/actionGroups"]
+        reader = expression(module)
+        self.assertEqual(reader.resolve(group["name"], args), "ag-test-example-ops")
+        self.assertEqual(reader.resolve(group["tags"], args)["module"], "monitor")
+        self.assertEqual(group["location"].lower(), "global")
+        self.assertIs(group["properties"]["enabled"], True)
+        loop, = [item for item in group["properties"]["copy"] if item["name"] == "emailReceivers"]
+        count = reader.resolve(loop["count"], args)
+        self.assertEqual([reader.resolve(loop["input"], args, index) for index in range(count)], [
+            {"name": f"operator-{index}", "emailAddress": address, "useCommonAlertSchema": True}
+            for index, address in enumerate(recipients)
+        ])
 
-    def test_notification_foundation_allows_only_gateway_and_portal_tls(self):
+    def test_certificate_runtime_allows_only_issuer_and_platform_https(self):
         main = self.templates["main"]
         network, = [r["properties"] for r in resources(main) if "-certificate-network'" in r.get("name", "")]
         module = network["template"]
         policy, = [r for r in resources(module) if r["type"].endswith("/ruleCollectionGroups")]
         application, = [c for c in policy["properties"]["ruleCollections"] if c["name"] == "acme-runtime"]
-        domains = ["gateway.example.com", "portal.example.com"]
-
-        def render(values):
-            return expression(module).resolve(application["rules"], {
-                "notificationTlsHosts": values, "subnetPrefixes": {"acme": "sample-source"},
-                "acmeIssuerHost": "issuer.example.com",
-            })
-
-        standard = render([])
-        for phase in ("", "prepare", "link", "live"):
-            with self.subTest(phase=phase):
-                inputs = {
-                    "configuration": {"gateway": {"publicHostName": domains[0]}, "portal": {"publicHostName": domains[1]},
-                                      "monitoring": {"enableLogAlerts": True}},
-                    "notificationSettings": {"phase": phase} if phase else {},
-                }
-                hosts = expression(main).resolve(network["parameters"]["notificationTlsHosts"], inputs)["value"]
-                expected = standard + ([{
-                    "name": "allow-notification-tls-check", "ruleType": "ApplicationRule", "terminateTLS": False,
-                    "sourceAddresses": ["sample-source"], "protocols": [{"protocolType": "Https", "port": 443}],
-                    "targetFqdns": domains,
-                }] if phase else [])
-                self.assertEqual(render(hosts), expected)
-        for invalid in ([domains[0]], [domains[0], domains[0]], ["*.example.com", domains[1]],
-                        [domains[0], "https://portal.example.com/path"], [domains[0], "portal.example.com:8888"]):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "exact Gateway and Portal"):
-                render(invalid)
+        rules = expression(module).resolve(application["rules"], {
+            "subnetPrefixes": {"acme": "192.0.2.0/27"}, "acmeIssuerHost": "issuer.example.com",
+        })
+        self.assertEqual(rules, [{
+            "name": name, "ruleType": "ApplicationRule", "terminateTLS": False,
+            "sourceAddresses": ["192.0.2.0/27"], "protocols": [{"protocolType": "Https", "port": 443}],
+            "targetFqdns": domains,
+        } for name, domains in (
+            ("allow-acme-issuers", ["issuer.example.com"]),
+            ("allow-acme-aca-platform", ["packages.aks.azure.com", "acs-mirror.azureedge.net", "*.identity.azure.net"]),
+        )])
 
 
 if __name__ == "__main__":

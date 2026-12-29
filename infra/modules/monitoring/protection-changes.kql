@@ -1,0 +1,29 @@
+// AzureActivity に記録された属性に限定する。識別子・操作の本文を通知結果に含めない。
+Operations
+| where not(Failed) and TimeGenerated between (ago(30m) .. now())
+| extend Event = coalesce(Properties_d, parse_json(Properties))
+| extend Body = parse_json(tostring(coalesce(Event.requestbody, Event.requestBody, Event.responseBody, Event.responsebody)))
+| extend Config = coalesce(Body.properties, Body.Properties)
+| extend Role = tolower(tostring(coalesce(Config.roleDefinitionId, Config.RoleDefinitionId, Event.roleDefinitionId))),
+    Deleted = Operation endswith "/delete"
+| where case(
+    Area == "access", tostring(split(Role, "/")[-1]) in (
+        "8e3af657-a8ff-443c-a75c-2fe8c4bcb635", "b24988ac-6180-42a0-ab88-20f7382dd24c",
+        "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9", "f58310d9-a9f6-439a-9e8d-f62e7b41a168"),
+    Area == "archive", (Deleted and Operation != "microsoft.storage/storageaccounts/delete")
+        or tobool(Config.allowBlobPublicAccess) or tostring(Config.publicAccess) in~ ("Blob", "Container")
+        or (tostring(Config.publicNetworkAccess) =~ "Enabled" and tostring(Config.networkAcls.defaultAction) =~ "Allow")
+        // 監査 Storage は Azure Monitor の標準転送に共有キーの許可が必要。
+        or tobool(Config.allowSharedKeyAccess) == false or tostring(Config.state) =~ "Disabled"
+        or toint(Config.immutabilityPeriodSinceCreationInDays) < RetentionDays,
+    Area == "network", Deleted
+        or (tostring(Config.access) =~ "Allow" and tostring(Config.direction) =~ "Inbound"
+            and tostring(Config.sourceAddressPrefix) in~ ("*", "Internet", "0.0.0.0/0", "::/0")
+            and tostring(Config.destinationPortRange) == "*")
+        or (tostring(Config.nextHopType) =~ "Internet" and tostring(Config.addressPrefix) in ("0.0.0.0/0", "::/0")),
+    Area == "export" and not(Deleted), tobool(Config.enable) == false or array_length(Config.tableNames) == 0,
+    Area == "diagnostic" and not(Deleted), (isnotnull(Config.logs) or isnotnull(Config.metrics))
+        and not(tostring(Config.logs) matches regex @'(?i)"enabled"\s*:\s*true')
+        and not(tostring(Config.metrics) matches regex @'(?i)"enabled"\s*:\s*true'),
+    false)
+| summarize Changes=count() by Area

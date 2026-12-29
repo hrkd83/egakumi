@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""既存アラート一規則の閾値を更新する。旧構成だけ既存Action groupの宛先変更も扱う。"""
+"""Azure Monitorの運用担当者用メール通知先または既存アラート一規則の閾値を更新する。"""
 from __future__ import annotations
 
 import os
@@ -22,31 +22,31 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from deployment.helpers.configuration import ConfigurationError, _operator_email_addresses
 from deployment.helpers.log_privacy import foundry_audit_collectors
+from deployment.helpers.tags import managed_resource_tags
 from operations.common import OperationContext, OperationError, poll_delay
 
 
 APIS = {"recipients": "2023-01-01", "metric": "2018-03-01", "log": "2023-12-01"}
+# monitoring-bindings.bicepのうち、運用で閾値を調整できる単一条件を列挙する。
+BLOB_AVAILABILITY = ("Availability", "LessThan", "Average")
 METRIC_RULES = {
-    "law-export-failed": "ExportFailed",
-    "audit-platform-blob-availability": "Availability",
-    "audit-document-intelligence-blob-availability": "Availability",
-    "agw-unhealthy-backend": "UnhealthyHostCount",
-    "firewall-unhealthy": "FirewallHealth",
-    "apim-capacity-high": "Capacity",
+    "law-export-failed": ("ExportFailed", "GreaterThan", "Total"),
+    "audit-platform-blob-availability": BLOB_AVAILABILITY,
+    "audit-document-intelligence-blob-availability": BLOB_AVAILABILITY,
+    "agw-unhealthy-backend": ("UnhealthyHostCount", "GreaterThan", "Average"),
+    "firewall-unhealthy": ("FirewallHealth", "LessThan", "Average"),
+    "apim-capacity-high": ("Capacity", "GreaterThan", "Average"),
 }
 LOG_RULES = {
-    "audit-write-failed": "AuditWriteFailures(StorageBlobLogs",
-    "appi-ingestion-high": "IngestedGB = sum(_BilledSize)",
-    "api-failure-rate": "FailureRate=",
+    "audit-write-failed": ("AuditWriteFailures(StorageBlobLogs", "", "Count"),
+    "appi-ingestion-high": ("IngestedGB = sum(_BilledSize)", "IngestedGB", "Maximum"),
+    "api-failure-rate": ("FailureRate=", "FailureRate", "Maximum"),
 }
 # ActionGroupはPUTだけが通知先を更新する。ログ・数値アラートはcriteriaだけPATCHする。
 # https://github.com/Azure/azure-rest-api-specs/blob/main/specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2023-01-01/actionGroups_API.json
 # https://github.com/Azure/azure-rest-api-specs/blob/main/specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2023-12-01/scheduledQueryRule_API.json
-
-
-class _RedeployNotification(OperationError):
-    """日本語メールの宛先は第08章の個別配備で反映する。"""
 
 
 def _etag(response: dict) -> str | None:
@@ -73,7 +73,7 @@ def _etag(response: dict) -> str | None:
 
 
 def _read(context, target: str, api: str, resource_type: str, *, allow_pending: bool = False) -> dict:
-    """指定した既存監視資源だけを読み、ID・種類の一致を要求する。"""
+    """指定した既存監視資源だけを読み、ID・種類・所有タグの一致を要求する。"""
     response = context.request("GET", target, api)
     value = response.get("body")
     if (response.get("statusCode") != 200 or not isinstance(value, dict)
@@ -81,6 +81,10 @@ def _read(context, target: str, api: str, resource_type: str, *, allow_pending: 
         or str(value.get("type", "")).casefold() != resource_type.casefold()
         or not isinstance(value.get("properties"), dict)):
         raise OperationError("Monitoring resource identity could not be verified")
+    tags = value.get("tags")
+    required = managed_resource_tags(context.config, "monitor")
+    if not isinstance(tags, dict) or any(tags.get(k) != v for k, v in required.items()):
+        raise OperationError("Monitoring resource ownership tags could not be verified")
     state = value["properties"].get("provisioningState", "Succeeded")
     if state != "Succeeded" and not (allow_pending and state in ("Updating", "Creating", "Accepted")):
         raise OperationError("The monitoring resource has an unresolved operation")
@@ -139,47 +143,52 @@ def _expected_scope(context, rule: str, *, regional_archive=None) -> str:
     return _scope(context, "monitor") + "/providers/Microsoft.OperationalInsights/workspaces/log-" + stem
 
 
-def _receivers(context, current: list) -> list:
-    """configの通知先一覧を使い、同じ宛先の既存名と通知形式を保持する。"""
+def _receivers(context, properties: dict) -> list:
+    """Bicepと同じ配列順、受信者名、共通アラートスキーマを使う。"""
     addresses = context.config["monitoring"]["operatorEmailAddresses"]
-    if (not addresses or len({v.casefold() for v in addresses}) != len(addresses)
-        or any(not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", v) for v in addresses)):
-        raise OperationError("Configured email recipients are invalid")
-    if any(not isinstance(item, dict) or not isinstance(item.get("emailAddress"), str)
-           or not isinstance(item.get("name"), str) for item in current):
+    try:
+        _operator_email_addresses(addresses)
+    except ConfigurationError:
+        raise OperationError("Configured email recipients are invalid") from None
+    current = properties.get("emailReceivers")
+    if not isinstance(current, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("emailAddress"), str)
+            or not isinstance(item.get("name"), str) for item in current):
         raise OperationError("Existing email recipients could not be verified")
-    existing = {item["emailAddress"]: item for item in current}
-    if len(existing) != len(current) or len({item["name"] for item in current}) != len(current):
+    existing = {item["emailAddress"].casefold(): item for item in current}
+    if len(existing) != len(current) or len({item["name"].casefold() for item in current}) != len(current):
         raise OperationError("Existing email recipients are ambiguous")
-    used = {existing[address]["name"] for address in addresses if address in existing}
+    other_names = {str(item.get("name")).casefold() for channel, receivers in properties.items()
+                   if channel != "emailReceivers" and channel.endswith("Receivers") and isinstance(receivers, list)
+                   for item in receivers if isinstance(item, dict)}
     result = []
     for index, address in enumerate(addresses):
-        if address in existing:
-            result.append(copy.deepcopy(existing[address]))
-            continue
         name = f"operator-{index}"
-        while name in used:
-            name += "-new"
-        used.add(name)
-        result.append({"name": name, "emailAddress": address, "useCommonAlertSchema": True})
+        if name in other_names:
+            raise OperationError("An email receiver name is already used by a different channel")
+        receiver = {"name": name, "emailAddress": address, "useCommonAlertSchema": True}
+        previous = existing.get(address.casefold())
+        if previous and previous.get("status") == "Disabled" and any(previous.get(k) != v for k, v in receiver.items()):
+            raise OperationError("Changing a disabled receiver could change its subscription state")
+        result.append(receiver)
     return result
 
 
 def _receiver_states_preserved(original: dict, desired: dict, actual: dict) -> bool:
-    """変更しない受信者の無効化・購読解除状態も、読戻しで保持を確認する。"""
+    """並べ替え後も同じ宛先の購読状態と他チャネルの状態の保持を確認する。"""
     for channel, receivers in original["properties"].items():
         if not channel.endswith("Receivers") or not isinstance(receivers, list):
             continue
-        planned = desired["properties"].get(channel, [])
-        observed = actual["properties"].get(channel, [])
+        key = "emailAddress" if channel == "emailReceivers" else "name"
+        planned = {str(item.get(key)).casefold() for item in desired["properties"].get(channel, [])
+                   if isinstance(item, dict)}
+        observed = {str(item.get(key)).casefold(): item.get("status") for item in actual["properties"].get(channel, [])
+                    if isinstance(item, dict)}
         for receiver in receivers:
             if not isinstance(receiver, dict) or "status" not in receiver:
                 continue
-            configuration = {k: v for k, v in receiver.items() if k != "status"}
-            if configuration in planned and not any(
-                isinstance(item, dict) and item.get("name") == receiver.get("name")
-                and item.get("status") == receiver["status"] for item in observed
-            ):
+            identifier = str(receiver.get(key)).casefold()
+            if identifier in planned and observed.get(identifier) != receiver["status"]:
                 return False
     return True
 
@@ -198,32 +207,28 @@ def _pause(delay, deadline, sleep, monotonic) -> bool:
     return monotonic() < deadline
 
 
-def _verify_threshold_target(context, value, kind, rule, criterion, group_prefix):
-    """通知経路を変更せず、同名で別用途のアラートへの更新を防ぐ。"""
+def _verify_threshold_target(value, kind, rule, criterion, group_id):
+    """対象規則の条件と運用担当者向けの通知先を確認する。"""
     props = value["properties"]
     actions = props.get("actions")
-    if "notificationSettings" in context.config["monitoring"]:
-        tags = value.get("tags")
-        if (not isinstance(tags, dict) or tags.get("module") != "monitor"
-                or tags.get("azd-product") != context.config["productName"]
-                or tags.get("azd-env-name") != context.config["environmentName"]):
-            raise OperationError("The alert ownership tags could not be verified")
-        if kind == "metric":
-            verified = (actions == [] and criterion.get("name") == rule
-                        and criterion.get("metricName") == METRIC_RULES.get(rule, "Availability"))
-        else:
-            query = criterion.get("query")
-            verified = (isinstance(actions, dict) and actions.get("actionGroups") == []
-                        and props.get("displayName") == rule and criterion.get("operator") == "GreaterThan"
-                        and isinstance(query, str) and LOG_RULES[rule] in query)
-        if not verified:
-            raise OperationError("Check the alert definition and complete notification cutover first")
-        return
-    groups = ([item.get("actionGroupId") for item in actions]
-              if kind == "metric" and isinstance(actions, list) and all(isinstance(item, dict) for item in actions)
-              else actions.get("actionGroups") if kind == "log" and isinstance(actions, dict) else None)
-    if not isinstance(groups, list) or (group_prefix + "ops").casefold() not in {str(item).casefold() for item in groups}:
-        raise OperationError("The alert does not reference the owned action group")
+    if kind == "metric":
+        metric, operator, aggregation = METRIC_RULES.get(rule, BLOB_AVAILABILITY)
+        verified = (criterion.get("name") == rule and criterion.get("metricName") == metric
+                    and criterion.get("operator") == operator and criterion.get("timeAggregation") == aggregation)
+        groups = ([item.get("actionGroupId") for item in actions]
+                  if isinstance(actions, list) and all(isinstance(item, dict) for item in actions) else None)
+    else:
+        marker, measure, aggregation = LOG_RULES[rule]
+        query = criterion.get("query")
+        verified = (props.get("displayName") == rule and criterion.get("operator") == "GreaterThan"
+                    and isinstance(query, str) and marker in query
+                    and criterion.get("timeAggregation") == aggregation
+                    and (criterion.get("metricMeasureColumn") or "") == measure)
+        groups = actions.get("actionGroups") if isinstance(actions, dict) else None
+    if not verified:
+        raise OperationError("The alert definition differs from the selected rule")
+    if not isinstance(groups, list) or len(groups) != 1 or str(groups[0]).casefold() != group_id.casefold():
+        raise OperationError("The alert must reference the owned operations action group")
 
 
 def operate(context, action: str, *, action_group: str | None = None,
@@ -235,18 +240,16 @@ def operate(context, action: str, *, action_group: str | None = None,
     APIがETagを返さない場合は直前GET比較を使う。外部の管理者との原子的な
     競合防止を保証しないため、同時保守を避ける。通知テストは送信しない。
     """
-    if action == "recipients" and "notificationSettings" in context.config["monitoring"]:
-        raise _RedeployNotification("第08章の個別配備で monitoring.operatorEmailAddresses を反映してください。")
     stem = context.config["resourceStem"]
-    group_prefix = _scope(context, "monitor") + "/providers/Microsoft.Insights/actionGroups/ag-" + stem + "-"
+    group_id = _scope(context, "monitor") + f"/providers/Microsoft.Insights/actionGroups/ag-{stem}-ops"
     regional_archive = None
     if action == "threshold" and rule_kind == "metric":
         regional_archive = next((archive for archive in foundry_audit_collectors(context.config)
                                  if rule == f"audit-foundry-{archive['role']}-{archive['location']}-blob-availability"), None)
     if action == "recipients":
-        if action_group not in (None, "ops", "cert") or any(v is not None for v in (rule_kind, rule, threshold)):
+        if action_group not in (None, "ops") or any(v is not None for v in (rule_kind, rule, threshold)):
             raise OperationError("Select an owned recipient group without alert condition options")
-        kind, target, resource_type = action, group_prefix + (action_group or "ops"), "Microsoft.Insights/actionGroups"
+        kind, target, resource_type = action, group_id, "Microsoft.Insights/actionGroups"
     elif (action == "threshold" and action_group is None and rule_kind in ("metric", "log")
           and (regional_archive is not None or rule in (METRIC_RULES if rule_kind == "metric" else LOG_RULES))
           and type(threshold) in (int, float) and math.isfinite(threshold) and threshold >= 0):
@@ -265,10 +268,10 @@ def operate(context, action: str, *, action_group: str | None = None,
     if action == "recipients":
         if before["properties"].get("enabled") is not True:
             raise OperationError("The standard mail group must be active before updating its addresses")
+        if str(before.get("location")).casefold() != "global" or before["properties"].get("groupShortName") != "ops":
+            raise OperationError("The operations action group could not be verified")
         old = before["properties"].get("emailReceivers")
-        if not isinstance(old, list):
-            raise OperationError("Existing email recipients could not be verified")
-        desired["properties"]["emailReceivers"] = _receivers(context, old)
+        desired["properties"]["emailReceivers"] = _receivers(context, value["properties"])
         previous, expected = old, desired["properties"]["emailReceivers"]
         method, body = "PUT", desired
     else:
@@ -277,15 +280,15 @@ def operate(context, action: str, *, action_group: str | None = None,
         if (not isinstance(scopes, list) or len(scopes) != 1
              or str(scopes[0]).casefold() != expected_scope.casefold()):
             raise OperationError("Alert scope differs from the configured owned resource")
-        criteria = desired["properties"].get("criteria", {}).get("allOf")
+        definition = desired["properties"].get("criteria")
+        criteria = definition.get("allOf") if isinstance(definition, dict) else None
         if (not isinstance(criteria, list) or len(criteria) != 1 or not isinstance(criteria[0], dict)
             or type(criteria[0].get("threshold")) not in (int, float)
             or not math.isfinite(criteria[0]["threshold"])
             or kind == "metric" and criteria[0].get("criterionType") != "StaticThresholdCriterion"
-             or regional_archive is not None and criteria[0].get("metricName") != "Availability"
             or kind == "log" and value.get("kind") != "LogAlert"):
             raise OperationError("Select a single existing static alert condition")
-        _verify_threshold_target(context, value, kind, rule, criteria[0], group_prefix)
+        _verify_threshold_target(value, kind, rule, criteria[0], group_id)
         previous, expected = criteria[0]["threshold"], threshold
         criteria[0]["threshold"] = threshold
         method, body = "PATCH", {"properties": {"criteria": desired["properties"]["criteria"]}}
@@ -338,7 +341,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--action", required=True, choices=("recipients", "threshold"))
-    parser.add_argument("--action-group", choices=("ops", "cert"), help="旧構成専用。日本語メールの宛先変更は第08章の個別配備で行います。")
+    parser.add_argument("--action-group", choices=("ops",), help="宛先を更新する運用担当者用アクショングループ（既定はops）。")
     parser.add_argument("--rule-kind", choices=("metric", "log"))
     parser.add_argument("--rule")
     parser.add_argument("--threshold", type=float)
@@ -352,9 +355,6 @@ def main(argv=None) -> int:
                              threshold=args.threshold, execute=args.execute)
         print(json.dumps({"status": result["status"], "changed": result["changed"]}))
         return 0
-    except _RedeployNotification as error:
-        print(str(error), file=sys.stderr)
-        return 1
     except (OperationError, ValueError, OSError, KeyError, TypeError):
         if context is not None:
             try:

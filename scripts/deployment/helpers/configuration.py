@@ -109,7 +109,7 @@ PARAMETER_SECTION_KEYS = {
     "gateway": {"publicHostName", "authentication"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
-    "monitoring": {"operatorEmailAddresses", "notificationSettings"},
+    "monitoring": {"operatorEmailAddresses"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
                     "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
 }
@@ -340,8 +340,6 @@ def _host(value: Any, path: str) -> str:
     return value
 
 
-NOTIFICATION_SENDER_PHASES = ("live",)
-NOTIFICATION_PHASES = ("prepare", "link", *NOTIFICATION_SENDER_PHASES)
 _MAIL_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _MAIL_RECIPIENT = re.compile(
     rf"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@{_MAIL_LABEL}(?:\.{_MAIL_LABEL})+",
@@ -349,46 +347,19 @@ _MAIL_RECIPIENT = re.compile(
 )
 
 
-def _operator_email_addresses(value: Any, *, notification_sender: bool) -> None:
-    """送信ジョブを使う段階だけ、ToとBccを合わせて配信処理と同じ条件で検査する。"""
+def _operator_email_addresses(value: Any) -> None:
+    """Azure Monitor のメール受信者を配備前に検査する。"""
     path = "monitoring.operatorEmailAddresses"
     addresses = _strings(value, path, minimum=1)
-    if notification_sender:
-        if len(addresses) > 50:
-            _fail(path, "notification delivery accepts at most 50 addresses")
-        if len({address.casefold() for address in addresses}) != len(addresses):
-            _fail(path, "must not contain duplicate addresses ignoring case")
-    pattern = _MAIL_RECIPIENT if notification_sender else EMAIL
+    if len(addresses) > 50:
+        _fail(path, "specify at most 50 email receivers for the action group")
+    if len({address.casefold() for address in addresses}) != len(addresses):
+        _fail(path, "must not contain duplicate addresses ignoring case")
     for index, address in enumerate(addresses):
-        if notification_sender and len(address) > 254:
-            _fail(f"{path}[{index}]", "must be at most 254 characters")
-        if not pattern.fullmatch(address):
+        if len(address) > 64:
+            _fail(f"{path}[{index}]", "must be at most 64 characters")
+        if not _MAIL_RECIPIENT.fullmatch(address):
             _fail(f"{path}[{index}]", "must be a valid email address")
-
-
-def _notification_settings(monitoring, hosts):
-    """Validate the DNS, link and live notification inputs."""
-    path = "monitoring.notificationSettings"
-    if "notificationSettings" not in monitoring:
-        return
-    settings = _object(monitoring.get("notificationSettings"), path, {
-        "phase", "dataLocation", "domainName", "senderUsername", "imageDigest",
-    })
-    phase = _choice(settings.get("phase"), path + ".phase", NOTIFICATION_PHASES)
-    if phase == "live" and not monitoring.get("enableLogAlerts"):
-        _fail(path, "notification jobs require log monitoring")
-    _string(settings.get("dataLocation"), path + ".dataLocation", maximum=64)
-    address = _host(settings.get("domainName"), path + ".domainName")
-    if address in hosts or any(address != "alerts." + value.partition(".")[2] for value in hosts):
-        _fail(path + ".domainName", "use the dedicated alerts subdomain of the common Gateway and Portal parent")
-    settings["domainName"] = address
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", _string(settings.get("senderUsername", "DoNotReply"), path)):
-        _fail(path + ".senderUsername", "use a single verified sender name")
-    if "imageDigest" in settings:
-        # 旧入力は検査し、構築資材で指定する通知イメージを上書きしないよう実行用設定から外す。
-        if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(settings["imageDigest"], path + ".imageDigest")):
-            _fail(path + ".imageDigest", "expected sha256: followed by 64 lowercase hexadecimal digits")
-        del settings["imageDigest"]
 
 
 def _https(value: Any, path: str) -> str:
@@ -445,7 +416,7 @@ def _principals(value: Any, path: str) -> list[dict]:
     return result
 
 
-def _network(raw: Any, *, bastion: bool, notification_network: bool = False, teardown: bool = False) -> dict:
+def _network(raw: Any, *, bastion: bool) -> dict:
     """VNet・サブネット・NSG・ルート・FW設定を検査し、省略可能な標準値を補う。
 
     アドレス範囲の包含と重なり、ゾーン、DNS、Premiumの検査設定など、
@@ -463,12 +434,7 @@ def _network(raw: Any, *, bastion: bool, notification_network: bool = False, tea
             _fail("network.apimMonitorEventHubNamespace", "expected one lowercase Event Hubs namespace without the DNS suffix")
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
-    prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", {*subnet_kinds, "mail"})
-    if "mail" in prefixes and not notification_network:
-        _fail("network.subnetPrefixes.mail", "requires monitoring.notificationSettings")
-    # 旧入力の撤去では新規CIDRを要求せず、既存資源の所有・関連付けを撤去処理で照合する。
-    if notification_network and not teardown and "mail" not in prefixes:
-        _fail("network.subnetPrefixes.mail", "specify the dedicated /27 before provisioning notifications")
+    prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
@@ -511,13 +477,6 @@ def _network(raw: Any, *, bastion: bool, notification_network: bool = False, tea
         selected = next(block.subnets(new_prefix=prefix_len))
         subnet_networks.append(selected)
         prefixes[key] = str(selected)
-    # 確定済みの自動割当をずらさないよう、通知用の明示値を最後に検証する。
-    if "mail" in prefixes:
-        path = "network.subnetPrefixes.mail"
-        subnet = ipaddress.ip_network(_cidrs([prefixes["mail"]], path, minimum=1)[0])
-        if (subnet.prefixlen != 27 or not any(subnet.subnet_of(space) for space in networks)
-                or any(subnet.overlaps(used) for used in subnet_networks)):
-            _fail(path, "requires an unused /27 inside the VNet without moving existing subnets")
     # 公開設定ではtrue=伝播、false=非伝播と読む。ARMのdisable指定への反転は
     # Bicep側で行い、利用者が否定の否定を読み解く必要をなくす。
     routes = _object(n.get("bgpRoutePropagation", {}), "network.bgpRoutePropagation", {"agw", "apim", "management"})
@@ -1170,10 +1129,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     if access_mode == "bastion" and rdp_sources:
         _fail(rdp_path, "must be empty when RDP is limited to the deployed Bastion subnet")
     management["rdpSourceCidrs"] = [str(network) for network in sorted(rdp_sources)]
-    notifications = c.get("monitoring", {}).get("notificationSettings") if isinstance(c.get("monitoring"), dict) else None
-    notification_sender = isinstance(notifications, dict) and notifications.get("phase") in NOTIFICATION_SENDER_PHASES
-    c["network"] = _network(c.get("network"), bastion=access_mode == "bastion",
-                            notification_network=isinstance(notifications, dict), teardown=teardown)
+    c["network"] = _network(c.get("network"), bastion=access_mode == "bastion")
     profile = c.get("capacityProfile")
     audit_subnets = c["network"]["subnetPrefixes"]
     if "capacityProfile" in c:
@@ -1334,7 +1290,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         "retentionInDays", "workspaceDailyQuotaGb", "auditStorageSku", "auditAllowedIpAddresses",
         "auditImmutabilityMode", "auditRetentionDays", "auditPayloadTiers", "operatorEmailAddresses",
         "appInsightsDailyCapGb", "appInsightsIngestionWarningGb", "enableLogAlerts", "auditReaders",
-        "notificationSettings",
     })
     _integer(mon.setdefault("retentionInDays", 90), "monitoring.retentionInDays", 90, 730)
     _integer(mon.setdefault("workspaceDailyQuotaGb", -1), "monitoring.workspaceDailyQuotaGb", -1, 100000)
@@ -1370,7 +1325,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         if key in seen_readers:
             _fail("monitoring.auditReaders", "contains a duplicate container grant")
         seen_readers.add(key)
-    _operator_email_addresses(mon.get("operatorEmailAddresses"), notification_sender=notification_sender)
+    _operator_email_addresses(mon.get("operatorEmailAddresses"))
     cap = _integer(mon.setdefault("appInsightsDailyCapGb", 100), "monitoring.appInsightsDailyCapGb", 2, 1000)
     _integer(mon.setdefault("appInsightsIngestionWarningGb", 80), "monitoring.appInsightsIngestionWarningGb", 1, cap - 1)
     _bool(mon.setdefault("enableLogAlerts", False), "monitoring.enableLogAlerts")
@@ -1397,7 +1352,6 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     cert = c.get("certificate")
     validate_supported_certificate(cert)
     public_hosts = [g["publicHostName"], portal_host]
-    _notification_settings(mon, public_hosts)
     domain_names = _strings(cert.get("domainNames", public_hosts), "certificate.domainNames", minimum=1)
     if len(domain_names) != 2 or {name.lower() for name in domain_names} != set(public_hosts):
         _fail("certificate.domainNames", "must match the two public Gateway and Portal hostnames")
@@ -1852,7 +1806,8 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     """
     _reject_ignored_material_overrides(configuration)
     result = copy.deepcopy(configuration)
-    result.get("monitoring", {}).pop("notificationSettings", None)
+    # 通知先は基盤の secureObject だけで渡し、個別配備や設定の表示には含めない。
+    result.get("monitoring", {}).pop("operatorEmailAddresses", None)
     network = result.get("network", {})
     firewall = network.get("firewall", {})
     firewall.pop("idpsPrivateRanges", None)

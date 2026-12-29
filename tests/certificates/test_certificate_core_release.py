@@ -8,7 +8,7 @@ from unittest import mock
 
 from tests.support.lifecycle_fixtures import ScriptedTransport, fixture, normalize_configuration
 from deployment import lifecycle
-from deployment.helpers import cleanup, payload_audit
+from deployment.helpers import payload_audit
 from deployment.helpers.tags import resource_tags
 from deployment.helpers.portal_gateway import gateway_id
 
@@ -35,11 +35,8 @@ class CertificateCoreReleaseTests(unittest.TestCase):
 
     def finish(self, *, issuance_error=False, backend_config_error=False, audit_enabled=False, audit_health_error=False):
         events = []
-        monitor = cleanup._rg_id(self.config, 'monitor') + '/providers/Microsoft.Insights/'
-        paths = [monitor + kind + '?api-version=' + cleanup.API[kind]
-                 for kind in ('scheduledQueryRules', 'metricAlerts', 'activityLogAlerts')]
-        transport = ScriptedTransport([{'statusCode': 200, 'body': {'value': []}} for _ in paths],
-                                      expected_get_paths=paths)
+        # 監視経路の照合は基盤の事前確認で完了する。証明書の発行時には追加照会しない。
+        transport = ScriptedTransport([])
         if audit_enabled:
             self.outputs["payloadAuditBootstrap"] = {"plan": {}}
 
@@ -103,7 +100,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                 self.assertEqual(final['endpoints']['public'], self.gateway['publicUrl'])
                 self.assertEqual(final['certificateBootstrap']['imageDigest'], self.issued['imageDigest'])
                 self.assertEqual(dns['status'], 'configured')
-        self.assertEqual(len(transport.calls), 0 if issuance_error else len(paths))
+        self.assertEqual(transport.calls, [])
         return events
 
     def test_certificate_registry_preflight_preserves_stricter_existing_configuration(self):

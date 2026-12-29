@@ -46,8 +46,7 @@
       "index": "10.42.3.160/27",
       "relay": "10.42.3.192/26",
       "inspection": "10.42.4.0/27",
-      "build": "10.42.4.32/27",
-      "mail": "10.42.4.128/27"
+      "build": "10.42.4.32/27"
     }
   },
   "services": {
@@ -69,11 +68,6 @@
     "entraDbaGroupName": "Example SQL Administrators"
   },
   "monitoring": {
-    "notificationSettings": {
-      "phase": "prepare",
-      "dataLocation": "Japan",
-      "domainName": "alerts.dev.example.com"
-    },
     "operatorEmailAddresses": [
       "replace-with-your-email@example.com"
     ]
