@@ -69,10 +69,14 @@ async def run_turn(proc, send, calls, model, overrides):
         "inputSchema": {"type": "object", "properties": {"x": {"type": "string"}, "y": {"type": "string"}},
                         "anyOf": [{"required": ["x"]}, {"required": ["y"]}]},
     }
+    use_catalog_default = overrides.pop("use_catalog_default", False)
     thread = await send("thread/start", {
-        "modelProvider": "example", "model": model, "ephemeral": True,
+        "modelProvider": "example", "ephemeral": True,
+        **({} if use_catalog_default else {"model": model}),
         "approvalPolicy": "never", "sandbox": "read-only", "dynamicTools": [dynamic_tool] if calls is not None else [],
     }, 5)
+    if thread["model"] != model:
+        raise AssertionError("Unexpected model selected at thread start")
     await send("turn/start", {"threadId": thread["thread"]["id"], "input": [{"type": "text", "text": "hello"}],
                               **overrides}, 6)
     while line := await proc.stdout.readline():
@@ -163,12 +167,30 @@ class CatalogIntegrationTests(unittest.TestCase):
                     self.assertEqual(tool["parameters"]["type"], "object")
                     self.assertFalse({"oneOf", "anyOf", "allOf", "enum", "const", "not"} & tool["parameters"].keys())
 
+    def test_unspecified_model_uses_router_even_when_sol_is_available(self):
+        sol = dict(GENERIC, name="gpt-5.6-sol", model="gpt-5.6-sol")
+        posts = self.check_model_picker([ROUTER, sol], [ROUTER["name"], sol["name"]],
+                                        model=ROUTER["name"], router_calls=[], use_catalog_default=True)
+        self.assertEqual([post["model"] for post in posts], [ROUTER["name"], ROUTER["name"]])
+
     def test_router_explicit_effort(self):
         for effort in ("low", "high", "xhigh", "max"):
             with self.subTest(effort=effort):
                 posts = self.check_model_picker([ROUTER], [ROUTER["name"]], model=ROUTER["name"],
                                                 router_calls=[], effort=effort)
                 self.assertEqual([body["reasoning"]["effort"] for body in posts], [effort, effort])
+
+    def test_ultra_is_a_client_mode_and_sends_max(self):
+        astra = dict(GENERIC, model="gpt-6.2-astra", name="astra-alias")
+        for item in (astra, ROUTER):
+            with self.subTest(model=item["model"]):
+                posts = self.check_model_picker([item], [item["name"]], model=item["name"], effort="ultra",
+                                                router_calls=[] if item == ROUTER else None)
+                self.assertTrue(posts)
+                for post in posts:
+                    self.assertEqual(post["model"], item["name"])
+                    self.assertEqual(post["reasoning"]["effort"], "max")
+                    self.assertNotIn("service_tier", post)
 
     def test_reasoning_and_images_without_priority_placement(self):
         bases = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
@@ -291,6 +313,8 @@ class CatalogIntegrationTests(unittest.TestCase):
                     expected = ["low", "medium", "high", "xhigh"]
                     if base != "gpt-5.5":
                         expected.append("max")
+                    if base not in ("gpt-5.5", "gpt-5.6-luna", "gpt-6-luna"):
+                        expected.append("ultra")
                     self.assertEqual([v["reasoningEffort"] for v in item["supportedReasoningEfforts"]],
                                      expected)
         return posts

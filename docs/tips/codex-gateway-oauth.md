@@ -153,7 +153,11 @@ Gateway は言語用 Foundry アカウントで配備に成功し、Responses �
 
 この一覧は選択欄の候補です。既存の Chat Completions と Responses の推論対象は変更しません。
 
-**推論レベル**　新規スレッドで `model-router` を選び、`low`、`medium`（既定）、`high`、`xhigh`、`max` が表示されることを確認します。既存スレッドや管理設定で明示した `none` は、カタログの既定値では上書きできません。推論レベルを変えてツールの往復を試し、応答の `model` と、返された場合は `reasoning.effort` を確認します。[Router の転送先](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)によっては推論指定が省略されます。
+**既定モデル**　上の例で `model = "model-router"` とすると、モデル未指定で開始するスレッドに Router を指定できます。配備名が異なる場合は実際の配備名を使います。Gateway は Router を一覧の先頭に置きます。Desktop の「デフォルト（おすすめのモデルセット）」はこの一覧に含まれません。転送先を Router にするにはモデル一覧で明示的に `model-router` を選びます。[Codex のモデル指定](https://developers.openai.com/codex/models/)
+
+**推論レベル**　新規スレッドで `model-router` を選び、`low`、`medium`（既定）、`high`、`xhigh`、`max`、`ultra` が表示されることを確認します。既存スレッドや管理設定で明示した `none` は、カタログの既定値では上書きできません。推論レベルを変えてツールの往復を試し、応答の `model` と、返された場合は `reasoning.effort` を確認します。[Router の転送先](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)によっては推論指定が省略されます。
+
+**Ultra**　[対応モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)で `model/list` の `supportedReasoningEfforts` に `ultra` がある場合、Desktop の設定で「Configuration」→「Ultra in model picker slider」を確認します。並列作業によって利用量が増える場合があります。[Codex の Ultra](https://developers.openai.com/codex/models/)
 
 **画像入力**　[対象の基底モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)ごとに `model/list` の `inputModalities` に `image` があること、`supportedReasoningEfforts` に候補があることを確認します。新規スレッドで合成画像を添付し、推論レベルを変更して送信します。
 

@@ -31,13 +31,13 @@ def _version(value: str) -> tuple[int, ...]:
 # 掲載元は配備時の一覧だけとし、基底モデルが一致した場合にのみ使う。
 _ASTRA, = json.loads(Path(__file__).with_name("codex_models.json").read_text(encoding="utf-8"))["models"]
 
-# Codex 公開カタログと Foundry Responses で共通の推論値。画像入力も確認した基底モデル。
-# 6.3 Astra は同梱プロファイルをそのまま使う。速度の可否は配備ごとに別途判定する。
-_MAX_EFFORT_MODELS = {
+# Ultra は Codex の並列作業モード。6.3 Astra は同梱プロファイルを使う。
+# Router は独自の配備先で、Codex が max に変換して送ることを結合試験で確認する。
+_ULTRA_MODELS = {
     "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
-    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "model-router",
+    "gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "model-router",
 }
+_MAX_EFFORT_MODELS = _ULTRA_MODELS | {"gpt-6-luna", "gpt-5.6-luna"}
 _IMAGE_MODELS = _MAX_EFFORT_MODELS | {"gpt-5.5"}
 
 # 一覧の採否には使わない。Codex が Fast を提供し、Foundry の Priority processing にも
@@ -141,10 +141,11 @@ def models_response(client_version: str) -> dict:
         if base in _IMAGE_MODELS:
             model["input_modalities"] = ["text", "image"]
         if base in _MAX_EFFORT_MODELS or base == "gpt-5.5":
-            # Responses の推論値だけを提示する。ultra と persistent は Codex 固有の設定。
             efforts = {"low", "medium", "high", "xhigh"}
             if base in _MAX_EFFORT_MODELS:
                 efforts.add("max")
+            if base in _ULTRA_MODELS:
+                efforts.add("ultra")
             model["default_reasoning_level"] = "medium"
             model["supported_reasoning_levels"] = [
                 deepcopy(level) for level in _ASTRA["supported_reasoning_levels"] if level["effort"] in efforts
