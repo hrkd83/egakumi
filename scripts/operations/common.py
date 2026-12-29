@@ -142,7 +142,7 @@ class OperationContext:
             raise OperationError("Check the selected protected inputs and infrastructure deployment state") from None
 
     @classmethod
-    def for_deployment(cls, config_path, *, runtime_root=None, component=None):
+    def for_deployment(cls, config_path, *, runtime_root=None):
         """通常配備の対象を検証する。撤去・再開専用の記録を入力にしない。"""
         from deployment.helpers.current_foundation import base_state
 
@@ -154,13 +154,7 @@ class OperationContext:
             check_private_permissions(checked)
             assert_current_instance(config, workspace)
             transport = ArmTransport(config)
-            if component == "notification":
-                from deployment.helpers.notification_foundation import current_notification
-                state = current_notification(config, transport)
-            elif component is None:
-                state = base_state(config)
-            else:
-                raise ValueError("Unknown deployment component")
+            state = base_state(config)
             return cls(checked, config, state, workspace, transport)
         except (CleanupError, ValueError, OSError, KeyError, TypeError):
             raise OperationError("Check the selected protected inputs and current deployment dependencies") from None

@@ -2,13 +2,14 @@
 
 既存端末のparams・秘密・状態・portable tool・Python packageを使わない。
 別Pythonプロセスで本物の検査とARM引数生成を通すが、Azure構築や疎通の
-合格を示す試験ではない。ネットワークと外部コマンドは監査hookで禁止する。
+合格を示す試験ではない。ネットワークと検査中の外部コマンドを監査hookで禁止する。
 """
 from __future__ import annotations
 
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -22,6 +23,9 @@ from unittest import mock
 
 from tests.support.configuration_fixtures import bind_credential_fixture_id, profile_options
 from tests import REPOSITORY
+from deployment.helpers.paths import private_parent
+from deployment.helpers.powershell_runtime import locate_powershell
+from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
 
 CORE = REPOSITORY
 SUBSCRIPTION = "11111111-1111-4111-8111-111111111111"
@@ -35,30 +39,56 @@ PROTECTED_DIRECTORIES = ("secrets", ".state", ".tools", ".azure", "Archives")
 # サイトパッケージも親のPYTHONPATHも使わず、このコピーのscriptsだけをimportする。
 # 予期しないAzure要求・CLI起動が将来追加されても、実行前に試験を失敗させる。
 ISOLATED_CHECK = r"""
+import base64
 import contextlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 
 root, source, rendered, arguments = map(Path, sys.argv[1:5])
 allowed_runtime_files = {source, rendered, arguments}
 sys.path.insert(0, str(root / "scripts"))
+acl_command = None
 
 def local_only(event, arguments):
+    if event == "subprocess.Popen" and acl_command is not None:
+        executable, command, cwd, _ = arguments
+        if executable in (None, os.environ["WORKFORCE_PWSH"]) and command == acl_command and cwd is None:
+            return
     if event.startswith("socket.") or event in ("subprocess.Popen", "os.system"):
         raise AssertionError("Fresh-clone input validation must stay local")
     if event == "open" and arguments and isinstance(arguments[0], (str, bytes)):
         value = arguments[0].decode() if isinstance(arguments[0], bytes) else arguments[0]
-        path = Path(value)
-        if path.is_absolute() and path.is_relative_to(root):
+        path = Path(os.path.abspath(value))
+        if path.is_relative_to(root):
             relative = path.relative_to(root)
             if relative.parts and relative.parts[0] in ("secrets", ".state", ".tools", ".azure", "Archives"):
                 raise AssertionError("Public input validation must not read protected local inputs")
             if relative.parts and relative.parts[0] == ".local" and path not in allowed_runtime_files:
+                # Windows の render は同じ出力先に空ファイルを排他作成し、保護後に置換する。
+                # 既存ファイルを開く操作や他のディレクトリーへの生成は許可しない。
+                flags = os.O_CREAT | os.O_EXCL
+                if os.name == "nt" and path.parent == rendered.parent and arguments[2] & flags == flags:
+                    return
                 raise AssertionError("Fresh validation must not read another runtime input")
 
 sys.addaudithook(local_only)
+if os.name == "nt":
+    # Windows の準備時だけ、実際の ACL 検査ワーカーを引数まで限定して起動する。
+    # validate と render では同じワーカーが毎回実 DACL を読み、プロセスの追加起動は拒否する。
+    from deployment.helpers.private_permissions import _WINDOWS_ACL_WORKER_SCRIPT, check_private_permissions
+    encoded = base64.b64encode(_WINDOWS_ACL_WORKER_SCRIPT.encode("utf-16-le")).decode("ascii")
+    acl_command = subprocess.list2cmdline([
+        os.environ["WORKFORCE_PWSH"], "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded,
+    ])
+    try:
+        check_private_permissions(source)
+    finally:
+        acl_command = None
+
 from deployment.helpers import configuration
 from deployment import lifecycle
 
@@ -70,7 +100,7 @@ if lifecycle.ROOT != root:
 if len(sys.argv) > 5:
     # API配列は公開paramsでは選択せず、配備側が生成した内部JSONだけに設定します。
     internal = configuration.load_configuration_source(source)
-    internal["apiDefinitions"] = json.loads(sys.argv[5])
+    internal["apiDefinitions"] = json.load(sys.stdin)
     internal["publishApis"] = True
     source.write_text(json.dumps(internal), encoding="utf-8")
 normalized = configuration.load_configuration(source)
@@ -85,9 +115,8 @@ with contextlib.redirect_stdout(messages), contextlib.redirect_stderr(messages):
     if configuration.main(["render", "--config", str(source), "--output", str(rendered)]) != 0:
         raise AssertionError("Fresh-clone public rendering failed: " + messages.getvalue())
 arm = lifecycle.parameters(normalized, "core")
-expected_arm = json.loads(rendered.read_text())
+expected_arm = json.loads(rendered.read_text(encoding="utf-8"))
 expected_arm["services"].pop("modelDeployments")
-expected_arm["monitoring"].pop("operatorEmailAddresses")
 if arm["parameters"]["configuration"]["value"] != expected_arm:
     raise AssertionError("Rendered public configuration differs from the actual ARM arguments")
 arguments.write_text(json.dumps(arm), encoding="utf-8")
@@ -125,9 +154,10 @@ class FreshCloneReadinessTests(unittest.TestCase):
 
     def standard_config_checksums(self):
         directory = self.root / "infra/config"
-        catalog = self.root / "apps/foundry/models.json"
+        catalogs = (self.root / "apps/foundry/models.json", self.root / "apps/foundry/model-capabilities.json",
+                    self.root / "apps/credential-broker/credential_broker/codex_models.json")
         return {path.relative_to(self.root): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in (*directory.rglob("*.json"), catalog)}
+                for path in (*directory.rglob("*.json"), *catalogs)}
 
     def assert_no_private_inputs(self):
         """既存端末の入力を持ち込まず、検査だけで秘密や状態を生成させない。"""
@@ -155,7 +185,6 @@ class FreshCloneReadinessTests(unittest.TestCase):
         raw["services"]["apimInstanceId"] = "abc123"
         raw["portal"]["publicHostName"] = "portal.fresh-clone.example"
         raw["gateway"]["publicHostName"] = PUBLIC_HOST
-        raw["monitoring"]["notificationSettings"]["domainName"] = "alerts.fresh-clone.example"
         self.assertNotIn("domainNames", raw["certificate"])
         raw["certificate"]["contactEmail"] = "operator@fresh-clone.example"
         bind_dns_subscription(raw["certificate"], SUBSCRIPTION)
@@ -168,33 +197,38 @@ class FreshCloneReadinessTests(unittest.TestCase):
     def check_in_isolated_process(self, profile, parameters, *, internal_api_definitions=None):
         """-I/-Sの別プロセスで実loader・CLI・ARM引数生成を一度ずつ通す。"""
         source = self.root / ".local" / parameters["environmentName"] / "params.local.json"
-        (self.root / ".local").mkdir(mode=0o700, exist_ok=True)
-        source.parent.mkdir(mode=0o700, exist_ok=True)
-        source.write_text(json.dumps(parameters, ensure_ascii=False, indent=2) + "\n")
         evidence = source.parent / "evidence"
-        evidence.mkdir(mode=0o700, exist_ok=True)
         rendered, arguments = evidence / "rendered.json", evidence / "arm-arguments.json"
+        private_parent(rendered, self.root)
+        for target in (source, arguments):
+            target.touch(exist_ok=False)
+            protect_new_path(target)
+        source.write_text(json.dumps(parameters, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        environment = {"PATH": str(self.root / "no-external-tools"), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"}
+        if os.name == "nt":
+            environment.update(WORKFORCE_PWSH=locate_powershell(), SystemRoot=os.environ["SystemRoot"])
         command = [sys.executable, "-I", "-S", "-B", "-c", ISOLATED_CHECK,
                    str(self.root), str(source), str(rendered), str(arguments)]
         if internal_api_definitions is not None:
-            command.append(json.dumps(internal_api_definitions))
-        process = subprocess.run(command,
-            cwd=self.root, text=True, capture_output=True, timeout=30,
-            env={"PATH": str(self.root / "no-external-tools"), "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"})
+            # API 正本を展開した JSON は Windows のコマンド行上限を超え得る。
+            command.append("--internal-api-definitions")
+        process = subprocess.run(command, input=json.dumps(internal_api_definitions),
+            cwd=self.root, text=True, capture_output=True, timeout=30, env=environment)
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         report = json.loads(process.stdout)
-        public = json.loads(rendered.read_text())
-        arm = json.loads(arguments.read_text())
+        for target in (rendered, arguments):
+            check_private_permissions(target)
+        public = json.loads(rendered.read_text(encoding="utf-8"))
+        arm = json.loads(arguments.read_text(encoding="utf-8"))
         self.assertTrue(report["valid"])
         expected_arm = copy.deepcopy(public)
         expected_arm["services"].pop("modelDeployments")
-        expected_arm["monitoring"].pop("operatorEmailAddresses")
         self.assertEqual(arm["parameters"]["configuration"]["value"], expected_arm)
-        self.assertEqual(arm["parameters"]["notificationSettings"]["value"],
-                         parameters["monitoring"]["notificationSettings"])
+        self.assertEqual(arm["parameters"]["monitoringContact"]["value"],
+                         {"operatorEmailAddresses": parameters["monitoring"]["operatorEmailAddresses"]})
         self.assertEqual(public["subscriptionId"], SUBSCRIPTION)
         self.assertEqual(public["tenantId"], TENANT)
-        self.assertEqual(public["tenantId"], TENANT)
+        self.assertNotIn("operatorEmailAddresses", public["monitoring"])
         self.assertEqual(public["gateway"]["publicHostName"], PUBLIC_HOST)
         self.assertEqual(public["certificate"]["plugin"], "Azure")
         self.assertEqual(public["certificate"]["azureDnsSubscriptionId"], SUBSCRIPTION)

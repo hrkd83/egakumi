@@ -30,7 +30,8 @@ from tests.support.configuration_fixtures import fixture
 def parameter_document(configuration=None):
     """production producerの正規metadataに、最小の独立した合成入力を組み合わせる。"""
     document = lifecycle_parameters(normalize_configuration(fixture()), "core")
-    document["parameters"] = {"configuration": {"value": configuration or {}}}
+    document["parameters"] = {"configuration": {"value": configuration or {}},
+                              "monitoringContact": document["parameters"]["monitoringContact"]}
     return document
 
 

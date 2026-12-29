@@ -29,7 +29,6 @@
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
-| `network.subnetPrefixes.mail` | `monitoring.notificationSettings` を指定した全段階で必須。VNet内の `/27` | 第05章で `NotificationSenderSubnet` に割り当てる。既設なら同じ範囲を指定。通知設定を省略する場合は `mail` も省略 |
 | `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
 | `services.publisherName` | 独立した架空例`Example Corporation` | API提供組織・部門・運用チームの表示名 |
 | `services.publisherEmail` | `example.com`の架空メール | APIM発行者連絡先 |
@@ -42,11 +41,7 @@
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
 | `management.rdpSourceCidrs` | `private` は既存踏み台の承認済みIPv4 CIDR、`bastion` は空配列 | Windows管理VMへのRDP送信元 |
-| `monitoring.operatorEmailAddresses` | 架空メール配列、1件以上 | 日本語メールの宛先（1件目はTo、2件目以降はBcc） |
-| `monitoring.notificationSettings.phase` | 初回は `prepare` | [DNS検証](../../setup/07-notification-dns.md)後に `link` で専用ACSに接続し、`live` の[個別配備](../../setup/08-notification-delivery.md)で日本語の定期配信を開始して既存の標準メール経路を解除 |
-| `monitoring.notificationSettings.dataLocation` | 公開例は `Japan` | 両サービス共通のデータ保管地域 |
-| `monitoring.notificationSettings.domainName` | GatewayとPortalの共通の親ドメインに `alerts.` を付けたFQDN | 通知専用の送信ドメイン |
-| `monitoring.notificationSettings.imageDigest` | 旧設定との互換用。全段階で省略可 | 指定時は `sha256:` に続く小文字の16進数字64桁の形式だけを検査する。配備する版の選択には使わない |
+| `monitoring.operatorEmailAddresses` | 架空メールの配列 | [Azure Monitorの通知先](#notification-addresses) |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
 | `certificate.azureDnsValidationZoneResourceId` | 完全な公開DNSゾーンのリソースID | 検証専用ゾーン |
@@ -57,42 +52,15 @@
 | `portal.publicHostName` | `portal.example.com`の架空例 | Portal公開DNS名 |
 | `portal.authentication.clientId` | Portalアプリの非ゼロClient ID。基盤構築後に設定 | Portal専用のEntraアプリ。UAMIのClient IDとは区別する |
 
-## 通知用の公開例
-
-公開ひな型と初回生成時の設定には `monitoring.notificationSettings` の3項目、送信用の `network.subnetPrefixes.mail`、`network.firewallRootRotationEnabled`（既定は `false`）が含まれます。次の送信ドメインとCIDRは架空の例です。[第04章](../../setup/04-params.md)で導入先の値に置き換えます。
-
-| ひな型 | `phase` | `dataLocation` | `domainName` | `network.subnetPrefixes.mail` |
-| --- | --- | --- | --- | --- |
-| `prod` | `prepare` | `Japan` | `alerts.example.com` | `10.40.4.128/27` |
-| `stg` | `prepare` | `Japan` | `alerts.stg.example.com` | `10.41.4.128/27` |
-| `dev` | `prepare` | `Japan` | `alerts.dev.example.com` | `10.42.4.128/27` |
-
-`senderUsername` の既定は `DoNotReply` です。通知イメージは[配備資材に固定した版](../../setup/08-notification-delivery.md#notification-image)を使うため、初回も更新時も版の入力は不要です。既存環境へ通知を追加する場合は、[既存の全サブネットとアドレスを照合](../../setup/04-params.md#notification-existing-network)し、通知設定と送信用の `/27` を併せて指定します。
-
-独自ドメインで別の送信元アドレスを追加するには、[Microsoft の利用条件](https://learn.microsoft.com/azure/communication-services/quickstarts/email/add-multiple-senders)により、既定より高い送信上限の承認が必要です。`DoNotReply` を使う場合、送信元の追加は不要です。[送信上限と通知の遅延](../../operations/japanese-monitoring.md#通知が集中したとき)も確認します。
-
 <a id="notification-addresses"></a>
 
-### 日本語メールの宛先
+## Azure Monitorの通知先
 
-すべての通知でHTML版とテキスト版を送り、件名とサマリーには `productName` と `environmentName` を使います。対象リソースへのリンク（`portal.azure.com`）にはリソースIDが含まれるため、共有できる宛先だけを指定します。メールを受け取ってもAzureの閲覧権限は付与されません。
+`monitoring.operatorEmailAddresses` に受信に合意したメールアドレスを配列で指定します。本資材では1～50件、各64文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。
 
-`live` での `monitoring.operatorEmailAddresses` は、ToとBccを合わせて1～50件、各254文字以内です。大文字・小文字の違いだけの重複も[配備前の検査](../../setup/04-params.md#4-3-ローカルで設定を検査する)で拒否します。入力順は維持されます。
+[基盤配備](../../setup/05-build-infra.md#notification-foundation)で `ag-<stem>-ops` のメール受信者として登録し、[共通アラートスキーマ](https://learn.microsoft.com/ja-jp/azure/azure-monitor/alerts/alerts-common-schema)を有効にします。通知には対象リソースの識別子や障害内容が含まれるため、共有できる宛先だけを指定します。受信によりAzureの閲覧権限が付与されることはありません。宛先ごとに[登録状態の確認](../../setup/07-notification-recipients.md)と[受信試験](../../setup/08-notification-test.md)を行います。
 
 表示名や空白を付けず、メールアドレスだけを指定します。`@` の前は半角英数字と `_`、`+`、`%`、`-` を使い、途中はピリオド1個で区切れます。ドメインにはピリオドが必要です。各ラベルは半角英数字とハイフンで1～63文字、先頭と末尾は半角英数字です。架空の入力例は `ops+alerts@example.com` です。
-
-## 通知用のサービス名
-
-Bicepは Email Communication Services に `email-<environmentName>-<productName>-<suffix>`、Azure Communication Services に `acs-<environmentName>-<productName>-<suffix>` を使います。`acs` は [Azure Cloud Adoption Framework の推奨略称](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations)です。Email Communication Services は一覧に略称がないため、このリポジトリでは `email` を使います。
-
-`<stem>` は `<environmentName>-<productName>`、`<suffix>` は `uniqueString(subscription().id, stem, 'notification')` が返す[固定長の13文字](https://learn.microsoft.com/azure/azure-resource-manager/bicep/bicep-functions-string#uniquestring)です。サブスクリプション、環境名、製品名が同じなら再配備でも両サービス名は変わりません。名前の一意性は保証されないため、[第05章](../../setup/05-build-infra.md)で同名資源の有無と所有関係を確認します。
-
-両サービスの名前は英小文字・数字・内部ハイフンだけを使います。環境名4文字、製品名12文字、区切り3文字、末尾13文字に各接頭辞を加えた最大長は次のとおりです。
-
-| サービス | Azure の文字数制限 | 生成名の最大長 |
-| --- | --- | --- |
-| [Email Communication Services](https://learn.microsoft.com/azure/templates/microsoft.communication/2026-03-18/emailservices) | 1～63文字 | 37文字 |
-| [Azure Communication Services](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-name-rules#microsoftcommunication) | 1～63文字 | 35文字 |
 
 ## Foundryを複数リージョンに配置する例
 
@@ -147,11 +115,10 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 4 | `relay` | `10.40.3.192/26` | `AuditRelaySubnet` |
 | 5 | `inspection` | `10.40.4.0/27` | `FirewallCaJobSubnet` |
 | 5 | `build` | `10.40.4.32/27` | `BuildWorkerSubnet` |
-| 5 | `mail` | `10.40.4.128/27` | `NotificationSenderSubnet` |
 
-通知設定があれば、[第05章](../../setup/05-build-infra.md#notification-foundation)で `mail` の `/27` も用意します。各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
+各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
-次の内部ACA環境を専用の委任サブネットに作成します。送信環境は[第08章の個別配備](../../setup/08-notification-delivery.md)で、ほかの環境は第05章の `azd up` で作成します。`<stem>` は `<environmentName>-<productName>` です。
+次の内部ACA環境を第05章の `azd up` で専用の委任サブネットに作成します。`<stem>` は `<environmentName>-<productName>` です。
 
 | 用途 | ACA環境名 | サブネット名 |
 | --- | --- | --- |
@@ -161,15 +128,14 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
 | 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
-| 通知メール送信（第08章の `live` で作成） | `cae-<stem>-mail` | `NotificationSenderSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
-3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CA、Linuxビルド、監視メール送信に使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
+3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CAとLinuxビルドに使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)
-- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを収容します。公開TLS証明書Job、Firewall CA Job、監視メール送信Jobにはそれぞれ専用の `/27` を使い、本文監査中継（本番50レプリカが初期上限）には `/26`、索引Jobには別の `/27` を割り当てます。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
+- 各ACAはWorkload Profiles環境でConsumptionプロファイルを使います。公開例の `/26` はPortalとBrokerそれぞれの常駐アプリとJobを収容します。公開TLS証明書Job、Firewall CA Jobにはそれぞれ専用の `/27` を使い、本文監査中継（本番50レプリカが初期上限）には `/26`、索引Jobには別の `/27` を割り当てます。レプリカ数やJobの同時実行を増やす場合は、初回構築前にリビジョン更新中の重複も踏まえて見積もります。 [ACAのサブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks?tabs=workload-profiles-env#subnet)
 
 全サブネットをVNet範囲内へ重複なく割り当てます。SNAT・IDPS private範囲・bypass、監査公開IP、証明書DNS名を独立したparamsに追加しません。実効経路や適用範囲は[通信要件](../architecture/network-communication-requirements.md)、[NSG判断記録](../architecture/network-security-design.md)、[Firewall判断記録](../architecture/firewall-policy-design.md)、[ネットワーク受入](../../testing/network-security-validation.md)を参照してください。
 
@@ -197,16 +163,16 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | 配置先 | 用途 | 配置するリソースの例 |
 | --- | --- | --- |
 | `rg-<stem>-svc` | ゲートウェイのコアサービスを提供する | APIM、Foundry、Portal、Credential Broker、要求を転送する本文監査中継、サービス用の共有ACR |
-| `rg-<stem>-id` | ユーザー割り当てマネージドIDを集約する | サービス実行用、イメージ取得用、通知用、監査保存用、一時ビルド用のID |
-| `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、アラート、通知の3ジョブ、送信専用環境、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
+| `rg-<stem>-id` | ユーザー割り当てマネージドIDを集約する | サービス実行用、イメージ取得用、監査保存用、一時ビルド用のID |
+| `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、アラート、アクショングループ、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
 | `rg-<stem>-maint` | 管理VMと保守作業の実行環境を管理する | Windows管理VM、一時ビルドVM、各VM専用のNIC・ディスク・拡張機能 |
 | `rg-<stem>-nw` | 通信経路、名前解決、ネットワークのアクセス制御を管理する | VNet、NSG、ルートテーブル、Application Gateway、Firewall、NAT Gateway、Private Endpoint、Private DNSゾーン |
 
-例えば、通知の `notify` ジョブは `svc` の証明書用環境を共用します。ジョブ本体は `monitor`、実行用とイメージ取得用のIDは `id`、接続に使うPrivate Endpointは `nw` に配置します。同じ監査機能でも、要求を中継するアプリは `svc`、保存されたデータを検索用に整理するジョブは `monitor` です。
+例えば、監査用の要求を中継するアプリは `svc`、保存したデータを検索用に整理するジョブは `monitor`、実行用とイメージ取得用のユーザー割り当てIDは `id`、Private Endpointは `nw` に配置します。ログ検索アラートのシステム割り当てIDは規則に付随します。
 
 システム割り当てマネージドIDは対象リソースに付随します。BlobコンテナーやVM拡張機能などの子リソースは親の配置に従います。ネットワークインターフェイスの名前は一時VM用も含めて `nic-` で始めます。各Private Endpointは `customNetworkInterfaceName` でNIC名を指定します。例えば `pep-<stem>-acr` に対応するNICは `nic-<stem>-acr` です。IPアドレスはPrivate Endpointの作成後に、Azureが返したすべてのNICのリソースIDから取得します。
 
-変更時は、Bicepの配備スコープと生成名、所有タグ、スクリプトが組み立てるリソースID、RBACの割り当て先、診断設定、通知リンク、撤去対象を照合します。変更したリソースを下の一覧と関連する合成テストに反映します。
+変更時は、Bicepの配備スコープと生成名、所有タグ、スクリプトが組み立てるリソースID、RBACの割り当て先、診断設定、通知先、撤去対象を照合します。変更したリソースを下の一覧と関連する合成テストに反映します。
 
 ### リソース名と配置先の一覧
 
@@ -245,7 +211,6 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `nsg-<stem>-management` | 管理VMサブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-portal` | PortalサブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-broker` | BrokerサブネットのNSG | `rg-<stem>-nw` |
-| `nsg-<stem>-mail` | 通知メール送信用のNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-acme` | 公開TLS証明書サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-index` | 監査索引サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-relay` | 本文監査中継サブネットのNSG | `rg-<stem>-nw` |
@@ -256,7 +221,6 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `rt-<stem>-management` | 管理VMサブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-portal` | Portalサブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-broker` | Brokerサブネットのルートテーブル | `rg-<stem>-nw` |
-| `rt-<stem>-mail` | 通知メール送信用のルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-acme` | 公開TLS証明書サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-index` | 監査索引サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-relay` | 本文監査中継サブネットのルートテーブル | `rg-<stem>-nw` |
@@ -364,17 +328,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `appi-<stem>` | Application Insights | `rg-<stem>-monitor` |
 | `dcr-<stem>-windows` | Windowsイベントと性能値のデータ収集ルール | `rg-<stem>-monitor` |
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
-| `email-<stem>-<suffix>` | 通知専用の Email Communication Services | `rg-<stem>-monitor` |
-| `acs-<stem>-<suffix>` | 通知専用の Azure Communication Services | `rg-<stem>-monitor` |
-| `cae-<stem>-mail` | 通知メール送信と死活監視の専用環境 | `rg-<stem>-monitor` |
-| `notifications`、`notification-outbox` | 証明書用Storage内の通知状態と送信待ちのBlobコンテナー | `rg-<stem>-svc` |
-| `caj-<stem>-notify` | 定期監視、通知の判定と登録 | `rg-<stem>-monitor` |
-| `caj-<stem>-watch` | 通知基盤の死活監視 | `rg-<stem>-monitor` |
-| `caj-<stem>-mail` | 通知メールの送信 | `rg-<stem>-monitor` |
-| `id-<stem>-notify` | 監視ジョブ用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-notify-send` | 送信・死活監視ジョブのマネージドID | `rg-<stem>-id` |
-| `id-<stem>-notify-pull` | 監視ジョブのイメージ取得用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-mail-pull` | 送信・死活監視ジョブのイメージ取得用マネージドID | `rg-<stem>-id` |
+| `ag-<stem>-ops` | Azure Monitorの運用担当者向けメール通知用アクショングループ | `rg-<stem>-monitor` |
 | `export-<stem>-audit` | Log Analytics監査ログの長期保管向け転送設定 | `rg-<stem>-monitor` |
 | `id-<stem>-audit-relay` | 本文監査中継用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-audit-index` | 監査索引用マネージドID | `rg-<stem>-id` |
@@ -382,8 +336,6 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `id-<stem>-cert-tls` | 公開TLS証明書の発行・更新用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-cert-pull` | 公開TLS・Firewall検査用CAのイメージ取得用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-certificate` | App Gatewayの公開TLS証明書読み取り用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-tls-alert` | 公開TLS証明書の正常終了の記録用マネージドID | `rg-<stem>-id` |
-| `id-<stem>-ca-alert` | Firewall検査用CAの正常終了の記録用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-firewall-ca` | Firewall検査用CAのマネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-bootstrap` | Firewall検査用CAの初回発行用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-ca-scheduler` | Firewall検査用CAの更新スケジュール用マネージドID | `rg-<stem>-id` |
@@ -416,7 +368,6 @@ Firewall検査用CAのJob名が31文字を超える場合は、該当名の `-ca
 | `bastion` | `AzureBastionSubnet` | この環境に配備する場合のAzure Bastion |
 | `portal` | `PortalSubnet` | PortalのApp・Job用ACA環境 |
 | `broker` | `CredentialBrokerSubnet` | Credential BrokerのApp・Job用ACA環境 |
-| `mail` | `NotificationSenderSubnet` | 通知メール送信・死活監視用ACA環境 |
 | `acme` | `CertificateJobSubnet` | 公開TLS証明書Job用ACA環境 |
 | `index` | `AuditIndexSubnet` | 監査索引Job用ACA環境 |
 | `relay` | `AuditRelaySubnet` | 本文監査中継用ACA環境 |

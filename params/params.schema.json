@@ -229,37 +229,18 @@
     "monitoring": {
       "type": "object",
       "additionalProperties": false,
-      "allOf": [{ "$ref": "#/$defs/notificationRecipientLimits" }],
       "properties": {
-        "notificationSettings": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["phase", "dataLocation", "domainName"],
-          "properties": {
-            "phase": {
-              "enum": ["prepare", "link", "live"],
-              "default": "prepare",
-              "description": "初回の prepare で送信ドメインを準備し、DNS検証後に link で専用ACSへ接続します。live で日本語通知の開始と既存の標準メール経路の解除をまとめて適用します。"
-            },
-            "dataLocation": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "domainName": { "type": "string", "format": "hostname", "pattern": "^[Aa][Ll][Ee][Rr][Tt][Ss]\\." },
-            "senderUsername": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
-            "imageDigest": {
-              "type": "string",
-              "pattern": "^sha256:[a-f0-9]{64}$",
-              "deprecated": true,
-              "description": "旧設定との互換用です。指定時は形式だけを検査します。通知イメージは構築資材で指定します。"
-            }
-          }
-        },
         "operatorEmailAddresses": {
           "type": "array",
+          "description": "Azure Monitor アクション グループのメール受信者。大文字と小文字だけが異なる重複も配備前に検査します。",
           "minItems": 1,
+          "maxItems": 50,
           "uniqueItems": true,
           "items": {
             "type": "string",
             "format": "email",
-            "minLength": 1
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_+%-]+(?:\\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?![\\s\\S])"
           }
         }
       },
@@ -400,11 +381,6 @@
                 "10.40.2.128/26"
               ]
             },
-            "mail": {
-              "type": "string",
-              "pattern": "^[0-9]{1,3}(?:[.][0-9]{1,3}){3}/27$",
-              "description": "通知設定がある場合は初回構築から送信専用の /27 を明示します。既存環境では他の割当を動かさず、配備済みの送信サブネットがあれば同じ値を使います。"
-            },
             "build": {
               "type": "string",
               "description": "短命LinuxビルドVM用の専用サブネット。省略時は空き範囲から/27を割り当てます。",
@@ -533,34 +509,6 @@
     }
   },
   "$defs": {
-    "notificationNetwork": {
-      "if": { "properties": { "monitoring": { "required": ["notificationSettings"] } } },
-      "then": { "properties": { "network": { "properties": { "subnetPrefixes": { "required": ["mail"] } } } } },
-      "else": { "properties": { "network": { "properties": { "subnetPrefixes": { "not": { "required": ["mail"] } } } } } }
-    },
-    "notificationRecipientLimits": {
-      "if": {
-        "required": ["notificationSettings"],
-        "properties": {
-          "notificationSettings": {
-            "required": ["phase"],
-            "properties": { "phase": { "enum": ["live"] } }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "operatorEmailAddresses": {
-            "description": "ToとBccを合わせて50件までです。配備前の入力検査では大文字・小文字の違いだけの重複も拒否します。",
-            "maxItems": 50,
-            "items": {
-              "maxLength": 254,
-              "pattern": "^[A-Za-z0-9_+%-]+(?:\\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?![\\s\\S])"
-            }
-          }
-        }
-      }
-    },
     "capacity": {
       "type": "object",
       "additionalProperties": false,
@@ -1170,7 +1118,6 @@
     }
   },
   "allOf": [
-    { "$ref": "#/$defs/notificationNetwork" },
     {
       "if": {
         "properties": {

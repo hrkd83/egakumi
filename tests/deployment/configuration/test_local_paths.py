@@ -161,19 +161,18 @@ def _copy_preparation_inputs(root):
     shutil.copyfile(source / "apps/foundry/models.json", catalog)
 
 
-class NotificationPreparationTests(unittest.TestCase):
+class MonitoringPreparationTests(unittest.TestCase):
     """WindowsのACL検査に必要なPowerShellの実行環境を保って公開ひな型を検査する。"""
 
-    def test_notification_and_root_rotation_defaults_and_repeated_preparation(self):
+    def test_monitoring_recipients_and_root_rotation_on_repeated_preparation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             _copy_preparation_inputs(root)
-            for profile, domain in (("dev", "alerts.dev.example.com"), ("stg", "alerts.stg.example.com"),
-                                    ("prod", "alerts.example.com")):
+            for profile in ("dev", "stg", "prod"):
                 with self.subTest(profile=profile):
-                    self.check_profile(root, profile, domain)
+                    self.check_profile(root, profile)
 
-    def check_profile(self, root, profile, domain):
+    def check_profile(self, root, profile):
         with mock.patch.object(prepare_local_environment, "generate_apim_instance_id", return_value="m8q3r2"):
             created = prepare_local_environment.prepare(profile, profile, root)
         self.assertEqual(created["status"], "created")
@@ -181,14 +180,8 @@ class NotificationPreparationTests(unittest.TestCase):
         raw = json.loads(source.read_text(encoding="utf-8"))
         self.assertEqual(raw["services"]["apimInstanceId"], "m8q3r2")
         self.assertIs(raw["network"]["firewallRootRotationEnabled"], False)
-        settings = raw["monitoring"]["notificationSettings"]
-        self.assertEqual(settings, {
-            "phase": "prepare",
-            "dataLocation": "Japan",
-            "domainName": domain,
-        })
 
-        # 初回の基盤検査に必要なID、公開名、送信ドメインを合成値に置換する。
+        # 初回の基盤検査に必要なID、公開名と通知先を合成値に置換する。
         synthetic = public_parameters(profile)
         for key in ("subscriptionId", "tenantId", "sqlAdministration", "certificate"):
             raw[key] = synthetic[key]
@@ -197,40 +190,26 @@ class NotificationPreparationTests(unittest.TestCase):
         parent = f"{profile}.synthetic.example.com"
         for role in ("gateway", "portal"):
             raw[role]["publicHostName"] = f"{role}.{parent}"
-        settings["domainName"] = f"alerts.{parent}"
-        for phase in ("prepare", "link", "live"):
-            with self.subTest(phase=phase):
-                settings["phase"] = phase
-                if phase == "live":
-                    raw["network"]["firewallRootRotationEnabled"] = True
+        addresses = [f"operator-{profile}@example.com", "on-call@example.com"]
+        raw["monitoring"]["operatorEmailAddresses"] = addresses
+        for rotation in (False, True):
+            with self.subTest(rotation=rotation):
+                raw["network"]["firewallRootRotationEnabled"] = rotation
                 source.write_text(json.dumps(raw), encoding="utf-8")
-                self.check_arm_inputs(source, settings, rotation=phase == "live")
+                self.check_arm_inputs(source, addresses, rotation=rotation)
         self.check_preserved(root, profile, source)
 
-        # 旧入力のイメージ指定はファイルに残し、基盤配備の実行用設定からは除く。
-        raw["monitoring"]["notificationSettings"] = {**settings, "imageDigest": "sha256:" + "a" * 64}
-        source.write_text(json.dumps(raw), encoding="utf-8")
-        before = source.read_bytes()
-        self.check_arm_inputs(source, settings, rotation=True)
-        self.assertEqual(source.read_bytes(), before)
-
-        # 通知設定を持たない既存入力も再生成で補完せず、通知資源の作成を要求しない。
-        raw["monitoring"].pop("notificationSettings")
-        raw["network"]["subnetPrefixes"].pop("mail")
-        source.write_text(json.dumps(raw), encoding="utf-8")
-        self.check_preserved(root, profile, source)
-        self.check_arm_inputs(source, {}, rotation=True)
-
-    def check_arm_inputs(self, source, settings, *, rotation):
+    def check_arm_inputs(self, source, addresses, *, rotation):
         config = load_configuration(source)
         require_bastion_client_sources(config)
         arm = complete_arm_parameters(lifecycle.parameters(config, "core"))["parameters"]
         public = arm["configuration"]["value"]
         self.assertIs(public["network"]["firewallRootRotationEnabled"], rotation)
-        self.assertNotIn("notificationSettings", public["monitoring"])
         self.assertNotIn("operatorEmailAddresses", public["monitoring"])
-        self.assertEqual(arm["notificationSettings"]["value"], settings)
-        self.assertEqual("mail" in public["network"]["subnetPrefixes"], bool(settings))
+        self.assertEqual(arm["monitoringContact"]["value"], {"operatorEmailAddresses": addresses})
+        other_inputs = json.dumps({key: value for key, value in arm.items() if key != "monitoringContact"})
+        for address in addresses:
+            self.assertNotIn(address, other_inputs)
 
     def check_preserved(self, root, profile, source):
         before = source.read_bytes()

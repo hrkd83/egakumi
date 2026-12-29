@@ -210,10 +210,6 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 
 中継側はFirewallからのHTTPSを受け、APIM内部VIP、専用Event HubsのPE、ACRのPEへ送信する。Event HubsにはAMQP over WebSocketsのTCP 443を使う。索引Job側はプラットフォーム監査BlobとACRのPEへ送信する。APIMの業務入口は中継のサブネットから受け付ける。両環境とも専用のNSG・UDRを持ち、環境内とロードバランサーの基盤通信を許可し、新規通信の残りを両方向で拒否する。PE側も用途に応じた送信元サブネットを許可する。 [監査用NSGと対向規則の正本](../../../infra/modules/network/nsg/audit-rules.json) · [ACAの委任サブネット要件](https://learn.microsoft.com/en-us/azure/container-apps/custom-virtual-networks#subnet)
 
-### 通知メール送信用ACA（`mail`）
-
-通知設定があれば[第05章](../../setup/05-build-infra.md#notification-foundation)で[送信専用のNSGと対向PEの規則](../../operations/network-security-groups.md#notification-sender-nsg)を用意する。`NotificationSenderSubnet` から非公開ACRとキュー用BlobのPEにHTTPSで接続し、公開HTTPSは専用UDRでFirewallへ送る。メール送信と受付結果の照会には[第08章](../../setup/08-notification-delivery.md)で[専用ACSの1ホスト](firewall-policy-design.md#rcg-notification-acs)を許可する。送信・死活監視ジョブは送信専用環境で動作する。通知を判定する監視ジョブは証明書用のACA環境で動作し、送信専用サブネットを使わない。
-
 ### 一時Linuxワーカー（`build`）
 
 専用サブネットにパブリックIPを持たない一時VMを作る。受信は優先度4096で拒否する。送信はACRと証明書結果BlobのPrivate EndpointへのTCP 443、Internet宛のTCP 80／443を明示してから優先度4096で拒否する。デフォルトUDRでFirewallへ送り、ビルド用の配布先に限定する。ルートのBGP伝搬とサブネットの既定送信アクセスは無効にする。 [ビルド用NSG定義](../../../infra/modules/network/nsg/build-rules.json) · [Firewall Policy設計](firewall-policy-design.md#rcg-egress--allow-build-egress)

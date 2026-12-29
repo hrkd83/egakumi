@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CATALOG_DIRECTORY = ROOT / 'infra/modules/network/nsg'
 NSG_TYPE = 'Microsoft.Network/networkSecurityGroups'
 GROUPS = ('agw', 'apim', 'pep', 'management', 'portal', 'broker')
-SUFFIXES = {role: role for role in (*GROUPS, 'relay', 'index', 'build', 'acme', 'mail')}
-ACA_ENVIRONMENT_SUFFIXES = {'portal': '', 'broker': '-broker', 'relay': '-audit', 'index': '-audit-index', 'mail': '-mail'}
+SUFFIXES = {role: role for role in (*GROUPS, 'relay', 'index', 'build', 'acme')}
+ACA_ENVIRONMENT_SUFFIXES = {'portal': '', 'broker': '-broker', 'relay': '-audit', 'index': '-audit-index'}
 CA_VAULT_BINDINGS = frozenset({('ipSets', 'firewallRootVault'), ('ipSets', 'firewallIntermediateVault')})
 CA_ENDPOINT_BINDINGS = CA_VAULT_BINDINGS | {('ipSets', 'registry'), ('ipSets', 'certificateBlob')}
 _PAIRS = (('sourcePortRange', 'sourcePortRanges'), ('destinationPortRange', 'destinationPortRanges'),
@@ -54,12 +54,10 @@ def _active_groups(config):
         groups += ('relay', 'index')
     if 'build' in subnet_prefixes:
         groups += ('build',)
-    if 'mail' in subnet_prefixes:
-        groups += ('mail',)
     return groups
 
 
-def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, rdp=False, build=False, mail=False):
+def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, rdp=False, build=False):
     groups = _catalog('core-rules.json')['groups']
     if not firewall_ca:
         del groups['pep']['rules']['allow-inspection-https-ingress']
@@ -69,9 +67,6 @@ def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, rdp=Fal
     if build:
         groups['build'] = {'suffix': 'build', 'rules': {}}
         additions.append('build-rules.json')
-    if mail:
-        groups['mail'] = {'suffix': 'mail', 'rules': {}}
-        additions.append('mail-rules.json')
     if certificate:
         additions.append('certificate-rules.json')
     if audit:
@@ -112,11 +107,6 @@ def _scope(config):
             raise ValueError()
         prefixes = {key: str(ipaddress.ip_network(config['network']['subnetPrefixes'][key], strict=True))
                     for key in (*_active_groups(config), 'firewall')}
-        if 'mail' in prefixes:
-            mail = ipaddress.ip_network(prefixes['mail'])
-            if mail.prefixlen != 27 or any(mail.overlaps(ipaddress.ip_network(v))
-                                           for k, v in config['network']['subnetPrefixes'].items() if k != 'mail'):
-                raise ValueError()
         certificate = config['network']['subnetPrefixes'].get('acme')
         if certificate is not None:
             prefix = ipaddress.ip_network(certificate, strict=True)
@@ -491,7 +481,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     parents = _parents(config, transport)
     found = {str(subnet.get('name', '')).casefold() for subnet in raw_subnets if isinstance(subnet, dict)}
     subnet_groups = tuple(key for key in nsg_groups
-        if not (permit_pending_bindings and key in ('broker', 'relay', 'index', 'build', 'mail')
+        if not (permit_pending_bindings and key in ('broker', 'relay', 'index', 'build')
                 and SUBNET_NAMES[key].casefold() not in found
                 and not _inventory(parents[key])))
     if (len(certificate_subnets) > 1
@@ -526,18 +516,10 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if address_prefixes != [prefixes[key]]: raise FixedNsgError('The owned subnet CIDR differs')
         if key == 'pep' and p.get('privateEndpointNetworkPolicies') != 'NetworkSecurityGroupEnabled':
             raise FixedNsgError('The initial Private Endpoint subnet NSG enforcement policy differs')
-        if key in ('broker', 'relay', 'index', 'build', 'mail') and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-' + SUFFIXES[key]).casefold():
+        if key in ('broker', 'relay', 'index', 'build') and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-' + SUFFIXES[key]).casefold():
             raise FixedNsgError('The dedicated ' + key.title() + ' subnet route table differs')
-        if key in ('relay', 'index', 'build', 'mail') and not permit_pending_bindings:
+        if key in ('relay', 'index', 'build') and not permit_pending_bindings:
             _verify_firewall_egress_path(config, transport, p, role=key)
-        if key == 'mail':
-            delegations = p.get('delegations')
-            if (not isinstance(delegations, list) or len(delegations) != 1
-                    or not isinstance(delegations[0], dict)
-                    or (delegations[0].get('properties') or {}).get('serviceName') != 'Microsoft.App/environments'
-                    or p.get('defaultOutboundAccess') is not False or p.get('natGateway')
-                    or p.get('privateEndpoints') or p.get('serviceEndpoints') or p.get('serviceEndpointPolicies')):
-                raise FixedNsgError('The notification subnet must be dedicated to the private ACA sender')
         associated = _ref(p.get('networkSecurityGroup'))
         if key == 'firewall':
             if associated: raise FixedNsgError('AzureFirewallSubnet must not have a customer NSG')
@@ -571,22 +553,17 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         checked = [_address(v, prefixes['apim']) for v in addresses]
         if len(set(checked)) != len(checked): raise FixedNsgError('The owned APIM address inventory is ambiguous')
         ips['apim'] = checked[0]
-    # 送信環境の作成前もサブネット・経路・NSGは必須。既に環境があれば同じ条件で検証する。
-    phase = config.get('monitoring', {}).get('notificationSettings', {}).get('phase')
     for key, suffix in ACA_ENVIRONMENT_SUFFIXES.items():
         if key not in subnet_groups or not required('ips', key): continue
         # Use the API that returns publicNetworkAccess for internal ACA environments.
-        group = groups['monitor' if key in ('index', 'mail') else 'svc']
+        group = groups['monitor' if key == 'index' else 'svc']
         environment = _read(config, transport, group + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
-                            'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API,
-                            required=key != 'mail' or phase not in ('prepare', 'link'))
-        if environment is None:
-            continue
+                            'Microsoft.App/managedEnvironments', api=ACA_ENVIRONMENT_API)
         configuration = environment['properties'].get('vnetConfiguration')
         if (not isinstance(configuration, dict) or configuration.get('internal') is not True
                 or str(configuration.get('infrastructureSubnetId', '')).casefold() != subnet_ids[key].casefold()):
             raise FixedNsgError('The owned ACA environment subnet differs')
-        if key in ('broker', 'relay', 'index', 'mail') and environment['properties'].get('publicNetworkAccess') != 'Disabled':
+        if key in ('broker', 'relay', 'index') and environment['properties'].get('publicNetworkAccess') != 'Disabled':
             raise FixedNsgError('The ' + key.title() + ' ACA environment does not have public access disabled')
         ips[key] = _address(environment['properties'].get('staticIp'), prefixes[key])
     if required('ips', 'management'):
@@ -642,8 +619,6 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                                  + public_tls_vault_name(stem), ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
             'certificateBlob': shared_targets['certificateBlob'],
         })
-    if 'mail' in prefixes:
-        targets['certificateBlob'] = shared_targets['certificateBlob']
     if 'inspection' in prefixes:
         targets.update({key: shared_targets[key] for key in ('firewallRootVault', 'firewallIntermediateVault', 'certificateBlob')})
     sets = _read_private_endpoint_sets(config, transport, nw, stem, subnet_ids['pep'], prefixes['pep'], targets,
@@ -775,8 +750,7 @@ def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False):
     subnets = bindings['subnets']
     fixed = _fixed_catalog(certificate='acme' in subnets, audit='relay' in subnets,
                            firewall_ca='inspection' in subnets,
-                           rdp=bool(bindings.get('cidrs', {}).get('rdpSources')), build='build' in subnets,
-                           mail='mail' in subnets)
+                           rdp=bool(bindings.get('cidrs', {}).get('rdpSources')), build='build' in subnets)
     for group, parent in parents.items():
         current = _inventory(parent)
         expected = fixed[group]['rules']
@@ -802,8 +776,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
     groups, stem, prefixes = _scope(config)
     rdp_sources = _rdp_sources(config, prefixes)
     fixed = _fixed_catalog(certificate='acme' in prefixes, audit='relay' in prefixes,
-                           firewall_ca='inspection' in prefixes, rdp=bool(rdp_sources), build='build' in prefixes,
-                           mail='mail' in prefixes)
+                           firewall_ca='inspection' in prefixes, rdp=bool(rdp_sources), build='build' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():
         for name in _inventory(parent):

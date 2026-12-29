@@ -1,0 +1,14 @@
+// 初回の日次確認には26時間の猶予を置く。発行・適用ジョブは5分間隔で起動する。
+| extend Check = tostring(Record.renewalCheck), Outcome = tostring(Record.status)
+| summarize FirstSeen = min(TimeGenerated),
+    Checked = maxif(TimeGenerated, isnotempty(Check)),
+    Requested = maxif(TimeGenerated, Check in ("renewal-requested", "renewal-queued")),
+    Pending = maxif(TimeGenerated, Check == "renewal-in-progress"),
+    Issued = maxif(TimeGenerated, tobool(Record.candidateIssued)),
+    Applied = maxif(TimeGenerated, Outcome in ("rotated", "root-observing", "root-completed", "restored"))
+| where coalesce(Checked, FirstSeen, EnvironmentCreated) <= ago(26h)
+    or (isnull(FirstSeen) and isnull(EnvironmentCreated))
+    or (Requested <= ago(45m) and (isnull(Issued) or Issued < Requested)
+        and (isnull(Applied) or Applied < Requested))
+    or (Issued <= ago(90m) and (isnull(Applied) or Applied < Issued))
+    or (Pending <= ago(90m) and (isnull(Applied) or Applied < Pending))

@@ -39,6 +39,7 @@ class Context:
         """独立した架空環境と、一配備・通知先・監視規則を用意する。"""
         subscription = "11111111-1111-1111-1111-111111111111"
         self.config = {"subscriptionId": subscription, "resourceStem": "sandbox-fixture", "location": "japaneast",
+                       "productName": "fixture", "environmentName": "sandbox",
                        "documentIntelligenceLocation": "japaneast",
                        "foundryLocations": dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "japaneast"),
                        "resourceGroupNames": {k: "rg-fixture-" + k for k in ("svc", "monitor", "nw")},
@@ -56,6 +57,8 @@ class Context:
                       "storage": {key: {"id": self.scope("monitor") + "/providers/Microsoft.Storage/storageAccounts/" + name}
                                    for key, name in (("collectPlatform", "fixtureplatform"),
                                                      ("collectDocumentIntelligence", "fixturedocintelligence"))}}
+        monitor_tags = {"azd-product": "fixture", "azd-env-name": "sandbox", "module": "monitor",
+                        "deployment": "bicep", "keep": "value"}
         self.resources = {
             self.foundry: {"id": self.foundry, "type": "Microsoft.CognitiveServices/accounts", "location": "japaneast",
                            "properties": {"provisioningState": "Succeeded"}},
@@ -65,21 +68,25 @@ class Context:
                     "versionUpgradeOption": "NoAutoUpgrade", "raiPolicyName": "preserved-rai",
                     "spilloverDeploymentName": "preserved-spillover", "currentCapacity": 1,
                     "dynamicThrottlingEnabled": False, "provisioningState": "Succeeded"}},
-            self.group: {"id": self.group, "type": "Microsoft.Insights/actionGroups", "location": "global", "tags": {"keep": "value"},
-                "properties": {"enabled": True, "groupShortName": "fixture", "emailReceivers": [
+            self.group: {"id": self.group, "type": "Microsoft.Insights/actionGroups", "location": "global", "tags": monitor_tags.copy(),
+                "properties": {"enabled": True, "groupShortName": "ops", "emailReceivers": [
                     {"name": "operator-0", "emailAddress": "old@example.com", "useCommonAlertSchema": True, "status": "Enabled"}],
                     "webhookReceivers": [{"name": "existing", "serviceUri": "https://notify.example.com/hook?sig=dummy"}]}},
         }
         for target, kind, scope in ((self.log, "scheduledQueryRules", monitoring._expected_scope(self, "appi-ingestion-high")),
                                     (self.metric, "metricAlerts", self.apim)):
             self.resources[target] = {"id": target, "type": "Microsoft.Insights/" + kind,
-                "location": "japaneast", "tags": {"keep": "value"}, "etag": '"first"',
+                "location": "japaneast", "tags": monitor_tags.copy(), "etag": '"first"',
                 "properties": {"scopes": [scope], "enabled": True, "severity": 3, "evaluationFrequency": "PT5M",
                     "criteria": {"allOf": [{"threshold": 80, "operator": "GreaterThan",
-                        **({"query": "AppRequests | summarize count()", "timeAggregation": "Count"} if kind == "scheduledQueryRules"
-                           else {"name": "capacity", "criterionType": "StaticThresholdCriterion", "metricName": "Capacity"})}]},
+                        **({"query": "AppRequests | summarize IngestedGB = sum(_BilledSize)",
+                            "metricMeasureColumn": "IngestedGB", "timeAggregation": "Maximum"}
+                           if kind == "scheduledQueryRules"
+                           else {"name": "apim-capacity-high", "criterionType": "StaticThresholdCriterion",
+                                 "timeAggregation": "Average", "metricName": "Capacity"})}]},
                     "actions": {"actionGroups": [self.group]} if kind == "scheduledQueryRules" else [{"actionGroupId": self.group}]}}
         self.resources[self.log].update(kind="LogAlert", identity={"type": "SystemAssigned", "principalId": "fake"})
+        self.resources[self.log]["properties"]["displayName"] = "appi-ingestion-high"
         self.calls, self.records, self.reads = [], [], {}
         self.get_hook = self.write_hook = None
         self.headers = None
@@ -137,8 +144,8 @@ class Context:
                     continue
                 for item in receivers:
                     if isinstance(item, dict):
-                        previous = next((r for r in old["properties"].get(channel, []) if r.get("name") == item.get("name")
-                                         and {k: v for k, v in r.items() if k != "status"} == item), {})
+                        key = "emailAddress" if channel == "emailReceivers" else "name"
+                        previous = next((r for r in old["properties"].get(channel, []) if r.get(key) == item.get(key)), {})
                         if "status" in previous:
                             item["status"] = previous["status"]
         if target == self.deployment:
@@ -470,78 +477,58 @@ class ModelTests(unittest.TestCase):
 class MonitoringTests(unittest.TestCase):
     """通知先と単一条件だけの変更・競合停止・通知非送信を確認する。"""
 
-    def test_custom_mail_uses_chapter_08_for_all_recipient_changes(self):
-        for group in ("ops", "cert"):
-            for phase in ("prepare", "link", "live"):
-                with self.subTest(group=group, phase=phase):
-                    context = Context()
-                    context.config["monitoring"]["notificationSettings"] = {"phase": phase}
-                    with self.assertRaisesRegex(OperationError, "第08章"):
-                        monitoring.operate(context, "recipients", action_group=group)
-                    output = io.StringIO()
-                    with patch.object(monitoring.OperationContext, "load", return_value=context), patch("sys.stderr", output):
-                        self.assertEqual(monitoring.main(["--config", "fixture.json", "--action", "recipients",
-                                                          "--action-group", group, "--execute"]), 1)
-                    self.assertIn("第08章", output.getvalue())
-                    self.assertNotIn("example.com", output.getvalue())
-                    self.assertFalse(context.calls)
+    def test_recipient_changes_only_target_the_owned_operations_group(self):
+        for case in ("other", "short-name", "location", "disabled", "unknown-state", "missing-tags",
+                     "azd-env-name", "azd-product", "module", "deployment"):
+            with self.subTest(case=case):
+                context = Context()
+                value = context.resources[context.group]
+                if case == "short-name":
+                    value["properties"]["groupShortName"] = "unrelated"
+                elif case == "location":
+                    value["location"] = "japaneast"
+                elif case in ("disabled", "unknown-state"):
+                    value["properties"]["enabled"] = False if case == "disabled" else None
+                elif case == "missing-tags":
+                    del value["tags"]
+                elif case != "other":
+                    value["tags"][case] = "unrelated"
+                with self.assertRaises(OperationError):
+                    monitoring.operate(context, "recipients", action_group="unrelated" if case == "other" else "ops",
+                                       execute=True)
+                self.assertFalse(context.mutations())
 
-    def test_custom_mail_threshold_requires_owned_definition_and_empty_actions(self):
+    def test_threshold_requires_owned_definition_and_operations_route(self):
         for kind, rule in (("metric", "apim-capacity-high"), ("log", "appi-ingestion-high")):
-            for case in ("verified", "foreign", "scope", "name", "condition", "routed", "unknown-route"):
+            for case in ("foreign", "scope", "name", "condition", "operator", "aggregation",
+                         "missing-route", "other-route", "extra-route", "empty"):
                 with self.subTest(kind=kind, case=case):
                     context = Context()
-                    context.config.update(productName="fixture", environmentName="sandbox")
-                    context.config["monitoring"]["notificationSettings"] = {"phase": "live"}
-                    target = getattr(context, kind)
-                    value = context.resources[target]
-                    value["tags"] = {"azd-product": "fixture", "azd-env-name": "sandbox", "module": "monitor"}
+                    value = context.resources[getattr(context, kind)]
                     props = value["properties"]
                     item = props["criteria"]["allOf"][0]
-                    if kind == "metric":
-                        item.update(name=rule, metricName="Capacity")
-                        actions = []
-                    else:
-                        props.update(displayName=rule)
-                        item.update(query="AppRequests | summarize IngestedGB = sum(_BilledSize)")
-                        actions = {"actionGroups": []}
-                    if case != "routed":
-                        props["actions"] = actions
-                    if case == "unknown-route":
-                        props.pop("actions")
                     if case == "foreign":
                         value["tags"]["azd-env-name"] = "other"
-                    if case == "scope":
+                    elif case == "scope":
                         props["scopes"] = [context.foundry]
-                    if case == "name":
+                    elif case == "name":
                         item["name"] = props["displayName"] = "other"
-                    if case == "condition":
+                    elif case == "condition":
                         item["metricName"] = item["query"] = "other"
-                    if case != "verified":
-                        with self.assertRaises(OperationError):
-                            monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
-                        self.assertFalse(context.mutations())
-                        continue
-                    result = monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
-                    self.assertEqual(result["status"], "applied")
-                    write, = context.mutations()
-                    self.assertEqual(write[:2], ("PATCH", target))
-                    self.assertEqual(set(write[3]["properties"]), {"criteria"})
-                    self.assertEqual(context.resources[target]["properties"]["actions"], actions)
-
-    def test_standard_mail_update_requires_active_group(self):
-        """実際のグループが無効、または有効と確認できない場合は宛先を更新しない。"""
-        for group in ("ops", "cert"):
-            for enabled in (False, None):
-                with self.subTest(group=group, enabled=enabled):
-                    context = Context()
-                    target = context.group.removesuffix("-ops") + "-" + group
-                    value = copy.deepcopy(context.resources[context.group])
-                    value["id"] = target
-                    value["properties"]["enabled"] = enabled
-                    context.resources[target] = value
-                    with self.assertRaisesRegex(OperationError, "must be active"):
-                        monitoring.operate(context, "recipients", action_group=group, execute=True)
+                    elif case == "operator":
+                        item["operator"] = "LessThan"
+                    elif case == "aggregation":
+                        item["timeAggregation"] = "Count"
+                    elif case == "missing-route":
+                        del props["actions"]
+                    else:
+                        routes = [] if case == "empty" else [context.group + "-other"]
+                        if case == "extra-route":
+                            routes.append(context.group)
+                        props["actions"] = ([{"actionGroupId": group} for group in routes] if kind == "metric"
+                                            else {"actionGroups": routes})
+                    with self.assertRaises(OperationError):
+                        monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
                     self.assertFalse(context.mutations())
 
     def test_threshold_update_preserves_disabled_action_group(self):
@@ -587,36 +574,60 @@ class MonitoringTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_SENTINEL", json.dumps(context.records))
         self.assertFalse(result["notificationTestSent"])
 
-    def test_existing_recipient_name_and_schema_are_preserved(self):
-        """既存宛先を保持する場合、その受信者名と通知形式を変更しない。"""
+    def test_email_names_and_schema_follow_array_order_on_reapply(self):
+        """既存宛先の順序が変わってもBicepの生成名と共通形式を使う。"""
         context = Context()
-        context.config["monitoring"]["operatorEmailAddresses"].append("old@example.com")
-        context.resources[context.group]["properties"]["emailReceivers"][0].update(name="existing-name", useCommonAlertSchema=False)
-        monitoring.operate(context, "recipients", execute=True)
-        values = context.resources[context.group]["properties"]["emailReceivers"]
-        self.assertEqual(values[1], {"name": "existing-name", "emailAddress": "old@example.com", "useCommonAlertSchema": False, "status": "Enabled"})
+        props = context.resources[context.group]["properties"]
+        retained = props["emailReceivers"][0]
+        retained.update(name="existing-name", useCommonAlertSchema=False)
+        addresses = context.config["monitoring"]["operatorEmailAddresses"]
+        addresses.append(retained["emailAddress"])
+        result = monitoring.operate(context, "recipients", action_group="ops", execute=True)
+        self.assertEqual(result["expected"], [
+            {"name": f"operator-{i}", "emailAddress": address, "useCommonAlertSchema": True}
+            for i, address in enumerate(addresses)
+        ])
+        self.assertEqual(context.resources[context.group]["properties"]["emailReceivers"][1]["status"], "Enabled")
+        self.assertEqual(monitoring.operate(context, "recipients", execute=True)["status"], "unchanged")
+        self.assertEqual(len(context.mutations()), 1)
 
-    def test_certificate_recipient_update_targets_only_certificate_action_group(self):
+    def test_other_channel_name_conflict_blocks_email_update(self):
         context = Context()
-        operations_group = copy.deepcopy(context.resources[context.group])
-        certificate_group = context.group.removesuffix("-ops") + "-cert"
-        context.resources[certificate_group] = {**copy.deepcopy(operations_group), "id": certificate_group,
-                                               "name": certificate_group.rsplit("/", 1)[-1]}
-        result = monitoring.operate(context, "recipients", action_group="cert", execute=True)
-        self.assertEqual(result["status"], "applied")
-        self.assertEqual([write[1] for write in context.mutations()], [certificate_group])
-        self.assertEqual(context.resources[context.group], operations_group)
-        self.assertFalse(result["notificationTestSent"])
+        context.resources[context.group]["properties"]["webhookReceivers"][0]["name"] = "Operator-0"
+        with self.assertRaises(OperationError):
+            monitoring.operate(context, "recipients", execute=True)
+        self.assertFalse(context.mutations())
+
+    def test_disabled_recipient_is_not_renamed(self):
+        context = Context()
+        receiver = context.resources[context.group]["properties"]["emailReceivers"][0]
+        receiver["status"] = "Disabled"
+        context.config["monitoring"]["operatorEmailAddresses"].append(receiver["emailAddress"])
+        with self.assertRaises(OperationError):
+            monitoring.operate(context, "recipients", execute=True)
+        self.assertFalse(context.mutations())
 
     def test_unchanged_disabled_receiver_is_not_silently_reenabled(self):
         """既存受信者の購読解除状態が変わったら、更新完了とは記録しない。"""
         context = Context()
-        context.config["monitoring"]["operatorEmailAddresses"].append("old@example.com")
-        context.resources[context.group]["properties"]["emailReceivers"][0]["status"] = "Disabled"
-        context.write_hook = lambda c, t: c.resources[t]["properties"]["emailReceivers"][1].update(status="Enabled")
+        receiver = context.resources[context.group]["properties"]["emailReceivers"][0]
+        receiver["status"] = "Disabled"
+        context.config["monitoring"]["operatorEmailAddresses"].insert(0, receiver["emailAddress"])
+        context.write_hook = lambda c, t: c.resources[t]["properties"]["emailReceivers"][0].update(status="Enabled")
         with self.assertRaises(OperationError):
             monitoring.operate(context, "recipients", execute=True)
         self.assertEqual(len(context.mutations()), 1)
+
+    def test_email_update_reuses_the_foundation_input_constraints(self):
+        address = "ops@example.com"
+        for addresses in ([], ["not-an-address"], [address, address.upper()],
+                          ["x" * 53 + "@example.com"], [f"ops-{i}@example.com" for i in range(51)]):
+            with self.subTest(count=len(addresses)):
+                context = Context()
+                context.config["monitoring"]["operatorEmailAddresses"] = addresses
+                with self.assertRaises(OperationError):
+                    monitoring.operate(context, "recipients", execute=True)
+                self.assertFalse(context.mutations())
 
     def test_static_log_and_metric_thresholds_patch_only_criteria(self):
         """数値・ログの双方で、scopeやアクションを変えずcriteriaだけを送る。"""
@@ -626,14 +637,17 @@ class MonitoringTests(unittest.TestCase):
                                       ("metric", "audit-document-intelligence-blob-availability", "collectDocumentIntelligence")):
             with self.subTest(rule=rule):
                 context = Context()
+                target = getattr(context, kind)
                 if collector:
                     target = context.metric.replace("apim-capacity-high", rule)
                     alert = copy.deepcopy(context.resources[context.metric])
                     alert["id"] = target
                     alert["properties"]["scopes"] = [context.state["storage"][collector]["id"] + "/blobServices/default"]
-                    alert["properties"]["criteria"]["allOf"][0]["metricName"] = "Availability"
+                    alert["properties"]["criteria"]["allOf"][0].update(name=rule, metricName="Availability", operator="LessThan")
                     context.resources[target] = alert
+                previous_actions = copy.deepcopy(context.resources[target]["properties"]["actions"])
                 result = monitoring.operate(context, "threshold", rule_kind=kind, rule=rule, threshold=90, execute=True)
+                self.assertEqual(context.resources[target]["properties"]["actions"], previous_actions)
                 write = context.mutations()[0]
                 self.assertEqual(write[0], "PATCH")
                 self.assertEqual(set(write[3]["properties"]), {"criteria"})
@@ -657,7 +671,7 @@ class MonitoringTests(unittest.TestCase):
                 alert = copy.deepcopy(context.resources[context.metric])
                 alert["id"] = target
                 alert["properties"]["scopes"] = [account + "/blobServices/default"]
-                alert["properties"]["criteria"]["allOf"][0]["metricName"] = "Availability"
+                alert["properties"]["criteria"]["allOf"][0].update(name=rule, metricName="Availability", operator="LessThan")
                 context.resources[target] = alert
                 if case == "unknown-region":
                     rule = "audit-foundry-audio-westus2-blob-availability"
@@ -763,7 +777,7 @@ class MonitoringTests(unittest.TestCase):
         """CLIのexecuteは共通ロックを使い、実値や外部本文を表示しない。"""
         context = Context()
         for module, argv in ((model, ["--config", "fixture.json", "--name", "fixture-model", "--intent", "update", "--execute"]),
-                             (monitoring, ["--config", "fixture.json", "--action", "recipients", "--execute"])):
+                             (monitoring, ["--config", "fixture.json", "--action", "recipients", "--action-group", "ops", "--execute"])):
             output = io.StringIO()
             with patch.object(module.OperationContext, "load", return_value=context), patch("sys.stdout", output):
                 self.assertEqual(module.main(argv), 0)

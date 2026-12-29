@@ -24,7 +24,6 @@ param probeTarget object = {}
 param rehearsal object = {}
 param rootRotationEnabled bool = false
 param gatewayWafPolicyNames string[] = []
-param existingAlertRoutes string[] = []
 
 var isBootstrap = phase == 'bootstrap'
 var rotateRoot = !isBootstrap && rootRotationEnabled
@@ -369,11 +368,7 @@ resource scheduledJobs 'Microsoft.App/jobs@2025-01-01' = [for (kind, index) in w
 }]
 
 var workspaceIdParts = split(logAnalyticsResourceId, '/')
-resource caAlertIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
-  name: 'id-${resourceStem}-ca-alert'
-  scope: resourceGroup(idResourceGroup)
-}
-// 定期ジョブと一緒に判定用規則を配備する。メールは第08章の専用ジョブだけが送信する。
+// CA の定期処理に合わせて監視グループにアラートを配備します。
 module monitor './monitoring.bicep' = if (!isBootstrap) {
   name: '${resourceStem}-firewall-ca-monitor'
   scope: resourceGroup(workspaceIdParts[2], workspaceIdParts[4])
@@ -382,9 +377,9 @@ module monitor './monitoring.bicep' = if (!isBootstrap) {
     resourceStem: resourceStem
     ownershipTags: union(ownershipTags, { module: 'monitor' })
     workspaceName: last(workspaceIdParts)
-    notificationIdentityId: caAlertIdentity.id
-    existingAlertRoutes: existingAlertRoutes
     environmentResourceId: environment.id
+    // 再配備で初回確認の猶予を延長しない。作成時刻は実行環境から取得する。
+    environmentCreatedAt: environment.?systemData.?createdAt ?? ''
     scheduledJobNames: toObject(workerKinds, kind => kind, kind => caJobName(resourceStem, kind))
   }
 }

@@ -80,42 +80,13 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ルート CA の自動更新も導入する環境だけ、[対応イメージの登録と権限の確認](../operations/secrets-and-certificates.md#ルート-ca-の自動更新を有効にする前に)を済ませてから `true` を指定します。対応版の登録がない状態で `true` にすると、配備は停止します。入力検査の成功だけでは有効化を確認できません。
 
-### 日本語の監視メールの構築入力を設定する
+### Azure Monitorの通知先を設定する
 
-新規構築では日本語の監視通知を準備します。`monitoring.operatorEmailAddresses` に、受信に合意した宛先を設定します。先頭の宛先がTo、2件目以降がBccです。[宛先の入力条件](../reference/configuration/parameters.md#notification-addresses)に従い、ToとBccの合計を50件以下にします。証明書日報や通知ジョブの死活監視を含め、日本語メールの宛先は共通です。
+[宛先の入力条件](../reference/configuration/parameters.md#notification-addresses)に従い、`monitoring.operatorEmailAddresses` に受信に合意したメールアドレスを1〜50件設定します。すべて同じアクショングループのメール受信者になります。アドレスの順序による役割の違いはありません。
 
-**新規構築**では `monitoring.notificationSettings` の3項目を確認します。`phase` は初期値の `prepare` のままにし、`dataLocation` は両サービス共通の保管地域に設定します。`domainName` の[架空例](../reference/configuration/parameters.md#通知用の公開例)を第02章で決めた送信ドメインに置き換えます。通知用の2つのサービス名は[Bicepが自動生成](../reference/configuration/parameters.md#通知用のサービス名)するため、入力は不要です。
-
-**`monitoring.notificationSettings` を指定する場合は、全段階で `network.subnetPrefixes.mail` が必須です。** 3つの公開ひな型はいずれも送信専用の `NotificationSenderSubnet` に `/27` を明示しています。新規の場合はVNet内で他のサブネットと重複しない `/27` を指定します。通知設定のない既存環境では `mail` も省略します。
-
-**既存環境を移行する場合**は、通知用資源の作成状況を先に確認します。準備コマンドは既存のparamsを上書きしません。
-
-- 通知用資源が未作成なら、旧設定の `monitoring.japaneseNotificationsEnabled` と `notificationSettings` 内の `emailServiceName`、`communicationServiceName` が残っていれば削除し、上記3項目と `network.subnetPrefixes.mail` を設定します。`monitoring.notificationSettings` を省略した既存環境では、再配備しても通知用資源を追加しません。
-- 手動で命名した通知用資源がある場合、自動生成名への移行は行われません。送信ドメインの重複登録を防ぐため、既存の名前とリンク先を確認し、移行方法を決めてから入力を変更します。
-- 専用ACSにリンク済みで、これから定期配信を開始する場合は、`phase` を `link` のままにし、[既存環境の送信経路を確認](#notification-existing-network)します。
-
-| 項目 | 設定する値 |
-| --- | --- |
-| `phase` | `prepare` で送信ドメインを作成し、[第07章](07-notification-dns.md)でDNSを検証する。[第08章](08-notification-delivery.md)で `link` により専用ACSに接続し、`live` の個別配備1回で日本語の定期配信を開始して既存の標準メール経路を解除する |
-| `dataLocation` | 両サービスで共通のデータ保管地域 |
-| `domainName` | [第02章](02-public-dns.md)で決めた送信専用のサブドメイン。架空の例は `alerts.example.com` |
-| `imageDigest` | 旧設定との互換用。省略可。指定時は形式だけを検査する。[第08章](08-notification-delivery.md#notification-image)で資材に固定した版を使うため、新規入力は不要 |
-
-送信名は `senderUsername` を省略すると `DoNotReply` になります。日本語の監視メールはHTML版とテキスト版の両方に対応し、件名とサマリーには `productName` と `environmentName` を表示します。
+[第05章](05-build-infra.md#notification-foundation)の配備中にメールアドレスの確認依頼やアラートが届く場合があります。配備前に宛先と担当者を再確認します。
 
 公開ひな型3種では[共通設定](../../infra/config/capacity/azure-monitor.json)で `monitoring.enableLogAlerts=true` が適用されます。params への追記は不要です。
-
-既存の基盤でログ監視が無効な場合は、ログ監視を有効にして[第05章の基盤更新](05-build-infra.md#notification-foundation)を行います。[第08章](08-notification-delivery.md)で `live` に変更する前に、`state/latest.json` の `outputs.ingressMonitoringPlan.enableLogAlerts` が `true` であることを確認します。
-
-<a id="notification-existing-network"></a>
-
-### 既存環境の送信経路を確認する
-
-1. AzureでVNetの全アドレス空間と既存の全サブネットの名前・アドレス範囲を確認し、保護された入力と照合します。入力で省略していた自動割り当て分も確認します。
-2. `NotificationSenderSubnet` が既にあれば、同じ `/27` を `network.subnetPrefixes.mail` に固定します。ない場合だけVNet内の未使用の `/27` を指定します。[第05章の入力検査](05-build-infra.md)で、既存のアドレスがすべてAzureの現状と一致することを確認します。新規用の空きがない、または既存の割り当てが変わる場合は、配備を止めてIP計画を確認します。
-3. 専用ACSにリンク済みで定期配信前なら `phase` は `link` を維持します。送信経路や基盤の引き渡し情報 `notificationPlan` が不足していれば、[第05章の既存環境の更新](05-build-infra.md#notification-foundation)に進みます。検証済みのDNS、リンク、取り込み済みの同じイメージは照合して再利用します。既に送信ジョブがある場合は、稼働中の段階を維持します。
-
-各段階で入力を変更したら、次節の検査を実行します。
 
 ## 4-3. ローカルで設定を検査する
 
@@ -129,8 +100,7 @@ python3 -B scripts/deployment/helpers/configuration.py validate --config "$DEPLO
 
 - 導入先ID・公開名・IP計画・連絡先・DNS用ID・ACME検証専用ゾーン・チャレンジ用CNAMEの宛先・SQL管理者グループを保護paramsに設定した。
 - 初回生成済みAPIM IDが6文字で、未解決マーカーが残っていない。
-- 新規構築では送信ドメインと保管地域を確認し、`phase` が `prepare` であることを確認した。
-- 通知設定を使う場合は `network.subnetPrefixes.mail` に送信専用の `/27` を明示し、既存のアドレス範囲が変わらないことを確認した。
+- `monitoring.operatorEmailAddresses` の全件を照合し、受信担当者と配備予定を共有した。
 - 標準configと容量を確認し、ローカルの設定検査が成功した。
 
 次：[05. 基盤を構築する](05-build-infra.md)

@@ -1,6 +1,6 @@
 # 06. 基盤の構築結果を確認する
 
-前：[05. 共用基盤の構築](05-build-infra.md) · [README](../../README.md#新規クローンから構築する) · 次：[07. 送信ドメインのDNS検証](07-notification-dns.md)
+前：[05. 共用基盤の構築](05-build-infra.md) · [README](../../README.md#新規クローンから構築する) · 次：[07. 監視の通知先を確認する](07-notification-recipients.md)
 
 [第05章で実行した `azd up`](05-build-infra.md#foundation-deployment) の終了コードと配備結果を確認します。エラーや中断があれば、[失敗した場合](#失敗した場合)の手順で状態を確認してから再開します。
 
@@ -13,17 +13,15 @@
 3. `state/latest.json` の `outputs.gatewayFoundation.graphOboIdentity`、`outputs.gatewayFoundation.credentialOidcIdentity`、`outputs.portal.authIdentity` にある `id`（Resource ID）、`clientId`、`principalId` を、共通テナントの対応するユーザー割り当てマネージドIDと照合します。
 4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](17-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. 初回はPortal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。既にPortalを配備した環境では、更新前のイメージが維持されていることを確認します。
-6. Azure Monitorで対象の監視規則が配備されたことを確認します。新規構築では規則からの標準メール送信先がないこと、既存環境では更新前に記録した通知経路と計画どおりの差分であることを照合します。
+6. Azure Monitorで対象の監視規則が有効で、通知先にこの環境の `ag-<stem>-ops` が設定されていることを確認します。
 7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/06/` に記録します。
 8. Azure ポータルで対象 VNet の **サブネット** を開き、作成された名前と CIDR を[第05章の入力検査](05-build-infra.md#5-1-実行フォルダと入力を確認する)の `subnets` 出力と照合します。
 
-### 通知用ネットワークと引き渡しを確認する
+### Azure Monitorの監視規則を照合する
 
-通知を利用する環境では、第05章で作成した次の項目を照合します。
+Azureポータルの **モニター** → **アラート** → **アラート ルール** で、この環境の監視対象、条件、有効状態、通知先を確認します。アクショングループの名前だけで判断せず、対象のサブスクリプションと `rg-<stem>-monitor` を照合します。
 
-1. `state/latest.json` の `outputs.notificationPlan` にある `mailPrefix` が第04章で指定した `network.subnetPrefixes.mail` の `/27` と一致し、`senderSubnetId` が同じ VNet の `NotificationSenderSubnet` を指していること。
-2. 送信サブネットが Container Apps 環境に委任され、専用 NSG と経路表、Firewall 経由の既定経路、ACR と通知用ストレージへの Private Endpoint 通信、診断設定が構築されていること。既存環境では他のサブネットの範囲と接続先が変わっていないこと。
-3. ネットワークの監視対象に専用 NSG と経路表が含まれること。第08章でリンク済みの専用 ACS への HTTPS 許可を追加します。初回のこの段階では送信環境と通知ジョブは未作成です。
+ログ検索アラートは、対象のLog Analyticsワークスペース、評価するクエリ、必要な読み取り権限、評価エラーの有無も確認します。初回の評価待ちと異常なしを区別します。 [監視内容と運用](../operations/azure-monitor.md)
 
 ### Public IP の診断設定を確認する
 
@@ -99,14 +97,14 @@ python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_
 | --- | --- | --- |
 | 管理 VM | 承認済み経路での実接続と経路外からの拒否を個別に確認。Bastion 使用時は対象の監査ログも照合 | NSG の設定確認だけでは実接続に合格を付けない。本人の次回接続時に照合する |
 | Firewall CA の自動更新を有効にした場合 | 定期配備の成功、`rootRotationActive` と3ジョブのイメージ・自動更新設定・実行予定の一致 | 設定が一致しない場合は配備内容を確認。初回の日次実行は[運用手順](../operations/secrets-and-certificates.md#firewall-ca-daily-check)に引き継ぐ |
-| 初回の通知基盤 | 共用ネットワーク、監視規則と `notificationPlan` の照合 | 不一致を解消してから第07章以降に進む。発報・受信は[全アラート試験](../testing/notification-alerts.md)で別途確認する |
+| 監視と通知 | 監視規則、対象とアクショングループの対応を照合 | [第07章](07-notification-recipients.md)で宛先、[第08章](08-notification-test.md)で受信を確認。各規則の評価は[監視の受入試験](../testing/notification-alerts.md)で確認する |
 
 ## 配備記録を次の工程へ引き継ぐ
 
 `azd up` の初回実行と再実行では、Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権などの共用基盤を管理します。第13章の配備端末準備に続く第14章で、同じ環境の最新の `state/latest.json` を使ってモデルを個別配備します。 [第14章のFoundryモデル配備](14-deploy-foundry.md)
 
-初回構築では[第07章](07-notification-dns.md)で送信ドメインのDNSを検証し、[第08章](08-notification-delivery.md)で日本語の定期配信の開始と標準メール経路の解除を確認してから、[第09章のAPIアプリ登録](09-entra-api.md)へ進みます。第08章の個別配備は基盤の `state/latest.json` を参照し、通知の記録を `state/operations/` に分けて保存します。基盤の記録は第05章で作成したものを使います。
+[第07章](07-notification-recipients.md)で通知先を照合し、[第08章](08-notification-test.md)で標準メールの受信を確認します。受信確認の保留中も[第09章のAPIアプリ登録](09-entra-api.md)へ進めます。基盤の配備記録には第05章で作成した `state/latest.json` を使います。
 
 既存環境で監視通知やFirewall CAを更新した場合は、再配備前に保存した認証用ID、フェデレーション資格情報、Web戻り先を再照合します。一致していれば、第09〜12章のアプリ登録・資格情報の設定をやり直す必要はありません。不一致がある場合は、設定を上書きせず、参照している環境とIDの変更有無を確認します。
 
-次：[07. 送信ドメインのDNS検証](07-notification-dns.md)
+次：[07. 監視の通知先を確認する](07-notification-recipients.md)

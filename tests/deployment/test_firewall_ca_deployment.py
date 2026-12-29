@@ -287,7 +287,6 @@ class DeploymentOutputsTests(unittest.TestCase):
                                  ("phase", "bootstrap"), ("firewallResourceId", "other"),
                                  ("ownershipTags", {}), ("appGatewayResourceId", "other"),
                                  ("gatewayWafPolicyNames", []), ("workerImage", "other"),
-                                 ("existingAlertRoutes", ["la-fixture-firewall-ca-execution"]),
                                  ("probeTarget", {}), ("caTrust", {"auditEnabled": True})):
                 with self.subTest(field=field), patch.dict(saved, {field: {"value": value}}), self.assertRaises(DeploymentError):
                     self.ca.deploy_renewal(*args)
@@ -302,16 +301,12 @@ class DeploymentOutputsTests(unittest.TestCase):
             self.ca._import.assert_called_once()
             self.assertEqual(self.ca._deploy.call_args, call("firewall-ca-renewal", "runtime.bicep", **expected))
 
-    def test_ca_monitoring_inputs_are_independent_of_delivery_phase(self):
+    def test_ca_runtime_inputs_use_the_owned_environment(self):
         self.ca.config.update(location="example")
         with patch.object(self.ca, "_shared_arguments", return_value={}):
             expected = self.ca._runtime_inputs({}, "runtime", self.image, {})
             self.assertEqual(expected["phase"], "runtime")
             self.assertEqual(expected["ownershipTags"], self.ca.tags)
-            for phase in ("prepare", "link", "live"):
-                with self.subTest(phase=phase):
-                    self.ca.config["monitoring"] = {"notificationSettings": {"phase": phase}}
-                    self.assertEqual(self.ca._runtime_inputs({}, "runtime", self.image, {}), expected)
 
     def test_enabled_root_renewal_binds_portal_probe_to_the_owned_private_backend(self):
         self.gateway_fixture()

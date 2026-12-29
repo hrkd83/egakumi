@@ -7,7 +7,7 @@ using './main.bicep'
 var input = loadJsonContent('../${readEnvironmentVariable('EGAKUMI_ARM_PARAMETERS_FILE')}')
 
 param configuration = input.parameters.configuration.value
-param notificationSettings = input.parameters.?notificationSettings.?value ?? {}
+param monitoringContact = input.parameters.monitoringContact.value
 param phase = input.parameters.?phase.?value ?? 'core'
 param managementAdminPassword = input.parameters.?managementAdminPassword.?value ?? ''
 param firewallTlsInspection = input.parameters.?firewallTlsInspection.?value ?? {}

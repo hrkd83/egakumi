@@ -99,25 +99,15 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 
 公開ゾーンとACME検証専用ゾーンは同じDNS用Subscriptionに置きます。DNS用UAMIの作成先Subscriptionは別にできます。DNS用SubscriptionとDNS用UAMIは、証明書Jobと同じAzure基盤側テナントを使います。公開名は1-4で決め、ゾーン・委任と権限スコープは[第02章](02-public-dns.md)・[第03章](03-dns-identity.md)で照合します。
 
-### 日本語の監視メールとFirewall CAの更新に必要な準備
+### 監視の通知先とFirewall CAの更新に必要な準備
 
-新規構築では、日本語の監視通知を次の順に準備します。この章では担当者と利用条件を確認します。Azureの登録やDNSへの書き込みは行いません。
+[第05章](05-build-infra.md)でAzure Monitorのアクショングループと監視規則を作成します。運用担当者と次を確認し、[第04章](04-params.md)で受信に合意したメールアドレスを設定します。
 
-| 章 | 確認・作業 |
-| --- | --- |
-| 01 | Azure構築担当が [ACS Email](https://learn.microsoft.com/azure/communication-services/quickstarts/email/create-email-communication-resource) の新規利用可否、保管地域、料金、送信枠、`Microsoft.Communication` の登録権限を確認する。公開DNSの担当と、通知を受信する担当を決める |
-| [02](02-public-dns.md) | GatewayとPortalの共通の親ドメインで、通知専用の `alerts` とその配下に競合がないことを確認する |
-| [03](03-dns-identity.md) | ACME用のマネージドIDの権限を維持する。通知用のTXTとCNAMEを登録できる公開ゾーンの担当を確認する |
-| [04](04-params.md) | 保護された入力で送信ドメイン、保管地域、受信先、送信用の `/27` を確認し、`phase` を `prepare` にする。通知用のサービス名はBicepが生成する |
-| [05](05-build-infra.md) · [06](06-verify-infra.md) | `prepare` で送信ドメイン、送信用ネットワーク、監視規則を作成し、共用基盤と配備記録を照合する |
-| [07](07-notification-dns.md) | 公開DNSに所有権確認とSPFのTXT、DKIMのCNAME 2件を登録し、4件を検証する |
-| [08](08-notification-delivery.md) | `link` で専用ACSに接続し、イメージを準備する。`live` の個別配備1回で日本語の定期配信を開始し、本資材が管理する既存の標準メール経路を解除する |
+- リソース名や障害内容を受信してよい担当者と、[標準メールの受信試験](08-notification-test.md)を行う時間帯を決めます。通知先の指定はAzureの閲覧権限を付与しません。
+- [アクショングループ](https://learn.microsoft.com/ja-jp/azure/azure-monitor/alerts/action-groups)を保存すると、メールアドレスの確認を求められることがあります。[第07章](07-notification-recipients.md)を先に読み、配備中も確認メールに対応できるようにします。設定が有効になると、構築中も実際のアラートが届く場合があります。
+- Service Healthに対応するためアクショングループは `Global` です。地理的な境界を越えてデータが処理される可能性があるため、処理地域の要件と[Azure Monitorの利用料金](https://azure.microsoft.com/pricing/details/monitor/)を確認します。
 
-送信専用の環境を置くため、VNet内に未使用の `/27` を確保し、第04章で `network.subnetPrefixes.mail` に明示します。ACRと通知用BlobはPrivate Endpoint経由です。メール送信と結果照会には送信専用サブネットから専用ACSの1ホストへの公開HTTPS通信が必要です。通知用のEntraアプリ登録や既存のフェデレーション資格情報の変更は不要です。
-
-新規構築でメールが届き始めるのは第08章の配備後です。配備前や、送信環境・ACSが停止している間は、Azure Monitorの記録とジョブの実行状況を確認してください。各アラートの模擬発報や受信確認は[独立した試験手順](../testing/notification-alerts.md)で行います。
-
-FirewallのルートCAを自動更新する構成では、[署名・適用ジョブに追加する権限](../reference/architecture/firewall-ca-lifecycle.md#job-と権限)とAPI・Portalの確認経路を事前に確認します。適用ジョブには対象のApplication Gateway全体への書き込み権限が必要です。通知用DNSの検証とCAの自動更新は独立しています。
+FirewallのルートCAを自動更新する構成では、[署名・適用ジョブに追加する権限](../reference/architecture/firewall-ca-lifecycle.md#job-と権限)とAPI・Portalの確認経路を事前に確認します。適用ジョブには対象のApplication Gateway全体への書き込み権限が必要です。
 
 ## 1-4. 導入先の値を決める
 
@@ -176,7 +166,7 @@ $env:WORKFORCE_CONFIG = $env:DEPLOY_PARAMS_FILE
 
 初回の準備コマンドは、英小文字・数字の6文字からなる`services.apimInstanceId`をparamsへ保存します。同じコマンドで再開すると、生成済みの識別子を含む既存のparamsを保持します。
 
-3つの公開ひな型と初回生成時の設定では、`monitoring.notificationSettings.phase` は `prepare`、`network.firewallRootRotationEnabled` は `false` です。[第04章](04-params.md)で送信ドメインと `network.subnetPrefixes.mail` の架空例を導入先の値に置き換え、保管地域を確認します。既存のparamsに通知設定がなければ、移行時に手動で追記します。
+3つの公開ひな型では `network.firewallRootRotationEnabled` は `false` です。[第04章](04-params.md)で `monitoring.operatorEmailAddresses` の架空例を導入先の受信者に置き換えます。
 
 | 保存先 | 用途 |
 | --- | --- |

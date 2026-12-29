@@ -76,7 +76,6 @@ module monitoringBindings '../monitoring/monitoring-bindings.bicep' = {
     networkResourceIds: ingressMonitoringPlan.networkResourceIds
     resourceGroupIds: ingressMonitoringPlan.resourceGroupIds
     enableLogAlerts: ingressMonitoringPlan.enableLogAlerts
-    existingAlertRoutes: ingressMonitoringPlan.?existingAlertRoutes ?? []
     apimSkuName: ingressMonitoringPlan.apimSkuName
     appInsightsIngestionWarningGb: ingressMonitoringPlan.appInsightsIngestionWarningGb
     telemetryPublisherPrincipalIds: ingressMonitoringPlan.telemetryPublisherPrincipalIds

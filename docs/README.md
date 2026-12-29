@@ -4,7 +4,7 @@
 | --- | --- |
 | 空のAzure環境から構築する | [初回構築の手順一覧](../README.md#新規クローンから構築する) |
 | 共用基盤を構築・確認する | [05. 基盤構築](setup/05-build-infra.md) · [06. 構築結果の確認と再開](setup/06-verify-infra.md) |
-| 日本語の監視メールを配備・試験する | [07. 送信ドメインのDNS検証](setup/07-notification-dns.md) · [08. 日本語の監視通知の配備](setup/08-notification-delivery.md) · [全アラート試験](testing/notification-alerts.md) |
+| 監視とメール通知を確認する | [07. 監視の通知先を確認する](setup/07-notification-recipients.md) · [08. 標準メールの受信を試験する](setup/08-notification-test.md) · [監視の受入試験](testing/notification-alerts.md) · [Azure Monitorの運用](operations/azure-monitor.md) |
 | 構築・通信・認証・APIを確認する | [テストと受入](testing/README.md) |
 | 配備後に更新・保守・復旧する | [運用手順](operations/README.md) |
 | Foundryのモデルを配備・更新する | [初回の個別配備](setup/14-deploy-foundry.md) · [運用TIPS](tips/foundry-model-deployment.md) |

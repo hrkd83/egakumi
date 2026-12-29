@@ -8,11 +8,9 @@
 公開TLS用のスクリプトは既定で計画を保護記録へ保存する。内容を確認してから
 同じコマンドに`--execute`を付けて反映する。資材・ローカル検証と、実環境への反映・受入の結果を区別する。
 
-## 証明書 Job の正常通知を確認する
+## 証明書 Job の実行結果を確認する
 
-[第08章](../setup/08-notification-delivery.md)の配備後は、[日本語の監視通知](japanese-monitoring.md)で証明書の日報と異常・復旧を確認します。正常時は、日本時間9時30分以降の最初の監視で作成する日報1通に、公開TLS、中間CA、ルートCAの残日数や更新状況をまとめます。
-
-各Jobの実行後、`log-<stem>` の `ContainerAppConsoleLogs` にある `certificate-maintenance:` の結果と日報を照合します。署名・適用などの実行単位の詳細はログで確認します。未着・重複の確認は[全アラート試験](../testing/notification-alerts.md)を参照してください。
+[Azure Monitor](azure-monitor.md)は実行失敗、期限の接近、定期実行結果の未着を通知します。正常時の日報は送りません。メールの有無だけで更新の成否を判断せず、Jobの実行履歴と `log-<stem>` の `ContainerAppConsoleLogs` を照合します。公開TLSは `certificate-job:succeeded` と期限、Firewall CAは[日次実行のログ](#firewall-ca-daily-check)と発行・適用の結果を確認します。
 
 | 実行 | ログで照合する内容 |
 | --- | --- |
@@ -22,8 +20,6 @@
 | Firewall CA の適用 Job | Firewall Policy の切り替え後に検査経路とバックエンドの正常性を確認し、稼働中参照を確定した結果 |
 
 Firewall CA の署名・適用 Job は5分間隔で処理対象を確認します。対象がない回の状態もログに記録されます。公開 TLS の登録結果は Key Vault までの確認です。Application Gateway の公開 HTTPS 配信は次節で照合します。
-
-公開 TLS と Firewall CA の正常終了を個別に記録する Azure Monitor のルールは各1件です。メール送信先を外しても、[個別ログアラート](https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-simple-alert)の評価料金は発生します。
 
 ## TLS証明書を更新し、公開HTTPSまで確認する
 

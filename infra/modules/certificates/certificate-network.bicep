@@ -14,11 +14,6 @@ param storageAccountId string
 param vaultPrivateDnsZoneId string
 param blobPrivateDnsZoneId string
 param acmeIssuerHost string
-@description('通知ジョブが公開証明書を照合する Gateway と Portal の FQDN。')
-@maxLength(2)
-param notificationTlsHosts string[] = []
-@description('送信する段階でのみ、リンク済みの通知専用 ACS を所有する監視 RG を指定する。')
-param notificationMonitoringGroup string = ''
 
 module tlsVaultPe '../network/service-private-endpoint.bicep' = {
   name: '${stem}-public-tls-private-link'
@@ -49,31 +44,6 @@ var vaultCidrs = map(tlsVaultPe.outputs.privateIps, ip => '${ip}/32')
 var blobCidrs = map(blobPe.outputs.privateIps, ip => '${ip}/32')
 var regionalRegistryStorage = 'Storage.${replace(location, ' ', '')}'
 var certificateDestinations = union(vaultCidrs, blobCidrs, map(registryPrivateIps, ip => '${ip}/32'))
-
-// 稼働中の送信環境を再配備する場合は、旧規則からACS許可を外す前に新しい許可を確立する。
-module senderAcs '../network/notification-acs.bicep' = if (!empty(notificationMonitoringGroup)) {
-  name: '${stem}-notification-acs'
-  params: {
-    stem: stem
-    monitoringGroup: notificationMonitoringGroup
-    firewallPolicyName: firewallPolicyName
-    mailPrefix: subnetPrefixes.mail
-  }
-  dependsOn: [firewallRules]
-}
-
-// 既存PEのうちACRと証明書Blobだけを通知用に共有する。初回構築ではACSに依存しない。
-module senderNetwork '../network/notification-network.bicep' = if (contains(subnetPrefixes, 'mail')) {
-  name: '${stem}-notification-sender-network'
-  params: {
-    firewallPolicyName: firewallPolicyName
-    mailPrefix: subnetPrefixes.mail
-    nsgNames: nsgNames
-    registryCidrs: map(registryPrivateIps, ip => '${ip}/32')
-    blobCidrs: blobCidrs
-  }
-  dependsOn: [firewallRules, sharedRulesOnNsg, senderAcs]
-}
 
 func prefixProperties(sources array, destinations array) object => union(
   length(sources) == 1 ? { sourceAddressPrefix: sources[0] } : { sourceAddressPrefixes: sources },
@@ -154,16 +124,6 @@ resource deny 'Microsoft.Network/networkSecurityGroups/securityRules@2025-01-01'
 
 // The UDR sends every public destination through Azure Firewall. The NSG's
 // HTTPS allowance does not bypass this fixed service-tag and FQDN policy.
-var invalidHostTokens = ['*', '/', ':', '@', '?', '#', '\\', '%', ' ', '..']
-var invalidTlsHosts = filter(notificationTlsHosts, domain => empty(domain) || !contains(domain, '.') || !empty(filter(invalidHostTokens, token => contains(domain, token))))
-var notificationRules = empty(notificationTlsHosts) ? [] : [{
-  name: 'allow-notification-tls-check'
-  ruleType: 'ApplicationRule'
-  sourceAddresses: [subnetPrefixes.acme]
-  protocols: [{ protocolType: 'Https', port: 443 }]
-  targetFqdns: length(union([], notificationTlsHosts)) == 2 && empty(invalidTlsHosts) ? notificationTlsHosts : fail('Use exact Gateway and Portal hostnames.')
-  terminateTLS: false
-}]
 resource policy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = { name: firewallPolicyName }
 resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   parent: policy
@@ -190,7 +150,7 @@ resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
         priority: 200
         ruleCollectionType: 'FirewallPolicyFilterRuleCollection'
         action: { type: 'Allow' }
-        rules: concat([
+        rules: [
           {
             name: 'allow-acme-issuers'
             ruleType: 'ApplicationRule'
@@ -207,7 +167,7 @@ resource firewallRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@
             targetFqdns: ['packages.aks.azure.com', 'acs-mirror.azureedge.net', '*.identity.azure.net']
             terminateTLS: false
           }
-        ], notificationRules)
+        ]
       }
     ]
   }

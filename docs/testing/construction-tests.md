@@ -10,6 +10,7 @@
 | params | 公開例から新しい環境を作り、保存済みAPIM IDとヒモ付く名前を確認する。再実行は既存の保護ファイルを保持する。不正なID、重複サブネット、不足する入力は配備前に検出する |
 | 基盤 | `azd up` が共用基盤、Portalの初期Container App、公開TLS、Portal認証・Gateway OBO用のマネージドIDを準備する。Gateway APIとPortal本体の個別配備は後続で実施する |
 | 証明書 | 専用ACA Jobの実行結果、Key Vaultの証明書の版、公開TLSのDNSと信頼チェーンを照合する。DNS用IDの権限は[公開TLS JobのDNS権限](#公開tls-jobのdns権限)で検証する |
+| 監視と通知 | 第05章で監視規則とアクショングループを作成し、[第07章](../setup/07-notification-recipients.md)で宛先、[第08章](../setup/08-notification-test.md)で標準メールの受信を確認する。同一入力で再適用しても規則と通知先の対応が変わらない |
 | Entra登録 | 基盤構築後にegakumi-api・egakumi-portalそれぞれのフェデレーション資格情報を設定する。発行者、サブジェクト、オーディエンス、固定の戻り先、委任スコープ、同意を照合する |
 | 任意のハブ接続 | 採用時は個別配備前に経路を確認する。経路の往復、DNS転送、APIM制御プレーン、管理接続の許可元を実構成で照合する |
 | Gateway | 計画で対象環境を確認し、Gatewayを個別配備する。Broker、照合Job、資格情報DB、APIM API・Product・ポリシー・WAFを確認する |

@@ -30,7 +30,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。第05章で通知用の専用サブネットと通信経路も作成します。第06章の確認と第07章のDNS検証後、第08章で通知を個別配備します。第09〜12章でEntraアプリを登録し、第13章で管理VMを準備します。第14章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/14-deploy-foundry.md)
+**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。第05章でAzure Monitorの監視規則とメール通知先も設定します。第06章で基盤を照合し、第07〜08章で宛先の確認と標準メールの受信試験を行います。第09〜12章でEntraアプリを登録し、第13章で管理VMを準備します。第14章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/14-deploy-foundry.md)
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -40,8 +40,8 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
-| 07 | [送信ドメインのDNSを検証](docs/setup/07-notification-dns.md) | 公開DNSで所有権・SPF・DKIM 2件を登録し、4件の検証結果を確認 |
-| 08 | [日本語の監視通知を配備する](docs/setup/08-notification-delivery.md) | 検証済みの送信ドメインを専用ACSにリンクし、1回の個別配備で日本語の定期配信を開始し、既存の標準メール経路を解除。発報と受信は[全アラート試験](docs/testing/notification-alerts.md)で別途確認 |
+| 07 | [監視の通知先を確認](docs/setup/07-notification-recipients.md) | Azure Monitorのアクショングループと受信者を照合し、必要なメールアドレスの確認を完了 |
+| 08 | [標準メールの受信を試験](docs/setup/08-notification-test.md) | 承認済みの宛先にアクショングループのテスト通知を送り、受信結果を記録 |
 | 09 | [egakumi-apiを登録](docs/setup/09-entra-api.md) | `Gateway.Invoke`、v2トークン、Graph委任権限の管理者同意、OBO用資格情報を設定 |
 | 10 | [egakumi-credentialを登録](docs/setup/10-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 11 | [egakumi-portalを新規登録](docs/setup/11-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
@@ -77,9 +77,9 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 
 | 作成するRG名の形式 | 用途 |
 | --- | --- |
-| `rg-<environment>-<product>-id` | 基盤、アプリ、監査、通知が使うユーザー割り当てマネージドID |
+| `rg-<environment>-<product>-id` | 基盤、アプリ、監査が使うユーザー割り当てマネージドID |
 | `rg-<environment>-<product>-nw` | VNet、NSG、ルート、Firewall、AppGW、PE、Private DNS |
-| `rg-<environment>-<product>-monitor` | 監視、通知、監査ログの保存・索引、送信と索引の専用実行環境 |
+| `rg-<environment>-<product>-monitor` | 監視規則、通知用アクショングループ、監査ログの保存・索引と索引用の実行環境 |
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、Gateway・Portal・監査中継、証明書処理、ACR |
 | `rg-<environment>-<product>-maint` | Windows管理VM、保守と非公開ACR向けの一時ビルド環境 |
 
