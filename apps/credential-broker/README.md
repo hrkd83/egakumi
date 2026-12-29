@@ -24,13 +24,15 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。
 
-基底モデルが `model-router` の場合、配備名にかかわらず、Codex の推論レベルを `low`、`medium`（既定）、`high`、`xhigh`、`max` から選べます。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
+基底モデルが `model-router` の場合、配備名にかかわらず、Codex に `low`、`medium`（既定）、`high`、`xhigh`、`max`、`ultra` を提示します。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
 
 ### 画像入力と推論レベル
 
 上記の Astra に加え、GPT-6.2 Astra・Sol、GPT-6.1 Sol・Terra、GPT-6 Astra・Sol・Luna、GPT-5.6 Sol・Terra・Luna、GPT-5.5、Model Router にテキストと画像の入力を提示します。[Router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works) では画像を扱える転送先が必要です。
 
-この追加対象には [Foundry Responses](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) と Codex に共通する推論レベルを提示します。既定は `medium`、上限は GPT-5.5 が `xhigh`、ほかは `max` です。高速の配備条件を満たさない場合も同じです。未確認の基底モデルはテキストのみで推論候補を返しません。
+この追加対象には [Foundry Responses](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) と Codex に共通する推論レベルを提示します。既定は `medium`、API の推論値の上限は GPT-5.5 が `xhigh`、ほかは `max` です。高速の配備条件を満たさない場合も同じです。未確認の基底モデルはテキストのみで推論候補を返しません。
+
+[Ultra](https://developers.openai.com/codex/models/) は Codex がサブエージェントに作業を分担させるモードです。公開カタログに合わせて Astra、Sol、Terra に提示します。Luna は Max、GPT-5.5 は xhigh が上限です。Model Router にも独自に Ultra を提示します。合成試験では Codex が GPT-6.2 Astra と Model Router への要求で Ultra を `reasoning.effort` の `max` に変換します。転送先での推論値の扱いはモデルに依存します。Ultra の選択だけで高速処理は指定しません。
 
 ### 高速モードの判定
 

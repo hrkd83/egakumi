@@ -91,7 +91,7 @@ class CodexCatalogTests(BrokerTestCase):
         for router in (first, second):
             self.assertEqual(router["default_reasoning_level"], "medium")
             self.assertEqual([level["effort"] for level in router["supported_reasoning_levels"]],
-                             ["low", "medium", "high", "xhigh", "max"])
+                             ["low", "medium", "high", "xhigh", "max", "ultra"])
             self.assertEqual(router["tool_mode"], "code_mode_only")
             self.assertFalse(router.get("use_responses_lite"))
             self.assertEqual(router["input_modalities"], ["text", "image"])
