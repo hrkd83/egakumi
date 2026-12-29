@@ -27,18 +27,12 @@ def _version(value: str) -> tuple[int, ...]:
 
 
 # OpenAI Codex, Copyright 2025 OpenAI (Apache-2.0).
-# rust-v0.178.0-alpha.5 の models-manager/models.json 由来の動作設定。
-# 掲載元は配備時の一覧だけとし、基底モデルが一致した場合にのみ使う。
-_ASTRA, = json.loads(Path(__file__).with_name("codex_models.json").read_text(encoding="utf-8"))["models"]
-
-# Ultra は Codex の並列作業モード。6.3 Astra は同梱プロファイルを使う。
-# Router は独自の配備先で、Codex が max に変換して送ることを結合試験で確認する。
-_ULTRA_MODELS = {
-    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-    "gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "model-router",
+# 出典と更新手順は README の「Codex のモデルカタログ」を参照。
+_MIN_CLIENT = "0.177.0"
+_PROFILES = {
+    model["slug"].casefold(): model
+    for model in json.loads(Path(__file__).with_name("codex_models.json").read_text(encoding="utf-8"))["models"]
 }
-_MAX_EFFORT_MODELS = _ULTRA_MODELS | {"gpt-6-luna", "gpt-5.6-luna"}
-_IMAGE_MODELS = _MAX_EFFORT_MODELS | {"gpt-5.5"}
 
 # 一覧の採否には使わない。Codex が Fast を提供し、Foundry の Priority processing にも
 # 掲載された基底モデルと版だけ、配備条件を照合する。出典は README の「Codex のモデルカタログ」。
@@ -110,7 +104,7 @@ def _generic_model(name: str) -> dict:
     # truncation_policy はツール結果の切り詰め用。Foundry の出力上限とは独立。
     return {
         "display_name": name,
-        "minimal_client_version": "0.177.0",
+        "minimal_client_version": _MIN_CLIENT,
         "visibility": "list",
         "supported_in_api": True,
         "model_messages": {"instructions_template": "You are a coding assistant. Follow the workspace instructions."},
@@ -130,41 +124,67 @@ def _generic_model(name: str) -> dict:
     }
 
 
+def _router_model(name: str) -> dict:
+    # Foundry 独自の転送先。none や関数の最上位の anyOf を受け付けないモデルがある。
+    model = _generic_model(name)
+    model.update(
+        tool_mode="code_mode_only",
+        input_modalities=["text", "image"],
+        default_reasoning_level="medium",
+        supported_reasoning_levels=[
+            {"effort": "low", "description": "Lighter reasoning"},
+            {"effort": "medium", "description": "Balanced reasoning"},
+            {"effort": "high", "description": "Deeper reasoning"},
+            {"effort": "xhigh", "description": "Extra high reasoning"},
+            {"effort": "max", "description": "Maximum reasoning"},
+            {"effort": "ultra", "description": "Maximum reasoning with automatic task delegation"},
+        ],
+    )
+    return model
+
+
+def _deployment_model(item: dict) -> dict | None:
+    name = item["name"]
+    base = item["model"].casefold()
+    if base == "model-router":
+        return _router_model(name)
+    profile = _PROFILES.get(base)
+    if profile is None:
+        return _generic_model(name)
+    if profile["visibility"] != "list" or not profile["supported_in_api"]:
+        return None
+
+    # 同じ基底モデルの別配備に変更を持ち越さない。経路・料金・移行先は Gateway が決める。
+    model = deepcopy(profile)
+    model.update(prefer_websockets=False, default_service_tier=None, upgrade=None, availability_nux=None)
+    if _version(model["minimal_client_version"]) < _version(_MIN_CLIENT):
+        model["minimal_client_version"] = _MIN_CLIENT
+    if (_supports_fast(item, base) and "fast" in profile["additional_speed_tiers"]
+            and any(tier["id"] == "priority" for tier in profile["service_tiers"])):
+        model["service_tiers"] = [{
+            "id": "priority", "name": "Fast", "description": "Foundry priority processing. May cost more."
+        }]
+        model["additional_speed_tiers"] = ["fast"]
+    else:
+        model["service_tiers"] = []
+        model["additional_speed_tiers"] = []
+    return model
+
+
 def models_response(client_version: str) -> dict:
     """配備側で確認した順序を保ち、対象クライアント向けの ModelsResponse を返す。"""
     version = _version(client_version)
     models = []
-    for priority, item in enumerate(_deployments(), start=1):
-        name = item["name"]
-        base = item["model"].casefold()
-        model = deepcopy(_ASTRA) if base == _ASTRA["slug"] else _generic_model(name)
-        if base in _IMAGE_MODELS:
-            model["input_modalities"] = ["text", "image"]
-        if base in _MAX_EFFORT_MODELS or base == "gpt-5.5":
-            efforts = {"low", "medium", "high", "xhigh"}
-            if base in _MAX_EFFORT_MODELS:
-                efforts.add("max")
-            if base in _ULTRA_MODELS:
-                efforts.add("ultra")
-            model["default_reasoning_level"] = "medium"
-            model["supported_reasoning_levels"] = [
-                deepcopy(level) for level in _ASTRA["supported_reasoning_levels"] if level["effort"] in efforts
-            ]
-        if base == "model-router":
-            # 転送先によっては none や個別の関数スキーマの最上位にある anyOf を受理しない。
-            model["tool_mode"] = "code_mode_only"
-        if _supports_fast(item, base):
-            model["service_tiers"] = [{
-                "id": "priority", "name": "Fast", "description": "Foundry priority processing. May cost more."
-            }]
-            model["additional_speed_tiers"] = ["fast"]
-        if version < _version(model["minimal_client_version"]):
+    for item in _deployments():
+        model = _deployment_model(item)
+        if model is None or version < _version(model["minimal_client_version"]):
             continue
-        model.update(slug=name, priority=priority)
+        name = item["name"]
+        model.update(slug=name, priority=len(models) + 1)
         if name != item["model"]:
             model["display_name"] = name
         if "contextWindow" in item:
             for key in ("context_window", "max_context_window"):
-                model[key] = min(model.get(key, item["contextWindow"]), item["contextWindow"])
+                model[key] = min(model.get(key) or item["contextWindow"], item["contextWindow"])
         models.append(model)
     return {"models": models}

@@ -22,14 +22,19 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "credential-broker"))
+BROKER = Path(__file__).resolve().parents[2] / "apps" / "credential-broker"
+sys.path.insert(0, str(BROKER))
 from credential_broker.codex_catalog import models_response
 
 
 CODEX = shutil.which("codex")
+CATALOG = BROKER / "credential_broker" / "codex_models.json"
+PROFILES = {entry["slug"]: entry for entry in json.loads(CATALOG.read_text(encoding="utf-8"))["models"]}
 ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
 ROUTER = {"name": "model-router", "model": "model-router", "version": "1"}
-FAST = {"name": "synthetic-sol", "model": "gpt-6-sol", "version": "2026-09-22",
+FAST_VERSIONS = {"gpt-6-sol": "2026-09-22", "gpt-5.6-sol": "2026-07-09",
+                 "gpt-5.6-terra": "2026-07-09", "gpt-5.5": "2026-04-24"}
+FAST = {"name": "synthetic-sol", "model": "gpt-6-sol", "version": FAST_VERSIONS["gpt-6-sol"],
         "sku": "GlobalStandard", "location": "japaneast"}
 GENERIC = {"name": "synthetic-deployment", "model": "synthetic-base", "version": "1"}
 CATALOG_PATH = "/models/openai/v1/codex/models"
@@ -141,18 +146,23 @@ async def query_models(env, router_calls, model, overrides):
 @unittest.skipUnless(CODEX, "Codex CLI がインストールされていません")
 class CatalogIntegrationTests(unittest.TestCase):
     def test_model_picker_follows_inventory_order_and_deployment_names(self):
-        self.check_model_picker([GENERIC, ASTRA], [GENERIC["name"], "GPT-6.3-Astra"])
+        self.check_model_picker([GENERIC, ASTRA])
+
+    def test_deployed_profiles_keep_official_labels_and_efforts_with_eligible_fast_tiers(self):
+        # 公開カタログ内の一覧用モデルだけを同名で配備する合成例。
+        items = [dict(FAST, name=base, model=base, version=FAST_VERSIONS.get(base, "1"))
+                 for base, profile in PROFILES.items() if profile["visibility"] == "list"]
+        self.check_model_picker(items, fast_names=set(FAST_VERSIONS))
 
     def test_generic_deployment_can_be_the_only_candidate(self):
-        self.check_model_picker([GENERIC], [GENERIC["name"]])
+        self.check_model_picker([GENERIC])
 
     def test_empty_inventory(self):
-        self.check_model_picker([], [])
+        self.check_model_picker([])
 
     def test_router_new_thread_uses_medium_and_round_trips_dynamic_tool(self):
         calls = []
-        posts = self.check_model_picker([ROUTER, ASTRA], [ROUTER["name"], "GPT-6.3-Astra"],
-                                        model=ROUTER["name"], router_calls=calls)
+        posts = self.check_model_picker([ROUTER, ASTRA], model=ROUTER["name"], router_calls=calls)
         self.assertEqual(calls, [("automation_update", {"x": "demo"})])
         self.assertEqual(len(posts), 2)
         self.assertTrue(any(item.get("call_id") == "call_1" and "synthetic-tool-result" in json.dumps(item)
@@ -169,31 +179,31 @@ class CatalogIntegrationTests(unittest.TestCase):
 
     def test_unspecified_model_uses_router_even_when_sol_is_available(self):
         sol = dict(GENERIC, name="gpt-5.6-sol", model="gpt-5.6-sol")
-        posts = self.check_model_picker([ROUTER, sol], [ROUTER["name"], sol["name"]],
-                                        model=ROUTER["name"], router_calls=[], use_catalog_default=True)
+        posts = self.check_model_picker([ROUTER, sol], model=ROUTER["name"], router_calls=[],
+                                        use_catalog_default=True)
         self.assertEqual([post["model"] for post in posts], [ROUTER["name"], ROUTER["name"]])
 
     def test_router_explicit_effort(self):
         for effort in ("low", "high", "xhigh", "max"):
             with self.subTest(effort=effort):
-                posts = self.check_model_picker([ROUTER], [ROUTER["name"]], model=ROUTER["name"],
-                                                router_calls=[], effort=effort)
+                posts = self.check_model_picker([ROUTER], model=ROUTER["name"], router_calls=[], effort=effort)
                 self.assertEqual([body["reasoning"]["effort"] for body in posts], [effort, effort])
 
-    def test_ultra_is_a_client_mode_and_sends_max(self):
+    def test_ultra_sends_the_model_specific_multi_agent_effort(self):
         astra = dict(GENERIC, model="gpt-6.2-astra", name="astra-alias")
-        for item in (astra, ROUTER):
+        for item, expected in ((astra, "xhigh"), (FAST, "max"), (ROUTER, "max")):
             with self.subTest(model=item["model"]):
-                posts = self.check_model_picker([item], [item["name"]], model=item["name"], effort="ultra",
+                posts = self.check_model_picker([item], model=item["name"], effort="ultra",
+                                                fast_names={FAST["name"]} if item == FAST else set(),
                                                 router_calls=[] if item == ROUTER else None)
                 self.assertTrue(posts)
                 for post in posts:
                     self.assertEqual(post["model"], item["name"])
-                    self.assertEqual(post["reasoning"]["effort"], "max")
+                    self.assertEqual(post["reasoning"]["effort"], expected)
                     self.assertNotIn("service_tier", post)
 
     def test_reasoning_and_images_without_priority_placement(self):
-        bases = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+        bases = ("gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
                  "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
                  "gpt-5.6-luna", "gpt-5.5", "model-router")
         items = [dict(GENERIC, name=f"synthetic-{i}", model=base) for i, base in enumerate(bases)]
@@ -205,7 +215,7 @@ class CatalogIntegrationTests(unittest.TestCase):
         png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                + chunk(b"IDAT", zlib.compress(bytes([0, 255, 0, 0]))) + chunk(b"IEND", b""))
         image = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-        post, = self.check_model_picker(items, [item["name"] for item in items], model=items[0]["name"],
+        post, = self.check_model_picker(items, model=items[0]["name"],
                                         effort="high", input=[{"type": "text", "text": "describe"},
                                                               {"type": "image", "url": image}])
         self.assertEqual(post["reasoning"]["effort"], "high")
@@ -216,13 +226,13 @@ class CatalogIntegrationTests(unittest.TestCase):
     def test_fast_selection_sends_priority_and_preserves_standard_by_default(self):
         for overrides in ({}, {"serviceTier": "priority"}):
             with self.subTest(overrides=overrides):
-                post, = self.check_model_picker([FAST, ROUTER], [FAST["name"], ROUTER["name"]],
+                post, = self.check_model_picker([FAST, ROUTER], fast_names={FAST["name"]},
                                                 model=FAST["name"], **overrides)
                 self.assertEqual(post["model"], FAST["name"])
                 self.assertEqual(post["reasoning"]["effort"], "medium")
                 self.assertEqual(post.get("service_tier"), overrides.get("serviceTier"))
 
-    def check_model_picker(self, deployments, labels, *, router_calls=None, model=None, **overrides):
+    def check_model_picker(self, deployments, *, fast_names=(), router_calls=None, model=None, **overrides):
         requests = []
         posts = []
 
@@ -297,26 +307,29 @@ class CatalogIntegrationTests(unittest.TestCase):
         for result in results:
             self.assertIsNone(result["nextCursor"])
             self.assertEqual([m["model"] for m in result["data"]], [entry["name"] for entry in deployments])
-            self.assertEqual([m["displayName"] for m in result["data"]], labels)
             for index, item in enumerate(result["data"]):
                 self.assertFalse(item["hidden"])
                 self.assertEqual(item["isDefault"], index == 0)
-                fast = item["model"] == FAST["name"]
+                fast = item["model"] in fast_names
                 self.assertEqual([tier["id"] for tier in item.get("serviceTiers", [])], ["priority"] if fast else [])
                 self.assertEqual(item.get("additionalSpeedTiers", []), ["fast"] if fast else [])
                 self.assertIsNone(item.get("defaultServiceTier"))
                 base = deployments[index]["model"]
-                if base != GENERIC["model"]:
-                    self.assertIn("image", item["inputModalities"])
-                if base not in (GENERIC["model"], ASTRA["model"]):
+                name = deployments[index]["name"]
+                profile = PROFILES.get(base)
+                label = profile["display_name"] if profile and base == name else name
+                self.assertEqual(item["displayName"], label)
+                self.assertEqual("image" in item["inputModalities"], base != GENERIC["model"])
+                if base == ROUTER["model"]:
                     self.assertEqual(item["defaultReasoningEffort"], "medium")
-                    expected = ["low", "medium", "high", "xhigh"]
-                    if base != "gpt-5.5":
-                        expected.append("max")
-                    if base not in ("gpt-5.5", "gpt-5.6-luna", "gpt-6-luna"):
-                        expected.append("ultra")
-                    self.assertEqual([v["reasoningEffort"] for v in item["supportedReasoningEfforts"]],
-                                     expected)
+                    expected = ["low", "medium", "high", "xhigh", "max", "ultra"]
+                elif base == GENERIC["model"]:
+                    expected = []
+                else:
+                    self.assertIsNotNone(profile, base)
+                    self.assertEqual(item["defaultReasoningEffort"], profile["default_reasoning_level"], base)
+                    expected = [level["effort"] for level in profile["supported_reasoning_levels"]]
+                self.assertEqual([v["reasoningEffort"] for v in item["supportedReasoningEfforts"]], expected, base)
         return posts
 
 
