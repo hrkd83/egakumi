@@ -113,11 +113,12 @@ class PortalBootstrapLifecycleTests(LifecycleFixture, unittest.TestCase):
     def _check_existing_portal_input(self, exists):
         absent = {"statusCode": 404, "body": None}
         prefixes = ("/Microsoft.ContainerRegistry/registries/", "/Microsoft.Resources/deployments/",
-                    "/Microsoft.Insights/components/", "/Microsoft.App/containerApps/")
+                    "/dataExports/", "/Microsoft.Insights/components/", "/Microsoft.App/containerApps/")
         paths = tuple(path for path in self.preprovision_transport().expected_get_paths
                       if any(prefix in path for prefix in prefixes))
         response = self.app_response() if exists else absent
-        transport = ScriptedTransport([absent, absent, absent, response], expected_get_paths=paths)
+        responses = [response if "/Microsoft.App/containerApps/" in path else absent for path in paths]
+        transport = ScriptedTransport(responses, expected_get_paths=paths)
         with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
                 mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \
