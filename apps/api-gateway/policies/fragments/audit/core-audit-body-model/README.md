@@ -6,7 +6,7 @@ MOD-124の関連28件は43.335秒で全件成功しました。準備済み制�
 
 AzureのPolicy fragment名`core-audit-body-model`を維持し、同名XML／C#を正本として管理します。XMLは呼出し・固定PolicyIdと説明、C#は`gatewayAuditBodyModel`を返す式を担当します。初回の配置整理と、後続の取得元・内部失敗分類の変更を下記で区別します。
 
-通常HTTPのモデルAPIで、入力検査とモデルaliasの書換えを通過した後に呼び出します。Live作成では選択済み操作の固定モデル名を使い、`bodyModel`・`textEmbeddings`・`rerank`・`statelessResponses`では本文の`model`を読みます。他の操作は空文字を返し、本文を読みません。本文を読む式を含むため、WebSocket・MCPの中継へ共用しません。
+通常HTTPのモデルAPIで、入力検査を通過した後に呼び出します。Live作成では選択済み操作の固定モデル名を使います。`bodyModel`・`textEmbeddings`・`rerank`・`statelessResponses`では監査のために本文の`model`を読みます。転送先は操作IDで決まります。数値や真偽値など文字列以外の値は監査用のモデル名に変換しません。他の操作は空文字を返し、本文を読みません。本文を読む式を含むため、WebSocket・MCPの中継へ共用しません。
 
 本文の読取りは`preserveContent:true`で行い、後続へ同じ本文を渡します。モデル一覧とは照合せず、既存の文字種・長さを満たす未登録モデルも監査へ渡します。本文全体・入力文・資格情報を変数やログへ保存する処理は加えません。
 

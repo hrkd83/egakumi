@@ -153,7 +153,7 @@ def load_api_definitions(path: Path) -> list[dict]:
     if not definitions or len(names) != len(set(names)):
         raise ValueError("API definitions must contain unique API names")
     if all(file.resolve().parent == API_DEFINITION_DIRECTORY.resolve() for file in paths):
-        return apply_model_capabilities(definitions, bindings=PUBLIC_BINDINGS)
+        return apply_model_capabilities(definitions, bindings=PUBLIC_BINDINGS, include_limits=False)
     return definitions
 
 
@@ -177,7 +177,10 @@ def infrastructure_api_definitions(definitions: list[dict], *, foundry_models: l
     for api in apis:
         constraints = {}
         for name, source in api['authorization']['operationConstraints'].items():
-            constraint = {key: copy.deepcopy(source[key]) for key in ('kind', 'bodyFormat', 'parameter', 'contentTypes', 'allowedModels', 'maxRequestBytes') if key in source}
+            constraint = {key: copy.deepcopy(source[key]) for key in ('kind', 'bodyFormat', 'parameter', 'contentTypes', 'maxRequestBytes') if key in source}
+            # WAF が配備名をパスに展開する操作だけに候補を渡す。
+            if source.get('kind') == 'pathModel' and 'allowedModels' in source:
+                constraint['allowedModels'] = list(source['allowedModels'])
             constraints[name] = constraint
         projected = {
             'name': api.get('name', ''), 'apiType': api.get('apiType', 'http'), 'path': api['path'],

@@ -6,17 +6,7 @@ import time
 import httpx
 
 from .pii_reuse import PiiDetectionError, PiiLimitError, PiiUnavailable
-
-
-API_VERSION = "2025-11-01"
-MODEL_VERSION = "2026-05-01"
-PRESERVED = frozenset({
-    "Person", "Organization", "JPMyNumberCorporate", "Date", "Age", "City", "State",
-    "GPE", "Location", "Airport", "URL", "SWIFTCode", "ABARoutingNumber", "SortCode",
-})
-# 検出・分割・カテゴリの条件が変わると、過去の検査記録を参照しない。
-POLICY = "/".join(("text-pii-v1", API_VERSION, MODEL_VERSION, "utf16-4800-256",
-                   ",".join(sorted(PRESERVED))))
+from .pii_rules import API_VERSION, MODEL_VERSION, PARAMETERS, is_preserved
 
 
 class LanguageRejected(PiiDetectionError):
@@ -58,8 +48,7 @@ def mask_ranges(reply, documents):
             offset, length = entity.get("offset"), entity.get("length")
             if type(offset) is not int or type(length) is not int or offset < 0 or length < 1 or offset + length > units:
                 raise PiiDetectionError()
-            category = entity.get("category")
-            if isinstance(category, str) and category in PRESERVED:
+            if is_preserved(entity):
                 continue
             # Language の範囲がペアの途中に掛かる場合、元の APIM と同じくペア全体を伏せる。
             end = offset + length
@@ -97,8 +86,7 @@ class LanguageDetector:
                         "analysisInput": {"documents": [
                             {"id": str(i), "language": language, "text": text}
                             for i, (language, text) in enumerate(chunk)]},
-                        "parameters": {"loggingOptOut": True, "modelVersion": MODEL_VERSION,
-                                       "stringIndexType": "Utf16CodeUnit"},
+                        "parameters": PARAMETERS,
                     }
                     while not stopped.is_set():
                         if time.monotonic() >= deadline:

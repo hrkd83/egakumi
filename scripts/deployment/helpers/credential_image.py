@@ -19,7 +19,8 @@ from .image_build import read_build_receipt
 COMPUTE_API = '2024-07-01'
 REGISTRY_API = '2025-11-01'
 MARKER = 'CORE_CREDENTIAL_IMAGE_RESULT='
-_ROOT_FILES = ('Dockerfile', 'requirements.txt')
+_REQUIRED_FILES = ('Dockerfile', 'requirements.txt',
+                   'credential_broker/codex_models.json', 'credential_broker/codex_models.LICENSE.txt')
 _CM = 'credential_broker/cm.py'
 
 
@@ -29,7 +30,7 @@ def source_bundle(root=REPOSITORY):
     folders = ('credential_broker', 'sql')
     if source.parent.is_symlink() or source.is_symlink() or any((source / name).is_symlink() for name in folders):
         raise ValueError('Image source directories must not be symbolic links')
-    files = [source / name for name in _ROOT_FILES]
+    files = [source / name for name in _REQUIRED_FILES]
     files.extend((source / 'credential_broker').glob('*.py'))
     files.extend((source / 'sql').glob('*.sql'))
     if not any(path.name == 'app.py' for path in files) or not any(path.suffix == '.sql' for path in files):
@@ -44,7 +45,7 @@ def source_bundle(root=REPOSITORY):
 
 def _pack_sources(sources):
     """作業ツリーと Git の公開ファイルを同じ順序・改行で梱包する。"""
-    names = [*_ROOT_FILES, *sorted((name for name in sources if name not in _ROOT_FILES), key=Path)]
+    names = [*_REQUIRED_FILES, *sorted((name for name in sources if name not in _REQUIRED_FILES), key=Path)]
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w') as archive:
         for name in names:
@@ -84,11 +85,11 @@ def _source_tree(commit):
             name = path.decode('utf-8')
         except UnicodeError:
             raise ValueError('Invalid Broker source tree path') from None
-        if name in _ROOT_FILES or re.fullmatch(r'credential_broker/[^/]*\.py|sql/[^/]*\.sql', name):
+        if name in _REQUIRED_FILES or re.fullmatch(r'credential_broker/[^/]*\.py|sql/[^/]*\.sql', name):
             if name in files or '\\' in name or ':' in name:
                 raise ValueError('Invalid Broker image source name')
             files[name] = regular.groups()
-    if not {*_ROOT_FILES, _CM, 'credential_broker/app.py'} <= files.keys() or not any(
+    if not {*_REQUIRED_FILES, _CM, 'credential_broker/app.py'} <= files.keys() or not any(
             name.startswith('sql/') for name in files):
         raise ValueError('Broker source tree is incomplete')
     return files

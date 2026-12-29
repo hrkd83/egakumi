@@ -6,7 +6,7 @@
 一部の設定だけを整理した場合も配置・名前・説明は揃えるが、その部品の全制御を棚卸済みとは扱わない。
 フォルダの移設だけでは、認証・モデル機能・監査出力・Azureの登録名を変更しない。
 
-モデルAPIの内部設定はAPI・操作とモデル名から自動選択する。操作の基本設定と`modelSettings`の差分を正本とし、クライアントにprofileを指定させない。購読の利用枠profileとCMの接続`profileName`は別用途である。[設定部品の説明](fragments/settings/core-api-settings/README.md)を参照する。
+HTTP の操作設定と固定転送先は操作 ID から決まる。監査では `operationId` が呼び出された操作、`targetModel` が要求したモデルを示す。購読の利用枠と CM の接続 `profileName` はそれぞれの設定で管理する。[設定部品の説明](fragments/settings/core-api-settings/README.md)を参照する。
 
 本書は現在の管理仕様を説明する。環境別の反映・実接続・監査照合の状況は保護された作業記録で管理する。ソースの整理、合成検証、実環境検証を区別する。
 
@@ -101,10 +101,10 @@ policies/
 │   │   │   ├── README.md
 │   │   │   ├── core-api-input-validation.cs
 │   │   │   └── core-api-input-validation.xml
-│   │   ├── core-api-operation-settings/
+│   │   ├── core-api-operation-constraint/
 │   │   │   ├── README.md
-│   │   │   ├── core-api-operation-settings.cs
-│   │   │   └── core-api-operation-settings.xml
+│   │   │   ├── core-api-operation-constraint.cs
+│   │   │   └── core-api-operation-constraint.xml
 │   │   ├── core-api-request-preparation/
 │   │   │   ├── README.md
 │   │   │   └── core-api-request-preparation.xml
@@ -231,6 +231,10 @@ policies/
     │       ├── rate-limit-error.cs
     │       └── rate-limit-error.xml
     ├── request/
+    │   ├── codex-models/
+    │   │   ├── README.md
+    │   │   ├── codex-models.cs
+    │   │   └── codex-models.xml
     │   └── mcp-metadata-guard/
     │       ├── README.md
     │       └── mcp-metadata-guard.xml

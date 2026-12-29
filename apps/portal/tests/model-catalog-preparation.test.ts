@@ -14,12 +14,10 @@ function definition(name: string, path = `models/${name}`) {
   };
 }
 
-test("操作へ個別上限をまとめ、モデル別の設定差分・別名と可変上限を保持する", () => {
+test("操作の本文上限とFoundryのモデルごとの出力上限を独立に保持する", () => {
   const base = definition("text");
-  const modelSettings = { small: { settingId: "small-output", outputTokenParameter: "max_tokens" }, large: { settingId: "large-output" } };
-  const modelAliases = { review: "small" };
   const source = { ...base, authorization: { operationConstraints: { invoke: {
-    allowedModels: ["small", "large", "router"], modelSettings, modelAliases,
+    kind: "bodyModel", maxRequestBytes: 4096,
   } } } };
   const entries = [
     { modelId: "small", maxOutputTokens: 128000, limitKind: "documented" as const },
@@ -27,18 +25,11 @@ test("操作へ個別上限をまとめ、モデル別の設定差分・別名�
     { modelId: "router", maxOutputTokens: null, limitKind: "dynamic" as const },
   ].map((entry) => ({ ...entry, apiIds: ["text"], operationIds: ["invoke"], sourceUrls: ["https://example.invalid/official-specification"], checkedAt: "2026-10-31" }));
   const value = applyModelCapabilities([source], { schemaVersion: 1, entries });
-  assert.deepEqual(value[0].authorization.operationConstraints.invoke, { allowedModels: ["small", "large", "router"], modelSettings, modelAliases, maxOutputTokens: 384000,
+  assert.deepEqual(value[0].authorization.operationConstraints.invoke, { kind: "bodyModel", maxRequestBytes: 4096, allowedModels: ["small", "large", "router"], maxOutputTokens: 384000,
     maxOutputTokensByModel: { small: 128000, large: 384000, router: null }, outputTokenLimitKinds: { small: "documented", large: "documented", router: "dynamic" } });
-  assert.deepEqual(source.authorization.operationConstraints.invoke, { allowedModels: ["small", "large", "router"], modelSettings, modelAliases });
-  assert.throws(() => applyModelCapabilities([source], { schemaVersion: 1, entries: entries.slice(1) }), /no verified capability/);
-  const current = { ...base, authorization: { operationConstraints: { invoke: {
-    kind: "bodyModel", modelSettings, modelAliases,
-  } } } };
-  const expanded = applyModelCapabilities([current], { schemaVersion: 1, entries });
-  assert.deepEqual(expanded[0].authorization.operationConstraints.invoke, {
-    kind: "bodyModel", ...value[0].authorization.operationConstraints.invoke,
-  });
-  assert.throws(() => applyModelCapabilities([current], { schemaVersion: 1, entries: entries.slice(1) }), /catalog/);
+  assert.deepEqual(source.authorization.operationConstraints.invoke, { kind: "bodyModel", maxRequestBytes: 4096 });
+  assert.throws(() => applyModelCapabilities([source], { schemaVersion: 1, entries: [] }), /catalog/);
+  assert.throws(() => applyModelCapabilities([base], { schemaVersion: 1, entries }), /no verified capability/);
   const realtime = { ...base, authorization: { operationConstraints: { invoke: { kind: "registeredOperation" } } },
     websocket: { defaultModel: "small", queryParameters: {} } };
   const [socket] = applyModelCapabilities([realtime], { schemaVersion: 1, entries });
@@ -49,10 +40,11 @@ test("操作へ個別上限をまとめ、モデル別の設定差分・別名�
 test("モデル別の上限を持たない操作の候補を一度だけ展開し、候補の欠落や重複を検出する", async () => {
   const folder = await mkdtemp(join(tmpdir(), "egakumi-catalog-models-"));
   try {
-    const sourceDirectory = join(folder, "apis");
+    const sourceDirectory = join(folder, "api-gateway", "apis");
     const snapshotFile = join(folder, "catalog.json");
-    const capabilitiesFile = join(folder, "model-capabilities.json");
-    await mkdir(sourceDirectory);
+    const capabilitiesFile = join(folder, "foundry", "model-capabilities.json");
+    await mkdir(sourceDirectory, { recursive: true });
+    await mkdir(join(folder, "foundry"));
     const api = { ...definition("image"), authorization: { operationConstraints: { invoke: { kind: "pathModel" } } } };
     await writeFile(join(sourceDirectory, "image.json"), JSON.stringify(api));
     await assert.rejects(prepareModelCatalog({ sourceDirectory, snapshotFile }), /Missing operation model catalog/);

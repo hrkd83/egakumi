@@ -13,8 +13,8 @@ import { trialBearer, unicodeEscaped } from "./helpers/trial-bearer.ts";
 
 const models = getImageGenerationModels();
 const openai = models.find((model) => model.operationId === "image-generate")!;
-const flux = models.find((model) => model.operationId === "flux2-generate" && model.id === "FLUX.2-pro")!;
-const fluxFlex = models.find((model) => model.operationId === "flux2-generate" && model.id === "FLUX.2-flex")!;
+const flux = models.find((model) => model.operationId === "flux2-pro-generate" && model.id === "FLUX.2-pro")!;
+const fluxFlex = models.find((model) => model.operationId === "flux2-flex-generate" && model.id === "FLUX.2-flex")!;
 const portalOrigin = "https://portal.example.invalid";
 const gatewayOrigin = "https://gateway.example.invalid";
 const secret = "test-only-image-access-token";
@@ -130,6 +130,7 @@ test("コード例は全言語で固定公開URLと現在のモデル本文を�
   }
   assert.throws(() => getImageGenerationEndpoint(openai, "http://gateway.example.com"));
   assert.throws(() => getImageGenerationEndpoint({ ...flux, path: "//elsewhere.example/secret" }, gatewayOrigin));
+  assert.throws(() => getImageGenerationEndpoint({ ...flux, path: fluxFlex.path }, gatewayOrigin));
   assert.equal((getImageRequestSchema(flux).properties as Record<string, unknown>).num_images !== undefined, true);
   assert.equal((getImageResponseSchema().properties as Record<string, unknown>).data !== undefined, true);
 });
@@ -185,6 +186,7 @@ test("制約違反とパス改変はBearerトークンの取得・上流通信�
   const context = dependencies({ resolveBearer: async () => { calls++; return trialBearer(secret, actor); } });
   for (const input of [{ ...defaultImageInput(openai), modelId: "unknown-model" }, { ...defaultImageInput(openai), count: 11 }, { ...defaultImageInput(flux), width: 0 }, { ...defaultImageInput(openai), prompt: "" }]) assert.equal((await handleImageGeneration(request(input), context)).status, 400);
   assert.equal((await handleImageGeneration(request(), { ...context, readModels: () => [{ ...openai, path: "/models/other/generate" }] })).status, 400);
+  assert.equal((await handleImageGeneration(request(defaultImageInput(flux)), { ...context, readModels: () => [{ ...flux, path: fluxFlex.path }] })).status, 400);
   assert.equal((await handleImageGeneration(request(undefined, { "Content-Length": "524288001" }), context)).status, 413);
   assert.equal((await handleImageGeneration(request(), { ...context, readModels: () => [{ ...openai, maxRequestBytes: 10 }] })).status, 413);
   assert.equal(calls, 0);
@@ -209,10 +211,10 @@ test("API認証の失効・障害は秘密や内部例外を表示せず拒否�
   }
 });
 
-test("FLUX proとflexの実行は同じ公開パスへ選択したモデルIDを送る", async () => {
-  for (const model of [flux, fluxFlex]) {
+test("FLUX proとflexの実行は選択したモデルの公開パスと本文の配備名を使う", async () => {
+  for (const [model, variant] of [[flux, "pro"], [fluxFlex, "flex"]] as const) {
     const response = await handleImageGeneration(request(defaultImageInput(model)), dependencies({ fetch: async (url, init) => {
-      assert.equal(String(url), `${gatewayOrigin}/models/blackforestlabs/v1/flux-2/generations`);
+      assert.equal(String(url), `${gatewayOrigin}/models/blackforestlabs/v1/flux-2-${variant}/generations`);
       const body = JSON.parse(String(init?.body)); assert.equal(body.model, model.id); assert.equal(body.num_images, 1);
       return Response.json({ created: 1, data: [{ b64_json: jpeg }], request_meta: { cost: 0.01 } });
     } }));

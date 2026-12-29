@@ -15,7 +15,7 @@ export function getEmbeddingDimensionChoices(model: EmbeddingModel): number[] {
   return [...new Set([256, 512, 1_024, 1_536, 3_072, maximum, initial].filter((value) => value <= maximum))].sort((left, right) => left - right);
 }
 
-/** API正本がモデル別に宣言する、パラメーター省略時の次元数です。 */
+/** パラメーターを省略したときにPortalが想定するモデルごとの次元数です。 */
 export function getEmbeddingDefaultDimensions(model: EmbeddingModel): number {
   return model.embeddingDimensions.default;
 }

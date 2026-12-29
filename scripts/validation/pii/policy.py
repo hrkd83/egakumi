@@ -3,18 +3,20 @@
 from pathlib import Path
 import json
 import re
+import sys
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
 from deployment.helpers.apim_audit import render_audit_policy
 
 
-FRAGMENT = (
-    Path(__file__).resolve().parents[3]
-    / "apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml"
-)
-CURRENT_API_VERSION = "2025-11-01"
-PROFILES = {"responses": "responses", "responses-later": "responses", "chat": "chat", "image": "prompt"}
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "apps/credential-broker"))
+from credential_broker import pii_rules
+
+
+FRAGMENT = REPO / "apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml"
+PROFILES = {"responses": "responses", "chat": "chat", "image": "prompt"}
 CONSUMPTION_POLICY_BYTES = 16 * 1024
 C_SHARP_LITERALS = re.compile(r'''@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/\*.*?\*/''', re.DOTALL)
 XML_ATTRIBUTE_ESCAPES = {"'": "&apos;", "\n": "&#10;", "\t": "&#9;", "\r": "&#13;"}
@@ -26,21 +28,23 @@ VERIFY_REQUEST = """@{
   var input = JObject.Parse((string)context.Variables["gatewayPiiMaskSpanRequest"]);
   return new JObject(new JProperty("kind", "PiiEntityRecognition"),
     new JProperty("analysisInput", new JObject(new JProperty("documents", input["documents"]))),
-    new JProperty("parameters", new JObject(new JProperty("loggingOptOut", true), new JProperty("modelVersion", "2026-05-01"),
-      new JProperty("stringIndexType", "Utf16CodeUnit")))).ToString(Newtonsoft.Json.Formatting.None);
+    new JProperty("parameters", JObject.Parse(__PARAMETERS__))).ToString(Newtonsoft.Json.Formatting.None);
 }"""
 VERIFY_REPLY = """@{
   var response = context.Variables.GetValueOrDefault<IResponse>("gatewayPiiMaskSpanResponse");
   var body = response.Body.As<JObject>(preserveContent: true);
   var result = body["results"];
-  if ((string)body["kind"] != "PiiEntityRecognitionResults" || (string)result?["modelVersion"] != "2026-05-01"
+  if ((string)body["kind"] != "PiiEntityRecognitionResults" || (string)result?["modelVersion"] != __MODEL__
     || !(result["documents"] is JArray) || !(result["errors"] is JArray) || ((JArray)result["errors"]).Count != 0) { return ""; }
   var keep = new [] { __KEEP__ };
+  var numericTypes = new [] { __NUMERIC_TYPES__ };
   var rows = new JArray();
   foreach (var doc in (JArray)result["documents"]) {
     if (!(doc["warnings"] is JArray) || ((JArray)doc["warnings"]).Count != 0 || !(doc["entities"] is JArray)) { return ""; }
     rows.Add(new JObject(new JProperty("id", doc["id"]), new JProperty("spans", new JArray(
-      ((JArray)doc["entities"]).Where(e => !keep.Contains((string)e["category"]))
+      ((JArray)doc["entities"]).Where(e => !keep.Contains((string)e["category"])
+        && !((string)e["category"] == "Numeric" && e["type"]?.Type == JTokenType.String
+          && numericTypes.Contains((string)e["type"])))
         .Select(e => new JObject(new JProperty("offset", e["offset"]), new JProperty("length", e["length"])))))));
   }
   return new JObject(new JProperty("schemaVersion", 1), new JProperty("documents", rows)).ToString(Newtonsoft.Json.Formatting.None);
@@ -63,12 +67,10 @@ MASK_RESULT = """<set-variable name="piiValidationResult" value="@{
 </return-response>"""
 
 
-def _language_url(language_name: str, api_version: str) -> str:
+def _language_url(language_name: str) -> str:
     if re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}[a-z0-9]", language_name) is None:
         raise ValueError("Invalid temporary Azure Language account name")
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-preview)?", api_version) is None:
-        raise ValueError("Invalid Azure Language API version")
-    return f"https://{language_name}.cognitiveservices.azure.com/language/:analyze-text?api-version={api_version}"
+    return f"https://{language_name}.cognitiveservices.azure.com/language/:analyze-text?api-version={pii_rules.API_VERSION}"
 
 
 def _operation_policy(inbound: str, *, setup: str = "") -> str:
@@ -85,7 +87,7 @@ def _operation_policy(inbound: str, *, setup: str = "") -> str:
     return policy
 
 
-def _masking_fragment(language_target: str, keep, *, source_comments: str) -> ET.Element:
+def _masking_fragment(language_target: str, *, source_comments: str) -> ET.Element:
     root = ET.fromstring(render_audit_policy(FRAGMENT.read_text(encoding="utf-8"), source_comments=source_comments))
     requests = root.findall(".//send-request")
     if len(requests) != 1 or requests[0].get("response-variable-name") != "gatewayPiiMaskSpanResponse":
@@ -93,12 +95,16 @@ def _masking_fragment(language_target: str, keep, *, source_comments: str) -> ET
     send = requests[0]
     send.find("set-url").text = language_target
     send.remove(send.find("./set-header[@name='X-Core-Broker-Key']"))
-    send.find("set-body").text = VERIFY_REQUEST
+    parameters = json.dumps(pii_rules.PARAMETERS, ensure_ascii=False, separators=(",", ":"))
+    send.find("set-body").text = VERIFY_REQUEST.replace("__PARAMETERS__", json.dumps(parameters, ensure_ascii=False))
     ET.SubElement(send, "authentication-managed-identity", {"resource": LANGUAGE_AUDIENCE})
     reply = root.find(".//set-variable[@name='gatewayPiiMaskSpanReply']")
-    if reply is None or not keep or any(not re.fullmatch(r"[A-Za-z0-9]+", category) for category in keep):
+    if reply is None:
         raise ValueError("Invalid PII verification adapter")
-    reply.set("value", VERIFY_REPLY.replace("__KEEP__", ", ".join(json.dumps(value) for value in sorted(keep))))
+    expression = VERIFY_REPLY.replace("__MODEL__", json.dumps(pii_rules.MODEL_VERSION))
+    expression = expression.replace("__KEEP__", ", ".join(map(json.dumps, sorted(pii_rules.PRESERVED_CATEGORIES))))
+    numeric_types = ", ".join(map(json.dumps, pii_rules.NUMERIC_TYPES))
+    reply.set("value", expression.replace("__NUMERIC_TYPES__", numeric_types))
     return root
 
 
@@ -175,10 +181,10 @@ def masking_api_policy() -> str:
     return _within_policy_limit(_operation_policy(_compact_policy_xml(choice)))
 
 
-def masking_policy(language_name: str, *, keep, api_version: str = CURRENT_API_VERSION, operation_id: str = "responses") -> str:
+def masking_policy(language_name: str, *, operation_id: str = "responses") -> str:
     """Exercise production request/response handling with the dedicated Language test adapter."""
     setup = _masking_setup(operation_id)
-    fragment = _masking_fragment(_language_url(language_name, api_version), keep, source_comments="omit")
+    fragment = _masking_fragment(_language_url(language_name), source_comments="omit")
     control, header, enabled, vocabulary, _, status, lookup = _prepare_nodes(fragment)
     choice = ET.Element("choose")
     run = ET.SubElement(choice, "when", {"condition": enabled})
@@ -187,9 +193,9 @@ def masking_policy(language_name: str, *, keep, api_version: str = CURRENT_API_V
     return _within_policy_limit(_operation_policy(_compact_policy_xml(choice) + MASK_RESULT, setup=setup))
 
 
-def probe_policy(language_name: str, api_version: str) -> str:
-    """指定 API 版の実際の Text PII 応答を同じマネージド ID 経由で確認する。"""
-    url = _language_url(language_name, api_version)
+def probe_policy(language_name: str) -> str:
+    """現行 API で明示したカテゴリだけの応答を切り分ける。"""
+    url = _language_url(language_name)
     audience = LANGUAGE_AUDIENCE
     return _operation_policy(f"""<set-variable name="piiProbeRequest" value="@{{
   try {{

@@ -7,7 +7,7 @@ Graphと文書解析を含む標準19 API、生成MCP、CM補助APIの登録資�
 1. APIMがAPI・Operationを特定する。購読キー付き要求はAPIM標準の購読検証を使い、キーなし要求は専用の購読不要Productを通して共通認証へ進む。
 2. APIポリシーが固有の設定データを保存し、`core-api-settings`で監査・制御の2変数を準備してから、`<base/>`で全体ポリシーを継承する。WebSocketは接続開始の`onHandshake`で実行する。
 3. 全体ポリシーが共通の要求情報と信頼した入口経路を確認する。設定済みキーヘッダーがあれば購読キー、なければ`Authorization: Bearer`のEntraアクセストークンを検証する。無効なキーをBearerで救済しない。
-4. APIポリシーが`<base/>`直後に`core-api-request-preparation`で要求ヘッダーを整え、共通認証の完了を確認してから、Operation、モデル、入力形式・サイズ、残存する本文項目条件を確認する。
+4. APIポリシーが`<base/>`直後に`core-api-request-preparation`で要求ヘッダーを整え、共通認証の完了を確認してから、操作 ID で制約を取得し、入力形式・サイズ、操作に応じた本文の条件を確認する。
 5. 検証済みのユーザーにBearerの利用上限を適用し、要求ID・API・Operation等の監査情報を確定する。
 6. CMが必要なAPIで、同じ呼出主体に結び付いた本人接続セッションを確認する。
 7. 入口のキー・ユーザートークン・接続セッション等を除去し、下流専用のMI・OAuth・登録済み資格情報で接続する。
@@ -72,11 +72,11 @@ APIと操作のスコープに登録するテンプレートは、[REST、WebSoc
 | 処理 | 実施内容 |
 | --- | --- |
 | 共通処理の継承と要求準備 | `<base/>`直後に`core-api-request-preparation`を呼び、内部ID除去・APIM要求ID設定・完了マーカー確認を行う。未設定またはfalseは503 |
-| 操作・モデル | 公開Operationと固定モデル・profile・URI・queryを照合する |
+| 操作の設定 | APIM が照合した操作 ID で本文上限と入力条件を選ぶ。転送先は API と操作の定義に従う |
 | 入力サイズ・項目条件 | APIMの技術上限と残存する型・必須構造を検査。HTTPの出力トークン数・汎用整数条件は提供元へ委ね、Portalの入力検査と区別する。試験用の小容量・固定件数は標準AI APIへ追加しない |
 | 回数制限 | キーは検証済み購読、Bearerは検証済みユーザーのcounterを使用。CMの追加資格情報で入口の利用枠を切り替えない |
 | queryの観測 | `core-query-observation`がAPIの明示した参照から観測ラベルを選び、有無・複数値だけを記録用JSONへまとめる。標準3ラベルと対象を維持し、modeや共有Named Valueは使わない |
-| 操作の入力契約 | query観測の後、本文読取りより前に`core-api-input-validation`が対象表`inputContracts`を選び、共通のContent-Type宣言条件を確認する。対象13操作は`inputContract={}`、生成表の対象値も`{}`。会社のMIME一覧比較・メソッド再確認・query拒否は撤去する |
+| 操作の入力契約 | query観測の後、本文読取りより前に`core-api-input-validation`が対象表`inputContracts`を選び、共通のContent-Type宣言条件を確認する。対象15操作は`inputContract={}`、生成表の対象値も`{}`。会社のMIME一覧比較・メソッド再確認・query拒否は撤去する |
 | 利用枠の設定 | Bearerは共通認証で検証済みの利用者に設定済みの上限を適用する。購読キーの共通上限は標準資材で設定しない。[購読運用](../../operations/access-and-keys.md) |
 | LLMトークン上限 | `token-limit.xml`を対応HTTP APIだけから参照。検証済み利用枠の毎分・期間内トークン数をAPIM標準ポリシーへ渡す。明示した制限なしの設定と設定欠落を区別する |
 | 下流認証 | Foundry等はMI、外部サービスは登録済みの認証設定。キー・入口のユーザートークン・本人sessionを下流へ流さない |
@@ -90,33 +90,38 @@ queryの観測対象は、HTTP操作の `queryObservation`、生成MCPの `mcp.q
 
 PIIのWAFは、RESTの `g-pii-rest` では `text`、MCPの `g-pii-mcp` では `params.arguments.text` を対象に、フィールド単位の除外を適用する。PortalのPII試用は `p-pii-redact` を使う。 [WAF側の設定と受入](../../testing/waf-compatibility.md)
 
-HTTPの`operations[].inputContract = {}`で検査対象を明示し、Bicepが`gatewayControlSettings.inputContracts`へ対象操作IDと空の値`{}`を生成する。この空の値は条件不足ではなく、対象だけを記録し、全対象に共通のContent-Type宣言条件を使う意味である。MIME一覧を表へ持ち込まず、`operations[].method`とURLのARM登録は維持してAPIMに照合を任せる。従来の13操作だけを明示し、未指定のLive・Realtime・PII・MCP・WebSocket等へこの検査を追加しない。`gatewayApiInputValidationPassed`のtrueは対象操作での宣言条件の通過、または未指定による検査省略を表す。完全なMIME構文や要求全体の妥当性を保証せず、認証や後続の本文・モデル検査は省略しない。
+HTTPの`operations[].inputContract = {}`で検査対象を明示し、Bicepが`gatewayControlSettings.inputContracts`へ対象操作IDと空の値`{}`を生成する。この空の値は条件不足ではなく、対象だけを記録し、全対象に共通のContent-Type宣言条件を使う意味である。MIME一覧を表へ持ち込まず、`operations[].method`とURLのARM登録は維持してAPIMに照合を任せる。FLUX の生成・編集を含む15操作を明示し、未指定のLive・Realtime・PII・MCP・WebSocket等へこの検査を追加しない。`gatewayApiInputValidationPassed`のtrueは対象操作での宣言条件の通過、または未指定による検査省略を表す。完全なMIME構文や要求全体の妥当性を保証せず、認証や後続の入力検査は省略しない。
 
 Content-Typeの存在・単一値確認は`TryGetValue`による一度の取得で行い、唯一の値を`;`で分けた先頭のMIME部分が、空白除去後も空でないことを確認する。空値・空MIME部分は拒否し、会社の許可一覧とは比較しない。新しい構文パーサーを追加せず、HTTP／WAFの既存構文保護を維持する。単一値はAPIM解析後の配列の確認であり、元のHTTPに重複ヘッダー行がなかった証明ではない。
 
 Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレートが本文なしの400と `apim-request-id`、`Cache-Control: no-store` を返す。監査では `INVALID_CONTENT_TYPE_HEADER` を使う。Document固有の要件は別途確認する。 [文書解析の公開契約](document-analysis.md)
 
-## モデル・Operation固有のポリシー
+## 操作ごとのポリシー
 
 | 対象 | 組み込む処理 | 初期設定の主な値・公開契約 |
 |---|---|---|
-| OpenAI Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_completion_tokens`、各モデル128,000。出力指定の適否は提供元が判定 |
-| DeepSeek・Mistral・Grok Chat | モデル別の操作設定を選ぶ | Portalの出力設定は`max_tokens`。DeepSeek 384,000／Grok 500,000。Mistralの出力上限は未確認 |
+| OpenAI Chat | 操作の基本設定を適用し、`model` の必須・型の判定を提供元に委ねる | Portal の出力項目は `max_completion_tokens`。上限を確認できたモデルのみ数値を使う |
+| DeepSeek・Mistral・Grok Chat | OpenAI Chat と同じ操作で配備名を指定 | Portal の出力項目は `max_tokens`。出力指定の適否は提供元が判定 |
 | Model Router | 本文のモデル名からRouter配備を呼ぶ | 振り分け先で変わるため、固定最大値を設定せず自動値 |
-| Responses | モデル別の操作設定を選び、共有資源を扱うツールと参照を検査。`store=false`を設定し、指定時は`conversation=null`と`background=false`に変更 | Portalの出力設定は各モデル128,000。クライアントが会話入力を送る |
-| FLUX 2 flex／pro | モデルから内部flex／pro設定を選び、その固定`backendUrlTemplate`へ書換え | クライアントはモデル名を指定する。`n`・`num_images`の1は設定・Portal用途へ残し、APIMの汎用整数拒否は撤去。受付件数は提供元が判定 |
-| GPT Image | 本文またはURL配備名を照合しAzure用URIへ書換え | 生成5モデル、`n`の1〜10はPortal表示・要求生成用の設定。APIMの汎用整数拒否は撤去。Portalの件数・寸法・品質・形式の入力検査は維持 |
-| Embedding・Rerank | 本文サイズと後段のmodel形式確認を検査 | Embeddingの入力形式・非空・次元と、Rerankの検索文・文書の入力形式・非空・任意の取得件数`top_n`の判定は提供元へ委ね、専用JSON解析も撤去する。Portal・配備前検査を維持し、検索側のモデル・次元・版を合わせる |
+| Responses | `model` をそのまま転送。共有資源を扱うツールと参照を検査。`store=false`を設定し、指定時は`conversation=null`と`background=false`に変更 | Portal の出力項目は `max_output_tokens`。クライアントが会話入力を送る |
+| Codex 用モデル一覧 | 認証と利用枠の確認後、クライアント版を内部 Broker に渡して [カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) を取得 | APIM は応答の構造と各 `slug` が空でない文字列であることを検査する。掲載名と件数は Broker が管理する。推論は行わない |
+| FLUX 2 flex／pro | [生成・編集の4操作](api-contracts.md#flux-2の生成編集) それぞれの `backendUrlTemplate` を使う | クライアントは公開操作と配備名を指定する。Portal の生成画面は1枚を指定し、提供元が受付件数を判定する |
+| GPT Image | 生成は `model` の必須・型の判定を提供元に委ねる。編集は URL の配備名を確認し、Azure 用 URI へ書き換える | 生成5モデル。Portal が件数・寸法・品質・形式の入力を検査する |
+| Embedding・Rerank | 本文サイズを確認し、本文をそのまま転送 | 埋め込みの入力形式と次元、Rerank の検索文・文書・任意の `top_n` の適否は提供元が判定。検索側のモデル・次元・版を合わせる |
 | ファイル文字起こし | URLの配備名とmultipart形式を検査 | `gpt-transcribe`。Gatewayの4 MiB枠を撤廃し、提供元のファイル制約に従う |
 | Speech | Content-Typeの宣言を確認し、Speech用URI・ヘッダー・Entra認証形式へ変換 | STTは転送先のWAV用ヘッダーを設定。TTSは実サイズを確認し、SSMLのDTD・ENTITY宣言を拒否。形式・時間の制約は提供元にも従う |
-| Decision | 配備名と型付き要求を検査し、固定の`/systemone`へ転送 | `decision-1.1`。8 KiBの独自枠を撤廃 |
+| Decision | 入力サイズを確認し、固定の `/providers/microsoft/v1/systemone` へ転送 | Portal は配備名 `decision-1.1` と型付きの質問を送る。入力の適否は提供元が判定 |
 | PII | `{text,language}`を検査しLanguage用要求・結果へ変換 | 固定のPIIモデル版、対応言語と警告コードを照合。生成MCPも同じREST処理を使う |
 | Graph /me | キー利用時はCMの本人接続、Bearer利用時はOBOで、本人のユーザー情報を固定`$select`で取得 | 氏名・所属・連絡先・アカウント状態など12属性。任意のGraph URLや属性追加は不可 |
 | Document Analysis | raw binaryの開始POSTと、署名チケット・同じ呼出主体での状態GETを提供 | 入力500,000,000 bytes、結果500 MiB、受付202→状態GET→完了200。[文書解析の契約](document-analysis.md) |
 
-通常のAI APIの`maxRequestBytes`設定はAPIM Classicのバッファー上限**500 MiB（524,288,000 bytes）**に揃える。本文を読み出す検査では、JSONはBase64や構造を含むUTF-8本文全体、multipartはファイル以外の境界・項目も含む実サイズを比較する。音声認識・音声ファイルの文字起こし・画像編集・音声合成は`requestBodySizeCheck=declared`とし、共有部品による申告サイズの早期413を残す。前の3操作は共有部品による実サイズの読取り・比較を行わず、音声合成は専用SSML部品で実サイズも比較する。提供元のモデル・形式・料金プランによる上限が小さい場合は提供元が拒否するため、500 MiBは各モデルの受付保証ではない。Content-Lengthは必須化しない。`actual`または未指定の操作とTTSの専用部品は、chunked入力も実受信サイズで検査する。申告のみの操作でAzureが適用する技術制約は、この部品の実サイズ検査とは区別する。[APIMの技術上限](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#api-management-gateway-runtime-limits)
+通常のAI APIの`maxRequestBytes`設定はAPIM Classicのバッファー上限**500 MiB（524,288,000 bytes）**に揃える。本文を読み出す検査では、JSONはBase64や構造を含むUTF-8本文全体、multipartはファイル以外の境界・項目も含む実サイズを比較する。音声認識・音声ファイルの文字起こし・OpenAI 画像編集・音声合成は`requestBodySizeCheck=declared`とし、共有部品による申告サイズの早期413を残す。前の3操作は共有部品による実サイズの読取り・比較を行わず、音声合成は専用SSML部品で実サイズも比較する。提供元のモデル・形式・料金プランによる上限が小さい場合は提供元が拒否するため、500 MiBは各モデルの受付保証ではない。Content-Lengthは必須化しない。FLUX の生成・編集を含む `actual` または未指定の操作とTTSの専用部品は、chunked入力も実受信サイズで検査する。申告のみの操作でAzureが適用する技術制約は、この部品の実サイズ検査とは区別する。[APIMの技術上限](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#api-management-gateway-runtime-limits)
 
-出力能力値の正本は [model-capabilities.json](../../../apps/api-gateway/model-capabilities.json)で、Portalの表示・要求生成・入力検査などに使う。HTTPの要求では出力トークン項目を省略でき、`core-model-limits`は指定された項目名・値・最大値を独自に検査せず、本文を書き換えずに提供元へ委ねる。Realtime WebRTCの作成時の512は初期設定であり、モデル上限4,096とは区別する。WebSocket確立後やWebRTCのDataChannelはAPIMポリシーで検査しないため、Portalが送信する設定と、Gatewayが全クライアントへ強制する制限は同一ではない。
+標準 API と追加 API で、操作の制約を選ぶために本文の `model` を読み取る処理はない。本文サイズ検査、保存禁止、PII マスキング、監査は各操作の設定に従って実行する。監査では `operationId` で公開操作を、`targetModel` で要求に含まれた配備名を確認する。
+
+[モデル能力表](../../../apps/foundry/model-capabilities.json) は配備時の候補照合と Portal の出力上限表示に使う。出力トークン項目名、画像品質、埋め込み次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。APIM の実行設定と API 説明には、掲載候補の一覧やモデルごとの出力上限を含めない。
+
+Chat・Responses の要求では出力トークン項目を省略できる。指定された項目名と値の適否は提供元が判定する。Realtime WebRTC のセッション作成では `initialOutputTokens` と `maxOutputTokens` を実行設定に残す。標準の初期値は 512 で、初期値を省略した場合はモデル上限の 4,096 を使う。WebSocket 確立後や WebRTC の DataChannel は APIM ポリシーで検査しない。
 
 GatewayのWAFはPreventionを維持する。Responses、Chat Completions、Embeddings、Rerank、Decision、画像生成・編集、音声ファイル文字起こし、Speech STT、Speech TTSは要求本文を検査しない。その他の通常AI入力は先頭2000 KiBまで検査する。これらの経路ではWAFのサイズ強制を解除し、認証・管理系は既定の保護を維持する。AppGWのバックエンド待機時間は設定値を確認する。[WAFの範囲](../../testing/waf-compatibility.md#受付容量と検査範囲)
 
@@ -128,7 +133,7 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 ### 生成AIの入力に対するPIIマスキング
 
-標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2/generations` が対象。APIM が操作の `piiMasking` に従って入力のテキストを抽出し、内部の Broker がマスクすべき文字位置を返す。APIM は今回の入力にその位置を適用してから、モデルに転送する。画像の生成ではテキストの `prompt` が対象。
+標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2-flex/generations`、`/models/blackforestlabs/v1/flux-2-pro/generations` が対象。APIM が操作の `piiMasking` に従って入力のテキストを抽出し、内部の Broker がマスクすべき文字位置を返す。APIM は今回の入力にその位置を適用してから、モデルに転送する。画像生成では `prompt` と、共通項目の `client_metadata` 直下にある文字列が対象。FLUX の編集操作では `prompt` も参照画像もマスクされない。Foundry の生成と編集は同じ転送先を使うため、ゲートウェイの操作名だけでは参照画像の有無を判定できない。
 
 | `X-PII-Masking` | 対象操作の動作 |
 | --- | --- |
@@ -136,7 +141,9 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 | `false` | 通常の認証・認可を通過した後、モデル入力と Web 検索の双方でマスキングを省略する。PII 用の検査記録も作らない。購読キーと Entra Bearer のどちらでも指定できる。 |
 | 空、不正値、複数値 | 400を返す。 |
 
-Broker は保持する14カテゴリを判定し、それ以外の検出範囲を返す。範囲が重なる場合は、重なった部分もマスクする。 [検出タグ別のマスキング一覧](pii-masking-categories.md)
+推論入力では、Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使う。Broker は応答の `category` と `type` からマスク範囲を決める。公式の195カテゴリのうち17カテゴリと、`PersonType`、`Quantity`、`DateTime` を保持する。`Numeric` は `type` が `Age`、`Quantity`、`Number` の場合だけ保持する。保持範囲とマスク範囲が重なる箇所はマスクする。 [推論時の検出条件とマスキング一覧](pii-masking-categories.md)
+
+`X-PII-Masking: true` でも、保持対象と判定された人名、生年月日、年齢、IP アドレスなどがそのままモデルに渡る場合がある。変更後の保持条件での実環境の受入試験は未実施。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の検出設定を使う。
 
 マスキングモードでは、JSON から会話本文、指示、ツール結果や引数、定義の説明など既知のテキスト欄を抽出して検査する。抽出対象外のプロトコル項目や拡張項目、画像・ファイル・音声の項目はPIIマスキングの対象外とする。Codex の `agent_message` 内では `input_text` のテキストを検査し、`encrypted_content` は復号せず値を保持する。暗号化された値の平文はこの Gateway の検査範囲外となる。
 

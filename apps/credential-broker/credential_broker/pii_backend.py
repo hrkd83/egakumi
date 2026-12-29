@@ -13,7 +13,8 @@ from azure.cosmos.documents import ConnectionPolicy, RetryOptions
 from azure.identity import ManagedIdentityCredential
 
 from .caller import UserCaller, storage_fields
-from .pii_language import LanguageDetector, POLICY
+from .pii_language import LanguageDetector
+from .pii_rules import POLICY
 from .pii_reuse import PiiReuse, PiiLimitError, RECEIPT_WRITE_SECONDS
 from .settings import https_url
 

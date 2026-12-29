@@ -47,7 +47,6 @@ class AiWafBodyTests(unittest.TestCase):
         )]
         constraint = contract["authorization"]["operationConstraints"][
             "responses-create"]
-        constraint.pop("modelSettings", None)
         contract["authorization"]["operationConstraints"] = {
             "responses-create": constraint,
         }

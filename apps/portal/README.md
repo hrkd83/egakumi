@@ -12,7 +12,9 @@ egakumiのAIモデルとツールAPIのガイドを確認し、Microsoft Entra�
 
 モデル・ツールの詳細ページには「使い方ガイド」「API仕様」「試す」を用意しています。入力や選択に応じた要求例・組み込みコード例と、実APIの応答を確認できます。利用できるモデル・操作・入力上限は、配備したAPI定義と画面の案内に従います。
 
-モデルAPIでは利用者がモデルと対応するAPI方式を選び、APIMがAPI・操作とモデル名から内部設定を選びます。Portalのカタログは、操作の基本設定に`modelSettings[モデル名]`の値を項目ごとに反映して、モデル一覧の順序・出力設定・画像設定を表示します。接続先はGatewayのAPI定義が選びます。
+Portalは[Foundryの能力表](../foundry/model-capabilities.json)と配備結果から掲載モデルと出力上限を取得します。公開パスと要求サイズは[GatewayのAPI定義](../api-gateway/apis/)に従います。画面・送信例・実行処理で使うテキスト出力項目、埋め込み次元、画像品質は[Portalの入力仕様](lib/model-request-options.ts)にまとめ、Portalイメージに同梱します。入力仕様だけを更新するときにAPIMの再配備は不要です。
+
+FLUX.2の画像生成では、flexとproで公開パスが異なります。PortalはFoundryの能力表にある `operationModels` から配備名と操作の組み合わせを取得し、コード例と「試す」で[同じ生成用パス](lib/image-routes.ts)を使います。画像編集は独立した操作としてカタログに掲載し、画像生成の選択肢には含めません。
 
 Model Gatewayのリアルタイム音声は、次の4シリーズで案内します。WebRTC対応モデルは初回にWebRTCを選び、WebSocketのみ対応するモデルはWebSocketを選びます。利用者が明示的に選んだモデル・接続方式はシリーズごとに保持し、各ページには公開APIが対応する選択肢だけを表示します。
 
@@ -110,7 +112,7 @@ SQL統合試験には専用のローカルSQLと追加設定が必要です。[�
 
 | 確認したいこと | 参照先 |
 | --- | --- |
-| 公開API、モデル・音声の契約 | [プラットフォーム仕様](../../docs/reference/architecture/platform.md)、[API定義](../api-gateway/apis/)、[出力上限](../api-gateway/model-capabilities.json) |
+| 公開API、モデル・音声の契約 | [プラットフォーム仕様](../../docs/reference/architecture/platform.md)、[API定義](../api-gateway/apis/)、[出力上限](../foundry/model-capabilities.json) |
 | 本人接続の保存・更新・失効 | [試用の認証実装](lib/api-auth/) |
 | 文書解析の対応形式・制約 | [Document Intelligence仕様](../../docs/reference/gateway/document-analysis.md) |
 | 生成応答・SSEの保護上限 | [応答処理](lib/model-response.ts)、[ストリーム処理](lib/model-stream.ts)、[関連テスト](tests/model-stream.test.ts) |

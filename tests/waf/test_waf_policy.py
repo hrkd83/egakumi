@@ -1081,7 +1081,10 @@ class DataWafTests(unittest.TestCase):
 
     def test_gateway_images_keep_mime_block_and_portal_images_keep_prompt_and_cookie(self):
         profiles = {p['name']: p for p in load_manifest()['profiles']}
-        self.assertIn('/models/blackforestlabs/v1/flux-2/edits', profiles['g-images']['paths'])
+        self.assertEqual(
+            {path for path in profiles['g-images']['paths'] if path.startswith('/models/blackforestlabs/v1/')},
+            {f'/models/blackforestlabs/v1/flux-2-{variant}/{action}'
+             for variant in ('flex', 'pro') for action in ('generations', 'edits')})
         gateway_settings = desired_policy(policy(), profiles['g-images'], configuration())['properties']
         self.assertFalse(gateway_settings['policySettings']['requestBodyCheck'])
         self.assertEqual(gateway_settings['customRules'][-1]['action'], 'Block')

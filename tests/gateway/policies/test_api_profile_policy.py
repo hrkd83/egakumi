@@ -1,7 +1,7 @@
 """統合APIの実C#ポリシーを実行し、購読と操作別の入力制約を確認する。
 
-ネットワークやAzureを呼ばず、操作・モデル設定の選択・購読の認可・WSモデル選択と
-選択後の既存上限検査を、本番XMLから取り出した式で検証する。
+ネットワークやAzureを呼ばず、操作の制約・購読の認可・本文サイズの検査・WSモデル選択を
+本番XMLから取り出した式で検証する。
 """
 import copy
 import json
@@ -24,7 +24,7 @@ from tests.gateway.publication.test_api_protocols import (
 )
 from tests.support.policy_expressions import LIMIT_EXPRESSION, single_expression
 from deployment.helpers.apim_input_contract import input_contracts, render_input_validation_fragment
-from deployment.helpers.apim_operation_settings import render_operation_settings_fragment
+from deployment.helpers.apim_operation_constraint import render_operation_constraint_fragment
 from deployment.helpers.apim_chat_store import chat_store_disabled_operations, render_chat_store_fragment
 from deployment.helpers.apim_audit import render_audit_policy
 from tests.gateway.publication.test_input_contract_selection import STANDARD_OPERATIONS
@@ -66,7 +66,6 @@ CLASSES = CLASSES.replace(
 SOURCE = CLASSES + r'''
 public static class IntegratedProfileFixture {
  public static bool InferenceRequest(Context context) { __INFERENCE_REQUEST__ }
- public static string Profile(Context context) { __PROFILE__ }
  public static string Auth(Context context) { __AUTH__ }
  public static string OperationConstraint(Context context) { __OPERATION_CONSTRAINT__ }
  public static string Limits(Context context) { __LIMITS__ }
@@ -91,7 +90,6 @@ public static class IntegratedProfileFixture {
  public static int BodyByteReadCount(Context context) { return context.Request.Body == null ? 0 : context.Request.Body.ByteReads; }
  public static string BodyData(Context context) { return context.Request.Body == null ? null : context.Request.Body.Data; }
  public static string Model(Context context) { __MODEL__ }
- public static string NormalizeModel(Context context) { __NORMALIZE_MODEL__ }
  public static bool ChatStoreDisabled(Context context) { __CHAT_REQUIRED__ }
  public static string NormalizeChatRequest(Context context) { __CHAT_BODY__ }
  public static bool ChatRequestInvalid(Context context) { return __CHAT_INVALID__; }
@@ -111,13 +109,25 @@ public static class IntegratedProfileFixture {
  public static string NormalizeHostedResponse(Context context) { __HOSTED_BODY__ }
  public static string ProtocolAuth(Context context) { __PROTOCOL_AUTH__ }
  public static bool Query(Context context) { __QUERY__ }
- public static JObject ProfileRejection(Context context) {
-  var code = __PROFILE_AUDIT_CODE__;
+ public static bool SettingsRejected(Context context) { return __SETTINGS_REJECTED__; }
+ public static JObject SettingsRejection(Context context) {
+  var code = __SETTINGS_AUDIT_CODE__;
   context.Variables["gatewayAuditCode"] = code;
-  var status = __PROFILE_AUDIT_STATUS__;
+  var status = __SETTINGS_AUDIT_STATUS__;
   context.Variables["gatewayAuditStatus"] = status;
-  context.Variables["gatewayAuditPhase"] = __PROFILE_AUDIT_PHASE__;
-  return new JObject(new JProperty("code", code), new JProperty("status", status), new JProperty("reason", __PROFILE_RESPONSE_REASON__));
+  context.Variables["gatewayAuditPhase"] = __SETTINGS_AUDIT_PHASE__;
+  return new JObject(new JProperty("code", code), new JProperty("status", status), new JProperty("reason", __SETTINGS_RESPONSE_REASON__));
+ }
+ public static bool LoadSettings(Context context, JObject result) {
+  context.Variables["gatewayOperationConstraint"]=OperationConstraint(context);
+  result["settingsBodyReads"]=BodyReadCount(context);
+  if (SettingsRejected(context)) {
+   result["rejection"]=SettingsRejection(context);
+   result["rejectionPhase"]=(string)context.Variables["gatewayAuditPhase"];
+   return false;
+  }
+  result["operationConstraint"]=JObject.Parse((string)context.Variables["gatewayOperationConstraint"]);
+  return true;
  }
  public static string Run(string input) {
   var results = new JObject();
@@ -148,13 +158,8 @@ public static class IntegratedProfileFixture {
    c.Request.Url.Unavailable = (bool?)item["queryUnavailable"] == true;
    var result=new JObject();
    if ((bool?)item["applyHostedNormalization"] == true) result["rateLimitReached"]=false;
-   if ((bool?)item["profileOnly"] == true) {
-    var selection=JObject.Parse(Profile(c));c.Variables["gatewayOperationSelection"]=selection.ToString(Formatting.None);
-    result["profile"]=selection;
-    if (!(bool)selection["allowed"]) {
-     result["rejection"]=ProfileRejection(c);
-     result["rejectionPhase"]=(string)c.Variables["gatewayAuditPhase"];
-    }
+   if ((bool?)item["settingsOnly"] == true) {
+    LoadSettings(c,result);
     result["reads"]=BodyReadCount(c);result["byteReads"]=BodyByteReadCount(c);result["bodyAfter"]=BodyData(c);
     results[(string)item["id"]]=result;continue;
    }
@@ -181,18 +186,8 @@ public static class IntegratedProfileFixture {
      results[(string)item["id"]]=result;
      continue;
     }
-    var selection=JObject.Parse(Profile(c));c.Variables["gatewayOperationSelection"]=selection.ToString(Formatting.None);
-    result["profile"]=selection;
-    result["profileByteReads"]=BodyByteReadCount(c);
-    if (!(bool)selection["allowed"]) {
-     result["rejection"]=ProfileRejection(c);
-     result["rejectionPhase"]=(string)c.Variables["gatewayAuditPhase"];
-    }
-    if((bool)selection["allowed"]) {
+    if (LoadSettings(c,result)) {
      result["decision"]=JObject.Parse(Auth(c));
-     c.Variables["gatewayOperationConstraint"]=OperationConstraint(c);
-     result["operationConstraint"]=JObject.Parse((string)c.Variables["gatewayOperationConstraint"]);
-     c.Variables["gatewayEffectiveModel"]=(string)selection["effectiveModel"]??"";
      result["limits"]=JObject.Parse(Limits(c));
      result["limitBodyReads"]=BodyReadCount(c);
      result["limitByteReads"]=BodyByteReadCount(c);
@@ -219,10 +214,6 @@ public static class IntegratedProfileFixture {
      result["targetMethodReads"]=c.Request.MethodReads-targetMethodReadsBefore;
      result["bodyBeforeNormalization"]=BodyData(c);
      if (TargetRejected(c)) result["targetRejection"]=TargetRejection(c);
-     if ((bool)result["decision"]["allowed"] && (bool)result["limits"]["allowed"] && (bool)result["targetAllowed"]
-         && !String.IsNullOrEmpty((string)selection["effectiveModel"]) && (string)selection["requestedModel"]!=(string)selection["effectiveModel"]) {
-      c.Request.Body.Data=NormalizeModel(c);
-     }
      if ((bool?)item["applyHostedNormalization"] == true && (bool)result["decision"]["allowed"]
          && (bool)result["limits"]["allowed"] && (bool)result["targetAllowed"]) {
       var before=BodyReadCount(c);
@@ -281,11 +272,7 @@ public static class IntegratedProfileFixture {
 
 
 def case(name, **patch):
-    constraint = {"kind": "bodyModel", "bodyFormat": "json", "maxRequestBytes": 2048,
-                  "allowedModels": ["shared", "audio"], "maxOutputTokens": 32,
-                  "outputTokenParameter": "max_completion_tokens",
-                  "modelSettings": {"shared": {"settingId": "chat", "maxRequestBytes": 512},
-                                    "audio": {"settingId": "audio-chat"}}}
+    constraint = {"kind": "bodyModel", "bodyFormat": "json", "maxRequestBytes": 2048}
     config = {"mode": "subscriptionKey", "operationConstraints": {"chat-completions": constraint}}
     item = {"id": name, "config": config, "key": "subscription-fixture",
             "body": {"model": "shared", "messages": [{"role": "user", "content": "synthetic"}], "max_completion_tokens": 16}}
@@ -348,16 +335,19 @@ class ProfilePolicyTests(unittest.TestCase):
         cases = [case("default"), case("model-only-audio", body={"model": "audio"}),
                  case("unsupported-model", body={"model": "unregistered-synthetic-model"}),
                  case("huge-malformed", rawBody="{" + "x" * 2049)]
-        # 選択前の計測値は、JSONの再整形前の空白とUTF-8本文全体を数えます。
+        # 受信時の空白とUTF-8本文全体を数えます。
         cls.preserved_wire_body = " \t\n" + json.dumps(
             {"model": "shared", "messages": [{"content": "合成🧪"}], "max_completion_tokens": 16},
             ensure_ascii=False) + "  "
-        cases.append(case("preserved-wire-bytes", rawBody=cls.preserved_wire_body))
-        # 準備済みのモデル設定だけを変え、操作の制御設定を読むことを確認します。
+        size = len(cls.preserved_wire_body.encode('utf-8'))
+        for delta in (0, 1):
+            wire_case = case('preserved-wire-bytes-' + str(delta), rawBody=cls.preserved_wire_body)
+            wire_case['config']['operationConstraints']['chat-completions']['maxRequestBytes'] = size - delta
+            cases.append(wire_case)
+        # 準備済みの操作設定だけを変え、操作の制御設定を読むことを確認します。
         prepared = case("prepared-controls")
         prepared["controlConstraints"] = copy.deepcopy(prepared["config"]["operationConstraints"])
-        prepared["controlConstraints"]["chat-completions"]["modelSettings"]["shared"].update(
-            settingId="vision", maxRequestBytes=2048)
+        prepared["controlConstraints"]["chat-completions"]["maxRequestBytes"] = 512
         cases.append(prepared)
         # 操作の登録は存在するが、準備済みの操作設定が欠落・破損した状況を再現します。
         cls.operation_settings_errors = []
@@ -372,39 +362,19 @@ class ProfilePolicyTests(unittest.TestCase):
             ("string-operation", {"controlConstraints": {"chat-completions": "invalid"}}),
             ("gui-added-operation", {"operation": "gui-added-operation"}),
             # 式単体の保護と、先行する入力部品の実フローを混同しません。
-            ("malformed-json-direct", {"controlsRaw": "{", "profileOnly": True}),
-            ("array-json-direct", {"controlsRaw": "[]", "profileOnly": True}),
-            ("missing-variable-direct", {"controlsMissing": True, "profileOnly": True}),
-            ("nonstring-variable-direct", {"controlsNonString": True, "profileOnly": True})):
+            ("malformed-json-direct", {"controlsRaw": "{", "settingsOnly": True}),
+            ("array-json-direct", {"controlsRaw": "[]", "settingsOnly": True}),
+            ("missing-variable-direct", {"controlsMissing": True, "settingsOnly": True}),
+            ("nonstring-variable-direct", {"controlsNonString": True, "settingsOnly": True})):
             identifier = "operation-settings-" + label
             cls.operation_settings_errors.append(identifier)
             cases.append(case(identifier, rawBody="{", **patch))
-        cases.extend((
-            case("profile-malformed-json-through-input", controlsRaw="{", rawBody="{"),
-            case("profile-empty-operation", controlConstraints={"chat-completions": {}}, profileOnly=True, rawBody="{"),
-            case("profile-malformed-body", rawBody="{")))
-        # JSON解析とmodelの形式だけを要求不備に分類し、本文はそのまま保持します。
-        cls.profile_body_errors = {}
-        for label, raw in (('empty', ''), ('blank', ' \t'), ('malformed', '{'), ('array', '[]'),
-                           ('string', '"synthetic"'), ('number', '1'), ('null', 'null')):
-            identifier = 'profile-body-invalid-' + label
-            cls.profile_body_errors[identifier] = ('INVALID_REQUEST_BODY', 'Invalid request body', raw)
-            cases.append(case(identifier, rawBody=raw))
-        cls.profile_model_errors = {}
-        for label, body in (('missing', {}), ('null', {'model': None}), ('number', {'model': 1}),
-                            ('boolean', {'model': True}), ('array', {'model': ['shared']}),
-                            ('object', {'model': {'name': 'shared'}})):
-            identifier = 'profile-model-invalid-' + label
-            cls.profile_model_errors[identifier] = body
-            cases.append(case(identifier, body=body))
-        for label, value in (('empty', ''), ('blank', ' \t')):
-            cases.append(case('profile-model-unresolved-' + label, body={'model': value}, profileOnly=True))
-        # モデル別設定を使わない追加操作は、サイズ確認後もmodel形式のためだけにJSONを読みません。
+        cases.append(case("malformed-controls-through-input", controlsRaw="{", rawBody="{"))
+        # 提供元に判定を委ねる操作では、サイズ確認後もmodel形式のためだけにJSONを読みません。
         cls.unparsed_model_cases = {}
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             constraint = copy.deepcopy(case('unparsed-fixture')['config']['operationConstraints']['chat-completions'])
             constraint['kind'] = kind
-            constraint.pop('modelSettings')
             for label, raw in (('malformed', '{synthetic'), ('scalar', '"synthetic"'), ('json-null', 'null'),
                                ('missing-model', '{}'), ('null-model', '{"model":null}'),
                                ('number-model', '{"model":1}'), ('array-model', '{"model":["shared"]}'),
@@ -412,68 +382,6 @@ class ProfilePolicyTests(unittest.TestCase):
                 identifier = 'generic-unparsed-' + kind + '-' + label
                 cls.unparsed_model_cases[identifier] = raw
                 cases.append(case(identifier, controlConstraints={'chat-completions': constraint}, rawBody=raw))
-        # モデル表・alias表の型不備は、本文解析より前の設定不備です。
-        for field in ('modelSettings', 'modelAliases'):
-            for label, value in (('null', None), ('number', 1), ('boolean', True),
-                                 ('string', 'invalid'), ('array', [])):
-                identifier = 'operation-' + field + '-' + label
-                cls.operation_settings_errors.append(identifier)
-                constraint = copy.deepcopy(case('settings-fixture')['config']['operationConstraints']['chat-completions'])
-                constraint[field] = value
-                cases.append(case(identifier, controlConstraints={'chat-completions': constraint}, profileOnly=True, rawBody='{'))
-        # 先頭の上限は、候補一覧ではなく配備時に集約した操作の値を読みます。
-        for label, value in (('null', None), ('array', []), ('object', {}), ('unparseable', 'invalid'),
-                             ('long-overflow', 9223372036854775808), ('zero', 0), ('negative', -1),
-                             ('over-ceiling', 524288001)):
-            identifier = 'operation-size-' + label
-            cls.operation_settings_errors.append(identifier)
-            constraint = copy.deepcopy(case('settings-fixture')['config']['operationConstraints']['chat-completions'])
-            constraint['maxRequestBytes'] = value
-            cases.append(case(identifier, controlConstraints={'chat-completions': constraint}, profileOnly=True, rawBody='{'))
-        missing_size = copy.deepcopy(case('size-fixture')['config']['operationConstraints']['chat-completions'])
-        missing_size.pop('maxRequestBytes')
-        cls.operation_settings_errors.append('operation-size-missing')
-        cases.append(case('operation-size-missing', controlConstraints={'chat-completions': missing_size}, profileOnly=True, rawBody='{'))
-        for label, maximum in (('minimum', 1), ('ceiling', 524288000), ('convertible-string', '512')):
-            constraint = copy.deepcopy(case('size-fixture')['config']['operationConstraints']['chat-completions'])
-            constraint['maxRequestBytes'] = maximum
-            cases.append(case('profile-size-existing-' + label, controlConstraints={'chat-completions': constraint},
-                              profileOnly=True, **({'rawBody': '{'} if label == 'minimum' else {})))
-        cases.append(case('profile-size-existing-maximum', profileOnly=True))
-        # 選択したentryの型・alias対象の読取り不備は、JSON確認後の設定不備です。
-        cls.selected_settings_errors = []
-        for label, patch in (('entry-null', {'modelSettings': {'shared': None}}),
-                             ('entry-array', {'modelSettings': {'shared': []}}),
-                             ('entry-string', {'modelSettings': {'shared': 'invalid'}}),
-                             ('alias-target', {'modelAliases': {'shared': {}}})):
-            identifier = 'selected-settings-' + label
-            cls.selected_settings_errors.append(identifier)
-            constraint = copy.deepcopy(case('settings-fixture')['config']['operationConstraints']['chat-completions'])
-            constraint.update(patch)
-            cases.append(case(identifier, controlConstraints={'chat-completions': constraint}, profileOnly=True))
-        # 設定の選択は登録モデル一覧を読みません。欠落や不正な型も、この部品では判定に使いません。
-        for label in ('missing', 'object'):
-            constraint = copy.deepcopy(case('catalog-fixture')['config']['operationConstraints']['chat-completions'])
-            if label == 'missing':
-                constraint.pop('allowedModels')
-            else:
-                constraint['allowedModels'] = {}
-            cases.append(case('operation-catalog-' + label, controlConstraints={'chat-completions': constraint}, profileOnly=True))
-        cls.inheritance_cases = {}
-        for label, patch, body in (
-                ('entry-missing', {'modelSettings': {}}, {'model': 'shared'}),
-                ('entry-empty', {'modelSettings': {'shared': {}}}, {'model': 'shared'}),
-                ('alias-only', {'modelSettings': None, 'modelAliases': {'synthetic-alias': 'shared'}}, {'model': 'synthetic-alias'}),
-                ('entry-override', {'integerLimits': {'n': {'minimum': 1, 'maximum': 2}},
-                                    'modelSettings': {'shared': {'settingId': 'custom', 'maxRequestBytes': 1024,
-                                        'integerLimits': {'x': {'minimum': 5, 'maximum': 6}}}}}, {'model': 'shared'})):
-            identifier = 'operation-inheritance-' + label
-            constraint = copy.deepcopy(case('inheritance-fixture')['config']['operationConstraints']['chat-completions'])
-            constraint.update(patch)
-            if label == 'alias-only':
-                constraint.pop('modelSettings')
-            cls.inheritance_cases[identifier] = constraint
-            cases.append(case(identifier, controlConstraints={'chat-completions': constraint}, body=body, profileOnly=True))
         # 実際の登録例から、モデルと出力項目の組を実行検査します。
         apis = {a["name"]: a for a in configuration.normalize_configuration(bound_coverage(), base_directory=CORE / "infra/config")["apiDefinitions"]}
         INPUT_TABLES.clear()
@@ -491,16 +399,11 @@ class ProfilePolicyTests(unittest.TestCase):
             identifier='chat-store-'+label
             cls.chat_store_cases[identifier]=(body,{**copy.deepcopy(body),'store':False})
             cases.append(case(identifier,**chat_entry,body=body,applyChatNormalization=True))
-        for model in ('DeepSeek-V4-Flash','Mistral-Large-3','grok-4.7','model-router'):
+        for model in ('DeepSeek-V4-Flash','Mistral-Large-3','grok-4.7','model-router','synthetic-chat'):
             body={'model':model,'messages':[{'role':'user','content':'synthetic'}],'stream':False,'store':True}
             identifier='chat-store-model-'+model
             cls.chat_store_cases[identifier]=(body,{**copy.deepcopy(body),'store':False})
             cases.append(case(identifier,**chat_entry,body=body,applyChatNormalization=True))
-        alias_config=copy.deepcopy(inference)
-        alias_config['operationConstraints']['chat-completions']['modelAliases']={'synthetic-chat-alias':'gpt-future-synthetic'}
-        alias_body={'model':'synthetic-chat-alias','messages':[{'role':'user','content':'synthetic'}],'stream':True,'store':True}
-        cls.chat_store_cases['chat-store-synthetic-alias']=(alias_body,{**copy.deepcopy(alias_body),'model':'gpt-future-synthetic','store':False})
-        cases.append(case('chat-store-synthetic-alias',**{**chat_entry,'config':alias_config},body=alias_body,applyChatNormalization=True))
         generic_api={'name':'synthetic-added-chat-v1','apiType':'http','backendService':'foundryOpenAi',
                      'operations':[{'name':'invoke-chat','method':'POST','urlTemplate':'/chat/completions'}]}
         generic_config={'mode':'subscriptionKey','operationConstraints':{'invoke-chat':
@@ -540,42 +443,54 @@ class ProfilePolicyTests(unittest.TestCase):
             cases.append(case(model, **chat_entry, body={"model": model, "max_tokens": 64}))
         cases.append(case("compatible-alternate-token-field", config=inference, body={"model": "grok-4.7", "max_completion_tokens": 64}))
         cases.append(case("router", **chat_entry, body={"model": "model-router", "max_completion_tokens": 64}))
-        # 実際の操作IDで、FLUXの両モデルに対する生成・編集の転送先を確認します。
-        for operation in ('flux2-generate', 'flux2-edit'):
+        # 同じ操作に異なるモデル名を送っても、転送先を変えず元の本文を保持します。
+        flux_api = apis['blackforest-images-v1']
+        for operation in flux_api['operations']:
             for variant in ('flex', 'pro'):
-                cases.append(case('flux-' + operation + '-' + variant, config=copy.deepcopy(apis['blackforest-images-v1']['authorization']),
-                                  api='blackforest-images-v1', operation=operation,
+                cases.append(case('flux-' + operation['name'] + '-' + variant, config=flux_api['authorization'],
+                                  api=flux_api['name'], operation=operation['name'], path=operation['urlTemplate'],
                                   headers={'Content-Type': 'application/json'}, body={'model': 'FLUX.2-' + variant, 'prompt': 'synthetic'}))
-        flux = apis["blackforest-images-v1"]["authorization"]
-        flux = dict(flux, operationConstraints={"chat-completions": flux["operationConstraints"]["flux2-generate"]})
-        cases.append(case("flux-pro", config=flux, body={"model": "FLUX.2-pro", "prompt": "synthetic"}))
-        # Use a small synthetic bound to exercise equality/overflow without allocating
-        # the actual Classic APIM 500 MiB buffer ceiling in a unit fixture.
-        flux["operationConstraints"]["chat-completions"]["maxRequestBytes"] = 2048
-        for settings in flux["operationConstraints"]["chat-completions"].get("modelSettings", {}).values():
-            settings["maxRequestBytes"] = 2048
-        maximum = 2048
+        # 500 MiBの本文を作らず、小さい合成上限で境界を検証します。
+        flux = copy.deepcopy(flux_api['authorization'])
+        maximum = 1024
+        flux['operationConstraints']['flux2-flex-generate']['maxRequestBytes'] = maximum
         for excess in (0, 1):
             body = json.dumps({"model": "FLUX.2-flex", "prompt": ""}, separators=(",", ":"))
             body = body.replace('"prompt":""', '"prompt":"' + "a" * (maximum + excess - len(body.encode("utf-8"))) + '"')
-            cases.append(case("flux-byte-limit-" + str(excess), config=flux, rawBody=body))
+            cases.append(case("flux-byte-limit-" + str(excess), config=flux, rawBody=body, api=flux_api['name'],
+                              operation='flux2-flex-generate', path='/flux-2-flex/generations',
+                              headers={'Content-Type': 'application/json'}))
         image = {"model": "shared", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}], "max_completion_tokens": 16}
         cases.append(case("image-default", body=image))
         cases.append(case("audio-default", body={"model": "shared", "modalities": ["text", "audio"], "max_completion_tokens": 16}))
         cases.append(case("file-default", body={"model": "shared", "messages": [{"content": [{"type": "file", "file": {"file_data": "AA=="}}]}]}))
-        # モデル別設定の記載順を変えても、各操作で同じ設定を選びます。
-        cls.shared_model_cases = {}
-        for operation, setting_id, body in (
-            ('chat-completions', 'chat', {'model': 'gpt-6.1-sol', 'messages': [{'role': 'user', 'content': 'synthetic'}]}),
-            ('responses-create', 'response', {'model': 'gpt-6.1-sol', 'input': 'synthetic', 'stream': True})):
-            reversed_config = copy.deepcopy(inference)
-            entries = reversed_config['operationConstraints'][operation].get('modelSettings', {})
-            reversed_config['operationConstraints'][operation]['modelSettings'] = dict(reversed(list(entries.items())))
-            for label, config in (('standard', inference), ('reversed', reversed_config)):
-                identifier = 'shared-' + operation + '-' + label
-                cases.append(case(identifier, config=config, api='openai-inference-v1', operation=operation,
-                                  headers={'Content-Type': 'application/json'}, body=body))
-                cls.shared_model_cases[identifier] = (setting_id, body)
+        # 提供元がmodelを判定する操作では、未指定・非文字列でも元の値を保持し、保存禁止だけを適用します。
+        cls.provider_model_cases = {}
+        for api_id, operation, payload in (
+            ('openai-inference-v1', 'chat-completions', {'messages': [{'role': 'user', 'content': 'synthetic'}]}),
+            ('openai-inference-v1', 'responses-create', {'input': 'synthetic', 'stream': True}),
+            ('openai-images-v1', 'image-generate', {'prompt': 'synthetic'})):
+            config = copy.deepcopy(apis[api_id]['authorization'])
+            constraint = config['operationConstraints'][operation]
+            constraint['maxRequestBytes'] = 256
+            base = {'config': config, 'api': api_id, 'operation': operation, 'headers': {'Content-Type': 'application/json'},
+                    'applyChatNormalization': operation == 'chat-completions',
+                    'applyStatelessNormalization': operation == 'responses-create'}
+            for label, fields in (('unknown', {'model': 'future-synthetic'}), ('missing', {}), ('null', {'model': None}),
+                                  ('number', {'model': 42}), ('boolean', {'model': True}), ('array', {'model': ['synthetic']}),
+                                  ('object', {'model': {'name': 'synthetic-review'}})):
+                identifier = 'provider-' + operation + '-' + label
+                body = {**payload, **fields}
+                cases.append(case(identifier, **base, body=body))
+                cls.provider_model_cases[identifier] = (operation, body)
+            cases.append(case('oversize-' + operation, **base, rawBody='{' + ' ' * 256))
+            cases.append(case('malformed-' + operation, **base, rawBody='{'))
+            if operation == 'responses-create':
+                for model in ('codex-auto-review', 'synthetic-review'):
+                    identifier = 'standard-responses-' + model
+                    body = {**payload, 'model': model}
+                    cases.append(case(identifier, **base, body=body))
+                    cls.provider_model_cases[identifier] = (operation, body)
         # Use the shipped Responses settings to reproduce Codex tool schemas and native multimodal content.
         responses = dict(inference, operationConstraints={"chat-completions": inference["operationConstraints"]["responses-create"]})
         tool_body = {"model": "gpt-6.1-sol", "input": "synthetic text", "tools": [{"type": "function", "name": "synthetic_tool",
@@ -594,34 +509,25 @@ class ProfilePolicyTests(unittest.TestCase):
             identifier = "future-gpt-" + operation
             body = {"model": "gpt-future-synthetic", **payload}
             original = copy.deepcopy(inference["operationConstraints"][operation])
-            if body["model"] in original["allowedModels"] or body["model"] in original.get("modelSettings", {}):
-                raise AssertionError("The future-model fixture must be absent from both model tables")
-            expected = copy.deepcopy(original)
-            expected.pop("modelSettings", None)
-            expected.pop("settingId", None)
-            cls.future_gpt_cases[identifier] = (body, expected)
+            cls.future_gpt_cases[identifier] = (body, original)
             cases.append(case(identifier, config=inference, api="openai-inference-v1", operation=operation,
                               path=path, headers={"Content-Type": "application/json"}, body=body,
                               applyChatNormalization=operation == 'chat-completions'))
-        # Execute the shipped alias through model selection, auth, original-byte limits,
-        # target checks and the actual model-only normalization expression.
-        alias_body = {"model": "codex-auto-review", "input": [{"type": "reasoning", "encrypted_content": "synthetic opaque"},
+        model_variants = (("review", "synthetic-review"), ("direct", "synthetic-deployment"))
+        responses_body = {"model": "synthetic-review", "input": [{"type": "reasoning", "encrypted_content": "synthetic opaque"},
             {"type": "function_call_output", "call_id": "synthetic_call", "output": "synthetic output"}],
             "stream": True, "max_output_tokens": 32, "text": {"format": {"type": "json_schema", "name": "synthetic_review",
             "schema": {"type": "object", "properties": {"approved": {"type": "boolean"}}, "required": ["approved"], "additionalProperties": False}}}}
-        cls.alias_body = alias_body
-        alias_base = {"inputContracts": INPUT_TABLES["openai-inference-v1"], "config": inference, "api": "openai-inference-v1", "operation": "responses-create", "path": "/responses",
-            "headers": {"Content-Type": "application/json"}, "body": alias_body}
-        cases.append(case("alias-default", **alias_base))
-        cases.append(case("alias-direct", **{**alias_base, "body": {**alias_body, "model": "gpt-5.6-luna"}}))
-        cases.append(case("alias-unknown", **{**alias_base, "body": {**alias_body, "model": "unknown-alias"}}))
-        cases.append(case("alias-chat", config=inference, api="openai-inference-v1", path="/chat/completions",
-            headers={"Content-Type": "application/json"}, body={"model": "codex-auto-review", "messages": []}))
-        cases.append(case("alias-no-key", **{**alias_base, "key": None}))
-        cases.append(case("alias-reject-saved-file", **{**alias_base, "body": {**alias_body,
+        cls.responses_body = responses_body
+        responses_base = {"inputContracts": INPUT_TABLES["openai-inference-v1"], "config": inference,
+            "api": "synthetic-openai-v1", "operation": "responses-create", "path": "/responses",
+            "headers": {"Content-Type": "application/json"}, "body": responses_body}
+        cases.append(case("responses-default", **responses_base))
+        cases.append(case("responses-no-key", **{**responses_base, "key": None}))
+        cases.append(case("responses-reject-saved-file", **{**responses_base, "body": {**responses_body,
                           "input": [{"type": "input_file", "file_id": "synthetic-file"}]},
                           "applyStatelessNormalization": True}))
-        cases.append(case("alias-reject-forbidden-tools", **{**alias_base, "body": {**alias_body,
+        cases.append(case("responses-reject-forbidden-tools", **{**responses_base, "body": {**responses_body,
                           "tools": [{"type": "code_interpreter"}]}}))
         cls.image_replays = {}
         for name, items in (
@@ -631,12 +537,12 @@ class ProfilePolicyTests(unittest.TestCase):
                 ("native-latest", replayed_images(49, native_latest=True)),
                 ("protected-latest", replayed_images(49)),
                 ("user-only", replayed_images(51)[:1])):
-            body = {**alias_body, "input": items}
+            body = {**responses_body, "input": items}
             cls.image_replays[name] = body
-            cases.append(case("image-replay-" + name, **{**alias_base, "body": body, "applyStatelessNormalization": True}))
+            cases.append(case("image-replay-" + name, **{**responses_base, "body": body, "applyStatelessNormalization": True}))
         forbidden = replayed_images(48)
         forbidden[2]["output"][1]["file_id"] = "synthetic-saved-file"
-        cases.append(case("image-replay-forbidden-reference", **{**alias_base, "body": {**alias_body, "input": forbidden},
+        cases.append(case("image-replay-forbidden-reference", **{**responses_base, "body": {**responses_body, "input": forbidden},
                                                                    "applyStatelessNormalization": True}))
         cls.stateless_reference_cases = {}
         reference_variants = (
@@ -658,29 +564,27 @@ class ProfilePolicyTests(unittest.TestCase):
         ):
             reference_inputs.append((label, {'previous_response_id': previous, 'conversation': conversation}, {'store': True}))
         for label, fields, store_patch in reference_inputs:
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), "model": requested, **store_patch, **fields}
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), "model": requested, **store_patch, **fields}
                 identifier = "responses-reference-normalization-" + model_label + "-" + label
-                expected = {**copy.deepcopy(body), "model": effective, "store": False}
+                expected = {**copy.deepcopy(body), "store": False}
                 if 'conversation' in fields:
                     expected['conversation'] = None
                 status = 403 if fields.get('previous_response_id') is not None else 200
                 cls.stateless_reference_cases[identifier] = (body, expected, status)
-                cases.append(case(identifier, **{**alias_base, "body": body, "applyStatelessNormalization": True}))
+                cases.append(case(identifier, **{**responses_base, "body": body, "applyStatelessNormalization": True}))
         cls.conversation_id_cases = {}
         for label, present, value, store_patch in reference_variants:
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), "model": requested, **store_patch,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), "model": requested, **store_patch,
                         "previous_response_id": None, "conversation": {"id": "synthetic-conversation"}}
                 if present:
                     body['conversation_id'] = value
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'conversation': None}
                 identifier = 'responses-conversation-id-preserved-' + model_label + '-' + label
                 cls.conversation_id_cases[identifier] = (body, expected)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.prompt_normalization_cases = {}
         template = {'id': 'synthetic-template', 'version': '1', 'variables': {
             'document': {'type': 'input_file', 'file_id': 'synthetic-file'}, 'label': 'synthetic'}}
@@ -696,36 +600,34 @@ class ProfilePolicyTests(unittest.TestCase):
         ):
             prompt_inputs.append((label, True, template, other_fields, {'store': True}))
         for label, present, value, other_fields, store_patch in prompt_inputs:
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, **store_patch, **copy.deepcopy(other_fields)}
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, **store_patch, **copy.deepcopy(other_fields)}
                 if present:
                     body['prompt'] = copy.deepcopy(value)
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False}
+                expected = {**copy.deepcopy(body), 'store': False}
                 if 'conversation' in expected:
                     expected['conversation'] = None
                 identifier = 'responses-prompt-normalization-' + model_label + '-' + label
                 status = 403 if value is not None or other_fields.get('previous_response_id') is not None else 200
                 cls.prompt_normalization_cases[identifier] = (body, expected, status)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.background_normalization_cases = {}
         for label, present, value in (('absent', False, None), ('true', True, True), ('false', True, False),
                                      ('null', True, None), ('string', True, 'synthetic'), ('number', True, 1),
                                      ('array', True, [True]), ('object', True, {'enabled': True})):
             for stream in (False, True):
-                for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                          ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                    body = {**copy.deepcopy(alias_body), 'model': requested, 'stream': stream, 'store': True,
+                for model_label, requested in model_variants:
+                    body = {**copy.deepcopy(responses_body), 'model': requested, 'stream': stream, 'store': True,
                             **copy.deepcopy(conversation_patch)}
                     if present:
                         body['background'] = value
-                    expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                    expected = {**copy.deepcopy(body), 'store': False,
                                 'conversation': None}
                     if present:
                         expected['background'] = False
                     identifier = 'responses-background-normalization-' + model_label + '-' + str(stream) + '-' + label
                     cls.background_normalization_cases[identifier] = (body, expected)
-                    cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                    cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.responses_input_preservation_cases = {}
         for label, present, value in (
             ('absent', False, None), ('null', True, None), ('number', True, 1), ('boolean', True, True),
@@ -735,53 +637,49 @@ class ProfilePolicyTests(unittest.TestCase):
             ('array', True, [{'role': 'user', 'content': [{'type': 'input_text', 'text': 'synthetic'}]}]),
             ('empty-array', True, []),
         ):
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'store': True, 'background': True,
                         **copy.deepcopy(conversation_patch)}
                 if present:
                     body['input'] = copy.deepcopy(value)
                 else:
                     body.pop('input')
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False, 'background': False,
+                expected = {**copy.deepcopy(body), 'store': False, 'background': False,
                             'conversation': None}
                 identifier = 'responses-input-preserved-' + model_label + '-' + label
                 cls.responses_input_preservation_cases[identifier] = (body, expected)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.item_reference_normalization_cases = {}
         for label, original_input, status in responses_item_reference_cases():
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'input': original_input,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'input': original_input,
                         'store': True, 'background': True, **copy.deepcopy(conversation_patch)}
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-item-reference-normalization-' + model_label + '-' + label
                 cls.item_reference_normalization_cases[identifier] = (body, expected, status)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.untyped_item_reference_cases = {}
         for label, original_input, status in responses_untyped_item_reference_cases():
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'input': original_input,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'input': original_input,
                         'store': True, 'background': True, **copy.deepcopy(conversation_patch)}
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-untyped-item-reference-' + model_label + '-' + label
                 cls.untyped_item_reference_cases[identifier] = (body, expected, status)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         cls.responses_file_id_cases = {}
         cls.responses_include_cases = {}
         for label, fields, status in responses_include_cases():
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'store': True, 'background': True,
                         **copy.deepcopy(conversation_patch), **fields}
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-include-' + model_label + '-' + label
                 cls.responses_include_cases[identifier] = (body, expected, status == 200, 1)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             configured = copy.deepcopy(inference)
             configured['operationConstraints']['chat-completions']['kind'] = kind
@@ -795,16 +693,15 @@ class ProfilePolicyTests(unittest.TestCase):
                               applyStatelessNormalization=True))
         cls.responses_tool_choice_cases = {}
         for label, fields, status in responses_tool_choice_cases():
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'store': True, 'background': True,
                         **copy.deepcopy(conversation_patch),
                         'include': ['synthetic.include'], **fields}
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-tool-choice-' + model_label + '-' + label
                 cls.responses_tool_choice_cases[identifier] = (body, expected, status == 200, 1)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             configured = copy.deepcopy(inference)
             configured['operationConstraints']['chat-completions']['kind'] = kind
@@ -819,15 +716,14 @@ class ProfilePolicyTests(unittest.TestCase):
                               applyStatelessNormalization=True))
         cls.responses_shared_resource_cases = {}
         for label, fields, status in (*responses_code_interpreter_input_cases(), *responses_shared_resource_tool_cases()):
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'store': True, 'background': True,
                         **copy.deepcopy(conversation_patch), **fields}
-                expected = {**copy.deepcopy(body), 'model': effective, 'store': False,
+                expected = {**copy.deepcopy(body), 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-shared-resource-' + model_label + '-' + label
                 cls.responses_shared_resource_cases[identifier] = (body, expected, status == 200, 1)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             configured = copy.deepcopy(inference)
             configured['operationConstraints']['chat-completions']['kind'] = kind
@@ -841,15 +737,14 @@ class ProfilePolicyTests(unittest.TestCase):
                               path='/chat/completions', headers={'Content-Type': 'application/json'}, body=body,
                               applyStatelessNormalization=True))
         for label, fields, status, expected_fields in responses_file_id_null_cases():
-            for model_label, requested, effective in (("alias", "codex-auto-review", "gpt-5.6-luna"),
-                                                      ("direct", "gpt-5.6-luna", "gpt-5.6-luna")):
-                body = {**copy.deepcopy(alias_body), 'model': requested, 'store': True, 'background': True,
+            for model_label, requested in model_variants:
+                body = {**copy.deepcopy(responses_body), 'model': requested, 'store': True, 'background': True,
                         **copy.deepcopy(conversation_patch), **fields}
-                expected = {**copy.deepcopy(body), 'model': effective, **expected_fields, 'store': False,
+                expected = {**copy.deepcopy(body), **expected_fields, 'store': False,
                             'background': False, 'conversation': None}
                 identifier = 'responses-file-id-null-' + model_label + '-' + label
                 cls.responses_file_id_cases[identifier] = (body, expected, status == 200, 1)
-                cases.append(case(identifier, **{**alias_base, 'body': body, 'applyStatelessNormalization': True}))
+                cases.append(case(identifier, **{**responses_base, 'body': body, 'applyStatelessNormalization': True}))
         for kind in ('bodyModel', 'textEmbeddings', 'rerank'):
             configured = copy.deepcopy(inference)
             configured['operationConstraints']['chat-completions']['kind'] = kind
@@ -1079,17 +974,13 @@ class ProfilePolicyTests(unittest.TestCase):
             cls.dedicated_target_cases[identifier] = original
             cases.append(case(identifier, api='synthetic-dedicated-api', config=configured,
                               headers={'Content-Type': 'application/json'}, applyStatelessNormalization=True, **patch))
-        cases.append(case("alias-large-output-limit", **{**alias_base, "body": {**alias_body, "max_output_tokens": 9223372036854775807}}))
-        cases.append(case("alias-mixed-token-fields", **{**alias_base, "body": {**alias_body, "max_tokens": 1}}))
-        bounded = json.loads(json.dumps(inference))
+        cases.append(case("responses-large-output-limit", **{**responses_base, "body": {**responses_body, "max_output_tokens": 9223372036854775807}}))
+        cases.append(case("responses-mixed-token-fields", **{**responses_base, "body": {**responses_body, "max_tokens": 1}}))
+        bounded = copy.deepcopy(inference)
         bounded["operationConstraints"]["responses-create"]["maxRequestBytes"] = 2048
-        for settings in bounded["operationConstraints"]["responses-create"].get("modelSettings", {}).values():
-            settings["maxRequestBytes"] = 2048
-        # Whitespace must count before any JSON compaction/model rewrite.
-        cases.append(case("alias-wire-overflow", **{**alias_base, "config": bounded, "rawBody": " " * 2048 + json.dumps(alias_body)}))
-        bounded["operationConstraints"]["responses-create"]["modelSettings"]["gpt-5.6-luna"]["maxRequestBytes"] = 256
-        cases.append(case("alias-profile-overflow", **{**alias_base, "config": bounded}))
-        cases.append(case("selected-size", body={"model": "shared", "messages": [{"content": "x" * 600}], "max_completion_tokens": 16}))
+        # store の正規化前に、空白を含む本文の元のバイト数で上限を確認します。
+        cases.append(case("responses-wire-overflow", **{**responses_base, "config": bounded,
+                          "applyStatelessNormalization": True, "rawBody": " " * 2048 + json.dumps(responses_body)}))
         native_body = {"model": "gpt-6.1-sol", "stream": True,
             "provider_extension": {"arbitrary": ["SELECT * FROM synthetic;", "<?php $function(); ?>"]},
             "tools": [{"type": "function", "name": "synthetic_tool", "parameters": {
@@ -1137,8 +1028,8 @@ class ProfilePolicyTests(unittest.TestCase):
             'Content-Type: image/png\r\n\r\nsynthetic image bytes\r\n--synthetic-image-boundary--\r\n')
         image_contracts = [
             ("openai-image", "openai-images-v1", "image-generate", "/generations", "json", None),
-            ("flux-generate", "blackforest-images-v1", "flux2-generate", "/flux-2/generations", "json", None),
-            ("flux-edit", "blackforest-images-v1", "flux2-edit", "/flux-2/edits", "json", None),
+            *((operation['name'], flux_api['name'], operation['name'], operation['urlTemplate'], 'json', None)
+              for operation in flux_api['operations']),
         ]
         for deployment in apis["openai-images-v1"]["authorization"]["operationConstraints"]["image-edit"]["allowedModels"]:
             image_contracts.append(("openai-edit-" + deployment, "openai-images-v1", "image-edit", "/deployments/{deployment}/edits", "multipart", deployment))
@@ -1165,7 +1056,7 @@ class ProfilePolicyTests(unittest.TestCase):
                     count_body = {**body, "n": count}
                     cls.image_count_cases[identifier] = count_body
                     cases.append(case(identifier, **{**base, "body": count_body}))
-            elif label == "flux-generate":
+            elif label == "flux2-flex-generate":
                 cases.append(case("flux-generate-unlisted-output-format", **{**base, "body": {**body, "output_format": "synthetic"}}))
             for suffix, patch in (
                 ("query", {"query": {"arbitrary": "synthetic"}}),
@@ -1433,21 +1324,17 @@ class ProfilePolicyTests(unittest.TestCase):
                             ("ws-fixed-other-model", {"model": "other-synthetic-model"}),
                             ("ws-fixed-duplicate", {"model": ["fixed-synthetic-model", "fixed-synthetic-model"]})):
             cases.append(case(name, mode="ws", query=query, websocket={"queryParameters": {"model": "fixed-synthetic-model"}}))
-        selection_source = (CORE / "apps/api-gateway/policies/fragments/request/core-api-operation-settings/core-api-operation-settings.cs").read_text(encoding="utf-8")
-        source = SOURCE.replace("__PROFILE__", selection_source)
+        source = SOURCE.replace("__OPERATION_CONSTRAINT__", actual_expression("rest.xml", "gatewayOperationConstraint"))
         policy = ET.ElementTree(ET.fromstring(render_audit_policy((CORE / "apps/api-gateway/policies/api-templates/rest/rest.xml").read_text(encoding="utf-8"))))
         rejection = next(node for node in policy.findall('./inbound/choose/when')
-                         if 'gatewayOperationSelection' in node.get('condition', ''))
+                         if 'gatewayOperationConstraint' in node.get('condition', ''))
+        source = source.replace('__SETTINGS_REJECTED__', single_expression(rejection.get('condition')))
         for marker, value in (
-            ('__PROFILE_AUDIT_CODE__', rejection.find("set-variable[@name='gatewayAuditCode']").get('value')),
-            ('__PROFILE_AUDIT_STATUS__', rejection.find("set-variable[@name='gatewayAuditStatus']").get('value')),
-            ('__PROFILE_AUDIT_PHASE__', rejection.find("set-variable[@name='gatewayAuditPhase']").get('value')),
-            ('__PROFILE_RESPONSE_REASON__', rejection.find('return-response/set-status').get('reason'))):
-            if not value.startswith('@(') or not value.endswith(')'):
-                raise AssertionError('Expected the actual profile rejection expression')
-            source = source.replace(marker, value[2:-1])
-        normalize = policy.find("./inbound/choose[@id='core-model-alias']/when/set-body").text.strip()
-        source = source.replace("__NORMALIZE_MODEL__", normalize[2:-1])
+            ('__SETTINGS_AUDIT_CODE__', rejection.find("set-variable[@name='gatewayAuditCode']").get('value')),
+            ('__SETTINGS_AUDIT_STATUS__', rejection.find("set-variable[@name='gatewayAuditStatus']").get('value')),
+            ('__SETTINGS_AUDIT_PHASE__', rejection.find("set-variable[@name='gatewayAuditPhase']").get('value')),
+            ('__SETTINGS_RESPONSE_REASON__', rejection.find('return-response/set-status').get('reason'))):
+            source = source.replace(marker, single_expression(value) if value.startswith('@(') else json.dumps(value))
         chat = policy.find("./inbound/choose[@id='core-chat-store-disabled']/when")
         chat_failure = chat.find('choose/when')
         chat_body = ET.fromstring(render_chat_store_fragment()).find('set-variable').get('value').strip()
@@ -1481,10 +1368,6 @@ class ProfilePolicyTests(unittest.TestCase):
         source = source.replace('__HOSTED_BODY__', hosted_body[2:-1])
         validation = ET.fromstring(render_input_validation_fragment()).find("set-variable").get("value").strip()
         source = source.replace("__INFERENCE_REQUEST__", validation[2:-1])
-        constraint = policy.find("./inbound/set-variable[@name='gatewayOperationConstraint']").get("value").strip()
-        if not constraint.startswith("@{") or not constraint.endswith("}"):
-            raise AssertionError("Expected the actual operation constraint handoff expression")
-        source = source.replace("__OPERATION_CONSTRAINT__", constraint[2:-1])
         speech = next(node for node in policy.findall('./inbound/choose/when')
                       if node.find("include-fragment[@fragment-id='core-speech-ssml-guard']") is not None)
         speech_condition = speech.get('condition').strip()
@@ -1533,29 +1416,8 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 raise AssertionError("Actual integrated policy execution failed:\n" + run.stderr)
             cls.results = json.loads(run.stdout)
 
-    def test_operation_model_alias_resolves_only_in_the_configured_operation(self):
-        result = self.results["alias-default"]
-        self.assertEqual(result["profile"]["requestedModel"], "codex-auto-review")
-        self.assertEqual(result["profile"]["effectiveModel"], "gpt-5.6-luna")
-        for stage in ("profile", "decision", "limits"):
-            self.assertTrue(result[stage]["allowed"], stage)
-        self.assertEqual(result["profile"]["settingId"], "response")
-        self.assertTrue(result["targetAllowed"])
-        self.assertEqual(json.loads(result["bodyBeforeNormalization"]), self.alias_body)
-        self.assertEqual(json.loads(result["bodyAfter"]), {**self.alias_body, "model": "gpt-5.6-luna"})
-        direct = self.results["alias-direct"]
-        self.assertNotIn("status", direct["profile"])
-        self.assertNotIn("code", direct["profile"])
-        self.assertEqual(direct["bodyBeforeNormalization"], direct["bodyAfter"])
-        for name in ("alias-unknown", "alias-chat"):
-            self.assertTrue(self.results[name]["profile"]["allowed"], name)
-            self.assertTrue(self.results[name]["limits"]["allowed"], name)
-            self.assertEqual(self.results[name]["profile"]["settingId"], "", name)
-            self.assertTrue(self.results[name]["targetAllowed"], name)
-            self.assertEqual(json.loads(self.results[name]["bodyAfter"])["model"], "unknown-alias" if name == "alias-unknown" else "codex-auto-review")
-
     def assert_stateless_target_result(self, result, original, expected, status):
-        for stage in ('profile', 'decision', 'limits'):
+        for stage in ('decision', 'limits'):
             self.assertTrue(result[stage]['allowed'], stage)
         allowed = status == 200
         code = 'TARGET_ALLOWED' if allowed else 'AUTHORIZATION_DENIED'
@@ -1586,7 +1448,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 result = self.results["image-replay-" + name]
                 self.assertTrue(result["targetAllowed"])
                 self.assertEqual(json.loads(result["bodyBeforeNormalization"]), original)
-                expected = {**copy.deepcopy(original), "model": "gpt-5.6-luna", "store": False}
+                expected = {**copy.deepcopy(original), "store": False}
                 for item, part in replaced:
                     expected["input"][item]["output"][part] = {
                         "type": "input_text", "text": "[Earlier tool image omitted by the gateway.]"}
@@ -1620,7 +1482,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         for identifier, (original, expected) in self.conversation_id_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertTrue(result['targetAllowed'])
                 self.assertEqual(result['targetBodyReads'], 1)
@@ -1638,7 +1500,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         for identifier, (original, expected) in self.background_normalization_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertTrue(result['targetAllowed'])
                 self.assertEqual(result['targetBodyReads'], 1)
@@ -1657,7 +1519,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         for identifier, (original, expected) in self.responses_input_preservation_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertTrue(result['targetAllowed'])
                 self.assertEqual(result['targetBodyReads'], 1)
@@ -1681,12 +1543,12 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 self.assert_stateless_target_result(self.results[identifier], original, expected, status)
 
-    def test_chat_store_is_false_after_alias_with_one_consuming_read_and_other_fields_preserved(self):
+    def test_chat_store_is_false_with_one_consuming_read_and_other_fields_preserved(self):
         for identifier,(original,expected) in self.chat_store_cases.items():
             with self.subTest(case=identifier):
                 result=self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile','decision','limits'):
+                for stage in ('decision','limits'):
                     self.assertTrue(result[stage]['allowed'],stage)
                 self.assertTrue(result['targetAllowed'])
                 self.assertTrue(result['chatStoreDisabled'])
@@ -1703,7 +1565,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         for identifier in self.chat_invalid_cases:
             with self.subTest(case=identifier):
                 result=self.results[identifier]
-                for stage in ('profile','decision','limits'):
+                for stage in ('decision','limits'):
                     self.assertTrue(result[stage]['allowed'],stage)
                 self.assertTrue(result['targetAllowed'])
                 self.assertEqual(result['chatBodyReads'],1)
@@ -1732,7 +1594,6 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         nodes=list(inbound)
         chat=inbound.find("choose[@id='core-chat-store-disabled']")
         for earlier in (inbound.find("include-fragment[@fragment-id='core-model-limits']"),
-                        inbound.find("choose[@id='core-model-alias']"),
                         inbound.find("include-fragment[@fragment-id='core-rate-limit']")):
             self.assertLess(nodes.index(earlier),nodes.index(chat))
         self.assertLess(source.index('__TOKEN_LIMIT_XML__'),source.index('<choose id="core-chat-store-disabled">'))
@@ -1750,7 +1611,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertEqual(result['targetAllowed'], allowed)
                 self.assertEqual(result['targetBodyReads'], target_reads)
@@ -1770,12 +1631,12 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                     else:
                         self.assertEqual(json.loads(result['bodyAfter']), original)
 
-    def test_include_is_preserved_through_alias_and_store_rewrites_and_other_rejections_skip_edits(self):
+    def test_include_is_preserved_through_store_rewrites_and_other_rejections_skip_edits(self):
         for identifier, (original, expected, allowed, target_reads) in self.responses_include_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertEqual(result['targetAllowed'], allowed)
                 self.assertEqual(result['targetBodyReads'], target_reads)
@@ -1797,7 +1658,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                     self.assertNotIn('statelessBodyReads', result)
                     self.assertEqual(json.loads(result['bodyAfter']), expected)
 
-    def test_shared_tool_rejections_preserve_wire_body_and_skip_alias_and_storage_rewrites(self):
+    def test_shared_tool_rejections_preserve_wire_body_and_skip_storage_rewrites(self):
         for identifier, (original, expected, allowed, target_reads) in self.responses_shared_resource_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
@@ -1805,7 +1666,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 if target_reads:
                     self.assert_stateless_target_result(result, original, expected, 200 if allowed else 403)
                 else:
-                    for stage in ('profile', 'decision', 'limits'):
+                    for stage in ('decision', 'limits'):
                         self.assertTrue(result[stage]['allowed'], stage)
                     self.assertTrue(result['targetAllowed'])
                     self.assertEqual(result['targetBodyReads'], 0)
@@ -1816,16 +1677,15 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         nodes = list(inbound)
         target = inbound.find("choose[@id='core-api-target-validation-selection']")
         self.assertLess(nodes.index(inbound.find("include-fragment[@fragment-id='core-model-limits']")), nodes.index(target))
-        self.assertLess(nodes.index(target), nodes.index(inbound.find("choose[@id='core-model-alias']")))
         self.assertLess(nodes.index(target), nodes.index(inbound.find("include-fragment[@fragment-id='core-rate-limit']")))
         self.assertLess(nodes.index(target), nodes.index(inbound.find("set-variable[@name='gatewayAuditPhase'][@value='accepted']")))
 
-    def test_allowed_tool_choices_survive_alias_and_storage_rewrites_while_rejections_skip_edits(self):
+    def test_allowed_tool_choices_survive_storage_rewrites_while_rejections_skip_edits(self):
         for identifier, (original, expected, allowed, target_reads) in self.responses_tool_choice_cases.items():
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertEqual(result['targetAllowed'], allowed)
                 self.assertEqual(result['targetBodyReads'], target_reads)
@@ -1852,7 +1712,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 code = ('TARGET_ALLOWED' if status == 200 else 'INVALID_REQUEST_BODY' if status == 400
                         else 'OPERATION_SETTINGS_INVALID' if status == 500 else 'AUTHORIZATION_DENIED')
@@ -1894,7 +1754,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                self.assertTrue(result['profile']['allowed'])
+                self.assertTrue(result['operationConstraint'])
                 self.assertTrue(result['decision']['allowed'])
                 if status == 413:
                     self.assertFalse(result['limits']['allowed'])
@@ -1974,7 +1834,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertEqual(result['targetDecision'], {'allowed': True, 'status': 200, 'code': 'TARGET_ALLOWED'})
                 self.assertTrue(result['targetAllowed'])
@@ -1985,65 +1845,44 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 for skipped in ('targetRejection', 'chatBodyReads', 'statelessBodyReads'):
                     self.assertNotIn(skipped, result)
 
-    def test_alias_cannot_bypass_auth_original_wire_bounds_or_independent_target_checks(self):
-        self.assertFalse(self.results["alias-no-key"]["decision"]["allowed"])
-        self.assertFalse(self.results["alias-reject-forbidden-tools"]["targetAllowed"])
-        self.assertEqual(self.results["alias-wire-overflow"]["profile"]["status"], 413)
-        self.assertEqual(self.results["alias-profile-overflow"]["limits"]["status"], 413)
-        for name in ("alias-no-key", "alias-reject-forbidden-tools", "alias-profile-overflow"):
-            self.assertEqual(json.loads(self.results[name]["bodyAfter"])["model"], "codex-auto-review", name)
+    def test_responses_rejections_preserve_client_model(self):
+        self.assertFalse(self.results["responses-no-key"]["decision"]["allowed"])
+        self.assertFalse(self.results["responses-reject-forbidden-tools"]["targetAllowed"])
+        self.assertEqual(self.results["responses-wire-overflow"]["limits"]["status"], 413)
+        for name in ("responses-no-key", "responses-reject-forbidden-tools", "responses-wire-overflow"):
+            self.assertEqual(json.loads(self.results[name]["bodyAfter"])["model"], "synthetic-review", name)
 
-    def test_output_token_fields_survive_model_settings_and_model_only_alias_normalization(self):
-        for name, original, effective in (
-                ("compatible-alternate-token-field", {"model": "grok-4.7", "max_completion_tokens": 64}, "grok-4.7"),
-                ("alias-mixed-token-fields", {**self.alias_body, "max_tokens": 1}, "gpt-5.6-luna"),
-                ("alias-large-output-limit", {**self.alias_body, "max_output_tokens": 9223372036854775807}, "gpt-5.6-luna")):
+    def test_output_token_fields_survive_operation_validation(self):
+        for name, original in (
+                ("compatible-alternate-token-field", {"model": "grok-4.7", "max_completion_tokens": 64}),
+                ("responses-mixed-token-fields", {**self.responses_body, "max_tokens": 1}),
+                ("responses-large-output-limit", {**self.responses_body, "max_output_tokens": 9223372036854775807})):
             with self.subTest(case=name):
                 result = self.results[name]
                 self.assertTrue(result["requestAllowed"])
-                for stage in ("profile", "decision", "limits"):
+                for stage in ("decision", "limits"):
                     self.assertTrue(result[stage]["allowed"], stage)
                 self.assertTrue(result["targetAllowed"])
                 self.assertEqual(json.loads(result["bodyBeforeNormalization"]), original)
-                self.assertEqual(json.loads(result["bodyAfter"]), {**original, "model": effective})
-                if original["model"] == effective:
-                    self.assertEqual(result["bodyBeforeNormalization"], result["bodyAfter"])
+                self.assertEqual(result["bodyBeforeNormalization"], result["bodyAfter"])
 
-    def test_alias_normalization_order_preserves_original_byte_and_token_checks(self):
-        inbound = ET.parse(CORE / "apps/api-gateway/policies/api-templates/rest/rest.xml").getroot().find("inbound")
-        nodes = list(inbound)
-        normalize = inbound.find("choose[@id='core-model-alias']")
-        self.assertLess(nodes.index(inbound.find("include-fragment[@fragment-id='core-model-limits']")), nodes.index(normalize))
-        self.assertLess(nodes.index(inbound.find("choose[@id='core-api-target-validation-selection']")), nodes.index(normalize))
-        self.assertLess(nodes.index(normalize), nodes.index(inbound.find("include-fragment[@fragment-id='core-audit-body-model']")))
-
-    def test_model_selection_uses_prepared_settings_and_preserves_the_authenticated_caller(self):
+    def test_prepared_operation_settings_preserve_the_authenticated_caller(self):
         baseline = self.results["default"]
         self.assertTrue(baseline["decision"]["allowed"])
-        self.assertEqual(baseline["decision"]["profileId"], "chat")
+        self.assertEqual(baseline["operationConstraint"]["maxRequestBytes"], 2048)
         prepared = self.results["prepared-controls"]
-        self.assertEqual(prepared["profile"]["settingId"], "vision")
-        self.assertEqual(prepared["decision"]["callerId"], baseline["decision"]["callerId"])
+        self.assertEqual(prepared["operationConstraint"]["maxRequestBytes"], 512)
+        self.assertEqual(prepared["decision"], baseline["decision"])
         self.assertTrue(prepared["limits"]["allowed"])
         self.assertTrue(prepared["targetAllowed"])
         self.assertEqual(prepared["bodyAfter"], baseline["bodyAfter"])
 
-    def test_audio_model_uses_its_configured_settings(self):
-        audio = self.results["model-only-audio"]
-        self.assertTrue(audio["profile"]["allowed"])
-        self.assertEqual(audio["profile"]["settingId"], "audio-chat")
-        self.assertTrue(audio["decision"]["allowed"])
-        self.assertTrue(audio["limits"]["allowed"])
-        self.assertTrue(audio["targetAllowed"])
-        self.assertEqual(json.loads(audio["bodyAfter"]), {"model": "audio"})
+        self.assertEqual(self.results["model-only-audio"]["operationConstraint"], baseline["operationConstraint"])
 
     def test_missing_or_invalid_operation_settings_are_audited_as_server_errors_before_body_reads(self):
         for identifier in self.operation_settings_errors:
             with self.subTest(case=identifier):
                 result = self.results[identifier]
-                self.assertFalse(result['profile']['allowed'])
-                self.assertEqual(result['profile']['status'], 500)
-                self.assertEqual(result['profile']['code'], 'OPERATION_SETTINGS_INVALID')
                 self.assertEqual(result['rejection'], {'status': 500, 'code': 'OPERATION_SETTINGS_INVALID',
                                                      'reason': 'API operation settings are invalid'})
                 self.assertEqual(result['rejectionPhase'], 'policy-error')
@@ -2051,77 +1890,12 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 self.assertEqual(result['bodyAfter'], '{')
                 self.assertNotIn('decision', result)
 
-    def test_operation_settings_errors_do_not_reclassify_existing_profile_body_or_input_failures(self):
-        result = self.results['huge-malformed']
-        self.assertEqual(result['profile']['status'], 413)
-        self.assertEqual(result['profile']['code'], 'REQUEST_TOO_LARGE')
-        self.assertEqual(result['rejection'], {'status': 413, 'code': 'REQUEST_TOO_LARGE',
-                                             'reason': 'Request too large'})
-        self.assertEqual(result['rejectionPhase'], 'rejected')
-        direct = self.results['profile-empty-operation']
-        self.assertTrue(direct['profile']['allowed'])
-        self.assertEqual(direct['profile']['constraint'], {})
-        self.assertEqual(direct['reads'], 0)
-        self.assertEqual(direct['bodyAfter'], '{')
-        upstream = self.results['profile-malformed-json-through-input']
+    def test_malformed_control_json_fails_before_operation_lookup(self):
+        upstream = self.results['malformed-controls-through-input']
         self.assertIn('inputError', upstream)
-        self.assertNotIn('profile', upstream)
+        self.assertNotIn('operationConstraint', upstream)
         self.assertNotIn('rejection', upstream)
         self.assertEqual(upstream['reads'], 0)
-
-    def test_models_without_settings_use_the_base_and_do_not_read_the_registered_model_list(self):
-        for identifier, model in (('unsupported-model', 'unregistered-synthetic-model'),
-                                  ('profile-model-unresolved-empty', ''),
-                                  ('profile-model-unresolved-blank', ' \t')):
-            with self.subTest(case=identifier):
-                result = self.results[identifier]
-                selection = result['profile']
-                self.assertTrue(selection['allowed'])
-                self.assertEqual(selection['settingId'], '')
-                self.assertEqual(selection['requestedModel'], model)
-                self.assertEqual(selection['effectiveModel'], model)
-                self.assertEqual(selection['constraint']['maxRequestBytes'], 2048)
-                self.assertEqual(selection['constraint']['outputTokenParameter'], 'max_completion_tokens')
-                self.assertNotIn('modelSettings', selection['constraint'])
-                self.assertNotIn('rejection', result)
-                if identifier.startswith('profile-model-'):
-                    self.assertEqual(result['reads'], 1)
-                self.assertEqual(json.loads(result['bodyAfter'])['model'], model)
-        for label in ('missing', 'object'):
-            result = self.results['operation-catalog-' + label]
-            self.assertTrue(result['profile']['allowed'], label)
-            self.assertEqual(result['profile']['settingId'], 'chat', label)
-            self.assertEqual(result['profile']['effectiveModel'], 'shared', label)
-            self.assertEqual(result['reads'], 1, label)
-
-    def test_unreadable_json_and_invalid_model_fields_have_distinct_400_reasons(self):
-        for identifier, (code, reason, original) in self.profile_body_errors.items():
-            with self.subTest(case=identifier):
-                result = self.results[identifier]
-                self.assertFalse(result['profile']['allowed'])
-                self.assertEqual(result['rejection'], {'status': 400, 'code': code, 'reason': reason})
-                self.assertEqual(result['rejectionPhase'], 'rejected')
-                self.assertEqual(result['profile']['code'], code)
-                self.assertEqual(result['profile']['status'], 400)
-                self.assertEqual(result['reads'], 1)
-                self.assertEqual(result['bodyAfter'], original)
-                self.assertNotIn('decision', result)
-                self.assertNotIn('targetAllowed', result)
-        for identifier, original in self.profile_model_errors.items():
-            with self.subTest(case=identifier):
-                result = self.results[identifier]
-                self.assertFalse(result['profile']['allowed'])
-                self.assertEqual(result['rejection'], {'status': 400, 'code': 'INVALID_REQUEST_MODEL',
-                                                     'reason': 'Invalid request model'})
-                self.assertEqual(result['rejectionPhase'], 'rejected')
-                self.assertEqual(result['profile']['code'], 'INVALID_REQUEST_MODEL')
-                self.assertEqual(result['profile']['status'], 400)
-                self.assertEqual(result['reads'], 1)
-                self.assertEqual(json.loads(result['bodyAfter']), original)
-                self.assertNotIn('decision', result)
-                self.assertNotIn('targetAllowed', result)
-        self.assertEqual(self.results['profile-malformed-body']['rejection'],
-                         {'status': 400, 'code': 'INVALID_REQUEST_BODY', 'reason': 'Invalid request body'})
 
     def test_generic_target_does_not_reread_body_and_preserves_upstream_and_responses_conditions(self):
         for name, result in self.results.items():
@@ -2131,56 +1905,49 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=name):
                 result = self.results[name]
                 self.assertTrue(result['requestAllowed'])
-                for stage in ('profile', 'decision', 'limits'):
+                for stage in ('decision', 'limits'):
                     self.assertTrue(result[stage]['allowed'], stage)
                 self.assertTrue(result['targetAllowed'])
-                self.assertEqual(result['profileByteReads'], 0)
+                self.assertEqual(result['settingsBodyReads'], 0)
                 self.assertEqual(result['limitByteReads'], 1)
                 self.assertEqual(result['targetBodyReads'], 0)
                 self.assertEqual(result['bodyAfter'], original)
-        for name in ('alias-default', 'responses-tool-schema', 'future-gpt-responses-create'):
+        for name in ('responses-default', 'responses-tool-schema', 'future-gpt-responses-create'):
             self.assertEqual(self.results[name]['targetBodyReads'], 1, name)
-        self.assertFalse(self.results['alias-reject-saved-file']['targetAllowed'])
-        self.assertEqual(self.results['alias-reject-saved-file']['bodyAfter'],
-                         self.results['alias-reject-saved-file']['bodyBeforeNormalization'])
-        self.assertFalse(self.results['alias-reject-forbidden-tools']['targetAllowed'])
-        self.assertEqual(self.results['alias-wire-overflow']['profile']['status'], 413)
-        self.assertEqual(self.results['alias-profile-overflow']['limits']['status'], 413)
+        self.assertFalse(self.results['responses-reject-saved-file']['targetAllowed'])
+        self.assertEqual(self.results['responses-reject-saved-file']['bodyAfter'],
+                         self.results['responses-reject-saved-file']['bodyBeforeNormalization'])
+        self.assertFalse(self.results['responses-reject-forbidden-tools']['targetAllowed'])
 
-    def test_selected_setting_errors_are_500_and_basic_settings_are_inherited(self):
-        for name in self.selected_settings_errors:
-            result = self.results[name]
-            self.assertEqual(result['profile']['status'], 500, name)
-            self.assertEqual(result['rejection']['code'], 'OPERATION_SETTINGS_INVALID')
-            self.assertEqual(result['reads'], 1)
-            self.assertNotIn('decision', result)
-        for label in ('entry-missing', 'entry-empty', 'alias-only'):
-            result = self.results['operation-inheritance-' + label]
-            self.assertTrue(result['profile']['allowed'], label)
-            self.assertEqual(result['profile']['settingId'], '')
-            self.assertEqual(result['profile']['constraint']['maxRequestBytes'], 2048)
-            self.assertEqual(result['profile']['constraint']['outputTokenParameter'], 'max_completion_tokens')
-            self.assertNotIn('modelSettings', result['profile']['constraint'])
-            self.assertEqual(result['profile']['effectiveModel'], 'shared')
-        override = self.results['operation-inheritance-entry-override']['profile']
-        self.assertTrue(override['allowed'])
-        self.assertEqual(override['settingId'], 'custom')
-        self.assertEqual(override['constraint']['maxRequestBytes'], 1024)
-        self.assertEqual(override['constraint']['integerLimits'], {'x': {'minimum': 5, 'maximum': 6}})
-        self.assertEqual(override['constraint']['outputTokenParameter'], 'max_completion_tokens')
-
-    def test_shared_real_models_always_use_the_same_model_settings(self):
-        for name, (expected, original) in self.shared_model_cases.items():
+    def test_openai_operations_preserve_model_values_and_apply_store_policy(self):
+        for name, (operation, original) in self.provider_model_cases.items():
             with self.subTest(case=name):
                 result = self.results[name]
-                self.assertTrue(result['profile']['allowed'])
-                self.assertEqual(result['profile']['settingId'], expected)
-                self.assertTrue(result['decision']['allowed'])
-                self.assertTrue(result['limits']['allowed'])
+                for stage in ('decision', 'limits'):
+                    self.assertTrue(result[stage]['allowed'], stage)
                 self.assertTrue(result['targetAllowed'])
-                self.assertEqual(json.loads(result['bodyAfter']), original)
+                self.assertEqual(result['settingsBodyReads'], 0)
+                self.assertEqual(result['limitBodyReads'], 1)
+                self.assertEqual(result['targetBodyReads'], int(operation == 'responses-create'))
+                self.assertEqual(json.loads(result['bodyBeforeNormalization']), original)
+                expected = original if operation == 'image-generate' else {**original, 'store': False}
+                self.assertEqual(json.loads(result['bodyAfter']), expected)
 
-    def test_compiled_flux_operations_use_the_model_selected_profile_after_api_inheritance(self):
+    def test_openai_operations_keep_byte_limits_and_reject_unreadable_json_where_required(self):
+        for operation in ('chat-completions', 'image-generate', 'responses-create'):
+            result = self.results['oversize-' + operation]
+            self.assertEqual(result['settingsBodyReads'], 0)
+            self.assertEqual(result['limits']['status'], 413)
+            self.assertEqual(result['limits']['code'], 'REQUEST_TOO_LARGE')
+            self.assertEqual(result['byteReads'], 1)
+        self.assertEqual(self.results['malformed-chat-completions']['chatRejection']['status'], 400)
+        self.assertEqual(self.results['malformed-responses-create']['targetDecision']['status'], 400)
+        image = self.results['malformed-image-generate']
+        self.assertEqual(image['settingsBodyReads'], 0)
+        self.assertEqual(image['limitBodyReads'], 1)
+        self.assertEqual(image['bodyAfter'], '{')
+
+    def test_compiled_flux_operations_have_fixed_routes_and_preserve_each_requested_model(self):
         template = compile_bicep('apps/api-gateway/api-publication.bicep')
         apis = configuration.normalize_configuration(bound_coverage(), base_directory=CORE / 'infra/config')['apiDefinitions']
         api = next(item for item in apis if item['name'] == 'blackforest-images-v1')
@@ -2189,37 +1956,51 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         parameters = {'apiDefinitions': [api], 'publicHostName': 'gateway.example.com', 'names': {'apim': 'apim-fixture'}}
         policy = ET.fromstring(compiled_policy_value(template, parameters))
         source = ET.parse(CORE / 'apps/api-gateway/policies/api-templates/rest/rest.xml')
-        self.assertEqual(policy.find("inbound/include-fragment[@fragment-id='core-api-operation-settings']").attrib,
-                         source.find("inbound/include-fragment[@fragment-id='core-api-operation-settings']").attrib)
+        self.assertEqual(policy.find("inbound/include-fragment[@fragment-id='core-api-operation-constraint']").attrib,
+                         source.find("inbound/include-fragment[@fragment-id='core-api-operation-constraint']").attrib)
         # Azureへ登録する部品にも、同名XML/C#から展開した説明と実行コードが入ることを確認します。
         resources = template['resources']
         resources = list(resources.values()) if isinstance(resources, dict) else resources
         fragment = next(item for item in resources if item['type'] == 'Microsoft.ApiManagement/service/policyFragments'
-                        and 'core-api-operation-settings' in item['name'])
+                        and 'core-api-operation-constraint' in item['name'])
         rendered = PolicyExpression(fragment['properties']['value'], template['variables'], functions=template['functions']).evaluate(parameters)
-        self.assertEqual(ET.tostring(ET.fromstring(rendered)), ET.tostring(ET.fromstring(render_operation_settings_fragment())))
+        self.assertEqual(ET.tostring(ET.fromstring(rendered)), ET.tostring(ET.fromstring(render_operation_constraint_fragment())))
+        expected = {
+            f'flux2-{variant}-{action}': (f'/flux-2-{variant}/{suffix}', f'/providers/blackforestlabs/v1/flux-2-{variant}?api-version=preview')
+            for variant in ('flex', 'pro') for action, suffix in (('generate', 'generations'), ('edit', 'edits'))
+        }
+        self.assertCountEqual([operation['name'] for operation in api['operations']], expected)
+        controls = PolicyExpression("[__bicep.controlSettings(parameters('apiDefinitions')[0], '', false())]",
+                                    template['variables'], functions=template['functions']).evaluate(parameters)
+        self.assertEqual(controls['piiMaskingOperations'], {'flux2-flex-generate': 'prompt', 'flux2-pro-generate': 'prompt'})
+        constraint = {
+            'kind': 'bodyModel', 'bodyFormat': 'json', 'maxRequestBytes': 500 * 1024 * 1024,
+            'integerLimits': {key: {'minimum': 1, 'maximum': 1, 'required': False} for key in ('n', 'num_images')},
+            'arrayLimits': {},
+            'stringChoices': {'output_format': ['jpeg', 'png']},
+        }
+        self.assertEqual(controls['operationConstraints'], {name: constraint for name in expected})
         for index, operation in enumerate(api['operations']):
+            name = operation['name']
+            path, target = expected[name]
+            self.assertEqual(operation['urlTemplate'], path)
             actual = ET.fromstring(compiled_policy_value(template, parameters, index=index, resource_name='operationPolicies'))
-            self.assertEqual(list(actual.find('inbound'))[0].tag, 'base')
+            self.assertEqual([node.tag for node in actual.find('inbound')], ['base', 'rewrite-uri'])
+            self.assertEqual(actual.find('inbound/rewrite-uri').attrib, {'template': target, 'copy-unmatched-params': 'false'})
             for variant in ('flex', 'pro'):
-                result = self.results['flux-' + operation['name'] + '-' + variant]
-                self.assertTrue(result['profile']['allowed'])
-                self.assertTrue(result['decision']['allowed'])
-                self.assertTrue(result['limits']['allowed'])
-                self.assertTrue(result['targetAllowed'])
-                selected = result['profile']['settingId']
-                self.assertEqual(selected, variant)
-                self.assertEqual(result['profile']['effectiveModel'], 'FLUX.2-' + variant)
-                condition = '@((string)JObject.Parse((string)context.Variables["gatewayOperationSelection"])["effectiveModel"] == "FLUX.2-' + variant + '")'
-                branch = next(node for node in actual.findall('inbound/choose/when') if node.get('condition') == condition)
-                self.assertEqual(branch.find('rewrite-uri').attrib,
-                                 {'template': '/providers/blackforestlabs/v1/flux-2-' + variant + '?api-version=preview',
-                                  'copy-unmatched-params': 'false'})
+                with self.subTest(operation=name, requested=variant):
+                    result = self.results['flux-' + name + '-' + variant]
+                    self.assertTrue(result['decision']['allowed'])
+                    self.assertTrue(result['limits']['allowed'])
+                    self.assertTrue(result['targetAllowed'])
+                    self.assertEqual(result['settingsBodyReads'], 0)
+                    self.assertEqual(result['reads'], 1)
+                    self.assertEqual(json.loads(result['bodyAfter']), {'model': 'FLUX.2-' + variant, 'prompt': 'synthetic'})
 
-    def test_profile_rejection_preserves_audit_order_and_request_id_without_a_response_body(self):
+    def test_settings_rejection_preserves_audit_order_and_request_id_without_a_response_body(self):
         root = ET.parse(CORE / "apps/api-gateway/policies/api-templates/rest/rest.xml").getroot()
         rejection = next(node for node in root.findall('inbound/choose/when')
-                         if 'gatewayOperationSelection' in node.get('condition', ''))
+                         if 'gatewayOperationConstraint' in node.get('condition', ''))
         nodes = list(rejection)
         telemetry = rejection.find("include-fragment[@fragment-id='core-gateway-telemetry']")
         phase = rejection.find("set-variable[@name='gatewayAuditPhase']")
@@ -2228,7 +2009,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             self.assertLess(nodes.index(rejection.find("set-variable[@name='" + name + "']")), nodes.index(telemetry))
         response = rejection.find('return-response')
         self.assertLess(nodes.index(telemetry), nodes.index(response))
-        self.assertEqual(response.find('set-status').get('code'), '@((int)context.Variables["gatewayAuditStatus"])')
+        self.assertEqual(response.find('set-status').get('code'), '500')
         request_id = response.find("set-header[@name='apim-request-id']")
         self.assertEqual(request_id.get('exists-action'), 'override')
         self.assertEqual(request_id.find('value').text, '@(context.RequestId.ToString())')
@@ -2253,7 +2034,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 name = label + "-" + suffix
                 result = self.results[name]
                 self.assertTrue(result["requestAllowed"], name)
-                self.assertTrue(result["profile"]["allowed"], name)
+                self.assertTrue(result["operationConstraint"], name)
                 self.assertTrue(result["decision"]["allowed"], name)
                 self.assertTrue(result["limits"]["allowed"], name)
                 self.assertTrue(result["targetAllowed"], name)
@@ -2263,7 +2044,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
     def test_response_call_ids_and_same_name_query_remain_unchanged(self):
         result = self.results["responses-call-id-native"]
         self.assertTrue(result["requestAllowed"])
-        for stage in ("profile", "decision", "limits"):
+        for stage in ("decision", "limits"):
             self.assertTrue(result[stage]["allowed"], stage)
         self.assertTrue(result["targetAllowed"])
         body = json.loads(result["bodyAfter"])
@@ -2281,7 +2062,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         root = ET.parse(CORE / "apps/api-gateway/policies/api-templates/rest/rest.xml").getroot()
         inbound = list(root.find("inbound"))
         guard = next(node for node in inbound if node.tag == "include-fragment" and node.get("fragment-id") == "core-api-input-validation")
-        profile = next(node for node in inbound if node.tag == "include-fragment" and node.get("fragment-id") == "core-api-operation-settings")
+        profile = next(node for node in inbound if node.tag == "include-fragment" and node.get("fragment-id") == "core-api-operation-constraint")
         self.assertLess(next(i for i, node in enumerate(inbound) if node.tag == "base"), inbound.index(guard))
         self.assertLess(inbound.index(guard), inbound.index(profile))
         fragment = ET.fromstring(render_input_validation_fragment())
@@ -2393,7 +2174,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 name = label + "-" + suffix
                 result = self.results[name]
                 self.assertTrue(result["requestAllowed"], name)
-                for stage in ("profile", "decision", "limits"):
+                for stage in ("decision", "limits"):
                     self.assertTrue(result[stage]["allowed"], (name, stage))
                 self.assertTrue(result["targetAllowed"], name)
                 if label.startswith("openai-edit-"):
@@ -2401,7 +2182,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                     self.assertEqual(result["reads"], 0, name)
                 else:
                     self.assertEqual(json.loads(result["bodyAfter"]), self.image_bodies[label], name)
-                    # OpenAI画像生成はサイズ確認の1回だけ、FLUXは先行処理の計測値を使い、この部品では本文を読みません。
+                    # JSON画像操作はサイズ検査でだけ本文を読みます。
                     self.assertEqual(result["limitBodyReads"], 1, name)
 
     def test_image_count_and_format_settings_do_not_restrict_limits(self):
@@ -2418,10 +2199,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
         self.assertEqual(unlisted_choice["limits"], {"allowed": True, "status": 200, "code": "REQUEST_WITHIN_LIMITS"})
         self.assertTrue(unlisted_choice["targetAllowed"])
         self.assertEqual(unlisted_choice["limitBodyReads"], 1)
-        self.assertEqual(unlisted_choice["profileByteReads"], 1)
+        self.assertEqual(unlisted_choice["settingsBodyReads"], 0)
         self.assertEqual(unlisted_choice["limitByteReads"], 1)
         self.assertEqual(unlisted_choice["bodyBeforeNormalization"], unlisted_choice["bodyAfter"])
-        self.assertEqual(json.loads(unlisted_choice["bodyAfter"]), {**self.image_bodies["flux-generate"], "output_format": "synthetic"})
+        self.assertEqual(json.loads(unlisted_choice["bodyAfter"]), {**self.image_bodies["flux2-flex-generate"], "output_format": "synthetic"})
 
     def test_embedding_requires_one_content_type_and_queries_are_unchanged(self):
         for label in self.embedding_cases:
@@ -2444,7 +2225,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 name = label + "-" + suffix
                 result = self.results[name]
                 self.assertTrue(result["requestAllowed"], name)
-                for stage in ("profile", "decision", "limits"):
+                for stage in ("decision", "limits"):
                     self.assertTrue(result[stage]["allowed"], (name, stage))
                 self.assertTrue(result["targetAllowed"], name)
                 self.assertEqual(json.loads(result["bodyAfter"]), self.embedding_bodies[label], name)
@@ -2478,7 +2259,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                 name = label + "-" + suffix
                 result = self.results[name]
                 self.assertTrue(result["requestAllowed"], name)
-                for stage in ("profile", "decision", "limits"):
+                for stage in ("decision", "limits"):
                     self.assertTrue(result[stage]["allowed"], (name, stage))
                 self.assertTrue(result["targetAllowed"], name)
                 if label == "rerank":
@@ -2488,7 +2269,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
                     self.assertEqual(result["reads"], 0 if label in ("transcription", "speech-stt") else 1, name)
                 self.assertEqual(result["queryAfter"], {}, name)
             self.assertTrue(self.results[label + "-other-api"]["requestAllowed"])
-            # この操作は入力契約未指定です。本文用のprofile設定だけでは入力契約を推測しません。
+            # 入力契約未指定の操作に本文設定から入力契約を推測しません。
             self.assertTrue(self.results[label + "-other-operation"]["requestAllowed"])
         for label in ("rerank", "transcription"):
             result = self.results[label + "-future-model"]
@@ -2502,11 +2283,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result["requestAllowed"])
-                self.assertTrue(result["profile"]["allowed"])
+                self.assertTrue(result["operationConstraint"])
                 self.assertTrue(result["decision"]["allowed"])
                 source = item["config"]["operationConstraints"][item["operation"]]
                 self.assertEqual(source["requestBodySizeCheck"], "declared")
-                self.assertEqual(result["profile"]["constraint"], source)
                 self.assertEqual(result["operationConstraint"], source)
                 self.assertEqual(result["limits"], {"allowed": not over_bound,
                     "status": 413 if over_bound else 200, "code": "REQUEST_TOO_LARGE" if over_bound else "DECLARED_SIZE_ONLY"})
@@ -2524,7 +2304,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             with self.subTest(case=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result["requestAllowed"])
-                self.assertTrue(result["profile"]["allowed"])
+                self.assertTrue(result["operationConstraint"])
                 self.assertEqual(result["operationConstraint"]["requestBodySizeCheck"], "declared")
                 self.assertEqual(result["limits"], {"allowed": True, "status": 200, "code": "DECLARED_SIZE_ONLY"})
                 self.assertEqual(result["limitBodyReads"], 0)
@@ -2548,10 +2328,9 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             name = "decision-" + suffix
             result = self.results[name]
             self.assertTrue(result["requestAllowed"], name)
-            for stage in ("profile", "decision", "limits"):
+            for stage in ("decision", "limits"):
                 self.assertTrue(result[stage]["allowed"], (name, stage))
-            self.assertNotIn("requestBodyBytes", result["profile"])
-            self.assertEqual(result["profileByteReads"], 0)
+            self.assertEqual(result["settingsBodyReads"], 0)
             self.assertEqual(result["limitByteReads"], 1)
             self.assertTrue(result["targetAllowed"], name)
             self.assertEqual(json.loads(result["bodyAfter"]), self.decision_body, name)
@@ -2565,83 +2344,45 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
 
     def test_operation_settings_use_the_base_and_http_target_accepts_unknown_models(self):
         for name in ("unsupported-model", "responses-image-unknown-model"):
-            self.assertTrue(self.results[name]["profile"]["allowed"], name)
+            self.assertTrue(self.results[name]["operationConstraint"], name)
             self.assertTrue(self.results[name]["limits"]["allowed"], name)
-            self.assertEqual(self.results[name]["profile"]["settingId"], "", name)
             self.assertTrue(self.results[name]["targetAllowed"], name)
         for name in ("image-default", "audio-default", "file-default"):
-            self.assertTrue(self.results[name]["profile"]["allowed"], name)
+            self.assertTrue(self.results[name]["targetAllowed"], name)
 
     def test_future_gpt_on_the_same_endpoint_uses_base_settings_without_apim_model_registration(self):
         for identifier, (body, expected_constraint) in self.future_gpt_cases.items():
             with self.subTest(operation=identifier):
                 result = self.results[identifier]
                 self.assertTrue(result["requestAllowed"])
-                for stage in ("profile", "decision", "limits"):
+                for stage in ("decision", "limits"):
                     self.assertTrue(result[stage]["allowed"], stage)
                 self.assertTrue(result["targetAllowed"])
-                self.assertEqual(result["profile"]["requestedModel"], body["model"])
-                self.assertEqual(result["profile"]["effectiveModel"], body["model"])
-                self.assertEqual(result["profile"]["settingId"], "")
+                self.assertEqual(result["settingsBodyReads"], 0)
                 self.assertEqual(result["operationConstraint"], expected_constraint)
                 self.assertEqual(json.loads(result["bodyAfter"]), {**body, 'store': False} if identifier == 'future-gpt-chat-completions' else body)
 
     def test_responses_settings_accept_tool_schemas_and_native_images(self):
         for name in ("responses-tool-schema", "responses-default-image"):
             result = self.results[name]
-            self.assertTrue(result["profile"]["allowed"], name)
-            self.assertEqual(result["profile"]["settingId"], "response")
+            self.assertTrue(result["operationConstraint"], name)
+            self.assertEqual(result["settingsBodyReads"], 0)
+            self.assertEqual(json.loads(result["bodyAfter"])["model"], "gpt-6.1-sol")
             self.assertTrue(result["limits"]["allowed"], name)
             self.assertTrue(result["targetAllowed"], name)
 
-    def test_bytes_are_bounded_before_json_and_again_for_selected_profile(self):
-        self.assertEqual(self.results["huge-malformed"]["profile"]["status"], 413)
-        self.assertEqual(self.results["huge-malformed"]["reads"], 1)
-        self.assertNotIn("requestBodyBytes", self.results["huge-malformed"]["profile"])
-        self.assertTrue(self.results["selected-size"]["profile"]["allowed"])
-        self.assertEqual(self.results["selected-size"]["limits"]["status"], 413)
-        for name in ("selected-size", "alias-profile-overflow"):
-            with self.subTest(selected_limit=name):
+    def test_byte_boundaries_preserve_wire_bytes_including_whitespace_and_utf8(self):
+        for name in ("huge-malformed", "responses-wire-overflow", "preserved-wire-bytes-1"):
+            with self.subTest(case=name):
                 result = self.results[name]
-                self.assertEqual(result["limits"]["status"], 413)
-                self.assertEqual(result["limits"]["code"], "REQUEST_TOO_LARGE")
-                self.assertGreater(result["profile"]["requestBodyBytes"], result["operationConstraint"]["maxRequestBytes"])
-                self.assertEqual(result["profileByteReads"], 1)
+                self.assertEqual(result["limits"], {"allowed": False, "status": 413, "code": "REQUEST_TOO_LARGE"})
+                self.assertEqual(result["settingsBodyReads"], 0)
                 self.assertEqual(result["limitByteReads"], 1)
-        self.assertEqual(self.results["alias-wire-overflow"]["profile"]["status"], 413)
-        self.assertNotIn("requestBodyBytes", self.results["alias-wire-overflow"]["profile"])
-
-    def test_model_operations_reuse_original_wire_bytes_without_a_second_byte_read(self):
-        for name in ("shared-chat-completions-standard", "shared-responses-create-standard",
-                     "flux-flux2-generate-flex", "flux-flux2-edit-pro", "preserved-wire-bytes"):
-            with self.subTest(operation=name):
-                result = self.results[name]
-                self.assertTrue(result["profile"]["allowed"])
-                self.assertTrue(result["limits"]["allowed"])
-                self.assertEqual(result["profile"]["requestBodyBytes"], len(result["bodyBeforeNormalization"].encode("utf-8")))
-                self.assertEqual(result["profileByteReads"], 1)
-                self.assertEqual(result["limitByteReads"], 1)
-                # 汎用項目検査の専用JSON読取りもなくなり、ここまでの本文読取りは先行処理の計測1回だけです。
-                self.assertEqual(result["limitBodyReads"], 1)
-        preserved = self.results["preserved-wire-bytes"]
-        self.assertEqual(preserved["bodyAfter"], self.preserved_wire_body)
-        compact = json.dumps(json.loads(self.preserved_wire_body), ensure_ascii=False, separators=(",", ":"))
-        self.assertGreater(preserved["profile"]["requestBodyBytes"], len(compact.encode("utf-8")))
-        self.assertGreater(preserved["profile"]["requestBodyBytes"], len(self.preserved_wire_body))
-
-    def test_profile_size_maximum_and_existing_range_boundaries_are_preserved(self):
-        minimum = self.results['profile-size-existing-minimum']
-        self.assertEqual(minimum['profile']['status'], 400)
-        self.assertEqual(minimum['profile']['code'], 'INVALID_REQUEST_BODY')
-        self.assertEqual(minimum['reads'], 1)
-        for label in ('ceiling', 'convertible-string', 'maximum'):
-            result = self.results['profile-size-existing-' + label]
-            self.assertTrue(result['profile']['allowed'], label)
-            self.assertEqual(result['profile']['settingId'], 'chat')
-            self.assertEqual(result['reads'], 1)
-        over_limit = self.results['huge-malformed']
-        self.assertEqual(over_limit['rejection']['status'], 413)
-        self.assertEqual(over_limit['rejection']['code'], 'REQUEST_TOO_LARGE')
+        accepted = self.results["preserved-wire-bytes-0"]
+        self.assertTrue(accepted["limits"]["allowed"])
+        self.assertEqual(accepted["reads"], 1)
+        self.assertEqual(accepted["bodyAfter"], self.preserved_wire_body)
+        self.assertEqual(self.results["preserved-wire-bytes-1"]["bodyAfter"], self.preserved_wire_body)
 
     def test_ws_selection_accepts_unlisted_models_and_keeps_query_and_fixed_backend_contracts(self):
         for name, model in (("ws-default", "standard"), ("ws-mini", "mini"), ("ws-unlisted", "mini"),
@@ -2661,18 +2402,16 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             if name.startswith("ws-"):
                 self.assertEqual(result["reads"], 0)
 
-    def test_chat_and_flux_models_use_their_configured_settings(self):
-        for name in ("DeepSeek-V4-Flash", "DeepSeek-V4-Pro", "Mistral-Large-3", "grok-4.7", "router", "flux-pro"):
-            self.assertTrue(self.results[name]["profile"]["allowed"], name)
+    def test_chat_models_use_the_same_operation_constraint(self):
+        names = ("DeepSeek-V4-Flash", "DeepSeek-V4-Pro", "Mistral-Large-3", "grok-4.7", "router")
+        for name in names:
+            self.assertEqual(self.results[name]["operationConstraint"], self.results["router"]["operationConstraint"])
             self.assertTrue(self.results[name]["limits"]["allowed"], name)
-        self.assertEqual(self.results["flux-pro"]["profile"]["settingId"], "pro")
-        self.assertTrue(self.results["flux-pro"]["targetAllowed"])
 
     def test_ai_requests_use_the_classic_buffer_ceiling_independently_of_waf_inspection(self):
         accepted = self.results["flux-byte-limit-0"]
-        self.assertTrue(accepted["profile"]["allowed"])
         self.assertTrue(accepted["limits"]["allowed"])
-        self.assertEqual(self.results["flux-byte-limit-1"]["profile"]["status"], 413)
+        self.assertEqual(self.results["flux-byte-limit-1"]["limits"]["status"], 413)
         for name in ("blackforest-images-v1", "openai-inference-v1"):
             definition = json.loads((CORE / "apps/api-gateway/apis" / (name + ".json")).read_text())
             def inspect(value):

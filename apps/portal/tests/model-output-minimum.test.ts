@@ -19,7 +19,7 @@ test("Responsesの16未満を拒否し、Chatの1とモデル最大の既定値�
   assert.equal(buildTextGenerationRequest(responsesModel, { message: "Say OK", maxOutputTokens: responsesModel.maxOutputTokens, stream: false }).max_output_tokens, responsesModel.maxOutputTokens);
 });
 
-test("全公開Responsesモデルのフォームと部分スキーマがAPI正本の下限16を使う", () => {
+test("全公開Responsesモデルのフォームと部分スキーマが出力下限16を使う", () => {
   for (const model of getTextGenerationModels()) {
     const minimum = model.operationId === "responses-create" ? 16 : 1;
     assert.equal(getMinimumTextOutputTokens(model), minimum);

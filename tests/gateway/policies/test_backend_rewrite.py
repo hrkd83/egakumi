@@ -25,20 +25,16 @@ class BackendRewriteDeploymentTests(unittest.TestCase):
         definition = CORE / 'apps/api-gateway/apis/blackforest-images-v1.json'
         api = json.loads(definition.read_text(encoding='utf-8'))
         api.update(apiType='http', backendUrl='https://backend.example.invalid')
-        xml = compiled_policy_value(self.template, {'apiDefinitions': [api]}, resource_name='operationPolicies')
-        policy = ET.fromstring(xml)
-        inbound = list(policy.find('inbound'))
-        self.assertEqual([node.tag for node in inbound], ['base', 'choose'])
-        self.assertEqual([node.tag for node in policy.find('outbound')], ['base'])
-        routes = inbound[1].findall('when/rewrite-uri')
-        self.assertEqual([node.attrib for node in routes], [
-            {'template': '/providers/blackforestlabs/v1/flux-2-flex?api-version=preview',
-             'copy-unmatched-params': 'false'},
-            {'template': '/providers/blackforestlabs/v1/flux-2-pro?api-version=preview',
-             'copy-unmatched-params': 'false'},
-        ])
-        for section in ('backend', 'on-error'):
-            self.assertEqual([node.tag for node in policy.find(section)], ['base'])
+        for index, operation in enumerate(api['operations']):
+            with self.subTest(operation=operation['name']):
+                xml = compiled_policy_value(self.template, {'apiDefinitions': [api]}, index=index, resource_name='operationPolicies')
+                policy = ET.fromstring(xml)
+                inbound = list(policy.find('inbound'))
+                self.assertEqual([node.tag for node in inbound], ['base', 'rewrite-uri'])
+                self.assertEqual(inbound[1].attrib, {
+                    'template': operation['backendUrlTemplate'], 'copy-unmatched-params': 'false'})
+                for section in ('outbound', 'backend', 'on-error'):
+                    self.assertEqual([node.tag for node in policy.find(section)], ['base'])
 
     def test_compiled_operation_policy_escapes_attributes_and_preserves_special_branches(self):
         resources = self.template["resources"]

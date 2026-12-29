@@ -1,7 +1,7 @@
 """公開 API 契約から、APIM に表示する接続説明を作る。
 
 Azure への通信や設定変更は行わない。native azd と API だけの再公開が同じ
-関数を使い、公開 FQDN/port・認証・Product・モデル情報の二重管理を防ぐ。
+関数を使い、公開 FQDN/port・認証・Product・操作情報の二重管理を防ぐ。
 裏側 URL、主体 ID、認証値、秘密ファイル、入力/応答本文は説明へ含めない。
 説明は1,000文字以内にまとめる。
 """
@@ -18,15 +18,13 @@ CATEGORIES = {"models": "Model Gateway", "tools": "Tool Gateway", "agents": "Hos
 SERVICE_CLASSES = {"platform": "初期提供・正式API", "sample": "別配備サンプルAPI"}
 
 
-def _constraints(api):
-    """基本設定へモデル別差分を重ね、各モデルの公開上限を読む。"""
+def _request_limits(api):
+    """APIM が確認する操作別の本文上限だけを説明する。"""
     for constraint in api["authorization"]["operationConstraints"].values():
-        if constraint.get("modelSettings"):
-            inherited = {key: value for key, value in constraint.items() if key != "modelSettings"}
-            for model in constraint["allowedModels"]:
-                yield {**inherited, **constraint["modelSettings"].get(model, {}), "allowedModels": [model]}
-        else:
-            yield constraint
+        if constraint.get("bodyFormat") == "none":
+            continue
+        if "maxRequestBytes" in constraint:
+            yield constraint["maxRequestBytes"]
 
 
 def _short_list(values, limit=3):
@@ -72,37 +70,11 @@ def _endpoint(config, api, *, generated_mcp=False):
     return "接続: " + origin + " （HTTPS）。"
 
 
-def _models(config, api, *, concise=False):
-    """操作で許可した登録モデルだけを表示し、配備/実機成功を推定しない。"""
-    names = []
-    for constraint in _constraints(api):
-        names.extend(constraint.get("allowedModels", []))
-        if constraint.get("model"):
-            names.append(constraint["model"])
-    websocket = api.get("websocket", {})
-    names.extend(websocket.get("allowedModels", []))
-    names.extend(websocket.get("session", {}).get("models", []))
-    if websocket.get("defaultModel"):
-        names.append(websocket["defaultModel"])
-    if websocket.get("queryParameters", {}).get("model"):
-        names.append(websocket["queryParameters"]["model"])
-    registry = {model["name"]: model for model in config.get("services", {}).get("modelDeployments", [])}
-    descriptions = []
-    for name in dict.fromkeys(names):
-        model = registry.get(name)
-        if model and not concise:
-            version = f", v={model['modelVersion']}" if "modelVersion" in model else ""
-            descriptions.append(f"{name} [{model['modelFormat']}/{model['modelName']}{version}]")
-        else:
-            descriptions.append(name)
-    return "登録モデル: " + _short_list(descriptions, 2) + "。" if descriptions else ""
-
-
 def _protocol_note(config, api, *, generated_mcp=False):
     """既存の方式契約を説明し、未測定のICE宛先や利用可能性は付け足さない。"""
     if generated_mcp:
         return "MCP のツールは元 API の登録済み操作だけを呼び出せます。"
-    constraints = list(_constraints(api))
+    constraints = list(api["authorization"]["operationConstraints"].values())
     is_webrtc_control = any(item.get("kind") in ("realtimeCreate", "realtimeHangup", "liveCreate") for item in constraints)
     is_voice_live_calls = (api.get("apiType") == "websocket"
                           and urlsplit(api.get("backendUrl", "")).path.rstrip("/").endswith("/voice-live/realtime/calls"))
@@ -125,25 +97,18 @@ def describe_api(config, api, *, generated_mcp=False):
     service_class = api.get("serviceClass", "sample" if api["name"].startswith("sample-") else "platform")
     category_line = f"区分: {category}。提供区分: {SERVICE_CLASSES[service_class]}。"
     operations = [f"{operation['method']} {operation['urlTemplate']}" for operation in api["operations"]]
-    constraints = list(_constraints(api))
-    byte_limits = sorted({item["maxRequestBytes"] for item in constraints if "maxRequestBytes" in item and item.get("bodyFormat") != "none"})
-    token_limits = sorted({value for item in constraints for value in (item.get("maxOutputTokensByModel", {}).values() if item.get("maxOutputTokensByModel") else [item.get("maxOutputTokens")]) if isinstance(value, int) and not isinstance(value, bool)})
+    byte_limits = sorted(set(_request_limits(api)))
     limits = ("要求上限byte=" + _short_list(byte_limits) + "。" if byte_limits else "")
     if 524288000 in byte_limits:
         limits += "500 MiBはClassic APIM本文バッファーの技術上限。ファイル単位・入力tokenの制約は提供元が検査します。"
-    limits += "出力枠=" + _short_list(token_limits) + " tokens。" if token_limits else ""
-    if any("dynamic" in item.get("outputTokenLimitKinds", {}).values() for item in constraints):
-        limits += "一部モデルの出力枠は振り分け先で変わります。"
     fixed = [category_line, _endpoint(config, api, generated_mcp=generated_mcp),
              _authentication(config, api),
              _protocol_note(config, api, generated_mcp=generated_mcp)]
-    for concise in (False, True):
-        # 長いモデル一覧では件数を明示して要約する。接続先や認証条件は切らない。
-        lines = fixed + ([] if generated_mcp else ["操作: " + _short_list(operations, 3) + "。"])
-        lines += [limits, _models(config, api, concise=concise), "構成から生成した情報です。実機の試験結果は別記録です。"]
-        result = "\n".join(line for line in lines if line)
-        if len(result) <= MAX_DESCRIPTION_LENGTH:
-            return result
+    lines = fixed + ([] if generated_mcp else ["操作: " + _short_list(operations, 3) + "。"])
+    lines += [limits, "構成から生成した情報です。実機の試験結果は別記録です。"]
+    result = "\n".join(line for line in lines if line)
+    if len(result) <= MAX_DESCRIPTION_LENGTH:
+        return result
     raise ValueError("Catalog description exceeds 1000 characters; shorten the public contract metadata before deployment")
 
 

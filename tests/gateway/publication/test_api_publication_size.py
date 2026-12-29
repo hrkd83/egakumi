@@ -436,6 +436,10 @@ class ApiPublicationSizeTests(unittest.TestCase):
                 self.assertTrue(non_cm_http)
                 self.assertTrue(set(http_apis) <= set(policies))
                 self.assertTrue(source["apis"])
+                constraint_id = "core-api-operation-constraint"
+                constraint = ET.fromstring(policies["/policyFragments/" + constraint_id])
+                self.assertEqual([node.get("name") for node in constraint.findall("set-variable")],
+                                 ["gatewayOperationConstraint"])
                 preparation = ET.fromstring(policies["/policyFragments/core-api-request-preparation"])
                 request_ids = preparation.findall('set-header[@name="x-ms-client-request-id"]')
                 self.assertEqual([(node.get("exists-action"), node.find("value").text) for node in request_ids],
@@ -453,6 +457,11 @@ class ApiPublicationSizeTests(unittest.TestCase):
                         self.assertIsNotNone(prepare)
                         self.assertEqual(len(inbound.findall('include-fragment[@fragment-id="core-api-request-preparation"]')), 1)
                         self.assertEqual(nodes.index(prepare), nodes.index(inbound.find("base")) + 1)
+                        # すべての HTTP API で、サイズ検査の前に操作制約を一度だけ取得します。
+                        read_constraint, = inbound.findall(f'include-fragment[@fragment-id="{constraint_id}"]')
+                        limits = inbound.find('include-fragment[@fragment-id="core-model-limits"]')
+                        self.assertLess(nodes.index(prepare), nodes.index(read_constraint), suffix)
+                        self.assertLess(nodes.index(read_constraint), nodes.index(limits), suffix)
                         # 固定の再設定はなく、明示した下流認証・headerのwriterだけを残します。
                         backends = [operation["backendOverride"] for operation in api["operations"] if "backendOverride" in operation] + [api]
                         declared = []
@@ -704,20 +713,21 @@ class ApiPublicationSizeTests(unittest.TestCase):
                           if node.get("name").casefold() == "x-ms-client-request-id"],
                          [text for name, text in extra["backendHeaders"].items() if name.casefold() == "x-ms-client-request-id"])
 
-    def test_generated_profile_routes_and_live_operation_match_public_contracts(self):
+    def test_generated_flux_routes_and_live_operation_match_public_contracts(self):
         expanded = expand(self.template, copy.deepcopy(self.parameters))
         policies = [r for r in expanded["resources"] if r["type"] == "Microsoft.ApiManagement/service/apis/operations/policies"]
         flux = [r for r in policies if '/blackforest-images-v1/' in r['name']]
-        self.assertEqual(len(flux), 2)
+        expected = {f"flux2-{variant}-{action}": f"/providers/blackforestlabs/v1/flux-2-{variant}?api-version=preview"
+                    for variant in ("flex", "pro") for action in ("generate", "edit")}
+        self.assertEqual(len(flux), len(expected))
         for resource in flux:
-            root = ET.fromstring(resource['properties']['value'])
-            self.assertIsNotNone(root.find('./inbound/base'))
-            routes = root.findall('./inbound/choose/when/rewrite-uri')
-            self.assertEqual({r.get('template') for r in routes}, {
-                '/providers/blackforestlabs/v1/flux-2-flex?api-version=preview',
-                '/providers/blackforestlabs/v1/flux-2-pro?api-version=preview',
-            })
-            self.assertTrue(all(r.get('copy-unmatched-params') == 'false' for r in routes))
+            operation = resource["name"].split("/blackforest-images-v1/")[1].split("/")[0]
+            root = ET.fromstring(resource["properties"]["value"])
+            self.assertIsNotNone(root.find("./inbound/base"))
+            route, = root.findall(".//rewrite-uri")
+            self.assertIs(route, root.find("./inbound/rewrite-uri"))
+            self.assertEqual(route.get("template"), expected.pop(operation))
+            self.assertEqual(route.get("copy-unmatched-params"), "false")
         live = [r for r in policies if '/openai-live-control-v1/live-create/' in r['name']]
         self.assertEqual(len(live), 1)
         root = ET.fromstring(live[0]['properties']['value'])

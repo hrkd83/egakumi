@@ -43,7 +43,7 @@ APIM trace                            既存の診断設定で収集する
 | `gatewayRequestContext` | 4096文字以内のJSONから、受信時刻・HTTPメソッド・操作ひな形・peer IP・申告UA・AppGW相関候補の6項目だけを追加します。要求・API・操作IDは現在のAPIM情報から用意します |
 | `gatewayAuthenticatedSubject` | 同名C#が、1600文字以内のJSONと状態・項目・呼出主体の対応を確認し、監査に採用する主体を準備します |
 | `gatewayDecision` | API側の利用許可結果を読み、キー利用ならAPIMの購読、Bearer利用なら認証成功印と社員JSON・IDの対応に照合します |
-| `gatewayAuditSettings`・`gatewayControlSettings`・`gatewayOperationSelection`・`gatewayAuditModel` | API設定と先行する選択・検査結果から、接続先、モデル、設定された別名とLLMログの照合方法を追加します。ここではモデル本文を読みません |
+| `gatewayAuditSettings`・`gatewayControlSettings`・`gatewayAuditModel` | API設定と先行する選択・検査結果から、接続先、モデルとLLMログの照合方法を追加します。ここではモデル本文を読みません |
 | `gatewayBackendResponseIds`・`gatewayAgentTrace` | 専用処理が用意した下流応答IDや親要求との相関候補を引き継ぎます。親要求の`candidate`を確定した関係として扱いません |
 | `gatewayConnectionExpiresOn` | `long`型で2000年1月1日～2100年1月1日の範囲にあるUnix秒だけ、接続先資格情報の絶対期限として記録します。未提供なら省略します |
 
@@ -63,10 +63,9 @@ APIM trace                            既存の診断設定で収集する
 | `authenticatedSubject` | `verified`・`unverified`・`inconsistent`を持つ認証主体です。確認できた場合だけ、社員／購読の識別項目を含めます |
 | `authorization` | API側の利用許可を`allowed`・`denied`・`unconfirmed`で記録します。利用許可結果がなくても、確認済み認証主体を未認証へ置き換えません |
 | `callerId`・`method`・`subscriptionId`、または社員の利用枠・検証済みID等 | 許可結果とAPIMの購読または社員情報の対応を確認できた場合に、利用の帰属先を追加します |
-| 接続先・モデル・別名・親要求・下流応答ID・接続期限等 | 先行処理の情報がある場合に追加する補助項目です。設定上のモデル別名は、許可済み選択と実モデルへの対応が一致する場合だけ記録します |
-| `backendRequestId`・`usageStatus`・`usageSource` | APIMの要求IDと使用量ログの照合方法です。既定は使用量情報なし、対象LLM操作では`native-log-join-required`と`ApiManagementGatewayLlmLog`を示します |
+| 接続先・モデル・親要求・下流応答ID・接続期限等 | 先行処理の情報がある場合に追加する補助項目です。既定は使用量情報なし、対象LLM操作では`native-log-join-required`と`ApiManagementGatewayLlmLog`を示します |
 
-`backendRequestId`はAPIMの要求IDです。提供元が返した応答IDは別の`backendResponseIds`で扱います。このJSON自体は消費トークン数を算出せず、HTTP成功・SSE接続・親要求候補から、業務成功や使用量を推測しません。`profileId`等の既存補助項目も、監査側が確認できた条件で保持します。
+`backendRequestId`はAPIMの要求IDです。提供元が返した応答IDは別の`backendResponseIds`で扱います。このJSON自体は消費トークン数を算出せず、HTTP成功・SSE接続・親要求候補から、業務成功や使用量を推測しません。操作は`operationId`で識別し、取得できたモデル名を`targetModel`に記録します。
 
 ## 読み取らない情報とログの収集
 

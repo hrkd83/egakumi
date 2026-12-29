@@ -46,8 +46,10 @@
       "name": "g-images",
       "scope": "gateway",
       "paths": [
-        "/models/blackforestlabs/v1/flux-2/edits",
-        "/models/blackforestlabs/v1/flux-2/generations",
+        "/models/blackforestlabs/v1/flux-2-flex/edits",
+        "/models/blackforestlabs/v1/flux-2-flex/generations",
+        "/models/blackforestlabs/v1/flux-2-pro/edits",
+        "/models/blackforestlabs/v1/flux-2-pro/generations",
         "/models/openai-images/v1/deployments/*",
         "/models/openai-images/v1/generations"
       ],

@@ -8,7 +8,9 @@ var kind = (string)constraint?["kind"];
 if (kind == "liveCreate") { return (string)constraint["model"] ?? ""; }
 if (kind != "bodyModel" && kind != "textEmbeddings" && kind != "rerank" && kind != "statelessResponses") { return ""; }
 try {
-  var model = (string)context.Request.Body.As<JObject>(preserveContent: true)["model"];
+  var value = context.Request.Body.As<JObject>(preserveContent: true)["model"];
+  if (value?.Type != JTokenType.String) { return ""; }
+  var model = (string)value;
   if (String.IsNullOrEmpty(model) || !System.Text.RegularExpressions.Regex.IsMatch(model, "^[A-Za-z0-9_.-]{1,160}$")) { return ""; }
   return model;
 } catch { return ""; }

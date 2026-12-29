@@ -1,0 +1,9 @@
+<fragment>
+  <!-- ========== 操作設定の取得（core-api-operation-constraint） ========== -->
+  <!-- 目的：照合済みの操作IDに対応する設定を、後続処理へ渡します。 -->
+  <!-- 処理：制御設定から操作の制約を取り出します。設定不備の監査と応答は呼出し元が行います。 -->
+  <set-variable name="gatewayOperationConstraint" value="@{
+      __CORE_API_OPERATION_CONSTRAINT_CSHARP__
+    }" />
+  <!-- === -->
+</fragment>

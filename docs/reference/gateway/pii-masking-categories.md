@@ -1,10 +1,20 @@
 # Azure Language Text PII の検出タグと APIM のマスキング
 
-`●` は、`X-PII-Masking` が `true` または未指定のときに、Gateway がモデル入力内の該当範囲をマスクすることを示します。Broker がカテゴリと範囲を判定し、APIM が今回の入力に適用します。マスキング欄が空の14カテゴリは保持します。保持範囲とマスク対象の範囲が重なった箇所はマスクします。組み込み Web 検索の最終クエリは追加検査の対象外です。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+`X-PII-Masking` が `true` または未指定のとき、Broker はモデル入力の検出範囲を判定し、APIM が今回の入力にマスクを適用します。表の `●` はマスクするカテゴリ、空欄は保持するカテゴリです。組み込み Web 検索の最終クエリは追加検査の対象外です。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
-公式 REST の `PiiCategory`（API `2026-05-01`）に載る195の個別カテゴリを掲載しています。`†` を付けた18カテゴリは、現行 Gateway が呼び出す API `2025-11-01` の列挙には含まれていません。`（プレビュー）` は公式ガイドの表記です。実際に検出されるタグは入力の言語や検出モデルに応じます。 [現行 API のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01#piicategory) · [2026-05-01 のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piicategory) · [公式の Text PII カテゴリガイド](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/concepts/entity-categories#supported-pii-entity-list)
+## 推論時の検出条件
 
-タグ名は REST 定義の値で統一しています。ガイドで `VIN` と記載される車両識別番号は、表では `VehicleIdentificationNumber` です。`All` と `Default` は `piiCategories` の選択値です。 [REST のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piicategory) · [カテゴリの指定方法](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/how-to-call#select-which-entities-to-return)
+Azure Language Text PII の API 版とモデル版には `2026-05-01` を指定します。Language の既定の検出条件を使い、Broker が応答の `category` と `type` を照合して、保持する範囲を判定します。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の設定を使います。 [PII タスクのパラメーター](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piitaskparameters)
+
+- 表の195カテゴリのうち、空欄の17カテゴリを保持します。これには `Date`、`DateOfBirth`、`ExpirationDate`、`IPAddress` が含まれます。
+- 表にない `category` のうち、`PersonType`、`Quantity`、`DateTime` は `type` にかかわらず保持します。たとえば `category` が `DateTime` で `type` が `DateAndTime` の場合も該当します。
+- `category` が `Numeric` の場合は、`type` が `Age`、`Quantity`、`Number` のときだけ保持します。`type` が欠けた `Numeric`、個人の識別番号やカード番号などの専用カテゴリ、未知のカテゴリはマスクします。
+
+**個人情報の扱い**　マスキングを有効にしても、保持対象と判定された人名、生年月日、年齢、IP アドレスなどはそのままモデルに渡ります。ほかのマスク対象と重なる部分は `*` に置き換えます。
+
+公式 REST の `PiiCategory`（API `2026-05-01`）に載る195の個別カテゴリを掲載しています。`†` を付けた18カテゴリは、旧 API `2025-11-01` の列挙には含まれていません。`（プレビュー）` は公式ガイドの表記です。実際に検出されるタグは入力の言語や検出モデルに応じます。 [2025-11-01 のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2025-11-01#piicategory) · [2026-05-01 のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piicategory) · [公式の Text PII カテゴリガイド](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/concepts/entity-categories#supported-pii-entity-list)
+
+タグ名は REST 定義の値で統一しています。ガイドで `VIN` と記載される車両識別番号は、表では `VehicleIdentificationNumber` です。`All` と `Default` は `piiCategories` の選択値です。 [REST のカテゴリ定義](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piicategory) · [カテゴリの指定方法](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/how-to/redact-text-pii#select-which-entities-to-be-returned)
 
 ## 共通・資格情報
 
@@ -17,10 +27,10 @@
 | `State` | 州・都道府県などの行政区画名（プレビュー） † | | 州・都道府県ごとの制度や地域情報を検索・比較するため。 |
 | `Address` | 住所 | ● | |
 | `Age` | 年齢 | | 公開プロフィールや統計など、年齢が意味を持つ記述を解釈するため。 |
-| `DateOfBirth` | 生年月日（プレビュー） | ● | |
+| `DateOfBirth` | 生年月日（プレビュー） | | 日付を生年月日として誤検出した場合も、日付の計算や比較に使えるようにするため。 |
 | `DriversLicenseNumber` | 運転免許証番号（プレビュー） | ● | |
 | `Email` | メールアドレス | ● | |
-| `IPAddress` | IP アドレス | ● | |
+| `IPAddress` | IP アドレス | | ネットワーク構成や障害を調べる際に、接続先や通信経路を照合するため。 |
 | `LicensePlate` | 車両のナンバープレート番号（プレビュー） † | ● | |
 | `PassportNumber` | 旅券番号（プレビュー） | ● | |
 | `Password` | パスワード（プレビュー） † | ● | |
@@ -36,7 +46,7 @@
 | `SWIFTCode` | 金融機関を識別する SWIFT コード（BIC） | | 公開されている金融機関のコードを照合し、決済経路を確認するため。 |
 | `Organization` | 組織名 | | 出版社・企業・団体を特定し、発行元や情報源の確認に使うため。 |
 | `Date` | 日付全般 | | 刊行日や記事の日付を維持し、時系列の整理や出典の確認に使うため。 |
-| `ExpirationDate` | 有効期限（プレビュー） † | ● | |
+| `ExpirationDate` | 有効期限（プレビュー） † | | 期限の比較や更新時期の判断に使うため。 |
 | `CVV` | カードのセキュリティコード（CVV）（プレビュー） † | ● | |
 | `PIN` | 暗証番号（PIN） † | ● | |
 | `GovernmentIssuedId` | 政府機関が発行した身分証の識別子 † | ● | |
@@ -217,6 +227,8 @@
 | `USUKPassportNumber` | 米国・英国の旅券番号 | ● | |
 
 ## 試験で確認する範囲
+
+変更後の保持条件を使い、配備先の Gateway を経由してモデルに渡る本文を確認する受入試験は未実施です。
 
 - Broker では合成した Azure Language の応答から保持タグとマスク対象を判定し、検出範囲の再利用を試験します。APIM ではヘッダーによる切り替えと、テキスト断片から元の入力に検出範囲を戻した結果を確認します。 [Broker の検出処理](../../../apps/credential-broker/credential_broker/pii_language.py) · [検査結果の再利用試験](../../../apps/credential-broker/tests/test_pii_reuse.py) · [APIM の単体試験](../../../tests/gateway/policies/test_inference_pii_masking.py)
 - Azure Language の検出は、現行の API・モデルに合成テキストを送る結合試験で確認します。電話番号、カード番号、マイナンバーなどの入力に対して、返るタグと検出範囲を確認し、APIM 経由では Foundry への送信内容も確認します。

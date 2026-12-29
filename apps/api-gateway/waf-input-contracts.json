@@ -1270,9 +1270,9 @@
         {
           "api": "blackforest-images-v1",
           "path": "models/blackforestlabs/v1",
-          "operation": "flux2-generate",
+          "operation": "flux2-flex-generate",
           "method": "POST",
-          "urlTemplate": "/flux-2/generations",
+          "urlTemplate": "/flux-2-flex/generations",
           "kind": "bodyModel",
           "bodyFormat": "json",
           "apiType": "http"
@@ -1280,9 +1280,29 @@
         {
           "api": "blackforest-images-v1",
           "path": "models/blackforestlabs/v1",
-          "operation": "flux2-edit",
+          "operation": "flux2-pro-generate",
           "method": "POST",
-          "urlTemplate": "/flux-2/edits",
+          "urlTemplate": "/flux-2-pro/generations",
+          "kind": "bodyModel",
+          "bodyFormat": "json",
+          "apiType": "http"
+        },
+        {
+          "api": "blackforest-images-v1",
+          "path": "models/blackforestlabs/v1",
+          "operation": "flux2-flex-edit",
+          "method": "POST",
+          "urlTemplate": "/flux-2-flex/edits",
+          "kind": "bodyModel",
+          "bodyFormat": "json",
+          "apiType": "http"
+        },
+        {
+          "api": "blackforest-images-v1",
+          "path": "models/blackforestlabs/v1",
+          "operation": "flux2-pro-edit",
+          "method": "POST",
+          "urlTemplate": "/flux-2-pro/edits",
           "kind": "bodyModel",
           "bodyFormat": "json",
           "apiType": "http"
@@ -3163,6 +3183,20 @@
         "text/html",
         "application/json"
       ]
+    },
+    {
+      "api": "openai-inference-v1",
+      "path": "models/openai/v1",
+      "operation": "codex-models",
+      "method": "GET",
+      "urlTemplate": "/codex/models",
+      "kind": "registeredOperation",
+      "bodyFormat": "none",
+      "sources": [
+        "gateway"
+      ],
+      "handling": "Codex model catalog GET with client_version only. No body or data exclusions.",
+      "apiType": "http"
     },
     {
       "api": "graph-profile-v1",

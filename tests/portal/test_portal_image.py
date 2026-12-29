@@ -76,7 +76,8 @@ class PortalImageTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as archive:
             names = set(archive.getnames())
         self.assertTrue({'scripts/migrate-auth.ts', 'scripts/auth-migrations.ts',
-                         'scripts/auth-runtime-grants.ts', 'scripts/serve-portal.ts'} <= names)
+                         'scripts/auth-runtime-grants.ts', 'scripts/serve-portal.ts',
+                         'lib/model-request-options.ts'} <= names)
         self.assertEqual({name for name in names if name.startswith('sql/')},
                          {'sql/001_initial.sql', 'sql/011_api_authentication.sql', 'sql/012_subscription_graph_flow.sql',
                           'sql/013_subscription_operation.sql'})
@@ -95,7 +96,9 @@ class PortalImageTests(unittest.TestCase):
         definitions = root / 'apps/api-gateway/apis'
         definitions.mkdir(parents=True)
         (definitions / 'model.json').write_text(json.dumps({'name': 'model', 'path': 'models/openai/v1', 'operations': []}))
-        (definitions.parent / 'model-capabilities.json').write_text(json.dumps({'schemaVersion': 1, 'entries': []}))
+        foundry = root / 'apps/foundry'
+        foundry.mkdir()
+        (foundry / 'model-capabilities.json').write_text(json.dumps({'schemaVersion': 1, 'entries': []}))
         schemas = definitions.parent / 'schemas'
         schemas.mkdir()
         (schemas / 'document-analysis.json').write_text(json.dumps({'schemas': {'DocumentAnalysisResult': {

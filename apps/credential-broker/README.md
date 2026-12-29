@@ -12,13 +12,23 @@ Gateway配備は同じ基盤のBroker専用CAE出力を参照し、実行前に�
 
 Graph OBOでは、Broker本体に割り当てた専用のユーザー割り当てマネージドIDで`api://AzureADTokenExchange/.default`のトークンを取得します。同じテナントの`egakumi-api`に登録したフェデレーション資格情報を使い、このトークンをクライアント認証に渡します。利用者トークンの照合とGraphへの交換は要求ごとに行います。 [Microsoft EntraのマネージドIDフェデレーション](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)
 
+## Codex のモデルカタログ
+
+APIM が検証済みの主体を添えて `GET /internal/codex/models?client_version=0.178.0` を呼び出します。Broker は共有鍵とユーザーまたは購読のヘッダーを検証します。クエリにはプレリリースの接尾辞を除いた `client_version` を 1 件だけ指定します。数字 3 組をピリオドで区切り、各組は 1〜9 桁で、0 以外は先頭のゼロを付けません。
+
+初回の確認では、0.177.0 以上のクライアントに `gpt-6.3-astra` だけを掲載し、古い版には空の `models` 配列を返します。両方とも HTTP 200 です。候補の絞り込みは Codex の一覧表示に適用します。モデルを直接指定した推論要求の認可は推論 API が担当します。
+
+[同梱データ](credential_broker/codex_models.json)は [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から対象の 1 件を抽出しました。標準処理に限定するため `service_tiers` と `additional_speed_tiers` を空にし、`prefer_websockets` を false に変更しました。更新時は [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。リクエスト処理中の外部カタログ取得はありません。
+
 ## PIIの検査記録
 
 Entra Bearer ではテナントとユーザーの組、購読キーでは APIM の購読を照合範囲に使います。同じ購読を使うクライアントは同じ範囲に属します。メモリに保持する検出範囲はプロセス全体で最大 65,536 個です。上限から外れた検査記録は Cosmos DB から再取得します。
 
 Broker は APIM が認証した呼び出し元と、モデル入力から抽出されたテキスト断片を受け取り、マスクする文字の開始位置と長さを UTF-16 単位で返します。専用の Cosmos DB コンテナーには、主体と検査条件に結び付いた鍵付き照合値、断片長、検出範囲、改変検知用の認証コードを保存します。検出ゼロ件も有効な検査結果です。会話の原文、マスク後の本文、スレッド ID はこの記録に保存しません。本文監査は別の機能です。 [Gateway の受付契約](../../docs/reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [本文監査の仕様](../../docs/reference/audit/request-body-audit.md)
 
-同じ要求内では重複を除き、同じプロセスでは最大 4,096 件をメモリに保持します。プロセス再起動後は Cosmos DB からまとめて読み戻します。入力の言語、検出モデル、カテゴリ設定、分割条件が異なる場合は再検査します。照合用の鍵は `BROKER_SHARED_KEY` から専用の用途名で導出します。この秘密をローテーションすると以前の鍵で保存した記録は照合できなくなり、入力は順次再検査されます。
+推論入力では Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使います。Broker は応答の `category` と `type` から保持範囲を判定します。保持対象と判定された人名、生年月日、IP アドレスなどは、ほかのマスク対象と重なる部分を除き、そのままモデルに渡ります。変更後の保持条件での実環境の受入試験は未実施です。 [推論時の検出条件](../../docs/reference/gateway/pii-masking-categories.md#推論時の検出条件) · [Broker の判定処理](credential_broker/pii_rules.py)
+
+同じ要求内では重複を除き、同じプロセスでは最大 4,096 件をメモリに保持します。プロセス再起動後は Cosmos DB からまとめて読み戻します。入力の言語、API 版、検出モデル、カテゴリと詳細分類の保持条件、分割条件が異なる場合は再検査します。照合用の鍵は `BROKER_SHARED_KEY` から専用の用途名で導出します。この秘密をローテーションすると以前の鍵で保存した記録は照合できなくなり、入力は順次再検査されます。
 
 Responses 専用の `/internal/pii/mask-response-spans` は検査用 JSON を読みながら、最大 64 断片ずつ照合します。全断片で共通の 140 秒の検査期限を使い、最後の断片と要求末尾まで確認してから全件の位置を APIM に返します。Chat Completions と画像生成が使う `/internal/pii/mask-spans` は、内部 JSON が最大 8 MiB、全体で最大 4,096 断片、このうち新規検査が最大 1,024 断片です。
 

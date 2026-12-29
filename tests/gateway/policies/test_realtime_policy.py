@@ -92,7 +92,6 @@ public static class TicketFixture {
   public static Context NewContext(string caller="caller-a",string contract="contract-a",int ttl=600,string tenant="11111111-1111-4111-8111-111111111111",string principal="22222222-2222-4222-8222-222222222222") {
     var context = new Context();
     context.Subscription = new Named { Id=caller };
-    context.Variables["gatewayOperationSelection"]="{}";
     context.Variables["gatewayDecision"] = new JObject(new JProperty("allowed",true),new JProperty("method","subscriptionKey"),new JProperty("callerId","subscription:"+caller),new JProperty("contractId",contract)).ToString();
     context.Variables["gatewayOperationConstraint"] = new JObject(new JProperty("sessionTtlSeconds",ttl),new JProperty("model","fixed-model"),new JProperty("maxOutputTokens",64)).ToString();
     context.Variables["gatewayValidatedToken"] = new Jwt { Claims = new Dictionary<string,string[]> { {"tid",new string[]{tenant}}, {"oid",new string[]{principal}} } };

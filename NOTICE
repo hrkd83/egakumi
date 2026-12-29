@@ -6,3 +6,7 @@ under the Apache License, Version 2.0. See LICENSE.
 
 This notice does not grant trademark rights or relicense third-party works.
 See MEDIA-LICENSES.md and the notices accompanying third-party components.
+
+The GPT-6.3 Astra entry in apps/credential-broker/credential_broker/codex_models.json
+is adapted from OpenAI Codex (Copyright 2025 OpenAI, Apache License 2.0).
+See the adjacent codex_models.LICENSE.txt for the source and modifications.

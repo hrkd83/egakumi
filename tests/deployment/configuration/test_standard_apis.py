@@ -157,7 +157,7 @@ class StandardApiTests(unittest.TestCase):
         ]
         self.state["foundryModels"] = [model for model in self.state["foundryModels"] if model["name"] in names]
 
-    def test_skipped_models_remove_aliases_and_realtime_call_routes(self):
+    def test_skipped_models_filter_candidates_and_realtime_call_routes(self):
         self.retain_deployments("gpt-6.1-sol", "gpt-realtime-2.1-mini", "text-embedding-3-small", "Cohere-rerank-v4.0-fast")
         self.state["foundryModels"][0].update(skuName="DataZoneStandard", modelVersion="2")
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
@@ -169,17 +169,33 @@ class StandardApiTests(unittest.TestCase):
         self.assertEqual(apis["openai-realtime-ws-v1"]["websocket"]["defaultModel"], "gpt-realtime-2.1-mini")
         responses = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["responses-create"]
         self.assertEqual(responses["allowedModels"], ["gpt-6.1-sol"])
-        self.assertEqual(set(responses["maxOutputTokensByModel"]), {"gpt-6.1-sol"})
-        self.assertEqual(set(responses["outputTokenLimitKinds"]), {"gpt-6.1-sol"})
-        self.assertEqual(set(responses["modelSettings"]), {"gpt-6.1-sol"})
-        self.assertNotIn("modelAliases", responses)
+        self.assertEqual(responses["kind"], "statelessResponses")
         embeddings = apis["openai-embeddings-v1"]["authorization"]["operationConstraints"]["embeddings"]
-        self.assertEqual(set(embeddings["embeddingDimensionsByModel"]), {"text-embedding-3-small"})
+        self.assertEqual(embeddings["allowedModels"], ["text-embedding-3-small"])
         cohere = apis["cohere-inference-v1"]
         self.assertEqual([operation["name"] for operation in cohere["operations"]], ["rerank"])
         self.assertEqual(set(cohere["authorization"]["operationConstraints"]), {"rerank"})
 
-    def test_codex_models_publish_only_confirmed_deployments_and_keep_unknown_limits(self):
+    def test_flux_projection_keeps_only_the_deployed_provider_routes(self):
+        from catalog.foundry_projection import apim_definitions
+        all_deployments = copy.deepcopy(self.state)
+        for variant in ("flex", "pro"):
+            with self.subTest(variant=variant):
+                self.state = copy.deepcopy(all_deployments)
+                self.retain_deployments(f"FLUX.2-{variant}")
+                plan = standard_apis.resolve_publication_configuration(self.raw, self.state)
+                api = next(a for a in plan["apiDefinitions"] if a["name"] == "blackforest-images-v1")
+                gateway, = apim_definitions([api])
+                expected = {f"flux2-{variant}-generate", f"flux2-{variant}-edit"}
+                self.assertEqual({op["name"] for op in gateway["operations"]}, expected)
+                self.assertEqual(set(gateway["authorization"]["operationConstraints"]), expected)
+                for op in gateway["operations"]:
+                    self.assertEqual(op["backendUrlTemplate"],
+                                     f"/providers/blackforestlabs/v1/flux-2-{variant}?api-version=preview")
+                    self.assertEqual(op.get("piiMasking"), "prompt" if op["name"].endswith("-generate") else None)
+                self.assertNotIn(f"FLUX.2-{variant}", json.dumps(gateway))
+
+    def test_inference_keeps_confirmed_candidates_without_portal_settings(self):
         self.retain_deployments("gpt-6.2-astra", "gpt-6.2-sol")
         skipped = next(model for model in self.state["skippedFoundryModels"] if model["name"] == "gpt-6.3-astra")
         skipped["reason"] = "insufficient-quota"
@@ -187,21 +203,50 @@ class StandardApiTests(unittest.TestCase):
         apis = {api["name"]: api for api in result["apiDefinitions"]}
         self.assertIn("graph-profile-v1", apis)
         text = apis["openai-inference-v1"]["authorization"]["operationConstraints"]
+        self.assertNotIn("codex-models", text)
+        self.assertNotIn("codex-models", [op["name"] for op in apis["openai-inference-v1"]["operations"]])
         models = ["gpt-6.2-astra", "gpt-6.2-sol"]
-        for operation, setting in (("chat-completions", "chat"), ("responses-create", "response")):
+        for operation in ("chat-completions", "responses-create"):
             with self.subTest(operation=operation):
                 constraint = text[operation]
                 self.assertEqual(constraint["allowedModels"], models)
-                self.assertEqual(constraint["maxOutputTokensByModel"], dict.fromkeys(models))
-                self.assertEqual(constraint["outputTokenLimitKinds"], dict.fromkeys(models, "unverified"))
-                self.assertIsNone(constraint["maxOutputTokens"])
-                self.assertEqual(constraint["modelSettings"], {name: {"settingId": setting} for name in models})
+                self.assertEqual(constraint["kind"], "statelessResponses" if operation == "responses-create" else "bodyModel")
+                self.assertTrue({"maxOutputTokensByModel", "outputTokenLimitKinds",
+                                 "maxOutputTokens", "outputTokenParameter"}.isdisjoint(constraint))
+
+    def test_codex_catalog_uses_one_confirmed_responses_model_without_narrowing_inference(self):
+        self.retain_deployments("gpt-6.3-astra", "gpt-6-luna")
+        result = standard_apis.resolve_publication_configuration(self.raw, self.state)
+        api = next(item for item in result["apiDefinitions"] if item["name"] == "openai-inference-v1")
+        catalog = next(op for op in api["operations"] if op["name"] == "codex-models")
+        self.assertEqual((catalog["method"], api["path"] + catalog["urlTemplate"]),
+                         ("GET", "models/openai/v1/codex/models"))
+        controls = api["authorization"]["operationConstraints"]
+        self.assertEqual(controls["codex-models"]["kind"], "registeredOperation")
+        self.assertEqual(controls["responses-create"]["allowedModels"], ["gpt-6.3-astra", "gpt-6-luna"])
+
+    def test_codex_catalog_rejects_mismatched_routes_or_models(self):
+        api, = standard_apis.load_api_definitions(standard_apis.API_DEFINITION_DIRECTORY / "openai-inference-v1.json")
+        deployed = {item["name"] for item in self.state["foundryModels"]}
+        for change in ({"method": "HEAD"}, {"urlTemplate": "/models"}, {"model": "gpt-6-luna"},
+                       {"name": "generic-list"}, {"staticResponse": {"contentType": "application/json", "body": {}}}):
+            with self.subTest(change=change):
+                altered = copy.deepcopy(api)
+                op = next(op for op in altered["operations"] if op["name"] == "codex-models")
+                controls = altered["authorization"]["operationConstraints"]
+                if "model" in change:
+                    controls["codex-models"].update(change)
+                else:
+                    op.update(change)
+                    if "name" in change:
+                        controls[op["name"]] = controls.pop("codex-models")
+                with self.assertRaisesRegex(configuration.ConfigurationError, "Codex catalog"):
+                    configuration._apis([altered], deployed, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})
 
     def test_cohere_publication_preserves_v4_rerank_and_excludes_unavailable_deployments(self):
         embedding_models = ["Cohere-Embed-V5-Fast", "Cohere-Embed-V5-Pro"]
         rerank_models = ["Cohere-rerank-v4.0-fast", "Cohere-rerank-v4.0-pro",
                          "Cohere-rerank-v5-fast", "Cohere-rerank-v5-pro"]
-        embed_v5 = {"default": 2048, "maximum": 2048, "allowed": [256, 512, 768, 1024, 1536, 2048]}
 
         def resolve_cohere():
             config = standard_apis.resolve_publication_configuration(self.raw, self.state)
@@ -212,15 +257,11 @@ class StandardApiTests(unittest.TestCase):
                          {"/embed": "/providers/cohere/v2/embed", "/rerank": "/providers/cohere/v2/rerank"})
         constraints = cohere["authorization"]["operationConstraints"]
         self.assertEqual(constraints["cohere-embeddings"]["allowedModels"], embedding_models)
-        self.assertEqual(constraints["cohere-embeddings"]["embeddingDimensionsByModel"],
-                         dict.fromkeys(embedding_models, embed_v5))
         self.assertEqual(constraints["rerank"]["allowedModels"], rerank_models)
 
         self.retain_deployments(embedding_models[0], rerank_models[0], rerank_models[2])
         constraints = resolve_cohere()["authorization"]["operationConstraints"]
         self.assertEqual(constraints["cohere-embeddings"]["allowedModels"], embedding_models[:1])
-        self.assertEqual(constraints["cohere-embeddings"]["embeddingDimensionsByModel"],
-                         {embedding_models[0]: embed_v5})
         self.assertEqual(constraints["rerank"]["allowedModels"], [rerank_models[0], rerank_models[2]])
 
     def test_no_deployments_keeps_independent_apis_in_gateway_and_ingress(self):
@@ -287,7 +328,7 @@ class StandardApiTests(unittest.TestCase):
         self.assertEqual(calls["websocket"]["queryParameters"], {"model": "gpt-6.1-sol", "api-version": "2026-01-01-preview"})
         for api in (voice, calls):
             constraint = api["authorization"]["operationConstraints"]["invoke"]
-            self.assertEqual(constraint["maxOutputTokensByModel"], {"gpt-6.1-sol": 128000})
+            self.assertEqual(constraint["kind"], "registeredOperation")
 
     def test_header_follows_environment_setting(self):
         self.raw["gateway"]["authentication"]["subscriptionKeyHeader"] = "X-Fixture-Key"
@@ -387,10 +428,11 @@ class StandardApiTests(unittest.TestCase):
                 mock.patch.object(Path, "write_bytes", side_effect=AssertionError("unexpected write")):
             standard_apis.resolve_publication_configuration(self.raw, self.state)
         templates = set(standard_apis.DEFINITION_FILES)
-        # 正規化はモデル能力とWAF入力契約も検査します。読込回数・順序に
+        # 配備検査はモデル能力、Brokerの掲載候補とWAF入力契約を照合します。読込回数・順序に
         # 依存せず、すべてのAPIと必要な公開正本だけを読む境界を守ります。
         contracts = {
-            CORE / "apps/api-gateway/model-capabilities.json",
+            CORE / "apps/foundry/model-capabilities.json",
+            CORE / "apps/credential-broker/credential_broker/codex_models.json",
             CORE / "apps/api-gateway/waf-input-contracts.json",
         }
         self.assertEqual(set(reads).intersection(templates), templates)

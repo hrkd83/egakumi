@@ -129,10 +129,6 @@ if(context.Variables.TryGetValue("gatewayAuthenticatedSubject",out obsV)) {
             record["subscriptionId"] = subscription;
             record["callerId"] = "subscription:" + subscription;
             record["method"] = "subscriptionKey";
-            // 説明：選択した操作・モデル設定の監査用ラベルprofileIdは、256文字以内の文字列だけ記録します。
-            if (decision["profileId"]?.Type == JTokenType.String && ((string)decision["profileId"]).Length <= 256) {
-              record["profileId"] = (string)decision["profileId"];
-            }
           } /* core-user-audit-start */ else if (allowed && (string)decision["method"] == "user"
               && context.Variables.ContainsKey("gatewayEntraAuthenticationValidated") && (bool)context.Variables["gatewayEntraAuthenticationValidated"]) {
             // 説明：Bearer利用では、共通認証が確認した社員情報を読みます。トークンは読みません。
@@ -155,7 +151,6 @@ if(context.Variables.TryGetValue("gatewayAuthenticatedSubject",out obsV)) {
               record["verifiedTenantId"] = tenant.ToString("D"); record["verifiedPrincipalId"] = principal.ToString("D");
               // 説明：検証済みのクライアントIDを写します。User-Agentから推測しません。
               record["verifiedClientId"] = ((string)user["clientId"] ?? "");
-              if (decision["profileId"]?.Type == JTokenType.String && ((string)decision["profileId"]).Length <= 256) { record["profileId"] = (string)decision["profileId"]; }
             }
           // 説明：許可でも認証方式が想定外の場合は、利用許可を未確認として残します。
           } /* core-user-audit-end */ else if (allowed) { record["authorization"] = "unconfirmed"; }
@@ -188,20 +183,6 @@ if(context.Variables.TryGetValue("gatewayAuthenticatedSubject",out obsV)) {
           var model = context.Variables.ContainsKey("gatewayAuditModel") ? (string)context.Variables["gatewayAuditModel"] : "";
           if (!String.IsNullOrEmpty(model)) {
             record["targetModel"] = model;
-            // 説明：モデルの別名は設定との一致を確認します。拒否した任意の入力は記録しません。
-            /* Only a configured alias in the selected operation settings is recorded.
-               Never log an arbitrary rejected request model or request body. */
-            if (context.Variables.ContainsKey("gatewayOperationSelection")) {
-              var selected = JObject.Parse((string)context.Variables["gatewayOperationSelection"]);
-              var requested = (string)selected["requestedModel"];
-              var aliases = selected["constraint"]?["modelAliases"] as JObject;
-              if ((bool?)selected["allowed"] == true && (string)selected["effectiveModel"] == model
-                  && requested != model && System.Text.RegularExpressions.Regex.IsMatch(requested ?? "", "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-                  && (string)aliases?[requested] == model) {
-                record["requestedModel"] = requested;
-                record["modelAliasApplied"] = true;
-              }
-            }
             var controls = JObject.Parse((string)context.Variables["gatewayControlSettings"]);
             var operation = String.IsNullOrEmpty((string)controls["operationId"]) ? context.Operation.Id : (string)controls["operationId"];
             // 説明：LLM操作なら、使用量はAPIM標準のLLMログとの照合で確認すると記録します。

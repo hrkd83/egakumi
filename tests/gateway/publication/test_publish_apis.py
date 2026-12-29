@@ -1035,7 +1035,7 @@ class PublicationTests(unittest.TestCase):
             with self.subTest(group=group), self.assertRaises(ValueError):
                 publish.prepare_plan(self.config, state)
 
-    def test_model_catalog_is_used_for_descriptions_and_omitted_from_runtime_settings(self):
+    def test_publication_and_native_inputs_keep_only_runtime_model_controls(self):
         """説明生成後の配備設定では個別の制約や既定値を保ち、掲載候補を取り除く。"""
         config = copy.deepcopy(self.config)
         config.update(management={}, certificate={}, credentialProviders=[])
@@ -1044,7 +1044,7 @@ class PublicationTests(unittest.TestCase):
             {"name": "fixture-model", "modelName": "fixture-model", "modelFormat": "OpenAI", "foundry": "foundryLanguage"}
         ]
         model_api["authorization"]["operationConstraints"]["invoke"].update(
-            kind="bodyModel", allowedModels=["fixture-model"], modelSettings={"fixture-model": {"maxRequestBytes": 1024}})
+            kind="bodyModel", allowedModels=["fixture-model"], maxRequestBytes=1024)
         stream.update(apiType="websocket", backendUrl="wss://stream.example.com",
                       websocket={"queryParameters": {}, "defaultModel": "standard", "allowedModels": ["standard", "mini"]})
         stream["operations"][0].update(method="GET", urlTemplate="/")
@@ -1053,18 +1053,19 @@ class PublicationTests(unittest.TestCase):
         publication = publish.prepare_plan(config, self.state)["parameters"]["apiDefinitions"]["value"]
         self.assertEqual(config["apiDefinitions"], original_apis)
         self.assertEqual([api["catalogDescription"] for api in native], [api["catalogDescription"] for api in publication])
-        self.assertIn("fixture-model", publication[0]["catalogDescription"])
-        self.assertIn("standard, mini", publication[1]["catalogDescription"])
+        self.assertNotIn("fixture-model", publication[0]["catalogDescription"])
+        self.assertIn("双方向WSS", publication[1]["catalogDescription"])
         for original, built, published in zip(config["apiDefinitions"], native, publication):
             built.pop("catalogDescription")
             published.pop("catalogDescription")
-            self.assertEqual(built, original)
             expected = copy.deepcopy(original)
             if expected["backendService"] == "foundryOpenAi":
-                expected["backendUrl"] = FIXTURE_LLM_OPENAI_ORIGIN + "/openai/v1"
                 del expected["authorization"]["operationConstraints"]["invoke"]["allowedModels"]
             else:
                 del expected["websocket"]["allowedModels"]
+            self.assertEqual(built, expected)
+            if expected["backendService"] == "foundryOpenAi":
+                expected["backendUrl"] = FIXTURE_LLM_OPENAI_ORIGIN + "/openai/v1"
             self.assertEqual(published, expected)
 
     def test_api_plan_requires_applied_permanent_http_ingress(self):

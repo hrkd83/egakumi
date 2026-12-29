@@ -267,7 +267,7 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, "maxRequestBytes"):
             self.normalize(raw)
 
-    def test_operation_defaults_and_model_settings_preserve_limits(self):
+    def test_operation_limit_is_shared_by_deployments(self):
         actual = self.normalize(profiled_api_fixture())["apiDefinitions"][0]
         self.assertEqual(actual["name"], "openai-inference-v1")
         self.assertEqual(actual["serviceClass"], "platform")
@@ -275,27 +275,13 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
         self.assertEqual(authorization["mode"], "subscriptionKey")
         self.assertEqual(set(authorization), {"mode", "operationConstraints"})
         constraint = authorization["operationConstraints"]["responses-create"]
-        settings = constraint["modelSettings"]
         self.assertEqual(constraint["allowedModels"], ["gpt-approved", "gpt-secondary"])
-        self.assertEqual(constraint["maxRequestBytes"], 2048000)
-        self.assertEqual(settings["gpt-approved"]["maxRequestBytes"], 32768)
-        self.assertEqual(settings["gpt-secondary"]["maxRequestBytes"], 2048000)
+        self.assertEqual(constraint["maxRequestBytes"], 32768)
         self.assertEqual(constraint["maxOutputTokens"], 128)
-        self.assertNotIn("maxOutputTokens", settings["gpt-approved"])
-        self.assertEqual(settings["gpt-secondary"]["maxOutputTokens"], 512)
-        self.assertEqual(settings["gpt-approved"]["settingId"], "response")
-
-
-    def test_model_settings_cannot_be_recursive_unknown_or_change_the_contract(self):
-        for mutation in ("recursive", "unknownModel", "invalidSettingId", "wrongKind"):
+        for invalid in (0, -1, "32768", None):
             raw = profiled_api_fixture()
-            authorization = raw["apiDefinitions"][0]["authorization"]
-            constraint = authorization["operationConstraints"]["responses-create"]
-            if mutation == "recursive": constraint["modelSettings"]["gpt-approved"]["modelSettings"] = {}
-            if mutation == "unknownModel": constraint["modelSettings"]["unregistered"] = {}
-            if mutation == "invalidSettingId": constraint["modelSettings"]["gpt-approved"]["settingId"] = "invalid*"
-            if mutation == "wrongKind": constraint["modelSettings"]["gpt-approved"]["kind"] = "bodyModel"
-            with self.subTest(mutation=mutation), self.assertRaises(configuration.ConfigurationError):
+            raw["apiDefinitions"][0]["authorization"]["operationConstraints"]["responses-create"]["maxRequestBytes"] = invalid
+            with self.subTest(limit=invalid), self.assertRaises(configuration.ConfigurationError):
                 self.normalize(raw)
 
     def test_service_class_is_explicit_and_sample_names_cannot_claim_platform(self):
@@ -308,10 +294,10 @@ class CanonicalApiConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, "classified as sample"):
             self.normalize(raw)
 
-    def test_flat_custom_api_without_optional_model_settings_is_supported(self):
+    def test_custom_api_uses_operation_constraints(self):
         actual = self.normalize(api_fixture())["apiDefinitions"][0]
         self.assertEqual(actual["name"], "models")
-        self.assertNotIn("modelSettings", actual["authorization"]["operationConstraints"]["responses-create"])
+        self.assertEqual(actual["authorization"]["operationConstraints"]["responses-create"]["kind"], "statelessResponses")
 
 
 class PortableFileReferenceTests(unittest.TestCase):
@@ -689,7 +675,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(result["operations"][0]["backendUrlTemplate"], "/custom/{vendor}/models/{modelName}/invoke?api-version=preview")
         self.assertEqual(result["backendUrl"], raw["apiDefinitions"][0]["backendUrl"])
         self.assertEqual(result["authorization"]["operationConstraints"][operation["name"]]["parameter"], "modelName")
-        self.assertEqual(result["authorization"]["operationConstraints"][operation["name"]]["allowedModels"], ["synthetic-model"])
+        self.assertNotIn("allowedModels", result["authorization"]["operationConstraints"][operation["name"]])
 
     def test_backend_rewrite_rejects_authority_credentials_policy_syntax_and_unknown_parameters(self):
         invalid = ["https://graph.microsoft.com/v1.0/me", "//user:password@example.invalid/me", "/%2fexample.invalid/me",

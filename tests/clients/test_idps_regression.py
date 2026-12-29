@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from validation import idps_regression as regression
@@ -41,9 +41,9 @@ class IdpsRegressionTests(unittest.TestCase):
 
     def test_cohere_embedding_control_targets_a_published_model(self):
         case, = (case for case in regression.cases("controls") if case.kind == "cohere")
-        definition = Path(__file__).resolve().parents[2] / "apps/api-gateway/apis/cohere-inference-v1.json"
-        constraints = json.loads(definition.read_text(encoding="utf-8"))["authorization"]["operationConstraints"]
-        self.assertIn(case.body["model"], constraints["cohere-embeddings"]["embeddingDimensionsByModel"])
+        definition = Path(__file__).resolve().parents[2] / "apps/foundry/model-capabilities.json"
+        constraints = json.loads(definition.read_text(encoding="utf-8"))["operationModels"]["cohere-inference-v1"]
+        self.assertIn(case.body["model"], constraints["cohere-embeddings"])
 
     def test_claude_tool_result_uses_the_corresponding_call_identifier(self):
         sent = []
@@ -61,6 +61,22 @@ class IdpsRegressionTests(unittest.TestCase):
         value = {"analyzeResult": {"apiVersion": "2024-11-30", "modelId": "prebuilt-read", "pages": [{}],
                                    "content": "SYNTHETIC\nLIBRARY TEST"}, "requestId": "synthetic"}
         self.assertEqual(media.document_result(media.Reply(200, {}), json.dumps(value).encode()), ("succeeded", 0))
+
+    def test_flux_requests_use_the_published_path_and_matching_deployment(self):
+        for variants, expected in ((("flex", "pro"), ("pro", "flex")),
+                                   (("flex",), ("flex", "flex")), (("pro",), ("pro", "pro")), ((), ())):
+            with self.subTest(variants=variants):
+                probe = Mock()
+                media.image_cases(probe, {"FLUX.2-" + variant for variant in variants})
+                self.assertEqual(probe.json.call_count, len(expected))
+                if not variants:
+                    self.assertEqual([call.args[0] for call in probe.unavailable.call_args_list][-2:],
+                                     ["flux-image-generate", "flux-image-edit"])
+                    continue
+                for call, variant, action in zip(probe.json.call_args_list, expected, ("generations", "edits"), strict=True):
+                    self.assertEqual(call.args[1:], ("POST", f"/models/blackforestlabs/v1/flux-2-{variant}/{action}"))
+                    self.assertEqual(call.kwargs["body"]["model"], "FLUX.2-" + variant)
+                    self.assertEqual("input_image" in call.kwargs["body"], action == "edits")
 
     def test_curl_capture_accepts_multiline_header_json(self):
         output = (b'{}\n__EGAKUMI_MEDIA_CURL__\n{"http_code":200}\n'

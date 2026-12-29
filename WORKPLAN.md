@@ -30,3 +30,14 @@
 - [ ] 常時無効のログアラート2件を構築定義と配備時の照合対象から外し、監視仕様と関連する合成テストを更新する。
 - [ ] Azure Monitorによる `CaptureBacklog` の30分間の直接監視、保存失敗の監視、日本語通知の15分間の保存停止・90分間の滞留・重複抑制・復旧判定を検証する。
 - [ ] 資材の改修後に開発環境へ適用する。対象ルールと専用の読取権限を照合して整理し、残す監視と日本語通知の動作を確認する。
+
+## 4. 音声APIのモデル指定をFoundry直結時の仕様に揃える
+
+**状態　未着手（現行の音声APIを維持）**
+
+呼び出し元が Foundry の配備名を指定し、APIM は接続を集約します。APIM による固定モデルの指定や既定値の補完を解消し、モデル未指定時や不正な配備名の扱いも直結時の仕様に揃えます。
+
+- [ ] [Live WebRTC](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live-webrtc) はセッション作成時の `session.model`、[Live WebSocket](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/gpt-live) は `session.start` の `session.model` を呼び出し元が指定する。
+- [ ] [Realtime WebRTC](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/realtime-audio-webrtc) は短期トークン発行時の `session.model`、[Realtime WebSocket](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/realtime-audio-websockets) は接続 URL の `model` クエリに配備名を指定する。
+- [ ] 認証、短期トークンの保護、通話の所有者確認と監査を維持し、Portal と既存クライアントの移行手順を用意する。
+- [ ] 合成入力で、配備名の指定・省略・誤指定時の要求と応答を直結時と比較する。接続開始から切断までの動作も確認する。

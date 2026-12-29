@@ -9,7 +9,7 @@ from deployment.helpers.apim_audit import (
     extract_policy_source_sections,
     render_audit_policy,
     CORE_AUTHENTICATED_SUBJECT_MARKER, CORE_GATEWAY_TELEMETRY_MARKER,
-    CORE_REQUEST_CONTEXT_MARKER, CORE_TRUSTED_INGRESS_MARKER, CORE_CREDENTIAL_BROWSER_EXCEPTION_MARKER, CORE_API_SETTINGS_MARKER, CORE_API_INPUT_VALIDATION_MARKER, CORE_API_OPERATION_SETTINGS_MARKER, CORE_API_AUTHENTICATION_RESULT_MARKER, CORE_MODEL_LIMITS_MARKER, CORE_SPEECH_SSML_GUARD_MARKER, CORE_QUERY_OBSERVATION_MARKER, CORE_QUERY_TELEMETRY_MARKER, SOURCE_EXPRESSION_FILES,
+    CORE_REQUEST_CONTEXT_MARKER, CORE_TRUSTED_INGRESS_MARKER, CORE_CREDENTIAL_BROWSER_EXCEPTION_MARKER, CORE_API_SETTINGS_MARKER, CORE_API_INPUT_VALIDATION_MARKER, CORE_API_OPERATION_CONSTRAINT_MARKER, CORE_API_AUTHENTICATION_RESULT_MARKER, CORE_MODEL_LIMITS_MARKER, CORE_SPEECH_SSML_GUARD_MARKER, CORE_QUERY_OBSERVATION_MARKER, CORE_QUERY_TELEMETRY_MARKER, SOURCE_EXPRESSION_FILES,
     CORE_DOCUMENT_INPUT_VALIDATION_MARKER,
     CORE_API_TARGET_VALIDATION_MARKER,
     CORE_CHAT_STORE_DISABLED_MARKER,
@@ -38,7 +38,7 @@ PRIMARY = {
     "core-realtime-observer": "__REALTIME_OBSERVER_OWNER_CSHARP__",
     "core-api-settings": CORE_API_SETTINGS_MARKER,
     "core-api-input-validation": CORE_API_INPUT_VALIDATION_MARKER,
-    "core-api-operation-settings": CORE_API_OPERATION_SETTINGS_MARKER,
+    "core-api-operation-constraint": CORE_API_OPERATION_CONSTRAINT_MARKER,
     "core-api-target-validation": CORE_API_TARGET_VALIDATION_MARKER,
     "core-chat-store-disabled": CORE_CHAT_STORE_DISABLED_MARKER,
     "core-model-limits": CORE_MODEL_LIMITS_MARKER,
@@ -51,7 +51,7 @@ PRIMARY = {
     "core-query-observation": CORE_QUERY_OBSERVATION_MARKER,
     "core-query-telemetry": CORE_QUERY_TELEMETRY_MARKER,
 }
-PURPOSES = {identifier: "quota" if identifier in ("core-rate-limit", "core-token-limits", "core-entra-user-profile") else "request" if identifier in ("core-query-observation", "core-api-input-validation", "core-api-operation-settings", "core-api-target-validation", "core-chat-store-disabled", "core-model-limits", "core-speech-ssml-guard", "core-document-input-validation") else "settings" if identifier == "core-api-settings" else "ingress" if identifier == "core-trusted-ingress" else "authentication" if identifier in ("core-credential-browser-exception", "core-api-authentication-result", "core-credential-connection", "core-credential-session-use") else "audit"
+PURPOSES = {identifier: "quota" if identifier in ("core-rate-limit", "core-token-limits", "core-entra-user-profile") else "request" if identifier in ("core-query-observation", "core-api-input-validation", "core-api-operation-constraint", "core-api-target-validation", "core-chat-store-disabled", "core-model-limits", "core-speech-ssml-guard", "core-document-input-validation") else "settings" if identifier == "core-api-settings" else "ingress" if identifier == "core-trusted-ingress" else "authentication" if identifier in ("core-credential-browser-exception", "core-api-authentication-result", "core-credential-connection", "core-credential-session-use") else "audit"
             for identifier in PRIMARY}
 PURPOSES["core-realtime-observer"] = "authentication"
 PURPOSES["core-credential-connection-outbound"] = "authentication"

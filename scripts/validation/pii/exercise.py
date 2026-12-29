@@ -14,19 +14,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from deployment.lifecycle import protected_json
 from deployment.helpers.paths import private_parent
 from deployment.helpers.private_permissions import protect_new_path
-from validation.pii.policy import masking_api_policy, masking_policy, probe_policy
+from validation.pii.policy import PROFILES, masking_api_policy, masking_policy, pii_rules, probe_policy
 from validation.pii_verification import APIM_API, REPO, VerificationError, arm_ok, group_id
 
 
-CURRENT_API = "2025-11-01"
-LATER_API = "2026-05-01"
-MODEL = "2026-05-01"
 TEST_API = "pii-validation"
 USERNAME = "pii-verification-client"
-OPERATIONS = {
-    "language-current": CURRENT_API, "language-later": LATER_API,
-    "responses": CURRENT_API, "responses-later": LATER_API, "chat": CURRENT_API, "image": CURRENT_API,
-}
+PROBE = "language-current"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -39,11 +33,11 @@ def fixture_rows():
     reference = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("| `"):
-            tag, label, mark, justification = [value.strip() for value in line[1:-1].split("|")]
+            tag, _, mark, justification = [value.strip() for value in line[1:-1].split("|")]
             tag = tag.strip("`")
             if tag in reference or mark not in ("", "●") or bool(justification) == bool(mark):
                 raise VerificationError("The category reference table shape or decision is invalid")
-            reference[tag] = {"mask": bool(mark), "inCurrentSchema": not label.endswith("†")}
+            reference[tag] = {"mask": bool(mark)}
 
     fixture_dir = REPO / "tests/fixtures/pii"
     cases = {}
@@ -54,6 +48,9 @@ def fixture_rows():
         cases.update(entries)
     if len(reference) != 195 or cases.keys() != reference.keys():
         raise VerificationError("Synthetic samples must cover the complete category reference table")
+    retained = {tag for tag, row in reference.items() if not row["mask"]}
+    if retained != pii_rules.PRESERVED:
+        raise VerificationError("The category table differs from the inference policy")
     for tag, sample in cases.items():
         if (not isinstance(sample.get("text"), str) or not sample["text"].strip()
                 or len(sample["text"].encode("utf-16-le")) > 9600
@@ -107,14 +104,13 @@ def deploy_api(arm, state, evidence):
     subscription = apim + "/subscriptions/" + USERNAME
     put(subscription, {"properties": {"displayName": "PII verification client", "scope": "/apis/" + TEST_API,
                                       "state": "active"}}, "Create dedicated API subscription")
-    keep = {tag for tag, case in fixture_rows().items() if not case["mask"]}
-    for operation, version in OPERATIONS.items():
+    for operation in (PROBE, *PROFILES):
         operation_path = api + "/operations/" + operation
         put(operation_path, {"properties": {"displayName": operation, "method": "POST", "urlTemplate": "/" + operation,
                                             "templateParameters": [], "responses": []}},
             f"Create test operation {operation}")
-        policy = (probe_policy(language_name, version) if operation.startswith("language-")
-                  else masking_policy(language_name, keep=keep, api_version=version, operation_id=operation))
+        policy = (probe_policy(language_name) if operation == PROBE
+                  else masking_policy(language_name, operation_id=operation))
         put(operation_path + "/policies/policy", {"properties": {"format": "rawxml", "value": policy}},
             f"Install test policy {operation}")
     return connect_gateway(arm, apim, base)
@@ -148,12 +144,12 @@ def u16_length(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def expected_mask(text, entities, keep):
+def expected_mask(text, entities):
     original = text.encode("utf-16-le")
     units = [original[i:i+2] for i in range(0, len(original), 2)]
     result = units.copy()
     for entity in entities:
-        if entity.get("category") not in keep:
+        if not pii_rules.is_preserved(entity):
             start, end = entity["offset"], entity["offset"] + entity["length"]
             if not 0 <= start < end <= len(units):
                 raise VerificationError("Language returned an entity range outside the synthetic sample")
@@ -176,16 +172,16 @@ def detection_status(tag, case, entities):
         overlap = entities
     if case.get("status") == "no_safe_fixture":
         return "no_safe_fixture"
-    if any(entity.get("category") == tag for entity in overlap):
+    if any(tag in (entity.get("category"), entity.get("type")) for entity in overlap):
         return "expected_tag_detected"
     if overlap:
         return "different_tag_on_target"
     return "target_not_detected"
 
 
-def batch_run(gateway, operation, items, keep, masking=None):
+def batch_run(gateway, items, masking=None):
     request = {"input": [{"content": case["text"]} for _, case in items]}
-    response = gateway.post(operation, request, masking)
+    response = gateway.post("responses", request, masking)
     record = response.get("body")
     data = record if isinstance(record, dict) else {}
     output = data.get("body")
@@ -206,7 +202,7 @@ def batch_run(gateway, operation, items, keep, masking=None):
         elif not isinstance(entities, list):
             policy = "not_observed"
         else:
-            policy = "passed" if masked == expected_mask(case["text"], entities, keep) else "mismatch"
+            policy = "passed" if masked == expected_mask(case["text"], entities) else "mismatch"
         observed_rows[tag] = {"gatewayStatus": response["status"], "detectorStatus": detected,
                               "entities": entities or [], "afterMasking": masked, "policyCheck": policy}
     return observed_rows, response
@@ -227,22 +223,21 @@ def save_report(evidence, report):
                 raise
 
 
-def run_batches(gateway, operation, items, keep, report, evidence, field):
+def run_batches(gateway, items, report, evidence):
     with ThreadPoolExecutor(max_workers=4) as executor:
-        outcomes = executor.map(lambda batch: batch_run(gateway, operation, batch, keep), batches(items))
+        outcomes = executor.map(lambda batch: batch_run(gateway, batch), batches(items))
         for rows, response in outcomes:
             for tag, row in rows.items():
-                report["results"][tag][field] = row
-            report["operationResponses"].append({"operation": operation, "tags": list(rows), "response": response})
+                report["results"][tag]["inference"] = row
+            report["operationResponses"].append({"operation": "responses", "tags": list(rows), "response": response})
             save_report(evidence, report)
 
 
-def probe(gateway, operation, tag, case):
+def probe(gateway, tag, case):
     request = {"kind": "PiiEntityRecognition", "analysisInput": {"documents": [
         {"id": "0", "language": case["language"], "text": case["text"]}]},
-        "parameters": {"loggingOptOut": True, "modelVersion": MODEL, "stringIndexType": "Utf16CodeUnit",
-                       "piiCategories": [tag]}}
-    response = gateway.post(operation, request)
+        "parameters": {**pii_rules.PARAMETERS, "piiCategories": [tag]}}
+    response = gateway.post(PROBE, request)
     if response["status"] != 200:
         return {"detectorStatus": "service_error", "response": response}
     documents = response.get("body", {}).get("results", {}).get("documents", [])
@@ -257,28 +252,26 @@ def probe(gateway, operation, tag, case):
 def save_summary(report, evidence):
     rows = report["results"]
     summary = {field: dict(Counter(row.get(field, {}).get("detectorStatus", "not_run") for row in rows.values()))
-               for field in ("currentDefault", "laterDefault", "explicitCategoryProbe")}
-    summary["currentPolicyCheck"] = dict(Counter(row.get("currentDefault", {}).get("policyCheck", "not_run")
-                                                  for row in rows.values()))
-    summary["laterPolicyCheck"] = dict(Counter(row.get("laterDefault", {}).get("policyCheck", "not_run")
-                                                for row in rows.values()))
+               for field in ("inference", "explicitCategoryProbe")}
+    summary["policyCheck"] = dict(Counter(row["inference"]["policyCheck"] for row in rows.values()))
     protected_json(evidence / "summary.json", summary)
 
-    labels = {"currentDefault": "現行 API の既定検出", "laterDefault": "新 API の既定検出",
-              "explicitCategoryProbe": "カテゴリ指定の追加確認", "currentPolicyCheck": "現行 API の APIM 判定",
-              "laterPolicyCheck": "新 API の APIM 判定"}
+    labels = {"inference": "推論時の検出", "explicitCategoryProbe": "カテゴリ単独の追加確認",
+              "policyCheck": "推論条件での APIM 判定"}
     outcomes = {"expected_tag_detected": "想定タグを検出", "different_tag_on_target": "別タグを検出",
                 "target_not_detected": "対象箇所を未検出", "no_safe_fixture": "安全な番号例なし",
                 "service_error": "サービスエラー", "document_error": "文書エラー", "not_run": "未実施",
                 "passed": "APIM の結果が期待どおり", "mismatch": "APIM の結果が期待と不一致",
                 "not_observed": "マスク後本文を観測できず"}
     lines = ["# PII マスキングの実サービス検証", "",
-             f"現行 API `{CURRENT_API}`、追加確認 API `{LATER_API}`、検出モデル `{MODEL}`。入力は合成データです。",
+             f"API `{pii_rules.API_VERSION}`、検出モデル `{pii_rules.MODEL_VERSION}`。入力は合成データです。",
              "", "| 確認項目 | 判定 | 件数 |", "| --- | --- | ---: |"]
     for phase, values in summary.items():
         for result, count in values.items():
             lines.append(f"| {labels[phase]} | {outcomes.get(result, result)} | {count} |")
     lines.extend(["", "## 現行 API でのタグ別の実測", "",
+                  "検出タグ欄には `category` を示し、`type` が異なる場合は括弧内に併記します。"
+                  "対象箇所に重なる検出の `category` または `type` が想定タグと一致すれば「想定タグを検出」と判定します。",
                   "追加確認の詳細、実際に返った検出範囲、比較に使った応答は [results.json](results.json) にあります。", "",
                   "| 想定タグ | 合成文 | 検出タグ | マスキング後の本文 | 検出判定 |", "| --- | --- | --- | --- | --- |"])
 
@@ -287,8 +280,13 @@ def save_summary(report, evidence):
             .replace(">", "&gt;").replace("|", "&#124;").replace("\r", " ").replace("\n", " ")
 
     for tag, row in rows.items():
-        primary = row.get("currentDefault", {})
-        observed = ", ".join(dict.fromkeys(entity.get("category") or "(欠落)" for entity in primary.get("entities", [])))
+        primary = row["inference"]
+        tags = []
+        for entity in primary.get("entities", []):
+            category = entity.get("category") or "(欠落)"
+            subtype = entity.get("type")
+            tags.append(f"{category} ({subtype})" if subtype and subtype != category else category)
+        observed = ", ".join(dict.fromkeys(tags))
         verdict = outcomes[primary.get("detectorStatus", "not_run")]
         values = (f"`{tag}`", row["sample"]["text"], observed, primary.get("afterMasking"), verdict)
         lines.append("| " + " | ".join(map(cell, values)) + " |")
@@ -305,71 +303,72 @@ def save_summary(report, evidence):
             os.unlink(name)
 
 
-def retry_unobserved(gateway, cases, keep, report, evidence):
+def retry_unobserved(gateway, cases, report, evidence):
     recovered = 0
     retryable = {None, 408, 429, 502, 503, 504}
-    for field, operation in (("currentDefault", "responses"), ("laterDefault", "responses-later")):
-        for tag, result in report["results"].items():
-            previous = result.get(field)
-            if not previous or previous["policyCheck"] != "not_observed" or previous["gatewayStatus"] not in retryable:
-                continue
-            for _ in range(2):
-                rows, response = batch_run(gateway, operation, [(tag, cases[tag])], keep)
-                report["operationResponses"].append({"operation": operation, "tags": [tag],
-                                                     "attempt": "retry", "response": response})
-                result[field] = rows[tag]
-                save_report(evidence, report)
-                if result[field]["policyCheck"] != "not_observed":
-                    recovered += 1
-                    break
+    for tag, result in report["results"].items():
+        previous = result["inference"]
+        if previous["policyCheck"] != "not_observed" or previous["gatewayStatus"] not in retryable:
+            continue
+        for _ in range(2):
+            rows, response = batch_run(gateway, [(tag, cases[tag])])
+            report["operationResponses"].append({"operation": "responses", "tags": [tag],
+                                                 "attempt": "retry", "response": response})
+            result["inference"] = rows[tag]
+            save_report(evidence, report)
+            if rows[tag]["policyCheck"] != "not_observed":
+                recovered += 1
+                break
     print(f"Recovered model-bound bodies from individual retries: {recovered}.", flush=True)
+
+
+def verification_report(path, cases):
+    conditions = {"currentApi": pii_rules.API_VERSION, "modelVersion": pii_rules.MODEL_VERSION,
+                  "policy": pii_rules.POLICY}
+    if not path.is_file():
+        return {**conditions, "results": {tag: {"sample": case} for tag, case in cases.items()},
+                "operationResponses": []}
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if any(report.get(key) != value for key, value in conditions.items()):
+        raise VerificationError("Stored verification results use a different inference policy")
+    if {tag: row["sample"] for tag, row in report["results"].items()} != cases:
+        raise VerificationError("Stored verification samples differ from the current fixtures")
+    return report
 
 
 def verify(arm, state, evidence):
     cases = fixture_rows()
-    keep = {tag for tag, case in cases.items() if not case["mask"]}
-    report_path = evidence / "results.json"
-    previous_report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
-    if previous_report.get("operationResponses"):
-        report = previous_report
-        if {tag: row["sample"] for tag, row in report["results"].items()} != cases:
-            raise VerificationError("Stored verification samples differ from the current fixtures")
+    report = verification_report(evidence / "results.json", cases)
+    if report["operationResponses"]:
         apim, base = gateway_target(arm, state, evidence)
         gateway = connect_gateway(arm, apim, base)
         print("Resuming from protected verification results.", flush=True)
     else:
-        report = {"currentApi": CURRENT_API, "laterApi": LATER_API, "modelVersion": MODEL,
-                  "results": {tag: {"sample": case} for tag, case in cases.items()}, "operationResponses": []}
         save_report(evidence, report)
         gateway = deploy_api(arm, state, evidence)
         print("Verification API and isolated subscription deployed.", flush=True)
     warm = [("Email", cases["Email"])]
     if not report["operationResponses"]:
         for attempt in range(18):
-            rows, response = batch_run(gateway, "responses", warm, keep)
+            rows, response = batch_run(gateway, warm)
             if rows["Email"]["policyCheck"] == "passed":
                 break
             if attempt == 17:
                 protected_json(evidence / "warmup-failure.json", response)
                 raise VerificationError("Isolated gateway or Language failed initial verification")
             time.sleep(10)
-    current = [(tag, case) for tag, case in cases.items() if "currentDefault" not in report["results"][tag]]
-    run_batches(gateway, "responses", current, keep, report, evidence, "currentDefault")
-    print("Current API default runs recorded for all 195 categories.", flush=True)
-    later = [(tag, case) for tag, case in cases.items()
-             if not case["inCurrentSchema"] and "laterDefault" not in report["results"][tag]]
-    run_batches(gateway, "responses-later", later, keep, report, evidence, "laterDefault")
-    retry_unobserved(gateway, cases, keep, report, evidence)
+    current = [(tag, case) for tag, case in cases.items() if "inference" not in report["results"][tag]]
+    run_batches(gateway, current, report, evidence)
+    print(f"Inference policy runs recorded for all {len(cases)} categories.", flush=True)
+    retry_unobserved(gateway, cases, report, evidence)
     pending = []
     for tag, case in cases.items():
-        if case.get("status") == "no_safe_fixture" or "explicitCategoryProbe" in report["results"][tag]:
-            continue
-        field, operation = (("currentDefault", "language-current") if case["inCurrentSchema"]
-                            else ("laterDefault", "language-later"))
-        if report["results"][tag][field]["detectorStatus"] != "expected_tag_detected":
-            pending.append((operation, tag, case))
+        result = report["results"][tag]
+        if (case.get("status") != "no_safe_fixture" and "explicitCategoryProbe" not in result
+                and result["inference"]["detectorStatus"] != "expected_tag_detected"):
+            pending.append((tag, case))
     with ThreadPoolExecutor(max_workers=4) as executor:
-        for (_, tag, _), outcome in zip(pending, executor.map(lambda args: probe(gateway, *args), pending)):
+        for (tag, _), outcome in zip(pending, executor.map(lambda args: probe(gateway, *args), pending)):
             report["results"][tag]["explicitCategoryProbe"] = outcome
             save_report(evidence, report)
     controls = {}
@@ -387,17 +386,14 @@ def verify(arm, state, evidence):
         entities = documents[0].get("entities") if documents else None
         controls[operation] = {"status": response["status"], "afterMasking": masked,
                                "matchesExpected": response["status"] == 200 and isinstance(entities, list)
-                               and masked == expected_mask(sample, entities, keep)}
-    bypass_rows, bypass = batch_run(gateway, "responses", warm, keep, "false")
+                               and masked == expected_mask(sample, entities)}
+    bypass_rows, bypass = batch_run(gateway, warm, "false")
     report["operationResponses"].append({"operation": "responses", "mode": "false", "tags": ["Email"], "response": bypass})
     report["controls"] = {**controls, "responsesFalse": bypass_rows["Email"]}
     save_report(evidence, report)
     save_summary(report, evidence)
     print("Verification results saved in the protected evidence directory.", flush=True)
 
-    failed = [(tag, field) for tag, row in report["results"].items()
-              for field in ("currentDefault", "laterDefault")
-              if (field == "currentDefault" or not cases[tag]["inCurrentSchema"])
-              and row.get(field, {}).get("policyCheck") != "passed"]
+    failed = any(row["inference"]["policyCheck"] != "passed" for row in report["results"].values())
     if failed or not all(control["matchesExpected"] for control in controls.values()) or bypass_rows["Email"]["policyCheck"] != "passed":
         raise VerificationError("APIM masking did not match the observed entities or the verification response was unavailable")

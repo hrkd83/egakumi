@@ -5,6 +5,7 @@ import { buildEmbeddingRequest, defaultEmbeddingInput } from "../lib/embedding-i
 import { parseEmbeddingResult } from "../lib/embedding-response.ts";
 import { getDecisionModels, getEmbeddingModels, getImageGenerationModels, getModelCatalog, getRealtimeModels, getRerankModels, getSpeechModels, getTextGenerationModels } from "../lib/model-catalog.ts";
 import { buildTextGenerationRequest } from "../lib/model-integration.ts";
+import { embeddingDimensionsFor, textOutputTokenParameter } from "../lib/model-request-options.ts";
 import { buildRerankRequest, defaultRerankInput } from "../lib/rerank-integration.ts";
 import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
 
@@ -12,7 +13,7 @@ const definitionDirectory = new URL("../../api-gateway/apis/", import.meta.url);
 const capabilities: {
   entries: { modelId: string; apiIds: string[]; operationIds: string[]; maxOutputTokens: number | null }[];
   operationModels: Record<string, Record<string, string[]>>;
-} = JSON.parse(readFileSync(new URL("../model-capabilities.json", definitionDirectory), "utf8"));
+} = JSON.parse(readFileSync(new URL("../../foundry/model-capabilities.json", definitionDirectory), "utf8"));
 
 /** テストも正本を独立に読み、追加・削除したAPIがカタログから取り残されないことを確認します。 */
 function sourceDefinitions() {
@@ -55,23 +56,26 @@ test("テキスト一覧は能力表の操作別の候補を網羅し、各モ�
   assert.equal(new Set(models.map((model) => `${model.operationId}/${model.id}`)).size, models.length);
   for (const model of models) {
     const constraint = constraints[model.operationId];
-    const settings = { ...constraint, ...constraint.modelSettings?.[model.id] };
     const capability = capabilities.entries.find((entry) => entry.modelId === model.id && entry.apiIds.includes(model.apiId) && entry.operationIds.includes(model.operationId));
     assert.ok(capability);
     assert.equal(model.maxOutputTokens, capability.maxOutputTokens);
-    assert.equal(model.outputTokenParameter, settings.outputTokenParameter);
-    assert.equal(model.maxRequestBytes, settings.maxRequestBytes);
+    assert.equal(model.maxRequestBytes, constraint.maxRequestBytes);
+    const request = buildTextGenerationRequest(model, { message: "Say OK", stream: false, maxOutputTokens: model.maxOutputTokens });
+    const fields = ["max_tokens", "max_completion_tokens", "max_output_tokens"].filter((name) => Object.hasOwn(request, name));
+    assert.deepEqual(fields, model.maxOutputTokens === null ? [] : [model.outputTokenParameter]);
   }
   assert.deepEqual(models.filter((model) => model.id === "gpt-6.1-sol").map((model) => model.operationId).sort(),
     ["chat-completions", "responses-create"]);
   for (const [id, operationId, parameter] of [
     ["gpt-6.1-sol", "chat-completions", "max_completion_tokens"],
     ["DeepSeek-V4-Flash", "chat-completions", "max_tokens"],
+    ["DeepSeek-V4-Pro", "chat-completions", "max_tokens"],
     ["Mistral-Large-3", "chat-completions", "max_tokens"],
     ["grok-4.7", "chat-completions", "max_tokens"],
     ["model-router", "chat-completions", "max_completion_tokens"],
     ["gpt-6.1-sol", "responses-create", "max_output_tokens"],
   ]) assert.equal(models.find((model) => model.id === id && model.operationId === operationId)?.outputTokenParameter, parameter);
+  assert.equal(textOutputTokenParameter("responses-create", "DeepSeek-V4-Flash"), "max_output_tokens");
   assert.ok(models.every((model) => !Object.hasOwn(model, "profileId") && !Object.hasOwn(model, "settingId")));
 });
 
@@ -140,12 +144,16 @@ test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、�
     const operation = source.operations.find((item: { name: string }) => item.name === model.operationId);
     const constraint = source.authorization.operationConstraints[model.operationId];
     assert.equal(model.path, `/${source.path}${operation.urlTemplate}`);
-    assert.ok(Object.hasOwn(constraint.embeddingDimensionsByModel, model.id));
+    assert.ok(capabilities.operationModels[model.apiId][model.operationId].includes(model.id));
     assert.equal(model.maxRequestBytes, constraint.maxRequestBytes);
     assert.equal(model.maxInputs, constraint.arrayLimits?.[model.providerId === "openai" ? "input" : "texts"] ?? 0xffffffff);
     assert.deepEqual(model.inputTypes, constraint.stringChoices?.input_type ?? []);
-    assert.deepEqual(model.embeddingDimensions, constraint.embeddingDimensionsByModel[model.id]);
   }
+  for (const [id, count] of [["text-embedding-3-small", 1536], ["text-embedding-3-large", 3072]] as const) {
+    assert.deepEqual(models.find((model) => model.id === id)?.embeddingDimensions, { default: count, maximum: count });
+  }
+  assert.throws(() => embeddingDimensionsFor("openai", "Cohere-Embed-V5-Pro"), /dimension contract/);
+  assert.throws(() => embeddingDimensionsFor("cohere", "unknown"), /dimension contract/);
   for (const id of embedV5) {
     const model = models.find((candidate) => candidate.id === id)!;
     assert.deepEqual(model.embeddingDimensions, { default: 2048, maximum: 2048, allowed: [256, 512, 768, 1024, 1536, 2048] });
@@ -186,7 +194,7 @@ test("リランクと意思決定の公開モデル・要求上限を正本か�
   assert.ok(!JSON.stringify([...rerank, ...decision]).includes("backendAudience"));
 });
 
-test("画像の生成用一覧へ編集操作を混ぜず、FLUXはモデルに一致する設定を使用する", () => {
+test("画像の生成用一覧へ編集操作を混ぜず、Foundryのモデルと公開操作を対応させる", () => {
   const models = getImageGenerationModels();
   assert.equal(models.length, 7);
   assert.equal(new Set(models.map((model) => model.id)).size, models.length);
@@ -196,24 +204,49 @@ test("画像の生成用一覧へ編集操作を混ぜず、FLUXはモデルに�
     const constraint = source.authorization.operationConstraints[model.operationId];
     assert.ok(!operation.name.includes("edit"));
     assert.equal(model.path, `/${source.path}${operation.urlTemplate}`);
+    assert.equal(model.maxRequestBytes, constraint.maxRequestBytes);
+    assert.ok(capabilities.operationModels[model.apiId][model.operationId].includes(model.id));
     if (model.providerId === "openai") {
-      assert.ok(capabilities.operationModels[model.apiId][model.operationId].includes(model.id));
       assert.ok(model.sizes.includes("auto"));
       assert.equal(model.maxImages, 10);
       assert.ok(model.qualities.includes("high"));
+      assert.equal(model.qualityRestricted, ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"].includes(model.id));
       assert.ok(model.formats.includes("webp"));
     } else {
-      assert.ok(constraint.modelSettings[model.id].backendUrlTemplate);
-      const settings = { ...constraint, ...constraint.modelSettings?.[model.id] };
-      assert.equal(model.minWidth, settings.integerLimits?.width?.minimum ?? 1);
-      assert.equal(model.maxWidth, settings.integerLimits?.width?.maximum ?? Number.MAX_SAFE_INTEGER);
-      assert.equal(model.minHeight, settings.integerLimits?.height?.minimum ?? 1);
-      assert.equal(model.maxHeight, settings.integerLimits?.height?.maximum ?? Number.MAX_SAFE_INTEGER);
-      assert.deepEqual(model.formats, settings.stringChoices.output_format);
+      assert.equal(model.minWidth, constraint.integerLimits?.width?.minimum ?? 1);
+      assert.equal(model.maxWidth, constraint.integerLimits?.width?.maximum ?? Number.MAX_SAFE_INTEGER);
+      assert.equal(model.minHeight, constraint.integerLimits?.height?.minimum ?? 1);
+      assert.equal(model.maxHeight, constraint.integerLimits?.height?.maximum ?? Number.MAX_SAFE_INTEGER);
+      assert.deepEqual(model.formats, constraint.stringChoices.output_format);
     }
   }
   assert.ok(!JSON.stringify(models).includes("backendUrl"));
   assert.ok(models.every((model) => !Object.hasOwn(model, "profileId") && !Object.hasOwn(model, "settingId")));
+});
+
+test("FLUXの生成と編集はそれぞれの配備名と公開パスで表示し、生成用には配備済みの操作だけを使う", async () => {
+  const operations = getModelCatalog().flatMap(({ operations }) => operations).filter(({ apiId }) => apiId === "blackforest-images-v1");
+  assert.equal(operations.length, 4);
+  for (const variant of ["flex", "pro"]) for (const [action, path] of [["generate", "generations"], ["edit", "edits"]]) {
+    const operation = operations.find(({ operationId }) => operationId === `flux2-${variant}-${action}`);
+    assert.equal(operation?.path, `/models/blackforestlabs/v1/flux-2-${variant}/${path}`);
+    assert.deepEqual(operation?.models, [`FLUX.2-${variant}`]);
+  }
+  const original = process.env.PORTAL_MODEL_AVAILABILITY;
+  try {
+    process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+      "blackforest-images-v1": { "flux2-pro-generate": ["FLUX.2-pro"], "flux2-pro-edit": ["FLUX.2-pro"] },
+    } });
+    const catalog = await import(new URL("../lib/model-catalog.ts?flux-pro-only", import.meta.url).href) as typeof import("../lib/model-catalog.ts");
+    assert.deepEqual(catalog.getImageGenerationModels().map(({ id, operationId }) => [id, operationId]), [["FLUX.2-pro", "flux2-pro-generate"]]);
+    process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+      "blackforest-images-v1": { "flux2-pro-generate": ["FLUX.2-flex"] },
+    } });
+    await assert.rejects(import(new URL("../lib/model-catalog.ts?flux-wrong-operation", import.meta.url).href), /models differ/);
+  } finally {
+    if (original === undefined) delete process.env.PORTAL_MODEL_AVAILABILITY;
+    else process.env.PORTAL_MODEL_AVAILABILITY = original;
+  }
 });
 
 test("音声は正本の3操作を形式・本文上限に結び付け、OpenAIのモデルはパスに束縛する", () => {

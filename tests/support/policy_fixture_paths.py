@@ -22,7 +22,7 @@ _PRIMARY_FILES = {
         ("core-api-settings", "fragments/settings"),
         ("core-query-observation", "fragments/request"),
         ("core-api-input-validation", "fragments/request"),
-        ("core-api-operation-settings", "fragments/request"),
+        ("core-api-operation-constraint", "fragments/request"),
         ("core-api-target-validation", "fragments/request"),
         ("core-chat-store-disabled", "fragments/request"),
         ("core-model-limits", "fragments/request"),

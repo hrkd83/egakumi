@@ -77,9 +77,9 @@ def _model_catalog(root):
     if not definitions:
         raise ValueError('Gateway model API definitions are missing')
     from catalog.model_capabilities import apply_model_capabilities, load_model_capabilities
-    capabilities_file = folder.parent / 'model-capabilities.json'
-    if capabilities_file.is_symlink():
-        raise ValueError('Gateway model capabilities must be a regular file')
+    capabilities_file = Path(root) / 'apps/foundry/model-capabilities.json'
+    if capabilities_file.parent.is_symlink() or capabilities_file.is_symlink() or not capabilities_file.is_file():
+        raise ValueError('Foundry model capabilities must be a regular file')
     capabilities = load_model_capabilities(capabilities_file)
     definitions = apply_model_capabilities(definitions, capabilities)
     return definitions, {'schemaVersion': capabilities['schemaVersion'], 'entries': capabilities['entries']}

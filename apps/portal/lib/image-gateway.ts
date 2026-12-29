@@ -8,6 +8,7 @@ import type { PortalBearer } from "./api-auth/service.ts";
 import { getImageGenerationModels } from "./model-catalog.ts";
 import { getPublicModelGatewayOrigin } from "./model-public-config.ts";
 import { buildImageGenerationRequest, getImageGenerationHeaders } from "./image-integration.ts";
+import { isImageGenerationRoute } from "./image-routes.ts";
 import { imageGenerationExecutionSchema, MAX_IMAGE_RESPONSE_BYTES } from "./image-request.ts";
 import { parseImageGenerationResult } from "./image-response.ts";
 import type { ModelGatewayErrorCode, TextGenerationFailure } from "./model-request.ts";
@@ -15,7 +16,6 @@ import type { ImageGenerationModel } from "./model-types.ts";
 import { containsModelCredential, gatewayRequestId } from "./model-credential.ts";
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
-const paths = { "image-generate": "/models/openai-images/v1/generations", "flux2-generate": "/models/blackforestlabs/v1/flux-2/generations" };
 /** 画像処理の外部依存です。認証・認可を差し替えるテストでも入力と応答の検証は通します。 */
 export type ImageGenerationDependencies = {
   readSession: () => Promise<GatewayActor | null>; readPortalOrigin: () => string;
@@ -64,7 +64,7 @@ export async function handleImageGeneration(request: Request, dependencies: Imag
   let model: ImageGenerationModel | undefined;
   try { model = (await (dependencies.readModels ?? getImageGenerationModels)()).find((entry) => entry.id === input.modelId); } catch { return failure("ModelUnavailable", 503); }
   if (!model) return failure("ModelUnavailable", 400);
-  if (model.path !== paths[model.operationId] || model.operationId === "image-generate" && model.apiId !== "openai-images-v1" || model.operationId === "flux2-generate" && model.apiId !== "blackforest-images-v1") return failure("InvalidRequest", 400);
+  if (!isImageGenerationRoute(model)) return failure("InvalidRequest", 400);
   let body: string;
   try { body = JSON.stringify(buildImageGenerationRequest(model, input)); if (Buffer.byteLength(body) > model.maxRequestBytes) return failure("InvalidRequest", 413); } catch { return failure("InvalidRequest", 400); }
   let origin: string;

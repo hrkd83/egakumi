@@ -79,10 +79,6 @@ func backendHeaderPolicy(backend object) string => join(map(items(backend.backen
 func operationBackendId(apiName string, operationName string) string => 'op-${uniqueString(apiName, operationName)}-backend'
 func operationBackendPolicy(apiName string, operation object) string => '<set-backend-service backend-id="${operationBackendId(apiName, operation.name)}" />${backendAuthenticationPolicy(operation.backendOverride, '${operationBackendId(apiName, operation.name)}-secret')}${backendHeaderPolicy(operation.backendOverride)}'
 func websocketFixedParameters(api object) object => api.websocket.?queryParameters ?? {}
-// 共通部品が解決したモデル名から、登録済みの固定URIへ転送します。
-// FLUXのflex/proのように、公開Operationを共有するモデルの上流を選択します。
-func modelRoutingPolicy(constraint object) string => !contains(constraint, 'modelSettings') ? '' : empty(filter(items(constraint.modelSettings), entry => contains(entry.value, 'backendUrlTemplate'))) ? ''
-  : '<!-- 解決済みモデルと同じ固定表から、モデルの上流パスを選びます。 --><choose>${join(map(filter(items(constraint.modelSettings), entry => contains(entry.value, 'backendUrlTemplate')), entry => '<when condition="@((string)JObject.Parse((string)context.Variables[&quot;gatewayOperationSelection&quot;])[&quot;effectiveModel&quot;] == &quot;${xmlText(entry.key)}&quot;)"><rewrite-uri template="${xmlText(entry.value.backendUrlTemplate)}" copy-unmatched-params="false" /></when>'), '')}<otherwise><return-response><set-status code="500" reason="Model route is not configured" /><set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header></return-response></otherwise></choose>'
 // 元の登録済みURIを配備時に式へ変換し、モデルを含むplaceholderの値を一要素として符号化します。
 // APIMが照合した値を使い、固定パス・query・API版はそのまま残します。
 func pathModelBackendUriPart(part string) string => !contains(part, '}') ? csharpStringLiteral(part)
@@ -147,7 +143,12 @@ func controlSettings(api object, operation string, generatedMcp bool) object => 
   // 生成MCPだけ、公開操作と対応するREST操作のIDを明示します。
   // 通常APIは共通側の実行時operationIdを使用します。
   operationId: operation
-  operationConstraints: api.authorization.operationConstraints
+  // 直接コンパイルしたときも、配備確認用の候補と表示専用のモデル情報を制御 JSON に含めません。
+  operationConstraints: toObject(items(api.authorization.operationConstraints), op => op.key, op => toObject(
+    filter(items(op.value), field => !contains(['allowedModels', 'maxOutputTokensByModel', 'outputTokenLimitKinds', 'embeddingDimensionsByModel', 'outputTokenParameter', 'embeddingInputField'], field.key) && (field.key != 'maxOutputTokens' || op.value.kind == 'realtimeCreate')),
+    field => field.key,
+    field => field.value
+  ))
   tokenLimitOperationIds: generatedMcp ? [] : tokenLimitOperations(api)
   // 保存指定を強制するChat操作だけを渡します。生成MCP・WebSocket・外部MCPへは追加しません。
   chatStoreDisabledOperationIds: generatedMcp ? [] : chatStoreDisabledOperations(api)
@@ -342,7 +343,7 @@ var gatewayTelemetrySource = loadTextContent('policies/fragments/audit/core-gate
 var backendAuditSource = loadTextContent('policies/fragments/audit/core-backend-audit/core-backend-audit.cs')
 var queryObservationSource = loadTextContent('policies/fragments/request/core-query-observation/core-query-observation.cs')
 var apiInputValidationSource = loadTextContent('policies/fragments/request/core-api-input-validation/core-api-input-validation.cs')
-var apiOperationSettingsSource = loadTextContent('policies/fragments/request/core-api-operation-settings/core-api-operation-settings.cs')
+var apiOperationConstraintSource = loadTextContent('policies/fragments/request/core-api-operation-constraint/core-api-operation-constraint.cs')
 var apiAuthenticationResultSource = loadTextContent('policies/fragments/authentication/core-api-authentication-result/core-api-authentication-result.cs')
 var apiTargetValidationSource = loadTextContent('policies/fragments/request/core-api-target-validation/core-api-target-validation.cs')
 var chatStoreDisabledSource = loadTextContent('policies/fragments/request/core-chat-store-disabled/core-chat-store-disabled.cs')
@@ -357,7 +358,7 @@ var queryTelemetrySource = loadTextContent('policies/fragments/audit/core-query-
 var apiSettingsTemplate = loadTextContent('policies/fragments/settings/core-api-settings/core-api-settings.xml')
 var apiRequestPreparationTemplate = loadTextContent('policies/fragments/request/core-api-request-preparation/core-api-request-preparation.xml')
 var apiInputValidationTemplate = loadTextContent('policies/fragments/request/core-api-input-validation/core-api-input-validation.xml')
-var apiOperationSettingsTemplate = loadTextContent('policies/fragments/request/core-api-operation-settings/core-api-operation-settings.xml')
+var apiOperationConstraintTemplate = loadTextContent('policies/fragments/request/core-api-operation-constraint/core-api-operation-constraint.xml')
 var apiAuthenticationResultTemplate = loadTextContent('policies/fragments/authentication/core-api-authentication-result/core-api-authentication-result.xml')
 var apiTargetValidationTemplate = loadTextContent('policies/fragments/request/core-api-target-validation/core-api-target-validation.xml')
 var chatStoreDisabledTemplate = loadTextContent('policies/fragments/request/core-chat-store-disabled/core-chat-store-disabled.xml')
@@ -426,9 +427,9 @@ var queryObservationFragmentSlots = [
 var apiInputValidationFragmentSlots = [
   { marker: '__CORE_API_INPUT_VALIDATION_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
 ]
-// 操作の基本設定へモデル別の差分を重ねる部品を、同名XMLとC#から展開します。
-var apiOperationSettingsFragmentSlots = [
-  { marker: '__CORE_API_OPERATION_SETTINGS_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
+// 操作IDで設定を取得する部品を、同名XMLとC#から展開します。
+var apiOperationConstraintFragmentSlots = [
+  { marker: '__CORE_API_OPERATION_CONSTRAINT_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
 ]
 // 共通認証済みの利用者情報を引き継ぐ部品を、同名XMLとC#から展開します。
 var apiAuthenticationResultFragmentSlots = [
@@ -539,7 +540,6 @@ var mcpTemplateSlots = [
   { marker: '__MCP_PII_ARGUMENTS_CSHARP__', section: 'pii-arguments', body: false, trimmed: true, indent: '      ' }
 ]
 var gatewayTemplateSlots = [
-  { marker: '__GATEWAY_MODEL_ALIAS_BODY_CSHARP__', section: 'model-alias-body', body: true, trimmed: true, indent: '      ' }
   { marker: '__GATEWAY_HOSTED_BODY_CSHARP__', section: 'hosted-body', body: true, trimmed: true, indent: '      ' }
   { marker: '__GATEWAY_RESPONSES_BODY_CSHARP__', section: 'responses-body', body: true, trimmed: true, indent: '      ' }
 ]
@@ -668,6 +668,15 @@ func baseApiPolicy(api object, policyTemplate string, backendAuthentication stri
   '__PII_MASKING_XML__', empty(piiMaskingOperations(api)) ? '' : '<include-fragment id="core-pii-masking" fragment-id="core-pii-masking" />'),
   '__CREDENTIAL_CALLER_ERROR_XML__', credentialCallerError)
 
+// 配備確認済みのカタログ操作がある場合だけ、認証・利用枠の確認後に内部窓口で完結させます。
+var codexModelsSlots = [
+  { marker: '__CODEX_MODELS_VERSION_CSHARP__', section: 'version', body: false, trimmed: true, indent: '        ' }
+  { marker: '__CODEX_MODELS_STATUS_CSHARP__', section: 'status', body: false, trimmed: true, indent: '        ' }
+]
+var codexModelsXml = renderPolicyTemplate(loadTextContent('policies/snippets/request/codex-models/codex-models.xml'), loadTextContent('policies/snippets/request/codex-models/codex-models.cs'), codexModelsSlots)
+func selectCodexModelsPolicy(api object, template string) string => replace(template, '__CODEX_MODELS_XML__',
+  api.name == 'openai-inference-v1' && contains(api.authorization.operationConstraints, 'codex-models') ? replace(replace(codexModelsXml, '<fragment>', ''), '</fragment>', '') : '')
+
 // ws.csと同じく、defaultModelを指定した接続では要求のmodelまたは既定値を使います。
 var protocolQueriesXml = [for api in apiDefinitions: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel'))
   ? '${join(map(filter(items(websocketFixedParameters(api)), item => item.key != 'model' || !contains(api.websocket, 'defaultModel')), item => '<set-query-parameter name="${item.key}" exists-action="override"><value>${xmlText(item.value)}</value></set-query-parameter>'), '')}${contains(api.websocket, 'defaultModel') ? '<set-query-parameter name="model" exists-action="override"><value>@((string)context.Variables["gatewayProtocolModel"])</value></set-query-parameter>' : ''}' : '']
@@ -712,7 +721,7 @@ var policySettings = [for (api, index) in apiDefinitions: {
 }]
 func apiPolicyValue(api object, template string, errorXml string, values object) string =>
   replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
-    replace(replace(replace(baseApiPolicy(api, template, values.authentication, values.headers, values.credentialCallerError, values.graphOboEnabled),
+    replace(replace(replace(baseApiPolicy(api, selectCodexModelsPolicy(api, template), values.authentication, values.headers, values.credentialCallerError, values.graphOboEnabled),
       '__RATE_LIMIT_ERROR_XML__', errorXml), '__RATE_LIMIT_CLEANUP_XML__', values.cleanup),
       '__API_SETTINGS_BASE64__', base64(apiSettings(api, '', false))),
     '__PROTOCOL_QUERY_XML__', values.queries), '__WEBSOCKET_QUERY_BASE64__', values.websocketQuery),
@@ -868,11 +877,11 @@ resource apiInputValidationFragment 'Microsoft.ApiManagement/service/policyFragm
   name: 'core-api-input-validation'
   properties: { format: 'rawxml', description: '対象操作について、本文読取り前にContent-Typeの欠落・複数値・空欄を確認する。MIMEの許可一覧は使わず、結果を呼出し元の拒否処理と監査へ渡す。', value: renderPolicyTemplate(apiInputValidationTemplate, apiInputValidationSource, apiInputValidationFragmentSlots) }
 }
-// 操作の基本設定へモデル別の差分を反映し、後続処理が参照する設定を用意します。
-resource apiOperationSettingsFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = {
+// 旧ポリシーが参照する部品を切替中に上書きしないよう、操作制約を直接返す部品を別IDで配備します。
+resource apiOperationConstraintFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = {
   parent: apim
-  name: 'core-api-operation-settings'
-  properties: { format: 'rawxml', description: '操作の基本設定を取得し、モデル名と別名を解決してモデル別の差分を重ねる。クライアントのprofile指定は使わず、選択結果と入力・設定不備を呼出し元へ渡す。', value: renderPolicyTemplate(apiOperationSettingsTemplate, apiOperationSettingsSource, apiOperationSettingsFragmentSlots) }
+  name: 'core-api-operation-constraint'
+  properties: { format: 'rawxml', description: '操作IDに対応する制約を取得し、設定不備は呼出し元へ渡す。', value: renderPolicyTemplate(apiOperationConstraintTemplate, apiOperationConstraintSource, apiOperationConstraintFragmentSlots) }
 }
 // HTTP APIで、共通認証が確認した利用者と監査用ラベルを後続処理へ引き継ぎます。
 resource apiAuthenticationResultFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = {
@@ -1097,7 +1106,7 @@ resource apiPolicies 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' 
   parent: apis[index]
   name: 'policy'
   properties: { format: 'rawxml', value: apiPolicyValue(api, configuredApiTemplate(api.apiType), rateLimitErrorXml, policySettings[index]) }
-  dependsOn: [apiSettingsFragment, apiRequestPreparationFragment, apiInputValidationFragment, apiOperationSettingsFragment, apiAuthenticationResultFragment, apiTargetValidationFragment, chatStoreDisabledFragment, piiMaskingFragment, auditContextFragment, auditBodyModelFragment, backendAuditFragment, rateLimitFragment, tokenLimitFragment, entraUserProfileFragment, backends, operationBackends, backendAudienceNamedValues, gatewayTelemetryFragment, queryObservationFragment, queryTelemetryFragment, modelLimitsFragment, speechSsmlGuardFragment, documentInputValidationFragment, credentialConnectionFragment, credentialSessionUseFragment, credentialConnectionOutboundFragment, backendSecretNamedValues, operationBackendSecretNamedValues, realtimeObserverFragment]
+  dependsOn: [apiSettingsFragment, apiRequestPreparationFragment, apiInputValidationFragment, apiOperationConstraintFragment, apiAuthenticationResultFragment, apiTargetValidationFragment, chatStoreDisabledFragment, piiMaskingFragment, auditContextFragment, auditBodyModelFragment, backendAuditFragment, rateLimitFragment, tokenLimitFragment, entraUserProfileFragment, backends, operationBackends, backendAudienceNamedValues, gatewayTelemetryFragment, queryObservationFragment, queryTelemetryFragment, modelLimitsFragment, speechSsmlGuardFragment, documentInputValidationFragment, credentialConnectionFragment, credentialSessionUseFragment, credentialConnectionOutboundFragment, backendSecretNamedValues, operationBackendSecretNamedValues, realtimeObserverFragment]
 }]
 // WebSocket API では API スコープの policy を作れないため、システムが自動生成する
 // onHandshake 操作へ同じ接続開始時の認証・認可を設定します。操作本体は作成・変更しません。
@@ -1186,7 +1195,6 @@ func operationPolicyValue(entry object, policyTemplate string) string => entry.c
           // 本文の検査方式は、API側の共通部品と操作設定で選びます。
           // TTSのSSML検査もAPI側で完了してから、この操作ポリシーへ戻ります。
           contains(entry.operation, 'staticResponse') ? '<return-response><set-status code="200" reason="OK" /><set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header><set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header><set-body>${xmlText(string(entry.operation.staticResponse.body))}</set-body></return-response>' : ''
-          modelRoutingPolicy(entry.constraint)
           contains(entry.operation, 'backendUrlTemplate') ? entry.constraint.kind == 'pathModel'
             ? '<!-- モデルを含むパス値を一要素として符号化し、登録済みの上流URIへ書き換えます。固定queryは保持します。 --><rewrite-uri template="${xmlText(pathModelBackendUriExpression(entry.operation.backendUrlTemplate))}" copy-unmatched-params="false" />'
             : '<!-- 登録済みの上流URIへ書き換えます。転送queryは定義した値に揃えます。 --><rewrite-uri template="${xmlText(entry.operation.backendUrlTemplate)}" copy-unmatched-params="false" />' : ''
@@ -1363,7 +1371,7 @@ output entraPublicationSource object = {
       { suffix: '/policyFragments/core-api-settings', value: renderPolicyTemplate(apiSettingsTemplate, apiSettingsSource, apiSettingsFragmentSlots) }
       { suffix: '/policyFragments/core-api-request-preparation', value: apiRequestPreparationTemplate }
       { suffix: '/policyFragments/core-api-input-validation', value: renderPolicyTemplate(apiInputValidationTemplate, apiInputValidationSource, apiInputValidationFragmentSlots) }
-      { suffix: '/policyFragments/core-api-operation-settings', value: renderPolicyTemplate(apiOperationSettingsTemplate, apiOperationSettingsSource, apiOperationSettingsFragmentSlots) }
+      { suffix: '/policyFragments/core-api-operation-constraint', value: renderPolicyTemplate(apiOperationConstraintTemplate, apiOperationConstraintSource, apiOperationConstraintFragmentSlots) }
       { suffix: '/policyFragments/core-api-authentication-result', value: renderPolicyTemplate(apiAuthenticationResultTemplate, apiAuthenticationResultSource, apiAuthenticationResultFragmentSlots) }
       { suffix: '/policyFragments/core-api-target-validation', value: renderPolicyTemplate(apiTargetValidationTemplate, apiTargetValidationSource, apiTargetValidationFragmentSlots) }
       { suffix: '/policyFragments/core-chat-store-disabled', value: renderPolicyTemplate(chatStoreDisabledTemplate, chatStoreDisabledSource, chatStoreDisabledFragmentSlots) }

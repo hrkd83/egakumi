@@ -28,7 +28,6 @@ def embedding_cases(apis):
         op = 'embeddings' if provider == 'openai' else 'cohere-embeddings'
         if kind:
             api['authorization']['operationConstraints'][op]['kind'] = kind
-            api['authorization']['operationConstraints'][op].pop('embeddingDimensionsByModel', None)
         if max_bytes is not None:
             api['authorization']['operationConstraints'][op]['maxRequestBytes'] = max_bytes
         case = {'id': id, 'operation': op, 'config': api['authorization'], 'body': body, 'publicExpectationAllowed': valid}
@@ -92,39 +91,27 @@ def embedding_cases(apis):
     return cases
 
 class EmbeddingConfigurationTests(unittest.TestCase):
-    def test_shipped_contract_and_editor_schemas_use_one_dimension_map(self):
+    def test_shipped_contract_and_editor_schemas_preserve_deployment_candidates(self):
         for name, operation in (("openai-embeddings-v1", "embeddings"), ("cohere-inference-v1", "cohere-embeddings")):
             api, = load_api_definitions(API_DEFINITION_DIRECTORY / f"{name}.json")
             constraint = api["authorization"]["operationConstraints"][operation]
             self.assertEqual(constraint["kind"], "textEmbeddings")
-            self.assertEqual(set(constraint["allowedModels"]), set(constraint["embeddingDimensionsByModel"]))
+            self.assertTrue(constraint["allowedModels"])
+            self.assertEqual(constraint["embeddingInputField"], "input" if operation == "embeddings" else "texts")
             for schema in ("configuration", "params"):
                 validator = local_schema_validator({"$ref": f"{schema}.schema.json#/$defs/operationConstraint"})
                 self.assertEqual(list(validator.iter_errors(constraint)), [])
                 self.assertTrue(list(validator.iter_errors({**constraint, "kind": "unknownEmbedding"})))
 
-    def test_missing_incompatible_or_invalid_dimension_contracts_fail_before_deployment(self):
+    def test_embedding_contract_validates_provider_route_and_deployment(self):
         raw = bound_coverage()
-        for label, mutate in [('missing-map', lambda c: c.pop('embeddingDimensionsByModel')), ('extra-model-map', lambda c: c['embeddingDimensionsByModel'].update(other={'default': 256, 'maximum': 256})), ('missing-model-map', lambda c: c['embeddingDimensionsByModel'].pop(next(iter(c['embeddingDimensionsByModel'])))), ('zero-maximum', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(maximum=0)), ('bool-default', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(default=True)), ('default-above', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(default=999999)), ('zero-enum', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(allowed=[0, 1536])), ('duplicate-enum', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(allowed=[1536, 1536])), ('missing-default-enum', lambda c: c['embeddingDimensionsByModel'][next(iter(c['embeddingDimensionsByModel']))].update(allowed=[256])), ('token-limits', lambda c: c.update(maxOutputTokens=512)), ('wrong-kind', lambda c: c.update(kind='bodyModel'))]:
-            v = copy.deepcopy(raw)
-            a = next((x for x in v['apiDefinitions'] if x['name'] == 'openai-embeddings-v1'))
-            c = a['authorization']['operationConstraints']['embeddings']
-            mutate(c)
-            try:
-                configuration.normalize_configuration(v, base_directory=CORE / 'infra/config')
-            except configuration.ConfigurationError:
-                pass
-            else:
-                self.fail(label)
-        v = copy.deepcopy(raw)
-        a = next((x for x in v['apiDefinitions'] if x['name'] == 'cohere-inference-v1'))
-        a['authorization']['operationConstraints']['cohere-embeddings']['embeddingDimensionsByModel']['Cohere-Embed-V5-Fast'].pop('allowed')
-        try:
-            configuration.normalize_configuration(v, base_directory=CORE / 'infra/config')
-        except configuration.ConfigurationError:
-            pass
-        else:
-            self.fail('cohere enum')
+        for patch in ({"embeddingInputField": "texts"}, {"allowedModels": ["not-deployed"]},
+                      {"maxOutputTokens": 512}, {"embeddingDimensionsByModel": {"synthetic": {}}}):
+            value = copy.deepcopy(raw)
+            api = next(item for item in value["apiDefinitions"] if item["name"] == "openai-embeddings-v1")
+            api["authorization"]["operationConstraints"]["embeddings"].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(configuration.ConfigurationError):
+                configuration.normalize_configuration(value, base_directory=CORE / "infra/config")
 
 class EmbeddingExpressionTests(unittest.TestCase):
     @classmethod
@@ -148,7 +135,7 @@ class EmbeddingExpressionTests(unittest.TestCase):
 ''' + base[body_end:]
         source=base+r'''
         public static class EmbeddingDirectFixture {
-         public static string Profile(Context context) { __PROFILE__ }
+         public static string OperationConstraint(Context context) { __OPERATION_CONSTRAINT__ }
          public static string Limits(Context context) { __LIMITS__ }
          public static string TargetDecision(Context context) { __TARGET__ }
          public static bool Target(Context context) { return (bool)JObject.Parse(TargetDecision(context))["allowed"]; }
@@ -156,19 +143,18 @@ class EmbeddingExpressionTests(unittest.TestCase):
           var result=new JObject();foreach(JObject item in JArray.Parse(input)) {
            var c=new Context();c.Operation.Id=(string)item["operation"];c.Request.Body=new Body{Data=item["wire"] == null ? item["body"].ToString(Formatting.None) : (string)item["wire"]};c.Variables["config"]=item["config"].ToString(Formatting.None);var before=c.Request.Body.Data;
            c.Variables["gatewayControlSettings"]=new JObject(new JProperty("operationConstraints", item["config"]["operationConstraints"])).ToString(Formatting.None);
-           var selected=Profile(c);c.Variables["gatewayOperationSelection"]=selected;
-           var profile=JObject.Parse(selected);bool p=(bool)profile["allowed"],l=false,t=false;int limitsStatus=0,limitBodyReads=0,limitByteReads=0,targetBodyReads=0;
+           var constraint=OperationConstraint(c);c.Variables["gatewayOperationConstraint"]=constraint;
+           bool p=!String.IsNullOrEmpty(constraint),l=false,t=false;int limitsStatus=0,limitBodyReads=0,limitByteReads=0,targetBodyReads=0;
            if(p){
-            c.Variables["gatewayOperationConstraint"]=profile["constraint"].ToString(Formatting.None);
             var beforeLimitReads=c.Request.Body.Reads;var beforeLimitByteReads=c.Request.Body.ByteReads;
             var limits=JObject.Parse(Limits(c));l=(bool)limits["allowed"];limitsStatus=(int)limits["status"];
             limitBodyReads=c.Request.Body.Reads-beforeLimitReads;limitByteReads=c.Request.Body.ByteReads-beforeLimitByteReads;
             var beforeTargetReads=c.Request.Body.Reads;t=Target(c);targetBodyReads=c.Request.Body.Reads-beforeTargetReads;
            }
-           result[(string)item["id"]]=new JObject(new JProperty("profileAllowed",p),new JProperty("limitsAllowed",l),new JProperty("limitsStatus",limitsStatus),new JProperty("limitBodyReads",limitBodyReads),new JProperty("limitByteReads",limitByteReads),new JProperty("targetBodyReads",targetBodyReads),new JProperty("targetAllowed",t),new JProperty("requestNotRewritten",before==c.Request.Body.Data));
+           result[(string)item["id"]]=new JObject(new JProperty("configured",p),new JProperty("limitsAllowed",l),new JProperty("limitsStatus",limitsStatus),new JProperty("limitBodyReads",limitBodyReads),new JProperty("limitByteReads",limitByteReads),new JProperty("targetBodyReads",targetBodyReads),new JProperty("targetAllowed",t),new JProperty("requestNotRewritten",before==c.Request.Body.Data));
           }return result.ToString(Formatting.None);
          }
-        }'''.replace('__PROFILE__',actual_expression('rest.xml','gatewayOperationSelection')).replace('__LIMITS__',LIMIT_EXPRESSION).replace('__TARGET__',actual_expression('rest.xml','gatewayTargetDecision'))
+        }'''.replace('__OPERATION_CONSTRAINT__',actual_expression('rest.xml','gatewayOperationConstraint')).replace('__LIMITS__',LIMIT_EXPRESSION).replace('__TARGET__',actual_expression('rest.xml','gatewayTargetDecision'))
         with tempfile.TemporaryDirectory(prefix='embedding-direct-contract-')as temporary:
          p=Path(temporary);(p/'policy.cs').write_text(source);(p/'cases.json').write_text(json.dumps(cases));(p/'run.ps1').write_text("$ErrorActionPreference='Stop'\n$refs=@(Get-ChildItem (Join-Path $PSHOME 'ref/*.dll')|ForEach-Object FullName)+@([Newtonsoft.Json.Linq.JObject].Assembly.Location)\nAdd-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')) -ReferencedAssemblies $refs -CompilerOptions '/nowarn:1701'\n[EmbeddingDirectFixture]::Run((Get-Content -Raw (Join-Path $PSScriptRoot 'cases.json')))\n")
          for q in p.iterdir():q.chmod(0o600)
@@ -183,7 +169,7 @@ class EmbeddingExpressionTests(unittest.TestCase):
         for case in self.cases:
             with self.subTest(case=case["id"]):
                 value = self.observed[case["id"]]
-                actual = value["profileAllowed"] and value["limitsAllowed"] and value["targetAllowed"]
+                actual = value["configured"] and value["limitsAllowed"] and value["targetAllowed"]
                 self.assertEqual(actual, case["publicExpectationAllowed"])
                 if case["publicExpectationAllowed"]:
                     self.assertEqual(value["limitsStatus"], 200)
@@ -231,7 +217,7 @@ class EmbeddingExpressionTests(unittest.TestCase):
                 self.assertEqual(self.observed[name]["limitByteReads"], 1)
                 self.assertEqual(self.observed[name]["targetBodyReads"], 0)
 
-    def test_compiled_publication_preserves_dimension_map_without_llm_token_counting(self):
+    def test_compiled_publication_keeps_request_contract_without_llm_token_counting(self):
         template = compile_bicep("apps/api-gateway/api-publication.bicep")
         apis = configuration.normalize_configuration(bound_coverage(), base_directory=CORE / "infra/config")["apiDefinitions"]
         for api in apis:
@@ -242,7 +228,9 @@ class EmbeddingExpressionTests(unittest.TestCase):
                                         template["variables"], functions=template["functions"]).evaluate(parameters)
             controls = PolicyExpression("[__bicep.controlSettings(parameters('apiDefinitions')[0], '', false())]",
                                         template["variables"], functions=template["functions"]).evaluate(parameters)
-            self.assertEqual(controls["operationConstraints"], api["authorization"]["operationConstraints"])
+            for op, source in api["authorization"]["operationConstraints"].items():
+                expected = {key: value for key, value in source.items() if key not in ("allowedModels", "embeddingInputField")}
+                self.assertEqual(controls["operationConstraints"][op], expected)
             self.assertEqual(settings["llmOperationIds"], [])
             self.assertEqual(controls["tokenLimitOperationIds"], [])
 

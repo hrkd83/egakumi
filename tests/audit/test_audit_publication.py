@@ -20,6 +20,7 @@ from deployment.helpers.apim_chat_store import chat_store_disabled_operations
 from tests.support.policy_fixture_paths import policy_fixture_path
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.rate_publication import rate_publication_fixture
+from catalog.foundry_projection import apim_definitions
 from tests.support.powershell import PWSH
 from tests.support.policy_expressions import single_expression
 from tests import REPOSITORY
@@ -157,7 +158,14 @@ class AuditPublicationTests(unittest.TestCase):
       for operation in api['operations'] if 'backendOverride' in operation})
     self.assertEqual(set(controls),{'operationId','operationConstraints','tokenLimitOperationIds','speechSsmlOperationIds','chatStoreDisabledOperationIds','piiMaskingOperations','queryObservations','mcpQueryObservations','inputContracts'})
     self.assertEqual(controls['operationId'],'')
-    self.assertEqual(controls['operationConstraints'],api['authorization']['operationConstraints'])
+    expected_api, = apim_definitions([api])
+    self.assertEqual(controls['operationConstraints'],expected_api['authorization']['operationConstraints'])
+    if api['name']=='openai-inference-v1':
+     for name in ('chat-completions','responses-create'):
+      constraint=controls['operationConstraints'][name]
+      self.assertGreater(constraint['maxRequestBytes'],0)
+      self.assertTrue({'allowedModels','maxOutputTokensByModel',
+                       'outputTokenLimitKinds','outputTokenParameter','maxOutputTokens'}.isdisjoint(constraint))
     self.assertEqual(controls['inputContracts'],input_contracts(api))
     self.assertEqual(controls['chatStoreDisabledOperationIds'],chat_store_disabled_operations(api))
     self.assertEqual(controls['piiMaskingOperations'],
@@ -184,7 +192,7 @@ class AuditPublicationTests(unittest.TestCase):
   self.assertEqual(settings['measurementRole'],'facade'); self.assertEqual(settings['llmOperationIds'],[])
   api=next(api for api in self.parameters['apiDefinitions'] if 'mcp' in api)
   self.assertEqual(controls,{'operationId':api['mcp']['operationNames'][0],
-    'operationConstraints':api['authorization']['operationConstraints'],'tokenLimitOperationIds':[], 'speechSsmlOperationIds':[], 'chatStoreDisabledOperationIds':[], 'piiMaskingOperations':{},
+    'operationConstraints':apim_definitions([api])[0]['authorization']['operationConstraints'],'tokenLimitOperationIds':[], 'speechSsmlOperationIds':[], 'chatStoreDisabledOperationIds':[], 'piiMaskingOperations':{},
     'queryObservations':{},'mcpQueryObservations':{method+' /mcp':api['mcp']['queryObservation'] for method in ('POST','GET','DELETE')} if 'queryObservation' in api['mcp'] else {},
     'inputContracts':{}})
  def test_hosted_store_rewrite_reaches_additional_and_mixed_http_apis(self):

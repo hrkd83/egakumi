@@ -35,6 +35,7 @@ from deployment.helpers.foundry_accounts import (
     AI_ACCOUNT_KEYS, DOCUMENT_ACCOUNT_KEY, FOUNDRY_ACCOUNT_KEYS, FOUNDRY_ACCOUNT_SUFFIXES,
     LANGUAGE_ACCOUNT_KEY, ai_account_endpoint, ai_account_ids, ai_account_names, foundry_service_endpoint, model_account,
 )
+from catalog.foundry_projection import apim_definitions
 from deployment.helpers.catalog_descriptions import with_catalog_descriptions
 from deployment.helpers.apim_authentication import (
     CLOSED_INITIAL_POLICY, COMMON_NAMED_VALUES, ENTRA_NAMED_VALUES, MIGRATION_REQUIRED,
@@ -218,12 +219,7 @@ def prepare_plan(config: dict, state: dict) -> dict:
             _verify_operation_model_account(api, operation, account, models_by_account)
         resolved.append(api)
     external_hosts = generated_apim_service_fqdns(config)
-    resolved = with_catalog_descriptions(config, resolved)
-    # 配備先の照合と説明生成に使った掲載候補は、APIMの実行時設定から外します。
-    for api in resolved:
-        for constraint in api["authorization"]["operationConstraints"].values():
-            constraint.pop("allowedModels", None)
-        api.get("websocket", {}).pop("allowedModels", None)
+    resolved = apim_definitions(with_catalog_descriptions(config, resolved))
     vault_base = "https://" + names["apimVault"] + ".vault.azure.net/secrets/"
     params = {"names": names,
         "apiDefinitions": resolved, "publishApis": True,

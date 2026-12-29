@@ -115,15 +115,6 @@ class ProtocolConfigurationTests(unittest.TestCase):
                 configuration._normalize_operation_constraint(constraint, api, operation, models, 'synthetic.operation')
                 self.assertEqual(constraint['kind'], kind)
 
-    def test_model_overrides_cannot_select_a_dedicated_operation_kind(self):
-        for kind in ('hostedAgentPost', 'liveCreate', 'realtimeCreate', 'realtimeHangup',
-                     'documentAnalysis', 'documentAnalysisStatus', 'pii'):
-            raw = api_fixture()
-            constraint = raw['apiDefinitions'][0]['authorization']['operationConstraints']['responses-create']
-            constraint['modelSettings'] = {'gpt-approved': {'kind': kind}}
-            with self.subTest(kind=kind), self.assertRaisesRegex(configuration.ConfigurationError, 'retain.*JSON model contract'):
-                self.normalize(raw)
-
     def test_deployed_models_are_reachable_through_declared_api_contracts(self):
         """API例が公開するモデルと、接続契約を追加確認するモデルを明示照合する。"""
         raw = bound_coverage()
@@ -155,19 +146,18 @@ class ProtocolConfigurationTests(unittest.TestCase):
         self.assertEqual(api["backendService"], "foundryServices")
         self.assertEqual(api["backendAudience"], "https://cognitiveservices.azure.com")
         self.assertEqual(api["backendAuthentication"]["mode"], "managedIdentity")
-        self.assertEqual({op["name"] for op in api["operations"]}, {"flux2-generate", "flux2-edit"})
-        for op in api["operations"]:
-            self.assertTrue(op["urlTemplate"].startswith("/flux-2/"))
-            self.assertNotIn("backendUrlTemplate", op)
-            constraint = api["authorization"]["operationConstraints"][op["name"]]
-            self.assertEqual(constraint["kind"], "bodyModel")
-            self.assertEqual(constraint["allowedModels"], ["FLUX.2-flex", "FLUX.2-pro"])
-            self.assertEqual(set(constraint["modelSettings"]), set(constraint["allowedModels"]))
-            for model, settings in constraint["modelSettings"].items():
-                variant = settings["settingId"]
-                self.assertEqual(model, f"FLUX.2-{variant}")
-                self.assertEqual(settings["backendUrlTemplate"], f"/providers/blackforestlabs/v1/flux-2-{variant}?api-version=preview")
-            self.assertEqual(constraint["integerLimits"]["num_images"]["maximum"], 1)
+        operations = {op["name"]: op for op in api["operations"]}
+        self.assertEqual(len(operations), 4)
+        for variant in ("flex", "pro"):
+            for action, suffix in (("generate", "generations"), ("edit", "edits")):
+                op = operations[f"flux2-{variant}-{action}"]
+                self.assertEqual(op["urlTemplate"], f"/flux-2-{variant}/{suffix}")
+                self.assertEqual(op["backendUrlTemplate"], f"/providers/blackforestlabs/v1/flux-2-{variant}?api-version=preview")
+                self.assertEqual(op.get("piiMasking"), "prompt" if action == "generate" else None)
+                constraint = api["authorization"]["operationConstraints"][op["name"]]
+                self.assertEqual(constraint["kind"], "bodyModel")
+                self.assertEqual(constraint["allowedModels"], [f"FLUX.2-{variant}"])
+                self.assertEqual(constraint["integerLimits"]["num_images"]["maximum"], 1)
         audio = apis["openai-audio-v1"]
         stt = audio["authorization"]["operationConstraints"]["audio-transcriptions"]
         self.assertEqual(stt["kind"], "pathModel")
@@ -411,7 +401,7 @@ class ProtocolConfigurationTests(unittest.TestCase):
 def actual_expression(path, name):
     """APIM policyから指定の実C#式を取り出し、別実装へ置き換えずに検証する。"""
     sources = {
-        ("rest.xml", "gatewayOperationSelection"): "core-api-operation-settings.cs",
+        ("rest.xml", "gatewayOperationConstraint"): "core-api-operation-constraint.cs",
         ("rest.xml", "gatewayDecision"): "core-api-authentication-result.cs",
         ("rest.xml", "gatewayTargetDecision"): "core-api-target-validation.cs",
     }
@@ -1189,7 +1179,6 @@ public static class ExpandedPolicyFixture {
     if((bool?)item["constraintMissing"]==true)c.Variables.Remove("gatewayOperationConstraint");
     if(item.Property("constraintRaw")!=null)c.Variables["gatewayOperationConstraint"]=((JValue)item["constraintRaw"]).Value;
    }
-   if(item.Property("effectiveModel")!=null)c.Variables["gatewayEffectiveModel"]=((JValue)item["effectiveModel"]).Value;
    JObject rejection=null;
    JToken result;
    if(mode=="target-decision") {
@@ -1276,7 +1265,6 @@ class ExpandedPolicyTests(unittest.TestCase):
                 ("body-read-unavailable", True, {"bodyReadUnavailable": True}),
                 ("body-read-null", True, {"bodyReadReturnsNull": True}),
                 ("body-absent", True, {"bodyAbsent": True}),
-                ("unused-effective-model", False, {"effectiveModel": 1}),
             ):
                 identifier = "target-http-" + kind + "-" + label
                 status = 400 if responses_body and invalid_body else 200

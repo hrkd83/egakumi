@@ -1,6 +1,6 @@
 # GatewayのAPI・Operation定義
 
-初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON、モデル能力表、Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/api-gateway/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
+初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON、モデル能力表、Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。標準19 APIの接続にはOAuthを推奨する。購読キーを提示した要求は、Bearerの併送時もAPIMの購読で検証する。
 
@@ -11,7 +11,7 @@
 | 数える対象 | 定義数 |
 |---|---:|
 | HTTP API | 13 |
-| HTTP Operation（method＋route） | 20 |
+| HTTP Operation（method＋route） | 23 |
 | WebSocket API | 6 |
 | API登録定義の合計 | **19** |
 | 操作定義で扱う初期配備モデル | **38** |
@@ -28,37 +28,36 @@ APIは引き続き、**公開契約 × 公開major version × 通信方式 × �
 |---|---|---|
 | API | 要求・応答・認証境界・通信方式としてまとまった公開契約 | OpenAI互換推論、Cohere、FLUX、Realtime WebSocket |
 | Operation | HTTPメソッドとルートで表す操作 | Chat Completions、Responses、画像生成、画像編集 |
-| 操作設定 | Operationの基本設定とモデル名別の差分。クライアントはモデルを指定する | 出力token項目、モデル別の固定上流URI |
+| 操作設定 | APIMが操作IDで選ぶ入力条件と転送方法 | 本文サイズの上限、FLUX の固定上流 URI |
 | モデル配備 | 実行する配備名・選んだ版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
 | Product | 認証経路ごとにAPIをまとめる製品 | OAuth用の `core-entra-model-users`、手動発行の購読用の `released-apis` |
 
-OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の掲載候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。操作の基本設定と異なる項目は、API 定義の `modelSettings` に記載する。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
+OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の掲載候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。APIM の API 説明には、掲載候補の一覧やモデルごとの出力上限を載せない。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
 
-同じ要求・応答形式のモデル差は、Operation内のモデル選択・モデル別設定・固定ルーティング表へ寄せる。独立した会話セッション契約を持つLiveとRealtimeは、APIを分ける。WebSocket内のイベントは、その接続契約のメッセージとして管理する。
+同じ転送先と入力条件を使える場合は操作を共用する。FLUX 2 のように上流のパスが異なる場合は、公開操作ごとに転送先を固定する。独立した会話セッション契約を持つLiveとRealtimeは、APIを分ける。WebSocket内のイベントは、その接続契約のメッセージとして管理する。
 
 ```mermaid
 flowchart TD
     API[OpenAI互換推論 API] --> Chat[Chat Completions Operation]
     API --> Responses[Responses Operation]
-    Chat --> Text[操作の基本設定とモデル別差分]
-    Responses --> Input[操作の基本設定とモデル別差分]
-    Text --> Models[指定した配備名でFoundryを呼び出す]
-    Input --> Models
+    Chat --> Settings[操作IDで入力条件を選択]
+    Responses --> Settings
+    Settings --> Models[指定した配備名でFoundryを呼び出す]
 ```
 
 ## 標準API一覧
 
 完成URLは`scheme://gateway.example.com`＋URLプレフィックス＋Operationのサフィックス。HTTPは`https`、WebSocketは`wss`を使う。表のprefixは先頭`/`付きで示すが、API定義JSONの `path`には先頭`/`を付けない。`v1`はGatewayの公開契約版であり、上流API版・モデル版は接続定義で管理する。
 
-### HTTP API：13件・20 Operation
+### HTTP API：13件・23 Operation
 
 | # | API識別子 | URLプレフィックス | Operation：method＋サフィックス | 主な契約 |
 |---|---|---|---|---|
-| 1 | `openai-inference-v1` | `/models/openai/v1` | `chat-completions`：`POST /chat/completions`<br>`responses-create`：`POST /responses` | ChatはDeepSeek・Mistral・Grok・Routerにも対応。同じ Foundry アカウントで指定の配備を呼び出す |
+| 1 | `openai-inference-v1` | `/models/openai/v1` | `chat-completions`：`POST /chat/completions`<br>`responses-create`：`POST /responses`<br>`codex-models`：`GET /codex/models` | ChatはDeepSeek・Mistral・Grok・Routerにも対応。[Codex 用カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) は推論要求を送らずに一覧を返す |
 | 2 | `openai-embeddings-v1` | `/models/openai-embeddings/v1` | `embeddings`：`POST /embeddings` | OpenAI埋め込み2モデルを維持 |
 | 3 | `cohere-inference-v1` | `/models/cohere/v1` | `cohere-embeddings`：`POST /embed`<br>`rerank`：`POST /rerank` | Embed V5 と Rerank V4.0／V5 を配備名で選ぶ |
 | 4 | `openai-images-v1` | `/models/openai-images/v1` | `image-generate`：`POST /generations`<br>`image-edit`：`POST /deployments/{deployment}/edits` | GPT Imageは生成5モデル・編集3モデルに対応 |
-| 5 | `blackforest-images-v1` | `/models/blackforestlabs/v1` | `flux2-generate`：`POST /flux-2/generations`<br>`flux2-edit`：`POST /flux-2/edits` | flex／proを同じ操作にまとめ、モデル別に上流を選択 |
+| 5 | `blackforest-images-v1` | `/models/blackforestlabs/v1` | `flux2-flex-generate`：`POST /flux-2-flex/generations`<br>`flux2-pro-generate`：`POST /flux-2-pro/generations`<br>`flux2-flex-edit`：`POST /flux-2-flex/edits`<br>`flux2-pro-edit`：`POST /flux-2-pro/edits` | [各操作の固定転送先](#flux-2の生成編集)を使い、生成のみ `prompt` をマスク対象とする |
 | 6 | `azure-speech-v1` | `/models/azure-speech/v1` | `tts`：`POST /synthesize`<br>`stt`：`POST /recognize` | SpeechのSSML読み上げ・WAV認識を維持 |
 | 7 | `openai-audio-v1` | `/models/openai-audio/v1` | `audio-transcriptions`：`POST /deployments/{deployment}/transcriptions` | ファイル文字起こしに`gpt-transcribe`を使用 |
 | 8 | `microsoft-decision-v1` | `/models/microsoft-decision/v1` | `systemone`：`POST /systemone` | `decision-1.1`の判断API |
@@ -123,8 +122,8 @@ flowchart TD
 | 24 | `gpt-image-2.5-flare` | `openai-images-v1` | 画像生成／編集 |
 | 25 | `gpt-image-2.5-sunburst` | `openai-images-v1` | 画像生成／編集 |
 | 26 | `gpt-image-2` | `openai-images-v1` | 画像生成／編集 |
-| 27 | `FLUX.2-flex` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のflex上流URI |
-| 28 | `FLUX.2-pro` | `blackforest-images-v1` | FLUX 2生成／編集、モデル別のpro上流URI |
+| 27 | `FLUX.2-flex` | `blackforest-images-v1` | flex用の生成・編集操作 |
+| 28 | `FLUX.2-pro` | `blackforest-images-v1` | pro用の生成・編集操作 |
 | 29 | `Cohere-Embed-V5-Fast` | `cohere-inference-v1` | cohere-embeddings |
 | 30 | `Cohere-Embed-V5-Pro` | `cohere-inference-v1` | cohere-embeddings |
 | 31 | `text-embedding-3-large` | `openai-embeddings-v1` | embeddings |
@@ -136,46 +135,48 @@ flowchart TD
 | 37 | `model-router` | `openai-inference-v1` | Chat、出力上限は提供元が決定 |
 | 38 | `decision-1.1` | `microsoft-decision-v1` | systemone。提供モデル名は`Microsoft-Decision-1.1`（GA） |
 
-Operation にはモデル別設定と固定上流を定義する。音声セッションでは、対応モデルと接続方法を各 API の契約で確認する。 [操作ごとのモデル候補](api-definitions.md#操作ごとのモデル候補)
+操作ごとに対応候補を配備記録と照合する。音声セッションでは、対応モデルと接続方法を各 API の契約で確認する。 [操作ごとのモデル候補](api-definitions.md#操作ごとのモデル候補)
 
-## モデル別の制約と上流の選択
+## 操作の制約と転送先
 
-### Chat・Responsesとモデル別設定
+### Chat・Responsesの配備名と出力上限
 
-ChatとResponsesの2つのOperationを使い、それぞれに基本設定を持たせる。モデル固有の違いだけを`modelSettings`へ記述し、基本設定へ項目単位で上書きする。クライアントはAPI・操作と本文の `model` で選択する。
+APIM は操作 ID で本文上限 `maxRequestBytes` を選ぶ。設定の選択時に本文は読まない。クライアントが指定した `model` をそのまま転送し、必須・型・配備の有無は提供元が判定する。標準 API と追加 API に同じ仕組みを使う。
 
-`settingId` はAPI設定を監査で識別するラベルとして使う。
+監査では `operationId` で呼び出した操作を、`targetModel` で要求に指定された配備名を確認する。実行結果は提供元の応答や記録と照合する。
 
-| Operation | 監査用settingId | 対象 | 出力token項目・モデル別上限 |
-|---|---|---|---|
-| chat-completions | chat | OpenAIモデル | max_completion_tokens、確認済みモデルは 128,000。未確認のモデルは `null` |
-| chat-completions | compatible | DeepSeek・Mistral・Grok | max_tokens、DeepSeek 384,000／Grok 500,000。Mistralは未確認 |
-| chat-completions | router | Model Router | 振り分け先で変わるため自動値 |
-| responses-create | response | OpenAIモデル | max_output_tokens、確認済みモデルは 128,000。未確認のモデルは `null` |
+| Operation | 対象 | Portal の出力トークン項目・上限 |
+|---|---|---|
+| chat-completions | OpenAIモデル | `max_completion_tokens`、確認済みモデルは 128,000。未確認のモデルは `null` |
+| chat-completions | DeepSeek・Mistral・Grok | `max_tokens`、DeepSeek 384,000／Grok 500,000。Mistralは未確認 |
+| chat-completions | Model Router | 振り分け先で変わるため自動値 |
+| responses-create | OpenAIモデル | `max_output_tokens`、確認済みモデルは 128,000。未確認のモデルは `null` |
 
-上限と確認元は [model-capabilities.json](../../../apps/api-gateway/model-capabilities.json) で一元管理し、API配備とPortalカタログの双方へ展開する。要求の初期値とモデル上限は別の値であり、初期値を最大値まで増やすものではない。実際に出力できる量は入力とコンテキスト残量によっても変わる。
+モデルごとの出力上限と根拠は [Foundry のモデル能力表](../../../apps/foundry/model-capabilities.json) に記載する。出力トークン項目名、画像の `quality`、埋め込みの次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。これらの表示・試用情報は APIM の実行設定に含めない。実際に出力できる量は入力とコンテキスト残量によっても変わる。
 
-モデルごとに受け付ける推論設定・出力token項目・ストリーミング形式を確認して登録する。compatible内に追加の差がある場合も、同じOperation内のmodelSettings差分へ分ける。現行のAzureカタログでChat対応を確認したモデルをChatに、Responses対応を確認したモデルをResponsesに対応付ける。
+モデルごとに受け付ける推論設定・出力トークン項目・ストリーミング形式を確認する。Chat と Responses の対応は操作ごとに確認してモデル能力表に記載する。
 
 Routerは`model-router`配備をChatから呼び出す。候補モデルとルーティング方針はFoundryのRouter設定で管理する。APIMは要求した配備名を監査し、実際の選択先はFoundry側の記録や応答で確認する。[Azure Model Router](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router)
 
 ### FLUX 2の生成・編集
 
-公開 Operation は `flux2-generate`・`flux2-edit` の2件を共用する。APIM は要求の配備名に対応する `modelSettings` から `backendUrlTemplate` を取得し、flex／pro ごとの固定上流を選択する。
+公開パスの共通部分は `/models/blackforestlabs/v1`。クライアントは使う操作の URL と、対応する配備名を本文の `model` に指定する。APIM は[操作定義](../../../apps/api-gateway/apis/blackforest-images-v1.json)の `backendUrlTemplate` に従う。本文の `model` を変えても転送先は変わらない。
 
-| 監査用settingId | 配備名 | Azure provider route |
-|---|---|---|
-| `flex` | `FLUX.2-flex` | `/providers/blackforestlabs/v1/flux-2-flex?api-version=preview` |
-| `pro` | `FLUX.2-pro` | `/providers/blackforestlabs/v1/flux-2-pro?api-version=preview` |
+| 公開操作のサフィックス | 本文の `model` の例 | Foundry の転送先 | PII マスク対象 |
+|---|---|---|---|
+| `POST /flux-2-flex/generations` | `FLUX.2-flex` | `/providers/blackforestlabs/v1/flux-2-flex?api-version=preview` | `prompt` |
+| `POST /flux-2-pro/generations` | `FLUX.2-pro` | `/providers/blackforestlabs/v1/flux-2-pro?api-version=preview` | `prompt` |
+| `POST /flux-2-flex/edits` | `FLUX.2-flex` | `/providers/blackforestlabs/v1/flux-2-flex?api-version=preview` | 対象外 |
+| `POST /flux-2-pro/edits` | `FLUX.2-pro` | `/providers/blackforestlabs/v1/flux-2-pro?api-version=preview` | 対象外 |
 
-両モデルのprovider routeと受け付ける生成パラメーターには差がある。モデル別に上限・追加パラメーターを定義し、公開側の既存の要求上限を引き継ぐ。解決済みモデル名から対応する固定URIへ転送する。[AzureのFLUX仕様](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-flux)
+Foundry は生成と編集で同じ URL を使い、編集時に参照画像を受け取る。Gateway では生成・編集の公開操作を分け、PII マスクの適用と監査を操作ごとに扱う。監査の操作 ID はクライアントが選んだ経路を示す。各モデルが受け付けるパラメーターは [Azure の FLUX 仕様](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-flux) を参照する。既存の共通パスから切り替える場合は [FLUX 2 の移行手順](../../operations/apim.md#flux-2の公開パスを移行する) を確認する。
 
 ### Embedding・Rerank・画像・Decision
 
 - OpenAI Embeddingは`input`、Cohere Embed V5は`texts`・`input_type`を使う。Cohere Embed V5 Fast／Proの既定値は2,048次元で、256、512、768、1024、1536、2048次元を選べる。 [Cohereのモデル仕様](https://docs.cohere.com/docs/cohere-embed)
 - Cohere RerankのV4.0、V5のfast／proは共通の`rerank` Operationで選ぶ。既存の埋め込みモデルからCohere Embed V5へ切り替える場合は、索引内の文書と検索クエリに同じモデル・次元を使う。 [埋め込みモデルの移行](https://learn.microsoft.com/en-us/azure/search/vector-search-how-to-migrate-embedding-models)
 - GPT Imageの生成は5モデルから本文の`model`で選ぶ。編集では2.5のFlareとSunburst、および`gpt-image-2`をURLの`{deployment}`で選ぶ。2.6の編集は既存の配備名付きAzureエンドポイントでの動作確認が残る。
-- Decisionは`decision-1.1`を固定配備として既存の`systemone` Operationから呼び、`state`・型付き質問と結果の契約を維持する。
+- Decision は配備名 `decision-1.1` を指定して `systemone` 操作を呼び、`state`・型付き質問と結果の契約を維持する。
 
 ## 音声APIを分ける根拠と公開条件
 
@@ -216,7 +217,7 @@ TTSはaudioのAzure Speech、テキストPII分析はlanguageのAzure Language�
 |---|---|
 | 初期構築 | 購読キーヘッダー、入口経路、Realtime署名鍵等の名前付きの値とCM providerを設定 |
 | API登録時の共通ポリシー | EntraのBearerまたはAPIM購読キーと購読ID、信頼した入口経路、要求ID |
-| API・Operation・モデル設定 | 共通のキー／Bearer認証、操作・モデル・本文形式・サイズ・出力上限。CMの接続セッション検査は必要なAPIで設定 |
+| API・Operation・モデル設定 | 共通のキー／Bearer認証、操作・モデル・本文形式・サイズ・固定転送先。CMの接続セッション検査は必要なAPIで設定 |
 | セッション制御 | 検証済みの呼出主体とsession／callの所有関係、ticketの署名・期限 |
 | バックエンド | サービスごとのマネージドID・audience・接続先、CMの委任設定 |
 
@@ -234,7 +235,7 @@ PIIから生成するMCPは、PIIのREST APIと同じくOAuthのBearerトーク�
 
 PIIの`tools/call`は、型・必須項目・対応言語・追加項目・要求サイズを入口で検証します。不正な引数は実行せず、HTTP 400とJSON-RPCの`error.code=-32602`で返します。引数自体や本文の個人情報はエラーへ転記しません。
 
-PIIの`maxRequestBytes=1000000`は、`text`・`language`をコンパクトJSONへ再直列化したUTF-8 byte数の上限です。JSONエスケープ等を考慮した解析前の受信枠はその6倍で、上流Language用の包みを付けた最終本文にも提供元の1,000,000 bytes上限を検査します。容量超過はHTTP 413・`PiiInputTooLarge`・`requestId`と`Cache-Control: no-store`、入力不正はHTTP 400・`PiiInvalidInput`です。MCPも`params.arguments`に同じ予算を適用します。文字列を正規化・切り詰めせず、Languageの5,120 Unicodeテキスト要素などのモデル制約は提供元で検証します。他の通常AI APIの本文上限設定はAPIM Classicのバッファー上限500 MiBに揃えます。音声認識・音声ファイルの文字起こし・画像編集は申告サイズだけを確認し、サイズ検査だけの全量読取りを省きます。音声合成も共有部品では申告サイズだけを確認し、専用の`core-speech-ssml-guard`が本文を一度読み、実サイズとSSML宣言を検査します。Document・JSONなど本文を読む操作では実サイズを検査します。[本文サイズ確認の方式](../gateway/apim-policy-catalog.md)を参照してください。
+PIIの`maxRequestBytes=1000000`は、`text`・`language`をコンパクトJSONへ再直列化したUTF-8 byte数の上限です。JSONエスケープ等を考慮した解析前の受信枠はその6倍で、上流Language用の包みを付けた最終本文にも提供元の1,000,000 bytes上限を検査します。容量超過はHTTP 413・`PiiInputTooLarge`・`requestId`と`Cache-Control: no-store`、入力不正はHTTP 400・`PiiInvalidInput`です。MCPも`params.arguments`に同じ予算を適用します。文字列を正規化・切り詰めせず、Languageの5,120 Unicodeテキスト要素などのモデル制約は提供元で検証します。他の通常AI APIの本文上限設定はAPIM Classicのバッファー上限500 MiBに揃えます。音声認識・音声ファイルの文字起こし・OpenAI 画像編集は申告サイズだけを確認し、サイズ検査だけの全量読取りを省きます。音声合成も共有部品では申告サイズだけを確認し、専用の`core-speech-ssml-guard`が本文を一度読み、実サイズとSSML宣言を検査します。FLUX の生成・編集など、JSON 本文を読む操作では実サイズを検査します。[本文サイズ確認の方式](../gateway/apim-policy-catalog.md)を参照してください。
 
 上記のPII入力エラー形式はAPIMまで到達した要求に適用します。壊れたJSONはApplication GatewayのWAFで先にHTTP 403となる場合があり、この場合はAPIMの`requestId`がないため、WAFの診断記録で拒否を確認します。
 
@@ -247,10 +248,10 @@ APIMのnative REST-backed MCPは、REST側の上流エラーを`content[].text`�
 | 順序 | 対象 | 内容 |
 |---|---|---|
 | 1 | Azure／提供元の接続仕様 | 固定上流と音声契約を公式資料に照合。実環境のURL・権限・到達を確認 |
-| 2 | `apps/api-gateway/apis/<API名>.json`・`apps/api-gateway/model-capabilities.json` | 操作に対応するモデル、モデル別設定、固定上流を確認する。新規 API は定義ファイルを追加する |
-| 3 | `infra/config/configuration.schema.json`・`scripts/deployment/helpers/configuration.py` | モデル別ルーティングとLive系入力・WSS設定の検査を追加 |
+| 2 | `apps/api-gateway/apis/<API名>.json`・`apps/foundry/model-capabilities.json` | API 定義で操作ごとの本文上限と転送先を、能力表で候補モデルを確認する。新規 API は定義ファイルを追加する |
+| 3 | `infra/config/configuration.schema.json`・`scripts/deployment/helpers/configuration.py` | 操作の固定転送先とLive系入力・WSS設定の検査を確認 |
 | 4 | `scripts/deployment/deploy_gateway.py` | 新しい接続定義の合成・検査・登録計画を生成 |
-| 5 | `apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/` | FLUXモデル別の固定上流選択、Liveセッション制御、文字起こしWSSの登録・ポリシー生成を実装 |
+| 5 | `apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/` | 操作ごとの転送先、Liveセッション制御、文字起こしWSSの登録・ポリシー生成を確認 |
 | 6 | 接続クライアントの確認 | profileヘッダーなしのモデル選択と新しい音声イベントを扱うクライアントから受入 |
 | 7 | ローカル試験・Azureでの受入 | 件数・モデル対応・権限・通常／SSE／音声の正常終端を確認し、APIMへ公開 |
 

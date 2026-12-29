@@ -10,7 +10,7 @@ CMの接続・本人セッションの処理で、既存の拒否理由を記録
 
 主体の投影もこのC#へ収めました。`gatewayAuthenticatedSubject`がなければunverified、取得値の型・長さ・JSON・状態・許可項目・ID対応が不整合ならinconsistentとします。1600文字上限、既知状態の転記、verifiedの項目数・文字列型・項目別上限、社員と購読の方式、callerId／allocationIdの対応を維持します。共通認証のproducerを再実行する処理には変更しません。
 
-`gatewayDecision`と`credentialCallerId`の既存照合、社員・購読の分岐、認可のallowed／denied／unconfirmed、profileId、固定監査設定・targetModel、schemaVersion・auditSchemaVersion・イベント名を維持します。内部情報を読めない場合にcatchで既存の状態を残す処理も維持します。
+`gatewayDecision`と`credentialCallerId`の既存照合、社員・購読の分岐、認可のallowed／denied／unconfirmed、固定監査設定・targetModel、schemaVersion・auditSchemaVersion・イベント名を維持します。内部情報を読めない場合にcatchで既存の状態を残す処理も維持します。
 
 ## MOD-114の正規配置
 

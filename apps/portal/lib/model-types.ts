@@ -1,3 +1,5 @@
+import type { ImageGenerationRoute } from "./image-routes.ts";
+
 /** 実際のModel Gateway APIを、利用者が選ぶ機能ごとに分類する識別子です。 */
 export type ModelCategoryId = "text" | "embeddings" | "image" | "speech" | "realtime" | "rerank" | "decision";
 
@@ -42,7 +44,7 @@ export type TextGenerationModel = {
   outputTokenParameter: "max_completion_tokens" | "max_tokens" | "max_output_tokens";
 };
 
-/** 埋め込みの実行先と、API正本が許可する入力の範囲です。 */
+/** 埋め込みの実行先と、Portalで選択できる入力の範囲です。 */
 export type EmbeddingModel = {
   id: string;
   label: string;
@@ -58,18 +60,15 @@ export type EmbeddingModel = {
 };
 
 /** 画像生成で選べる設定です。編集用操作は生成モデルの一覧へ含めません。 */
-export type ImageGenerationModel = {
+export type ImageGenerationModel = Pick<ImageGenerationRoute, "providerId" | "apiId" | "operationId"> & {
   id: string;
   label: string;
-  providerId: "openai" | "black-forest-labs";
   provider: string;
-  apiId: "openai-images-v1" | "blackforest-images-v1";
-  operationId: "image-generate" | "flux2-generate";
   path: string;
   maxRequestBytes: number;
   sizes: string[];
   qualities: string[];
-  /** API定義に品質の列挙がある場合は、Portalの入力もその範囲で検査します。 */
+  /** 品質の指定をPortalが選択肢の範囲に限定する場合に有効です。 */
   qualityRestricted?: boolean;
   formats: ("png" | "jpeg" | "webp")[];
   minImages?: number;

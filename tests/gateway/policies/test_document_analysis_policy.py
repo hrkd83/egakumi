@@ -146,7 +146,6 @@ public static class DocumentFixture {
  }
  static Context New(JObject item) {
   var c=new Context();
-  c.Variables["gatewayOperationSelection"]="{\"settingId\":\"\"}";
   SetKey(c);
   if ((bool?)item["user"]==true) SetUser(c);
   c.Variables["gatewayDecision"]=AuthenticationResult(c);
@@ -894,12 +893,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'fixture.cs'
         target_validation = inbound.find("choose[@id='core-api-target-validation-selection']")
         gate = inbound.find('./choose[@id="core-document-input-validation"]')
         self.assertIsNotNone(gate)
-        constraint = inbound.find('./set-variable[@name="gatewayOperationConstraint"]')
+        settings = inbound.find('./include-fragment[@fragment-id="core-api-operation-constraint"]')
         authentication = inbound.find('./include-fragment[@fragment-id="core-api-authentication-result"]')
         self.assertLess(blocks.index(authentication), blocks.index(gate))
-        self.assertLess(blocks.index(inbound.find('./include-fragment[@fragment-id="core-api-operation-settings"]')), blocks.index(constraint))
-        self.assertIn('gatewayOperationSelection', constraint.get('value'))
-        self.assertIn('["constraint"]', constraint.get('value'))
+        self.assertLess(blocks.index(settings), blocks.index(inbound.find('./include-fragment[@fragment-id="core-model-limits"]')))
         self.assertLess(blocks.index(inbound.find('./include-fragment[@fragment-id="core-model-limits"]')), blocks.index(gate))
         self.assertLess(blocks.index(target_validation), blocks.index(gate))
         self.assertLess(blocks.index(gate), blocks.index(inbound.find('./include-fragment[@fragment-id="core-rate-limit"]')))

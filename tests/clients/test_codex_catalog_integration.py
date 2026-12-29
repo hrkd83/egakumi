@@ -1,0 +1,148 @@
+"""Codex CLI 0.177.0 以降があるとき、Gateway のカタログを App Server の候補まで照合する。
+
+一時ホーム、合成の認証情報、ループバック HTTP のみを使う。Desktop や配備済みの API には接続しない。
+"""
+
+import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "credential-broker"))
+from credential_broker.codex_catalog import models_response
+
+
+CODEX = shutil.which("codex")
+MODEL = "gpt-6.3-astra"
+CATALOG_PATH = "/models/openai/v1/codex/models"
+
+
+def isolated_env(home, origin):
+    """実ユーザーのセッション、プロバイダ設定、認証用環境変数を引き継がない。"""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "PATHEXT", "COMSPEC") if k in os.environ}
+    env.update({k: str(home) for k in ("CODEX_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP")})
+    env.update(HTTP_PROXY=origin, HTTPS_PROXY=origin, NO_PROXY="127.0.0.1,localhost",
+               EXAMPLE_CATALOG_KEY="synthetic-client", PYTHONDONTWRITEBYTECODE="1")
+    return env
+
+
+async def query_models(env):
+    proc = await asyncio.create_subprocess_exec(
+        CODEX, "app-server", "--stdio", cwd=env["CODEX_HOME"], env=env,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+
+    async def send(method, params, number=None):
+        rpc = {"method": method, "params": params}
+        if number is not None:
+            rpc["id"] = number
+        proc.stdin.write(json.dumps(rpc).encode() + b"\n")
+        await proc.stdin.drain()
+        if number is None:
+            return
+        while line := await proc.stdout.readline():
+            message = json.loads(line)
+            if message.get("id") == number and "method" not in message:
+                if "error" in message:
+                    raise AssertionError(f"{method} failed with code {message['error']['code']}")
+                return message["result"]
+        raise AssertionError(f"Codex closed before {method} returned")
+
+    try:
+        await send("initialize", {"clientInfo": {"name": "catalog_test", "version": "1.0.0"}}, 1)
+        await send("initialized", {})
+        default = await send("model/list", {}, 2)
+        visible = await send("model/list", {"modelProvider": "example"}, 3)
+        all_models = await send("model/list", {"modelProvider": "example", "includeHidden": True}, 4)
+        return default, visible, all_models
+    finally:
+        proc.stdin.close()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+
+
+@unittest.skipUnless(CODEX, "Codex CLI がインストールされていません")
+class CatalogIntegrationTests(unittest.TestCase):
+    def test_only_astra_appears_in_model_picker(self):
+        requests = []
+
+        class CatalogHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                url = urlsplit(self.path)
+                authorized = self.headers.get("Authorization") == "Bearer synthetic-client"
+                params = parse_qs(url.query, keep_blank_values=True)
+                requests.append((url.path, params, authorized))
+                if not authorized or url.path != CATALOG_PATH or params != {"client_version": [client_version]}:
+                    self.send_error(403)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(("127.0.0.1", 0), CatalogHandler) as http:
+            home = Path(folder)
+            origin = f"http://127.0.0.1:{http.server_port}"
+            env = isolated_env(home, origin)
+            version = subprocess.check_output([CODEX, "--version"], cwd=home, env=env,
+                                              stderr=subprocess.DEVNULL, timeout=15).decode()
+            client_version = re.search(r"\d+\.\d+\.\d+", version).group()
+            if tuple(map(int, client_version.split("."))) < (0, 177, 0):
+                self.skipTest("Codex CLI 0.177.0 以降で検証してください")
+            payload = json.dumps(models_response(client_version)).encode()
+            # モデルの既定値を指定せず、カタログだけで候補が決まることを確認する。
+            (home / "config.toml").write_text(
+                'model_provider = "example"\n'
+                'cli_auth_credentials_store = "file"\n'
+                'check_for_update_on_startup = false\n'
+                '[analytics]\nenabled = false\n'
+                '[model_providers.example]\n'
+                'name = "Example"\nwire_api = "responses"\n'
+                'env_key = "EXAMPLE_CATALOG_KEY"\n'
+                f'base_url = "{origin}/models/openai/v1"\n'
+                f'model_catalog_url = "{origin}{CATALOG_PATH}"\n'
+                '[model_providers.example.http_headers]\n"X-PII-Masking" = "true"\n',
+                encoding="utf-8",
+            )
+            server = threading.Thread(target=http.serve_forever, daemon=True)
+            server.start()
+            try:
+                results = asyncio.run(asyncio.wait_for(query_models(env), timeout=30))
+            finally:
+                http.shutdown()
+                server.join()
+
+        self.assertTrue(requests)
+        for request in requests:
+            self.assertEqual(request, (CATALOG_PATH, {"client_version": [client_version]}, True))
+        for result in results:
+            self.assertIsNone(result["nextCursor"])
+            self.assertEqual([m["model"] for m in result["data"]], [MODEL])
+            item = result["data"][0]
+            self.assertEqual(item["displayName"], "GPT-6.3-Astra")
+            self.assertFalse(item["hidden"])
+            self.assertTrue(item["isDefault"])
+            self.assertFalse(item.get("serviceTiers"))
+            self.assertFalse(item.get("additionalSpeedTiers"))
+            self.assertIsNone(item.get("defaultServiceTier"))
+
+
+if __name__ == "__main__":
+    unittest.main()
