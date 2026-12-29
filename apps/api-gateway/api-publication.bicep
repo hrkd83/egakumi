@@ -1336,6 +1336,17 @@ func sourceApiProperties(api object) object => union({
     } : {})
 output entraPublicationSource object = {
   schemaVersion: 2
+  // APIM の通常更新でも初回と同じ診断設定・表示名を使います。
+  publication: {
+    request: diagnosticRequest
+    globalRequest: globalDiagnosticRequest
+    response: diagnosticResponse
+    llm: map(filter(apiDefinitions, api => !empty(nativeLlmOperations(api))), api => api.name)
+    descriptions: concat(
+      map(apiDefinitions, api => { name: api.name, displayName: api.displayName, description: api.?catalogDescription ?? api.displayName }),
+      map(mcpApis, api => { name: api.mcp.name, displayName: api.mcp.displayName, description: api.mcp.?catalogDescription ?? 'PII tool generated from the protected public REST operation.' })
+    )
+  }
   apis: concat(
     map(apiDefinitions, api => {
       name: api.name

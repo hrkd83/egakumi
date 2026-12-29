@@ -12,6 +12,7 @@ _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 _DEPLOYMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _REQUIRED = {"name", "model", "version"}
 _LIMITS = {"contextWindow", "maxOutputTokens"}
+_PLACEMENT = {"sku", "location"}
 
 
 class CatalogUnavailable(RuntimeError):
@@ -29,6 +30,33 @@ def _version(value: str) -> tuple[int, ...]:
 # rust-v0.178.0-alpha.5 の models-manager/models.json 由来の動作設定。
 # 掲載元は配備時の一覧だけとし、基底モデルが一致した場合にのみ使う。
 _ASTRA, = json.loads(Path(__file__).with_name("codex_models.json").read_text(encoding="utf-8"))["models"]
+
+# 一覧の採否には使わない。Codex が Fast を提供し、Foundry の Priority processing にも
+# 掲載された基底モデルと版だけ、配備条件を照合する。出典は README の「Codex のモデルカタログ」。
+_FAST_VERSIONS = {
+    "gpt-6-sol": "2026-09-22",
+    "gpt-5.6-sol": "2026-07-09",
+    "gpt-5.6-terra": "2026-07-09",
+    "gpt-5.5": "2026-04-24",
+}
+_US_ZONES = {"centralus", "eastus", "eastus2", "northcentralus", "southcentralus", "westus", "westus3"}
+_GLOBAL_REGIONS = _US_ZONES | {
+    "australiaeast", "brazilsouth", "canadacentral", "canadaeast", "francecentral", "germanywestcentral",
+    "italynorth", "japaneast", "koreacentral", "norwayeast", "polandcentral", "southafricanorth",
+    "southeastasia", "southindia", "spaincentral", "swedencentral", "switzerlandnorth", "switzerlandwest",
+    "uaenorth", "uksouth", "westeurope",
+}
+
+
+def _supports_fast(item: dict, base: str) -> bool:
+    if _FAST_VERSIONS.get(base) != item["version"]:
+        return False
+    location = item.get("location", "").replace(" ", "").casefold()
+    if item.get("sku") == "DataZoneStandard":
+        return location in _US_ZONES and base in {"gpt-6-sol", "gpt-5.5"}
+    if item.get("sku") == "GlobalStandard":
+        return location in _GLOBAL_REGIONS or (location == "northeurope" and base == "gpt-5.5")
+    return False
 
 
 def _unique_fields(pairs):
@@ -55,8 +83,9 @@ def _deployments() -> list[dict]:
         raise CatalogUnavailable()
     seen = set()
     for item in data["models"]:
-        if (not isinstance(item, dict) or not _REQUIRED <= item.keys() <= _REQUIRED | _LIMITS
+        if (not isinstance(item, dict) or not _REQUIRED <= item.keys() <= _REQUIRED | _LIMITS | _PLACEMENT
                 or not all(_text(item[key]) for key in _REQUIRED)
+                or (_PLACEMENT & item.keys() and not all(_text(item.get(key)) for key in _PLACEMENT))
                 or not _DEPLOYMENT.fullmatch(item["name"])
                 or item["name"].casefold() in seen):
             raise CatalogUnavailable()
@@ -99,13 +128,24 @@ def models_response(client_version: str) -> dict:
     for priority, item in enumerate(_deployments(), start=1):
         name = item["name"]
         model = deepcopy(_ASTRA) if item["model"] == _ASTRA["slug"] else _generic_model(name)
-        if item["model"].casefold() == "model-router":
+        base = item["model"].casefold()
+        if base == "model-router" or _FAST_VERSIONS.get(base) == item["version"]:
+            # Responses の推論値だけを提示する。ultra と persistent は Codex 固有の設定。
+            efforts = {"low", "medium", "high", "xhigh"}
+            if base != "gpt-5.5":
+                efforts.add("max")
+            model["default_reasoning_level"] = "medium"
+            model["supported_reasoning_levels"] = [
+                deepcopy(level) for level in _ASTRA["supported_reasoning_levels"] if level["effort"] in efforts
+            ]
+        if base == "model-router":
             # 転送先によっては none や個別の関数スキーマの最上位にある anyOf を受理しない。
-            model.update(
-                default_reasoning_level="medium",
-                supported_reasoning_levels=[{"effort": "medium", "description": "Standard reasoning for Model Router."}],
-                tool_mode="code_mode_only",
-            )
+            model["tool_mode"] = "code_mode_only"
+        if _supports_fast(item, base):
+            model["service_tiers"] = [{
+                "id": "priority", "name": "Fast", "description": "Foundry priority processing. May cost more."
+            }]
+            model["additional_speed_tiers"] = ["fast"]
         if version < _version(model["minimal_client_version"]):
             continue
         model.update(slug=name, priority=priority)

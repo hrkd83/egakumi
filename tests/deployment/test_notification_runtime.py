@@ -155,15 +155,13 @@ class NotificationRuntimeTests(unittest.TestCase):
             env, product = stem.split("-", 1)
             ctx = Mock(config={"environmentName": env, "productName": product})
             ctx.verify_resource.side_effect = [
-                {"properties": {"provisioningState": "Succeeded"}},
                 {"id": domain_id, "name": settings["domainName"], "type": "Microsoft.Communication/emailServices/domains",
                  "location": "global", "tags": {"azd-env-name": env, "azd-product": product, "module": "monitor"},
                  "properties": {"provisioningState": "Succeeded", "domainManagement": "CustomerManaged",
                                 "verificationStates": {key: {"status": "Verified"} for key in link_notification_domain.CHECKS}}},
             ]
             with patch.object(link_notification_domain.cleanup, "_notification_mail", return_value=[domain_id, email_id]):
-                values, verified, linked = link_notification_domain._inspect(
-                    ctx, prefix + f"Microsoft.Resources/deployments/{stem}-notification-", settings)
+                values, verified, linked = link_notification_domain._inspect(ctx, settings)
             self.assertEqual(verified, 4)
             self.assertFalse(linked)
             acs = RuntimeExpression('[true()]', link.get("variables", {})).resolve(service["name"], values)

@@ -31,15 +31,15 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 ## 3. 基盤とDBAの配備経路を確認する
 
-[基盤構築](05-build-infra.md)の現在の出力が `.local/<environment>/state/latest.json` にあり、対象SQLサーバー・`credentials` DB・Private Endpoint・マネージドIDが揃っていることを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
+[基盤構築](05-build-infra.md)を済ませ、対象SQLサーバー・`credentials` DB・Private Endpoint・マネージドIDが揃っていることを確認する。APIアプリのGraph委任 `User.Read` への管理者同意も確認する。
 
-Gateway の実行端末に、第14章で確認した `state/foundry-deployment.json` が揃っていることを確認する。 [Foundryの配備記録と引き継ぎ](14-deploy-foundry.md#14-3-配備記録を確認して引き継ぐ)
+第14章で配備した Foundry のモデルを確認する。`.local/<environment>/state/latest.json` と `state/foundry-deployment.json` は、計画の確認と調査のために保管する。通常の反映では、今回の入力から対象を決め、Azure で稼働中の基盤とモデルを照合する。 [Foundryの配備記録と引き継ぎ](14-deploy-foundry.md#14-3-配備記録を確認して引き継ぐ)
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
-入力マスキングの検査記録を再利用するには、第05章で作成・更新した Cosmos DB、Private Endpoint、Broker 用のアクセス権が必要になる。既存環境の更新でも、その基盤の配備記録を管理 VM に引き継いでから本章を実行する。Gateway 配備は Broker を先に更新し、続いて APIM のポリシーを登録する。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
+入力マスキングの検査記録を再利用するには、第05章で作成・更新した Cosmos DB、Private Endpoint、Broker 用のアクセス権が必要になる。Gateway 配備は Broker を先に更新し、続いて APIM のポリシーを登録する。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
 
-入力マスキングの再試行修正（#133）を APIM に先行適用した環境も同じコマンドで更新できます。配備処理は、公開記録のフラグメントが #127、稼働中のフラグメントが #133 の資材とそれぞれ一致し、両方が対象環境の Language アカウントを参照していることを照合します。そのうえで、通常どおり全公開対象と ETag を検証します。別の差分が見つかった場合は、保護された公開記録と稼働中の設定を照合してから再開します。
+APIM に修正を先行適用した場合も、今回の資材と Azure 上の定義を直接照合する。既に一致する定義は維持する。通常の配備では、前回の API 公開記録を復元する必要はない。
 
 SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
 
@@ -49,7 +49,7 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`�
 
 ## 4. Gatewayを配備する
 
-初回配備・更新・再試行には同じコマンドを使う。リポジトリルートで、同じparamsと基盤の配備記録を使う。実行端末でのイメージビルドは不要。
+初回配備・通常更新・再試行には同じコマンドを使う。リポジトリルートで、対象環境の params を指定する。実行端末でのイメージビルドは不要。
 
 ```bash
 python3 scripts/deployment/deploy_gateway.py \
@@ -68,24 +68,30 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 ```
 
 
-最初のコマンドは、保存済みの基盤配備記録を使ってローカル計画`.local/<environment>/state/gateway-plan.json`を作る。計画を確認し、`--execute`で次を順に実行する。
+最初のコマンドは、Azure への書き込みを行わず `.local/<environment>/state/gateway-plan.json` を作る。基盤記録がない場合や、自動選定に必要な Foundry のモデル記録だけが欠けている場合は、Azure から不足分を読み取る。計画で対象環境・API・依存先を確認し、`--execute` で次を順に実行する。
 
 1. 共通基盤を照合し、認証窓口の公開ソースだけをビルド入力にまとめる。
 2. 専用サブネットに一時LinuxビルドVMを作成し、対象リポジトリにだけ書き込めるIDで非公開ACRに登録する。実際のdigestを取得し、そのVMと一時権限を回収する。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 3. 基盤のDBとマネージドIDを参照し、第12章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
 4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
 5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup probe は `/health/pii-masking-v2` で Cosmos DB のコンテナーメタデータを取得し、パーティションキー `/pk` を照合する。Responses の PII マスキングを公開する前に、配備処理が Container App のテンプレートと稼働中の正常なリビジョンの両方で v2 の起動プローブを確認する。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
-6. API・バックエンド・ポリシー、OAuth用の購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs` を登録する。利用者向けの購読キーは発行しない。必要な診断ログと初期サンプルの整理も行う。
+6. API・バックエンド・ポリシー、OAuth用の購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs` を反映する。利用者向けの購読キーは発行しない。必要な診断ログと初期サンプルの整理も行う。
+
+**APIM への反映範囲を確認する**
+
+初回は社員向け経路を閉じて API を配備し、生成した設定と管理面の読戻し結果を照合してから製品に関連付ける。通常更新では今回の定義と Azure の現物を比較し、差分だけを適用する。例えば `core-common-authentication` の本文だけが変わった場合は、各 API の再配備や社員向け製品からの一時的な切り離しは行わない。
+
+`--execute` の APIM 工程では、反映前に作成・更新・撤去の件数を表示し、対象の相対パスを `state/gateway-api-changes.json` の `create`・`update`・`delete` に保存する。この記録は APIM 子資源の変更予定を示す。コマンドは確認待ちを挟まず続行する。Broker や SQL などの先行工程、WAF、初期サンプルの整理結果は各工程の記録で確認する。 [APIMの管理範囲と変更時の確認](../operations/apim.md#apiポリシー購読を変更する)
 
 共通認証のNamed Valuesは、`tenantId`とAPIアプリの`audience`をparamsから、委任スコープ`Gateway.Invoke`を構築資材から、利用上限を標準configから取得して生成する。
 
 初回配備とステージ開始前の再試行では、APIMが作成した既定のEcho APIを読み取りで確認する。対象APIMの初期リビジョンだけを許容し、業務APIの配備が確認できてから既存のサンプル整理処理を実行する。[Microsoft Learnの既定Echo APIの例](https://learn.microsoft.com/en-us/azure/api-management/how-to-deploy-self-hosted-gateway-kubernetes-opentelemetry#generate-and-consume-the-opentelemetry-metrics)
 
-標準 API 定義とモデル能力表から、`state/foundry-deployment.json` で確認したモデルに対応する操作を選ぶ。同じ Foundry アカウントに配備済みの候補が一つもないモデル操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。実行時は、公開前にモデルの配備先・版・SKU を Azure から読み戻す。計画と反映は個別コマンドの `--execute` で区別する。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
+標準 API 定義とモデル能力表から、対象の Foundry アカウントに配備済みのモデルに対応する操作を選ぶ。候補が一つもないモデル操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。通常の反映では、公開前にモデルの配備先・版・SKU を Azure から読み戻す。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 
-実行者には、一時LinuxビルドVMの作成・Run Command・回収、対象資源の配備、指定スコープでのロール割当と回収の権限が必要です。Brokerと定期照合ジョブには、基盤で定義した専用のAPIMロールを対象プロバイダーのスコープに割り当てます。
+実行者には、一時LinuxビルドVMの作成・Run Command・回収、対象資源の配備、指定スコープでのロール割当と回収の権限が必要です。APIM の照合と反映には、ARM 配備の読取り・作成と `Microsoft.Resources/deployments/exportTemplate/action`、対象 APIM 子資源の読取り・作成・更新・撤去の権限を確認します。Brokerと定期照合ジョブには、基盤で定義した専用のAPIMロールを対象プロバイダーのスコープに割り当てます。
 
 コマンドが終了コード`0`で完了し、今回更新された`.local/<environment>/state/gateway-deployment.json`が`status: deployed`になることを確認する。イメージ作成と一時資源の回収状況は、同じディレクトリの`credential-broker-build.json`に記録する。
 

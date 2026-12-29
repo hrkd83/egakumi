@@ -16,9 +16,9 @@ Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到�
 
 初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果の確認](../setup/06-verify-infra.md)、[送信ドメインのDNS検証](../setup/07-notification-dns.md)、[日本語の監視通知の個別配備](../setup/08-notification-delivery.md)と第09〜13章を済ませ、[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備します。Gateway、Portalの順に配備し、[第17章](../setup/17-verify-deployment.md)でアプリと稼働中の通知設定を確認します。通知の発報と受信は[全アラート試験](../testing/notification-alerts.md)で確認します。
 
-構築後のGateway・Portal更新は上表の入口を使い、保護された基盤の配備記録を参照します。計画はローカルで生成し、反映する場合は同じコマンドに `--execute` を付けます。
+構築後のGateway・Portal更新は上表の入口を使います。計画時に保存済みの基盤記録を利用できます。通常の反映では `--execute` を付け、対象環境の入力と稼働中の基盤を照合します。APIM の更新対象は[今回の資材と Azure 上の定義の差分](apim.md#apiポリシー購読を変更する)で決まります。
 
-従来の基盤でモデルも配備した環境では、Foundry の個別配備記録を作るまで従来の `state/latest.json` にあるモデル一覧を参照できます。個別配備へ移行するときは、Foundry の計画で既存配備の扱いと増枠を確認して反映し、その記録で Gateway と Portal を更新します。
+従来の基盤でモデルも配備した環境では、計画時に `state/latest.json` のモデル一覧を参照できます。通常の計画では基盤記録や Foundry の配備一覧が不足する場合に Azure へ照会します。記録の破損や環境の不一致で停止した場合は、保存先と対象を確認してください。通常の反映では Gateway と Portal が現物の配備一覧を照合します。
 
 アプリ配備の入口 `deploy_gateway.py` と `deploy_portal.py` で `--deployment-name` を明示すると、計画時も指定した成功済み基盤配備の出力をAzureから読み取ります。この指定はアプリ配備に使います。
 
@@ -80,14 +80,20 @@ python3 scripts/deployment/lifecycle.py capacity --config "$DEPLOY_PARAMS_FILE"
 ## アプリ配備の途中で失敗した場合
 
 1. 終了した工程・終了コード・配備記録と、現在のAzure上の状態を確認する。
-2. 同じparamsと`.local/<environment>/state/latest.json`を保持して原因を修正する。SQLやイメージ構築の失敗を飛ばさない。
+2. 同じ環境の params と手元にある配備記録を保持して原因を修正する。SQLやイメージ構築の失敗を飛ばさない。
 3. Gatewayで停止した場合はGatewayを再試行し、その成功後にPortalを実行する。Portalで停止した場合はPortalの専用コマンドから再開できる。
 4. アプリの稼働・公開ヘルス・イメージdigestと、変更対象の業務動作を確認して記録する。
 
-同じAPI範囲を更新する途中でAPIMのARM配備が `Failed` になり、`state/gateway-api-closed-stage.json` がある場合は、原因を解消して次のコマンドを使います。同じコード・params・基盤の配備記録と、前回成功時の `state/gateway-api-source.json` が必要です。APIM上のポリシー、ルーティング、Productの現物を照合し、Bearer対象のProductが閉じたままであることを確認してから、API配備とGatewayのWAF設定を再開します。
+**APIM の通常更新が止まった場合**
+
+Azure の処理が終了したことを確認し、`state/gateway-api-changes.json` にある変更予定と実際の API・ポリシー・製品への所属を照合します。競合した管理者の変更や共有先があれば、所有者と今回の入力を確認します。原因を解消したら通常コマンドを再実行します。適用済みの変更は保持され、今回の資材との残りの差分を再計算します。通常更新では前回の `state/gateway-api-source.json` の欠落や内容の不一致だけで停止しません。作成済みファイルの保存先と権限は確認します。
+
+**以前に中断した閉鎖配備を再開する場合**
+
+同じ API 範囲の ARM 配備が `Failed` になり、その配備の `state/gateway-api-closed-stage.json` が残っている場合に限り、次のコマンドを使います。中断時のコード・params・基盤の配備記録と、前回成功時の `state/gateway-api-source.json` が必要です。Azure の配備履歴・テンプレート・APIM のポリシー・ルーティング・製品を照合し、社員向け製品の所属が空のままであることを確認してから、API 配備と Gateway の WAF 設定を再開します。
 
 ```sh
 python3 -B scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute --resume-closed-stage
 ```
 
-初回配備でAPIMの子資源が部分的に作成された場合や、製品の関連付け・ポリシーに照合できない変更がある場合は、自動再開を停止します。Azure側の配備操作とローカルの保護記録を照合して復旧範囲を確認します。
+初回配備で APIM の子資源が部分的に作成された場合や、閉鎖配備の記録と現物を照合できない場合は、自動再開を停止します。開始記録を作り直したり、別の環境の記録を使ったりせず、Azure 側の操作と保護記録から復旧範囲を確認します。反映後は [第17章](../setup/17-verify-deployment.md) に従い、対象経路の通信・認証・監査を確認します。

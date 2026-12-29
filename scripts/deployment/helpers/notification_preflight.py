@@ -130,7 +130,7 @@ def verify(config, transport):
             return
         if phase == "live":
             _verify_outbox(config, transport, required=bool(jobs))
-        assets = cleanup._notification_mail(config, transport)
+        assets = cleanup._notification_mail(config, transport, require_history=False)
         linked = any("/communicationservices/" in path.casefold() for path in assets)
         if phase == "prepare":
             _require(not linked, "Do not reset a linked domain to preparation")

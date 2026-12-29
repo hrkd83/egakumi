@@ -24,9 +24,23 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。
 
-基底モデルが `model-router` の場合、配備名にかかわらず、Codex の既定と選択肢を `medium` にします。`none` を受け付けない転送先があるためです。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では Responses の `reasoning.effort` を指定できます。選択肢を絞るのはこのカタログの互換性対策です。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。更新には Broker の新版の配備が必要です。一覧の再同期だけでは生成処理は変わりません。
+基底モデルが `model-router` の場合、配備名にかかわらず、Codex の推論レベルを `low`、`medium`（既定）、`high`、`xhigh`、`max` から選べます。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
 
-上記以外はテキスト入力の基本設定を使います。全候補で `service_tiers` と `additional_speed_tiers` は空、`prefer_websockets` は false です。更新時には [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。
+### 高速モードの判定
+
+一覧の同期時に OpenAI 配備の `sku` とアカウントの `location` を組で Broker に渡します。この 2 項目は Portal と Codex に公開しません。Broker は [Foundry の Priority processing 対応表](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing#priority-processing-availability-by-deployment-type)と [Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)の両方で確認できた次の配備に限り、高速モードを提示します。
+
+| 基底モデル | 版 | 対象の配備 |
+|---|---|---|
+| `gpt-6-sol` | `2026-09-22` | Global Standard、米国 Data Zone Standard |
+| `gpt-5.6-sol`、`gpt-5.6-terra` | `2026-07-09` | Global Standard |
+| `gpt-5.5` | `2026-04-24` | Global Standard、米国 Data Zone Standard |
+
+各行で対応リージョンも照合します。これらの版は推論レベルの既定を `medium` とし、`low` から `xhigh` まで、GPT-6 と GPT-5.6 は `max` まで選べます。ほかの未確認の基底モデルにはテキスト入力の基本設定を使います。
+
+高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null、`prefer_websockets` は false です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
+
+旧版からの更新では、先に新しい Broker を配備し、その後で一覧を再同期します。旧版の Broker は追加の配備属性を受け付けません。Gateway の配備で新版と最新の一覧を同時に反映した場合は、追加の同期は不要です。[Codex での確認手順](../../docs/tips/codex-gateway-oauth.md#gatewayからresponses対応のモデル一覧を取得する場合)
 
 ## PIIの検査記録
 

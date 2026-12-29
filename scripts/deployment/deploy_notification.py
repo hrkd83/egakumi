@@ -53,11 +53,11 @@ class _ImageImportError(OperationError):
 
 
 def _foundation(ctx):
-    """第05章の完了記録と照合した入力だけを使う。外部のIDやテンプレートは受け取らない。"""
+    """第05章の基盤と現在の構築入力を照合する。外部のIDやテンプレートは受け取らない。"""
     config, state = ctx.config, ctx.state
     outputs = state["outputs"]
     plan = outputs.get("notificationPlan")
-    if not plan or not outputs.get("gateway") or outputs.get("ingressSecrets", {}).get("enabled") is not True:
+    if not plan or not outputs.get("gateway"):
         raise _FoundationRequired("Complete the foundation including the notification network")
     stem = config["resourceStem"]
     monitor, svc, nw = (cleanup._rg_id(config, k) for k in ("monitor", "svc", "nw"))
@@ -143,47 +143,25 @@ def _template(source, params):
     return template
 
 
-def _requires_live_verification(history, params):
-    if history is None:
-        return False
-    saved = history["parameters"]
-    targets = saved["targets"].get("value")
-    _require(isinstance(targets, dict), "Check saved notification targets")
-    return (saved["registryName"].get("value") != params["registryName"]
-            or any(targets.get(key) != params["targets"].get(key)
-                   for key in ("payloadIndexEnvironment", "payloadIndexJobName")))
+def _image_timestamp(history, plan, jobs):
+    """旧記録は同じ ACR で同じ版が稼働するときだけ、取り込みの省略に使う。"""
+    if not history or history["provisioningState"] != "Succeeded":
+        return None
+    try:
+        saved = history["parameters"]
+        if any(saved[k]["value"] != plan[k] for k in ("registryName", "registryServer")):
+            return None
+        notification_preflight.deployed("live", jobs, stem=plan["stem"], digest=notification_image.IMAGE_DIGEST)
+        stamp = history["timestamp"]
+        if isinstance(stamp, str) and datetime.fromisoformat(stamp.replace("Z", "+00:00")).tzinfo is not None:
+            return stamp
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
-def _check_previous_targets(ctx, props, params):
-    """過去の成功記録でも所属、配備先、監視対象の種類が異なる場合は引き継がない。"""
-    saved = props["parameters"]
-    registry = saved["registryName"].get("value")
-    targets = saved["targets"].get("value")
-    _require(props["provisioningState"] == "Succeeded"
-             and isinstance(registry, str) and re.fullmatch("[a-z0-9]{5,50}", registry)
-             and saved["registryServer"].get("value") == registry + ".azurecr.io"
-             and all(saved[k].get("value") == params[k] for k in ("tags", "profile", "location"))
-             and isinstance(targets, dict) and targets.keys() == params["targets"].keys(),
-             "Unknown notification deployment parameters")
-    monitor = cleanup._rg_id(ctx.config, "monitor") + "/providers/"
-    providers = {"workspace": "Microsoft.OperationalInsights/workspaces/",
-                 "payloadEventHub": "Microsoft.EventHub/namespaces/"}
-    for key, value in targets.items():
-        if key in providers:
-            prefix = re.escape(monitor + providers[key])
-            _require(isinstance(value, str) and re.fullmatch(prefix + "[a-zA-Z0-9-]+", value, re.IGNORECASE),
-                     "Unexpected notification monitoring scope")
-        elif key == "payloadIndexEnvironment":
-            # 同じ基盤の同名環境に限り、現物の監視先と配信リンクの確認に進める。
-            suffix = "/providers/Microsoft.App/managedEnvironments/cae-" + ctx.config["resourceStem"] + "-audit-index"
-            _require(any(value == cleanup._rg_id(ctx.config, group) + suffix for group in GROUPS),
-                     "Unexpected audit index environment")
-        else:
-            _require(value == params["targets"][key], "Unexpected notification target")
-
-
-def _deployment(ctx, key, params):
-    """同名の増分配備を上書きする前に、所属・状態・対象環境を照合する。"""
+def _deployment(ctx, key):
+    """同名配備の状態と今回の操作を識別する。過去のテンプレート入力には依存しない。"""
     layer = "nw" if key == "acs" else "monitor"
     name = ctx.config["resourceStem"] + "-notification-" + key
     path = cleanup._rg_id(ctx.config, layer) + "/providers/Microsoft.Resources/deployments/" + name
@@ -193,29 +171,18 @@ def _deployment(ctx, key, params):
     _require(response["statusCode"] == 200, "Cannot read the existing deployment")
     item = response["body"]
     props = item["properties"]
-    saved = props.get("parameters", {})
-    keys = ("stem", "monitoringGroup", "firewallPolicyName", "mailPrefix") if key == "acs" else (
-        "stem", "serviceGroupName", "networkGroupName", "senderSubnetId", "environmentId",
-        "storageAccountName")
     _require(cleanup._same(item["id"], path)
              and isinstance(props.get("correlationId"), str) and props["correlationId"].strip()
-             and props["mode"] == "Incremental" and set(saved) == set(params)
-             and all(saved[k].get("value") == params[k] for k in keys)
              and props["provisioningState"] in (*PENDING, "Failed", "Canceled", "Succeeded"),
              "Unknown notification deployment")
-    if key == "workloads":
-        if _requires_live_verification(props, params):
-            _check_previous_targets(ctx, props, params)
-        else:
-            _require(saved["registryServer"].get("value") == params["registryServer"], "Unexpected registry server")
     return path, props
 
 
-def _deploy(ctx, key, params, template, verified=None):
-    path, before = _deployment(ctx, key, params)
+def _deploy(ctx, key, params, template, verified):
+    path, before = _deployment(ctx, key)
     _require(not before or before["provisioningState"] not in PENDING, "Deployment in progress")
-    if key == "workloads" and (verified is not None or _requires_live_verification(before, params)):
-        _require(before == verified, "Recheck notification deployment and live jobs before updating")
+    _require((before or {}).get("correlationId") == (verified or {}).get("correlationId"),
+             "Recheck notification deployment and live jobs before updating")
     body = {"properties": {"mode": "Incremental", "template": template,
                            "parameters": {k: {"value": v} for k, v in params.items()}}}
     reply = ctx.request("PUT", path, DEPLOYMENT_API, body=body)
@@ -226,24 +193,27 @@ def _deploy(ctx, key, params, template, verified=None):
         delay = poll_delay(reply)
         _require(delay < deadline - time.monotonic(), "Check pending deployment before retry")
         time.sleep(delay)
-        _, actual = _deployment(ctx, key, params)
+        _, actual = _deployment(ctx, key)
         if actual is None or (before and actual["correlationId"] == before["correlationId"]):
             continue
         _require(not accepted or actual["correlationId"] == accepted, "Deployment changed while waiting")
-        _require(key != "workloads" or not _requires_live_verification(actual, params),
-                 "Verify the deployed registry and audit index")
         if actual["provisioningState"] == "Succeeded":
+            saved = actual.get("parameters") or {}
+            _require(actual.get("mode") == "Incremental" and set(saved) == set(params)
+                     and all(saved[k].get("value") == value for k, value in params.items()
+                             if k not in ("settings", "contact")),
+                     "Verify the submitted notification deployment")
             return
         _require(actual["provisioningState"] in PENDING, "Check the failed deployment before retry")
         reply = {}
 
 
-def _verify_live_jobs(ctx, jobs, identities):
-    """履歴を補う現物検査。定期ジョブの固定版、実行ID、監視先、送信側のリンク先を照合する。"""
+def _verify_live_jobs(ctx, jobs, identities, *, deployed):
+    """既存ジョブの配備元、実行ID、監視先、送信側のリンク先を照合する。版の更新を許可する。"""
     cfg = ctx.config
     plan = _foundation(ctx)
     targets = plan["targets"]
-    notification_preflight.deployed("live", jobs, stem=plan["stem"], digest=notification_image.IMAGE_DIGEST)
+    notification_preflight.check_transition("live", jobs, stem=plan["stem"])
     registry = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.ContainerRegistry/registries/"
                 + plan["registryName"])
     _require(cleanup._same(ctx.state["outputs"]["certificateBootstrap"].get("registryId"), registry),
@@ -253,21 +223,30 @@ def _verify_live_jobs(ctx, jobs, identities):
         monitor = key == "notify"
         pull = cleanup._notification_identity(cfg, "notify-pull" if monitor else "mail-pull")
         entries = job["configuration"].get("registries")
+        image = job["template"]["containers"][0].get("image")
         _require(isinstance(entries, list) and len(entries) == 1
                  and entries[0].get("server") == plan["registryServer"]
+                 and isinstance(image, str)
+                 and re.fullmatch(re.escape(plan["registryServer"]) + "/notification-worker@sha256:[0-9a-f]{64}", image)
                  and cleanup._same(entries[0].get("identity"), pull)
                  and not entries[0].get("username") and not entries[0].get("passwordSecretRef"),
                  "Verify the active notification registry")
         env = {item["name"]: item.get("value") for item in job["template"]["containers"][0]["env"]}
         client = identities["notify" if monitor else "notify-send"].get("clientId")
         _require(client and env.get("AZURE_CLIENT_ID") == client
-                 and env.get("NOTIFICATION_PROFILE") == plan["profile"], "Verify the active notification identity")
+                 and (not deployed or env.get("NOTIFICATION_PROFILE") == plan["profile"]),
+                 "Verify the active notification identity")
         if monitor:
+            current_targets = json.loads(env["NOTIFICATION_TARGETS"])
+            # 更新前は稼働中の資源スコープを確認し、公開ホストや SKU の切替を妨げない。
+            if not deployed:
+                for field in ("gatewayPublicHost", "portalPublicHost", "apimPremium"):
+                    current_targets[field] = targets[field]
             _require(env.get("NOTIFICATION_WORKSPACE_ID") == targets["workspace"]
                      and env.get("NOTIFICATION_SUBSCRIPTION_ID") == cfg["subscriptionId"]
                      and env.get("NOTIFICATION_RESOURCE_GROUP") == cfg["resourceGroupNames"]["monitor"]
                      and env.get("NOTIFICATION_STEM") == plan["stem"]
-                     and json.loads(env["NOTIFICATION_TARGETS"]) == targets, "Verify the active notification targets")
+                     and current_targets == targets, "Verify the active notification targets")
         else:
             links = json.loads(env["NOTIFICATION_PORTAL_RESOURCES"])
             _require(links.get("workspace") == targets["workspace"]
@@ -278,17 +257,15 @@ def _verify_live_jobs(ctx, jobs, identities):
                      and env.get("NOTIFICATION_ENVIRONMENT_NAME") == cfg["environmentName"]
                      and env.get("NOTIFICATION_DOMAIN") == cfg["monitoring"]["notificationSettings"]["domainName"],
                      "Verify the active notification delivery settings")
-    notification_alerts.verify_health(ctx)
 
 
 def _verify_live_outbox(ctx, container, existing, identities, iam):
-    """増分配備の履歴だけでは所有を確定できない場合は、保存先と2つの専用割当を必須とする。"""
+    """既存の保存先と2つの専用割当を、実際の権限で照合する。"""
     cfg = ctx.config
     svc = cleanup._rg_id(cfg, "svc")
     account = container.split("/blobServices/")[0]
     kind = "Microsoft.Storage/storageAccounts"
     _require(len(identities) == 4 and existing and cleanup._same(existing.get("type"), kind + "/blobServices/containers")
-             and existing["properties"].get("metadata") == {"delivery": "live"}
              and cleanup._same(ctx.state["outputs"]["certificateBootstrap"].get("storageAccountId"), account),
              "Verify the live outbox and its identities")
     storage = ctx.verify_resource(account, cleanup.API["storage"], kind)
@@ -301,7 +278,8 @@ def _verify_live_outbox(ctx, container, existing, identities, iam):
     _require(role in definitions, "Confirm the dedicated outbox role")
     definition = cleanup._notification_read(ctx.transport, role, "authorization")
     actions = cleanup._notification_roles(cfg, None)["outbox"][2]
-    _require(definition and definition["properties"]["permissions"][0].get("actions") == actions,
+    legacy = not existing["properties"].get("metadata")
+    _require(definition and (legacy or definition["properties"]["permissions"][0].get("actions") == actions),
              "Confirm delivery control access")
     principals = [identities[key].get("principalId") for key in ("notify", "notify-send")]
     assignments = container + "/providers/Microsoft.Authorization/roleAssignments/"
@@ -310,7 +288,7 @@ def _verify_live_outbox(ctx, container, existing, identities, iam):
              "Verify both outbox grants")
 
 
-def _guard_existing(ctx, phase, assets, jobs=None, history=None):
+def _guard_existing(ctx, phase, assets, jobs=None, *, deployed=False):
     """同名の手動作成資源に、配備から新しい権限や通知先を設定しない。"""
     cfg, stem = ctx.config, ctx.config["resourceStem"]
     kind = "Microsoft.ManagedIdentity/userAssignedIdentities"
@@ -322,10 +300,10 @@ def _guard_existing(ctx, phase, assets, jobs=None, history=None):
             identities[name] = cleanup._notification_properties(cfg, path, kind, cfg["location"], obj, module="id")
     iam = cleanup._notification_iam(cfg, ctx.transport, assets)
     if phase == "live":
-        check_live = _requires_live_verification(history, ctx.state["outputs"]["notificationPlan"])
         container = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.Storage/storageAccounts/st"
                      + stem.replace("-", "") + "cert/blobServices/default/containers/notification-outbox")
         existing = cleanup._notification_read(ctx.transport, container, "storage")
+        _require(existing is not None or not jobs and not deployed, "Check the outbox used by notification jobs")
         if existing is not None:
             _require(cleanup._same(existing.get("id"), container)
                      and existing["properties"].get("publicAccess") == "None"
@@ -333,21 +311,8 @@ def _guard_existing(ctx, phase, assets, jobs=None, history=None):
                      and not existing["properties"].get("hasImmutabilityPolicy")
                      and not existing["properties"].get("hasLegalHold"),
                      "Check the notification outbox before reusing it")
-            delivery = (cleanup._rg_id(cfg, "svc") + "/providers/Microsoft.Resources/deployments/"
-                        + stem + "-notification-outbox")
-            response = ctx.request("GET", delivery, DEPLOYMENT_API)
-            if response["statusCode"] == 404:
-                check_live = True
-            else:
-                record = response.get("body") or {}
-                _require(response["statusCode"] == 200 and cleanup._same(record.get("id"), delivery)
-                         and record["properties"].get("provisioningState") == "Succeeded"
-                         and any(cleanup._same(r.get("id"), container)
-                                 for r in record["properties"].get("outputResources", [])),
-                         "Unverified outbox deployment")
-        if check_live:
             _verify_live_outbox(ctx, container, existing, identities, iam)
-            _verify_live_jobs(ctx, jobs or {}, identities)
+            _verify_live_jobs(ctx, jobs or {}, identities, deployed=deployed)
 
 
 def _check_executions(ctx, jobs):
@@ -410,9 +375,9 @@ def _runtime(ctx, args, stage):
     jobs, assets = notification_preflight.verify(ctx.config, ctx.transport)
     _check_executions(ctx, jobs)
     key = "workloads"
-    _, history = _deployment(ctx, key, params)
+    _, history = _deployment(ctx, key)
     _require(not history or history["provisioningState"] not in PENDING, "Deployment is pending")
-    _guard_existing(ctx, stage, assets, jobs, history)
+    _guard_existing(ctx, stage, assets, jobs)
     health_routes = notification_alerts.guard_health_rules(ctx)
     prepared = notification_alerts.plan(ctx)
     counts = notification_alerts.summary(prepared)
@@ -421,31 +386,24 @@ def _runtime(ctx, args, stage):
     hold = delivery != "live" or bool(counts["changes"] or health_routes)
     params["settings"] = {**params["settings"], "holdDelivery": hold}
     firewall = notification_network.plan(ctx, foundation, assets, initial=not jobs)
-    modules = [(key, params, _template(RUNTIME, params))]
+    modules = [(key, params, _template(RUNTIME, params), history)]
     if firewall:
-        _, previous = _deployment(ctx, "acs", firewall)
+        _, previous = _deployment(ctx, "acs")
         _require(not previous or previous["provisioningState"] not in PENDING, "Deployment is pending")
-        modules.insert(0, ("acs", firewall, _template(FIREWALL, firewall)))
-    deployed_at = None
-    if history and history["provisioningState"] == "Succeeded" and not _requires_live_verification(history, params):
-        try:
-            notification_preflight.deployed(stage, jobs, stem=foundation["stem"], digest=notification_image.IMAGE_DIGEST)
-        except notification_preflight.NotificationConflict:
-            pass  # 版の更新時やジョブが不足している場合は取り込み記録で判断する。
-        else:
-            deployed_at = history.get("timestamp")
+        modules.insert(0, ("acs", firewall, _template(FIREWALL, firewall), previous))
+    deployed_at = _image_timestamp(history, foundation, jobs)
     try:
         image_action = notification_image.ensure(ctx, execute=args.execute, deployed_at=deployed_at)
     except (Exception, KeyboardInterrupt):
         raise _ImageImportError("Check the registry before retry") from None
     if args.execute:
-        for suffix, inputs, template in modules:
+        for suffix, inputs, template, verified in modules:
             if suffix == key:
                 if jobs:
                     _check_executions(ctx, jobs)
                 _require(notification_alerts.guard_health_rules(ctx) == health_routes,
                          "Recheck the existing health alert routes")
-            _deploy(ctx, suffix, inputs, template, history if suffix == key else None)
+            _deploy(ctx, suffix, inputs, template, verified)
             if suffix == "acs":
                 _require(notification_network.plan(ctx, foundation, assets, initial=not jobs) is None,
                          "Confirm the dedicated ACS rule before granting permissions")
@@ -453,6 +411,7 @@ def _runtime(ctx, args, stage):
         jobs, current = notification_preflight.verify(ctx.config, ctx.transport)
         _require(assets == current, "Check the communication service after deployment")
         notification_preflight.deployed(stage, jobs, stem=foundation["stem"], digest=params["settings"]["imageDigest"])
+        _guard_existing(ctx, stage, current, jobs, deployed=True)
         _require(notification_network.plan(ctx, foundation, current) is None, "Check the delivery network")
         _require(_delivery_gate(ctx) == ("paused" if hold else "live"), "Unexpected delivery state")
         _wait_healthy(ctx, started)
@@ -470,11 +429,11 @@ def _runtime(ctx, args, stage):
 
 
 def _run(args):
-    initial = OperationContext.load(args.config, runtime_root=args.runtime_root)
+    initial = OperationContext.for_deployment(args.config, runtime_root=args.runtime_root)
     with initial.locked():
-        ctx = OperationContext.load(args.config, runtime_root=args.runtime_root)
-        _require((ctx.config_path, ctx.workspace, ctx.config, ctx.state) ==
-                 (initial.config_path, initial.workspace, initial.config, initial.state), "Deployment selection changed")
+        ctx = OperationContext.for_deployment(args.config, runtime_root=args.runtime_root, component="notification")
+        _require((ctx.config_path, ctx.workspace, ctx.config) ==
+                 (initial.config_path, initial.workspace, initial.config), "Deployment selection changed")
         stage = ctx.config["monitoring"]["notificationSettings"]["phase"]
         _require(stage == "live", "Select live for notification deployment")
         # 通信を初期化し、所属する監視RGとワークスペースを確認する。

@@ -232,38 +232,19 @@ class NotificationDeploymentTests(unittest.TestCase):
             with self.assertRaises(deploy.OperationError):
                 deploy._delivery_gate(self.ctx, release=release)
 
-    def test_outbox_reuse_requires_its_own_service_group_deployment_and_private_container(self):
-        service = deploy.cleanup._rg_id(self.ctx.config, "svc")
-        container = (service + "/providers/Microsoft.Storage/storageAccounts/sttestegakumicert"
-                     + "/blobServices/default/containers/notification-outbox")
-        deployment = service + "/providers/Microsoft.Resources/deployments/" + STEM + "-notification-outbox"
-        resources = {
-            container: {"id": container, "properties": {"publicAccess": "None", "metadata": {"delivery": "live"}}},
-            deployment: {"id": deployment, "properties": {"provisioningState": "Succeeded",
-                                                          "outputResources": [{"id": container}]}},
-        }
-
-        def read(transport, path, kind):
-            if kind == "identity":
-                return None
-            return resources[path]
-
-        self.ctx.request.return_value = {"statusCode": 200, "body": resources[deployment]}
-        with patch.object(deploy.cleanup, "_notification_read", side_effect=read), \
-                patch.object(deploy.cleanup, "_notification_iam"):
-            deploy._guard_existing(self.ctx, "live", [])
-            self.ctx.request.assert_called_once_with("GET", deployment, deploy.DEPLOYMENT_API)
-            for state in ("Running", "Failed", "Canceled", "Unknown"):
-                with self.subTest(state=state), patch.dict(resources[deployment]["properties"], provisioningState=state), \
-                        self.assertRaises(deploy.OperationError):
-                    deploy._guard_existing(self.ctx, "live", [])
-            for key in ("hasImmutabilityPolicy", "hasLegalHold"):
-                with self.subTest(key=key), patch.dict(resources[container]["properties"], {key: True}), \
-                        self.assertRaises(deploy.OperationError):
-                    deploy._guard_existing(self.ctx, "live", [])
-            resources[deployment]["properties"]["outputResources"] = [{"id": container + "-other"}]
-            with self.assertRaises(deploy.OperationError):
-                deploy._guard_existing(self.ctx, "live", [])
+    def test_outbox_requires_verified_private_storage_even_with_successful_deployment_history(self):
+        jobs, container, _ = self.live_outbox()
+        properties = self.ctx.transport.resources[container]["properties"]
+        delivery = (deploy.cleanup._rg_id(self.ctx.config, "svc") + "/providers/Microsoft.Resources/deployments/"
+                    + STEM + "-notification-outbox")
+        self.ctx.request.return_value = {"statusCode": 200, "body": {"id": delivery, "properties": {
+            "provisioningState": "Succeeded", "outputResources": [{"id": container}]}}}
+        deploy._guard_existing(self.ctx, "live", [], jobs)
+        for key, value in (("hasImmutabilityPolicy", True), ("hasLegalHold", True),
+                           ("metadata", {"unknown": "value"}), ("publicAccess", "Blob")):
+            with self.subTest(key=key), patch.dict(properties, {key: value}), self.assertRaises(deploy.OperationError):
+                deploy._guard_existing(self.ctx, "live", [], jobs)
+        self.ctx.request.assert_not_called()
 
     def test_active_or_unrecognized_execution_blocks_queue_change(self):
         def history(transport, scope, kind):
@@ -310,13 +291,13 @@ class NotificationDeploymentTests(unittest.TestCase):
 
     def test_unknown_foreign_or_pending_deployment_is_never_overwritten(self):
         foreign = self.record("Succeeded")
-        foreign["body"]["properties"]["parameters"]["senderSubnetId"]["value"] = "unowned"
+        foreign["body"]["id"] += "-other"
         for reply in (foreign, self.record("Updating"), self.record("Unknown"), self.record("Succeeded", None),
-                      self.record("Failed", mode="Complete"), {"statusCode": 403}):
+                      {"statusCode": 403}):
             self.ctx.request.reset_mock()
             self.ctx.request.return_value = reply
             with self.assertRaises(deploy.OperationError):
-                deploy._deploy(self.ctx, "workloads", self.inputs, {})
+                deploy._deploy(self.ctx, "workloads", self.inputs, {}, None)
             self.ctx.request.assert_called_once()
 
     def earlier_registry(self, state="Succeeded"):
@@ -416,41 +397,34 @@ class NotificationDeploymentTests(unittest.TestCase):
                 deploy._foundation(self.ctx)
         self.ctx.request.assert_not_called()
 
-    def test_index_history_must_belong_to_same_foundation_and_same_job(self):
-        previous = self.enable_payload_audit()
-        for changed in (False, True):
-            reply = self.earlier_registry() if changed else deepcopy(self.record("Succeeded"))
-            saved = reply["body"]["properties"]["parameters"]["targets"]["value"]
-            saved["payloadIndexEnvironment"] = previous
-            self.ctx.request.return_value = reply
-            _, history = deploy._deployment(self.ctx, "workloads", self.inputs)
-            self.assertTrue(deploy._requires_live_verification(history, self.inputs))
-            for invalid in (previous.replace("<AZURE_SUBSCRIPTION_ID>", "<OTHER_SUBSCRIPTION_ID>"),
-                            previous.replace("-svc/", "-other/"), previous.replace("managedEnvironments", "jobs"),
-                            previous + "-other"):
-                with (self.subTest(changed=changed, scope=invalid), patch.dict(saved, {"payloadIndexEnvironment": invalid}),
-                      self.assertRaises(deploy.OperationError)):
-                    deploy._deployment(self.ctx, "workloads", self.inputs)
-            with patch.dict(saved, {"payloadIndexJobName": "other"}), self.assertRaises(deploy.OperationError):
-                deploy._deployment(self.ctx, "workloads", self.inputs)
-            with self.assertRaises(deploy.OperationError):
-                deploy._deploy(self.ctx, "workloads", self.inputs, {})
-        self.assertTrue(all(c.args[0] == "GET" for c in self.ctx.request.call_args_list))
+    def test_previous_parameters_are_not_the_source_of_authority_for_normal_deployment(self):
+        self.enable_payload_audit()
+        for status in ("Succeeded", "Failed", "Canceled"):
+            for params in (None, {}, {"targets": {"value": {"workspace": "/another/scope"}}}):
+                old = self.record(status, "old", parameters=params)
+                before = old["body"]["properties"]
+                self.ctx.request.reset_mock()
+                self.ctx.request.side_effect = [old, self.record("Accepted"), self.record("Succeeded")]
+                with self.subTest(status=status, params=params), patch.object(deploy.time, "sleep"):
+                    self.assertIsNone(deploy._image_timestamp(before, self.plan, active()))
+                    deploy._deploy(self.ctx, "workloads", self.inputs, {}, before)
+                    self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], ["GET", "PUT", "GET"])
+                    sent = self.ctx.request.call_args_list[1].kwargs["body"]["properties"]["parameters"]
+                    self.assertEqual(sent["targets"]["value"], self.plan["targets"])
 
-    def test_changed_index_group_requires_current_jobs_even_with_successful_outbox_history(self):
+    def test_invalid_prior_timestamps_do_not_prevent_a_fresh_import(self):
+        for stamp in (None, "old", "2025-01-01", {}):
+            history = self.record("Succeeded", timestamp=stamp)["body"]["properties"]
+            with self.subTest(stamp=stamp):
+                self.assertIsNone(deploy._image_timestamp(history, self.plan, active()))
+
+    def test_current_jobs_must_use_the_owned_targets_regardless_of_previous_records(self):
         previous = self.enable_payload_audit()
-        history = deepcopy(self.record("Succeeded")["body"]["properties"])
-        history["parameters"]["targets"]["value"]["payloadIndexEnvironment"] = previous
-        delivery = (deploy.cleanup._rg_id(self.ctx.config, "svc") + "/providers/Microsoft.Resources/deployments/"
-                    + STEM + "-notification-outbox")
         for case in ("valid", "notify", "mail", "watch"):
-            jobs, container, _ = self.live_outbox()
-            self.ctx.request.return_value = {"statusCode": 200, "body": {
-                "id": delivery, "properties": {"provisioningState": "Succeeded", "outputResources": [{"id": container}]}}}
-            with self.subTest(case=case), patch.object(deploy.notification_alerts, "verify_health") as health:
+            jobs, _, _ = self.live_outbox()
+            with self.subTest(case=case):
                 if case == "valid":
-                    deploy._guard_existing(self.ctx, "live", [], jobs, history)
-                    health.assert_called_once_with(self.ctx)
+                    deploy._guard_existing(self.ctx, "live", [], jobs)
                 else:
                     env = jobs[case]["template"]["containers"][0]["env"]
                     name = "NOTIFICATION_TARGETS" if case == "notify" else "NOTIFICATION_PORTAL_RESOURCES"
@@ -458,19 +432,31 @@ class NotificationDeploymentTests(unittest.TestCase):
                     change = {"payloadIndexEnvironment": previous} if case == "notify" else {"payloadIndexJobName": "other"}
                     entry["value"] = json.dumps({**json.loads(entry["value"]), **change})
                     with self.assertRaises(deploy.OperationError):
-                        deploy._guard_existing(self.ctx, "live", [], jobs, history)
-                    health.assert_not_called()
+                        deploy._guard_existing(self.ctx, "live", [], jobs)
+                self.assertEqual(self.ctx.transport.mutations(), [])
+
+    def test_existing_profile_or_host_can_change_but_post_deploy_must_read_back_current_settings(self):
+        for case in ("profile", "host"):
+            jobs, _, _ = self.live_outbox()
+            env = jobs["notify"]["template"]["containers"][0]["env"]
+            if case == "profile":
+                next(item for item in env if item["name"] == "NOTIFICATION_PROFILE")["value"] = "stg"
+            else:
+                entry = next(item for item in env if item["name"] == "NOTIFICATION_TARGETS")
+                entry["value"] = json.dumps({**json.loads(entry["value"]), "gatewayPublicHost": "old.example.com"})
+            with self.subTest(case=case):
+                deploy._guard_existing(self.ctx, "live", [], jobs)
+                with self.assertRaises(deploy.OperationError):
+                    deploy._guard_existing(self.ctx, "live", [], jobs, deployed=True)
                 self.assertEqual(self.ctx.transport.mutations(), [])
 
     def test_plan_reuses_only_verified_live_jobs_and_does_not_date_the_new_registry_from_history(self):
         self.enable_payload_audit()
         jobs, container, _ = self.live_outbox()
         history = self.earlier_registry()
-        self.ctx.request.side_effect = [history, {"statusCode": 404},
-                                        {"statusCode": 200, "body": self.ctx.transport.resources[container]}]
+        self.ctx.request.side_effect = [history, {"statusCode": 200, "body": self.ctx.transport.resources[container]}]
         with (patch.object(deploy, "_check_executions"), patch.object(deploy, "_template"),
               patch.object(deploy.notification_preflight, "verify", return_value=(jobs, [])),
-              patch.object(deploy.notification_alerts, "verify_health") as health,
               patch.object(deploy.notification_alerts, "guard_health_rules", return_value=0),
               patch.object(deploy.notification_alerts, "plan", return_value=[]),
               patch.object(deploy.notification_alerts, "summary", return_value={"changes": 0}),
@@ -479,13 +465,12 @@ class NotificationDeploymentTests(unittest.TestCase):
             plan = deploy._runtime(self.ctx, SimpleNamespace(execute=False), "live")
         self.assertEqual(plan["delivery"], "live")
         ensure.assert_called_once_with(self.ctx, execute=False, deployed_at=None)
-        health.assert_called_once_with(self.ctx)
         self.assertEqual(self.ctx.transport.mutations(), [])
-        self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], ["GET", "GET", "GET"])
+        self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], ["GET", "GET"])
 
     def test_missing_outbox_history_requires_live_private_delivery_and_both_dedicated_grants(self):
         for case in ("live", "missing", "foreign", "read", "paused", "owner", "public", "image", "job", "identity",
-                     "registry", "targets", "queue", "health", "forbidden", "empty"):
+                     "registry", "targets", "queue", "upgrade", "legacy"):
             jobs, container, role = self.live_outbox()
             resources = self.ctx.transport.resources
             grant = next(key for key in resources if "/roleAssignments/" in key)
@@ -500,6 +485,11 @@ class NotificationDeploymentTests(unittest.TestCase):
                 resources[role]["properties"]["permissions"][0]["actions"] = []
             if case == "paused":
                 resources[container]["properties"]["metadata"]["delivery"] = "paused"
+            if case == "legacy":
+                resources[container]["properties"].pop("metadata")
+                resources[role]["properties"]["permissions"][0]["actions"] = []
+            if case == "upgrade":
+                app["image"] = self.plan["registryServer"] + "/notification-worker@sha256:" + "1" * 64
             if case == "owner":
                 storage["tags"]["module"] = "other"
             if case == "public":
@@ -507,7 +497,7 @@ class NotificationDeploymentTests(unittest.TestCase):
             if case == "image":
                 app["image"] = "example.invalid/notification-worker@" + DIGEST
             if case == "job":
-                del jobs["watch"]
+                jobs["watch"]["configuration"]["triggerType"] = "Manual"
             if case == "identity":
                 job_config["registries"][0]["identity"] = deploy.cleanup._notification_identity(self.ctx.config, "notify-pull")
             if case == "registry":
@@ -515,11 +505,8 @@ class NotificationDeploymentTests(unittest.TestCase):
             if case in ("targets", "queue"):
                 name = "NOTIFICATION_PORTAL_RESOURCES" if case == "targets" else "NOTIFICATION_OUTBOX_URL"
                 next(entry for entry in app["env"] if entry["name"] == name)["value"] = "{}"
-            status = {"forbidden": 403, "empty": 200}.get(case, 404)
-            self.ctx.request.return_value = {"statusCode": status, "body": None}
-            failure = deploy.OperationError("unhealthy") if case == "health" else None
-            with self.subTest(case=case), patch.object(deploy.notification_alerts, "verify_health", side_effect=failure):
-                if case == "live":
+            with self.subTest(case=case):
+                if case in ("live", "paused", "upgrade", "legacy"):
                     deploy._guard_existing(self.ctx, "live", [], jobs)
                 else:
                     with self.assertRaises((deploy.OperationError, deploy.cleanup.CleanupError,
@@ -527,21 +514,7 @@ class NotificationDeploymentTests(unittest.TestCase):
                         deploy._guard_existing(self.ctx, "live", [], jobs)
                 self.assertEqual(self.ctx.transport.mutations(), [])
 
-    def test_prior_registry_does_not_allow_other_scopes_or_drift_during_deployment(self):
-        for key in ("workspace", "apim", "registryServer", "tags", "environmentId"):
-            reply = self.earlier_registry()
-            fields = reply["body"]["properties"]["parameters"]
-            if key in fields:
-                fields[key]["value"] = "other"
-            else:
-                fields["targets"]["value"][key] = "other"
-            self.ctx.request.return_value = reply
-            with self.subTest(key=key), self.assertRaises(deploy.OperationError):
-                deploy._deployment(self.ctx, "workloads", self.inputs)
-        for status in ("Running", "Failed", "Canceled"):
-            self.ctx.request.return_value = self.earlier_registry(status)
-            with self.subTest(status=status), self.assertRaises(deploy.OperationError):
-                deploy._deployment(self.ctx, "workloads", self.inputs)
+    def test_concurrent_change_and_incorrect_readback_are_never_accepted(self):
         old = self.earlier_registry()
         history = old["body"]["properties"]
         mismatched = self.earlier_registry()
@@ -558,12 +531,18 @@ class NotificationDeploymentTests(unittest.TestCase):
                     deploy._deploy(self.ctx, "workloads", self.inputs, {}, history)
             self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], expected)
 
+    def test_new_deployment_between_absence_check_and_apply_stops_before_put(self):
+        self.ctx.request.return_value = self.record("Succeeded")
+        with self.assertRaises(deploy.OperationError):
+            deploy._deploy(self.ctx, "workloads", self.inputs, {}, None)
+        self.ctx.request.assert_called_once()
+
     def test_incremental_put_once_waits_for_new_operation(self):
         old = self.record("Succeeded", "old")
         self.ctx.request.side_effect = [old, self.record("Accepted"), old,
                                         self.record("Running"), self.record("Succeeded")]
         with patch.object(deploy.time, "sleep"):
-            deploy._deploy(self.ctx, "workloads", self.inputs, {})
+            deploy._deploy(self.ctx, "workloads", self.inputs, {}, old["body"]["properties"])
         calls = self.ctx.request.call_args_list
         self.assertEqual([c.args[0] for c in calls], ["GET", "PUT", "GET", "GET", "GET"])
         self.assertEqual(calls[1].kwargs["body"]["properties"]["mode"], "Incremental")
@@ -573,7 +552,7 @@ class NotificationDeploymentTests(unittest.TestCase):
             self.ctx.request.reset_mock()
             self.ctx.request.side_effect = [{"statusCode": 404}, self.record("Accepted"), response]
             with patch.object(deploy.time, "sleep"), self.assertRaises(deploy.OperationError):
-                deploy._deploy(self.ctx, "workloads", self.inputs, {})
+                deploy._deploy(self.ctx, "workloads", self.inputs, {}, None)
             self.assertEqual([c.args[0] for c in self.ctx.request.call_args_list], ["GET", "PUT", "GET"])
 
     def cli(self, *args):
@@ -590,29 +569,29 @@ class NotificationDeploymentTests(unittest.TestCase):
             lock.__exit__.assert_not_called()
             return {"action": "live"}
         self.ctx.record.side_effect = check
-        with patch.object(deploy.OperationContext, "load", return_value=self.ctx) as load, \
+        with patch.object(deploy.OperationContext, "for_deployment", return_value=self.ctx) as load, \
                 patch.object(deploy, "_runtime", side_effect=check):
             self.assertEqual(self.cli(), (0, {"action": "live", "status": "planned"}))
             self.assertEqual(load.call_count, 2)
         lock.__exit__.assert_called_once()
         changed = fixture("link")
-        with patch.object(deploy.OperationContext, "load", side_effect=[self.ctx, changed]):
+        with patch.object(deploy.OperationContext, "for_deployment", side_effect=[self.ctx, changed]):
             self.assertEqual(self.cli("--execute")[0], 1)
             changed.verify_resource.assert_not_called()
 
     def test_old_foundation_reports_required_chapter_without_exposing_parameters(self):
         del self.ctx.state["outputs"]["notificationPlan"]
-        with patch.object(deploy.OperationContext, "load", return_value=self.ctx):
+        with patch.object(deploy.OperationContext, "for_deployment", return_value=self.ctx):
             self.assertEqual(self.cli(), (1, {"status": "failed", "requiredChapter": "05"}))
         self.ctx.request.assert_not_called()
 
     def test_interrupted_import_reports_registry_check_before_retry(self):
-        with patch.object(deploy.OperationContext, "load", return_value=self.ctx), \
+        with patch.object(deploy.OperationContext, "for_deployment", return_value=self.ctx), \
                 patch.object(deploy, "_runtime", side_effect=deploy._ImageImportError("private")):
             self.assertEqual(self.cli("--execute"), (1, {"status": "failed", "checkRegistryBypass": True}))
 
     def test_linked_domain_alone_does_not_authorize_delivery(self):
-        with patch.object(deploy.OperationContext, "load", return_value=fixture("link")), \
+        with patch.object(deploy.OperationContext, "for_deployment", return_value=fixture("link")), \
                 patch.object(deploy, "_runtime") as runtime:
             self.assertEqual(self.cli("--execute")[0], 1)
             runtime.assert_not_called()

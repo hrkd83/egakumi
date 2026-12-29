@@ -140,6 +140,19 @@ class NotificationCleanupTests(CleanupFixture, unittest.TestCase):
             }}
         return NotificationTransport(resources)
 
+    def test_deploy_checks_current_mail_resources_but_cleanup_still_needs_history(self):
+        transport = self.transport()
+        for suffix in ('domain', 'link'):
+            del transport.resources[self.deployment + suffix]
+        self.assertEqual(cleanup._notification_mail(self.configuration, transport, require_history=False),
+                         [self.acs, self.domain, self.email])
+        with self.assertRaises(cleanup.CleanupError):
+            cleanup._notification_mail(self.configuration, transport)
+        transport.resources[self.acs]['properties']['disableLocalAuth'] = False
+        with self.assertRaises(cleanup.CleanupError):
+            cleanup._notification_mail(self.configuration, transport, require_history=False)
+        self.assertEqual(transport.mutations(), [])
+
     def add_iam(self, transport):
         principal = guid('synthetic-monitor')
         identity = self.identity_rg + '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-test-egakumi-notify'

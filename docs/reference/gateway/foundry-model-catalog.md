@@ -25,7 +25,7 @@
 
 初期配備の GPT、画像、埋め込み、Rerank は用途内で新しい世代を先に並べる。GPT の同世代では Astra、Sol、Terra、Luna の順とする。
 
-配備時は GA 版・クォータ・配備可能量を確認する。Chat や画像生成などは、[モデル能力表](../../../apps/foundry/model-capabilities.json) にある操作ごとの候補と検証済みの配備記録を照合し、Gateway の公開計画と Portal の掲載対象を決める。Chat の出力上限が未確認なら、能力表で `unverified`・`null` とする。
+Foundry での新規配備時には GA 版・クォータ・配備可能量を確認する。Chat や画像生成などは、[モデル能力表](../../../apps/foundry/model-capabilities.json) にある操作ごとの候補と、対象アカウントで稼働中の配備を照合し、Gateway の公開対象と Portal の掲載対象を決める。通常の反映では Azure から配備一覧を取得し、オフライン計画では保存済みの配備記録を使う。Chat の出力上限が未確認なら、能力表で `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 

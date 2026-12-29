@@ -115,7 +115,7 @@ class PortalDeploymentTests(unittest.TestCase):
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     @contextlib.contextmanager
-    def isolated_cli(self):
+    def isolated_cli(self, *, saved_state=True):
         config, state = fixture()
         readiness = {"protocol": "Https", "port": 443, "portalProbe": "/api/health"}
         with tempfile.TemporaryDirectory() as directory:
@@ -123,10 +123,12 @@ class PortalDeploymentTests(unittest.TestCase):
             workspace = local_paths(config, root)
             workspace.ensure()
             state_file = workspace.state / "latest.json"
-            state_file.write_text(json.dumps(state), encoding="utf-8")
+            if saved_state:
+                portal.protected_json(state_file, state)
             with mock.patch.object(portal, "REPOSITORY", root), \
                  mock.patch.dict(os.environ, {"AZURE_ENV_NAME": config["environmentName"]}, clear=True), \
                  mock.patch.object(portal, "load_configuration", return_value=config), \
+                 mock.patch("deployment.helpers.current_foundation.application_state", return_value=state) as current, \
                  mock.patch.object(portal, "ArmTransport") as transport, \
                  mock.patch.object(portal.responses_catalog, "read_models", return_value=RESPONSES_MODELS) as read_models, \
                  mock.patch.object(portal, "require_appgw_backend_tls_ready") as verify_tls, \
@@ -139,9 +141,50 @@ class PortalDeploymentTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()) as output:
                 args = ["--config", str(workspace.params), "--state-file", str(state_file),
                         "--image-digest", "sha256:" + "a" * 64, "--execute"]
-                yield SimpleNamespace(config=config, state=state, workspace=workspace, args=args,
+                yield SimpleNamespace(config=config, state=state, workspace=workspace, args=args, current=current,
                                       transport=transport.return_value, deploy=deploy, output=output,
                                       read_models=read_models, verify_tls=verify_tls, readiness=readiness)
+
+    def test_execute_uses_current_foundation_and_foundry_even_with_explicit_state_file(self):
+        with self.isolated_cli() as cli, \
+                mock.patch.object(portal, "read_foundry_receipt") as saved, \
+                mock.patch.object(portal, "current_foundry_receipt", return_value=None) as inventory:
+            path = cli.workspace.state / "latest.json"
+            portal.protected_json(path, {**cli.state, "outputs": {}})
+            self.assertEqual(portal.main(cli.args), 0)
+            saved.assert_not_called()
+            cli.current.assert_called_once_with(cli.config, cli.transport, "portal")
+            inventory.assert_called_once_with(cli.config, cli.state, cli.transport)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["outputs"], {})
+
+    def test_plan_reads_only_the_missing_foundry_inventory(self):
+        with self.isolated_cli() as cli:
+            cli.args.remove("--execute")
+            cli.config["capacityProfile"] = "dev"
+            cli.config["services"]["modelDeployments"] = [{
+                "name": "synthetic", "modelName": "synthetic", "capacity": 1,
+                "modelFormat": "OpenAI", "versionUpgradeOption": "NoAutoUpgrade"}]
+            cli.state.update(capacityProfile="dev", serviceResourceIds=foundry_account_ids(cli.config))
+            portal.protected_json(cli.workspace.state / "latest.json", cli.state)
+            receipt = {key: cli.config[key] for key in (
+                "subscriptionId", "tenantId", "resourceStem", "capacityProfile", "foundryLocations")}
+            receipt.update(status="deployed", serviceResourceIds=cli.state["serviceResourceIds"], foundryModels=[],
+                           skippedFoundryModels=[{"name": "synthetic", "reason": "model-not-listed"}])
+            with mock.patch.object(portal, "current_foundry_receipt", return_value=receipt) as inventory:
+                self.assertEqual(portal.main(cli.args), 0)
+                inventory.assert_called_once_with(cli.config, cli.state, cli.transport)
+            for boundary in (cli.current, cli.read_models, cli.verify_tls, cli.deploy):
+                boundary.assert_not_called()
+            self.assertFalse((cli.workspace.state / "foundry-deployment.json").exists())
+
+    def test_plan_without_foundation_defers_runtime_checks_and_writes(self):
+        with self.isolated_cli(saved_state=False) as cli:
+            cli.args.remove("--execute")
+            self.assertEqual(portal.main(cli.args), 0)
+            cli.current.assert_called_once_with(cli.config, cli.transport, "portal")
+            for boundary in (cli.read_models, cli.verify_tls, cli.deploy):
+                boundary.assert_not_called()
+            self.assertFalse((cli.workspace.state / "latest.json").exists())
 
     def test_cli_records_verified_tls_after_portal_release(self):
         with self.isolated_cli() as cli:
@@ -384,18 +427,20 @@ class PortalDeploymentTests(unittest.TestCase):
                 workspace.ensure()
                 workspace.params.write_text('unchanged-input')
                 state_file = workspace.state / 'latest.json'
-                state_file.write_text(json.dumps(state))
+                portal.protected_json(state_file, state)
                 before = {path: path.read_bytes() for path in (workspace.params, state_file)}
                 with mock.patch.object(portal, 'REPOSITORY', root), \
                      mock.patch.dict(os.environ, {'AZURE_ENV_NAME': config['environmentName'], 'PYTHONDONTWRITEBYTECODE': '1'}, clear=True), \
                      mock.patch.object(portal, 'load_configuration', return_value=config), \
+                     mock.patch('deployment.helpers.current_foundation.application_state', return_value=state) as current, \
                      mock.patch.object(portal, 'source_bundle') as bundle, \
                      mock.patch.object(portal, 'run_json') as cli, \
                      mock.patch.object(portal, 'ArmTransport') as transport, \
                      mock.patch.object(portal, 'protected_json') as write:
                     with self.assertRaisesRegex(ValueError, 'Gateway public URL'):
                         portal.main(['--config', str(workspace.params), '--state-file', str(state_file), '--execute'])
-                    for boundary in (bundle, cli, transport, write):
+                    current.assert_called_once_with(config, transport.return_value, 'portal')
+                    for boundary in (bundle, cli, transport.return_value.request, write):
                         boundary.assert_not_called()
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
 

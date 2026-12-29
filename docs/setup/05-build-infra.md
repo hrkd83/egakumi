@@ -8,6 +8,10 @@
 
 承認済み踏み台を使う場合は `management.accessMode=private` と `management.rdpSourceCidrs` を指定します。公開例の `bastion` は、専用のAzure Bastionと承認済みHTTPS接続元を設定します。Windows管理VMへのRDPは選択した踏み台の送信元からVMのプライベートIPへのTCP 3389に限定します。 [Windows管理VMへの接続](../operations/management-vm-access.md)
 
+通常の再配備では、現在の `params.local.json` と構築資材から適用する構成を決めます。前回の容量設定や VM の識別子を一致条件にせず、Azure 上で現在の所有者、依存先、監査の保持設定と収集経路を確認します。同じ実行中に VM が入れ替わった場合、別環境や撤去済みの APIM を選んだ場合、保持を弱める場合は停止します。
+
+再開や[撤去](../operations/teardown.md)には対象を特定する記録が必要です。管理リソースグループの回収記録と保護された配備出力は保管してください。
+
 ## 5-1. 実行フォルダと入力を確認する
 
 第01章でcloneしたリポジトリのルート（`azure.yaml`のあるフォルダ）で操作します。新しいターミナルを使う場合は、自社の設定表から第01章の`DEPLOY_*`変数を設定し直してください。

@@ -1209,7 +1209,7 @@ def state_from_outputs(config: dict, outputs: dict) -> dict:
     return state
 
 
-def _read_core_checkpoint(config: dict) -> dict | None:
+def _read_core_checkpoint(config: dict, *, deploying=False) -> dict | None:
     """選択した基盤配備に対応する状態を読み、Azure環境とAPIM識別子を照合する。"""
     try:
         previous = json.loads((local_paths(config, ROOT).state / "latest.json").read_text(encoding="utf-8"))
@@ -1222,7 +1222,7 @@ def _read_core_checkpoint(config: dict) -> dict | None:
     if (any(not isinstance(previous.get(key), str) or previous[key].casefold() != config[key].casefold()
             for key in ("subscriptionId", "tenantId", "resourceStem"))
             or previous.get("resourceGroupNames") != config["resourceGroupNames"]
-            or previous.get("capacityProfile") != config.get("capacityProfile")):
+            or (not deploying and previous.get("capacityProfile") != config.get("capacityProfile"))):
         raise DeploymentError("Existing application infrastructure checkpoint belongs to a different infrastructure environment")
     try:
         verify_apim_state(config, previous)
@@ -1231,9 +1231,9 @@ def _read_core_checkpoint(config: dict) -> dict | None:
     return previous
 
 
-def _read_application_infrastructure_checkpoint(config: dict) -> list[dict] | None:
+def _read_application_infrastructure_checkpoint(config: dict, *, deploying=False) -> list[dict] | None:
     """同じ環境の撤去記録だけを引き継ぎ、再構築で旧CAEの管理RGを見失わない。"""
-    previous = _read_core_checkpoint(config)
+    previous = _read_core_checkpoint(config, deploying=deploying)
     if previous is None or "applicationInfrastructure" not in previous:
         return None
     from .helpers.cleanup import CleanupError, _application_infrastructure
@@ -1243,30 +1243,14 @@ def _read_application_infrastructure_checkpoint(config: dict) -> list[dict] | No
         raise DeploymentError("Existing application infrastructure checkpoint is invalid; preserve it and review it before rebuilding") from None
 
 
-def _notification_scope(state):
-    """監視だけの配備記録から再開する間に限り、直前の監視対象を照合に使う。"""
-    outputs = state.get("outputs", {})
-    current = outputs.get("ingressMonitoringPlan")
-    if current == {} and not outputs.get("gateway"):
-        return state.get("previousIngressMonitoringPlan")
-    return current
-
-
 def _save_deployment_state(config: dict, outputs: dict) -> dict:
     """基盤出力を保存し、未回収の管理RGの検証済みcheckpointを維持する。"""
-    inventory = _read_application_infrastructure_checkpoint(config)
+    inventory = _read_application_infrastructure_checkpoint(config, deploying=True)
     state = state_from_outputs(config, outputs)
     if inventory is not None:
         state["applicationInfrastructure"] = inventory
-    # 監視段階の出力はそのまま記録する。中断後の再開に備えて、第08章で
-    # 直接更新したルールの対象範囲を次回の現物照合用に別枠で残す。
-    if (config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
-            and outputs.get("ingressMonitoringPlan") == {} and not outputs.get("gateway")):
-        scope = _notification_scope(_read_core_checkpoint(config) or {})
-        if isinstance(scope, dict) and scope:
-            state["previousIngressMonitoringPlan"] = scope
     if _automatic_foundry(config) and "foundryModels" not in state:
-        previous = _read_core_checkpoint(config)
+        previous = _read_core_checkpoint(config, deploying=True)
         if previous and "foundryModels" in previous:
             state["foundryModels"] = previous["foundryModels"]
             state["skippedFoundryModels"] = previous["skippedFoundryModels"]
@@ -1400,8 +1384,10 @@ def _firewall_ca(config: dict, transport) -> FirewallCa:
     return FirewallCa(config, transport, run, ROOT / "infra", dedicated_parameters, protected_json)
 
 
-def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) -> None:
-    """Decline to send an in-place region change for an existing account or its archive."""
+def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) -> set[str]:
+    """既存資源のリージョンを確認し、保持設定の読取対象を返す。"""
+    existing = set()
+
     def check_region(resource_id, api, region, label):
         response = transport.request("GET", resource_id + "?api-version=" + api)
         resource = require_success(response, "Read existing resource region", allowed=(200, 404))
@@ -1409,6 +1395,12 @@ def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) ->
                 str(resource.get("id", "")).casefold() != resource_id.casefold()
                 or not same_azure_location(resource.get("location"), region)):
             raise DeploymentError(f"The existing {label} is in a different region. Use a separate account for a region migration.")
+        if response["statusCode"] == 200 and label.startswith("collect"):
+            tags = resource.get("tags") or {}
+            if (tags.get("azd-env-name") != config["environmentName"] or tags.get("azd-product") != config["productName"]
+                    or tags.get("module") != "monitor"):
+                raise DeploymentError("Cannot confirm audit Storage ownership")
+            existing.add(resource_id.casefold())
 
     for key, resource_id in ai_account_ids(config).items():
         check_region(resource_id, "2025-06-01", ai_account_location(config, key), key)
@@ -1420,21 +1412,18 @@ def _verify_existing_foundry_locations(config: dict, transport: ArmTransport) ->
         check_region(storage + name, "2023-05-01", region, key)
     for collector in foundry_audit_collectors(config):
         check_region(storage + collector["name"], "2023-05-01", collector["location"], collector["key"])
+    return existing
 
 
-def _observed_notification_live(config, state, workspace, transport) -> bool:
+def _observed_notification_live(config, workspace, transport) -> bool:
     """第08章の切替は基盤出力を変えない。環境ロック中に現物で全件の一致を確認する。"""
     if config.get("monitoring", {}).get("notificationSettings", {}).get("phase") != "live":
         return False
     from .helpers import notification_alerts
+    from .helpers.notification_foundation import monitoring_state
     from operations.common import OperationContext, OperationError
 
-    scope = _notification_scope(state)
-    if not isinstance(scope, dict) or not scope:
-        raise DeploymentError("Confirm the monitoring scope before checking notification routing")
-    if scope is not state["outputs"]["ingressMonitoringPlan"]:
-        state = {**state, "outputs": {**state["outputs"], "ingressMonitoringPlan": scope}}
-    current = OperationContext(workspace.params, config, state, workspace, transport)
+    current = OperationContext(workspace.params, config, monitoring_state(config), workspace, transport)
     try:
         counts = notification_alerts.summary(notification_alerts.plan(current))
         if counts["targeted"] > 0 and counts["changes"] == 0:
@@ -1447,6 +1436,29 @@ def _observed_notification_live(config, state, workspace, transport) -> bool:
     if counts["targeted"] > 0 and counts["changes"] == counts["targeted"]:
         return False
     raise DeploymentError("Complete the partial notification switch before redeployment")
+
+
+def _verify_notification_routes(config, workspace, transport):
+    """初回と再配備を現物で区別し、ジョブや通知経路の切替を基盤配備で上書きしない。"""
+    from .helpers import notification_alerts, notification_foundation
+    from .helpers.notification_preflight import NotificationConflict, deployed, verify
+    from operations.common import OperationContext, OperationError
+
+    try:
+        selected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase")
+        snapshot = verify(config, transport)
+        if selected == "live":
+            deployed(selected, snapshot[0], stem=config["resourceStem"])
+            if not _observed_notification_live(config, workspace, transport):
+                raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
+        elif selected in ("prepare", "link") and notification_foundation.gateway_exists(config, transport):
+            current = OperationContext(workspace.params, config, notification_foundation.monitoring_state(config),
+                                       workspace, transport)
+            counts = notification_alerts.inspect_foundation_routes(current)
+            if not counts["targeted"] or counts["changes"]:
+                raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
+    except (NotificationConflict, OperationError) as error:
+        raise DeploymentError(str(error)) from None
 
 
 def _existing_alert_routes(config, transport, *, ca_only=False):
@@ -1487,7 +1499,7 @@ def _existing_alert_routes(config, transport, *, ca_only=False):
 def _deploy_firewall_renewal(config, state, workspace, transport):
     """CA の判定規則の再配備で、途中の通知切替を上書きしない。"""
     if (config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
-            and not _observed_notification_live(config, state, workspace, transport)):
+            and not _observed_notification_live(config, workspace, transport)):
         raise DeploymentError("Complete the notification switch before redeploying Firewall CA renewal")
     # finish-firewall-ca は旧版の出力からも再開できる。古い保護情報を流用しない。
     routes = _existing_alert_routes(config, transport, ca_only=True)
@@ -1495,54 +1507,47 @@ def _deploy_firewall_renewal(config, state, workspace, transport):
                                                    existing_alert_routes=routes)
 
 
-def _monitoring_preservation(config, transport, deployment, state):
-    """再配備で保持する監査設定を、選択環境の台帳とARMの読取結果から決める。"""
-    previous_outputs = deployment.get("properties", {}).get("outputs", {})
-    previous_monitoring = previous_outputs.get("monitoring", {}).get("value", {})
-    storage = previous_outputs.get("auditStorage", {}).get("value", {})
+def _monitoring_preservation(config, transport, deployment, *, accounts=None):
+    """監査の保持先と有効な収集を、現行の固定スコープで読み直す。"""
+    from .helpers.monitoring_checkpoint import audit_storage, verify_current_monitoring
+
+    previous_outputs = deployment.get("properties", {}).get("outputs") or {}
+    previous_monitoring = previous_outputs.get("monitoring", {}).get("value") or {}
     workspace_id = previous_monitoring.get("workspaceId")
     export_resources = log_privacy_resource_ids(config)
     different_workspace = bool(workspace_id) and (
         not isinstance(workspace_id, str) or workspace_id.casefold() != export_resources["workspace"].casefold())
     if different_workspace:
-        # 履歴と現行の保存先が異なる場合は、過去の出力から保持設定の照合先を選ばない。
-        from .helpers.monitoring_checkpoint import verify_current_monitoring
-        verify_current_monitoring(config, transport, deployment, state)
-        storage = state["storage"]
-        previous_monitoring = state["monitoring"]
-    retained_policy_ids = []
-    if storage:
-        requested_storage = {**storage, "retentionInDays": config["monitoring"]["auditRetentionDays"]}
-        retained_policy_ids = prepare_immutability(requested_storage, transport, verify_existing=different_workspace)
-        if retained_policy_ids and config["monitoring"]["auditImmutabilityMode"] != "Locked":
-            raise DeploymentError("Existing audit retention is Locked; configuration cannot weaken it")
-    preserve_collection = previous_monitoring.get("auditCollectionEnabled", False)
-    # 前段の監視配備だけでは直近の収集状態を表せない場合がある。前回コアの成功出力も
-    # 調べ、再upによって有効なログ収集を弱めない。
-    preserve_collection = preserve_collection or state.get("monitoring", {}).get("auditCollectionEnabled", False)
-    preserve_agent_content_export = False
-    if workspace_id:
-        export_id = export_resources["export"]
-        actual_export = transport.request("GET", export_id + "?api-version=2023-09-01")
-        export = require_success(actual_export, "Read current workspace audit export",
-                                 allowed=(200,) if different_workspace else (200, 404))
-        if actual_export["statusCode"] == 200:
-            props = export.get("properties", {})
-            destination = props.get("destination")
-            target = destination.get("resourceId") if isinstance(destination, dict) else None
-            tables = props.get("tableNames")
-            if (str(export.get("id", "")).casefold() != export_id.casefold()
-                    or not isinstance(target, str) or target.casefold() != export_resources["storage"].casefold()
-                    or not isinstance(tables, list) or not all(isinstance(table, str) for table in tables)
-                    or type(props.get("enable")) is not bool):
-                raise DeploymentError("Current workspace audit export or destination could not be verified")
-            preserve_collection = preserve_collection or props["enable"]
-            preserve_agent_content_export = props["enable"] and ARCHIVE["agentContentTable"].casefold() in {
-                table.casefold() for table in tables}
-            if different_workspace:
-                expected = [*EXPORT_TABLES, ARCHIVE["agentContentTable"]] if preserve_agent_content_export else EXPORT_TABLES
-                if not props["enable"] or sorted(tables) != sorted(expected):
-                    raise DeploymentError("Current workspace audit export is inactive or has different tables")
+        verify_current_monitoring(config, transport, deployment)
+    storage = audit_storage(config)
+    if accounts is not None and not different_workspace:
+        storage["immutabilityPolicyIds"] = [path for path in storage["immutabilityPolicyIds"]
+                                           if path.split("/blobServices/")[0].casefold() in accounts]
+    retained_policy_ids = prepare_immutability(storage, transport, verify_existing=different_workspace)
+    if retained_policy_ids and storage["immutabilityMode"] != "Locked":
+        raise DeploymentError("Existing audit retention is Locked; configuration cannot weaken it")
+    preserve_collection = preserve_agent_content_export = False
+    export_id = export_resources["export"]
+    actual_export = transport.request("GET", export_id + "?api-version=2023-09-01")
+    export = require_success(actual_export, "Read current workspace audit export",
+                             allowed=(200,) if different_workspace else (200, 404))
+    if actual_export["statusCode"] == 200:
+        props = export.get("properties", {})
+        destination = props.get("destination")
+        target = destination.get("resourceId") if isinstance(destination, dict) else None
+        tables = props.get("tableNames")
+        if (str(export.get("id", "")).casefold() != export_id.casefold()
+                or not isinstance(target, str) or target.casefold() != export_resources["storage"].casefold()
+                or not isinstance(tables, list) or not all(isinstance(table, str) for table in tables)
+                or type(props.get("enable")) is not bool):
+            raise DeploymentError("Current workspace audit export or destination could not be verified")
+        preserve_collection = props["enable"]
+        preserve_agent_content_export = props["enable"] and ARCHIVE["agentContentTable"].casefold() in {
+            table.casefold() for table in tables}
+        if different_workspace:
+            expected = [*EXPORT_TABLES, ARCHIVE["agentContentTable"]] if preserve_agent_content_export else EXPORT_TABLES
+            if not props["enable"] or sorted(tables) != sorted(expected):
+                raise DeploymentError("Current workspace audit export is inactive or has different tables")
     return retained_policy_ids, preserve_collection, preserve_agent_content_export
 
 
@@ -1555,9 +1560,8 @@ def _preprovision(config: dict) -> None:
     # 第1段階: ローカルで失敗を検出する。ファイルや依存関係の不足で
     # 有料リソースを作ってから停止することを避ける。
     _assert_current_apim_instance(config)
-    _read_application_infrastructure_checkpoint(config)
-    state_path = local_paths(config, ROOT).state / "latest.json"
-    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    _read_application_infrastructure_checkpoint(config, deploying=True)
+    state = _read_core_checkpoint(config, deploying=True) or {}
     same_environment = all(state.get(key) == config[key] for key in ("subscriptionId", "tenantId", "resourceStem"))
     if same_environment and state.get("outputs", {}).get("auditEvidence"):
         raise DeploymentError("Use a new environment for the standard audit deployment. Preserve the previous deployment and its retained evidence.")
@@ -1569,37 +1573,12 @@ def _preprovision(config: dict) -> None:
     from .helpers.capture_access import recover_capture_access, recover_stale_assignments
 
     transport = ArmTransport(config)
-    recorded_locations = state.get("serviceLocations", {}) if same_environment else {}
-    if not isinstance(recorded_locations, dict):
-        raise DeploymentError("Existing infrastructure checkpoint has malformed service regions")
-    _verify_existing_foundry_locations(config, transport)
+    existing_archives = _verify_existing_foundry_locations(config, transport)
     _verify_acme_dns(config)
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
-    if same_environment or config.get("monitoring", {}).get("notificationSettings", {}).get("phase") not in (None, "prepare"):
-        from .helpers.notification_preflight import NotificationConflict, deployed, verify
-        from operations.common import OperationError
-        try:
-            selected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase")
-            snapshot = verify(config, transport)
-            if selected == "live":
-                # 第05章で第08章のジョブを作成しない。
-                deployed(selected, snapshot[0], stem=config["resourceStem"])
-                if not _observed_notification_live(config, state, local_paths(config, ROOT), transport):
-                    raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
-            elif (selected in ("prepare", "link") and same_environment
-                  and state.get("outputs", {}).get("notificationPlan") and state["outputs"].get("gateway")):
-                # 準備済みの環境では第08章の一括切替より先に既存の標準経路を外さない。
-                from .helpers import notification_alerts
-                from operations.common import OperationContext
-                workspace = local_paths(config, ROOT)
-                current = OperationContext(workspace.params, config, state, workspace, transport)
-                counts = notification_alerts.inspect_foundation_routes(current)
-                if not counts["targeted"] or counts["changes"]:
-                    raise DeploymentError("Complete the notification switch in chapter 08 before reapplying the foundation")
-        except (NotificationConflict, OperationError) as error:
-            raise DeploymentError(str(error)) from None
+    _verify_notification_routes(config, local_paths(config, ROOT), transport)
     recover_capture_access(config, transport, workspace=local_paths(config, ROOT), save_json=protected_json)
     if "relay" in config["network"]["subnetPrefixes"]:
         recover_stale_assignments(config, transport)
@@ -1609,8 +1588,7 @@ def _preprovision(config: dict) -> None:
 
     recover_workers(config, transport)
     existing_management_vm = {}
-    recorded_vm = state.get("outputs", {}).get("managementVm") if same_environment else None
-    _prepare_windows_bootstrap(config, transport, existing_vm_out=existing_management_vm, recorded_vm=recorded_vm)
+    _prepare_windows_bootstrap(config, transport, existing_vm_out=existing_management_vm, recorded_vm=None)
     secrets = {**load_secret_inputs(config), **prepare_ingress_secrets(config, ROOT, protected_json)}
     secrets["ingressSecretRegistration"] = plan_secret_registration(config, ROOT, transport, secrets)
     # 固定名の競合は有料の監視・ネットワーク作成より前に検出する。
@@ -1644,7 +1622,7 @@ def _preprovision(config: dict) -> None:
         }}
     # 第3段階: 既存の監査保存先を照合する。保持設定や証跡を初期化しない。
     retained_policy_ids, preserve_collection, preserve_agent_content_export = _monitoring_preservation(
-        config, transport, previous_deployment, state if same_environment else {})
+        config, transport, previous_deployment, accounts=existing_archives)
     # 第4段階: コアの操作ログを受け取れるよう、監視・監査の保存先を先に作る。
     # 実際のResource IDを直ちに記録し、途中失敗でも撤去時に同じ対象を辿れるようにする。
     monitoring_diagnostics = prepare_diagnostic_settings(config, transport, "monitoring", preserve_collection)
@@ -1857,7 +1835,7 @@ def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root
             # 再開時も古いコア出力で、配備状態と通知経路を照合する。
             expected = config.get("monitoring", {}).get("notificationSettings", {}).get("phase") == "live"
             if (outputs["ingressMonitoringPlan"].get("notificationLive", False) is not expected
-                    or expected and not _observed_notification_live(config, context.state, workspace, transport)):
+                    or expected and not _observed_notification_live(config, workspace, transport)):
                 raise DeploymentError("Check notification routing before completing the foundation")
             _save_deployment_state(config, outputs)
             dns_path = workspace.state / "public-dns.json"

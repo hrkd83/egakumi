@@ -119,7 +119,7 @@ class LifecycleFixture:
             self.addCleanup(patch.stop)
         # リージョン照合のARM境界は専用ケースで実処理を通す。
         self.verify_existing_foundry_locations = lifecycle._verify_existing_foundry_locations
-        regions = mock.patch.object(lifecycle, "_verify_existing_foundry_locations")
+        regions = mock.patch.object(lifecycle, "_verify_existing_foundry_locations", return_value=set())
         self.foundry_region_preflight = regions.start()
         self.addCleanup(regions.stop)
         # 通知経路の再取得は専用の合成ARMで、配備前と途中再開の双方を確認する。
@@ -127,6 +127,9 @@ class LifecycleFixture:
         routes = mock.patch.object(lifecycle, "_existing_alert_routes", return_value=[])
         self.alert_routes = routes.start()
         self.addCleanup(routes.stop)
+        notification = mock.patch("deployment.helpers.notification_preflight.verify", return_value=({}, []))
+        self.notification_check = notification.start()
+        self.addCleanup(notification.stop)
         # 通常hook試験でも生成JSONの保護保存を通す。azd環境へのパス登録だけを
         # process境界で受け、未知のCLI要求は実行せず失敗させる。
         def environment_only(arguments, **kwargs):
@@ -230,6 +233,7 @@ class LifecycleFixture:
             requests.append(
                 (f"{services}/Microsoft.KeyVault/vaults/kv-{stem}-api/secrets/core-realtime-ticket-key?api-version=2024-11-01", missing))
         requests.append((f"{subscription}/providers/Microsoft.Resources/deployments/{stem}-monitoring?api-version=2022-09-01", missing))
+        requests.append((lifecycle.log_privacy_resource_ids(config)["export"] + "?api-version=2023-09-01", missing))
         requests.append((f"{subscription}/resourceGroups/{groups['monitor']}/providers/Microsoft.Insights/components/appi-{stem}?api-version=2020-02-02", missing))
 
         nsg_suffixes = ["agw", "apim", "pep", "management", "portal", "acme", "broker"]

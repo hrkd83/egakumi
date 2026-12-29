@@ -129,10 +129,11 @@ class GatewayDeploymentTests(unittest.TestCase):
             workspace.ensure()
             params, state_file = workspace.params, workspace.state / 'latest.json'
             params.write_text('original-user-input')
-            state_file.write_text(json.dumps(state))
+            protected_json(state_file, state)
             replacements = {
                 'load_configuration_source': {**config, 'apiDefinitions': []},
                 'resolve_publication_configuration': config,
+                'current_foundry_receipt': None,
                 'source_bundle': (b'public', 'source-hash'),
                 'reusable_image': None,
                 'run_json': {},
@@ -151,6 +152,9 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed['verify_oidc_identity'] = patches.enter_context(
                 mock.patch.object(gateway.credential_oidc_identity, 'verify_identity'))
             observed['transport'] = patches.enter_context(mock.patch.object(gateway, 'ArmTransport'))
+            patches.enter_context(mock.patch('deployment.helpers.configuration.normalize_configuration', return_value=config))
+            observed['application_state'] = patches.enter_context(
+                mock.patch('deployment.helpers.current_foundation.application_state', return_value=state))
             observed['read_models'] = patches.enter_context(
                 mock.patch.object(gateway.responses_catalog, 'read_models', return_value=copy.deepcopy(RESPONSES_MODELS)))
             patches.enter_context(mock.patch.object(gateway, 'REPOSITORY', folder))
@@ -172,14 +176,16 @@ class GatewayDeploymentTests(unittest.TestCase):
             f'https://{vault_name}.vault.azure.net/secrets/core-l7-ingress-secret')
         self.assertEqual(state, original)
 
-    def test_missing_core_inventory_stops_before_build_or_azure(self):
+    def test_missing_core_inventory_stops_before_build_or_azure_writes(self):
         config, state = fixture()
         config['publishApis'] = True
         del state['outputs']['managementClientInventory']
         with self.isolated_cli(config, state) as (arguments, observed):
             with self.assertRaisesRegex(ValueError, 'management client inventory is required'):
                 gateway.main(arguments)
-            for boundary in ('source_bundle', 'run_json', 'transport', 'build_image', 'deploy_release'):
+            observed['application_state'].assert_called_once_with(config, observed['transport'].return_value, 'gateway')
+            observed['transport'].return_value.request.assert_not_called()
+            for boundary in ('source_bundle', 'run_json', 'build_image', 'deploy_release'):
                 observed[boundary].assert_not_called()
 
     def test_other_or_missing_apim_instance_stops_before_build_or_deployment(self):
@@ -191,19 +197,22 @@ class GatewayDeploymentTests(unittest.TestCase):
             else:
                 state['apimInstanceId'] = value
             with self.subTest(value=value), self.isolated_cli(config, state) as (arguments, observed):
-                with self.assertRaisesRegex(ValueError, 'state differs'):
+                with self.assertRaisesRegex(ValueError, 'different APIM instance'):
                     gateway.main(arguments)
-                for boundary in ('source_bundle', 'run_json', 'transport', 'build_image', 'deploy_release'):
+                observed['transport'].return_value.request.assert_not_called()
+                for boundary in ('application_state', 'source_bundle', 'run_json', 'build_image', 'deploy_release'):
                     observed[boundary].assert_not_called()
 
-    def test_stale_ingress_foundation_stops_before_build_or_azure_requests(self):
+    def test_stale_ingress_foundation_stops_before_build_or_azure_writes(self):
         for field,value in (("enabled", False), ("l7IngressEnabled", False), ("publicHostName", "foreign.example.com")):
             config,state=fixture()
             config["publishApis"]=True
             state["outputs"]["ingressSecrets"][field]=value
             with self.subTest(field=field),self.isolated_cli(config,state) as (arguments,observed):
                 with self.assertRaisesRegex(ValueError,"Deploy the infrastructure"): gateway.main(arguments)
-                for boundary in ("source_bundle","run_json","transport","build_image","deploy_release","publication_plan"):
+                observed['application_state'].assert_called_once()
+                observed['transport'].return_value.request.assert_not_called()
+                for boundary in ("source_bundle","run_json","build_image","deploy_release","publication_plan"):
                     observed[boundary].assert_not_called()
 
     def test_gateway_publication_uses_core_outputs_and_broker_without_additional_workloads(self):
@@ -217,6 +226,50 @@ class GatewayDeploymentTests(unittest.TestCase):
             identity = observed["deploy_release"].call_args.args[2]["credentialOidcIdentity"]
             self.assertEqual(identity["id"], state["outputs"]["gatewayFoundation"]["credentialOidcIdentity"]["id"])
             observed["verify_oidc_identity"].assert_called_once_with(identity, observed['transport'].return_value)
+
+    def test_execute_uses_current_foundation_and_foundry_even_with_explicit_state_file(self):
+        config, state = fixture()
+        config['publishApis'] = True
+        with self.isolated_cli(config, state) as (arguments, observed), \
+                mock.patch.object(gateway, 'read_foundry_receipt') as saved:
+            path = Path(arguments[3])
+            protected_json(path, {**state, 'outputs': {}})
+            current = {'status': 'deployed', 'foundryModels': [], 'skippedFoundryModels': []}
+            observed['current_foundry_receipt'].return_value = current
+            self.assertEqual(gateway.main(arguments), 0)
+            saved.assert_not_called()
+            arm = observed['transport'].return_value
+            observed['application_state'].assert_called_once_with(config, arm, 'gateway')
+            observed['current_foundry_receipt'].assert_called_once_with(config, state, arm)
+            self.assertIs(observed['resolve_publication_configuration'].call_args.kwargs['foundry_receipt'], current)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['outputs'], {})
+
+    def test_plan_with_only_foundry_missing_reads_models_without_replacing_the_foundation(self):
+        config, state = fixture()
+        config['services']['modelDeployments'] = [{'name': 'synthetic', 'modelName': 'synthetic',
+            'modelFormat': 'OpenAI', 'versionUpgradeOption': 'NoAutoUpgrade', 'capacity': 1}]
+        with self.isolated_cli(config, state) as (arguments, observed):
+            arguments.remove('--execute')
+            current = {'status': 'deployed', 'foundryModels': [], 'skippedFoundryModels': [
+                {'name': 'synthetic', 'reason': 'model-not-listed'}]}
+            observed['current_foundry_receipt'].return_value = current
+            self.assertEqual(gateway.main(arguments), 0)
+            observed['application_state'].assert_not_called()
+            observed['current_foundry_receipt'].assert_called_once_with(config, state, observed['transport'].return_value)
+            self.assertIs(observed['resolve_publication_configuration'].call_args.kwargs['foundry_receipt'], current)
+            for name in ('deploy_release', 'build_image', 'read_models'):
+                observed[name].assert_not_called()
+
+    def test_invalid_receipt_never_triggers_a_live_lookup_in_a_local_plan(self):
+        config, state = fixture()
+        with self.isolated_cli(config, state) as (arguments, observed):
+            arguments.remove('--execute')
+            path = Path(arguments[3]).parent / 'foundry-deployment.json'
+            protected_json(path, [])
+            with self.assertRaisesRegex(ValueError, 'malformed'):
+                gateway.main(arguments)
+            for name in ('current_foundry_receipt', 'application_state', 'transport', 'protected_json'):
+                observed[name].assert_not_called()
 
     def test_cli_refuses_public_or_other_environment_paths_before_building(self):
         """引数で別環境を指定しても、計画・build・Azure要求へ進めない。"""
@@ -498,6 +551,23 @@ class GatewayDeploymentTests(unittest.TestCase):
             self.assertNotIn('entraPublicationSource', sys.stdout.getvalue())
             self.assertEqual(result['apiPublication']['entraPublicationSource'], source)
 
+    def test_normal_publication_does_not_read_stale_source_and_records_live_changes_privately(self):
+        config, state = fixture()
+        config['publishApis'] = True
+        with self.isolated_cli(config, state) as (arguments, observed):
+            folder = Path(arguments[3]).parent
+            checkpoint = folder / 'gateway-api-source.json'
+            protected_json(checkpoint, {'schemaVersion': 1})
+            checkpoint.write_text('{', encoding='utf-8')
+            self.assertEqual(gateway.main(arguments + ['--image-digest', DIGEST]), 0)
+            publication_state = observed['publication_plan'].call_args.args[1]
+            self.assertNotIn('apiPublicationSourceCheckpoint', publication_state)
+            changes = {'create': ['/apis/synthetic-create'], 'update': [], 'delete': ['/apis/synthetic-remove']}
+            observed['deploy_release'].call_args.kwargs['on_plan'](changes)
+            observed['protected_json'].assert_called_with(folder / 'gateway-api-changes.json', changes)
+            self.assertIn('作成 1 件、更新 0 件、撤去 1 件', sys.stdout.getvalue())
+            self.assertNotIn('synthetic-remove', sys.stdout.getvalue())
+
     def test_resume_preserves_recorded_workload_evidence_and_updates_gateway_receipt(self):
         config, state = fixture()
         config['publishApis'] = True
@@ -511,6 +581,8 @@ class GatewayDeploymentTests(unittest.TestCase):
                 mock.patch.object(gateway, 'configure_gateway_waf', return_value=waf):
             observed['publication_plan'].return_value = plan
             path = Path(arguments[3]).parent / 'gateway-api-closed-stage.json'
+            checkpoint = {'schemaVersion': 1, 'source': 'synthetic'}
+            protected_json(path.with_name('gateway-api-source.json'), checkpoint)
             stage = {'scope': {**gateway.publication_scope(config, plan), 'resourceStem': 'synthetic-foreign'},
                      'gatewayDeployment': workload, 'publication': {'schemaVersion': 1}}
             protected_json(path, stage)
@@ -521,6 +593,10 @@ class GatewayDeploymentTests(unittest.TestCase):
             stage['scope'] = gateway.publication_scope(config, plan)
             protected_json(path, stage)
             self.assertEqual(gateway.main(arguments + ['--resume-closed-stage']), 0)
+            observed['application_state'].assert_not_called()
+            observed['current_foundry_receipt'].assert_not_called()
+            self.assertEqual(observed['publication_plan'].call_args.kwargs, {'resume': True})
+            self.assertEqual(observed['publication_plan'].call_args.args[1]['apiPublicationSourceCheckpoint'], checkpoint)
             self.assertEqual(resume.call_args.kwargs['stage_record'], stage['publication'])
             saved_path, saved = observed['protected_json'].call_args.args
             self.assertEqual(saved_path.name, 'gateway-deployment.json')
@@ -576,6 +652,7 @@ class GatewayDeploymentTests(unittest.TestCase):
             with mock.patch.object(gateway, 'REPOSITORY', folder), \
                     mock.patch.dict(os.environ, {'AZURE_ENV_NAME': config['environmentName'], 'PYTHONDONTWRITEBYTECODE': '1'}, clear=True), \
                     mock.patch.object(gateway, 'load_configuration_source', return_value={**config, 'apiDefinitions': []}), \
+                    mock.patch('deployment.helpers.configuration.normalize_configuration', return_value=config), \
                     mock.patch.object(gateway, 'resolve_publication_configuration', return_value=config), \
                     mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={}), \
                     mock.patch.object(gateway, 'source_bundle', return_value=(b'public', 'hash')), \
@@ -613,6 +690,8 @@ class GatewayDeploymentTests(unittest.TestCase):
                  mock.patch.object(gateway, 'state_from_outputs', return_value=state):
                 self.assertEqual(gateway.main(arguments), 0)
             self.assertEqual(observed['resolve_publication_configuration'].call_args.kwargs['foundry_receipt'], receipt)
+            observed['application_state'].assert_not_called()
+            observed['current_foundry_receipt'].assert_not_called()
             observed['transport'].assert_not_called()
 
     def test_speech_waf_follows_api_publication_without_business_login(self):

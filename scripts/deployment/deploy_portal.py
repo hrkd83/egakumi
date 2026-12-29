@@ -30,7 +30,9 @@ from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt, model_catalog_availability
 from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers import responses_catalog
-from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
+from deployment.helpers.foundry_receipt import (
+    current_foundry_receipt, missing_foundry_inventory, publication_inventory, read_foundry_receipt,
+)
 from deployment.helpers.portal_gateway import configure_portal_callback_waf, require_appgw_backend_tls_ready
 from deployment.helpers.public_health_http import read_public_json
 from deployment.helpers.management_client_assets import management_client_inventory, update_management_client_assets
@@ -372,7 +374,15 @@ def main(argv=None, *, _locked_workspace=None, _responses=None):
 
 def run_portal(args, config, workspace, *, responses=None):
     args.state_file = workspace.checked(args.state_file or workspace.state / 'latest.json')
-    if args.deployment_name:
+    from deployment.helpers.current_foundation import application_state
+    from deployment.helpers.apim_generations import assert_current_instance, verify_state
+
+    current = not args.deployment_name and (args.execute or not args.state_file.exists())
+    transport = ArmTransport(config) if current or args.execute else None
+    if current:
+        assert_current_instance(config, workspace)
+        state = application_state(config, transport, 'portal')
+    elif args.deployment_name:
         result = run_json(['az', 'deployment', 'sub', 'show', '--name', args.deployment_name,
             '--subscription', config['subscriptionId'], '-o', 'json'])
         if result.get('properties', {}).get('provisioningState') != 'Succeeded':
@@ -381,13 +391,20 @@ def run_portal(args, config, workspace, *, responses=None):
             {key: value['value'] for key, value in result.get('properties', {}).get('outputs', {}).items()})
     else:
         state = json.loads(Path(args.state_file).read_text(encoding='utf-8'))
+    if current:
+        foundry_receipt = current_foundry_receipt(config, state, transport)
+    else:
+        foundry_receipt = read_foundry_receipt(workspace)
+        if not args.deployment_name and missing_foundry_inventory(config, state, foundry_receipt):
+            assert_current_instance(config, workspace)
+            verify_state(config, state)
+            foundry_receipt = current_foundry_receipt(config, state, ArmTransport(config))
     values = deployment_inputs(config, state, args.image_digest, workspace=workspace,
-                               foundry_receipt=read_foundry_receipt(workspace))
+                               foundry_receipt=foundry_receipt)
     data, source_hash = (None, None) if args.image_digest else source_bundle()
     build_record = workspace.state / 'portal-build.json'
-    transport = ArmTransport(config) if args.execute else None
     with_catalog = responses_catalog.uses_responses(config)
-    if transport is not None:
+    if args.execute:
         require_appgw_backend_tls_ready(config, transport)
         if with_catalog:
             if responses is None:
@@ -395,7 +412,8 @@ def run_portal(args, config, workspace, *, responses=None):
                                                            allow_empty=args.allow_empty_responses)
             values['modelAvailability'] = responses_catalog.portal_catalog(values['modelAvailability'], responses)
     if not args.image_digest:
-        values['imageDigest'] = reusable_image(config, state, source_hash, build_record, transport=transport)
+        values['imageDigest'] = reusable_image(config, state, source_hash, build_record,
+                                               transport=transport if args.execute else None)
     plan = {'status': 'planned', 'azureWrites': 0, 'azdUpRequired': False,
         'application': 'ca-' + config['resourceStem'] + '-portal', 'database': 'sqldb-' + config['resourceStem'] + '-portal',
         'imageBuild': values['imageDigest'] is None,

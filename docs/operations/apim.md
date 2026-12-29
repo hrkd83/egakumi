@@ -8,7 +8,16 @@ APIMへの公開設定は、標準APIの再配備と、構築後にAzureポー�
 - **独自API**は管理者がAzureポータルでAPIと操作を登録し、Product所属・購読設定・固定の下流宛先と認証・公開パス・監査を設定します。`<base />`で共通処理を継承し、有効なポリシーを確認します。標準APIとのID重複を避け、所有者と変更点を運用台帳に残します。Gateway配備は登録対象外の独自APIを保持します。 [Claudeを追加する例](claude-messages.md)
 - **標準APIの認証**はOAuthを使います。購読キーが必要な場合だけ管理者がAzureポータルのAPIMで製品 `Released APIs` を選び、購読を作成します。 [例外発行と利用上限](access-and-keys.md)
 
-Gatewayは、Foundryにすでに配備されたモデルのID・版・形式・SKUと状態を照合し、現在のcapacityを保持します。容量やモデルを変更する場合は[Foundryの運用](foundry.md)を参照してください。標準APIの公開後、共通ポリシーをETag付きで統合・読戻し確認します。競合で止まったら現物と今回の差分を確認してから同じ入口で再試行します。手動統合に使う確認用XMLは[レンダリングスクリプト](../../scripts/policy/render_apim_policy.py)から未作成のファイルへ出力できます。
+Gatewayは、Foundryにすでに配備されたモデルのID・版・形式・SKUと状態を照合し、現在のcapacityを保持します。容量やモデルを変更する場合は[Foundryの運用](foundry.md)を参照してください。
+
+通常更新では `params.local.json` と今回の資材から API 定義・ポリシー・製品への所属を決めます。`--execute` の APIM 工程で稼働中の定義を取得し、作成・更新・撤去の件数を表示します。対象は `.local/<environment>/state/gateway-api-changes.json` で確認できます。
+
+- **更新**　共通認証フラグメントの本文だけが変わった場合、該当する XML だけを更新します。各 API と社員向け製品の関連は保ちます。Credential Broker の接続先と基盤が管理する名前付きの値は参照先として照合します。
+- **既存製品**　独自の購読必須製品に関連付けられた API は、その所属と製品側のポリシーを保持します。製品側のポリシーがある場合は共通認証を先頭で継承し、参照先を照合できることを確認します。社員用以外の購読不要製品との関連や、独自製品にも影響する撤去を検出した場合は停止します。
+- **撤去**　資材から外れた API は、管理対象のポリシー、専用バックエンドと名前付きの値、リビジョンなどで所有を確認します。管理対象 API から外れた操作・ツール・スキーマも照合します。直接の購読や別の製品への所属、残すツールからの参照がある場合は、関連を確認してから再試行します。独自 API や購読、共有の接続先は削除しません。
+- **競合**　変更直前に実物と ETag を確認し、反映後に対象の API・ポリシー・製品への所属を読み戻します。同時変更を検出した場合は、管理者の変更内容と今回の設定を確認し、[通常の更新手順](deployment.md#アプリ配備の途中で失敗した場合)で再試行します。
+
+手動統合に使う確認用XMLは[レンダリングスクリプト](../../scripts/policy/render_apim_policy.py)から未作成のファイルへ出力できます。
 
 Gatewayの配備記録にある `defaultSampleCleanup` は、未使用と判定したAPIM初期サンプルの整理結果を示します。WebSocketを提供する場合は `webSocketDiagnostics` で接続診断の設定を確認します。実際の要求と監査を[本文監査の受入](../reference/audit/request-body-audit.md#azure受入)に従って照合してください。
 
@@ -38,7 +47,7 @@ HTTP操作は `operations[].queryObservation`、生成MCPは `mcp.queryObservati
 
 ## HTTP API の操作設定を切り替える
 
-APIM の増分配備では、[操作制約を返す部品](../../apps/api-gateway/policies/fragments/request/core-api-operation-constraint/README.md) を別 ID の `core-api-operation-constraint` で登録してから、各 HTTP API の参照を更新します。従来の `core-api-operation-settings` を直接上書きすると、切替前の API が従来の出力を取得できず、要求が 500 で失敗します。
+APIM の配備では、[操作制約を返す部品](../../apps/api-gateway/policies/fragments/request/core-api-operation-constraint/README.md) を別 ID の `core-api-operation-constraint` で登録してから、各 HTTP API の参照を更新します。従来の `core-api-operation-settings` を直接上書きすると、切替前の API が従来の出力を取得できず、要求が 500 で失敗します。
 
 反映後に各 HTTP API の有効なポリシーから、新しい部品が本文サイズの検査より先に呼ばれることを確認します。旧部品は、利用中の API、手動設定、切戻し用リビジョンからの参照がすべてなくなるまで残します。
 
@@ -52,7 +61,7 @@ APIM の増分配備では、[操作制約を返す部品](../../apps/api-gatewa
 | `/flux-2/edits` | `/flux-2-flex/edits` | `/flux-2-pro/edits` |
 
 1. 旧経路を使う利用先と APIM の操作・リビジョンを確認し、Gateway、WAF、Portal、各クライアントの切替時期と復旧手順を合わせます。
-2. [操作と固定転送先](../reference/gateway/api-contracts.md#flux-2の生成編集)を配備計画と照合します。増分配備では旧操作が残り得ます。旧操作 `flux2-generate` と `flux2-edit` の公開停止を別途計画し、反映後に APIM の操作一覧と有効なポリシーを読み戻します。
+2. [操作と固定転送先](../reference/gateway/api-contracts.md#flux-2の生成編集)を配備計画と照合します。旧操作 `flux2-generate` と `flux2-edit` が残っている場合は、今回の撤去対象と依存先を確認し、反映後に APIM の操作一覧と有効なポリシーを読み戻します。
 3. 配備済みの各経路で合成入力を使って生成・編集を確認します。生成では `prompt` のマスクを確認します。編集では `X-PII-Masking` を送ると 400 になり、省略すると編集指示も画像もマスクされません。個人情報を含まない合成入力を使います。監査では操作と要求の配備名を照合します。旧経路の公開停止と既存の認証・購読の維持も確認します。
 
 ## Chatの本文上限を検証する

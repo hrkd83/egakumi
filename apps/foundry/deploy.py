@@ -25,15 +25,16 @@ from deployment.helpers.cleanup import CleanupError, owned_model_deployments
 from deployment.helpers.foundry_accounts import (FOUNDRY_DEPLOYMENT_LIMIT, ai_account_location, foundry_account_ids,
                                                  foundry_account_locations, model_account)
 from deployment.helpers.foundry_quota import QuotaCandidate, plan_max_capacities
-from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
-from deployment.helpers.paths import LocalPaths
+from deployment.helpers.foundry_receipt import publication_inventory, verify_foundry_account
+from deployment.helpers.paths import LocalPaths, private_parent
+from deployment.helpers.private_permissions import check_private_permissions
 from deployment.lifecycle import azure_preflight, run
 from operations import model
 from operations.common import OperationContext, OperationError
 
 
 def _read_accounts(context: OperationContext) -> tuple[dict[str, str], list[dict], dict[str, int]]:
-    """Verify the recorded four parents before trusting their child collections."""
+    """Verify the four selected parents before trusting their child collections."""
     accounts = foundry_account_ids(context.config)
     deployments, remaining_slots = [], {}
     locations = context.state.get("serviceLocations", {})
@@ -43,10 +44,10 @@ def _read_accounts(context: OperationContext) -> tuple[dict[str, str], list[dict
         if recorded.casefold() != expected.casefold() or not same_azure_location(locations.get(key), region):
             raise OperationError("The selected Foundry account differs from the foundation record")
         parent = context.verify_resource(recorded, model.API, expected_type="Microsoft.CognitiveServices/accounts")
-        if (not same_azure_location(parent.get("location"), region)
-                or parent.get("kind") != "AIServices" or parent.get("sku", {}).get("name") != "S0"
-                or parent.get("properties", {}).get("provisioningState") != "Succeeded"):
-            raise OperationError("A Foundry account is not ready on the expected SKU or region")
+        try:
+            verify_foundry_account(context.config, parent, expected, region)
+        except ValueError as error:
+            raise OperationError(str(error)) from None
         children = owned_model_deployments(context.transport, recorded)
         deployments.extend(children)
         remaining_slots[key] = max(0, FOUNDRY_DEPLOYMENT_LIMIT - len(children))
@@ -219,14 +220,18 @@ def deploy(context: OperationContext, *, apply: bool = False, run_json=_read_cli
     if not apply:
         return result
 
-    read_foundry_receipt(context.workspace)
+    # Check the output boundary before the first write without requiring a previous deployment result.
+    workspace = context.workspace
+    path = private_parent(workspace.checked(workspace.state / "foundry-deployment.json"), workspace.repository)
+    if path.exists():
+        check_private_permissions(path)
     models = _apply_targets(context, models, candidates, accounts, before, skipped, retained, run_json)
     for row in models:
         target = accounts[model_account(row)] + "/deployments/" + row["name"]
         _verify_current(model._read(context, target), row, row["capacity"])
     receipt.update(foundryModels=models, skippedFoundryModels=_dispositions(skipped))
     publication_inventory(config, context.state, receipt)
-    context.save_private(context.workspace.state / "foundry-deployment.json", receipt, overwrite=True)
+    context.save_private(path, receipt, overwrite=True)
     return _record_summary(context, "deployed", models, before, skipped, retained)
 
 
@@ -239,11 +244,15 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         workspace = LocalPaths(args.runtime_root, args.environment)
-        context = OperationContext.load(args.params or workspace.params, runtime_root=workspace.repository)
-        if context.workspace.environment != workspace.environment:
+        params = workspace.checked(args.params or workspace.params)
+        initial = OperationContext.for_deployment(params, runtime_root=workspace.repository)
+        if initial.workspace != workspace:
             raise OperationError("The params must match the selected environment")
         os.environ["AZURE_LOGGING_ENABLE_LOG_FILE"] = "false"
-        with context.locked():
+        with initial.locked():
+            context = OperationContext.for_deployment(params, runtime_root=workspace.repository)
+            if context.workspace != workspace or context.config != initial.config:
+                raise OperationError("The selected Foundry deployment changed before acquiring the lock")
             azure_preflight(context.config)
             result = deploy(context, apply=args.apply)
         print(json.dumps(result))

@@ -10,7 +10,9 @@
 
 容量の配分では、Azure が報告するクォータ残量と対象モデル・版・SKU の配備可能量の両方を使う。アカウント間で共有する利用枠は合算し、新規候補に配備名順で最小容量を割り当てる。残りは配備名順に利用可能な上限まで配分する。TPM や RPM など、各 SKU が使う割当単位に従う。反映中に残量が減った場合は、当初の計画を上限として容量を引き下げる。 [Azureのモデル配備可能容量](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/model-capacities/list) · [配備容量の変更手順](../../../operations/foundry.md#容量だけを変更する)
 
-Foundry の個別配備では、正常な同名の `GlobalStandard` 配備を照合し、増枠の根拠を確認できた既存配備は残量の範囲で増枠する。追加容量を確認できないときや、既存の廃止予定版で安全に増枠できないときは稼働中の版・容量を維持する。同じアカウントに別 SKU の同名配備がある場合は、利用先を確認して明示的に置き換える。Gateway と Portal は `state/foundry-deployment.json` にある検証済みの配備を参照する。表の件数は初期候補数で、実際の配備件数は提供状況によって決まる。 [既存配備の手動置換](../../../operations/foundry.md#既存の標準候補をglobalstandardへ置き換える) · [Foundryのモデル版管理](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/model-versions)
+Foundry の個別配備では、正常な同名の `GlobalStandard` 配備を照合し、増枠の根拠を確認できた既存配備は残量の範囲で増枠する。追加容量を確認できないときや、既存の廃止予定版で安全に増枠できないときは稼働中の版・容量を維持する。同じアカウントに別 SKU の同名配備がある場合は、利用先を確認して明示的に置き換える。 [既存配備の手動置換](../../../operations/foundry.md#既存の標準候補をglobalstandardへ置き換える) · [Foundryのモデル版管理](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/model-versions)
+
+個別配備の結果を `state/foundry-deployment.json` に保存し、配備結果の検証やオフライン計画に使う。Gateway と Portal の通常の反映時には Azure 上の配備を照合する。表の件数は初期候補数で、実際の配備件数は提供状況によって決まる。
 
 | 用途 | 論理キー | Azureリソース名 | 初期候補とAPI |
 | --- | --- | --- | --- |

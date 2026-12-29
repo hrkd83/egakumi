@@ -72,7 +72,7 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 
 ## 操作ごとのモデル候補
 
-新しいモデルを追加するときは、まず Foundry の配備先と配備名を確認します。Responses の候補は、言語用 Foundry の実際の配備から取得します。下表のほかの操作では、同じ Foundry アカウントの検証済み配備記録と候補を照合し、一致した配備を Portal に掲載します。対応する配備がない場合は、該当する操作を Gateway の公開計画から外します。 [Foundryの配備候補](../../../apps/foundry/models.json) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [API別の定義](../../../apps/api-gateway/apis/)
+新しいモデルを追加するときは、まず Foundry の配備先と配備名を確認します。Responses の候補は、言語用 Foundry の実際の配備から取得します。下表のほかの操作では、対象の Foundry アカウントで稼働中の配備と候補を照合し、一致した配備を Portal に掲載します。対応する配備がない場合は、該当する操作を Gateway の公開計画から外します。オフライン計画では、同じ環境の検証済み配備記録を使います。 [Foundryの配備候補](../../../apps/foundry/models.json) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [API別の定義](../../../apps/api-gateway/apis/)
 
 | 対象操作 | 候補の取得元と追加方法 |
 | --- | --- |

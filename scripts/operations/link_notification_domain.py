@@ -32,12 +32,9 @@ class _Parser(argparse.ArgumentParser):
         raise OperationError("Invalid arguments")
 
 
-def _inspect(ctx, prefix, settings):
-    """準備時の所有記録・監視 RG・ドメイン・既存リンクをまとめて照合する。"""
-    prepared = ctx.verify_resource(prefix + "domain", DEPLOYMENT_API, "Microsoft.Resources/deployments")
-    if prepared["properties"].get("provisioningState") != "Succeeded":
-        raise OperationError("Domain preparation is incomplete")
-    owned = cleanup._notification_mail(ctx.config, ctx.transport)
+def _inspect(ctx, settings):
+    """監視 RG・ドメイン・既存リンクの現在の所属と設定をまとめて照合する。"""
+    owned = cleanup._notification_mail(ctx.config, ctx.transport, require_history=False)
     if len(owned) < 2:
         raise OperationError("Missing notification domain")
     email = owned[-1]
@@ -71,32 +68,44 @@ def _inspect(ctx, prefix, settings):
     return values, verified, owned == expected
 
 
-def _deployment(ctx, target, values):
-    """同名の別配備を上書きせず、同じ入力で進行中の配備だけを追跡する。"""
+def _deployment(ctx, target, values, *, tracking=False, previous=None):
+    """完了済みの配備は状態だけを読み、進行中と今回の結果に対して要求の一致を確認する。"""
     response = ctx.request("GET", target, DEPLOYMENT_API)
     if response["statusCode"] == 404:
         return None, response
     record = response.get("body") or {}
     props = record.get("properties") or {}
-    saved = props.get("parameters") or {}
-    if (response["statusCode"] != 200 or not cleanup._same(record.get("id"), target)
-            or props.get("mode") != "Incremental" or set(saved) != set(values)
-            or any(saved[key].get("value") != value for key, value in values.items())):
+    if response["statusCode"] != 200 or not cleanup._same(record.get("id"), target):
         raise OperationError("Unconfirmed link deployment")
+    if previous and _correlation(response) == previous:
+        # PUT 直後に直前の完了記録が返っても、今回の要求の結果とは扱わない。
+        return None, response
     status = props.get("provisioningState")
     if status not in (*PENDING, "Succeeded", "Failed", "Canceled"):
         raise OperationError("Unknown link deployment state")
+    if status in PENDING or tracking:
+        saved = props.get("parameters") or {}
+        if (props.get("mode") != "Incremental" or set(saved) != set(values)
+                or any(saved[key].get("value") != value for key, value in values.items())):
+            raise OperationError("Unconfirmed link deployment inputs")
     return status, response
 
 
-def _wait(ctx, target, values, response):
+def _correlation(response):
+    return ((response.get("body") or {}).get("properties") or {}).get("correlationId")
+
+
+def _wait(ctx, target, values, response, *, previous=None):
     deadline = time.monotonic() + 900
+    accepted = _correlation(response)
     while True:
         delay = poll_delay(response)
         if delay >= deadline - time.monotonic():
             raise OperationError("Link deployment remains unconfirmed")
         time.sleep(delay)
-        status, response = _deployment(ctx, target, values)
+        status, response = _deployment(ctx, target, values, tracking=True, previous=previous)
+        if status is not None and accepted and _correlation(response) != accepted:
+            raise OperationError("The link deployment changed")
         if status == "Succeeded":
             return
         if status in ("Canceled", "Failed"):
@@ -111,40 +120,42 @@ def _link(ctx, execute):
     prefix = (cleanup._rg_id(config, "monitor") + "/providers/Microsoft.Resources/deployments/"
               + config["resourceStem"] + "-notification-")
     target = prefix + "link"
-    values, verified, linked = _inspect(ctx, prefix, settings)
+    values, verified, linked = _inspect(ctx, settings)
     result = {"status": "unverified", "verified": verified, "changed": False}
     if verified != len(CHECKS):
         return result
     status, response = _deployment(ctx, target, values)
-    if linked and status == "Succeeded":
+    if linked and status not in PENDING:
         return {**result, "status": "linked"}
-    if linked or status == "Succeeded":
-        raise OperationError("Inconsistent service and deployment")
     if not execute:
         return {**result, "status": "pending" if status in PENDING else "ready"}
+    previous = None
     if status not in PENDING:
         template = run(["az", "bicep", "build", "--file", str(TEMPLATE), "--stdout"], timeout=120)
         if not isinstance(template, dict) or set(template.get("parameters", {})) != set(values):
             raise OperationError("Unexpected link template")
-        if (_inspect(ctx, prefix, settings) != (values, verified, linked)
-                or _deployment(ctx, target, values)[0] != status):
+        if _inspect(ctx, settings) != (values, verified, linked):
             raise OperationError("The link inputs changed")
+        current, latest = _deployment(ctx, target, values)
+        if current != status or _correlation(latest) != _correlation(response):
+            raise OperationError("The link inputs changed")
+        previous = _correlation(latest)
         body = {"properties": {"mode": "Incremental", "template": template,
                                "parameters": {k: {"value": v} for k, v in values.items()}}}
         response = ctx.request("PUT", target, DEPLOYMENT_API, body=body)
         if response["statusCode"] not in (200, 201, 202):
             raise OperationError("Link submission failed")
         result["changed"] = True
-    _wait(ctx, target, values, response)
-    if _inspect(ctx, prefix, settings) != (values, verified, True):
+    _wait(ctx, target, values, response, previous=previous)
+    if _inspect(ctx, settings) != (values, verified, True):
         raise OperationError("Link readback failed")
     return {**result, "status": "linked"}
 
 
 def _run(args):
-    initial = OperationContext.load(args.config, runtime_root=args.runtime_root)
+    initial = OperationContext.for_deployment(args.config, runtime_root=args.runtime_root)
     with initial.locked():
-        current = OperationContext.load(args.config, runtime_root=args.runtime_root)
+        current = OperationContext.for_deployment(args.config, runtime_root=args.runtime_root)
         if (current.workspace != initial.workspace or current.config_path != initial.config_path
                 or current.config != initial.config or current.state != initial.state):
             raise OperationError("The selected deployment changed")

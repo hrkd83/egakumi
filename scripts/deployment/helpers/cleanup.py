@@ -1800,7 +1800,7 @@ def _notification_deployment(configuration, transport, suffix, identifiers):
                                     for item in outputs) for target in identifiers), deployment)
 
 
-def _notification_mail(configuration, transport):
+def _notification_mail(configuration, transport, *, require_history=True):
     """専用のACS→登録ドメイン→Email Serviceの順に限定する。外部DNSは対象外。"""
     group = _rg_id(configuration, 'monitor')
     prefix = group + '/providers/Microsoft.Communication/'
@@ -1820,7 +1820,8 @@ def _notification_mail(configuration, transport):
     sender = domain + '/senderUsernames/' + settings.get('senderUsername', 'DoNotReply')
     default_sender = domain + '/senderUsernames/DoNotReply'
     _notification_check(inventory <= {item.casefold() for item in (email, domain, acs, sender, default_sender)}, group)
-    _notification_deployment(configuration, transport, 'domain', [email, domain])
+    if require_history:
+        _notification_deployment(configuration, transport, 'domain', [email, domain])
     resource = _notification_read(transport, email, 'communication')
     props = _notification_properties(configuration, email, 'Microsoft.Communication/emailServices', 'global', resource)
     _notification_check(_same(props.get('dataLocation'), settings['dataLocation']), email)
@@ -1837,7 +1838,8 @@ def _notification_mail(configuration, transport):
         for address in _notification_collection(transport, domain + '/senderUsernames', 'communication'):
             if not _same(address['id'], default_sender):
                 _notification_check(_same(address['id'], sender) and sender not in targets, domain)
-                _notification_deployment(configuration, transport, 'link', [sender])
+                if require_history:
+                    _notification_deployment(configuration, transport, 'link', [sender])
                 custom = _notification_read(transport, sender, 'communication')
                 _notification_check(custom and _same(custom.get('id'), sender)
                                     and isinstance(custom.get('properties'), Mapping)
@@ -1845,7 +1847,8 @@ def _notification_mail(configuration, transport):
                 targets.insert(0, sender)
     service = _notification_read(transport, acs, 'communication')
     if service is not None:
-        _notification_deployment(configuration, transport, 'link', [acs])
+        if require_history:
+            _notification_deployment(configuration, transport, 'link', [acs])
         props = _notification_properties(configuration, acs, 'Microsoft.Communication/communicationServices',
                                          'global', service)
         links = props.get('linkedDomains')

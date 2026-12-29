@@ -188,10 +188,10 @@ class ApimHostnamePreservationTests(LifecycleFixture, unittest.TestCase):
     def test_preprovision_writes_the_owned_snapshot_into_private_inputs(self):
         absent = {"statusCode": 404, "body": None}
         prefixes = ("/Microsoft.ContainerRegistry/registries/", "/Microsoft.Resources/deployments/",
-                    "/Microsoft.Insights/components/")
+                    "/dataExports/", "/Microsoft.Insights/components/")
         paths = tuple(path for path in self.preprovision_transport().expected_get_paths
                       if any(prefix in path for prefix in prefixes))
-        transport = ScriptedTransport([absent] * 3, expected_get_paths=paths)
+        transport = ScriptedTransport([absent] * len(paths), expected_get_paths=paths)
         with mock.patch.object(lifecycle, "load_configuration", return_value=self.config), \
                 mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                 mock.patch.object(lifecycle, "load_secret_inputs", return_value={}), \

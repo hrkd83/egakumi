@@ -10,7 +10,9 @@
 
 ## 配備する
 
-共用基盤、Foundryモデルの個別配備、PortalのEntraアプリ登録、配備端末の準備、Gateway配備が完了した環境で、同じ環境の保護paramsと `.local/<environment>/state/latest.json`、`state/foundry-deployment.json` を使います。 [基盤構築](05-build-infra.md) · [第14章のFoundryモデル配備](14-deploy-foundry.md) · [PortalのEntraアプリ登録](11-entra-portal.md) · [第13章の配備準備](13-prepare-management-vm.md) · [Gateway配備](15-deploy-gateway.md)
+共用基盤、Foundry モデルの個別配備、Portal の Entra アプリ登録、配備端末の準備、Gateway 配備が完了した環境で、同じ環境の保護 params を使います。 [基盤構築](05-build-infra.md) · [第14章のFoundryモデル配備](14-deploy-foundry.md) · [PortalのEntraアプリ登録](11-entra-portal.md) · [第13章の配備準備](13-prepare-management-vm.md) · [Gateway配備](15-deploy-gateway.md)
+
+オフラインで計画を確認するときは、同じ環境の `.local/<environment>/state/latest.json` と `state/foundry-deployment.json` を使います。基盤配備記録がない場合は、計画時にも Azure から現在の基盤とモデル配備を読み取ります。モデル配備記録だけがなく、基盤記録にもモデル一覧がない場合は、モデル配備を Azure に照会します。通常の反映時は、今回の入力で対象を特定し、Azure の現在の状態を照合します。
 
 対象Azure環境へログインし、Python 3.11以上とBicep CLIを使える端末で、リポジトリのルートから計画を確認します。反映は、第13章で確認した管理VMまたは承認済みの配備端末から、構築で指定したEntra DBAグループの担当者本人が行います。同じ端末でAzure CLIの本人認証、対象リソースの配備権限、対象のPortal用DBへの暗号化されたSQL接続、`pyodbc`とMicrosoft ODBC Driver 18 for SQL Serverを確認します。 [DBAの配備経路](15-deploy-gateway.md#3-基盤とdbaの配備経路を確認する)
 
@@ -34,7 +36,7 @@ python -B scripts/deployment/deploy_portal.py --config "$env:DEPLOY_PARAMS_FILE"
 3. 認証コールバックのWAF設定、Portalサブネットから公開GatewayへのHTTPS許可、Key VaultとマネージドIDの設定を配備し、Portal本体をdigest指定のイメージへ更新します。
 4. Portalの正常なリビジョン、App GatewayのHTTPSバックエンドとプローブ、公開 `/api/health` を確認します。Container Appsの `/api/health/ready` はSQLを検査し、配備コマンドは公開 `/api/health/api-auth` でSQLと試用の暗号鍵を確認します。
 
-Portal の Responses は言語用 Foundry から実配備を取得します。ほかの操作は Gateway と同じ配備記録を使います。表示と試用の候補を、第15章の Gateway の結果と照合してください。配備の間に Responses の候補が変わった場合は [両アプリを同期](../operations/foundry.md#responsesの一覧を同期する)してください。
+Portal の Responses は言語用 Foundry で Responses に対応する実配備を取得します。ほかのモデルを使う操作では、Gateway と同じモデル能力表の候補と、対象アカウントの稼働中の配備を照合します。表示と試用の候補を、第15章の Gateway の結果と照合してください。配備の間に Responses の候補が変わった場合は [両アプリを同期](../operations/foundry.md#responsesの一覧を同期する)してください。
 
 途中で失敗した場合は、原因を修正し、同じ環境の入力でPortal配備を再試行します。強制終了や接続断で回収を確認できない場合は、承認済み経路を使うDBAが次のコマンドで一時ユーザーと残存Job実行を回収してください。 [途中失敗時の再開](../operations/deployment.md#アプリ配備の途中で失敗した場合)
 

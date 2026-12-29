@@ -131,7 +131,13 @@ def read_models(config, state, transport, *, allow_empty=False):
             if (not isinstance(model, dict) or not all(_text(model.get(k)) for k in ('name', 'version'))
                     or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', model['name'])):
                 raise ValueError('Incomplete Responses deployment metadata')
-            models.append({'name': name, 'model': model['name'], 'version': model['version']})
+            row = {'name': name, 'model': model['name'], 'version': model['version']}
+            # 高速モードの判定には配備の SKU とアカウントの場所が必要。欠落時も標準の候補は残す。
+            sku, location = item.get('sku'), service.get('location')
+            if (model.get('format') == 'OpenAI' and isinstance(sku, dict)
+                    and _text(sku.get('name')) and _text(location)):
+                row.update(sku=sku['name'], location=location)
+            models.append(row)
         path = page.get('nextLink')
     if not models and not allow_empty:
         raise ValueError('No Responses deployments found. Verify the source before clearing the catalog')
@@ -149,5 +155,6 @@ def portal_catalog(availability, models):
     if value['schemaVersion'] != 1 or OPERATION not in api:
         raise ValueError('The Portal has no published Responses operation')
     api[OPERATION] = [row['name'] for row in models]
-    value['responses'] = models
+    # Codex の速度判定に使う配備属性を Portal の公開候補には含めない。
+    value['responses'] = [{k: v for k, v in row.items() if k not in ('sku', 'location')} for row in models]
     return json.dumps(value, separators=(',', ':'))

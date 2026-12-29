@@ -401,8 +401,22 @@ class SplitPublicationOrderingTests(unittest.TestCase):
             base.template['resources']['synthetic_policy'] = {'type': 'Microsoft.ApiManagement/service/apis/operations/policies',
                 'apiVersion': publish.APIM_API, 'name': 'synthetic/model/invoke/policy'}
             state['fail'] = True
-            with self.assertRaises(publish.entra_publication.TransitionError):
-                self.execute(base, plan, authentication, transport, checkpoints, record_stage=stage_records.append)
+            # 通常更新は既存 API 全体を ARM へ再提出しない。再開の試験だけは
+            # 中断済みの閉鎖配備とその保護された開始記録を独立に用意する。
+            compiled, _, _, generation = publish.generate_publication_source(
+                base.config, plan, base.template, transport,
+                identity_principal_id=transport.inventory[plan['apimId']]['body']['identity']['principalId'])
+            stage_records.append({'schemaVersion': 1, 'sourceGenerationId': generation,
+                'checkpointSha256': publish._checkpoint_hash(checkpoints[-1]),
+                'previousCorrelationId': 'synthetic-job-1',
+                'nativeProducts': {plan['apimId'] + '/products/released-apis': {
+                    'properties': {'subscriptionRequired': True}, 'policy': None}}})
+            transport.members.clear()
+            transport.sync_members()
+            transport.request('PUT', deployment_id, {
+                'tags': {'azd-env-name': base.config['environmentName'], 'azd-project-name': publish.PROJECT_NAME},
+                'properties': {'mode': 'Incremental', 'template': compiled,
+                               'parameters': publication_parameters(base.template, plan['parameters'])}})
             self.assertEqual(len(checkpoints), 1)
             self.assertFalse(transport.members)
             state['fail'] = False

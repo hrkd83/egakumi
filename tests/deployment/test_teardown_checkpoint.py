@@ -194,6 +194,22 @@ class TeardownCheckpointTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(lifecycle._read_core_checkpoint(prod), state)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_normal_deployment_accepts_profile_change_and_preserves_managed_group_inventory(self):
+        before = {**self.config, "capacityProfile": "dev"}
+        current = {**self.config, "capacityProfile": "stg"}
+        path = self.paths.state / "latest.json"
+        previous = lifecycle.state_from_outputs(before, {**self.outputs(), "capacityProfile": "dev"})
+        previous["applicationInfrastructure"] = self.inventory
+        lifecycle.protected_json(path, previous)
+        self.assertEqual(lifecycle._read_core_checkpoint(current, deploying=True), previous)
+        self.assertEqual(lifecycle._read_application_infrastructure_checkpoint(current, deploying=True), self.inventory)
+        with self.assertRaises(lifecycle.DeploymentError):
+            lifecycle._read_application_infrastructure_checkpoint(current)
+        result = lifecycle._save_deployment_state(current, {**self.outputs(), "capacityProfile": "stg"})
+        self.assertEqual(result["capacityProfile"], "stg")
+        self.assertEqual(result["applicationInfrastructure"], self.inventory)
+        self.assertEqual(lifecycle._read_core_checkpoint(current), result)
+
     def test_state_conversion_remains_pure_and_save_failure_preserves_previous_checkpoint(self):
         previous = {**self.state, 'applicationInfrastructure': self.inventory}
         lifecycle.protected_json((self.paths.state / "latest.json"), previous)

@@ -140,7 +140,7 @@ def main(argv=None):
     parser.add_argument('--allow-empty', action='store_true', help='配備の全廃時に限り空の一覧を許可する')
     args = parser.parse_args(argv)
     try:
-        ctx = OperationContext.load(args.config)
+        ctx = OperationContext.for_deployment(args.config)
         with ctx.locked():
             ctx.transport = ArmTransport(ctx.config)
             report = synchronize(ctx, execute=args.execute, allow_empty=args.allow_empty)

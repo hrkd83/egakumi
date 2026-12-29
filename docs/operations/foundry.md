@@ -144,7 +144,7 @@ Foundry の計画で同名の別 SKU 配備が検出された場合は、対象�
 
 1. 対象の配備を利用する Gateway の公開操作、Codex の配布データ、Portal の掲載と試用、直接接続するアプリ・エージェントを確認し、代替先や終了時期を決める。
 2. 標準候補を終了する場合は、`apps/foundry/models.json` と、参照しているモデル能力表・API 定義から対象を外す。Foundry の個別配備で検証済み一覧を更新し、Gateway の計画を確認する。この段階では対象の配備は Azure に残り、配備数とクォータ使用量に含まれる。
-3. 定義と配備記録の両方にある最後の候補を外し、API や操作が計画から外れる場合は、APIM の現行 API・操作・リビジョンを照合し、旧経路の公開停止も別途行う。APIM の増分配備で既存の API や操作が残ると廃止が完了せず、反映後の照合で停止する場合がある。 [APIMの公開設定](apim.md)
+3. 最後の候補を外すと API や操作が今回の計画から外れる場合は、APIM の API・操作・リビジョンと参照先を照合する。Gateway の通常配備で `state/gateway-api-changes.json` の `delete` に管理対象の旧経路が含まれることを確認し、反映後にも操作一覧と有効なポリシーを読み戻す。共有先や所有範囲を確認できず停止した場合は、依存関係を確認してから再試行する。 [APIMの公開設定](apim.md)
 4. Gateway の設定と Portal の掲載を順に反映する。Bearer と購読キーの両経路および直接利用先を確認し、旧モデルへの参照が解消してから、Microsoft Foundry ポータルで対象配備を手動で削除する。配備一覧と利用枠への反映を確認する。環境全体を終了する場合は[環境の撤去](teardown.md)に従う。
 
 [Microsoftのモデル配備API](https://learn.microsoft.com/en-us/rest/api/microsoftfoundry/accountmanagement/deployments/create-or-update?view=rest-microsoftfoundry-accountmanagement-2025-06-01)

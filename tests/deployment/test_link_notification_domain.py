@@ -47,7 +47,7 @@ class LinkTests(unittest.TestCase):
         self.args = ["--config", "params.example.json", "--runtime-root", "synthetic-root"]
         self.ctx = cli.OperationContext(Path("params.example.json"), config, {}, object(), self.transport)
         self.locked = False
-        self.load = self.enterContext(patch.object(cli.OperationContext, "load", return_value=self.ctx))
+        self.load = self.enterContext(patch.object(cli.OperationContext, "for_deployment", return_value=self.ctx))
         self.enterContext(patch.object(self.ctx, "locked", side_effect=self.lock))
         self.record = self.enterContext(patch.object(self.ctx, "record"))
         self.compile = self.enterContext(patch.object(cli, "run", return_value=self.template))
@@ -171,8 +171,7 @@ class LinkTests(unittest.TestCase):
         self.finish()
         for key, props in ((self.acs, {"disableLocalAuth": False}), (self.acs, {"linkedDomains": []}),
                            (self.acs, {"linkedDomains": [self.domain, "other"]}),
-                           (self.acs, {"dataLocation": "Europe"}), (self.target, {"outputResources": []}),
-                           (self.prepared, {"outputResources": []}), (self.email, {"dataLocation": "Europe"})):
+                           (self.acs, {"dataLocation": "Europe"}), (self.email, {"dataLocation": "Europe"})):
             with self.subTest(key=key, props=props), patch.dict(self.data[key]["properties"], props):
                 self.invoke(execute=True)
         for key in (self.group, self.email, self.domain, self.acs):
@@ -182,6 +181,50 @@ class LinkTests(unittest.TestCase):
         self.invoke(execute=True)
         self.assertFalse(self.puts)
         self.compile.assert_not_called()
+
+    def test_existing_domain_and_link_use_live_ownership_without_previous_records(self):
+        self.finish()
+        del self.data[self.prepared]
+        for state in ("Succeeded", "Failed", "Canceled"):
+            self.data[self.target]["properties"] = {"provisioningState": state, "parameters": {"old": {}}}
+            with self.subTest(state=state):
+                self.assertFalse(self.invoke(execute=True, status="linked")["changed"])
+        del self.data[self.target]
+        self.assertFalse(self.invoke(execute=True, status="linked")["changed"])
+        self.assertFalse(self.puts)
+        self.compile.assert_not_called()
+
+    def test_stale_link_success_does_not_prevent_creating_missing_service(self):
+        del self.data[self.prepared]
+        self.deployment("Succeeded")
+        self.data[self.target]["properties"]["parameters"] = {"old": {}}
+        self.assertTrue(self.invoke(execute=True, status="linked")["changed"])
+        self.assertEqual(len(self.puts), 1)
+
+    def test_completed_link_must_match_the_submitted_request_while_polling(self):
+        def other_inputs():
+            self.finish()
+            self.data[self.target]["properties"]["parameters"]["domainName"]["value"] = "other.invalid"
+        self.after_put = other_inputs
+        self.invoke(execute=True)
+        self.assertEqual(len(self.puts), 1)
+        self.record.assert_not_called()
+
+    def test_wait_skips_stale_result_and_rejects_a_competing_submission(self):
+        def reply(correlation, values):
+            return {"statusCode": 200, "body": {"id": self.target, "properties": {
+                "mode": "Incremental", "provisioningState": "Succeeded", "correlationId": correlation,
+                "parameters": {key: {"value": value} for key, value in values.items()}}}}
+        values = self.values()
+        accepted = reply("new", values)
+        old = reply("old", {"other": "stale"})
+        ctx = Mock()
+        ctx.request.side_effect = [old, accepted, reply("competing", values)]
+        cli._wait(ctx, self.target, values, accepted, previous="old")
+        self.assertEqual(ctx.request.call_count, 2)
+        with self.assertRaisesRegex(cli.OperationError, "changed"):
+            cli._wait(ctx, self.target, values, accepted, previous="old")
+        self.assertTrue(all(call.args[0] == "GET" for call in ctx.request.call_args_list))
 
     def test_resume_same_pending_deployment_and_reject_different_inputs(self):
         self.deployment("Running")

@@ -141,6 +141,30 @@ class OperationContext:
         except (CleanupError, ValueError, OSError, KeyError, TypeError):
             raise OperationError("Check the selected protected inputs and infrastructure deployment state") from None
 
+    @classmethod
+    def for_deployment(cls, config_path, *, runtime_root=None, component=None):
+        """通常配備の対象を検証する。撤去・再開専用の記録を入力にしない。"""
+        from deployment.helpers.current_foundation import base_state
+
+        try:
+            config = load_configuration(config_path)
+            workspace = local_paths(config) if runtime_root is None else local_paths(config, Path(runtime_root))
+            checked = workspace.checked(Path(config_path))
+            workspace.check_selection(config)
+            check_private_permissions(checked)
+            assert_current_instance(config, workspace)
+            transport = ArmTransport(config)
+            if component == "notification":
+                from deployment.helpers.notification_foundation import current_notification
+                state = current_notification(config, transport)
+            elif component is None:
+                state = base_state(config)
+            else:
+                raise ValueError("Unknown deployment component")
+            return cls(checked, config, state, workspace, transport)
+        except (CleanupError, ValueError, OSError, KeyError, TypeError):
+            raise OperationError("Check the selected protected inputs and current deployment dependencies") from None
+
     def locked(self):
         """現在の環境に対して共通の運用ロックを取得する。"""
         return lock_environment(self.workspace)
