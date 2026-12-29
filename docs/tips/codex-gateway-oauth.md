@@ -155,9 +155,17 @@ Gateway は言語用 Foundry アカウントで配備に成功し、Responses �
 
 **推論レベル**　新規スレッドで `model-router` を選び、`low`、`medium`（既定）、`high`、`xhigh`、`max` が表示されることを確認します。既存スレッドや管理設定で明示した `none` は、カタログの既定値では上書きできません。推論レベルを変えてツールの往復を試し、応答の `model` と、返された場合は `reasoning.effort` を確認します。[Router の転送先](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)によっては推論指定が省略されます。
 
-**速度モード**　[高速対応の配備](../../apps/credential-broker/README.md#高速モードの判定)を直接選び、速度メニューの「高速」または CLI の `/fast` で切り替えます。カタログは高速を既定にしません。高速が表示されない場合は、対象の `model/list` の `serviceTiers` に `priority` があるか、管理設定で `features.fast_mode` が無効になっていないかを確認します。[Codex の速度設定](https://developers.openai.com/codex/speed/) · [設定リファレンス](https://developers.openai.com/codex/config-reference/)
+**画像入力**　[対象の基底モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)ごとに `model/list` の `inputModalities` に `image` があること、`supportedReasoningEfforts` に候補があることを確認します。新規スレッドで合成画像を添付し、推論レベルを変更して送信します。
 
-高速を選択すると要求に `service_tier: "priority"` が入り、追加料金が発生する場合があります。混雑時などは標準処理に切り替わるため、応答の `service_tier` で実際の処理階層を確認します。CLI ではもう一度 `/fast` を実行すると標準に戻ります。要求の階層指定が省略されると Foundry の配備の既定値が適用されます。[Foundry の処理階層と制限](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing)
+**速度モード**　[高速対応の配備](../../apps/credential-broker/README.md#高速モードの判定)を直接選び、Desktop で稲妻ボタンや速度メニューが表示されるか確認します。表示はプランや権限にも依存し、カタログだけでは保証できません。カタログは高速を既定にしません。高速が表示されない場合は、対象の `model/list` の `serviceTiers` に `priority` があるか、管理設定で `features.fast_mode` が無効になっていないかを確認します。[Codex の速度設定](https://developers.openai.com/codex/speed/) · [設定リファレンス](https://developers.openai.com/codex/config-reference/)
+
+Desktop に選択欄がない場合、PowerShell で次のように CLI を起動すると、その起動中だけ高速を指定できます。例では配備名を `gpt-6-sol` としています。対象外のモデルでは指定が送信されない場合があります。
+
+```powershell
+codex -m gpt-6-sol -c 'service_tier="priority"'
+```
+
+高速を選択すると要求に `service_tier: "priority"` が入り、追加料金が発生する場合があります。混雑時などは標準処理に切り替わるため、応答の `service_tier` で実際の処理階層を確認します。CLI で `/fast` が利用できる場合は同じコマンドで切り替えられます。要求の階層指定が省略されると Foundry の配備の既定値が適用されます。[Foundry の処理階層と制限](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing)
 
 配備前に、Codex CLI がある環境でリポジトリ直下から `python3 -I -B tests/clients/test_codex_catalog_integration.py -v` を実行できます。[統合テスト](../../tests/clients/test_codex_catalog_integration.py)は合成認証と一時ホームを使い、ローカル HTTP で Broker のモデル定義を渡して App Server の候補を照合します。Desktop の表示と、配備先の OAuth・APIM 経路は上記の手順で別途確認します。
 

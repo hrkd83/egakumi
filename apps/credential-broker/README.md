@@ -26,6 +26,12 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 基底モデルが `model-router` の場合、配備名にかかわらず、Codex の推論レベルを `low`、`medium`（既定）、`high`、`xhigh`、`max` から選べます。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
 
+### 画像入力と推論レベル
+
+上記の Astra に加え、GPT-6.2 Astra・Sol、GPT-6.1 Sol・Terra、GPT-6 Astra・Sol・Luna、GPT-5.6 Sol・Terra・Luna、GPT-5.5、Model Router にテキストと画像の入力を提示します。[Router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works) では画像を扱える転送先が必要です。
+
+この追加対象には [Foundry Responses](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) と Codex に共通する推論レベルを提示します。既定は `medium`、上限は GPT-5.5 が `xhigh`、ほかは `max` です。高速の配備条件を満たさない場合も同じです。未確認の基底モデルはテキストのみで推論候補を返しません。
+
 ### 高速モードの判定
 
 一覧の同期時に OpenAI 配備の `sku` とアカウントの `location` を組で Broker に渡します。この 2 項目は Portal と Codex に公開しません。Broker は [Foundry の Priority processing 対応表](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing#priority-processing-availability-by-deployment-type)と [Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)の両方で確認できた次の配備に限り、高速モードを提示します。
@@ -36,7 +42,7 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 | `gpt-5.6-sol`、`gpt-5.6-terra` | `2026-07-09` | Global Standard |
 | `gpt-5.5` | `2026-04-24` | Global Standard、米国 Data Zone Standard |
 
-各行で対応リージョンも照合します。これらの版は推論レベルの既定を `medium` とし、`low` から `xhigh` まで、GPT-6 と GPT-5.6 は `max` まで選べます。ほかの未確認の基底モデルにはテキスト入力の基本設定を使います。
+各行で対応リージョンも照合します。
 
 高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null、`prefer_websockets` は false です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
 
