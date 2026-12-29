@@ -542,7 +542,6 @@ public static class EntraFixture {
    if ((bool?)item["subscription"] == true) c.Subscription = new Named {Id=(string)item["subscriptionId"] ?? "subscription-a"};
    if (item["product"] == null) c.Product = new Named {Id="__OPEN_PRODUCT__"};
    else if (item["product"].Type != JTokenType.Null) c.Product = new Named {Id=(string)item["product"]};
-   if (item["verifiedRelay"] is JValue relay) c.Variables["gatewayResponsesRelayVerified"] = relay.Value;
    c.ValidSignature = (bool?)item["nativeAccepted"] ?? true;
    c.Token = new Jwt(); foreach(var p in ((JObject)item["claims"]).Properties()) c.Token.Claims[p.Name] = p.Value is JArray ? p.Value.Select(x=>(string)x).ToArray() : new [] {(string)p.Value};
    if (item["nullClaimArrays"] is JArray nullClaims) foreach (var name in nullClaims) c.Token.Claims[(string)name] = null;
@@ -843,23 +842,6 @@ public static class EntraFixture {
         add("manual-product-invalid-token", api="manual-claude", product="manual-entra-users", nativeAccepted=False)
         add("manual-product-invalid-key", api="manual-claude", product="manual-entra-users",
             headers={"X-Gateway-Key": "SYNTHETIC_KEY", "Authorization": "Bearer SYNTHETIC_TOKEN"})
-        relay_product = "core-responses-relay-users"
-        for api in ("core-responses-ws", "core-responses-guard"):
-            add(api, api=api, product=relay_product, verifiedRelay=True)
-            add(api+"-missing", api=api, product=relay_product,
-                headers={"Authorization": "Bearer SYNTHETIC_TOKEN", "X-Core-Responses-Relay": "true",
-                         "gatewayResponsesRelayVerified": "true"})
-            add(api+"-false", api=api, product=relay_product, verifiedRelay=False)
-            add(api+"-wrong-type", api=api, product=relay_product, verifiedRelay="true")
-            add(api+"-standard", api=api, verifiedRelay=True)
-            add(api+"-manual", api=api, product="manual-entra-users", verifiedRelay=True)
-            add(api+"-key", api=api, subscription=True, headers={"X-Gateway-Key": "SYNTHETIC_KEY"})
-            add(api+"-invalid-user", api=api, product=relay_product, verifiedRelay=True, nativeAccepted=False)
-            add(api+"-missing-user", api=api, product=relay_product, verifiedRelay=True, headers={})
-        add("relay-other-api", product=relay_product, verifiedRelay=True)
-        add("relay-manual-api", api="manual-synthetic", product=relay_product, verifiedRelay=True)
-        add("relay-revision", api="core-responses-ws;rev=2", product=relay_product, verifiedRelay=True)
-        add("relay-key", product=relay_product, subscription=True, headers={"X-Gateway-Key": "SYNTHETIC_KEY"})
         # Common Product checks remain mandatory above. These cases isolate the three API decisions
         # after successful common authentication, proving they trust its result without repeating Product checks.
         add("decision-product-null", decisionContext={"product": None})
@@ -1393,21 +1375,6 @@ public static class EntraFixture {
                      "manual-product-invalid-token", "manual-product-invalid-key"):
             self.assertEqual(self.results[case]["status"], 401)
             self.assertFalse(self.results[case]["nativeOutput"])
-
-    def test_responses_internal_product_requires_both_verified_relay_and_user(self):
-        denied = ["relay-other-api", "relay-manual-api", "relay-revision", "relay-key"]
-        for api in ("core-responses-ws", "core-responses-guard"):
-            result = self.results[api]
-            self.assertEqual(result["status"], 200)
-            self.assertTrue(result["entraValidated"])
-            self.assertEqual(result["decision"], self.results["employee"]["decision"])
-            denied.extend(api+"-"+case for case in (
-                "missing", "false", "wrong-type", "standard", "manual", "key", "invalid-user", "missing-user"))
-        for case in denied:
-            with self.subTest(case=case):
-                self.assertEqual(self.results[case]["status"], 401)
-                self.assertFalse(self.results[case]["commonValidated"])
-                self.assertFalse(self.results[case]["nativeOutput"])
 
     def test_api_decisions_use_verified_common_identity_without_repeating_product_checks(self):
         baseline = self.results["employee"]

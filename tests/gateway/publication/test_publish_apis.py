@@ -1558,7 +1558,7 @@ class CurrentAuthenticationPublicationTests(unittest.TestCase):
 
         base, _, inventory, _, global_policy, saved = checkpoint_fixture(entra_enabled=enabled)
         state = {**base.state, "apiPublicationSourceCheckpoint": copy.deepcopy(saved)}
-        plan = publish.prepare_plan(base.config, state)
+        plan = publish.prepare_plan(base.config, state, resume=True)
         inventory[plan["apimId"] + "/policies/policy"] = ok(
             {"properties": {"format": "rawxml", "value": global_policy}, "etag": '"current-fixture"'},
             headers={"ETag": '"current-fixture"'})
@@ -1609,59 +1609,20 @@ class CurrentAuthenticationPublicationTests(unittest.TestCase):
                     self.assertEqual(inventory, before_inventory)
                     self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
 
-    def test_partial_publication_retains_prior_api_scope_and_actual_recomputed_dictionary(self):
-        class ScopeReadReached(Exception):
-            """Stop before unrelated source generation; authentication executes normally."""
-
-        for altered in (False, True):
-            base, state, _, inventory, global_policy, fragments = self.fixture()
-            settings = copy.deepcopy(state["apiPublicationSourceCheckpoint"]["entraAuthentication"])
-            base.config["apiDefinitions"] = base.config["apiDefinitions"][:1]
-            plan = publish.prepare_plan(base.config, state)
-            self.assertEqual(plan["entraAuthentication"]["apiNames"], ["model"])
-            before_config, before_state, before_inventory = (copy.deepcopy(value) for value in
-                                                             (base.config, state, inventory))
-            transport, calls, strict_results = Transport(inventory), [], []
-            transition = publish.transition_common_authentication_policy
-
-            def checked_transition(*args, **kwargs):
-                calls.append(copy.deepcopy(kwargs))
-                if len(calls) == 2 and altered:
-                    value = kwargs["previous_fragments"]["core-common-authentication"]
-                    self.assertIn("Invalid subscription key", value)
-                    kwargs["previous_fragments"]["core-common-authentication"] = value.replace(
-                        "Invalid subscription key", "Unreviewed intermediate failure", 1)
-                value, changed = transition(*args, **kwargs)
-                validate_common_authentication_policy(value, entra=kwargs["entra"])
-                strict_results.append(value)
-                return value, changed
-
-            # Replace only foundation checks unrelated to this contract. Both
-            # real transitions must use the read dictionary before source work.
-            with self.subTest(altered=altered), mock.patch.object(
-                    publish, "verify_subscription_products"), mock.patch.object(
-                    publish, "verify_credential_login"), mock.patch.object(
-                    publish, "verify_websocket_diagnostics"), mock.patch.object(
-                    publish, "merge_firewall", return_value=({}, False, '"unchanged"')), mock.patch.object(
-                    publish, "transition_common_authentication_policy", side_effect=checked_transition), mock.patch.object(
-                    publish.entra_publication, "_source_manifest", side_effect=ScopeReadReached) as source_reader:
-                with self.assertRaises(ValueError if altered else ScopeReadReached):
-                    publish.execute_plan(base.config, state, plan, base.template, transport, sleep=lambda _: None)
-                self.assertEqual(len(calls), 2)
-                self.assertEqual(calls[0]["previous_fragments"], fragments)
-                self.assertEqual(calls[1]["previous_fragments"], fragments)
-                self.assertEqual(calls[1]["entra"]["apiNames"], ["model", "sample"])
-                self.assertEqual(calls[1]["previous_entra"], settings)
-                self.assertEqual(len(strict_results), 1 if altered else 2)
-                if altered:
-                    source_reader.assert_not_called()
-                else:
-                    self.assertEqual(source_reader.call_args.args[2], {"model", "sample"})
-                    self.assertEqual(source_reader.call_args.args[3], global_policy)
-                self.assertEqual(base.config, before_config)
-                self.assertEqual(state, before_state)
-                self.assertEqual(inventory, before_inventory)
-                self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+    def test_current_plan_keeps_only_configured_apis_even_if_checkpoint_has_more(self):
+        base, state, _, inventory, global_policy, fragments = self.fixture()
+        base.config["apiDefinitions"] = base.config["apiDefinitions"][:1]
+        plan = publish.prepare_plan(base.config, state)
+        self.assertEqual(plan["entraAuthentication"]["apiNames"], ["model"])
+        self.assertNotIn("previousEntraAuthentication", plan)
+        before = copy.deepcopy(state)
+        transport = Transport(inventory)
+        result = publish.verify_common_authentication(plan, transport, reconcile=True)
+        self.assertEqual(result["previousFragments"], fragments)
+        self.assertEqual(result["value"], global_policy)
+        self.assertEqual(result["entraAuthentication"]["apiNames"], ["model"])
+        self.assertEqual(state, before)
+        self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
 
 
 if __name__ == "__main__":

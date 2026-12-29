@@ -23,37 +23,32 @@ def _owned(config, transport, identifier, version):
     return item
 
 
-def _verify_storage(config, ids, state):
-    """保持ポリシーの読取先を、構成から導いた監査コンテナーの集合に限定する。"""
-    try:
-        verified = cleanup._validate_state(config, state)
-    except cleanup.CleanupError:
-        raise DeploymentError("Cannot verify the current audit checkpoint") from None
-    storage = verified["storage"]
-    monitoring = config["monitoring"]
-    if (not storage or storage != state["outputs"].get("auditStorage")
-            or not isinstance(storage.get("collectPlatform"), dict)
-            or not _same(storage.get("collectPlatform", {}).get("id"), ids["storage"])
-            or storage.get("immutabilityMode") != monitoring["auditImmutabilityMode"]
-            or storage.get("retentionInDays") != monitoring["auditRetentionDays"]):
-        raise DeploymentError("Current audit storage or retention differs from the selected configuration")
-    # 監査索引はライフサイクル規則で保持する。本文の保持ポリシーはCapture設定後に別途作る。
-    containers = log_privacy.audit_collector_containers("collectPlatform") - {"gateway-audit-index"}
-    if "relay" not in config["network"]["subnetPrefixes"]:
-        containers = containers - {"gateway-audit-payload"}
-    elif not _same(storage.get("captureImmutabilityPolicyId"), ids["storage"] +
-                   "/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default"):
-        raise DeploymentError("Cannot verify the audit Capture policy scope")
-    accounts = {account: names for account, (_, names) in verified["regionalArchives"].items()}
-    accounts[ids["storage"]] = containers
-    expected = {f"{account}/blobServices/default/containers/{name}/immutabilityPolicies/default".casefold()
-                for account, names in accounts.items() for name in names}
-    policies = storage.get("immutabilityPolicyIds", [])
-    if len(policies) != len(expected) or {item.casefold() for item in policies} != expected:
-        raise DeploymentError("Cannot confirm the complete audit retention policy inventory")
+def audit_storage(config):
+    """現行の Bicep と同じ保存先・コンテナーから保持対象を決める。"""
+    prefix = log_privacy.resource_ids(config)["storage"].rsplit("/", 1)[0]
+    storage = {"retentionInDays": config["monitoring"]["auditRetentionDays"],
+               "immutabilityMode": config["monitoring"]["auditImmutabilityMode"],
+               "containerIds": [], "immutabilityPolicyIds": []}
+    for key in ("collectPlatform", "collectDocumentIntelligence",
+                *(entry["key"] for entry in log_privacy.foundry_audit_collectors(config))):
+        name = log_privacy.audit_storage_account_name(config["resourceStem"], key,
+                                                       document_region=config["documentIntelligenceLocation"])
+        identifier = prefix + "/" + name
+        storage[key] = {"id": identifier, "name": name}
+        for container in sorted(log_privacy.audit_collector_containers(key)):
+            if container in ("gateway-audit-index", "gateway-audit-payload") and "relay" not in config["network"]["subnetPrefixes"]:
+                continue
+            path = f"{identifier}/blobServices/default/containers/{container}"
+            storage["containerIds"].append(path)
+            if container != "gateway-audit-index":
+                policy = path + "/immutabilityPolicies/default"
+                storage["immutabilityPolicyIds"].append(policy)
+                if container == "gateway-audit-payload":
+                    storage["captureImmutabilityPolicyId"] = policy
+    return storage
 
 
-def verify_current_monitoring(config, transport, deployment, state):
+def verify_current_monitoring(config, transport, deployment):
     """履歴だけで確認先を変えない。削除済みの同一スコープと現行の保存経路を照合する。"""
     ids = log_privacy.resource_ids(config)
     history = deployment["properties"]["outputs"]["monitoring"]["value"]
@@ -67,26 +62,12 @@ def verify_current_monitoring(config, transport, deployment, state):
             or not isinstance(previous, str) or _same(previous, ids["workspace"])
             or not re.fullmatch(re.escape(scope) + r"/[a-z0-9][a-z0-9-]{2,61}[a-z0-9]", previous, re.I | re.ASCII)):
         raise DeploymentError("Cannot verify previous monitoring workspace scope")
-    current = state.get("monitoring", {})
-    if not isinstance(current, dict) or not isinstance(state.get("outputs"), dict):
-        raise DeploymentError("Cannot verify the current monitoring checkpoint")
-    customer = current.get("workspaceCustomerId")
-    if (current != state.get("outputs", {}).get("monitoring")
-            or not _same(current.get("workspaceId"), ids["workspace"])
-            or not _same(current.get("workspaceName"), ids["workspace"].rsplit("/", 1)[1])
-            or not _same(current.get("workspacePrivacyDataCollectionRuleId"), ids["dcr"])
-            or not _same(current.get("auditExportName"), ids["export"].rsplit("/", 1)[1])
-            or current.get("auditCollectionEnabled") is not True
-            or not isinstance(customer, str)
-            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", customer, re.I)):
-        raise DeploymentError("Cannot verify the current monitoring checkpoint")
-    _verify_storage(config, ids, state)
     # 別の保存先が稼働中か、権限不足で読めない場合は処理を続けない。
     require_success(transport.request("GET", previous + "?api-version=" + log_privacy.WORKSPACE_API),
                     "Confirm previous monitoring workspace is no longer active", allowed=(404,))
     workspace = _owned(config, transport, ids["workspace"], log_privacy.WORKSPACE_API)
     props = workspace["properties"]
-    if (not _same(props.get("customerId"), customer)
+    if (not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", str(props.get("customerId")), re.I)
             or not _same(props.get("defaultDataCollectionRuleResourceId"), ids["dcr"])
             or props.get("retentionInDays") != config["monitoring"]["retentionInDays"]):
         raise DeploymentError("Current monitoring workspace identity, transformation or retention differs")

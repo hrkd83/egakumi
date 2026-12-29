@@ -1,6 +1,9 @@
 """Exercise the Foundry entry point with synthetic catalog, quota and ARM responses."""
 from copy import deepcopy
+import io
+import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -8,12 +11,16 @@ from unittest.mock import patch
 from apps.foundry import deploy
 from deployment.helpers.foundry_accounts import FOUNDRY_DEPLOYMENT_LIMIT, foundry_account_ids, published_foundry_models
 from deployment.helpers.foundry_receipt import publication_inventory
+from deployment.helpers.private_permissions import protect_new_path
 from operations.common import OperationError
 from tests.deployment.test_capacity import Runner, automatic_model, fixtures
 
 
 class FoundryDeploymentTests(unittest.TestCase):
     def setUp(self):
+        if os.name == "nt":
+            self.enterContext(patch("deployment.helpers.private_permissions._windows_owner_acl"))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         config, self.responses = fixtures()
         config.update(tenantId="22222222-2222-2222-2222-222222222222", resourceStem="test-egakumi",
                       capacityProfile="dev")
@@ -38,12 +45,13 @@ class FoundryDeploymentTests(unittest.TestCase):
         self.context = SimpleNamespace(
             config=config, state=state, service_id=self.accounts.__getitem__, verify_resource=self.verify_resource,
             request=self.request, transport=SimpleNamespace(request=self.collection),
-            workspace=SimpleNamespace(state=Path("state")), record=self.record, save_private=self.save,
+            workspace=deploy.LocalPaths(root, config["environmentName"]), record=self.record, save_private=self.save,
         )
 
     def verify_resource(self, resource_id, api, *, expected_type):
         self.assertIn(resource_id, self.accounts.values())
-        return {"location": "East US 2", "kind": "AIServices", "sku": {"name": "S0"},
+        return {"id": resource_id, "type": expected_type, "location": "East US 2",
+                "tags": {"azd-product": "egakumi", "azd-env-name": "test"}, "kind": "AIServices", "sku": {"name": "S0"},
                 "properties": {"provisioningState": "Succeeded"}}
 
     def collection(self, method, path, **_):
@@ -93,8 +101,7 @@ class FoundryDeploymentTests(unittest.TestCase):
         return self.accounts["foundryCreative"] + "/deployments/" + name
 
     def apply(self, runner=None):
-        with patch.object(deploy, "read_foundry_receipt", return_value=None):
-            return deploy.deploy(self.context, apply=True, run_json=runner or Runner(self.responses))
+        return deploy.deploy(self.context, apply=True, run_json=runner or Runner(self.responses))
 
     def assert_inventory(self, expected_models, expected_skipped):
         self.assertEqual(len(self.saved), 1)
@@ -114,8 +121,7 @@ class FoundryDeploymentTests(unittest.TestCase):
         self.assertEqual(result, {"status": "planned", "created": 1, "increased": 1, "unchanged": 0, "skipped": 0})
         self.assertFalse(self.writes)
         self.assertFalse(self.saved)
-        with patch.object(deploy, "read_foundry_receipt", return_value=None):
-            result = deploy.deploy(self.context, apply=True, run_json=runner)
+        result = self.apply(runner)
         self.assertEqual(result["status"], "deployed")
         self.assertEqual([(verb, model_id, payload["sku"]["capacity"], condition)
                           for verb, model_id, payload, condition in self.writes],
@@ -126,8 +132,7 @@ class FoundryDeploymentTests(unittest.TestCase):
         self.assertEqual(self.saved[0][0].name, "foundry-deployment.json")
         self.assertEqual([row["capacity"] for row in self.saved[0][1]["foundryModels"]], [9, 1])
         self.responses["model-usage"][0]["currentValue"] = 10
-        with patch.object(deploy, "read_foundry_receipt", return_value=self.saved[0][1]):
-            result = deploy.deploy(self.context, apply=True, run_json=runner)
+        result = self.apply(runner)
         self.assertEqual(result["unchanged"], 2)
         self.assertEqual(len(self.writes), 2)
 
@@ -136,6 +141,51 @@ class FoundryDeploymentTests(unittest.TestCase):
         receipt["foundryLocation"] = "eastus2"
         inventory = publication_inventory(self.config, self.context.state, receipt)
         self.assertEqual(inventory["foundryModels"], receipt["foundryModels"])
+
+    def test_cli_uses_current_ownership_scope_without_saved_foundation(self):
+        workspace = self.context.workspace
+        workspace.ensure()
+        workspace.params.touch()
+        protect_new_path(workspace.params)
+        self.config["services"]["apimInstanceId"] = "abc123"
+        self.config["resourceGroupNames"] = {key: "rg-test-egakumi-" + key for key in ("svc", "id", "monitor", "maint", "nw")}
+        with patch.dict(os.environ, {"AZURE_ENV_NAME": "test"}, clear=True), \
+                patch("operations.common.load_configuration", return_value=self.config), \
+                patch("operations.common.ArmTransport") as transport, patch.object(deploy, "azure_preflight"), \
+                patch.object(deploy, "deploy", return_value={"status": "deployed"}) as apply, \
+                patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(deploy.main(["--runtime-root", str(workspace.repository), "--environment", "test", "--apply"]), 0)
+        self.assertFalse((workspace.state / "latest.json").exists())
+        current = apply.call_args.args[0]
+        self.assertTrue(apply.call_args.kwargs["apply"])
+        self.assertIs(current.transport, transport.return_value)
+        self.assertEqual({key: current.service_id(key) for key in self.accounts}, self.accounts)
+
+    def test_apply_verifies_receipt_destination_but_does_not_consume_old_contents(self):
+        workspace = self.context.workspace
+        workspace.ensure()
+        receipt = workspace.state / "foundry-deployment.json"
+        receipt.touch()
+        protect_new_path(receipt)
+        receipt.write_text("{", encoding="utf-8")
+        with patch.object(deploy, "check_private_permissions", side_effect=ValueError("unsafe")) as check:
+            with self.assertRaisesRegex(ValueError, "unsafe"):
+                self.apply()
+            check.assert_called_once_with(receipt)
+        self.assertFalse(self.writes)
+        self.assertFalse(self.saved)
+        self.assertEqual(self.apply()["status"], "deployed")
+        self.assertEqual(self.saved[0][0], receipt)
+
+    def test_foreign_foundry_account_stops_before_writes(self):
+        def foreign(*args, **kwargs):
+            return {**self.verify_resource(*args, **kwargs), "tags": {}}
+
+        self.context.verify_resource = foreign
+        with self.assertRaisesRegex(OperationError, "ownership"):
+            self.apply()
+        self.assertFalse(self.writes)
+        self.assertFalse(self.saved)
 
     def test_apply_uses_each_accounts_catalog_quota_and_physical_capacity_region(self):
         self.config["foundryLocations"]["foundryLanguage"] = "japaneast"

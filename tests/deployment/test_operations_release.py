@@ -61,7 +61,7 @@ class OperationsReleaseTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.context = Context(Path(directory.name).resolve())
         self.output, self.errors = io.StringIO(), io.StringIO()
-        self.loader = self.enterContext(mock.patch.object(release.OperationContext, "load", return_value=self.context))
+        self.loader = self.enterContext(mock.patch.object(release.OperationContext, "for_deployment", return_value=self.context))
         self.transport = self.enterContext(mock.patch("deployment.lifecycle.ArmTransport"))
         self.models = [{"name": "synthetic-deployment", "model": "synthetic-base", "version": "1"}]
         self.read_models = self.enterContext(mock.patch.object(release.responses_catalog, "read_models",

@@ -52,10 +52,8 @@ internal static class ForwardingTests
         context.Response.Body = new ObservedStream(output, onWrite: response);
         var handler = new SyntheticUpstream(upstream.Reader.AsStream(), sse);
         using var invoker = new HttpMessageInvoker(handler);
-        var transformer = ApimRequestTransformer.Select(context)
-            ?? throw new InvalidOperationException("Responses POST was rejected");
         var forward = forwarder.SendAsync(context, "https://apim.example.com", invoker,
-            new ForwarderRequestConfig(), transformer);
+            new ForwarderRequestConfig(), new ApimRequestTransformer());
 
         if (sse)
         {

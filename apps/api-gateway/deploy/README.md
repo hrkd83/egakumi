@@ -26,7 +26,7 @@ python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE"
 python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute
 ```
 
-1行目は保存済み基盤の配備記録からのローカル計画、2行目はAzureへの配備です。`--deployment-name`を指定するCIでは、計画時にも基盤配備結果をAzureから読み取ります。認証窓口のイメージ作成・登録後、credentials DB・CM・実行用ID、SQL初期化、Broker・照合ジョブ、API・ポリシー・製品、対象パスへのWAF調整の順に進みます。SQL初期化や起動が失敗した場合はAPI登録へ進みません。
+1行目は Azure に書き込まず配備計画を作ります。保存済みの基盤記録や Foundry の配備一覧がない場合や `--deployment-name` を指定した場合は、計画時にも Azure を参照します。2行目は通常配備です。基盤・Foundry の現状を確認し、認証窓口のイメージ作成または再利用、credentials DB・CM・実行用ID、SQL初期化、Broker・照合ジョブ、APIM、対象パスのWAF調整の順に進みます。SQL初期化や起動に失敗した場合はAPI登録へ進みません。
 
 既存のDB・CM接続は同じIDで更新します。paramsやconfigを書き換えず、秘密値をイメージへ入れません。[apis/](../apis/)にある標準API正本を常用で解決します。公開params/configの`apiDefinitions`・`publishApis`によるAPI選択・切替は廃止し、旧項目は空配列やfalseでも拒否します。定義は`<API名>.json`の1 API 1ファイルで管理し、モデルの配備設定とCMプロバイダーの設定を含めません。標準GraphのClient IDはparamsの`credentialProviders.graphDelegated`、表示名とpoolはconfigの同じ項目で管理します。追加のEntra providerは定義と登録を`additional[]`の論理名で照合します。CMの各物理providerはフェデレーション資格情報を登録してからGateway配備に進みます。Brokerの本人確認はCredentialアプリと専用UAMIを使います。
 
@@ -36,7 +36,7 @@ python3 scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --ex
 
 本人接続の開始・完了確認・終了APIも `Released APIs` に関連付けます。ブラウザー用の匿名補助APIは製品に含めません。Gateway配備で製品を用意し、その成功を確認してからPortalを個別配備します。
 
-計画は`.local/<environment>/state/gateway-plan.json`、完了結果は`.local/<environment>/state/gateway-deployment.json`に保存します。実際のMicrosoftサインインと各業務APIの疎通は、配備成功後に確認します。
+計画は `.local/<environment>/state/gateway-plan.json` に保存します。実行時には APIM へ反映する前に、[現行資材とAzure上の定義を比較](current_publication.py)し、作成・更新・撤去の対象を同じディレクトリの `gateway-api-changes.json` に保存します。標準出力で各件数を確認できます。完了結果は `gateway-deployment.json` に残ります。実際のMicrosoftサインインと各業務APIの疎通は配備成功後に確認します。
 
 Azure Speechを公開する場合は、API定義のPOST・本文形式・MIME契約から、SSMLの`/models/azure-speech/v1/synthesize`とWAVの`/models/azure-speech/v1/recognize`を選びます。両方とも既存の`wafpol-g-speech-<ID>`を使います。`<ID>`にはparamsの`services.apimInstanceId`を使います。
 

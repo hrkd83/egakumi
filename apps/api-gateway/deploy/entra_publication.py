@@ -1308,6 +1308,8 @@ def _source_manifest(source, apim_id, api_names, global_policy, *, named_values=
     required = {"schemaVersion", "apis", "policies", "backends", "namedValues"}
     if version == 2:
         required.add("apiChildren")
+        if "publication" in source:
+            required.add("publication")
     if type(version) is not int or version not in (1, 2) or set(source) != required:
         raise ValueError("The protected generated source is missing; reconcile the closed publication before activation")
     names = {_identifier(name) for name in api_names}
@@ -1749,17 +1751,8 @@ def _read_changed_api_products(manifest, api_id, add, transport):
     return snapshot
 
 
-def verify_browser_publication_source(plan, source, transport):
-    """Verify generated transaction-authenticated browser APIs without opening them.
-
-    These operations intentionally have no subscription requirement and do not
-    belong to the employee Product or the protected business source manifest.
-    Their separate current Bicep output is still checked before activation.
-    """
-    if not plan.get("credentialLogin"):
-        if source not in (None, {}):
-            raise ValueError("Disabled browser publication must not contain generated browser resources")
-        return {}
+def validate_browser_source(source):
+    """Validate anonymous transaction routes and the XML before any write."""
     required = {"schemaVersion", "name", "properties", "apiPolicyAbsent", "operations", "policies"}
     if (not isinstance(source, dict) or set(source) != required or type(source.get("schemaVersion")) is not int
             or source["schemaVersion"] != 1 or source.get("name") != "credential-manager-browser"
@@ -1785,6 +1778,28 @@ def verify_browser_publication_source(plan, source, transport):
         operations[name] = properties
     if set(operations) != set(routes):
         raise ValueError("Every browser transaction operation must have current generated source")
+    policies = {}
+    for entry in source["policies"]:
+        if not isinstance(entry, dict) or set(entry) != {"suffix", "value"}:
+            raise ValueError("Generated browser policy metadata is invalid")
+        suffix = entry["suffix"]
+        allowed = {"/apis/credential-manager-browser/operations/" + name + "/policies/policy" for name in routes}
+        if suffix not in allowed or suffix in policies:
+            raise ValueError("Browser source must represent exactly its transaction operation policies")
+        _xml(entry["value"])
+        policies[suffix] = entry["value"]
+    if len(policies) != len(routes):
+        raise ValueError("Every browser transaction policy must have generated source")
+    return expected_api, operations, policies
+
+
+def verify_browser_publication_source(plan, source, transport):
+    """Verify the separate transaction-authenticated browser API before activation."""
+    if not plan.get("credentialLogin"):
+        if source not in (None, {}):
+            raise ValueError("Disabled browser publication must not contain generated browser resources")
+        return {}
+    expected_api, operations, policies = validate_browser_source(source)
     apim, snapshot = plan["apimId"], {}
     api_id = apim + "/apis/credential-manager-browser"
 
@@ -1800,18 +1815,6 @@ def verify_browser_publication_source(plan, source, transport):
                     raise ValueError("Browser readback does not identify the requested generated resource")
         return body
 
-    policies = {}
-    for entry in source["policies"]:
-        if not isinstance(entry, dict) or set(entry) != {"suffix", "value"}:
-            raise ValueError("Generated browser policy metadata is invalid")
-        suffix = entry["suffix"]
-        allowed = {"/apis/credential-manager-browser/operations/" + name + "/policies/policy" for name in routes}
-        if suffix not in allowed or suffix in policies:
-            raise ValueError("Browser source must represent exactly its transaction operation policies")
-        _xml(entry["value"])
-        policies[suffix] = entry["value"]
-    if len(policies) != len(routes):
-        raise ValueError("Every browser transaction policy must have generated source")
     api = read(api_id)
     properties = api.get("properties", {})
     normalized = {**properties, "type": properties.get("type", properties.get("apiType", "http"))}
@@ -1829,7 +1832,7 @@ def verify_browser_publication_source(plan, source, transport):
             raise ValueError("Browser APIs must not gain employee/native Product membership or unrepresented children")
     rows = read(api_id + "/operations", collection=True)["value"]
     ids = [row.get("id") if isinstance(row, dict) else None for row in rows]
-    expected_ids = {api_id + "/operations/" + name for name in routes}
+    expected_ids = {api_id + "/operations/" + name for name in operations}
     if len(ids) != len(expected_ids) or set(ids) != expected_ids:
         raise ValueError("Browser operation inventory differs from the complete generated source")
     for name, expected in operations.items():

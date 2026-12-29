@@ -2,14 +2,15 @@
 """Gateway配備から呼び出す、APIMのAPI定義とポリシーの公開処理。
 
 公開入口scripts/deployment/deploy_gateway.pyが配備順序と実行指定を管理する。
-設定と配備記録から公開先を確定し、既存の5RG・APIM・
+現在の構築入力から公開先を確定し、既存の5RG・APIM・
 マネージドID・Foundryモデル・RBAC・秘密参照をすべて読み合わせてから更新する。
 外部バックエンドへの通信は、APIM送信元のHTTPS/FQDN許可だけを既存FW規則へ
 追加する。他のFW規則を削除せず、同時更新はETagで検出する。
 WebSocket APIを公開するときは、既存の監査先を維持して接続ログも有効にする。
 公開成功後、未使用の初期サンプル（Echo API・Starter/Unlimited製品）を整理する。
 購読は発行しない。既存の購読とその対象は保持する。
-モデル本体の追加・変更、業務APIの削除、コア基盤の再配備、Graph操作は行わない。
+通常更新では今回の生成元と現物の差分を適用し、所有と依存関係を検証した廃止定義を撤去する。
+モデル本体の追加・変更、コア基盤の再配備、Graph操作は行わない。
 公開設定の成功と実APIの疎通成功は分けて記録する。実行モードはAzure変更を伴い、
 公開後のAPI利用や既存資源の稼働には料金が発生し得る。
 """
@@ -45,7 +46,7 @@ from deployment.helpers.apim_authentication import (
     read_managed_entra_authentication, transition_common_authentication_policy, ENTRA_OPEN_PRODUCT_ID,
 )
 from deployment.helpers.apim_common_authentication import (
-    AUTHENTICATION_FRAGMENT_IDS, COMMON_AUTHENTICATION_FRAGMENT_ID, render_common_authentication_fragment,
+    AUTHENTICATION_FRAGMENT_IDS, ENTRA_AUTHENTICATION_ERROR_FRAGMENT_ID, render_common_authentication_fragments,
 )
 from deployment.helpers import ingress
 from deployment.helpers import credential_login
@@ -56,6 +57,7 @@ from deployment.helpers.released_apis import RELEASED_PRODUCT_ID, selected_api_n
 from deployment.helpers.subnet_names import subnet_resource_id
 from deployment.lifecycle import DeploymentError, PROJECT_NAME, ROOT, require_success
 import entra_publication
+import current_publication
 from publication_templates import (
     canonical_publication_template, publication_parameters, split_publication_templates,
     source_generation_id, validate_source_generation_id,
@@ -149,7 +151,7 @@ def _verify_operation_model_account(api, operation, account, models_by_account):
         raise ValueError("API operation references a model deployment outside its selected Foundry account")
 
 
-def prepare_plan(config: dict, state: dict) -> dict:
+def prepare_plan(config: dict, state: dict, *, resume=False) -> dict:
     """設定と配備記録から公開計画を作る。認証・通信・Azure変更は行わない。
 
     内部サービスの実URLを解決し、外部バックエンドは資格情報を含まない固定TLS宛先に
@@ -257,8 +259,8 @@ def prepare_plan(config: dict, state: dict) -> dict:
             ([resource_ids["apim"] + "/apis/" + name for name in (credential_login.API_ID, "credential-manager-browser")] if credential_login.settings(config) else []),
         "firewall": {"policyId": policy_id, "groupId": policy_id + "/ruleCollectionGroups/rcg-egress",
             "sourcePrefix": config["network"]["subnetPrefixes"]["apim"], "externalFqdns": sorted(external_hosts)},
-        "note": "Publishes the selected APIs incrementally, verifies outputs, installs common key authorization, then removes unused default APIM samples. Preserves business APIs, custom global policy processing and existing Firewall rules."}
-    saved = state.get("apiPublicationSourceCheckpoint")
+        "note": "Compares the selected APIs with live APIM, updates changed definitions and retires verified obsolete definitions. Preserves unrelated APIs, subscriptions, custom global policy processing and existing Firewall rules."}
+    saved = state.get("apiPublicationSourceCheckpoint") if resume else None
     if saved is not None:
         expected = checkpoint_authentication(saved, result)
         if expected is not None:
@@ -278,39 +280,6 @@ def _authentication_fragment_source(source):
                 raise ValueError("The authentication fragment source is not unique and complete")
             result[name] = entry["value"]
     return result
-
-
-# 公開済み 8dbcbed5 の共通認証フラグメント全文の XML 構造。移行前の読取りにだけ使用する。
-_PRE_RELAY_AUTHENTICATION = {
-    "bc7669f5ae4cc76ea84be5f610e4bc4563f89ed717500906019475b3122de091": False,
-    "ffc85b3b9c7e4a90354bed9706196eb1ae4b4ee4748e6819bc9bf0f4a47ff95e": True,
-}
-
-
-def _previous_authentication_scope(fragments):
-    """既知の旧版だけを、同じ Entra 有効状態の現行配置と照合する。元の XML は保持する。"""
-    name = COMMON_AUTHENTICATION_FRAGMENT_ID
-    if name not in fragments:
-        return fragments
-    digest = entra_publication._policy_digest(entra_publication._xml(fragments[name], fragment=True))
-    if digest not in _PRE_RELAY_AUTHENTICATION:
-        return fragments
-    current = render_common_authentication_fragment(entra_enabled=_PRE_RELAY_AUTHENTICATION[digest])
-    return {**fragments, name: current}
-
-
-def _previous_publication_manifest(source, apim_id, names, global_policy):
-    """配置検査用の写しと、Azure での全文・ETag 照合に使う未編集の旧生成元を分ける。"""
-    fragments = _authentication_fragment_source(source)
-    reviewed = _previous_authentication_scope(fragments)
-    scope = None
-    if reviewed is not fragments:
-        suffix = "/policyFragments/" + COMMON_AUTHENTICATION_FRAGMENT_ID
-        policies = [{**entry, "value": reviewed[COMMON_AUTHENTICATION_FRAGMENT_ID]}
-                    if entry.get("suffix") == suffix else entry for entry in source["policies"]]
-        scope = entra_publication.source_manifest({**source, "policies": policies}, apim_id, names, global_policy)
-    original = entra_publication.source_manifest(source, apim_id, names, global_policy, scope_manifest=scope)
-    return original, scope
 
 
 def _read_authentication_fragments(xml, apim_id, transport):
@@ -351,9 +320,8 @@ def checkpoint_authentication(saved, plan):
             raise ValueError("The protected authentication NamedValue expectations are inconsistent")
     elif observed != {}:
         raise ValueError("The disabled authentication source must not declare Entra NamedValues")
-    prior = _previous_authentication_scope(_authentication_fragment_source(saved["source"]))
     parsed = read_managed_entra_authentication(saved["globalPolicy"], plan.get("credentialLogin"), expected_entra=entra,
-                                              fragments=prior)
+                                              fragments=_authentication_fragment_source(saved["source"]))
     if (parsed or {"enabled": False}) != entra:
         raise ValueError("The protected global authentication source is inconsistent")
     names = {entry.get("name") for entry in saved["source"].get("apis", []) if isinstance(entry, dict)}
@@ -1049,7 +1017,7 @@ def verify_backend_secret_access(config, definitions, vault_id, apim, transport)
         raise ValueError("The APIM system identity must have Key Vault Secrets User on the dedicated APIM Vault")
 
 
-def verify_common_authentication(plan, transport):
+def verify_common_authentication(plan, transport, *, reconcile=False):
     """基盤の名前付きの値を照合し、共通ポリシーの変更計画を読み取りだけで作る。"""
     path = plan["apimId"] + "/policies/policy?api-version=" + APIM_API
     response = transport.request("GET", path + "&format=rawxml", headers={"Accept": "application/json"})
@@ -1063,18 +1031,37 @@ def verify_common_authentication(plan, transport):
         entra_publication._same_xml(current_xml, plan["previousGlobalPolicy"])
     prior_entra = None
     fragments = _read_authentication_fragments(current_xml, plan["apimId"], transport) if current_xml is not None else {}
-    initial_entra_policy = not missing and plan.get("entraAuthentication", {}).get("enabled")
+    initial_entra_policy = not missing and (reconcile or plan.get("entraAuthentication", {}).get("enabled"))
     default_initial = initial_entra_policy and is_default_initial_policy(current_xml)
     if missing or default_initial or (initial_entra_policy and is_closed_initial_policy(current_xml)):
         merged, changed = merge_common_authentication_policy(None, plan.get("credentialLogin"),
                                                             entra=plan.get("entraAuthentication"))
+    elif reconcile:
+        # Globalの管理ブロックと独自処理の境界を確認する。旧部品の本文は
+        # 正本として採用せず、今回の生成元との差分とETagを別途調べる。
+        active = ENTRA_AUTHENTICATION_ERROR_FRAGMENT_ID in fragments
+        if active:
+            prior_entra = plan.get("entraAuthentication")
+            if not prior_entra or not prior_entra.get("enabled"):
+                values = {}
+                for name in ENTRA_NAMED_VALUES:
+                    named = require_success(transport.request("GET", plan["apimId"] + "/namedValues/" + name
+                        + "?api-version=" + APIM_API), "Read existing foundation authentication settings")
+                    values[name] = named.get("properties", {}).get("value")
+                    validate_entra_named_value(named, name, values[name])
+                tenant, audience, scope, limits = validate_entra_named_values(values).values()
+                prior_entra = {"enabled": True, "tenantId": tenant, "audience": audience,
+                    "requiredScope": scope, "userLimits": json.loads(limits),
+                    "apiNames": [rid.rsplit("/", 1)[-1] for rid in plan["publishedApiIds"]]}
+        merged, changed = transition_common_authentication_policy(current_xml, plan.get("credentialLogin"),
+            previous_entra=prior_entra, entra=plan.get("entraAuthentication"),
+            previous_fragments=render_common_authentication_fragments(entra_enabled=active))
     else:
-        reviewed = _previous_authentication_scope(fragments)
         prior_entra = read_managed_entra_authentication(current_xml, plan.get("credentialLogin"),
-                                                       expected_entra=plan.get("previousEntraAuthentication"), fragments=reviewed)
+                                                       expected_entra=plan.get("previousEntraAuthentication"), fragments=fragments)
         merged, changed = transition_common_authentication_policy(current_xml, plan.get("credentialLogin"),
                                                                   previous_entra=prior_entra, entra=plan.get("entraAuthentication"),
-                                                                  previous_fragments=reviewed)
+                                                                  previous_fragments=fragments)
     headers = {"If-None-Match": "*"} if missing else ({"If-Match": _etag(response)} if changed else {})
     for name, expected in plan["commonAuthentication"].items():
         response = transport.request("GET", plan["apimId"] + "/namedValues/" + name + "?api-version=" + APIM_API)
@@ -1463,19 +1450,38 @@ def _verify_foundry_model(foundry_id, model, transport):
         raise ValueError("API-only publication cannot create or change model deployments; reconcile the model contract first")
 
 
+def preview_plan(config, state, plan, template, transport, *, sleep=time.sleep, timeout_seconds=7200):
+    """APIM・FW を変更せず差分を返す。期待値生成専用の ARM ジョブだけは作成し得る。"""
+    if "entraPublicationSource" not in template.get("outputs", {}):
+        raise ValueError("The current compiled publication source is required for a preview")
+
+    class PreviewComplete(Exception):
+        pass
+
+    def stop_before_apply(changes):
+        raise PreviewComplete(changes)
+
+    try:
+        execute_plan(config, state, plan, template, transport, sleep=sleep, timeout_seconds=timeout_seconds,
+                     on_plan=stop_before_apply)
+    except PreviewComplete as result:
+        return result.args[0]
+    raise ValueError("The expected current publication preview was not produced")
+
+
 def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, timeout_seconds=7200, checkpoint=None,
-                 stage_record=None, record_stage=None):
+                 stage_record=None, record_stage=None, on_plan=None):
     """全所有資源と事前条件を読み合わせてから、FW宛先追加とAPI公開を実行する。
 
     既存モデルの作成・変更はここでは行わず、必要なRBACや秘密参照も準備済みか検査する。
-    以前の配備は所有者とAPIの所属先を照合し、指定したAPIだけを増分更新する。
+    通常更新は今回の生成元と実際の所属・依存先を照合する。中断処理の再開だけ開始記録を読む。
     FWはETag付き更新後に読み直し、確認できてからAPIMの子定義だけを配備する。
     閉鎖・配備・再公開は最大2時間の有限予算を共有し、確認が完了した時点で終了する。
     公開と共通設定の成功後に、業務利用されていないAPIM初期サンプルを整理する。
     """
     if config.get("publishApis") is not True:
         raise ValueError("Set publishApis=true before executing API publication")
-    if prepare_plan(config, state) != plan:
+    if prepare_plan(config, state, resume=stage_record is not None) != plan:
         raise ValueError("The publication plan differs from the validated inputs")
     validate_publication_template(template)
     for layer in LAYERS:
@@ -1487,7 +1493,8 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     if apim.get("properties", {}).get("virtualNetworkType") != "Internal":
         raise ValueError("The existing internal API Management deployment is required")
     verify_subscription_products(plan, transport)
-    authentication_policy = verify_common_authentication(plan, transport)
+    reconcile = stage_record is None and "entraPublicationSource" in template.get("outputs", {})
+    authentication_policy = verify_common_authentication(plan, transport, reconcile=reconcile)
     verify_credential_login(config, plan, apim, transport, state=state)
     verify_websocket_diagnostics(plan, state, transport)
     fw = plan["firewall"]
@@ -1502,12 +1509,16 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     # API公開の途中で権限やモデル本体まで作り替える責務を持たせない。
     verify_foundry_inventory(config, state, apim, transport)
     prior_response = transport.request("GET", plan["deploymentId"] + "?api-version=" + DEPLOYMENT_API)
-    # 前回配備の所有者・状態だけを照合し、全 API 一覧の再提出は要求しない。
-    # Incremental 配備は指定しない API を削除せず、全体 policy も変更しない。
-    # 基盤構築は API を登録しないため、初回の404には過去配備がない。
+    # 通常更新は同時配備を検出するため状態を調べる。過去の出力で更新範囲を補わない。
     if prior_response.get("statusCode") != 404:
         prior = require_success(prior_response, "Read prior API publication")
-        _prior_published_ids(prior, config, plan)
+        if reconcile:
+            if prior.get("properties", {}).get("provisioningState") not in ("Succeeded", "Failed", "Canceled", "Cancelled"):
+                raise ValueError("A previous publication is still running or has an unknown status")
+            if prior.get("id"):
+                _assert_same(prior["id"], plan["deploymentId"], "Prior deployment")
+        else:
+            _prior_published_ids(prior, config, plan)
     parameters = {name: item["value"] for name, item in plan["parameters"].items()}
     verify_backend_secret_access(config, parameters["apiDefinitions"], state["serviceResourceIds"]["apimVault"], apim, transport)
     for prefix in ("l7Ingress", "realtimeTicket"):
@@ -1548,8 +1559,16 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         raise ValueError("Resume requires a protected checkpoint and unchanged Firewall and Entra publication scope")
     resume = None
     native_products = None
-    saved = state.get("apiPublicationSourceCheckpoint")
-    if transition_needed:
+    saved = None if reconcile else state.get("apiPublicationSourceCheckpoint")
+    if reconcile:
+        previous = authentication_policy["previousValue"]
+        if (previous is None or authentication_policy.get("defaultInitialPolicy") or is_closed_initial_policy(previous)
+                or not authentication_policy["previousEntra"] and not authentication_policy.get("previousFragments")):
+            fresh_snapshot = entra_publication.read_fresh_publication(plan, transport)
+            global_id = plan["apimId"] + "/policies/policy"
+            if previous != entra_publication._properties(fresh_snapshot[global_id][2]).get("value"):
+                raise ValueError("The global policy changed during fresh publication preflight")
+    elif transition_needed:
         checkpoint_present = "apiPublicationSourceCheckpoint" in state
         if checkpoint_present:
             if (not isinstance(saved, dict) or saved.get("schemaVersion") != 1
@@ -1577,7 +1596,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
                 merged, policy_changed = transition_common_authentication_policy(
                     authentication_policy["previousValue"], plan.get("credentialLogin"),
                     previous_entra=authentication_policy["previousEntra"], entra=effective_entra,
-                    previous_fragments=_previous_authentication_scope(authentication_policy.get("previousFragments", {})))
+                    previous_fragments=authentication_policy.get("previousFragments", {}))
                 authentication_policy.update(value=merged, changed=policy_changed, entraAuthentication=effective_entra)
         if prior_source is None and prior_response.get("statusCode") == 404 and not checkpoint_present and not authentication_policy["previousEntra"]:
             fresh_snapshot = entra_publication.read_fresh_publication(plan, transport)
@@ -1599,7 +1618,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             new_api_ids = {plan["apimId"] + "/apis/" + name for name in addition_names}
             if not new_api_ids <= set(plan["publishedApiIds"]):
                 raise ValueError("An API without protected source must be selected for explicit closed publication")
-            current_manifest, preflight_scope_manifest = _previous_publication_manifest(
+            current_manifest = entra_publication.source_manifest(
                 prior_source, plan["apimId"], old_names | (new_names & represented_names),
                 authentication_policy["previousValue"])
             current_manifest = entra_publication.verified_pii_retry_manifest(
@@ -1669,7 +1688,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         nonlocal native_before
         native_before = value
 
-    def publish_closed_stage():
+    def update_firewall():
         if changed:
             if time.monotonic() >= deadline:
                 raise DeploymentError("API publication deadline expired before Firewall write")
@@ -1678,6 +1697,9 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             observed = _wait_resource(stage_transport, fw["groupId"], NETWORK_API, sleep=sleep, deadline=deadline)
             if not _contains(observed.get("properties"), body["properties"]):
                 raise ValueError("Firewall readback did not preserve the approved rules; API publication was not attempted")
+
+    def publish_closed_stage():
+        update_firewall()
         deployment = {"tags": {"azd-env-name": config["environmentName"], "azd-project-name": PROJECT_NAME},
             "properties": {"mode": "Incremental", "template": publication_template,
                            "parameters": publication_parameters(template, plan["parameters"]) if generation_id is not None else plan["parameters"]}}
@@ -1771,7 +1793,21 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             checkpoint(value)
 
     entra_result = None
-    if transition_needed:
+    if reconcile and fresh_snapshot is not None:
+        current_publication.describe_initial(plan, generated_source, generated_browser, authentication_policy,
+                                             template, fresh_snapshot, on_plan)
+        if not transition_needed:
+            entra_publication.verify_snapshot(fresh_snapshot, transport)
+    if reconcile and fresh_snapshot is None:
+        entra_result, released_product = current_publication.reconcile(
+            plan, generated_source, generated_browser, authentication_policy, template, stage_transport,
+            update_firewall=update_firewall, on_plan=on_plan, sleep=sleep, deadline=deadline)
+        stage_result.update(published=plan["publishedApiIds"], released_product=released_product,
+            source=generated_source, browserSource=generated_browser or {},
+            websocket_diagnostics=enable_websocket_diagnostics(plan, state, stage_transport, sleep=sleep, deadline=deadline),
+            sample_cleanup=cleanup_default_samples(plan["apimId"], parameters["apiDefinitions"], stage_transport, sleep=sleep))
+        record_source()
+    elif transition_needed:
         if fresh_snapshot is not None:
             entra_publication.verify_snapshot(fresh_snapshot, transport)
             global_id = plan["apimId"] + "/policies/policy"

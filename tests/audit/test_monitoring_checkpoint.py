@@ -1,4 +1,4 @@
-"""監査先の配備履歴が現在の台帳と異なる場合の読取専用の合成試験。"""
+"""監査先の配備履歴に依存せず、現在の保存先と保持を確認する読取専用の合成試験。"""
 import copy
 import unittest
 from unittest.mock import Mock
@@ -24,16 +24,7 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
                 "auditStorage": {"value": {"immutabilityPolicyIds": ["unverified-history"]}},
             }},
         }
-        outputs = self.outputs()
-        current = outputs["monitoring"]
-        current.update(workspaceCustomerId="11111111-1111-1111-1111-111111111111",
-                       workspaceName=ids["workspace"].rsplit("/", 1)[1],
-                       workspacePrivacyDataCollectionRuleId=ids["dcr"],
-                       auditExportName=ids["export"].rsplit("/", 1)[1], auditCollectionEnabled=True)
-        policies = []
-        storage = outputs["auditStorage"]
-        storage.update(immutabilityMode="Unlocked", retentionInDays=config["monitoring"]["auditRetentionDays"],
-                       immutabilityPolicyIds=policies)
+        self.policies = []
         prefix = ids["storage"].rsplit("/", 1)[0]
         self.responses = {self.previous: {"statusCode": 404}}
         keys = ["collectPlatform", "collectDocumentIntelligence",
@@ -41,16 +32,14 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
         for key in keys:
             name = log_privacy.audit_storage_account_name(
                 config["resourceStem"], key, document_region=config["documentIntelligenceLocation"])
-            storage[key] = {"id": prefix + "/" + name}
             containers = log_privacy.audit_collector_containers(key) - {"gateway-audit-index", "gateway-audit-payload"}
             for container in sorted(containers):
                 identifier = f"{prefix}/{name}/blobServices/default/containers/{container}/immutabilityPolicies/default"
-                policies.append(identifier)
-                response = response_policy(days=storage["retentionInDays"])
+                self.policies.append(identifier)
+                response = response_policy(days=config["monitoring"]["auditRetentionDays"])
                 response["body"]["id"] = identifier
                 self.responses[identifier] = response
-        self.policy = policies[0]
-        self.state = lifecycle.state_from_outputs(config, outputs)
+        self.policy = self.policies[0]
         for key in ("workspace", "dcr", "storage"):
             path = ids[key]
             self.responses[path] = {"statusCode": 200, "body": {
@@ -61,7 +50,7 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
                 "properties": {"provisioningState": "Succeeded"},
             }}
         self.responses[ids["workspace"]]["body"]["properties"].update(
-            customerId=current["workspaceCustomerId"], defaultDataCollectionRuleResourceId=ids["dcr"],
+            customerId="11111111-1111-1111-1111-111111111111", defaultDataCollectionRuleResourceId=ids["dcr"],
             retentionInDays=config["monitoring"]["retentionInDays"])
         rule = self.responses[ids["dcr"]]["body"]
         rule.update(log_privacy.desired_dcr(config))
@@ -78,7 +67,7 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
             return responses[path.split("?")[0]]
 
         self.transport.request.side_effect = read
-        return lifecycle._monitoring_preservation(self.config, self.transport, self.deployment, self.state)
+        return lifecycle._monitoring_preservation(self.config, self.transport, self.deployment)
 
     def test_bicep_workspace_transform_and_link_need_no_update(self):
         rule = self.responses[self.ids["dcr"]]["body"]
@@ -93,10 +82,10 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
         self.responses[self.ids["export"]]["body"]["properties"]["tableNames"].append(
             log_privacy.ARCHIVE["agentContentTable"])
         self.assertEqual(self.prepare(self.responses), ([], True, True))
-        self.config["monitoring"]["auditImmutabilityMode"] = self.state["storage"]["immutabilityMode"] = "Locked"
-        for path in self.state["storage"]["immutabilityPolicyIds"]:
+        self.config["monitoring"]["auditImmutabilityMode"] = "Locked"
+        for path in self.policies:
             self.responses[path]["body"]["properties"]["state"] = "Locked"
-        self.assertEqual(self.prepare(self.responses), (self.state["storage"]["immutabilityPolicyIds"], True, True))
+        self.assertEqual(self.prepare(self.responses), (self.policies, True, True))
 
     def test_untrusted_history_never_selects_a_read_target(self):
         prior = self.deployment["properties"]["outputs"]["monitoring"]["value"]
@@ -113,34 +102,21 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
             self.prepare(self.responses)
         self.transport.request.assert_not_called()
 
-    def test_require_consistent_checkpoint(self):
-        original = self.state
-        for field, change in (("monitoring", {"workspaceId": self.previous}),
-                              ("monitoring", {"auditCollectionEnabled": False}),
-                              ("monitoring", {"workspacePrivacyDataCollectionRuleId": "unexpected"}),
-                              ("storage", {"immutabilityPolicyIds": [self.policy]}),
-                              ("storage", {"retentionInDays": 1}),
-                              ("outputs", {"monitoring": {}}), ("outputs", {"auditStorage": {}})):
-            self.state = copy.deepcopy(original)
-            self.state[field].update(change)
-            with self.subTest(field=field, keys=list(change)), self.assertRaises(lifecycle.DeploymentError):
-                self.prepare(self.responses)
-        for field in ("subscriptionId", "tenantId", "resourceStem", "apimInstanceId"):
-            self.state = {**original, field: "other"}
-            with self.subTest(field=field), self.assertRaises(lifecycle.DeploymentError):
-                self.prepare(self.responses)
-        self.transport.request.assert_not_called()
+    def test_current_policy_scope_is_independent_of_missing_or_stale_outputs(self):
+        self.deployment = {}
+        self.assertEqual(self.prepare(self.responses), ([], True, False))
+        self.deployment = {"properties": {"outputs": {"auditStorage": {
+            "value": {"immutabilityPolicyIds": ["/unrelated"]}}}}}
+        self.assertEqual(self.prepare(self.responses), ([], True, False))
+        self.assertTrue(any(call.args[1].startswith(self.policy + "?") for call in self.transport.request.call_args_list))
 
     def test_payload_audit_requires_its_own_retention_policy(self):
         self.config["network"]["subnetPrefixes"]["relay"] = "192.0.2.0/24"
-        storage = self.state["storage"]
         policy = (self.ids["storage"] +
                   "/blobServices/default/containers/gateway-audit-payload/immutabilityPolicies/default")
         with self.assertRaises(lifecycle.DeploymentError):
-            self.prepare(self.responses)
-        storage["captureImmutabilityPolicyId"] = policy
-        storage["immutabilityPolicyIds"].append(policy)
-        self.responses[policy] = response_policy(days=storage["retentionInDays"])
+            self.prepare({**self.responses, policy: {"statusCode": 404}})
+        self.responses[policy] = response_policy(days=self.config["monitoring"]["auditRetentionDays"])
         self.responses[policy]["body"]["id"] = policy
         self.assertEqual(self.prepare(self.responses), ([], True, False))
         self.responses[policy]["body"]["properties"]["allowProtectedAppendWrites"] = False
@@ -153,10 +129,20 @@ class MonitoringCheckpointTests(LifecycleFixture, unittest.TestCase):
             with self.subTest(path=path, code=code), self.assertRaises(lifecycle.DeploymentError):
                 self.prepare({**self.responses, path: {"statusCode": code}})
 
+    def test_missing_history_cannot_bypass_current_retention_and_export_access(self):
+        self.deployment = {}
+        for path in (self.policy, self.ids["export"]):
+            with self.subTest(path=path), self.assertRaises(lifecycle.DeploymentError):
+                self.prepare({**self.responses, path: {"statusCode": 403}})
+        blocked = copy.deepcopy(self.responses)
+        blocked[self.policy]["body"]["properties"]["state"] = "Locked"
+        with self.assertRaisesRegex(lifecycle.DeploymentError, "cannot weaken"):
+            self.prepare(blocked)
+
     def test_require_current_identity_complete_privacy_export_and_retention(self):
         tables = list(log_privacy.EXPORT_TABLES)
         for path, patch in (
-            (self.ids["workspace"], {"customerId": "22222222-2222-2222-2222-222222222222"}),
+            (self.ids["workspace"], {"customerId": "invalid"}),
             (self.ids["workspace"], {"retentionInDays": 1}),
             (self.ids["workspace"], {"defaultDataCollectionRuleResourceId": "wrong"}),
             (self.ids["dcr"], {"dataFlows": []}),

@@ -8,7 +8,9 @@ Credential BrokerのBackendと名前付きの値は、専用内部CAEの既定�
 
 標準APIはAPI正本から解決します。標準定義の接続先は構築結果から取得し、環境別paramsの作成と検証は[第04章](../../docs/setup/04-params.md)で行います。
 
-配備CLIは、このBicepを一度コンパイルし、[要求の分割処理](deploy/publication_templates.py)で二つのARM要求へ分けます。最初の要求は既存APIMを参照するだけで、照合用の完成XMLと設定を生成します。次の要求はAPI等の資源を配備し、大きな照合用データの代わりに、その生成を特定する小さなIDを出力します。資源定義と生成式は同じ正本を使い、コメントや監査処理を削ってサイズを抑える方式にはしません。
+[API公開処理](deploy/api_publication.py)は、[Bicep](api-publication.bicep)を一度コンパイルし、[テンプレートを分割](deploy/publication_templates.py)します。まず既存APIMだけを参照するARM配備で、ポリシーXML・API・操作・診断設定の期待値を生成します。初回は資源の配備用テンプレートで子資源を作成し、社員用製品への関連付けは管理面での照合後に行います。
+
+既存のAPIMでは、[差分の照合と反映](deploy/current_publication.py)が今回の期待値とAzure上の定義を比較します。作成・更新・撤去の対象は `.local/<environment>/state/gateway-api-changes.json` に保存します。例えば共通認証フラグメントの本文だけが変わった場合は、対象フラグメントだけを更新し、各APIと製品への所属を維持します。管理範囲から外れたAPIの扱いと競合時の手順は[APIMの運用](../../docs/operations/apim.md#apiポリシー購読を変更する)を参照してください。
 
 CMのブラウザー受付を判定するC#に埋め込む真偽値は、ARMの文字列変換に任せず`true`／`false`を明示します。正式BicepとPythonによる生成で表記を揃え、C#で使えない`True`／`False`の混入を防ぎます。
 
@@ -18,7 +20,9 @@ queryの[観測部品](policies/fragments/request/core-query-observation/README.
 
 ⑥で承認した有無・複数値の取得を維持し、件数区分`countBucket`の計算・出力を削除します。監査イベント名`query-guard`と`schemaVersion: 2`、`auditSchemaVersion: 2`を維持し、modeや拒否専用phaseは新規出力しません。他イベントのschema 1と旧query/schema 1のKQL読取り互換は別に保持する方針です。観測専用化のローカル改修・検証は完了し、Azureには未反映で、Azureへのまとめ反映と実接続の受入は未実施です。旧API参照・旧fragment・旧Named Valueの撤去は、新参照の反映後に行います。その後の[入力検査](policies/fragments/request/core-api-input-validation/README.md)ではquery制限・メソッド再確認・入口MIME一覧比較を撤去し、対象表の空の値`{}`で選んだ操作へ、Content-Type宣言の存在・1値・非空MIME部分という共通条件だけを適用します。操作登録とAPIMの照合は維持します。後段のMIME制御、URI変換・Speech転送・WAF・モデル本文検査は別の未棚卸項目であり、任意形式の受付やサービス互換性の確認完了とは扱いません。
 
-生成専用の配備記録は、コード・入力・APIMのManaged Identityから決めた別IDを使います。再利用時は保存テンプレートを`exportTemplate`で照合し、別コードによる同名記録の上書きを検出します。生成成功だけで適用済みとは扱わず、資源配備・全ポリシーの読戻し確認後に保護checkpointを保存します。復旧はcheckpointを優先し、checkpointがない場合も、成功した実配備が指す生成記録だけを採用します。配備権限には既存のARM配備・読取りに加えて`Microsoft.Resources/deployments/exportTemplate/action`が必要です。
+期待値の生成に使うARM配備のIDは、コード・今回の入力・APIMのマネージドIDから決めます。再利用時は `exportTemplate` でコードを照合します。実行者には `Microsoft.Resources/deployments/exportTemplate/action` と、対象のAPIM子資源の読取り・作成・更新・撤去に必要な権限が必要です。
+
+通常更新で前回の `state/gateway-api-source.json` を読み込む必要はありません。現物を照合した結果を保護領域に記録します。以前の閉鎖配備を `--resume-closed-stage` で再開する場合は、前回成功時の生成元と中断時の開始記録の両方を照合します。詳細は[途中失敗時の手順](../../docs/operations/deployment.md#アプリ配備の途中で失敗した場合)を参照してください。
 
 標準の接続方式はOAuthです。Gateway配備はBearer用の購読不要製品 `core-entra-model-users` と、購読必須の `Released APIs`（`released-apis`）を用意します。利用者向け購読キーは初期構築で発行しません。必要な場合だけ管理者が[AzureポータルのAPIMで購読を作成](../../docs/operations/access-and-keys.md)します。
 
@@ -37,11 +41,11 @@ queryの[観測部品](policies/fragments/request/core-query-observation/README.
 | [Foundry モデル能力表](../foundry/model-capabilities.json) | API・操作・モデル別の公表出力上限、確認元URL、確認日。不定・未対応・未確認を数値と区別する |
 | [deploy/](deploy/README.md) | Gatewayの統合配備とAPI登録 |
 
-登録方法は[Gatewayの更新手順](../../docs/operations/deployment.md#同じ環境を更新する)を参照してください。指定APIと関連資源の配備成功後、Bearerと購読キーの共通認可を全体ポリシーへ統合します。同じIDをGUIでも編集する場合は設定の競合を確認します。
+更新は[Gatewayの更新手順](../../docs/operations/deployment.md#同じ環境を更新する)に従います。全体ポリシーでは管理対象の認証処理と管理者が追加した独自処理の境界を確認します。同じ定義をAzureポータルでも編集する場合は、実行中の変更がないことを確認してください。
 
 WebSocket APIを登録すると、既存の監査用診断設定`core-audit`の接続ログも有効にします。送信先と他の収集設定を保持し、結果は`webSocketDiagnostics`に記録します。
 
-登録後は、初期サンプルの`echo-api`、`starter`／`unlimited`製品と、対象の製品・Echo APIだけに紐づく購読を整理します。既にない場合は何もしません。設定で明示した名前、接続先等を変更したEcho、業務APIやMCPが所属する製品は保持し、理由を`defaultSampleCleanup`へ記録します。通常の購読・全API用購読・マスター購読は削除しません。
+業務APIの公開後、未使用の初期サンプル `echo-api`、`starter`／`unlimited` 製品を整理します。設定で指定したAPI、変更済みのEcho、業務APIやMCPが所属する製品、既存の購読が参照するAPI・製品は保持し、理由を `defaultSampleCleanup` に記録します。購読は削除しません。
 
 共通ポリシーは[policies/service.xml](policies/service.xml)です。All APIsへ登録する全体ポリシーと、各APIへ登録する[共有テンプレート3正本](policies/api-templates/README.md)を区別します。入口の保護設定は共通基盤を使い、CM関連の名前付きの値はGateway配備が用意します。各APIは`<base />`で共通ポリシーを継承します。本人接続が必要なAPIは[CM共通窓口](../../docs/reference/identity/credential-manager-login.md)を利用します。
 

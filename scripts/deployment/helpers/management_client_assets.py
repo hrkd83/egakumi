@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 
 from .credential_broker_lifecycle import broker_environment_id
 from .log_privacy import audit_storage_account_name, foundry_audit_collectors
@@ -15,8 +14,6 @@ from .private_permissions import check_private_permissions
 COMPUTE_API = '2024-07-01'
 APP_API = '2025-01-01'
 SQL_API = '2023-08-01'
-FIXED_KEYS = ('schemaVersion', 'subscriptionId', 'tenantId', 'managementVmId',
-              'managementPrincipalId', 'workspace', 'auditStorage')
 FAMILIES = {'applicationIds': 'applications', 'jobIds': 'jobs', 'environmentIds': 'environments',
             'sqlDatabaseIds': 'sqlDatabases'}
 SQL_ALIASES = {'gateway': 'credentials', 'portal': 'portal'}
@@ -189,26 +186,16 @@ def update_management_client_assets(config, state, outputs, transport, *, compon
     """構築対象とWindows VMの所有・用途を照合し、ローカル保護台帳を更新する。"""
     # Local imports keep the shared lifecycle free of a helper import cycle.
     from ..lifecycle import protected_json
-    from .credential_image import checked
+    from .credential_image import checked, checked_response
     inventory = management_client_inventory(config, state)
     workspace = local_paths(config, repository)
     checkpoint = workspace.checked(workspace.state / 'management-client-inventory.json')
     if checkpoint.exists():
         check_private_permissions(checkpoint.parent, directory=True)
         check_private_permissions(checkpoint)
-        try:
-            previous = json.loads(checkpoint.read_text(encoding='utf-8'))
-            prior = previous['inventory']
-            validate_inventory(prior)
-            if any(prior.get(key) != inventory.get(key) for key in FIXED_KEYS):
-                raise ValueError('Prior maintenance inventory belongs to another construction instance')
-            prior_state = {**state, 'outputs': {**state['outputs'], 'managementClientInventory': prior}}
-            inventory = management_client_inventory(config, prior_state)
-        except (ValueError, TypeError, KeyError, RuntimeError):
-            raise ValueError('The prior protected management client inventory could not be reconciled') from None
     inventory, additions = _merge_outputs(config, inventory, outputs, component)
     tags = {'azd-product': config['productName'], 'azd-env-name': config['environmentName']}
-    expected_environment = expected_maintenance_environments(config, state)[component]
+    environments = expected_maintenance_environments(config, state)
 
     def owned(body, resource_id, resource_type):
         if (not isinstance(body, dict) or str(body.get('id', '')).casefold() != resource_id.casefold()
@@ -216,10 +203,12 @@ def update_management_client_assets(config, state, outputs, transport, *, compon
                 or not isinstance(body.get('tags'), dict) or any(body['tags'].get(key) != value for key, value in tags.items())):
             raise ValueError('The management client target ownership could not be verified')
 
-    for target in additions:
+    def verify_target(target, owner, *, optional=False):
         is_sql = '/providers/microsoft.sql/' in target.casefold()
-        body = checked(transport, 'GET', target + '?api-version=' + (SQL_API if is_sql else APP_API),
-                       label='Verify constructed maintenance target')
+        reply = transport.request('GET', target + '?api-version=' + (SQL_API if is_sql else APP_API))
+        if optional and reply.get('statusCode') == 404:
+            return False
+        body = checked_response(reply, allowed=(200,), label='Verify constructed maintenance target')
         owned(body, target, 'Microsoft.Sql/servers/databases' if is_sql else 'Microsoft.App/' + target.rsplit('/', 2)[-2])
         if is_sql:
             if body.get('properties', {}).get('status') != 'Online':
@@ -234,8 +223,24 @@ def update_management_client_assets(config, state, outputs, transport, *, compon
             properties = body.get('properties', {})
             if properties.get('provisioningState') != 'Succeeded':
                 raise ValueError('A constructed ACA maintenance target is not ready')
-            if '/managedenvironments/' not in target.casefold() and not matches_maintenance_environment(properties, expected_environment):
+            if '/managedenvironments/' not in target.casefold() and not matches_maintenance_environment(properties, environments[owner]):
                 raise ValueError('The app or job is outside the constructed ACA environment')
+        return True
+
+    for target in additions:
+        verify_target(target, component)
+    # 相手側の App と Job は基盤出力に含まれないことがある。旧台帳を転記せず、現物があるものだけ加える。
+    for owner, targets in _expected_targets(config).items():
+        if owner == component:
+            continue
+        for field in ('applicationIds', 'jobIds'):
+            current = inventory[FAMILIES[field]]
+            for target in targets[field]:
+                if target.casefold() in {value.casefold() for value in current}:
+                    continue
+                if verify_target(target, owner, optional=True):
+                    current.append(target)
+    inventory = validate_inventory(inventory)
     vm = inventory['managementVmId']
     body = checked(transport, 'GET', vm + '?api-version=' + COMPUTE_API, label='Verify management client VM identity')
     owned(body, vm, 'Microsoft.Compute/virtualMachines')

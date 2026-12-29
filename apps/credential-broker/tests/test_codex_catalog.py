@@ -90,7 +90,8 @@ class CodexCatalogTests(BrokerTestCase):
         first, generic, second, astra = models
         for router in (first, second):
             self.assertEqual(router["default_reasoning_level"], "medium")
-            self.assertEqual([level["effort"] for level in router["supported_reasoning_levels"]], ["medium"])
+            self.assertEqual([level["effort"] for level in router["supported_reasoning_levels"]],
+                             ["low", "medium", "high", "xhigh", "max"])
             self.assertEqual(router["tool_mode"], "code_mode_only")
             self.assertFalse(router.get("use_responses_lite"))
             self.assertEqual(router["input_modalities"], ["text"])
@@ -100,6 +101,44 @@ class CodexCatalogTests(BrokerTestCase):
         self.assertEqual(generic["supported_reasoning_levels"], [])
         self.assertNotIn("tool_mode", generic)
         self.assertTrue(astra["use_responses_lite"])
+
+    def test_fast_uses_supported_base_version_and_placement_not_the_deployment_name(self):
+        versions = {"gpt-6-sol": "2026-09-22", "gpt-5.6-sol": "2026-07-09",
+                    "gpt-5.6-terra": "2026-07-09", "gpt-5.5": "2026-04-24"}
+        deployments = [dict(name=f"alias-{index}", model=base, version=version, sku="GlobalStandard",
+                            location="japaneast") for index, (base, version) in enumerate(versions.items())]
+        sol = deployments[0]
+        enabled = deployments + [dict(sol, name="zone", location="East US", sku="DataZoneStandard"),
+                                 dict(deployments[3], name="legacy", location="northeurope")]
+        disabled = [
+            dict(GENERIC, name="gpt-6-sol", location="eastus", sku="GlobalStandard"),
+            dict(sol, name="wrong-version", version="other"),
+            dict(sol, name="regional", sku="Standard"),
+            dict(sol, name="unknown", location="synthetic"),
+            dict(sol, name="zone-eu", location="westeurope", sku="DataZoneStandard"),
+            dict(sol, name="north", location="northeurope"),
+            dict(deployments[1], name="zone-other", location="eastus", sku="DataZoneStandard"),
+            dict(name="no-placement", model=sol["model"], version=sol["version"]),
+            dict(ROUTER, location="eastus", sku="GlobalStandard"),
+            dict(ASTRA, location="eastus", sku="GlobalStandard"),
+        ]
+        with patch.dict(os.environ, {CATALOG: inventory(*enabled, *disabled)}), TestClient(create_app(self.service)) as client:
+            response = client.get(URL, headers=[BROKER, USER])
+        self.assertEqual(response.status_code, 200)
+        models = response.json()["models"]
+        self.assertEqual([m["slug"] for m in models], [d["name"] for d in enabled + disabled])
+        for deployment, model in zip(enabled + disabled, models, strict=True):
+            with self.subTest(name=deployment["name"]):
+                self.assertNotIn("location", model)
+                self.assertNotIn("sku", model)
+                self.assertIsNone(model["default_service_tier"])
+                fast = deployment in enabled
+                self.assertEqual([tier["id"] for tier in model["service_tiers"]], ["priority"] if fast else [])
+                self.assertEqual(model["additional_speed_tiers"], ["fast"] if fast else [])
+                if fast:
+                    self.assertEqual(model["default_reasoning_level"], "medium")
+                    efforts = [level["effort"] for level in model["supported_reasoning_levels"]]
+                    self.assertEqual("max" in efforts, deployment["model"] != "gpt-5.5")
 
     def test_only_the_verified_inventory_controls_visibility(self):
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
@@ -124,6 +163,9 @@ class CodexCatalogTests(BrokerTestCase):
         for field in ("maxOutputTokens", "contextWindow"):
             malformed.extend(inventory(ASTRA, dict(GENERIC, **{field: value}))
                              for value in (0, -1, True, None, 1.5, "123", 2**63))
+        malformed.extend(inventory(dict(GENERIC, **attrs)) for attrs in (
+            {"sku": "GlobalStandard"}, {"location": "eastus"}, {"location": False, "sku": "GlobalStandard"},
+            {"location": "eastus", "sku": []}, {"location": "", "sku": "GlobalStandard"}))
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
             for index, raw in enumerate(malformed):
                 with self.subTest(case=index), patch.dict(os.environ):

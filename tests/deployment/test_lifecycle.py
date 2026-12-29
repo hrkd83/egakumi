@@ -18,6 +18,7 @@ from deployment import lifecycle
 from deployment.helpers import cleanup
 from deployment.helpers.configuration import normalize_configuration
 from deployment.helpers.foundry_accounts import ai_account_ids
+from deployment.helpers.monitoring_checkpoint import audit_storage
 from tests.support.configuration_fixtures import connection_fixture, fixture, profile_options, ssh_fixture_key
 
 
@@ -43,7 +44,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
                 lifecycle.finish_firewall_ca(self.config)
                 plan.assert_called_once()
                 self.assertIs(plan.call_args.args[0].transport, arm.return_value)
-                self.assertIs(plan.call_args.args[0].state, state)
+                scope = plan.call_args.args[0].state["outputs"]["ingressMonitoringPlan"]
+                self.assertEqual(scope["resourceStem"], self.config["resourceStem"])
+                self.assertTrue(scope["networkResourceIds"])
                 self.firewall_ca.deploy_renewal.assert_called_once_with(
                     lifecycle.selected_firewall_ca_image(self.config), outputs, existing_alert_routes=[])
                 self.assertIs(outputs["ingressMonitoringPlan"]["notificationLive"], recorded)
@@ -127,6 +130,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
                  mock.patch.object(lifecycle, "local_preflight"), mock.patch.object(lifecycle, "azure_preflight"), \
                  mock.patch.object(lifecycle, "register_providers"), mock.patch.object(lifecycle, "ArmTransport"), \
                  mock.patch("deployment.helpers.notification_preflight.verify", return_value=({}, {})), \
+                 mock.patch("deployment.helpers.notification_foundation.gateway_exists", return_value=True), \
                  mock.patch("operations.common.OperationContext", return_value=ctx), \
                  mock.patch.object(lifecycle, "deploy_monitoring") as deploy:
                 with self.assertRaisesRegex(lifecycle.DeploymentError, "chapter 08"):
@@ -208,43 +212,43 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.alert_routes.assert_called_with(self.config, arm.return_value, ca_only=True)
             self.assertEqual(self.firewall_ca.deploy_renewal.call_args.kwargs["existing_alert_routes"], [ca])
 
-    def test_monitoring_only_checkpoint_preserves_scope_for_repeated_live_retry(self):
+    def test_live_routes_use_current_scope_without_a_previous_monitoring_checkpoint(self):
         self.config["monitoring"]["notificationSettings"] = {"phase": "live"}
-        original = {"notificationLive": False, "networkResourceIds": ["fixture-network"]}
-        full = {**self.outputs(), "gateway": {"enabled": True}, "ingressMonitoringPlan": original}
-        lifecycle._save_deployment_state(self.config, full)
-        monitoring = {**self.outputs(), "gateway": {}, "ingressMonitoringPlan": {}}
         for changes in (0, 2):
-            state = lifecycle._save_deployment_state(self.config, monitoring)
-            self.assertEqual(state["previousIngressMonitoringPlan"], original)
             with mock.patch("deployment.helpers.notification_alerts.plan") as plan, \
                  mock.patch("deployment.deploy_notification._delivery_gate", return_value="live"), \
                  mock.patch("deployment.helpers.notification_alerts.summary", return_value={"targeted": 2, "changes": changes}):
-                observed = lifecycle._observed_notification_live(self.config, state, self.paths, mock.Mock())
+                observed = lifecycle._observed_notification_live(self.config, self.paths, mock.Mock())
             self.assertIs(observed, changes == 0)
-            self.assertEqual(plan.call_args.args[0].state["outputs"]["ingressMonitoringPlan"], original)
-            self.assertEqual(state["outputs"]["ingressMonitoringPlan"], {})
-            self.assertEqual(lifecycle._read_core_checkpoint(self.config)["outputs"]["ingressMonitoringPlan"], {})
-        latest = lifecycle._save_deployment_state(self.config, {
-            **full, "ingressMonitoringPlan": {"notificationLive": True, "networkResourceIds": ["new-network"]}})
-        self.assertNotIn("previousIngressMonitoringPlan", latest)
-        latest["previousIngressMonitoringPlan"] = original
-        self.assertEqual(lifecycle._notification_scope(latest)["networkResourceIds"], ["new-network"])
-        latest["outputs"]["ingressMonitoringPlan"] = {}
-        with self.assertRaisesRegex(lifecycle.DeploymentError, "monitoring scope"):
-            lifecycle._observed_notification_live(self.config, latest, self.paths, mock.Mock())
+            scope = plan.call_args.args[0].state["outputs"]["ingressMonitoringPlan"]
+            self.assertEqual(scope["resourceStem"], self.config["resourceStem"])
+            self.assertIn("apim-" + self.config["resourceStem"], scope["apimId"])
+            self.assertTrue(all(path.startswith(cleanup._rg_id(self.config, "nw") + "/")
+                                for path in scope["networkResourceIds"]))
 
-    def preprovision_with_storage(self, previous, policy_response):
+    def test_first_notification_preparation_checks_current_jobs_without_existing_gateway(self):
+        self.config["monitoring"]["notificationSettings"] = {"phase": "prepare"}
+        transport = ScriptedTransport([{"statusCode": 404}])
+        with mock.patch("deployment.helpers.notification_alerts.inspect_foundation_routes") as routing:
+            lifecycle._verify_notification_routes(self.config, self.paths, transport)
+            self.notification_check.assert_called_once_with(self.config, transport)
+            routing.assert_not_called()
+            self.assertFalse(transport.mutations())
+
+    def preprovision_with_storage(self, policy_response):
         transport = self.preprovision_transport()
-        monitoring = f"/deployments/{self.config['resourceStem']}-monitoring?api-version=2022-09-01"
-        index = next(i for i, path in enumerate(transport.expected_get_paths) if path.endswith(monitoring))
-        transport.responses[index] = {"statusCode": 200, "headers": {},
-            "body": {"properties": {"outputs": {"auditStorage": {"value": previous}}}}}
-        policy, = previous["immutabilityPolicyIds"]
-        transport.responses.insert(index + 1, policy_response)
+        current = audit_storage(self.config)
+        account = current["collectPlatform"]["id"]
+        self.foundry_region_preflight.return_value = {account.casefold()}
+        policies = [path for path in current["immutabilityPolicyIds"] if path.startswith(account + "/")]
+        self.assertGreater(len(policies), 1)
         paths = transport.expected_get_paths
-        transport.expected_get_paths = (*paths[:index + 1], policy + "?api-version=2023-05-01", *paths[index + 1:])
-        return transport
+        index = paths.index(lifecycle.log_privacy_resource_ids(self.config)["export"] + "?api-version=2023-09-01")
+        transport.expected_get_paths = (*paths[:index], *(path + "?api-version=2023-05-01" for path in policies),
+                                        *paths[index:])
+        policy_response["body"]["id"] = policies[0]
+        transport.responses[index:index] = [policy_response, *({"statusCode": 404} for _ in policies[1:])]
+        return transport, policies[0]
 
     def test_acme_delegation_failure_stops_before_provider_registration(self):
         dns_subscription = str(UUID(int=23, version=4))
@@ -544,8 +548,10 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             lifecycle.preprovision(self.config)
         self.assertFalse(self.paths.parameters.exists())
         self.assertTrue((self.paths.state / "latest.json").exists())
-        self.assertEqual([call["method"] for call in transport.calls], ["GET"] * 5)
-        self.assertIn("/deployments/", transport.calls[-2]["path"])
+        self.assertEqual([call["method"] for call in transport.calls], ["GET"] * 6)
+        self.assertIn("/deployments/", transport.calls[-3]["path"])
+        self.assertEqual(transport.calls[-2]["path"],
+                         lifecycle.log_privacy_resource_ids(self.config)["export"] + "?api-version=2023-09-01")
         self.assertTrue(transport.calls[-1]["path"].endswith(
             f"/Microsoft.Insights/components/appi-{self.config['resourceStem']}?api-version=2020-02-02"))
         self.assertFalse(transport.mutations())
@@ -621,10 +627,29 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.verify_existing_foundry_locations(self.config, transport)
         transport.request.assert_called_once_with("GET", identifier + "?api-version=2025-06-01")
 
+    def test_only_verified_current_audit_accounts_select_policy_read_targets(self):
+        account = audit_storage(self.config)["collectPlatform"]["id"]
+        body = {"id": account, "location": self.config["location"],
+                "tags": {"azd-product": self.config["productName"], "azd-env-name": self.config["environmentName"],
+                         "module": "monitor"}}
+        transport = mock.Mock()
+        def read(method, path):
+            self.assertEqual(method, "GET")
+            if path.split("?")[0] == account:
+                return {"statusCode": 200, "body": body}
+            return {"statusCode": 404}
+        transport.request.side_effect = read
+        self.assertEqual(self.verify_existing_foundry_locations(self.config, transport), {account.casefold()})
+        for field in ("azd-product", "azd-env-name", "module"):
+            with self.subTest(field=field), mock.patch.dict(body["tags"], {field: "other"}), \
+                    self.assertRaisesRegex(lifecycle.DeploymentError, "ownership"):
+                self.verify_existing_foundry_locations(self.config, transport)
+
     def test_changed_foundry_region_is_checked_before_provider_registration(self):
-        identity = {key: self.config[key] for key in ("subscriptionId", "tenantId", "resourceStem")}
+        state = lifecycle.state_from_outputs(self.config, self.outputs())
+        state["serviceLocations"]["foundryLanguage"] = "japaneast"
         checkpoint = self.paths.state / "latest.json"
-        lifecycle.protected_json(checkpoint, {**identity, "serviceLocations": {"foundryLanguage": "japaneast"}})
+        lifecycle.protected_json(checkpoint, state)
         identifier = ai_account_ids(self.config)["foundryLanguage"]
         transport = ScriptedTransport([{"statusCode": 200, "body": {"id": identifier, "location": "Japan East"}}],
                                       expected_get_paths=(identifier + "?api-version=2025-06-01",))
@@ -709,12 +734,9 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_retry_with_disabled_deleted_zero_policies_reaches_core_parameters(self):
         self.config['monitoring']['auditImmutabilityMode'] = 'Disabled'
-        policy = '/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.Storage/storageAccounts/fixture/blobServices/default/containers/audit/immutabilityPolicies/default'
-        previous = {'immutabilityMode': 'Disabled', 'retentionInDays': 2557,
-                    'immutabilityPolicyIds': [policy]}
         absent_policy = {'statusCode': 200, 'headers': {}, 'body': {'properties': {
             'state': 'Deleted', 'immutabilityPeriodSinceCreationInDays': 0}}}
-        transport = self.preprovision_with_storage(previous, absent_policy)
+        transport, _ = self.preprovision_with_storage(absent_policy)
         with mock.patch.object(lifecycle, 'local_preflight'), mock.patch.object(lifecycle, 'azure_preflight'), \
              mock.patch.object(lifecycle, 'register_providers'), mock.patch.object(lifecycle, 'ArmTransport', return_value=transport), \
              mock.patch.object(lifecycle, 'capacity_preflight'), \
@@ -734,19 +756,12 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
     def test_reapply_preserves_the_existing_foundry_content_export(self):
         ids = lifecycle.log_privacy_resource_ids(self.config)
         transport = self.preprovision_transport()
-        previous_path = (f"/subscriptions/{self.config['subscriptionId']}/providers/Microsoft.Resources/"
-                         f"deployments/{self.config['resourceStem']}-monitoring?api-version=2022-09-01")
-        index = transport.expected_get_paths.index(previous_path)
-        transport.responses[index] = {"statusCode": 200, "headers": {}, "body": {"properties": {"outputs": {
-            "monitoring": {"value": {"workspaceId": ids["workspace"]}},
-        }}}}
-        paths = list(transport.expected_get_paths)
-        paths.insert(index + 1, ids["export"] + "?api-version=2023-09-01")
-        transport.expected_get_paths = paths
-        transport.responses.insert(index + 1, {"statusCode": 200, "headers": {}, "body": {
+        paths = transport.expected_get_paths
+        index = paths.index(ids["export"] + "?api-version=2023-09-01")
+        transport.responses[index] = {"statusCode": 200, "headers": {}, "body": {
             "id": ids["export"], "properties": {"enable": True, "destination": {"resourceId": ids["storage"]},
                 "tableNames": [*lifecycle.EXPORT_TABLES, lifecycle.ARCHIVE["agentContentTable"]]},
-        }})
+        }}
         app_insights = next(i for i, path in enumerate(paths) if path.endswith(
             f"/Microsoft.Insights/components/appi-{self.config['resourceStem']}?api-version=2020-02-02"))
         transport.responses[app_insights] = {"statusCode": 200, "body": {
@@ -770,13 +785,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_existing_locked_audit_ids_reach_monitoring_without_disabling_new_protection(self):
         self.config['monitoring']['auditImmutabilityMode'] = 'Locked'
-        policy = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/"
-                  f"{self.config['resourceGroupNames']['monitor']}/providers/Microsoft.Storage/"
-                  'storageAccounts/sttestegakumiplat/blobServices/default/containers/'
-                  'insights-logs-gatewaylogs/immutabilityPolicies/default')
-        previous = {'immutabilityMode': 'Locked', 'retentionInDays': 2557,
-                    'immutabilityPolicyIds': [policy]}
-        transport = self.preprovision_with_storage(previous, response_policy('Locked'))
+        transport, policy = self.preprovision_with_storage(response_policy('Locked'))
         with mock.patch.object(lifecycle, 'local_preflight'), mock.patch.object(lifecycle, 'azure_preflight'), \
              mock.patch.object(lifecycle, 'register_providers'), mock.patch.object(lifecycle, 'ArmTransport', return_value=transport), \
              mock.patch.object(lifecycle, 'capacity_preflight'), \
@@ -797,13 +806,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
 
     def test_locked_audit_protection_cannot_be_downgraded_even_with_other_missing_policies(self):
         self.config['monitoring']['auditImmutabilityMode'] = 'Disabled'
-        policy = '/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.Storage/storageAccounts/fixture/blobServices/default/containers/audit/immutabilityPolicies/default'
-        previous = {'immutabilityMode': 'Locked', 'retentionInDays': 2557,
-                    'immutabilityPolicyIds': [policy, policy.replace('/audit/', '/new-category/')]}
-        response = {'statusCode': 200, 'headers': {},
-                    'body': {'properties': {'outputs': {'auditStorage': {'value': previous}}}}}
-        transport = ScriptedTransport([{"statusCode": 404, "headers": {}, "body": None}] * 3 + [response, response_policy('Locked'),
-                                      {'statusCode': 404, 'headers': {}, 'body': None}])
+        transport, _ = self.preprovision_with_storage(response_policy('Locked'))
         with mock.patch.object(lifecycle, 'local_preflight'), mock.patch.object(lifecycle, 'azure_preflight'), \
              mock.patch.object(lifecycle, 'register_providers'), mock.patch.object(lifecycle, 'ArmTransport', return_value=transport), \
              mock.patch.object(lifecycle, 'capacity_preflight'), \
@@ -937,7 +940,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.assertEqual(json.loads(self.paths.parameters.read_text(encoding="utf-8"))['parameters']['phase']['value'], 'core')
             self.assertFalse(transport.mutations())
             self.assertEqual(transport.responses, [])
-            self.assertEqual(notification_check.call_count, int(existing))
+            self.assertEqual(notification_check.call_count, 1 + int(existing))
 
     def test_backend_tls_drift_stops_preprovision_without_changing_core_state(self):
         self.enterContext(mock.patch("deployment.helpers.notification_preflight.verify"))

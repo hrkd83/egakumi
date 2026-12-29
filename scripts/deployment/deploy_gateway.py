@@ -26,7 +26,7 @@ from deployment.helpers.configuration import build_bicep_configuration, load_con
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
-from deployment.helpers.foundry_receipt import read_foundry_receipt
+from deployment.helpers.foundry_receipt import current_foundry_receipt, missing_foundry_inventory, read_foundry_receipt
 from deployment.helpers.foundry_accounts import ai_account_name, LANGUAGE_ACCOUNT_KEY
 from deployment.helpers.pii_foundation import receipt_account_name, receipt_database_name, verify_receipt_store
 from deployment.helpers.subnet_names import subnet_resource_id
@@ -222,7 +222,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
                    callback_waf=configure_gateway_identity_callback_waf,
                    speech_waf=configure_gateway_speech_waf,
                    document_waf=configure_gateway_document_waf, data_waf=configure_data_waf, progress=print,
-                   publication_checkpoint=None, record_stage=None, client_prepare=update_management_client_assets,
+                   publication_checkpoint=None, record_stage=None, on_plan=None, client_prepare=update_management_client_assets,
                    sql_migrate=run_migration):
     """SQL成功後だけアプリとAPIを更新する。共有鍵・CM接続・既存SQLデータは維持する。"""
     progress('Gateway: CM と Core DB 用の SQL 初期化ジョブを配備します。', flush=True)
@@ -248,6 +248,8 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
     options = {}
     if publication_checkpoint is not None:
         options['checkpoint'] = publication_checkpoint
+    if on_plan is not None:
+        options['on_plan'] = on_plan
     if record_stage is not None:
         def save_stage(publication):
             record_stage({'scope': publication_scope(config, plan), 'gatewayDeployment': deployment,
@@ -328,7 +330,21 @@ def run_gateway(args, source, workspace, *, responses=None):
     build_record = workspace.state / 'credential-broker-build.json'
     publication_record = workspace.checked(workspace.state / 'gateway-api-source.json')
     stage_path = workspace.checked(workspace.state / 'gateway-api-closed-stage.json')
-    if args.deployment_name:
+    from deployment.helpers.current_foundation import application_state
+    from deployment.helpers.apim_generations import assert_current_instance, verify_state
+    from deployment.helpers.configuration import normalize_configuration
+
+    config = normalize_configuration(source)
+    if args.execute and config.get('publishApis') is not True:
+        raise ValueError('Set publishApis=true to deploy the Gateway APIs')
+    if args.image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image_digest):
+        raise ValueError('Use an immutable sha256 image digest')
+    current = not args.resume_closed_stage and not args.deployment_name and (args.execute or not args.state_file.exists())
+    transport = ArmTransport(config) if current else None
+    if current:
+        assert_current_instance(config, workspace)
+        state = application_state(config, transport, 'gateway')
+    elif args.deployment_name:
         # 計画時も、このオプションを使った場合に限り基盤の配備記録を読み取ります。
         from deployment.helpers.configuration import load_configuration
         initial = load_configuration(args.config)
@@ -339,19 +355,26 @@ def run_gateway(args, source, workspace, *, responses=None):
         state = state_from_outputs(initial, {key: value['value'] for key, value in deployed['properties']['outputs'].items()})
     else:
         state = json.loads(args.state_file.read_text(encoding='utf-8'))
-    foundry_receipt = read_foundry_receipt(workspace) if source.get('apiDefinitions') == [] else None
+    foundry_receipt = None
+    if source.get('apiDefinitions') == []:
+        if current:
+            foundry_receipt = current_foundry_receipt(config, state, transport)
+        else:
+            foundry_receipt = read_foundry_receipt(workspace)
+            if (not args.execute and not args.deployment_name
+                    and missing_foundry_inventory(config, state, foundry_receipt)):
+                assert_current_instance(config, workspace)
+                verify_state(config, state)
+                foundry_receipt = current_foundry_receipt(config, state, ArmTransport(config))
     config = resolve_publication_configuration(source, state, foundry_receipt=foundry_receipt)
     if args.execute and publication_record.is_file():
-        # A checkpoint supplies expected source only. Fresh raw policy/ETag/
-        # membership readback is still mandatory and detects partial drift.
+        # 通常適用では保存先の権限だけを確認し、前回の生成元は中断からの再開時だけ読む。
         check_private_permissions(publication_record)
-        state['apiPublicationSourceCheckpoint'] = json.loads(publication_record.read_text(encoding='utf-8'))
-    if args.execute and config.get('publishApis') is not True:
-        raise ValueError('Set publishApis=true to deploy the Gateway APIs')
+        if args.resume_closed_stage:
+            state['apiPublicationSourceCheckpoint'] = json.loads(publication_record.read_text(encoding='utf-8'))
     foundation = foundation_inputs(config, state)
-    if args.image_digest is not None and not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image_digest):
-        raise ValueError('Use an immutable sha256 image digest')
-    publication_plan = api_publication.prepare_plan(config, state)
+    publication_plan = (api_publication.prepare_plan(config, state, resume=True) if args.resume_closed_stage
+                        else api_publication.prepare_plan(config, state))
     if args.resume_closed_stage:
         check_private_permissions(stage_path)
         stage = json.loads(stage_path.read_text(encoding='utf-8'))
@@ -432,7 +455,13 @@ def run_gateway(args, source, workspace, *, responses=None):
     if not digest:
         values['imageDigest'] = build_image(config, image_state, transport, data=data, source_hash=source_hash,
             record=lambda value: protected_json(build_record, value), prior_receipt=read_build_receipt(build_record))
-    result = deploy_release(config, state, values, templates, transport,
+
+    def save_changes(changes):
+        protected_json(workspace.checked(workspace.state / 'gateway-api-changes.json'), changes)
+        print(f"Gateway: APIM の差分は作成 {len(changes['create'])} 件、更新 {len(changes['update'])} 件、"
+              f"撤去 {len(changes['delete'])} 件です。", flush=True)
+
+    result = deploy_release(config, state, values, templates, transport, on_plan=save_changes,
                             publication_checkpoint=lambda value: protected_json(publication_record, value),
                             record_stage=lambda value: protected_json(stage_path, value))
     protected_json(workspace.state / 'gateway-deployment.json', result)

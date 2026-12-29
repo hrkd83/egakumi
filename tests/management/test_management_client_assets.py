@@ -273,9 +273,65 @@ class ManagementClientAssetTests(unittest.TestCase):
             self.assertEqual(result, {'inventoryRecorded': True, 'runtimeVerified': False})
             path, saved = record.call_args.args
             self.assertEqual(path, Path(root).resolve() / '.local/test/state/management-client-inventory.json')
-            self.assertEqual(saved['inventory']['jobs'], outputs['managementMaintenance']['jobIds'])
+            self.assertCountEqual(saved['inventory']['jobs'], [
+                *outputs['managementMaintenance']['jobIds'], *transport.targets['gateway']['jobIds']])
         self.assertTrue(all(method == 'GET' for method, _, _ in transport.calls))
         self.assertEqual(state, original)
+
+    def test_inventory_is_rebuilt_from_current_vm_and_other_owned_apps_even_without_prior_records(self):
+        config, state, outputs = fixture()
+        inventory = state['outputs']['managementClientInventory']
+        stale = {**inventory, 'managementPrincipalId': '77777777-7777-4777-8777-777777777777',
+                 'jobs': ['/unrelated/job']}
+        for old in (None, '{', json.dumps({'inventory': stale})):
+            transport = AssetTransport(config, state)
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(assets, 'check_private_permissions') as permissions, \
+                    mock.patch.object(lifecycle, 'protected_json') as record:
+                path = Path(root).resolve() / '.local/test/state/management-client-inventory.json'
+                if old is not None:
+                    path.parent.mkdir(parents=True)
+                    path.write_text(old, encoding='utf-8')
+                assets.update_management_client_assets(config, state, outputs, transport,
+                    component='portal', repository=Path(root))
+                self.assertEqual(permissions.call_count, 0 if old is None else 2)
+                saved = record.call_args.args[1]['inventory']
+                self.assertEqual(saved['managementPrincipalId'], inventory['managementPrincipalId'])
+                self.assertCountEqual(saved['jobs'], [
+                    *outputs['managementMaintenance']['jobIds'], *transport.targets['gateway']['jobIds']])
+                self.assertFalse(any('/unrelated/' in path for _, path, _ in transport.calls))
+
+    def test_other_app_absent_is_optional_but_foreign_or_unreadable_targets_are_rejected(self):
+        config, state, outputs = fixture()
+        for case in ('missing', 'foreign', 'forbidden', 'wrong-parent'):
+            transport = AssetTransport(config, state)
+            original = transport.request
+            gateway = transport.targets['gateway']
+
+            def request(method, path, body=None):
+                reply = original(method, path, body)
+                if path.split('?')[0] in [*gateway['applicationIds'], *gateway['jobIds']]:
+                    if case in ('missing', 'forbidden'):
+                        return {'statusCode': 404 if case == 'missing' else 403}
+                    if case == 'foreign':
+                        reply['body']['tags']['azd-env-name'] = 'other'
+                    if case == 'wrong-parent':
+                        reply['body']['properties']['managedEnvironmentId'] = transport.environments['portal']
+                return reply
+
+            transport.request = request
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(lifecycle, 'protected_json') as record:
+                if case == 'missing':
+                    assets.update_management_client_assets(config, state, outputs, transport,
+                        component='portal', repository=Path(root))
+                    saved = record.call_args.args[1]['inventory']
+                    self.assertEqual(saved['jobs'], outputs['managementMaintenance']['jobIds'])
+                else:
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        assets.update_management_client_assets(config, state, outputs, transport,
+                            component='portal', repository=Path(root))
+                    record.assert_not_called()
 
     def test_linux_vm_does_not_advance_windows_inventory(self):
         config, state, outputs = fixture()

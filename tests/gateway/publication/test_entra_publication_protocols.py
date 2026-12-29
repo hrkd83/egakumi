@@ -420,6 +420,19 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'fixture.cs'
         self.assertIsNone(launch.find('./outbound/set-header[@name="Set-Cookie"]'))
         self.assertIn('__Host-CoreCredentialLogin=;', callback)
         browser_source = reader.resolve(template['outputs']['credentialBrowserPublicationSource']['value'], expanded['parameters'])
+        import current_publication as current
+        from deployment.helpers.apim_authentication import render_service_policy
+        apim_id = actual["/diagnostics/azuremonitor"]["loggerId"].removesuffix("/loggers/azuremonitor")
+        plan = {"apimId": apim_id, "credentialLogin": parameters["credentialLogin"],
+                "publishedApiIds": [apim_id + "/apis/" + name for name in expected_names | {"credential-manager-browser"}],
+                "entraAuthentication": {"enabled": False}}
+        _, desired, _, _ = current._desired(plan, source, browser_source,
+                                           {"value": render_service_policy(parameters["credentialLogin"])}, template)
+        for rid, props in desired.items():
+            suffix = rid[len(apim_id):]
+            if suffix == "/policies/policy":
+                continue
+            self.assertTrue(current._matches(rid, actual[suffix], props), suffix)
         self.assertEqual(browser_source['schemaVersion'], 1)
         self.assertEqual(browser_source['name'], 'credential-manager-browser')
         self.assertIs(browser_source['apiPolicyAbsent'], True)

@@ -26,13 +26,32 @@ def deployment(name='custom', flag='true', state='Succeeded', *, model='sample-m
                            'capabilities': {'responses': flag} if flag is not None else {}}}
 
 
-def inventory(*pages):
+def inventory(*pages, service=SERVICE):
     arm = Mock()
-    arm.request.side_effect = [{'statusCode': 200, 'body': body} for body in (SERVICE, *pages)]
+    arm.request.side_effect = [{'statusCode': 200, 'body': body} for body in (service, *pages)]
     return arm
 
 
 class CatalogTests(unittest.TestCase):
+    def test_only_broker_gets_verified_openai_placement(self):
+        eligible = deployment('alias', model='gpt-6-sol')
+        eligible['properties']['model'].update(format='OpenAI', version='2026-09-22')
+        eligible['sku'] = {'name': 'GlobalStandard'}
+        other = copy.deepcopy(eligible)
+        other.update(name='other', id=ACCOUNT + '/deployments/other')
+        other['properties']['model']['format'] = 'synthetic'
+        arm = inventory({'value': [eligible, other, deployment()]}, service={**SERVICE, 'location': 'japaneast'})
+        models = rc.read_models(CONFIG, STATE, arm)
+        availability = json.dumps({'schemaVersion': 1, 'apis': {rc.API_NAME: {rc.OPERATION: []}}})
+        portal = json.loads(rc.portal_catalog(availability, models))
+        broker = json.loads(rc.broker_catalog(models))['models']
+        self.assertEqual(broker[0], {'name': 'alias', 'model': 'gpt-6-sol', 'version': '2026-09-22',
+                                    'location': 'japaneast', 'sku': 'GlobalStandard'})
+        self.assertTrue(all('sku' not in row and 'location' not in row for row in broker[1:]))
+        self.assertTrue(all('sku' not in row and 'location' not in row for row in portal['responses']))
+        self.assertEqual(portal['apis'][rc.API_NAME][rc.OPERATION], [row['name'] for row in broker])
+        self.assertNotIn('sku', rc.read_models(CONFIG, STATE, inventory({'value': [eligible]}))[0])
+
     def test_router_then_numeric_generation_and_variant_across_pages(self):
         names = ['model-router', 'gpt-6.10-luna', 'gpt-6.9-astra', 'gpt-6.1-sol',
                  'gpt-6-astra', 'gpt-6-sol', 'gpt-6-terra', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.5']

@@ -57,7 +57,7 @@ def main(argv=None) -> int:
     completed = []
     current = None
     try:
-        context = OperationContext.load(args.config)
+        context = OperationContext.for_deployment(args.config)
         names = ("gateway", "portal") if args.component == "all" else (args.component,)
         with context.locked() if args.execute else nullcontext():
             responses = None
