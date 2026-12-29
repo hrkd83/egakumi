@@ -36,9 +36,9 @@ APIM は本文サイズを確認し、埋め込みの本文をそのまま転送
 
 ## モデルを追加する
 
-Foundry の配備候補は `apps/foundry/models.json` で管理します。Gateway の公開計画と Portal の掲載・試用には、操作ごとの候補と、同じ Foundry アカウントの検証済み配備記録を使います。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [Foundryモデルの個別配備](../../../docs/setup/14-deploy-foundry.md)
+Foundry の初期配備候補は `apps/foundry/models.json` で管理します。標準の `POST /responses` と `GET /codex/models` は配備記録のモデル件数にかかわらず公開します。Responses の利用可否は Foundry が判定します。[Codex 用モデル一覧](../policies/snippets/request/codex-models/README.md) は Broker が [言語用 Foundry から同期した候補](../../../docs/reference/gateway/foundry-model-catalog.md#responsesの候補を同期する) から作成します。 [Foundryモデルの個別配備](../../../docs/setup/14-deploy-foundry.md)
 
-Chat Completions と Responses の候補を増やすときは、[モデル能力表](../../foundry/model-capabilities.json) の `entries` に対応する操作と配備名を記載します。埋め込みや OpenAI 画像、FLUXの候補は `operationModels` に追加します。操作の基本設定で呼べるモデルは、このフォルダーの JSON に名前を追記する必要がありません。 [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
+Chat Completions では [モデル能力表](../../foundry/model-capabilities.json) の `entries` に対応する操作と配備名を記載します。埋め込みや OpenAI 画像、FLUX の候補は `operationModels` に追加します。これらの操作は同じ Foundry アカウントの検証済み配備記録と照合します。 [モデルを追加するときの参照先](../../../docs/reference/gateway/api-definitions.md#操作ごとのモデル候補) · [ChatとResponsesでFoundryの配備を使う](../../../docs/operations/apim.md#chatとresponsesでfoundryの配備を使う)
 
 ## 変更する場所
 

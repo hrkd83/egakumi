@@ -72,22 +72,23 @@ CMアプリ登録と共通セッション設定の公開形は、[OAuth provider
 
 ## 操作ごとのモデル候補
 
-新しいモデルを追加するときは、まず Foundry の配備先と配備名を確認します。Gateway と Portal は、操作ごとに下表の候補を同じ Foundry アカウントの検証済み配備記録と照合します。一致した配備名が Portal の掲載・試用対象になり、該当する配備がないモデル操作は Gateway の公開計画から外れます。 [Foundryの配備候補](../../../apps/foundry/models.json) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [API別の定義](../../../apps/api-gateway/apis/)
+新しいモデルを追加するときは、まず Foundry の配備先と配備名を確認します。Responses の候補は、言語用 Foundry の実際の配備から取得します。下表のほかの操作では、同じ Foundry アカウントの検証済み配備記録と候補を照合し、一致した配備を Portal に掲載します。対応する配備がない場合は、該当する操作を Gateway の公開計画から外します。 [Foundryの配備候補](../../../apps/foundry/models.json) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [API別の定義](../../../apps/api-gateway/apis/)
 
-| 対象操作 | 候補を追加する場所 |
+| 対象操作 | 候補の取得元と追加方法 |
 | --- | --- |
-| Chat Completions、Responses、Realtime WebSocket | `model-capabilities.json` の `entries` に `modelId`、対応する `apiIds`・`operationIds`、出力上限と根拠を記載する。該当する項目の順に候補を生成する。 |
+| Responses、Codex 用モデル一覧 | 言語用 Foundry に配備し、[Responses の候補を同期](foundry-model-catalog.md#responsesの候補を同期する)する。掲載名には配備名を使う。 |
+| Chat Completions、Realtime WebSocket | `model-capabilities.json` の `entries` に `modelId`、対応する `apiIds`・`operationIds`、出力上限と根拠を記載する。該当する項目の順に候補を生成する。 |
 | OpenAI と Cohere の埋め込み | `model-capabilities.json` の `operationModels[API名][操作名]` に配備名を追加し、[Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) に対応する次元を定義する。 |
 | FLUX の画像生成・編集 | `model-capabilities.json` の `operationModels[API名][操作名]` に配備名を記載する。flex・pro それぞれの生成・編集を [4 つの公開操作](api-contracts.md#flux-2の生成編集) とし、転送先は各操作の `O.backendUrlTemplate` に固定する。 |
 | OpenAI の画像生成・編集、ファイル文字起こし、Cohere Rerank、Microsoft Decision | `model-capabilities.json` の `operationModels[API名][操作名]` 配列に配備名を追加する。 |
 
-例えば、Chat と Responses の両方に対応するモデルは、`entries` の同じ項目に `"apiIds": ["openai-inference-v1"]` と `"operationIds": ["chat-completions", "responses-create"]` を指定します。Chat だけに対応するモデルなら `"operationIds": ["chat-completions"]` とします。出力上限が未確認なら `"limitKind": "unverified"` と `"maxOutputTokens": null` を指定します。
+例えば、Chat の候補は `entries` に `"apiIds": ["openai-inference-v1"]` と `"operationIds": ["chat-completions"]` を指定します。Chat の出力上限が未確認なら `"limitKind": "unverified"` と `"maxOutputTokens": null` を指定します。同じ配備の Responses 対応は Foundry が返す機能情報から判定します。
 
 標準 API の JSON には `allowedModels` を記入しません。配備計画で使う候補一覧やモデルごとの出力上限は、APIM の実行設定や API 説明に含めません。公開済みの Chat と Responses は、候補にない配備名も同じ Foundry アカウントへ転送します。 [APIMでの呼び出しと掲載の手順](../../operations/apim.md#chatとresponsesでfoundryの配備を使う)
 
 Portal の試用時に使うテキストの出力トークン項目名、画像の `quality`、埋め込み次元は [モデルごとの要求設定](../../../apps/portal/lib/model-request-options.ts) にまとめます。
 
-[Codex 用カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) の候補は [Broker の配布データ](../../../apps/credential-broker/credential_broker/codex_models.json) の `models[].slug` から取得します。配備時に全件が検証済みの Responses 候補に含まれる場合に、一覧の操作を公開計画に含めます。APIM の実行設定に掲載名と件数を持たせません。
+標準の `POST /responses` と [Codex 用カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) の `GET /codex/models` は、候補が空でも同じ API で公開します。Broker は Portal と共通の候補から、要求されたクライアント版で使える配備名を `models[].slug` として返します。APIM は共通認証と利用枠を確認し、一覧の取得時に推論を実行しません。
 
 ## 操作制約（C）
 

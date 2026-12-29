@@ -87,7 +87,8 @@ Azure OpenAIの標準コンテンツフィルターは、埋め込みとWhisper�
 | 既存配備の容量変更 | Foundry で反映・読戻しを行い、同じ配備名で代表 API の応答を確認する |
 | 同じ配備名・配備先での互換性のある版変更 | Foundry の版と配備記録を更新し、公開中の API 契約と Portal の試用が引き続き成立することを確認する |
 | 公開済みの Chat・Responses に対応するモデルを同じ接続先に追加 | Foundry の配備を確認し、対象操作の `model` に配備名を指定して応答を確かめる。 [呼び出し手順](apim.md#chatとresponsesでfoundryの配備を使う) |
-| Portal の掲載・試用だけを更新 | 操作ごとの候補と Foundry の配備記録を照合し、第16章の Portal 個別配備で表示を更新する |
+| Responses の掲載候補を更新 | [一覧を同期](#responsesの一覧を同期する)し、Portal と Codex の表示を確認する |
+| その他の Portal の掲載・試用だけを更新 | 操作ごとの候補と Foundry の配備記録を照合し、第16章の Portal 個別配備で表示を更新する |
 | 公開する操作の追加・終了、入力制約や固定転送先の変更 | 第15章の Gateway 個別配備で API の公開設定に反映する。Portal の掲載・試用が変わる場合は、第16章の Portal 個別配備も続けて行う |
 
 公開設定を変更する場合、現行の Gateway 個別配備コマンドは Broker・SQL の工程と API 公開をまとめて実行する。配備対象の選び方と Portal を更新する入口は運用手順を参照する。 [Gateway配備](../setup/15-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/16-deploy-portal.md) · [構築後の更新](deployment.md#同じ環境を更新する)
@@ -97,13 +98,28 @@ Azure OpenAIの標準コンテンツフィルターは、埋め込みとWhisper�
 | 確認するもの | 正本・確認先 |
 | --- | --- |
 | 公開する操作、操作ごとの制約、接続先 | `apps/api-gateway/apis/` の対象 API |
-| Chat・Responses・Realtime WebSocket の対応モデルと出力上限 | [モデル能力表](../../apps/foundry/model-capabilities.json) の `entries` |
+| Chat・Realtime WebSocket の対応モデルと出力上限 | [モデル能力表](../../apps/foundry/model-capabilities.json) の `entries` |
 | OpenAI 画像・FLUX・文字起こし・埋め込み・Rerank・Decision の掲載候補 | 同じ能力表の `operationModels[API名][操作名]` |
-| Codex のモデル選択欄 | [Broker の配布データ](../../apps/credential-broker/credential_broker/codex_models.json) と [Responses の配備確認](apim.md#codexの掲載モデルを確認する) |
+| Responses と Codex のモデル選択欄 | [言語用 Foundry の実配備](../reference/gateway/foundry-model-catalog.md#responsesの候補を同期する) と [選択欄の確認](apim.md#codexの掲載モデルを確認する) |
 | Portal のテキスト出力項目名、画像の `quality`、埋め込み次元 | [モデルごとの要求設定](../../apps/portal/lib/model-request-options.ts) |
 | Portal の表示・ガイド・試用 | 検証済みの配備と API 定義・モデル能力表から生成した[カタログ](../../apps/portal/lib/model-catalog.ts) |
 
 新しい API 方式や表示実装が必要なモデルは、その改修を検証してから公開する。
+
+## Responsesの一覧を同期する
+
+初回は対応する Gateway と Portal のイメージを配備する。一括配備では同じ実配備一覧を両アプリに渡す。手動でモデルを追加・更新・廃止した後や片方だけを配備した後は、[同期コマンド](../../scripts/operations/sync_responses_catalog.py)を使う。APIM の公開操作と Enterprise の `model_catalog_url` はそのまま利用する。
+
+```sh
+python3 -I -B scripts/operations/sync_responses_catalog.py --config "$DEPLOY_PARAMS_FILE"
+python3 -I -B scripts/operations/sync_responses_catalog.py --config "$DEPLOY_PARAMS_FILE" --execute
+```
+
+1. 先に Azure の読取りだけで、対象件数と差分のあるアプリを確認する。言語用 Foundry の配備、APIM のバックエンド、両方の Container Apps の読取り権限が必要になる。計画と反映の記録は選択環境の `state/operations/` に保存する。
+2. 反映時は Container Apps の更新権限で、差分のあるアプリのカタログ設定だけを変更する。Broker、Portal の順に、差分のないアプリも含めて稼働中のリビジョンを照合する。途中で停止した場合は両方の起動状態と保護記録を確認し、再度計画して残る差分を反映する。
+3. Portal の Responses 候補と Codex の一覧を配備名で照合する。候補は配備名順で、クライアントの既定モデルが変わる場合がある。必要な既定値は配備名で指定する。
+
+全ページを読み取れないときは更新を中止する。意図した候補ゼロ件の場合だけ、同期コマンドに `--allow-empty` を付ける。初期構築などで空の一覧を配る場合は Gateway、Portal または一括配備のコマンドに `--allow-empty-responses` を付ける。
 
 ## 既存の標準候補をGlobalStandardへ置き換える
 

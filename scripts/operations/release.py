@@ -23,9 +23,10 @@ if __package__ in (None, ""):
 
 from operations.common import OperationContext, OperationError
 from deployment.arm_response import DeploymentError
+from deployment.helpers import responses_catalog
 
 
-def _apply_locked_release(context, component, arguments):
+def _apply_locked_release(context, component, arguments, responses):
     """同じプロセスで保持中の運用ロックを個別配備へ引き継ぐ。"""
     if component == 'gateway':
         from deployment.deploy_gateway import main as deploy
@@ -33,7 +34,7 @@ def _apply_locked_release(context, component, arguments):
         from deployment.deploy_portal import main as deploy
 
     with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-        status = deploy(arguments, _locked_workspace=context.workspace)
+        status = deploy(arguments, _locked_workspace=context.workspace, _responses=responses)
     if status:
         raise OperationError("Application deployment stopped", exit_code=status)
 
@@ -44,6 +45,8 @@ def main(argv=None) -> int:
     parser.add_argument("--component", choices=("portal", "gateway", "all"), required=True)
     parser.add_argument("--image-digest", help="単体の既存イメージをsha256形式で指定する")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--allow-empty-responses", action="store_true",
+                        help="Responses 対応の配備が 0 件でも対象アプリに空の一覧を配布する")
     args = parser.parse_args(argv)
     if args.image_digest is not None and (
         args.component == "all" or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.image_digest)
@@ -57,10 +60,18 @@ def main(argv=None) -> int:
         context = OperationContext.load(args.config)
         names = ("gateway", "portal") if args.component == "all" else (args.component,)
         with context.locked() if args.execute else nullcontext():
+            responses = None
+            if args.execute and args.component == 'all' and responses_catalog.uses_responses(context.config):
+                # 一括配備中にモデルが増減しても両アプリに同じ一覧を配る。
+                from deployment.lifecycle import ArmTransport
+                responses = responses_catalog.read_models(context.config, context.state, ArmTransport(context.config),
+                                                           allow_empty=args.allow_empty_responses)
             for current in names:
                 arguments = ["--config", str(context.config_path), "--state-file", str(context.state_path)]
                 if args.image_digest:
                     arguments.extend(("--image-digest", args.image_digest))
+                if args.allow_empty_responses:
+                    arguments.append("--allow-empty-responses")
                 if args.execute:
                     arguments.append("--execute")
                 context.record("release", {"status": "started", "component": current,
@@ -69,7 +80,7 @@ def main(argv=None) -> int:
                       file=sys.stderr, flush=True)
                 # 配備処理自身が保存する結果を正本とし、個別配備のstdoutは表示しない。
                 if args.execute:
-                    _apply_locked_release(context, current, arguments)
+                    _apply_locked_release(context, current, arguments, responses)
                 else:
                     script = context.workspace.repository / "scripts/deployment" / f"deploy_{current}.py"
                     context.run_cli([sys.executable, "-B", str(script), *arguments])

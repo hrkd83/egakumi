@@ -64,6 +64,8 @@ export type DocumentContractPaths = { schemaFile?: string; snapshotFile?: string
 export function applyModelCapabilities(definitions: z.infer<typeof definitionSchema>[], capabilities: z.infer<typeof capabilitySourceSchema>) {
   const result = structuredClone(definitions);
   for (const api of result) for (const [operation, constraint] of Object.entries(api.authorization.operationConstraints)) {
+    // Responses の候補と上限は実行時の配備情報で決まります。
+    if (constraint.kind === "statelessResponses") continue;
     const entries = new Map(capabilities.entries
       .filter((entry) => entry.apiIds.includes(api.name) && entry.operationIds.includes(operation))
       .map((entry) => [entry.modelId, entry]));
@@ -72,7 +74,7 @@ export function applyModelCapabilities(definitions: z.infer<typeof definitionSch
       if (!entries.has(websocket.defaultModel)) throw new Error("WebSocket default model is missing from the catalog");
       websocket.allowedModels = [...entries.keys()];
     }
-    if (!constraint.allowedModels && ["bodyModel", "statelessResponses", "textEmbeddings", "pathModel", "rerank"].includes(constraint.kind ?? "")) {
+    if (!constraint.allowedModels && ["bodyModel", "textEmbeddings", "pathModel", "rerank"].includes(constraint.kind ?? "")) {
       const models = entries.size ? [...entries.keys()] : capabilities.operationModels?.[api.name]?.[operation];
       if (!models?.length) throw new Error("Missing operation model catalog");
       constraint.allowedModels = [...models];

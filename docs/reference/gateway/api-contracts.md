@@ -1,12 +1,12 @@
 # GatewayのAPI・Operation定義
 
-初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。正本は API別JSON、モデル能力表、Foundry のモデル設定。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
+初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。API の経路は API 別 JSON、初期配備候補は Foundry のモデル設定、Responses の掲載候補は言語用 Foundry の実際の配備から取得する。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。標準19 APIの接続にはOAuthを推奨する。購読キーを提示した要求は、Bearerの併送時もAPIMの購読で検証する。
 
 ## 現在の公開定義
 
-標準構成は19 APIを定義し、初期候補38モデルのうち Foundry の個別配備で確認したモデルに対応する API と操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
+標準構成では、Responses と Codex 用モデル一覧の経路を配備状況にかかわらず公開する。Chat や画像生成などは Foundry の個別配備で確認したモデルに対応する操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
 
 | 数える対象 | 定義数 |
 |---|---:|
@@ -32,7 +32,7 @@ APIは引き続き、**公開契約 × 公開major version × 通信方式 × �
 | モデル配備 | 実行する配備名・選んだ版・SKU・容量 | `gpt-6.1-sol`、`DeepSeek-V4-Pro`、`FLUX.2-pro` |
 | Product | 認証経路ごとにAPIをまとめる製品 | OAuth用の `core-entra-model-users`、手動発行の購読用の `released-apis` |
 
-OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の掲載候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。APIM の API 説明には、掲載候補の一覧やモデルごとの出力上限を載せない。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
+OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。このAPI名のOpenAIは公開プロトコルを表す。公開済みのChat／Responsesには、同じFoundryアカウントで配備済みの、その操作に対応するモデルの配備名を渡せる。Portal の Chat 候補を増やすときは、モデル能力表の `entries` に配備名と対応する操作を追加する。Responses の候補は [Foundry から同期](foundry-model-catalog.md#responsesの候補を同期する)する。APIM の API 説明には、掲載候補の一覧やモデルごとの出力上限を載せない。 [AzureのOpenAI互換v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
 
 同じ転送先と入力条件を使える場合は操作を共用する。FLUX 2 のように上流のパスが異なる場合は、公開操作ごとに転送先を固定する。独立した会話セッション契約を持つLiveとRealtimeは、APIを分ける。WebSocket内のイベントは、その接続契約のメッセージとして管理する。
 
@@ -40,6 +40,8 @@ OpenAI互換のChat要求は、既存の`openai-inference-v1`へまとめる。�
 flowchart TD
     API[OpenAI互換推論 API] --> Chat[Chat Completions Operation]
     API --> Responses[Responses Operation]
+    API --> Catalog[Codex 用モデル一覧]
+    Catalog --> Broker[同期した Responses 候補をクライアント版に応じて返す]
     Chat --> Settings[操作IDで入力条件を選択]
     Responses --> Settings
     Settings --> Models[指定した配備名でFoundryを呼び出す]
@@ -92,22 +94,22 @@ flowchart TD
 
 ## 初期38モデルとAPI・Operationの対応
 
-表のモデル名は候補の配備名を表す。実際の版・SKU・容量は、環境の `state/foundry-deployment.json` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する38モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+表のモデル名は初期候補の配備名を表す。Responses への対応は言語用 Foundry の実際の配備から取得するため、この表の対象外とする。初期配備の版・SKU・容量は、環境の `state/foundry-deployment.json` で確認する。 [モデル候補一覧](foundry-model-catalog.md#初回配備する38モデル) · [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
 
 | # | 配備名 | API識別子 | 操作・選択方法 |
 |---|---|---|---|
-| 1 | `gpt-6.3-astra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
-| 2 | `gpt-6.2-astra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
-| 3 | `gpt-6.2-sol` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
-| 4 | `gpt-6.1-sol` | `openai-inference-v1` | Chat／Responses。既存のvision／pdfも使用 |
-| 5 | `gpt-6.1-terra` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
-| 6 | `gpt-6-astra` | `openai-inference-v1` | Chat／Responses |
-| 7 | `gpt-6-sol` | `openai-inference-v1` | Chat／Responses |
-| 8 | `gpt-6-luna` | `openai-inference-v1` | Chat／Responses |
-| 9 | `gpt-5.6-sol` | `openai-inference-v1` | Chat／Responses |
-| 10 | `gpt-5.6-terra` | `openai-inference-v1` | Chat／Responses |
-| 11 | `gpt-5.6-luna` | `openai-inference-v1` | Chat／Responses |
-| 12 | `gpt-5.5` | `openai-inference-v1` | Chat／Responses。出力上限は未確認 |
+| 1 | `gpt-6.3-astra` | `openai-inference-v1` | Chat。出力上限は未確認 |
+| 2 | `gpt-6.2-astra` | `openai-inference-v1` | Chat。出力上限は未確認 |
+| 3 | `gpt-6.2-sol` | `openai-inference-v1` | Chat。出力上限は未確認 |
+| 4 | `gpt-6.1-sol` | `openai-inference-v1` | Chat。既存のvision／pdfも使用 |
+| 5 | `gpt-6.1-terra` | `openai-inference-v1` | Chat。出力上限は未確認 |
+| 6 | `gpt-6-astra` | `openai-inference-v1` | Chat |
+| 7 | `gpt-6-sol` | `openai-inference-v1` | Chat |
+| 8 | `gpt-6-luna` | `openai-inference-v1` | Chat |
+| 9 | `gpt-5.6-sol` | `openai-inference-v1` | Chat |
+| 10 | `gpt-5.6-terra` | `openai-inference-v1` | Chat |
+| 11 | `gpt-5.6-luna` | `openai-inference-v1` | Chat |
+| 12 | `gpt-5.5` | `openai-inference-v1` | Chat。出力上限は未確認 |
 | 13 | `DeepSeek-V4-Flash` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
 | 14 | `DeepSeek-V4-Pro` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
 | 15 | `Mistral-Large-3` | `openai-inference-v1` | Chatのモデル別出力項目`max_tokens` |
@@ -150,13 +152,13 @@ APIM は操作 ID で本文上限 `maxRequestBytes` を選ぶ。設定の選択�
 | chat-completions | OpenAIモデル | `max_completion_tokens`、確認済みモデルは 128,000。未確認のモデルは `null` |
 | chat-completions | DeepSeek・Mistral・Grok | `max_tokens`、DeepSeek 384,000／Grok 500,000。Mistralは未確認 |
 | chat-completions | Model Router | 振り分け先で変わるため自動値 |
-| responses-create | OpenAIモデル | `max_output_tokens`、確認済みモデルは 128,000。未確認のモデルは `null` |
+| responses-create | Foundry で Responses 対応を確認した配備 | `max_output_tokens`。現行の同期処理では出力上限を取得しない |
 
-モデルごとの出力上限と根拠は [Foundry のモデル能力表](../../../apps/foundry/model-capabilities.json) に記載する。出力トークン項目名、画像の `quality`、埋め込みの次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。これらの表示・試用情報は APIM の実行設定に含めない。実際に出力できる量は入力とコンテキスト残量によっても変わる。
+Chat のモデルごとの出力上限と根拠は [Foundry のモデル能力表](../../../apps/foundry/model-capabilities.json) に記載する。Responses の同期対象は配備名・基底モデル名・版で、出力上限の項目は含めない。出力トークン項目名、画像の `quality`、埋め込みの次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。これらの表示・試用情報は APIM の実行設定に含めない。実際に出力できる量は入力とコンテキスト残量によっても変わる。
 
-モデルごとに受け付ける推論設定・出力トークン項目・ストリーミング形式を確認する。Chat と Responses の対応は操作ごとに確認してモデル能力表に記載する。
+モデルごとに受け付ける推論設定・出力トークン項目・ストリーミング形式を操作ごとに確認する。カタログ掲載後は短い合成入力で推論も確認する。
 
-Routerは`model-router`配備をChatから呼び出す。候補モデルとルーティング方針はFoundryのRouter設定で管理する。APIMは要求した配備名を監査し、実際の選択先はFoundry側の記録や応答で確認する。[Azure Model Router](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router)
+Router は Chat から呼び出せる。Foundry で Responses 対応の配備は、ほかのモデルと同じ条件で Responses の一覧にも載る。どちらも `model` に Router の配備名を指定する。候補モデルとルーティング方針は Foundry の Router 設定で管理する。APIM は要求した配備名を監査し、実際の選択先は Foundry 側の記録や応答で確認する。[Azure Model Router](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router)
 
 ### FLUX 2の生成・編集
 
@@ -248,7 +250,7 @@ APIMのnative REST-backed MCPは、REST側の上流エラーを`content[].text`�
 | 順序 | 対象 | 内容 |
 |---|---|---|
 | 1 | Azure／提供元の接続仕様 | 固定上流と音声契約を公式資料に照合。実環境のURL・権限・到達を確認 |
-| 2 | `apps/api-gateway/apis/<API名>.json`・`apps/foundry/model-capabilities.json` | API 定義で操作ごとの本文上限と転送先を、能力表で候補モデルを確認する。新規 API は定義ファイルを追加する |
+| 2 | `apps/api-gateway/apis/<API名>.json`・`apps/foundry/model-capabilities.json`・言語用 Foundry | API 定義で操作ごとの本文上限と転送先を確認する。候補は Chat などでは能力表、Responses では実際の配備から確認する。新規 API は定義ファイルを追加する |
 | 3 | `infra/config/configuration.schema.json`・`scripts/deployment/helpers/configuration.py` | 操作の固定転送先とLive系入力・WSS設定の検査を確認 |
 | 4 | `scripts/deployment/deploy_gateway.py` | 新しい接続定義の合成・検査・登録計画を生成 |
 | 5 | `apps/api-gateway/api-publication.bicep`・`apps/api-gateway/policies/` | 操作ごとの転送先、Liveセッション制御、文字起こしWSSの登録・ポリシー生成を確認 |

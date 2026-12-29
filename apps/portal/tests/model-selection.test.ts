@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getEmbeddingModels, getImageGenerationModels, getRealtimeModels, getSpeechModels, getTextGenerationModels } from "../lib/model-catalog.ts";
+import { getEmbeddingModels, getImageGenerationModels, getRealtimeModels, getSpeechModels } from "../lib/model-catalog.ts";
+import { loadDeployedCatalog, textAvailability } from "./helpers/deployed-model-catalog.ts";
 import { modelSelectionScope, resolveInitialModel } from "../lib/model-selection.ts";
 import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
 import { createPortalStore } from "../lib/portal-store.ts";
+
+const { getTextGenerationModels } = await loadDeployedCatalog(textAvailability);
 
 test("初回は公開カタログ順でモデルを選び、対応する既定の方式を使う", () => {
   const text = getTextGenerationModels().filter((model) => model.providerId === "openai");

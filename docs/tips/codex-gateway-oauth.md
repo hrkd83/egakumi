@@ -134,13 +134,13 @@ redirect_port = 43127
 
 同じプロバイダーに以前の購読キーヘッダーが設定されていれば、その設定も削除します。Gatewayは購読キーヘッダーを受信すると購読キー認証を選びます。標準の購読キーヘッダーは `api-key` です。 [Gatewayの購読キーとEntra認証](../reference/gateway/apim-policy-catalog.md)
 
-対象版の組み込みカタログにモデルのメタデータがあることを確認します。Codexが認識しないモデル別名を使う場合は、対象版に対応するCodex形式のカタログを端末に置き、最初のテーブルより前に `model_catalog_json` として絶対パスを設定します。`model` とカタログの `slug` をGatewayが受理する名前にそろえます。 [OpenAIのモデルカタログ](https://learn.chatgpt.com/docs/enterprise/roll-out-a-gateway#start-with-a-local-modelsjson-file)
+以下の Gateway の一覧を使わない場合は、対象版の組み込みカタログにモデルのメタデータがあることを確認します。Codex が認識しないモデル別名を使う場合は、対象版に対応する Codex 形式のカタログを端末に置き、最初のテーブルより前に `model_catalog_json` として絶対パスを設定します。`model` とカタログの `slug` を Gateway が受理する名前にそろえます。 [OpenAIのモデルカタログ](https://learn.chatgpt.com/docs/enterprise/roll-out-a-gateway#start-with-a-local-modelsjson-file)
 
-### Gatewayの一覧でGPT-6.3 Astraだけを表示する場合
+### GatewayからResponses対応のモデル一覧を取得する場合
 
-初回の確認用に、既存の OpenAI 推論 API に認証付きの `GET /models/openai/v1/codex/models` を追加しました。対象の Foundry アカウントで `gpt-6.3-astra` の配備を確認できた場合に、この操作が公開計画に含まれます。通常の自動探索先とパスを分け、明示的に設定したプロバイダーから利用します。
+Gateway は言語用 Foundry アカウントで配備に成功し、Responses 対応が確認できたモデルを、認証付きの `GET /models/openai/v1/codex/models` で配信します。Codex のプロバイダーごとにこの URL を指定します。推論要求の `model` には一覧の `slug` に入る配備名を使います。
 
-1. [Gateway 配備](../setup/15-deploy-gateway.md)で [Broker のモデルカタログ](../../apps/credential-broker/README.md#codex-のモデルカタログ)と [APIM の GET 操作](../../apps/api-gateway/policies/snippets/request/codex-models/README.md)が同じ版になっていることを確かめます。認証後に `?client_version=0.178.0` を付けて取得し、HTTP 200、`models` 配列が 1 件、`slug` が `gpt-6.3-astra` であることを確認します。0.177.0 未満には空配列を返します。
+1. [Gateway 配備](../setup/15-deploy-gateway.md)で [Broker のモデルカタログ](../../apps/credential-broker/README.md#codex-のモデルカタログ)と [APIM の GET 操作](../../apps/api-gateway/policies/snippets/request/codex-models/README.md)が同じ版になっていることを確かめます。認証後に `?client_version=0.178.0` を付けて取得し、HTTP 200 が返ることを確認します。`models` 配列の各 `slug` を同期時の配備一覧と照合します。0.177.0 未満には空配列を返します。
 2. 対象者の既存の `[model_providers.egakumi]` テーブル内に次の 1 行を追加します。次の URL は架空の例です。推論用の `base_url` と同じオリジンにある完全な URL を指定します。Codex が `client_version` を付加します。
 
    ```toml
@@ -148,10 +148,10 @@ redirect_port = 43127
    ```
 
 3. Enterprise 管理の場合は管理側の既存プロバイダー定義に反映し、端末の管理キャッシュは編集しません。既存の `model_catalog_json` が有効な場合はファイルが優先されます。初回接続では既存の Gateway OAuth サインインを先に完了させます。初回取得が失敗すると候補が空になる場合があります。
-4. Codex を再起動し、対象プロバイダーで新規スレッドのモデル選択欄を開きます。表示名が `GPT-6.3-Astra` の 1 件だけで、追加の速度候補がないことを確認します。CLI では `/model` で同じ一覧を確認できます。既存スレッドはプロバイダーや選択済みモデルを保持する場合があります。既定のモデルを指定する場合は `gpt-6.3-astra` に合わせます。
-5. 一覧が想定と異なる場合は、対象プロバイダーを明示した `model/list` と、`includeHidden: true` を指定した結果を照合します。元に戻す場合は配布前の設定に戻し、再起動後の候補と既存の推論経路を確認します。
+4. Codex を再起動し、対象プロバイダーで新規スレッドのモデル選択欄を開きます。手順 1 の各 `display_name` と表示順を照合します。CLI では `/model` で同じ一覧を確認できます。既存スレッドはプロバイダーや選択済みモデルを保持する場合があります。既定モデルを指定する場合は掲載された `slug` を使います。
+5. 一覧が想定と異なる場合は、対象プロバイダーを明示した `model/list` と、`includeHidden: true` を指定した結果を照合します。Foundry の配備を変更した場合は、管理者が [Broker の手順](../../apps/credential-broker/README.md#codex-のモデルカタログ)で再同期し、手順 1 と 4 を確認します。元に戻す場合は配布前の設定に戻し、再起動後の候補と既存の推論経路を確認します。
 
-この一覧は選択欄の候補です。既存の Chat Completions と Responses の推論対象は変更しません。初回のカタログは標準速度だけを掲載します。各プロバイダーが実際に適用する処理階層は推論応答で確認します。
+この一覧は選択欄の候補です。既存の Chat Completions と Responses の推論対象は変更しません。現在は標準速度だけを掲載し、基底モデルが `gpt-6.3-astra` の場合に推論レベルを提示します。ほかのモデルにはテキスト入力の基本設定を配信します。モデルごとのツール対応や実際の処理階層は、次節の推論試験で確認します。
 
 配備前に、Codex CLI がある環境でリポジトリ直下から `python3 -I -B tests/clients/test_codex_catalog_integration.py -v` を実行できます。[統合テスト](../../tests/clients/test_codex_catalog_integration.py)は合成認証と一時ホームを使い、ローカル HTTP で Broker のモデル定義を渡して App Server の候補を照合します。Desktop の表示と、配備先の OAuth・APIM 経路は上記の手順で別途確認します。
 

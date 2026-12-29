@@ -668,7 +668,7 @@ func baseApiPolicy(api object, policyTemplate string, backendAuthentication stri
   '__PII_MASKING_XML__', empty(piiMaskingOperations(api)) ? '' : '<include-fragment id="core-pii-masking" fragment-id="core-pii-masking" />'),
   '__CREDENTIAL_CALLER_ERROR_XML__', credentialCallerError)
 
-// 配備確認済みのカタログ操作がある場合だけ、認証・利用枠の確認後に内部窓口で完結させます。
+// カタログ操作は認証・利用枠の確認後、Broker の内部窓口で完結させます。
 var codexModelsSlots = [
   { marker: '__CODEX_MODELS_VERSION_CSHARP__', section: 'version', body: false, trimmed: true, indent: '        ' }
   { marker: '__CODEX_MODELS_STATUS_CSHARP__', section: 'status', body: false, trimmed: true, indent: '        ' }

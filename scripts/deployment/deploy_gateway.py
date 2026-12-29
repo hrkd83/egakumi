@@ -45,6 +45,7 @@ from deployment.helpers.sql_migration import run_migration
 from deployment.helpers.ingress import configure_named_values, require_shared_ingress
 from deployment.lifecycle import ArmTransport, DeploymentError, protected_json, run, state_from_outputs
 from catalog.standard_apis import resolve_publication_configuration
+from deployment.helpers import responses_catalog
 from operations.common import OperationError, lock_environment
 from operations.waf_policy import reconcile as configure_data_waf, selected_profiles as data_waf_profiles
 
@@ -236,7 +237,7 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
     values['deployApplication'] = True
     deployed = deploy(config, values, templates['gateway'], transport)
     client_prepare(config, state, deployed, transport, component='gateway')
-    readiness_wait(config, transport)
+    readiness_wait(config, transport, expected_catalog=values['responsesCatalog'])
     current = copy.deepcopy(state)
     current['outputs']['credentialBroker'] = deployed.get('credentialBroker', {})
     refresh(config, current['outputs'], transport)
@@ -288,7 +289,7 @@ def configure_gateway_waf(config, transport, *, state, callback_waf=configure_ga
     return {'callbackWaf': callback, 'speechWaf': speech, 'documentWaf': document, 'dataWaf': data}
 
 
-def main(argv=None, *, _locked_workspace=None):
+def main(argv=None, *, _locked_workspace=None, _responses=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--state-file', type=Path)
@@ -296,6 +297,8 @@ def main(argv=None, *, _locked_workspace=None):
     parser.add_argument('--image-digest', help='Use an existing credential-broker image by immutable sha256 digest')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--execute', action='store_true')
+    parser.add_argument('--allow-empty-responses', action='store_true',
+                        help='Responses 対応の配備が 0 件でも Broker に空の一覧を配布する')
     parser.add_argument('--resume-closed-stage', action='store_true',
                         help='Resume the recorded same-scope Gateway API stage after a terminal ARM failure')
     args = parser.parse_args(argv)
@@ -308,7 +311,7 @@ def main(argv=None, *, _locked_workspace=None):
     if _locked_workspace is not None:
         if not args.execute or _locked_workspace != workspace:
             raise ValueError('The held release lock does not match the selected Gateway environment')
-        return run_gateway(args, source, workspace)
+        return run_gateway(args, source, workspace, responses=_responses)
     if args.execute:
         with lock_environment(workspace):
             source = load_configuration_source(args.config)
@@ -319,7 +322,7 @@ def main(argv=None, *, _locked_workspace=None):
     return run_gateway(args, source, workspace)
 
 
-def run_gateway(args, source, workspace):
+def run_gateway(args, source, workspace, *, responses=None):
     args.state_file = workspace.checked(args.state_file or workspace.state / 'latest.json')
     args.output = workspace.checked(args.output or workspace.state / 'gateway-plan.json')
     build_record = workspace.state / 'credential-broker-build.json'
@@ -378,6 +381,12 @@ def run_gateway(args, source, workspace):
     digest = args.image_digest or reusable_image(config, image_state, source_hash, build_record, transport=transport)
     values = {'configuration': build_bicep_configuration(config), 'foundation': foundation,
               'imageDigest': digest or '', 'brokerCpu': str(config['credentialBroker']['cpu']), 'deployApplication': False}
+    with_catalog = responses_catalog.uses_responses(config)
+    if args.execute:
+        if with_catalog and responses is None:
+            responses = responses_catalog.read_models(config, state, transport,
+                                                       allow_empty=args.allow_empty_responses)
+        values['responsesCatalog'] = responses_catalog.broker_catalog(responses or [])
     from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
     graph_obo = gateway_obo_settings(config, state)
     if graph_obo:
@@ -392,6 +401,7 @@ def run_gateway(args, source, workspace):
         'database': resource_names(config)['database'],
         'imageBuild': not digest,
         'imageReuseVerificationPending': not args.execute and not args.image_digest,
+        'responsesCatalogPending': with_catalog and not args.execute,
         'steps': ['build-or-reuse-image', 'prepare-broker-runtime-bindings', 'initialize-sql',
                   'update-broker-and-apim-settings', 'publish-apis-products', 'reconcile-released-api-membership', 'remove-default-apim-samples']
                  + (['configure-gateway-identity-callback-waf'] if login_enabled else [])

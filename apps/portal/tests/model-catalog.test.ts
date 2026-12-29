@@ -3,11 +3,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { buildEmbeddingRequest, defaultEmbeddingInput } from "../lib/embedding-integration.ts";
 import { parseEmbeddingResult } from "../lib/embedding-response.ts";
-import { getDecisionModels, getEmbeddingModels, getImageGenerationModels, getModelCatalog, getRealtimeModels, getRerankModels, getSpeechModels, getTextGenerationModels } from "../lib/model-catalog.ts";
+import { getDecisionModels, getEmbeddingModels, getImageGenerationModels, getModelCatalog, getRealtimeModels, getRerankModels, getSpeechModels } from "../lib/model-catalog.ts";
 import { buildTextGenerationRequest } from "../lib/model-integration.ts";
 import { embeddingDimensionsFor, textOutputTokenParameter } from "../lib/model-request-options.ts";
 import { buildRerankRequest, defaultRerankInput } from "../lib/rerank-integration.ts";
 import { resolveTextModelVariant, resolveTextPanelInput } from "../lib/text-model-choices.ts";
+import { loadDeployedCatalog, textAvailability } from "./helpers/deployed-model-catalog.ts";
 
 const definitionDirectory = new URL("../../api-gateway/apis/", import.meta.url);
 const capabilities: {
@@ -45,13 +46,16 @@ test("音声ファイル処理とリアルタイム処理を分離し、Cohere�
   assert.ok(!JSON.stringify(catalog).includes("backendAudience"));
 });
 
-test("テキスト一覧は能力表の操作別の候補を網羅し、各モデルに一致するテキスト用制約を採用する", () => {
+test("配備情報が未設定ならChatの能力表を維持し、Responsesの候補を推測しない", async () => {
   const definition = sourceDefinitions().find((item) => item.name === "openai-inference-v1");
   const constraints = definition.authorization.operationConstraints;
-  const expected = ["chat-completions", "responses-create"].flatMap((operationId) =>
-    capabilities.entries.filter((entry) => entry.apiIds.includes(definition.name) && entry.operationIds.includes(operationId))
-      .map(({ modelId }) => `${operationId}/${modelId}`));
-  const models = getTextGenerationModels();
+  const expected = capabilities.entries
+    .filter((entry) => entry.apiIds.includes(definition.name) && entry.operationIds.includes("chat-completions"))
+    .map(({ modelId }) => `chat-completions/${modelId}`);
+  const catalog = await loadDeployedCatalog();
+  const models = catalog.getTextGenerationModels();
+  assert.deepEqual(catalog.getModelCatalog().flatMap(({ operations }) => operations)
+    .find(({ operationId }) => operationId === "responses-create")?.models, []);
   assert.deepEqual(models.map((model) => `${model.operationId}/${model.id}`), expected);
   assert.equal(new Set(models.map((model) => `${model.operationId}/${model.id}`)).size, models.length);
   for (const model of models) {
@@ -64,8 +68,6 @@ test("テキスト一覧は能力表の操作別の候補を網羅し、各モ�
     const fields = ["max_tokens", "max_completion_tokens", "max_output_tokens"].filter((name) => Object.hasOwn(request, name));
     assert.deepEqual(fields, model.maxOutputTokens === null ? [] : [model.outputTokenParameter]);
   }
-  assert.deepEqual(models.filter((model) => model.id === "gpt-6.1-sol").map((model) => model.operationId).sort(),
-    ["chat-completions", "responses-create"]);
   for (const [id, operationId, parameter] of [
     ["gpt-6.1-sol", "chat-completions", "max_completion_tokens"],
     ["DeepSeek-V4-Flash", "chat-completions", "max_tokens"],
@@ -73,27 +75,19 @@ test("テキスト一覧は能力表の操作別の候補を網羅し、各モ�
     ["Mistral-Large-3", "chat-completions", "max_tokens"],
     ["grok-4.7", "chat-completions", "max_tokens"],
     ["model-router", "chat-completions", "max_completion_tokens"],
-    ["gpt-6.1-sol", "responses-create", "max_output_tokens"],
   ]) assert.equal(models.find((model) => model.id === id && model.operationId === operationId)?.outputTokenParameter, parameter);
   assert.equal(textOutputTokenParameter("responses-create", "DeepSeek-V4-Flash"), "max_output_tokens");
   assert.ok(models.every((model) => !Object.hasOwn(model, "profileId") && !Object.hasOwn(model, "settingId")));
 });
 
-test("Codexの選択対象を掲載し、モデルを選んだResponsesの比較入力を保持する", () => {
-  const models = getTextGenerationModels();
-  const codexModels = [
-    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
-  ];
-  for (const operationId of ["chat-completions", "responses-create"]) {
-    assert.deepEqual(models.filter((model) => model.operationId === operationId && codexModels.includes(model.id)).map(({ id }) => id),
-      codexModels);
-  }
-  for (const id of codexModels) {
+test("同じ配備名のChatとResponsesを分けて選べ、Responsesの比較入力と実配備の上限を保持する", async () => {
+  const models = (await loadDeployedCatalog(textAvailability)).getTextGenerationModels();
+  for (const { name: id, maxOutputTokens } of textAvailability.responses) {
     assert.deepEqual(models.filter((model) => model.id === id).map((model) => model.operationId).sort(),
       ["chat-completions", "responses-create"]);
     const published = models.find((model) => model.id === id && model.operationId === "responses-create");
     assert.ok(published);
+    assert.equal(published.maxOutputTokens, maxOutputTokens);
     for (const stream of [false, true]) {
       const shared = { message: "合成の比較入力を処理してください。", stream };
       const input = resolveTextPanelInput(models, {
@@ -110,29 +104,63 @@ test("Codexの選択対象を掲載し、モデルを選んだResponsesの比較
       assert.equal(body.stream, stream);
       assert.equal(body.store, false);
       assert.equal("messages" in body, false);
-      assert.equal("max_output_tokens" in body, selected.maxOutputTokens !== null);
+      assert.equal(body.max_output_tokens, maxOutputTokens);
+      assert.throws(() => buildTextGenerationRequest(selected, { ...input, maxOutputTokens: maxOutputTokens + 1 }), RangeError);
     }
   }
 });
 
-test("新しいCodexモデルも配備記録にある操作だけを表示し、見送りモデルを選択肢に残さない", async () => {
-  const original = process.env.PORTAL_MODEL_AVAILABILITY;
-  const deployed = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-5.5"];
-  process.env.PORTAL_MODEL_AVAILABILITY = JSON.stringify({ schemaVersion: 1, apis: {
+test("配備名だけの旧形式でもResponsesに新しい配備を表示し、他の操作の上限を流用しない", async () => {
+  const deployed = ["synthetic-new", "gpt-6.1-sol", "model-router"];
+  const catalog = await loadDeployedCatalog({ schemaVersion: 1, apis: {
     "openai-inference-v1": { "responses-create": deployed },
   } });
-  try {
-    const catalog = await import(new URL("../lib/model-catalog.ts?codex-deployed-models", import.meta.url).href) as typeof import("../lib/model-catalog.ts");
-    const models = catalog.getTextGenerationModels();
-    assert.deepEqual(models.map(({ id }) => id), deployed);
-    assert.ok(models.every(({ operationId }) => operationId === "responses-create"));
-    assert.deepEqual(catalog.getModelCatalog().flatMap(({ operations }) => operations.map(({ models }) => models)), [deployed]);
-    assert.ok(models.every(({ id }) => id !== "gpt-6.3-astra" && id !== "gpt-6.2-astra"));
-    assert.equal(resolveTextModelVariant(models, { modelId: "gpt-6.3-astra" })?.id, models[0].id);
-  } finally {
-    if (original === undefined) delete process.env.PORTAL_MODEL_AVAILABILITY;
-    else process.env.PORTAL_MODEL_AVAILABILITY = original;
+  const models = catalog.getTextGenerationModels();
+  assert.deepEqual(models.map(({ id }) => id), deployed);
+  assert.ok(models.every(({ operationId, maxOutputTokens }) => operationId === "responses-create" && maxOutputTokens === null));
+  assert.deepEqual(models.map(({ outputTokenLimitKind }) => outputTokenLimitKind), ["unverified", "unverified", "dynamic"]);
+  assert.deepEqual(catalog.getModelCatalog().flatMap(({ operations }) => operations.map(({ models }) => models)), [deployed]);
+  assert.equal(resolveTextModelVariant(models, { modelId: "gpt-6.3-astra" })?.id, models[0].id);
+});
+
+test("配備名と基盤モデル名を分け、ルーターと上限不明のモデルに固定上限を送らない", async () => {
+  const deployed = ["synthetic-router", "synthetic-new", "synthetic-bounded"];
+  const catalog = await loadDeployedCatalog({ schemaVersion: 1, apis: {
+    "openai-inference-v1": { "responses-create": deployed },
+  }, responses: [
+    { name: deployed[2], model: "gpt-synthetic", version: "test", maxOutputTokens: 256, contextWindow: 4096 },
+    { name: deployed[1], model: "DeepSeek-synthetic", version: "test", contextWindow: 2048 },
+    { name: deployed[0], model: "model-router", version: "test" },
+  ] });
+  const models = catalog.getTextGenerationModels();
+  assert.deepEqual(models.map(({ id, providerId, maxOutputTokens, outputTokenLimitKind }) =>
+    [id, providerId, maxOutputTokens, outputTokenLimitKind]), [
+    [deployed[0], "azure-ai-foundry", null, "dynamic"],
+    [deployed[1], "deepseek", null, "unverified"],
+    [deployed[2], "openai", 256, "configured"],
+  ]);
+  for (const model of models) {
+    const body = buildTextGenerationRequest(model, { message: "OK", stream: true, maxOutputTokens: model.maxOutputTokens });
+    assert.equal(body.model, model.id);
+    assert.equal("max_output_tokens" in body, model.maxOutputTokens !== null);
   }
+});
+
+test("Responsesの配備情報の不整合や不正な上限を拒否し、Chatは従来の照合を維持する", async () => {
+  const deployment = { name: "synthetic-new", model: "gpt-synthetic", version: "test" };
+  const apis = { "openai-inference-v1": { "responses-create": [deployment.name] } };
+  for (const responses of [
+    [], [deployment, deployment], [{ ...deployment, name: "synthetic-other" }],
+    [{ ...deployment, version: " " }], [{ ...deployment, model: "" }],
+    [{ ...deployment, maxOutputTokens: 15 }], [{ ...deployment, maxOutputTokens: 16.5 }],
+    [{ ...deployment, contextWindow: 0 }], [{ ...deployment, contextWindow: "100" }],
+  ]) await assert.rejects(loadDeployedCatalog({ schemaVersion: 1, apis, responses }));
+  await assert.rejects(loadDeployedCatalog({ schemaVersion: 1, apis: {
+    "openai-inference-v1": { "responses-create": [deployment.name, deployment.name] },
+  } }), /deployment names/);
+  await assert.rejects(loadDeployedCatalog({ schemaVersion: 1, apis: {
+    "openai-inference-v1": { "chat-completions": [deployment.name] },
+  } }), /models differ/);
 });
 
 test("埋め込み一覧はOpenAIとCohereの正本だけを実行先とし、配列上限と入力用途を引き継ぐ", () => {

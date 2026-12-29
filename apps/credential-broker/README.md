@@ -16,9 +16,13 @@ Graph OBOでは、Broker本体に割り当てた専用のユーザー割り当�
 
 APIM が検証済みの主体を添えて `GET /internal/codex/models?client_version=0.178.0` を呼び出します。Broker は共有鍵とユーザーまたは購読のヘッダーを検証します。クエリにはプレリリースの接尾辞を除いた `client_version` を 1 件だけ指定します。数字 3 組をピリオドで区切り、各組は 1〜9 桁で、0 以外は先頭のゼロを付けません。
 
-初回の確認では、0.177.0 以上のクライアントに `gpt-6.3-astra` だけを掲載し、古い版には空の `models` 配列を返します。両方とも HTTP 200 です。候補の絞り込みは Codex の一覧表示に適用します。モデルを直接指定した推論要求の認可は推論 API が担当します。
+Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deployment/helpers/responses_catalog.py)から、配備成功かつ Responses 対応のモデルを抽出します。Broker は環境変数 `FOUNDRY_RESPONSES_CATALOG` に渡された一覧を使い、リクエストのたびに Foundry に問い合わせることはありません。配備の追加・削除後に手動で再同期する場合は、リポジトリ直下から `python3 -B scripts/operations/sync_responses_catalog.py --config "$DEPLOY_PARAMS_FILE" --execute` を実行します。
 
-[同梱データ](credential_broker/codex_models.json)は [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から対象の 1 件を抽出しました。標準処理に限定するため `service_tiers` と `additional_speed_tiers` を空にし、`prefer_websockets` を false に変更しました。更新時は [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。リクエスト処理中の外部カタログ取得はありません。
+入力 JSON の `schemaVersion` は `1`、`models` は配備名 `name`、基底モデル名 `model`、版 `version` を含むオブジェクトの配列です。Broker は配備名を Codex の `slug` に使い、入力順に優先順位を付けます。任意の `contextWindow` はコンテキスト長の上限に反映します。`maxOutputTokens` は正整数かを検証します。Codex のツール出力を切り詰める設定には使用しません。
+
+クライアント 0.177.0 以上には対象の候補を、それより古い版には空の `models` 配列を HTTP 200 で返します。明示的な空配列も HTTP 200、環境変数の未設定や入力不正は HTTP 503 です。掲載の有無は推論 API の認可に影響しません。
+
+基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。ほかのモデルはテキスト入力とし、推論レベルなどの未確認の選択肢を提示しません。すべての候補で `service_tiers` と `additional_speed_tiers` は空、`prefer_websockets` は false です。更新時には [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。
 
 ## PIIの検査記録
 

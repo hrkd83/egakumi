@@ -23,11 +23,21 @@
 | モデルルーティング | Microsoft | `model-router` | 1 |
 | **合計** | | | **38** |
 
-OpenAI の Chat・Responses の候補は12件。Codex の掲載対象は [Broker の配布データ](../../../apps/credential-broker/credential_broker/codex_models.json) で管理し、現在は `gpt-6.3-astra` の1件。配備時の照合と選択欄の確認は [Codex の掲載モデル](../../operations/apim.md#codexの掲載モデルを確認する) を参照する。GPT、画像、埋め込み、Rerankは用途内で新しい世代を先に並べる。GPTの同世代ではAstra、Sol、Terra、Lunaの順とする。
+初期配備の GPT、画像、埋め込み、Rerank は用途内で新しい世代を先に並べる。GPT の同世代では Astra、Sol、Terra、Luna の順とする。
 
-配備時は GA 版・クォータ・配備可能量を確認する。[モデル能力表](../../../apps/foundry/model-capabilities.json) にある操作ごとの候補と検証済みの配備記録を照合し、Gateway の公開計画と Portal の掲載対象を決める。公開済みのChat／Responsesでは、同じFoundryアカウントに配備され、その操作に対応するモデルを一覧外の配備名でも呼び出せる。`gpt-6.3-astra`、`gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-5.5` の出力上限は未確認のため、能力表では `unverified`・`null` とする。
+配備時は GA 版・クォータ・配備可能量を確認する。Chat や画像生成などは、[モデル能力表](../../../apps/foundry/model-capabilities.json) にある操作ごとの候補と検証済みの配備記録を照合し、Gateway の公開計画と Portal の掲載対象を決める。Chat の出力上限が未確認なら、能力表で `unverified`・`null` とする。
 
 構築後の割当は、対象サブスクリプションの承認済みクォータに合わせて画面で調整する。 [配備容量の変更手順](../../operations/foundry.md#容量だけを変更する)
+
+### Responsesの候補を同期する
+
+言語用 Foundry アカウントの配備を Azure Resource Manager（ARM）から取得する。`properties.provisioningState` が `Succeeded` で、`properties.capabilities.responses` が有効な配備を選び、配備名・基底モデル名・版を一覧にする。初期配備の候補に含まれない手動配備も対象になる。現行の同期処理では、出力トークン上限を取得しない。
+
+Gateway と Portal の配備時に、同じ条件で作成した一覧を Broker と Portal に渡す。一括配備では ARM から取得した一覧を両方に使う。カタログの取得要求ごとに ARM へ問い合わせる処理はない。
+
+モデルの配備を追加・変更・削除した後は、`python3 -I -B scripts/operations/sync_responses_catalog.py --config <path>` で差分を確認し、`--execute` を付けて両方を同期する。同期元の候補が空の場合は既定で処理を停止する。意図的に空の一覧を配る場合は、同期コマンドに `--allow-empty`、Gateway・Portal の配備コマンドには `--allow-empty-responses` を指定する。[配備と同期の手順](../../operations/foundry.md#responsesの一覧を同期する)
+
+Portal の Responses 選択欄と、[Codex の掲載モデル](../../operations/apim.md#codexの掲載モデルを確認する) を確認する。Codex 用の一覧では、Broker がクライアント版に応じて候補を絞り、配備名を `slug` として返す。APIM は候補が空でも推論と一覧取得の経路を公開する。推論要求の配備名をそのまま転送し、その配備で操作を実行できるかは Foundry が判定する。
 
 ### モデル配備後のAPI公開
 
@@ -40,7 +50,7 @@ OpenAI の Chat・Responses の候補は12件。Codex の掲載対象は [Broker
 | `gpt-live-1` | Live用の接続URL・セッション・イベント形式 |
 | `gpt-live-transcribe` | リアルタイム文字起こしの接続URL・イベント形式 |
 | `FLUX.2-flex`・`FLUX.2-pro` | [4つの公開パス](api-contracts.md#flux-2の生成編集)と固定転送先、要求の配備名、生成時の `prompt` マスク、参照画像を使う編集 |
-| `model-router` | RouterのChat API設定とルーティング先の候補・選択方針 |
+| `model-router` | Chat の設定、対象配備の Responses 対応状況、ルーティング先の候補と選択方針 |
 
 [API・Operation対応表](api-contracts.md#初期38モデルとapioperationの対応)と[組み込むポリシー](apim-policy-catalog.md)を参照する。
 
@@ -48,7 +58,7 @@ Routerの選択先はAzure側のRouter定義で管理する。
 
 ### テキスト生成の出力トークン入力範囲
 
-Chat・Responses の出力トークン項目は省略できる。指定した項目名と値の適否は提供元が判定する。Portal は [モデルごとの要求設定](../../../apps/portal/lib/model-request-options.ts) から項目名を選び、モデル能力表で公表上限を確認する。Portal で値を指定するときの下限は Chat Completions が 1、Responses が 16。推論に使用したトークンも出力枠に含まれるため、最小値では本文の生成前に `incomplete` となる場合がある。
+Chat・Responses の出力トークン項目は省略できる。指定した項目名と値の適否は提供元が判定する。Portal の [要求設定](../../../apps/portal/lib/model-request-options.ts) では、Chat の上限はモデル能力表を参照する。Responses では同期した配備情報に上限が含まれないため、既定の要求から `max_output_tokens` を省略する。Portal で値を指定するときの下限は Chat Completions が 1、Responses が 16。推論に使用したトークンも出力枠に含まれるため、最小値では本文の生成前に `incomplete` となる場合がある。
 
 テキスト・画像・PDFを含む通常AI要求の受付枠は、APIM Classicの技術上限500 MiB（524,288,000 bytes）です。JSONはBase64・prompt・構造、multipartは境界・付随項目も含みます。WAFの要求本文検査は[Gatewayの指定9用途](../../testing/waf-compatibility.md#受付容量と検査範囲)で無効です。その他の通常AI入力は先頭2000 KiBまで検査します。実際に利用できる容量・枚数・寸法・品質は提供元のモデル・API・料金プランにも従います。
 

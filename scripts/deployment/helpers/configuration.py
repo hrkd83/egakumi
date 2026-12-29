@@ -738,7 +738,8 @@ def _normalize_operation_constraint(constraint: dict, api: dict, operation: dict
         _fail(q, "Hosted Agent initial contract permits only a registered POST responses endpoint")
     if kind == "hostedAgentPost" and (api["backendAudience"] != "https://ai.azure.com"):
         _fail(q, "Hosted Agent requires the registered Agent backend audience contract")
-    if kind in ("pathModel", "bodyModel", "textEmbeddings", "rerank", "statelessResponses"):
+    if (kind in ("pathModel", "bodyModel", "textEmbeddings", "rerank")
+            or (kind == "statelessResponses" and "allowedModels" in constraint)):
         allowed = _strings(constraint.get("allowedModels"), q + ".allowedModels", minimum=1)
         if backend in ("foundryOpenAi", "foundryServices") and not set(allowed) <= deployed_models:
             _fail(q + ".allowedModels", "must reference explicitly configured model deployments")
@@ -912,13 +913,12 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
                 validate_input_contract(operation, api_type)
             except ValueError as error:
                 _fail(p + ".operations." + op_name + ".inputContract", str(error))
-        # 掲載候補はBrokerの配布物から確認し、APIMの操作設定には含めない。固定の内部処理を
-        # 別の公開操作や転送先へ付け替えたり、未配備のモデルを案内したりしない。
+        # 掲載候補は Foundry から Broker に同期する。ここでは同じ API 上の
+        # Responses とカタログの経路が別の操作や転送先に付け替わるのを防ぐ。
         for operation in operations:
             if (operation["name"] != "codex-models"
                     and not (path == "models/openai/v1" and operation["urlTemplate"] == "/codex/models")):
                 continue
-            from catalog.model_capabilities import codex_catalog_models
             catalog = constraints[operation["name"]]
             responses = constraints.get("responses-create", {})
             if (name != "openai-inference-v1" or path != "models/openai/v1" or api_type != "http"
@@ -929,9 +929,8 @@ def _apis(raw: Any, deployed_models: set[str], gateway_origin: str,
                     or catalog["kind"] != "registeredOperation" or catalog["bodyFormat"] != "none"
                     or "model" in catalog
                     or responses.get("kind") != "statelessResponses"
-                    or not codex_catalog_models() <= set(responses.get("allowedModels", []))
                     or any("backendOverride" in op and op["name"] == "responses-create" for op in operations)):
-                _fail(p + ".operations", "Codex catalog requires the matching deployed Responses model and fixed GET route")
+                _fail(p + ".operations", "Codex catalog requires the matching Responses operation and fixed GET route")
         # 通話の作成と終了は同じ経路・期限の対にする。作成だけ公開して
         # 終了操作が欠ける設定は受け付けない。
         realtime = [item for item in constraints.values() if item["kind"] in ("realtimeCreate", "realtimeHangup")]

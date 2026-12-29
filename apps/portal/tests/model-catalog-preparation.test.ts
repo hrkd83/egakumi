@@ -37,6 +37,14 @@ test("操作の本文上限とFoundryのモデルごとの出力上限を独立�
   assert.throws(() => applyModelCapabilities([realtime], { schemaVersion: 1, entries: entries.slice(1) }), /default model/);
 });
 
+test("Responsesの操作は候補や出力上限をイメージで固定せず、本文上限を保持する", () => {
+  const source = { ...definition("text"), authorization: { operationConstraints: { invoke: {
+    kind: "statelessResponses", maxRequestBytes: 4096,
+  } } } };
+  const result = applyModelCapabilities([source], { schemaVersion: 1, entries: [] });
+  assert.deepEqual(result, [source]);
+});
+
 test("モデル別の上限を持たない操作の候補を一度だけ展開し、候補の欠落や重複を検出する", async () => {
   const folder = await mkdtemp(join(tmpdir(), "egakumi-catalog-models-"));
   try {

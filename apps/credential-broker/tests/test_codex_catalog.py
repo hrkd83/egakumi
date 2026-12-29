@@ -1,4 +1,8 @@
 """Codex のモデル選択欄に渡す内部カタログを合成の主体で検証する。"""
+import json
+import os
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 
 from credential_broker.app import create_app
@@ -11,10 +15,18 @@ URL = PATH + "?client_version=0.178.0"
 BROKER = ("X-Core-Broker-Key", KEY)
 USER = ("X-Core-Caller-Id", UserCaller(TENANT, OWNER).caller_id)
 SUBSCRIPTION = ("X-Core-Subscription-Id", "subscription-a")
+CATALOG = "FOUNDRY_RESPONSES_CATALOG"
+ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
+GENERIC = {"name": "synthetic-deployment", "model": "synthetic-base", "version": "2026-01-01"}
+
+
+def inventory(*items):
+    return json.dumps({"schemaVersion": 1, "models": items})
 
 
 class CodexCatalogTests(BrokerTestCase):
-    def test_only_astra_is_visible_for_each_verified_caller(self):
+    @patch.dict(os.environ, {CATALOG: inventory(ASTRA)})
+    def test_verified_callers_see_the_deployed_astra_profile(self):
         with TestClient(create_app(self.service)) as client:
             for caller in (USER, SUBSCRIPTION):
                 with self.subTest(kind=caller[0]):
@@ -38,6 +50,70 @@ class CodexCatalogTests(BrokerTestCase):
                     for value in (KEY, caller[1]):
                         self.assertNotIn(value, response.text)
 
+    def test_deployment_order_aliases_and_model_specific_features(self):
+        # 同名の配備でも基底モデルが違う場合、Astra 用の設定を使わない。
+        items = (dict(GENERIC, name=ASTRA["name"], maxOutputTokens=8192, contextWindow=65536),
+                 dict(ASTRA, name="other-deployment", contextWindow=512000), GENERIC)
+        with patch.dict(os.environ, {CATALOG: inventory(*items)}), TestClient(create_app(self.service)) as client:
+            response = client.get(URL, headers=[BROKER, USER])
+        self.assertEqual(response.status_code, 200)
+        models = response.json()["models"]
+        self.assertEqual([entry["slug"] for entry in models], [item["name"] for item in items])
+        self.assertEqual([entry["priority"] for entry in models], [1, 2, 3])
+        first, astra, last = models
+        self.assertEqual(astra["display_name"], items[1]["name"])
+        self.assertTrue(astra["supported_reasoning_levels"])
+        self.assertEqual((astra["context_window"], astra["max_context_window"]), (272000, 512000))
+        self.assertEqual((first["context_window"], first["max_context_window"]), (65536, 65536))
+        self.assertNotIn("context_window", last)
+        for entry in (first, last):
+            self.assertEqual(entry["input_modalities"], ["text"])
+            self.assertEqual(entry["supported_reasoning_levels"], [])
+            self.assertFalse(entry["supports_reasoning_summary_parameter"])
+            self.assertFalse(entry["support_verbosity"])
+            self.assertFalse(entry["prefer_websockets"])
+            self.assertEqual(entry["experimental_supported_tools"], [])
+            self.assertEqual(entry["service_tiers"], [])
+            self.assertTrue(entry["model_messages"]["instructions_template"])
+            self.assertNotEqual(entry["model_messages"], astra["model_messages"])
+
+    def test_only_the_verified_inventory_controls_visibility(self):
+        with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
+            for items in ((), (GENERIC,), (dict(ASTRA, name="synthetic-a"), dict(ASTRA, name="synthetic-b"))):
+                with self.subTest(items=items), patch.dict(os.environ, {CATALOG: inventory(*items)}):
+                    response = client.get(URL)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual([m["slug"] for m in response.json()["models"]], [i["name"] for i in items])
+
+    def test_unavailable_inventory_is_not_published_or_echoed(self):
+        malformed = [None, "", "not-json", "[]", "null", "{}", '{"schemaVersion":true,"models":[]}',
+                     '{"schemaVersion":1,"models":[],"models":[]}', '{"schemaVersion":1,"models":{}}',
+                     '{"schemaVersion":1,"models":[],"extra":0}', '{"schemaVersion":2,"models":[]}',
+                     inventory(ASTRA, None), inventory(ASTRA, ASTRA), inventory(GENERIC, GENERIC),
+                     inventory(GENERIC, dict(GENERIC, name=GENERIC["name"].upper())),
+                     inventory(dict(GENERIC, instructions="synthetic-private")),
+                     inventory(dict(GENERIC, name="invalid/name")), inventory(dict(GENERIC, name="a" * 65))]
+        for field in ("name", "version", "model"):
+            malformed.append(inventory({k: v for k, v in GENERIC.items() if k != field}))
+            malformed.extend(inventory(dict(GENERIC, **{field: value}))
+                             for value in ("", " ", " name", "name\tvalue", "a" * 161, False, 3, None))
+        for field in ("maxOutputTokens", "contextWindow"):
+            malformed.extend(inventory(ASTRA, dict(GENERIC, **{field: value}))
+                             for value in (0, -1, True, None, 1.5, "123", 2**63))
+        with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
+            for index, raw in enumerate(malformed):
+                with self.subTest(case=index), patch.dict(os.environ):
+                    if raw is None:
+                        os.environ.pop(CATALOG, None)
+                    else:
+                        os.environ[CATALOG] = raw
+                    response = client.get(URL)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.json()["error"], {"code": "CatalogUnavailable"})
+                    self.assertNotIn("models", response.json())
+                    self.assertNotIn("synthetic", response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_rejects_missing_or_ambiguous_credentials(self):
         with TestClient(create_app(self.service)) as client:
             for headers, status in (
@@ -55,9 +131,10 @@ class CodexCatalogTests(BrokerTestCase):
                 self.assertEqual(response.status_code, status)
                 self.assertNotIn("models", response.json())
 
+    @patch.dict(os.environ, {CATALOG: inventory(ASTRA, GENERIC)})
     def test_version_cutoff_and_strict_query(self):
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
-            for version, count in (("0.99.9", 0), ("0.176.99", 0), ("0.177.0", 1), ("0.177.4", 1)):
+            for version, count in (("0.99.9", 0), ("0.176.99", 0), ("0.177.0", 2), ("0.177.4", 2)):
                 with self.subTest(version=version):
                     response = client.get(PATH, params={"client_version": version})
                     self.assertEqual(response.status_code, 200)

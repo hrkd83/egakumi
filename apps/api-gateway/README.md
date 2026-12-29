@@ -49,7 +49,7 @@ WebSocket APIを登録すると、既存の監査用診断設定`core-audit`の�
 
 Voice Liveのモデル・API版の既定値は`public-bindings.json`にまとめています。ここには公開可能な識別子だけを置き、エンドポイント・テナント・秘密情報を追加しません。Portalはこの4項目だけを解決したスナップショットをイメージへ同梱します。Gateway側のバックエンドや認証のバインドは従来どおり配備処理が解決します。
 
-Foundry の能力表は、配備先の照合と Portal の表示に使います。Portal が送信する出力トークン項目や埋め込み次元、画像品質は [Portal の要求設定](../portal/lib/model-request-options.ts) にあります。APIM は Chat と Responses で共通の本文条件を適用し、出力上限の判定は提供元に委ねます。監査では操作 ID と対象モデルを記録します。
+Chat などの配備先の照合と Portal の表示に Foundry の能力表を使います。Responses と [Codex 用モデル一覧](policies/snippets/request/codex-models/README.md) の経路はモデルの配備状況にかかわらず公開します。Portal が送信する出力トークン項目や埋め込み次元、画像品質は [Portal の要求設定](../portal/lib/model-request-options.ts) にあります。APIM は Chat と Responses で共通の本文条件を適用し、出力上限の判定は提供元に委ねます。監査では操作 ID と対象モデルを記録します。
 
 WebSocket確立後のフレームやWebRTCメディアはAPIMのHTTPポリシーでは検査しません。Realtimeの`initialOutputTokens`は開始時の初期値です。Voice Liveはモデル最大32,768と、数値指定のAPI上限4,096を区別し、モデル最大を明示選択した場合だけ公式の`inf`を使用します。
 

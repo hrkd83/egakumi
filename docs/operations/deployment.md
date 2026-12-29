@@ -34,6 +34,8 @@ API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認し�
 
 既存のアプリと両ジョブが正常で、ビルド対象の差分が `credential_broker/cm.py` だけのときに使います。内容をレビューして、既存の SQL スキーマ、権限、接続設定で動くことを確認します。初回配備、SQL や設定の更新には、通常の Gateway 配備を使います。
 
+CM 単体の更新では Broker の `FOUNDRY_RESPONSES_CATALOG` を保持します。この設定がない旧版には先に通常の Gateway 配備が必要です。モデルの追加・廃止後は [Responses の一覧を同期](foundry.md#responsesの一覧を同期する)します。
+
 同じチェックアウトで両版の Git コミットと保護されたビルド記録を用意します。旧版は、稼働中に `OperationContext.record` で保存した種類 `broker-previous-build` の記録を明示します。`build` に旧ビルド記録、`applicationRevision` に当時の正常なリビジョン名が必要です。新版は `state/credential-broker-build.json` です。異なる環境の記録をコピーしたり、欠けた記録を推測で作ったりしません。
 
 ```sh

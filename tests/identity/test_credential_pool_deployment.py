@@ -122,7 +122,13 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
         broker_module, = [item for item in template_resources(gateway) if "-gateway-broker'" in item['name']]
         self.assertEqual(gateway['parameters']['brokerCpu']['type'], 'string')
         self.assertEqual(broker_module['properties']['parameters']['cpu']['value'], "[parameters('brokerCpu')]")
+        self.assertEqual(gateway['parameters']['responsesCatalog']['type'], 'string')
+        self.assertEqual(broker_module['properties']['parameters']['responsesCatalog']['value'],
+                         "[parameters('responsesCatalog')]")
+        self.assertIn("'FOUNDRY_RESPONSES_CATALOG', parameters('responsesCatalog')",
+                      broker['variables']['runtimeEnvironment'])
         app, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/containerapps']
+        self.assertIn("variables('runtimeEnvironment')", app['properties']['template']['containers'][0]['env'])
         self.assertEqual(app['properties']['template']['containers'][0]['resources']['cpu'], "[json(parameters('cpu'))]")
         self.assertEqual(app['condition'], '[parameters(\'deployApplication\')]')
         migration, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/jobs'

@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .caller import UserCaller, storage_fields
 from .cm import CmClient
-from .codex_catalog import models_response
+from .codex_catalog import CatalogUnavailable, models_response
 from .identity import OidcClient
 from .obo import GraphOboClient, GraphOboError
 from .pii_language import LanguageRejected
@@ -202,6 +202,8 @@ def create_app(service=None, *, pii_backend=None):
             raise BrokerError("InvalidRequest", 400)
         try:
             return JSONResponse(models_response(params["client_version"]))
+        except CatalogUnavailable:
+            raise BrokerError("CatalogUnavailable", 503) from None
         except ValueError:
             raise BrokerError("InvalidRequest", 400) from None
 

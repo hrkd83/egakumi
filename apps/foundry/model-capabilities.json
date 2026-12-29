@@ -64,8 +64,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6.3-astra",
       "maxOutputTokens": null,
@@ -80,8 +79,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6.2-astra",
       "maxOutputTokens": null,
@@ -96,8 +94,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6.2-sol",
       "maxOutputTokens": null,
@@ -112,8 +109,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6.1-sol",
       "maxOutputTokens": 128000,
@@ -128,8 +124,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6.1-terra",
       "maxOutputTokens": null,
@@ -144,8 +139,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6-astra",
       "maxOutputTokens": 128000,
@@ -160,8 +154,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6-sol",
       "maxOutputTokens": 128000,
@@ -176,8 +169,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-6-luna",
       "maxOutputTokens": 128000,
@@ -192,8 +184,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-5.6-sol",
       "maxOutputTokens": 128000,
@@ -208,8 +199,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-5.6-terra",
       "maxOutputTokens": 128000,
@@ -224,8 +214,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-5.6-luna",
       "maxOutputTokens": 128000,
@@ -240,8 +229,7 @@
         "openai-inference-v1"
       ],
       "operationIds": [
-        "chat-completions",
-        "responses-create"
+        "chat-completions"
       ],
       "modelId": "gpt-5.5",
       "maxOutputTokens": null,

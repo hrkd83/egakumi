@@ -15,6 +15,8 @@
 
 ## 1. APIMとEntraの引き継ぎを確認する
 
+標準構成では実行時に言語用 Foundry の配備を全ページ読み、Responses が有効な配備を Broker に渡す。計画時はこの照会を保留する。配備名ごとの手入力は不要。意図的に候補をゼロ件にする場合の指定と、構築後の再取得は [一覧の同期手順](../operations/foundry.md#responsesの一覧を同期する)を参照する。
+
 [第12章](12-entra-graph.md)でAPIMプロバイダーの準備と[Entraの照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)が完了したことを確認する。同じ環境の `.local/<environment>/state/credential-provider-federation.json` で `entraFederationVerified: true` を確認する。
 
 ## 2. 本人接続の設定を確認する

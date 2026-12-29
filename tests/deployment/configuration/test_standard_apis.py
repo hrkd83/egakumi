@@ -103,8 +103,10 @@ class StandardApiTests(unittest.TestCase):
                 self.raw, self.state, foundry_receipt=read_foundry_receipt(runtime))
             self.assertEqual(resolved["services"]["modelDeployments"], receipt["foundryModels"])
             apis = {api["name"]: api for api in resolved["apiDefinitions"]}
-            responses = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["responses-create"]
-            self.assertEqual(responses["allowedModels"], [admitted])
+            controls = apis["openai-inference-v1"]["authorization"]["operationConstraints"]
+            self.assertEqual(controls["chat-completions"]["allowedModels"], [admitted])
+            self.assertEqual(controls["responses-create"]["kind"], "statelessResponses")
+            self.assertEqual(controls["codex-models"]["kind"], "registeredOperation")
             self.assertNotIn("openai-embeddings-v1", apis)
             self.assertNotIn("openai-realtime-ws-v1", apis)
             self.assertIn("graph-profile-v1", apis)
@@ -167,9 +169,8 @@ class StandardApiTests(unittest.TestCase):
         self.assertNotIn("openai-realtime-observer-v1", apis)
         self.assertEqual(apis["openai-realtime-ws-v1"]["websocket"]["allowedModels"], ["gpt-realtime-2.1-mini"])
         self.assertEqual(apis["openai-realtime-ws-v1"]["websocket"]["defaultModel"], "gpt-realtime-2.1-mini")
-        responses = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["responses-create"]
-        self.assertEqual(responses["allowedModels"], ["gpt-6.1-sol"])
-        self.assertEqual(responses["kind"], "statelessResponses")
+        chat = apis["openai-inference-v1"]["authorization"]["operationConstraints"]["chat-completions"]
+        self.assertEqual(chat["allowedModels"], ["gpt-6.1-sol"])
         embeddings = apis["openai-embeddings-v1"]["authorization"]["operationConstraints"]["embeddings"]
         self.assertEqual(embeddings["allowedModels"], ["text-embedding-3-small"])
         cohere = apis["cohere-inference-v1"]
@@ -195,7 +196,7 @@ class StandardApiTests(unittest.TestCase):
                     self.assertEqual(op.get("piiMasking"), "prompt" if op["name"].endswith("-generate") else None)
                 self.assertNotIn(f"FLUX.2-{variant}", json.dumps(gateway))
 
-    def test_inference_keeps_confirmed_candidates_without_portal_settings(self):
+    def test_only_chat_candidates_depend_on_the_deployment_receipt(self):
         self.retain_deployments("gpt-6.2-astra", "gpt-6.2-sol")
         skipped = next(model for model in self.state["skippedFoundryModels"] if model["name"] == "gpt-6.3-astra")
         skipped["reason"] = "insufficient-quota"
@@ -203,31 +204,49 @@ class StandardApiTests(unittest.TestCase):
         apis = {api["name"]: api for api in result["apiDefinitions"]}
         self.assertIn("graph-profile-v1", apis)
         text = apis["openai-inference-v1"]["authorization"]["operationConstraints"]
-        self.assertNotIn("codex-models", text)
-        self.assertNotIn("codex-models", [op["name"] for op in apis["openai-inference-v1"]["operations"]])
-        models = ["gpt-6.2-astra", "gpt-6.2-sol"]
+        self.assertEqual(text["chat-completions"]["allowedModels"], ["gpt-6.2-astra", "gpt-6.2-sol"])
+        self.assertEqual(text["chat-completions"]["kind"], "bodyModel")
+        self.assertEqual(text["responses-create"]["kind"], "statelessResponses")
+        self.assertNotIn("allowedModels", text["responses-create"])
+        self.assertEqual(text["codex-models"]["kind"], "registeredOperation")
         for operation in ("chat-completions", "responses-create"):
             with self.subTest(operation=operation):
-                constraint = text[operation]
-                self.assertEqual(constraint["allowedModels"], models)
-                self.assertEqual(constraint["kind"], "statelessResponses" if operation == "responses-create" else "bodyModel")
                 self.assertTrue({"maxOutputTokensByModel", "outputTokenLimitKinds",
-                                 "maxOutputTokens", "outputTokenParameter"}.isdisjoint(constraint))
+                                 "maxOutputTokens", "outputTokenParameter"}.isdisjoint(text[operation]))
 
-    def test_codex_catalog_uses_one_confirmed_responses_model_without_narrowing_inference(self):
-        self.retain_deployments("gpt-6.3-astra", "gpt-6-luna")
+    def test_responses_and_catalog_keep_the_authenticated_routes_with_only_embedding_deployments(self):
+        from catalog.foundry_projection import apim_definitions
+        self.retain_deployments("text-embedding-3-small")
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
         api = next(item for item in result["apiDefinitions"] if item["name"] == "openai-inference-v1")
-        catalog = next(op for op in api["operations"] if op["name"] == "codex-models")
-        self.assertEqual((catalog["method"], api["path"] + catalog["urlTemplate"]),
-                         ("GET", "models/openai/v1/codex/models"))
-        controls = api["authorization"]["operationConstraints"]
-        self.assertEqual(controls["codex-models"]["kind"], "registeredOperation")
-        self.assertEqual(controls["responses-create"]["allowedModels"], ["gpt-6.3-astra", "gpt-6-luna"])
+        gateway, = apim_definitions([api])
+        self.assertEqual(gateway["foundry"], "foundryLanguage")
+        self.assertEqual(gateway["authorization"]["mode"], "subscriptionKey")
+        self.assertEqual({op["name"]: (op["method"], gateway["path"] + op["urlTemplate"], op.get("piiMasking"))
+                          for op in gateway["operations"]}, {
+            "responses-create": ("POST", "models/openai/v1/responses", "responses"),
+            "codex-models": ("GET", "models/openai/v1/codex/models", None),
+        })
+        controls = gateway["authorization"]["operationConstraints"]
+        self.assertEqual({name: (item["kind"], item["bodyFormat"]) for name, item in controls.items()}, {
+            "responses-create": ("statelessResponses", "json"),
+            "codex-models": ("registeredOperation", "none"),
+        })
 
     def test_codex_catalog_rejects_mismatched_routes_or_models(self):
         api, = standard_apis.load_api_definitions(standard_apis.API_DEFINITION_DIRECTORY / "openai-inference-v1.json")
         deployed = {item["name"] for item in self.state["foundryModels"]}
+        for case in ("missing-responses", "different-account"):
+            with self.subTest(case=case):
+                altered = copy.deepcopy(api)
+                post = next(op for op in altered["operations"] if op["name"] == "responses-create")
+                if case == "missing-responses":
+                    altered["operations"].remove(post)
+                    altered["authorization"]["operationConstraints"].pop(post["name"])
+                else:
+                    post["backendOverride"] = {"foundry": "foundryWorkflow"}
+                with self.assertRaisesRegex(configuration.ConfigurationError, "Codex catalog"):
+                    configuration._apis([altered], deployed, "https://gateway.example.com", {"subscriptionKeyHeader": "api-key"})
         for change in ({"method": "HEAD"}, {"urlTemplate": "/models"}, {"model": "gpt-6-luna"},
                        {"name": "generic-list"}, {"staticResponse": {"contentType": "application/json", "body": {}}}):
             with self.subTest(change=change):
@@ -268,7 +287,7 @@ class StandardApiTests(unittest.TestCase):
         self.retain_deployments()
         independent = {
             "azure-speech-v1", "azure-voice-live-ws-v1", "azure-voice-live-webrtc-v1",
-            "document-analysis-v1", "graph-profile-v1", "pii-v1",
+            "document-analysis-v1", "graph-profile-v1", "pii-v1", "openai-inference-v1",
         }
         result = standard_apis.resolve_publication_configuration(self.raw, self.state)
         apis = {api["name"]: api for api in result["apiDefinitions"]}
@@ -277,6 +296,9 @@ class StandardApiTests(unittest.TestCase):
         self.assertEqual(apis["azure-voice-live-ws-v1"]["websocket"]["queryParameters"]["model"], "gpt-6.1-sol")
         ingress = standard_apis.infrastructure_api_definitions([], foundry_models=[])
         self.assertEqual({api["name"] for api in ingress}, independent)
+        for api in (apis["openai-inference-v1"], next(a for a in ingress if a["name"] == "openai-inference-v1")):
+            self.assertEqual({(op["method"], op["urlTemplate"]) for op in api["operations"]},
+                             {("POST", "/responses"), ("GET", "/codex/models")})
 
     def test_publication_flag_is_preserved_for_both_values(self):
         for flag in (False, True):
@@ -428,11 +450,10 @@ class StandardApiTests(unittest.TestCase):
                 mock.patch.object(Path, "write_bytes", side_effect=AssertionError("unexpected write")):
             standard_apis.resolve_publication_configuration(self.raw, self.state)
         templates = set(standard_apis.DEFINITION_FILES)
-        # 配備検査はモデル能力、Brokerの掲載候補とWAF入力契約を照合します。読込回数・順序に
+        # 配備検査はモデル能力とWAF入力契約を照合します。読込回数・順序に
         # 依存せず、すべてのAPIと必要な公開正本だけを読む境界を守ります。
         contracts = {
             CORE / "apps/foundry/model-capabilities.json",
-            CORE / "apps/credential-broker/credential_broker/codex_models.json",
             CORE / "apps/api-gateway/waf-input-contracts.json",
         }
         self.assertEqual(set(reads).intersection(templates), templates)

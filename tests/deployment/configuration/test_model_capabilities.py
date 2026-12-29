@@ -49,10 +49,13 @@ class ModelCapabilitiesTests(unittest.TestCase):
     def test_operation_catalog_can_grow_without_an_override_for_each_model(self):
         source = {"name": "text", "authorization": {"operationConstraints": {
             "chat": {"kind": "bodyModel", "maxRequestBytes": 1024},
+            "responses": {"kind": "statelessResponses", "maxRequestBytes": 2048},
         }}}
-        entries = [{"apiIds": ["text"], "operationIds": ["chat"], "modelId": name,
+        entries = [{"apiIds": ["text"], "operationIds": ["chat", "responses"], "modelId": name,
                     "maxOutputTokens": None, "limitKind": "unverified"} for name in ("new", "first")]
         expanded, = apply_model_capabilities([source], {"entries": entries})
+        self.assertEqual(expanded["authorization"]["operationConstraints"]["responses"],
+                         {"kind": "statelessResponses", "maxRequestBytes": 2048})
         chat = expanded["authorization"]["operationConstraints"]["chat"]
         self.assertEqual(chat["allowedModels"], ["new", "first"])
         self.assertEqual(chat["maxRequestBytes"], 1024)
