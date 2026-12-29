@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from credential_broker.app import create_app
 from credential_broker.caller import UserCaller
+from credential_broker.codex_catalog import _PROFILES
 from _broker_support import BrokerTestCase, KEY, OWNER, TENANT
 
 
@@ -136,9 +137,48 @@ class CodexCatalogTests(BrokerTestCase):
                 self.assertEqual([tier["id"] for tier in model["service_tiers"]], ["priority"] if fast else [])
                 self.assertEqual(model["additional_speed_tiers"], ["fast"] if fast else [])
                 if fast:
-                    self.assertEqual(model["default_reasoning_level"], "medium")
+                    self.assertEqual(model["default_reasoning_level"],
+                                     _PROFILES[deployment["model"]]["default_reasoning_level"])
                     efforts = [level["effort"] for level in model["supported_reasoning_levels"]]
                     self.assertEqual("max" in efforts, deployment["model"] != "gpt-5.5")
+
+    def test_official_profile_applies_only_to_matching_visible_deployments(self):
+        entries = [dict(GENERIC, model=base, name=f"alias-{i}") for i, base in enumerate(_PROFILES)]
+        entries.append(dict(GENERIC, name="other-sol", model="GPT-6-SOL", contextWindow=65536))
+        with patch.dict(os.environ, {CATALOG: inventory(*entries)}), TestClient(create_app(self.service)) as client:
+            response = client.get(URL, headers=[BROKER, USER])
+        self.assertEqual(response.status_code, 200)
+        expected = [entry for entry in entries if _PROFILES[entry["model"].casefold()]["visibility"] == "list"]
+        models = response.json()["models"]
+        self.assertEqual([m["slug"] for m in models], [item["name"] for item in expected])
+        for index, (model, item) in enumerate(zip(models, expected, strict=True), start=1):
+            original = _PROFILES[item["model"].casefold()]
+            with self.subTest(base=item["model"]):
+                self.assertEqual(model["priority"], index)
+                self.assertEqual(model["display_name"], item["name"])
+                for key in ("model_messages", "tool_mode", "multi_agent_version", "multi_agent_reasoning_effort",
+                            "input_modalities", "supported_reasoning_levels", "default_reasoning_level"):
+                    self.assertEqual(model.get(key), original.get(key))
+                self.assertFalse(model["prefer_websockets"])
+                self.assertIsNone(model["upgrade"])
+                self.assertIsNone(model["availability_nux"])
+                self.assertIsNone(model["default_service_tier"])
+                self.assertEqual(model["service_tiers"], [])
+                self.assertEqual(model["additional_speed_tiers"], [])
+        self.assertEqual(models[-1]["context_window"], 65536)
+        self.assertGreater(_PROFILES["gpt-6-sol"]["context_window"], 65536)
+        self.assertEqual(_PROFILES["gpt-6-sol"]["default_service_tier"], "priority")
+
+    def test_official_restrictions_take_precedence_over_placement(self):
+        item = dict(name="alias", model="gpt-6-sol", version="2026-09-22", sku="GlobalStandard", location="japaneast")
+        with patch.dict(os.environ, {CATALOG: inventory(item)}), TestClient(create_app(self.service)) as client:
+            for changes in ({"supported_in_api": False}, {"minimal_client_version": "99.0.0"}):
+                with patch.dict(_PROFILES[item["model"]], changes):
+                    self.assertEqual(client.get(URL, headers=[BROKER, USER]).json()["models"], [])
+            with patch.dict(_PROFILES[item["model"]], {"service_tiers": []}):
+                model, = client.get(URL, headers=[BROKER, USER]).json()["models"]
+                self.assertEqual(model["service_tiers"], [])
+                self.assertEqual(model["additional_speed_tiers"], [])
 
     def test_only_the_verified_inventory_controls_visibility(self):
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
@@ -197,7 +237,7 @@ class CodexCatalogTests(BrokerTestCase):
                 self.assertEqual(response.status_code, status)
                 self.assertNotIn("models", response.json())
 
-    @patch.dict(os.environ, {CATALOG: inventory(ASTRA, GENERIC)})
+    @patch.dict(os.environ, {CATALOG: inventory(ASTRA, dict(GENERIC, model="gpt-5.5"))})
     def test_version_cutoff_and_strict_query(self):
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:
             for version, count in (("0.99.9", 0), ("0.176.99", 0), ("0.177.0", 2), ("0.177.4", 2)):

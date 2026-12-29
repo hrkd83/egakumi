@@ -100,7 +100,11 @@ class InitialDeploymentTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
             self.assertIn('credential_broker/codex_catalog.py', archive.getnames())
             catalog = json.load(archive.extractfile('credential_broker/codex_models.json'))
-            self.assertEqual([item['slug'] for item in catalog['models']], ['gpt-6.3-astra'])
+            source = ROOT / 'apps/credential-broker/credential_broker/codex_models.json'
+            self.assertEqual(catalog, json.loads(source.read_text(encoding='utf-8')))
+            slugs = [item['slug'] for item in catalog['models']]
+            self.assertEqual(len(slugs), len(set(slugs)))
+            self.assertTrue({'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-5.5'} <= set(slugs))
             self.assertIn(b'Copyright 2025 OpenAI', archive.extractfile('credential_broker/codex_models.LICENSE.txt').read())
 
     def test_idle_cleanup_schema_is_included_in_the_same_broker_image(self):

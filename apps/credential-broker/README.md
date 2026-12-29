@@ -20,19 +20,25 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 入力 JSON の `schemaVersion` は `1`、`models` は配備名 `name`、基底モデル名 `model`、版 `version` を含むオブジェクトの配列です。Broker は配備名を Codex の `slug` に使い、入力順に優先順位を付けます。任意の `contextWindow` はコンテキスト長の上限に反映します。`maxOutputTokens` は正整数かを検証します。Codex のツール出力を切り詰める設定には使用しません。
 
-クライアント 0.177.0 以上には対象の候補を、それより古い版には空の `models` 配列を HTTP 200 で返します。明示的な空配列も HTTP 200、環境変数の未設定や入力不正は HTTP 503 です。掲載の有無は推論 API の認可に影響しません。
+クライアントの版が 0.177.0 以上で、各モデルの `minimal_client_version` も満たす候補を返します。対象がない場合や入力が明示的な空配列の場合は HTTP 200 と空の `models` 配列を返します。環境変数の未設定や入力不正は HTTP 503 です。掲載の有無は推論 API の認可に影響しません。
 
-基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。
+### 配備と公式カタログの照合
+
+[OpenAI Codex の公式カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](credential_broker/codex_models.LICENSE.txt)）を[原本のまま全件同梱](credential_broker/codex_models.json)します。[配信処理](credential_broker/codex_catalog.py)では、同期した各配備の基底モデル名を公式の `slug` と照合します。
+
+- 一致したモデルは公式の推論候補と既定値、入力形式、指示、ツール設定を使います。非表示のモデルや API 非対応のモデルは候補から除きます。
+- 配備名が別名の場合は表示名にもその別名を使います。公式の移行案内 `upgrade` と初回案内 `availability_nux` は無効にします。通信方式と速度は[Gateway の条件](#高速モードの判定)に合わせます。
+- 公式にない基底モデルはテキスト専用で、推論候補は空です。`model-router` には次の専用設定を使います。
 
 基底モデルが `model-router` の場合、配備名にかかわらず、Codex に `low`、`medium`（既定）、`high`、`xhigh`、`max`、`ultra` を提示します。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
 
 ### 画像入力と推論レベル
 
-上記の Astra に加え、GPT-6.2 Astra・Sol、GPT-6.1 Sol・Terra、GPT-6 Astra・Sol・Luna、GPT-5.6 Sol・Terra・Luna、GPT-5.5、Model Router にテキストと画像の入力を提示します。[Router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works) では画像を扱える転送先が必要です。
+画像対応のモデルには `input_modalities` に `image` を含めます。[Model Router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works) にも画像入力を提示します。利用時には画像を扱える転送先が必要です。
 
-この追加対象には [Foundry Responses](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) と Codex に共通する推論レベルを提示します。既定は `medium`、API の推論値の上限は GPT-5.5 が `xhigh`、ほかは `max` です。高速の配備条件を満たさない場合も同じです。未確認の基底モデルはテキストのみで推論候補を返しません。
+推論レベルの既定は、例えば GPT-6.2 Astra が `low`、GPT-6 Sol が `medium` です。高速モードの配備条件は推論候補や画像入力に影響しません。
 
-[Ultra](https://developers.openai.com/codex/models/) は Codex がサブエージェントに作業を分担させるモードです。公開カタログに合わせて Astra、Sol、Terra に提示します。Luna は Max、GPT-5.5 は xhigh が上限です。Model Router にも独自に Ultra を提示します。合成試験では Codex が GPT-6.2 Astra と Model Router への要求で Ultra を `reasoning.effort` の `max` に変換します。転送先での推論値の扱いはモデルに依存します。Ultra の選択だけで高速処理は指定しません。
+[Ultra](https://developers.openai.com/codex/models/) は Codex がサブエージェントに作業を分担させるモードです。同梱版では Astra、Sol、Terra に提示し、Luna は `max`、GPT-5.5 は `xhigh` が上限です。Ultra を選んだときの Responses 要求では、Codex が `reasoning.effort` に GPT-6.2 Astra では `xhigh`、Model Router では `max` を指定します。転送先での扱いはモデルに依存します。Ultra の選択だけで高速処理は指定しません。
 
 ### 高速モードの判定
 
@@ -48,7 +54,11 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null、`prefer_websockets` は false です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
 
-旧版からの更新では、先に新しい Broker を配備し、その後で一覧を再同期します。旧版の Broker は追加の配備属性を受け付けません。Gateway の配備で新版と最新の一覧を同時に反映した場合は、追加の同期は不要です。[Codex での確認手順](../../docs/tips/codex-gateway-oauth.md#gatewayからresponses対応のモデル一覧を取得する場合)
+### 同梱版の更新と確認
+
+1. 対象の Codex リリースタグを固定し、`codex-rs/models-manager/models.json` の原本と同梱ファイルの一致を確認します。ライセンスの出典とこの文書のリンクをそろえ、掲載条件・推論・ツール・速度の差分を確認します。
+2. [Broker 試験](tests/test_codex_catalog.py)、[梱包試験](../../tests/deployment/test_credential_broker_initial_deployment.py)、[Codex CLI 結合試験](../../tests/clients/test_codex_catalog_integration.py)と[公開前検査](../../docs/public-data-guard.md)を実行します。
+3. 新しい Broker を配備します。配備一覧の再同期だけでは同梱版は変わりません。Gateway 配備で最新の一覧も反映した場合、追加の同期は不要です。[Codex での確認手順](../../docs/tips/codex-gateway-oauth.md#gatewayからresponses対応のモデル一覧を取得する場合)に沿って、配信内容と実際の選択欄を照合します。
 
 ## PIIの検査記録
 

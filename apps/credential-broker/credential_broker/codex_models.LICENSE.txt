@@ -2,8 +2,8 @@ OpenAI Codex
 Copyright 2025 OpenAI
 
 Source: https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json
-Egakumi contributors selected the gpt-6.3-astra entry for codex_models.json,
-removed additional service tiers and disabled the WebSocket preference.
+codex_models.json contains the complete upstream models.json from the release above.
+Egakumi applies deployment-specific settings at runtime in codex_catalog.py.
 
 
                                  Apache License
