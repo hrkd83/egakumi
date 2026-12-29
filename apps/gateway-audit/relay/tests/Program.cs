@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
 await ForwardingTests.RunAsync();
+await ResponseTurnAuditTests.RunAsync();
+await WebSocketTests.RunAsync();
 
 Check("only the exact Responses POST gets an operation and a recognized leading Codex product hint", () =>
 {

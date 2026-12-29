@@ -14,6 +14,23 @@ PORTAL_ENV = 'PORTAL_MODEL_AVAILABILITY'
 API_NAME = 'openai-inference-v1'
 OPERATION = 'responses-create'
 _NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}')
+_GPT = re.compile(r'gpt-(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([a-z0-9]+)(?:[-_.].*)?)?')
+_VARIANT_ORDER = {'astra': 0, 'sol': 1, 'terra': 2, 'luna': 3}
+
+
+def _catalog_order(row):
+    """配備名が別名でも基底モデルの世代と種類で並べ、同順位は配備名で決める。"""
+    name = row['name'].casefold()
+    model = row['model'].casefold()
+    if model == 'model-router' or name == 'model-router':
+        return (0, name != 'model-router', name)
+    match = _GPT.fullmatch(model)
+    if not match:
+        return (2, name)
+    major, minor, patch, variant = match.groups()
+    # 6.10 は 6.9 より新しく、6 は 6.0 と同じ世代。
+    return (1, -int(major), -int(minor or 0), -int(patch or 0),
+            _VARIANT_ORDER.get(variant, len(_VARIANT_ORDER)), name)
 
 
 def _get(transport, path):
@@ -118,7 +135,7 @@ def read_models(config, state, transport, *, allow_empty=False):
         path = page.get('nextLink')
     if not models and not allow_empty:
         raise ValueError('No Responses deployments found. Verify the source before clearing the catalog')
-    return sorted(models, key=lambda row: row['name'].casefold())
+    return sorted(models, key=_catalog_order)
 
 
 def broker_catalog(models):

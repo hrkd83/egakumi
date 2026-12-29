@@ -117,7 +117,7 @@ python3 -I -B scripts/operations/sync_responses_catalog.py --config "$DEPLOY_PAR
 
 1. 先に Azure の読取りだけで、対象件数と差分のあるアプリを確認する。言語用 Foundry の配備、APIM のバックエンド、両方の Container Apps の読取り権限が必要になる。計画と反映の記録は選択環境の `state/operations/` に保存する。
 2. 反映時は Container Apps の更新権限で、差分のあるアプリのカタログ設定だけを変更する。Broker、Portal の順に、差分のないアプリも含めて稼働中のリビジョンを照合する。途中で停止した場合は両方の起動状態と保護記録を確認し、再度計画して残る差分を反映する。
-3. Portal の Responses 候補と Codex の一覧を配備名で照合する。候補は配備名順で、クライアントの既定モデルが変わる場合がある。必要な既定値は配備名で指定する。
+3. Portal の Responses 候補と Codex の一覧を配備名で照合する。`model-router` を先頭に、GPT は基底モデルの世代が新しい順、同一世代では Astra、Sol、Terra、Luna の順に並ぶ。同順位は配備名順とし、世代を判別できないモデルも末尾に掲載する。Codex で既定モデルを指定しない場合や Portal の購読接続テストでは、先頭の候補が使われる。
 
 全ページを読み取れないときは更新を中止する。意図した候補ゼロ件の場合だけ、同期コマンドに `--allow-empty` を付ける。初期構築などで空の一覧を配る場合は Gateway、Portal または一括配備のコマンドに `--allow-empty-responses` を付ける。
 

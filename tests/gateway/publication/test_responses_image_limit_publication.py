@@ -82,6 +82,29 @@ class ImageLimitPublicationTests(unittest.TestCase):
         self.assertNotIn("fixture-backend", changes[self.chat])
         self.assertIn("fixture-backend", changes[self.responses])
 
+    def test_patch_reproduces_only_the_released_explanation_and_keeps_the_pin(self):
+        path = (publication.REPOSITORY / "apps/api-gateway/policies/fragments/request"
+                / "core-api-target-validation/core-api-target-validation.xml")
+        template = path.read_text(encoding="utf-8")
+        current = publication.render_audit_policy(template)
+        released = publication.responses_image_limit_patch_candidates(self.current)[FRAGMENT]
+        explanation, = [line for line in released.splitlines(keepends=True)
+                        if line.lstrip().startswith("/* モデル別設定とalias")]
+        self.assertEqual(released.replace(explanation, "", 1), current)
+        self.assertEqual(publication._policy_digest(publication._xml(released, fragment=True)),
+                         publication._IMAGE_LIMIT_FRAGMENT_DIGESTS[1])
+        self.assertEqual(publication.render_audit_policy(template), current)
+
+    def test_patch_rejects_any_further_change_in_the_rendered_fragment(self):
+        render = publication.render_audit_policy
+
+        def changed(template):
+            return render(template).replace("omitToolImages", "unrecognized")
+
+        with mock.patch.object(publication, "render_audit_policy", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "differs from the pinned image limit patch"):
+                publication.responses_image_limit_patch_candidates(self.current)
+
     def test_drift_does_not_become_next_publication_source(self):
         changes = publication.responses_image_limit_patch_candidates(self.current)
         for rid, old, new in (

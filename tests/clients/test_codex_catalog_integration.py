@@ -1,4 +1,4 @@
-"""Codex CLI 0.177.0 以降があるとき、Gateway のカタログを App Server の候補まで照合する。
+"""Codex CLI 0.177.0 以降で Gateway のカタログと App Server の候補・送信内容を照合する。
 
 一時ホーム、合成の認証情報、ループバック HTTP のみを使う。Desktop や配備済みの API には接続しない。
 """
@@ -25,6 +25,7 @@ from credential_broker.codex_catalog import models_response
 
 CODEX = shutil.which("codex")
 ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
+ROUTER = {"name": "model-router", "model": "model-router", "version": "1"}
 GENERIC = {"name": "synthetic-deployment", "model": "synthetic-base", "version": "1"}
 CATALOG_PATH = "/models/openai/v1/codex/models"
 
@@ -38,10 +39,57 @@ def isolated_env(home, origin):
     return env
 
 
-async def query_models(env):
+def router_events(index):
+    """初回は合成ツールを呼び、次の要求で回答を終える。"""
+    if index == 1:
+        item = {"id": "ct_call", "type": "custom_tool_call", "status": "completed",
+                "name": "exec", "call_id": "call_1", "input": 'text(await tools.automation_update({x:"demo"}))'}
+    else:
+        item = {"id": "msg_ok", "type": "message", "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": "OK"}]}
+    response = {"id": f"resp_{index}", "model": ROUTER["name"], "object": "response"}
+    events = [
+        {"type": "response.created", "response": {**response, "status": "in_progress"}},
+        {"type": "response.output_item.done", "output_index": 0, "item": item},
+        {"type": "response.completed", "response": {**response, "status": "completed", "output": [item]}},
+    ]
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+
+async def run_router_turn(proc, send, calls):
+    # 最上位に anyOf を持つ動的ツール。実サービスには接続せず、呼び出しもここで処理する。
+    dynamic_tool = {
+        "name": "automation_update",
+        "description": "Synthetic tool for schema check.",
+        "inputSchema": {"type": "object", "properties": {"x": {"type": "string"}, "y": {"type": "string"}},
+                        "anyOf": [{"required": ["x"]}, {"required": ["y"]}]},
+    }
+    thread = await send("thread/start", {
+        "modelProvider": "example", "model": ROUTER["name"], "ephemeral": True,
+        "approvalPolicy": "never", "sandbox": "read-only", "dynamicTools": [dynamic_tool],
+    }, 5)
+    # カタログの推論既定値を確認するため、effort は明示しない。
+    await send("turn/start", {"threadId": thread["thread"]["id"], "input": [{"type": "text", "text": "hello"}]}, 6)
+    while line := await proc.stdout.readline():
+        event = json.loads(line)
+        if event.get("method") == "item/tool/call":
+            params = event["params"]
+            calls.append((params["tool"], params["arguments"]))
+            result = {"contentItems": [{"type": "inputText", "text": "synthetic-tool-result"}], "success": True}
+            proc.stdin.write(json.dumps({"id": event["id"], "result": result}).encode() + b"\n")
+            await proc.stdin.drain()
+        elif event.get("method") == "turn/completed":
+            if event["params"]["turn"]["status"] != "completed":
+                raise AssertionError("Synthetic Router turn failed")
+            return
+    raise AssertionError("Codex closed before the synthetic Router turn completed")
+
+
+async def query_models(env, router_calls=None):
     proc = await asyncio.create_subprocess_exec(
         CODEX, "app-server", "--stdio", cwd=env["CODEX_HOME"], env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        limit=1 << 22,
     )
 
     async def send(method, params, number=None):
@@ -61,11 +109,16 @@ async def query_models(env):
         raise AssertionError(f"Codex closed before {method} returned")
 
     try:
-        await send("initialize", {"clientInfo": {"name": "catalog_test", "version": "1.0.0"}}, 1)
+        initialize = {"clientInfo": {"name": "catalog_test", "version": "1.0.0"}}
+        if router_calls is not None:
+            initialize["capabilities"] = {"experimentalApi": True}
+        await send("initialize", initialize, 1)
         await send("initialized", {})
         default = await send("model/list", {}, 2)
         visible = await send("model/list", {"modelProvider": "example"}, 3)
         all_models = await send("model/list", {"modelProvider": "example", "includeHidden": True}, 4)
+        if router_calls is not None:
+            await run_router_turn(proc, send, router_calls)
         return default, visible, all_models
     finally:
         proc.stdin.close()
@@ -87,8 +140,26 @@ class CatalogIntegrationTests(unittest.TestCase):
     def test_empty_inventory(self):
         self.check_model_picker([], [])
 
-    def check_model_picker(self, deployments, labels):
+    def test_router_new_thread_uses_medium_and_round_trips_dynamic_tool(self):
+        calls = []
+        posts = self.check_model_picker([ROUTER, ASTRA], [ROUTER["name"], "GPT-6.3-Astra"], router_calls=calls)
+        self.assertEqual(calls, [("automation_update", {"x": "demo"})])
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(any(item.get("call_id") == "call_1" and "synthetic-tool-result" in json.dumps(item)
+                            for item in posts[1]["input"]))
+        for body in posts:
+            self.assertEqual(body["model"], ROUTER["name"])
+            self.assertEqual(body["reasoning"]["effort"], "medium")
+            self.assertTrue(any(t["type"] == "custom" and t["name"] == "exec" for t in body["tools"]))
+            for tool in body["tools"]:
+                if tool["type"] == "function":
+                    self.assertNotEqual(tool["name"], "automation_update")
+                    self.assertEqual(tool["parameters"]["type"], "object")
+                    self.assertFalse({"oneOf", "anyOf", "allOf", "enum", "const", "not"} & tool["parameters"].keys())
+
+    def check_model_picker(self, deployments, labels, *, router_calls=None):
         requests = []
+        posts = []
 
         class CatalogHandler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -102,11 +173,22 @@ class CatalogIntegrationTests(unittest.TestCase):
                 if not authorized or url.path != CATALOG_PATH or params != {"client_version": [client_version]}:
                     self.send_error(403)
                     return
+                self.reply("application/json", payload)
+
+            def do_POST(self):
+                if (router_calls is None or urlsplit(self.path).path != "/models/openai/v1/responses"
+                        or self.headers.get("Authorization") != "Bearer synthetic-client"):
+                    self.send_error(403)
+                    return
+                posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.reply("text/event-stream", router_events(len(posts)))
+
+            def reply(self, content_type, body):
                 self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(payload)
+                self.wfile.write(body)
 
         with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(("127.0.0.1", 0), CatalogHandler) as http:
             home = Path(folder)
@@ -125,10 +207,12 @@ class CatalogIntegrationTests(unittest.TestCase):
                 'model_provider = "example"\n'
                 'cli_auth_credentials_store = "file"\n'
                 'check_for_update_on_startup = false\n'
+                'web_search = "disabled"\n'
                 '[analytics]\nenabled = false\n'
                 '[model_providers.example]\n'
                 'name = "Example"\nwire_api = "responses"\n'
                 'env_key = "EXAMPLE_CATALOG_KEY"\n'
+                'request_max_retries = 0\nstream_max_retries = 0\n'
                 f'base_url = "{origin}/models/openai/v1"\n'
                 f'model_catalog_url = "{origin}{CATALOG_PATH}"\n'
                 '[model_providers.example.http_headers]\n"X-PII-Masking" = "true"\n',
@@ -137,7 +221,7 @@ class CatalogIntegrationTests(unittest.TestCase):
             server = threading.Thread(target=http.serve_forever, daemon=True)
             server.start()
             try:
-                results = asyncio.run(asyncio.wait_for(query_models(env), timeout=30))
+                results = asyncio.run(asyncio.wait_for(query_models(env, router_calls), timeout=30))
             finally:
                 http.shutdown()
                 server.join()
@@ -155,6 +239,10 @@ class CatalogIntegrationTests(unittest.TestCase):
                 self.assertFalse(item.get("serviceTiers"))
                 self.assertFalse(item.get("additionalSpeedTiers"))
                 self.assertIsNone(item.get("defaultServiceTier"))
+                if router_calls is not None and item["model"] == ROUTER["name"]:
+                    self.assertEqual(item["defaultReasoningEffort"], "medium")
+                    self.assertEqual([v["reasoningEffort"] for v in item["supportedReasoningEfforts"]], ["medium"])
+        return posts
 
 
 if __name__ == "__main__":

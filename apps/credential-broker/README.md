@@ -22,7 +22,11 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 クライアント 0.177.0 以上には対象の候補を、それより古い版には空の `models` 配列を HTTP 200 で返します。明示的な空配列も HTTP 200、環境変数の未設定や入力不正は HTTP 503 です。掲載の有無は推論 API の認可に影響しません。
 
-基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。ほかのモデルはテキスト入力とし、推論レベルなどの未確認の選択肢を提示しません。すべての候補で `service_tiers` と `additional_speed_tiers` は空、`prefer_websockets` は false です。更新時には [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。
+基底モデルが `gpt-6.3-astra` の場合に限り、[同梱の動作設定](credential_broker/codex_models.json)を使います。これは [OpenAI Codex の公開カタログ](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/models-manager/models.json)（Copyright 2025 OpenAI、[Apache License 2.0](../../LICENSE)）から該当する 1 件を抽出したものです。
+
+基底モデルが `model-router` の場合、配備名にかかわらず、Codex の既定と選択肢を `medium` にします。`none` を受け付けない転送先があるためです。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では Responses の `reasoning.effort` を指定できます。選択肢を絞るのはこのカタログの互換性対策です。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。更新には Broker の新版の配備が必要です。一覧の再同期だけでは生成処理は変わりません。
+
+上記以外はテキスト入力の基本設定を使います。全候補で `service_tiers` と `additional_speed_tiers` は空、`prefer_websockets` は false です。更新時には [公式のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)に従ってクライアントの対応版、配備状況、速度階層とツール設定を再確認します。
 
 ## PIIの検査記録
 

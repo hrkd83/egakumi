@@ -20,9 +20,9 @@ OLD = [{'name': 'retired', 'model': 'old', 'version': '1'}]
 NEW = [{'name': 'custom', 'model': 'sample-model', 'version': '2'}]
 
 
-def deployment(name='custom', flag='true', state='Succeeded'):
+def deployment(name='custom', flag='true', state='Succeeded', *, model='sample-model'):
     return {'name': name, 'id': ACCOUNT + '/deployments/' + name,
-            'properties': {'provisioningState': state, 'model': {'name': 'sample-model', 'version': '2'},
+            'properties': {'provisioningState': state, 'model': {'name': model, 'version': '2'},
                            'capabilities': {'responses': flag} if flag is not None else {}}}
 
 
@@ -33,6 +33,29 @@ def inventory(*pages):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_router_then_numeric_generation_and_variant_across_pages(self):
+        names = ['model-router', 'gpt-6.10-luna', 'gpt-6.9-astra', 'gpt-6.1-sol',
+                 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-terra', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.5']
+        items = [deployment(name, model=name) for name in reversed(names)]
+        arm = inventory({'value': items[:5], 'nextLink': NEXT}, {'value': items[5:]})
+        models = rc.read_models(CONFIG, STATE, arm)
+        self.assertEqual([row['name'] for row in models], names)
+        self.assertEqual(json.loads(rc.broker_catalog(models))['models'], models)
+        availability = json.dumps({'schemaVersion': 1, 'apis': {rc.API_NAME: {rc.OPERATION: []}}})
+        portal = json.loads(rc.portal_catalog(availability, models))
+        self.assertEqual(portal['apis'][rc.API_NAME][rc.OPERATION], names)
+        self.assertEqual(portal['responses'], models)
+
+    def test_aliases_and_unrecognized_models_keep_a_stable_order(self):
+        items = [deployment('alias', model='model-router'), deployment('model-router', model='model-router'),
+                 deployment('z', model='GPT-6-Astra'), deployment('b', model='gpt-6.0-astra'),
+                 deployment('a', model='gpt-6-luna'), deployment('extra', model='gpt-6-other'),
+                 deployment('another'), deployment('custom')]
+        for page in (items, items[::-1]):
+            models = rc.read_models(CONFIG, STATE, inventory({'value': page}))
+            self.assertEqual([row['name'] for row in models],
+                             ['model-router', 'alias', 'b', 'z', 'a', 'extra', 'another', 'custom'])
+
     def test_only_successful_responses_deployments_on_all_pages(self):
         arm = inventory({'value': [deployment('z-name', True), deployment('no', 'false'),
                                    deployment('wait', True, 'Creating')], 'nextLink': NEXT},

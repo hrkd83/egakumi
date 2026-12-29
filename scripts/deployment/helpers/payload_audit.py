@@ -68,13 +68,20 @@ def has_capture_deployment_access(config, storage, transport):
             and allows(BLOB_WRITE.casefold(), "dataActions", "notDataActions"))
 
 def _sources(root, app):
-    directory = Path(root).resolve() / "apps/gateway-audit" / app
+    apps = Path(root).resolve() / "apps"
+    directory = apps / "gateway-audit" / app
     if app == "relay":
-        names = ["Dockerfile", "GatewayAuditRelay.csproj",
-                 *(path.name for path in sorted(directory.glob("*.cs")))]
-    else:
-        names = ["Dockerfile", "requirements.txt", "index_archive.py", "parallel_job.py",
-                 "capture_request.py", "response_items.py", "request_history.py", "history_store.py"]
+        # source_bundle はファイル名だけで梱包する。両方の直下の実装だけを同一アセンブリに含める。
+        audit = sorted(directory.glob("*.cs"))
+        responses = sorted((apps / "responses-relay").glob("*.cs"))
+        if not audit or not responses:
+            raise ValueError("Audit and Responses relay sources are both required")
+        sources = audit + responses
+        if len({path.name.casefold() for path in sources}) != len(sources):
+            raise ValueError("Duplicate relay source filename in the flat image context")
+        return [directory / "Dockerfile", directory / "GatewayAuditRelay.csproj", *sources]
+    names = ["Dockerfile", "requirements.txt", "index_archive.py", "parallel_job.py",
+             "capture_request.py", "response_items.py", "request_history.py", "history_store.py"]
     return [directory / name for name in names]
 
 

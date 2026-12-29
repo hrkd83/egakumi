@@ -43,8 +43,9 @@ var requestConfig = new ForwarderRequestConfig
     VersionPolicy = HttpVersionPolicy.RequestVersionExact,
     ActivityTimeout = TimeSpan.FromSeconds(300),
 };
-var apimTransformer = new ApimRequestTransformer();
 
+var responsesGateway = ResponsesGateway.FromEnvironment(settings, client, audit, bodySlots,
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("GatewayAudit"));
 app.UseWebSockets();
 app.MapGet("/__egakumi_audit_health", (HttpContext context) =>
     context.Request.Headers.ContainsKey(ingressProofHeader) ? Results.NotFound() : Results.Ok());
@@ -105,6 +106,16 @@ app.Map("/{**path}", async (HttpContext context, IHttpForwarder forwarder) =>
         if (!webSocket)
             context.Response.Body = new ObservedStream(responseBody, onWrite: response);
 
+        var apimTransformer = ApimRequestTransformer.Select(context, responsesGateway != null);
+        if (apimTransformer is null)
+            return;
+        if (apimTransformer.IsResponsesSocket)
+        {
+            await responsesGateway!.HandleAsync(context, auditId, traceId);
+            error = ForwarderError.None;
+            return;
+        }
+
         // Preserve the App Gateway ingress proof for the existing APIM policy. The relay never records it.
         error = await forwarder.SendAsync(context, settings.ApimOrigin, client, requestConfig, apimTransformer);
     }
@@ -128,22 +139,10 @@ static string? CorrelationId(IHeaderDictionary headers, string name)
     return Guid.TryParse(value[0], out var id) && id != Guid.Empty ? id.ToString("D") : null;
 }
 
-internal sealed class ApimRequestTransformer : HttpTransformer
-{
-    public override async ValueTask TransformRequestAsync(HttpContext context, HttpRequestMessage request,
-        string destinationPrefix, CancellationToken cancellationToken)
-    {
-        await base.TransformRequestAsync(context, request, destinationPrefix, cancellationToken);
-        // The ACA ingress Host is for routing to this service. APIM gets the configured origin Host/SNI.
-        // Preserve the forwarding headers already set by App Gateway and the ACA ingress.
-        request.Headers.Host = null;
-    }
-}
-
 // Untrusted hints for storage format selection only. Neither field establishes identity or access.
 internal readonly record struct RequestHints(string? OperationId, bool? CodexClient)
 {
-    private const string ResponsesPath = "/models/openai/v1/responses";
+    private const string ResponsesPath = ApimRequestTransformer.ResponsesPath;
 
     public static RequestHints From(HttpRequest request, bool webSocket)
     {

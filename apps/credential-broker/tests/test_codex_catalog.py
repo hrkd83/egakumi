@@ -17,6 +17,7 @@ USER = ("X-Core-Caller-Id", UserCaller(TENANT, OWNER).caller_id)
 SUBSCRIPTION = ("X-Core-Subscription-Id", "subscription-a")
 CATALOG = "FOUNDRY_RESPONSES_CATALOG"
 ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
+ROUTER = {"name": "model-router", "model": "model-router", "version": "1"}
 GENERIC = {"name": "synthetic-deployment", "model": "synthetic-base", "version": "2026-01-01"}
 
 
@@ -76,6 +77,29 @@ class CodexCatalogTests(BrokerTestCase):
             self.assertEqual(entry["service_tiers"], [])
             self.assertTrue(entry["model_messages"]["instructions_template"])
             self.assertNotEqual(entry["model_messages"], astra["model_messages"])
+
+    def test_router_profile_depends_on_base_model_and_preserves_deployment_order(self):
+        items = (dict(ROUTER, name="route-a"), dict(GENERIC, name="model-router"),
+                 dict(ROUTER, name="route-b", model="Model-Router"), ASTRA)
+        with patch.dict(os.environ, {CATALOG: inventory(*items)}), TestClient(create_app(self.service)) as client:
+            response = client.get(URL, headers=[BROKER, USER])
+        self.assertEqual(response.status_code, 200)
+        models = response.json()["models"]
+        self.assertEqual([entry["slug"] for entry in models], [item["name"] for item in items])
+        self.assertEqual([entry["priority"] for entry in models], [1, 2, 3, 4])
+        first, generic, second, astra = models
+        for router in (first, second):
+            self.assertEqual(router["default_reasoning_level"], "medium")
+            self.assertEqual([level["effort"] for level in router["supported_reasoning_levels"]], ["medium"])
+            self.assertEqual(router["tool_mode"], "code_mode_only")
+            self.assertFalse(router.get("use_responses_lite"))
+            self.assertEqual(router["input_modalities"], ["text"])
+            self.assertEqual(router["service_tiers"], [])
+            self.assertFalse(router["prefer_websockets"])
+        self.assertIsNone(generic["default_reasoning_level"])
+        self.assertEqual(generic["supported_reasoning_levels"], [])
+        self.assertNotIn("tool_mode", generic)
+        self.assertTrue(astra["use_responses_lite"])
 
     def test_only_the_verified_inventory_controls_visibility(self):
         with TestClient(create_app(self.service), headers=dict([BROKER, USER])) as client:

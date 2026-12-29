@@ -5,6 +5,9 @@
 // BEGIN key-request-validation
 
     // 目的：APIMの購読検証結果とキーの送信形式を確認します。不正なキーをBearerで救済しません。
+    // 内部の Responses 経路は中継と本人の両方を確認する。全 API 用の購読でも代用しない。
+    if (context.Api?.Id == "core-responses-ws" || context.Api?.Id == "core-responses-guard"
+        || context.Product?.Id == "core-responses-relay-users") { return "Invalid subscription key"; }
     // 設定されたキー用ヘッダー名を取得します。キー自体を変数や監査ログへ保存する処理ではありません。
     var keyHeader = (string)context.Variables["gatewayKeyHeader"];
     // URLのキー指定は受け付けないため、クエリにキー用の項目があるだけで拒否理由を返します。
@@ -23,8 +26,15 @@
     // 手動追加APIは、専用Productに明示的に所属させたmanual-のAPI IDだけを受け付けます。
     if (context.Subscription != null || context.Product == null) { return "Invalid bearer context"; }
     var product = context.Product.Id;
-    if (product != "__ENTRA_OPEN_PRODUCT_ID__"
-        && (product != "manual-entra-users" || !(context.Api?.Id ?? "").StartsWith("manual-", StringComparison.Ordinal))) {
+    var api = context.Api?.Id ?? "";
+    if (api == "core-responses-ws" || api == "core-responses-guard") {
+        // 呼出元のポリシーで中継のマネージド ID を検証した場合にだけ、本人の Bearer 検証へ進む。
+        object verified;
+        if (product != "core-responses-relay-users"
+            || !context.Variables.TryGetValue("gatewayResponsesRelayVerified", out verified)
+            || !(verified is bool) || !(bool)verified) { return "Invalid bearer context"; }
+    } else if (product != "__ENTRA_OPEN_PRODUCT_ID__"
+        && (product != "manual-entra-users" || !api.StartsWith("manual-", StringComparison.Ordinal))) {
         return "Invalid bearer context";
     }
     if (context.Request.Url.Query.ContainsKey("subscription-key") || context.Request.Url.Query.ContainsKey("api-key")) { return "Credentials must use the configured headers"; }

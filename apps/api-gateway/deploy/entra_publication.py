@@ -407,6 +407,12 @@ def responses_image_limit_patch_candidates(manifest):
     if fragment in sites:
         filename = "fragments/request/core-api-target-validation/core-api-target-validation.xml"
         value = render_audit_policy((directory / filename).read_text(encoding="utf-8"))
+        # 旧画像上限パッチだけ、公開時の XML 属性に含まれていた C# の説明 1 行を戻す。
+        # 通常の生成元には加えず、復元後も当時のフラグメント全体の固定値で照合する。
+        preceding = "/* この部品ではモデル値を使いません。型確認だけの本文読取りを省き、提供元へ渡します。 */\n"
+        following = "          return accepted;"
+        explanation = "          /* モデル別設定とaliasの選択が必要な場合は、先行処理が必要な確認を行います。 */\n"
+        value = value.replace(preceding + following, preceding + explanation + following, 1)
         if _policy_digest(_xml(value, fragment=True)) != _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]:
             raise ValueError("The current target validation template differs from the pinned image limit patch")
         candidates[fragment] = value
