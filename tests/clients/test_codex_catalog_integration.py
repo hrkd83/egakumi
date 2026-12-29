@@ -4,17 +4,20 @@
 """
 
 import asyncio
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import zlib
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -167,6 +170,27 @@ class CatalogIntegrationTests(unittest.TestCase):
                                                 router_calls=[], effort=effort)
                 self.assertEqual([body["reasoning"]["effort"] for body in posts], [effort, effort])
 
+    def test_reasoning_and_images_without_priority_placement(self):
+        bases = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+                 "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+                 "gpt-5.6-luna", "gpt-5.5", "model-router")
+        items = [dict(GENERIC, name=f"synthetic-{i}", model=base) for i, base in enumerate(bases)]
+        # 合成の赤い 1 ピクセルを PNG にする。
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+               + chunk(b"IDAT", zlib.compress(bytes([0, 255, 0, 0]))) + chunk(b"IEND", b""))
+        image = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+        post, = self.check_model_picker(items, [item["name"] for item in items], model=items[0]["name"],
+                                        effort="high", input=[{"type": "text", "text": "describe"},
+                                                              {"type": "image", "url": image}])
+        self.assertEqual(post["reasoning"]["effort"], "high")
+        self.assertTrue(any(part.get("type") == "input_image" and part["image_url"] == image
+                            for msg in post["input"] if msg["type"] == "message" for part in msg["content"]))
+        self.assertNotIn("service_tier", post)
+
     def test_fast_selection_sends_priority_and_preserves_standard_by_default(self):
         for overrides in ({}, {"serviceTier": "priority"}):
             with self.subTest(overrides=overrides):
@@ -259,10 +283,16 @@ class CatalogIntegrationTests(unittest.TestCase):
                 self.assertEqual([tier["id"] for tier in item.get("serviceTiers", [])], ["priority"] if fast else [])
                 self.assertEqual(item.get("additionalSpeedTiers", []), ["fast"] if fast else [])
                 self.assertIsNone(item.get("defaultServiceTier"))
-                if item["model"] == ROUTER["name"]:
+                base = deployments[index]["model"]
+                if base != GENERIC["model"]:
+                    self.assertIn("image", item["inputModalities"])
+                if base not in (GENERIC["model"], ASTRA["model"]):
                     self.assertEqual(item["defaultReasoningEffort"], "medium")
+                    expected = ["low", "medium", "high", "xhigh"]
+                    if base != "gpt-5.5":
+                        expected.append("max")
                     self.assertEqual([v["reasoningEffort"] for v in item["supportedReasoningEfforts"]],
-                                     ["low", "medium", "high", "xhigh", "max"])
+                                     expected)
         return posts
 
 

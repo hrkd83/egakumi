@@ -94,7 +94,7 @@ class CodexCatalogTests(BrokerTestCase):
                              ["low", "medium", "high", "xhigh", "max"])
             self.assertEqual(router["tool_mode"], "code_mode_only")
             self.assertFalse(router.get("use_responses_lite"))
-            self.assertEqual(router["input_modalities"], ["text"])
+            self.assertEqual(router["input_modalities"], ["text", "image"])
             self.assertEqual(router["service_tiers"], [])
             self.assertFalse(router["prefer_websockets"])
         self.assertIsNone(generic["default_reasoning_level"])
