@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from uuid import UUID
@@ -16,6 +17,10 @@ from deployment import deploy_portal as portal
 from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS, foundry_account_ids
 from deployment.helpers.paths import local_paths
 from tests.support.management_fixtures import client_core_outputs
+from tests.support.bicep_helpers import compile_bicep, template_resources
+
+
+RESPONSES_MODELS = [{'name': 'synthetic-deployment', 'model': 'synthetic-base', 'version': '1'}]
 
 
 def fixture():
@@ -109,7 +114,8 @@ class PortalDeploymentTests(unittest.TestCase):
                         boundary.assert_not_called()
                 self.assertEqual({path: path.read_bytes() for path in before}, before)
 
-    def test_cli_records_verified_tls_after_portal_release(self):
+    @contextlib.contextmanager
+    def isolated_cli(self):
         config, state = fixture()
         readiness = {"protocol": "Https", "port": 443, "portalProbe": "/api/health"}
         with tempfile.TemporaryDirectory() as directory:
@@ -121,21 +127,64 @@ class PortalDeploymentTests(unittest.TestCase):
             with mock.patch.object(portal, "REPOSITORY", root), \
                  mock.patch.dict(os.environ, {"AZURE_ENV_NAME": config["environmentName"]}, clear=True), \
                  mock.patch.object(portal, "load_configuration", return_value=config), \
-                 mock.patch.object(portal, "ArmTransport"), \
+                 mock.patch.object(portal, "ArmTransport") as transport, \
+                 mock.patch.object(portal.responses_catalog, "read_models", return_value=RESPONSES_MODELS) as read_models, \
                  mock.patch.object(portal, "require_appgw_backend_tls_ready") as verify_tls, \
                  mock.patch.object(portal, "run_json", return_value={}), \
                  mock.patch.object(portal, "verify_foundation"), \
                  mock.patch.object(portal, "signing_secret"), \
                  mock.patch("deployment.helpers.portal_api_auth.ensure_initial_key", return_value="synthetic-key-ref"), \
                  mock.patch.object(portal, "deploy_release", return_value={
-                     "backendTls": readiness, "callbackWaf": {}, "dataWaf": {}}), \
-                 contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(portal.main(["--config", str(workspace.params), "--state-file", str(state_file),
-                                              "--image-digest", "sha256:" + "a" * 64, "--execute"]), 0)
-            verify_tls.assert_called_once()
-            receipt = json.loads((workspace.state / "portal-deployment.json").read_text(encoding="utf-8"))
-            self.assertEqual(receipt["backendTls"], readiness)
+                     "backendTls": readiness, "callbackWaf": {}, "dataWaf": {}}) as deploy, \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                args = ["--config", str(workspace.params), "--state-file", str(state_file),
+                        "--image-digest", "sha256:" + "a" * 64, "--execute"]
+                yield SimpleNamespace(config=config, state=state, workspace=workspace, args=args,
+                                      transport=transport.return_value, deploy=deploy, output=output,
+                                      read_models=read_models, verify_tls=verify_tls, readiness=readiness)
+
+    def test_cli_records_verified_tls_after_portal_release(self):
+        with self.isolated_cli() as cli:
+            self.assertEqual(portal.main(cli.args), 0)
+            cli.verify_tls.assert_called_once()
+            cli.read_models.assert_called_once_with(cli.config, cli.state, cli.transport, allow_empty=False)
+            availability = json.loads(cli.deploy.call_args.args[1]["modelAvailability"])
+            self.assertEqual(availability["responses"], RESPONSES_MODELS)
+            self.assertEqual(availability["apis"]["openai-inference-v1"]["responses-create"], ["synthetic-deployment"])
+            self.assertEqual(availability["apis"]["azure-speech-v1"], {"tts": [], "stt": []})
+            self.assertNotIn("synthetic-deployment", cli.output.getvalue())
+            receipt = json.loads((cli.workspace.state / "portal-deployment.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["backendTls"], cli.readiness)
             self.assertTrue(receipt["publicHealthVerified"])
+
+    def test_locked_portal_uses_the_shared_inventory_even_when_intentionally_empty(self):
+        for shared in (RESPONSES_MODELS, []):
+            with self.subTest(shared=bool(shared)), self.isolated_cli() as cli, portal.lock_environment(cli.workspace):
+                options = [] if shared else ["--allow-empty-responses"]
+                self.assertEqual(portal.main(cli.args + options, _locked_workspace=cli.workspace, _responses=shared), 0)
+                cli.read_models.assert_not_called()
+                availability = json.loads(cli.deploy.call_args.args[1]["modelAvailability"])
+                self.assertEqual(availability["responses"], shared)
+                self.assertEqual(availability["apis"]["openai-inference-v1"]["responses-create"],
+                                 [row["name"] for row in shared])
+
+    def test_allow_empty_responses_keeps_the_other_portal_operations(self):
+        with self.isolated_cli() as cli:
+            cli.read_models.return_value = []
+            self.assertEqual(portal.main(cli.args + ["--allow-empty-responses"]), 0)
+            cli.read_models.assert_called_once_with(cli.config, cli.state, cli.transport, allow_empty=True)
+            availability = json.loads(cli.deploy.call_args.args[1]["modelAvailability"])
+            self.assertEqual(availability["responses"], [])
+            self.assertEqual(availability["apis"]["openai-inference-v1"]["responses-create"], [])
+            self.assertEqual(availability["apis"]["azure-speech-v1"], {"tts": [], "stt": []})
+
+    def test_inventory_read_failure_always_stops_before_portal_deployment(self):
+        with self.isolated_cli() as cli:
+            cli.read_models.side_effect = ValueError("unavailable inventory")
+            for options in ([], ["--allow-empty-responses"]):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "unavailable inventory"):
+                    portal.main(cli.args + options)
+            cli.deploy.assert_not_called()
 
     def test_existing_core_output_is_usable_without_redeploying_core(self):
         config, state = fixture()
@@ -167,6 +216,7 @@ class PortalDeploymentTests(unittest.TestCase):
 
         manifest = json.loads(portal.deployment_inputs(config, state)['modelAvailability'])
         self.assertEqual(manifest, {'schemaVersion': 1, 'apis': {
+            'openai-inference-v1': {'responses-create': [], 'codex-models': []},
             'azure-speech-v1': {'tts': [], 'stt': []},
             'azure-voice-live-webrtc-v1': {'invoke': ['gpt-6.1-sol']},
             'azure-voice-live-ws-v1': {'invoke': ['gpt-6.1-sol']},
@@ -415,6 +465,7 @@ class PortalDeploymentTests(unittest.TestCase):
     def release(self, schema_failure=False, public_failure=False, readiness_failure=False):
         config, state = fixture()
         values = portal.deployment_inputs(config, state)
+        values['modelAvailability'] = portal.responses_catalog.portal_catalog(values['modelAvailability'], RESPONSES_MODELS)
         values.update(signingSecret='synthetic-signing-value', imageDigest='sha256:' + 'a' * 64)
         phases = []
         self.deployment_values = []
@@ -445,7 +496,7 @@ class PortalDeploymentTests(unittest.TestCase):
              mock.patch.object(portal, 'wait_schema', side_effect=schema), \
              mock.patch.object(portal, 'configure_portal_callback_waf', side_effect=lambda *a: phases.append('callback-waf')), \
              mock.patch.object(portal, 'configure_data_waf', side_effect=lambda *a, **k: phases.append('data-waf')), \
-             mock.patch.object(portal, 'wait_application', side_effect=lambda *a, **k: phases.append('ready')), \
+             mock.patch.object(portal, 'wait_application', side_effect=lambda *a, **k: phases.append('ready')) as wait, \
              mock.patch.object(portal, 'require_appgw_backend_tls_ready', side_effect=tls_ready), \
              mock.patch.object(portal, 'verify_public', side_effect=public), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -458,6 +509,8 @@ class PortalDeploymentTests(unittest.TestCase):
                 release = portal.deploy_release(config, values, {}, transport, state=state,
                                                 client_prepare=lambda *a, **k: None, sql_migrate=run_schema)
                 self.assertEqual(release['backendTls'], {'protocol': 'Https', 'port': 443})
+                wait.assert_called_once_with(config, transport, expected_image_digest=values['imageDigest'],
+                                             expected_model_availability=values['modelAvailability'])
         transport.request.assert_called_once_with('POST', portal.group_scope(config)
             + '/providers/Microsoft.App/jobs/caj-' + config['resourceStem'] + '-psql/start?api-version=' + portal.APP_API, None)
         return phases
@@ -490,30 +543,32 @@ class PortalDeploymentTests(unittest.TestCase):
         digest = 'sha256:' + 'a' * 64
         expected = 'crtestsampleapp.azurecr.io/portal@' + digest
         revision = 'ca-test-sample-portal--expected'
-        availability = '{"schemaVersion":1,"apis":{"azure-speech-v1":{"stt":[],"tts":[]}}}'
+        availability = json.dumps({'schemaVersion': 1, 'responses': RESPONSES_MODELS, 'apis': {
+            'openai-inference-v1': {'responses-create': ['synthetic-deployment'], 'codex-models': []},
+        }})
         def container(image, catalog):
             return {'name': 'portal', 'image': image, 'env': [{'name': 'PORTAL_MODEL_AVAILABILITY', 'value': catalog}]}
-        def app(image, **ingress):
+        def app(image, catalog=availability, **ingress):
             return {'properties': {'provisioningState': 'Succeeded',
                 'latestRevisionName': revision, 'latestReadyRevisionName': revision,
                 'configuration': {'ingress': {'targetPort': 3000, 'external': True, **ingress}},
-                'template': {'containers': [container(image, availability)]}}}
+                'template': {'containers': [container(image, catalog)]}}}
         def ready(image, catalog=availability):
             return {'properties': {'healthState': 'Healthy', 'provisioningState': 'Provisioned',
                 'runningState': 'Running', 'template': {'containers': [container(image, catalog)]}}}
         transport = mock.Mock()
         transport.request.side_effect = [{'statusCode': 200, 'body': body} for body in (
             app('old-healthy-image'), app(expected, allowInsecure=True), app(expected), ready('old-healthy-image'),
-            app(expected), ready(expected, 'old-catalog'), app(expected), ready(expected))]
+            app(expected, 'old-catalog'), app(expected), ready(expected, 'old-catalog'), app(expected), ready(expected))]
         ticks = [0]
         def sleep(seconds):
             ticks[0] += seconds
         result = portal.wait_application(config, transport, expected_image_digest=digest,
-                                        expected_model_availability=availability, timeout=45,
+                                        expected_model_availability=availability, timeout=55, progress=mock.Mock(),
                                         sleep=sleep, monotonic=lambda: ticks[0])
         self.assertEqual(result, {'revision': revision, 'expectedImageVerified': True})
-        self.assertEqual(ticks[0], 40)
-        self.assertEqual(transport.request.call_count, 8)
+        self.assertEqual(ticks[0], 50)
+        self.assertEqual(transport.request.call_count, 9)
         self.assertTrue(all(call.args[0] == 'GET' for call in transport.request.call_args_list))
 
     def test_public_health_uses_explicit_protocol_headers_and_requires_no_store(self):
@@ -545,6 +600,18 @@ class PortalDeploymentTests(unittest.TestCase):
                         sleep=lambda _: None, monotonic=lambda: next(ticks))
 
 
+    def test_portal_template_passes_the_deployment_catalog_to_the_running_container(self):
+        template = compile_bicep('apps/portal/deploy/main.bicep')
+        module, = [item for item in template_resources(template)
+                   if 'modelAvailability' in item.get('properties', {}).get('parameters', {})]
+        self.assertEqual(module['properties']['parameters']['modelAvailability']['value'],
+                         "[parameters('modelAvailability')]")
+        app = module['properties']['template']
+        self.assertIn("'PORTAL_MODEL_AVAILABILITY', parameters('modelAvailability')", app['variables']['variables'])
+        resource, = [item for item in template_resources(app) if item['type'] == 'Microsoft.App/containerApps']
+        container, = resource['properties']['template']['containers']
+        self.assertIn("items(variables('variables'))", container['env'])
+
     def test_plan_does_not_authenticate_or_write_to_azure(self):
         config, state = fixture()
         with tempfile.TemporaryDirectory() as directory:
@@ -558,13 +625,20 @@ class PortalDeploymentTests(unittest.TestCase):
                  mock.patch.object(portal, 'load_configuration', return_value=config), \
                  mock.patch.object(portal, 'source_bundle', return_value=(b'public', 'checksum')), \
                  mock.patch.object(portal, 'reusable_image', return_value=None), \
+                 mock.patch.object(portal.responses_catalog, 'read_models') as read_models, \
                  mock.patch.object(portal, 'ArmTransport') as transport, \
                  mock.patch.object(portal, 'run_json') as cli, \
                  mock.patch.object(portal, 'prepare_secret') as prepare, \
                  contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(portal.main(['--config', str(workspace.params), '--state-file', str(state_file)]), 0)
+                arguments = ['--config', str(workspace.params), '--state-file', str(state_file)]
+                for options in ([], ['--allow-empty-responses']):
+                    output.seek(0)
+                    output.truncate()
+                    self.assertEqual(portal.main(arguments + options), 0)
             result = json.loads(output.getvalue())
             self.assertEqual(result['azureWrites'], 0)
+            self.assertTrue(result['responsesCatalogPending'])
+            read_models.assert_not_called()
             self.assertFalse(result['azdUpRequired'])
             transport.assert_not_called()
             cli.assert_not_called()

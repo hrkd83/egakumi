@@ -23,6 +23,10 @@ from tests.deployment.test_credential_broker_initial_deployment import fixture a
 from tests.support.management_fixtures import client_core_outputs
 
 
+RESPONSES_MODELS = [{'name': 'synthetic-deployment', 'model': 'synthetic-base', 'version': '1'}]
+RESPONSES_CATALOG = json.dumps({'schemaVersion': 1, 'models': RESPONSES_MODELS}, separators=(',', ':'))
+
+
 def fixture():
     """現行infraのgatewayFoundationと、配備済みbrokerの独立した合成出力。"""
     config, state = broker_fixture()
@@ -70,6 +74,8 @@ def speech_fixture():
 
 
 def deploy_release(config, state, values, templates, transport, **kwargs):
+    values.setdefault('responsesCatalog', RESPONSES_CATALOG)
+
     def run_schema(selected, component, arm, identity, prepare, wait, *, image_digest):
         prepare()
         job = gateway.group_scope(selected) + '/providers/Microsoft.App/jobs/caj-' + selected['resourceStem'] + '-schema'
@@ -145,6 +151,8 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed['verify_oidc_identity'] = patches.enter_context(
                 mock.patch.object(gateway.credential_oidc_identity, 'verify_identity'))
             observed['transport'] = patches.enter_context(mock.patch.object(gateway, 'ArmTransport'))
+            observed['read_models'] = patches.enter_context(
+                mock.patch.object(gateway.responses_catalog, 'read_models', return_value=copy.deepcopy(RESPONSES_MODELS)))
             patches.enter_context(mock.patch.object(gateway, 'REPOSITORY', folder))
             patches.enter_context(mock.patch.dict(os.environ, {'AZURE_ENV_NAME': config['environmentName'], 'PYTHONDONTWRITEBYTECODE': '1'}, clear=True))
             patches.enter_context(mock.patch('sys.stdout', new=io.StringIO()))
@@ -344,7 +352,8 @@ class GatewayDeploymentTests(unittest.TestCase):
             events.append('schema-wait')
             if fail == 'schema':
                 raise ValueError('schema failed')
-        def ready(*args):
+        def ready(*args, expected_catalog):
+            self.assertEqual(expected_catalog, RESPONSES_CATALOG)
             events.append('ready')
             if fail == 'ready':
                 raise ValueError('not ready')
@@ -422,6 +431,41 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed['build_image'].assert_not_called()
             observed['deploy_release'].assert_called_once()
             self.assertEqual(observed['deploy_release'].call_args.args[2]['imageDigest'], DIGEST)
+            observed['read_models'].assert_called_once_with(config, state, observed['transport'].return_value,
+                                                          allow_empty=False)
+            values = observed['deploy_release'].call_args.args[2]
+            self.assertEqual(values['responsesCatalog'], RESPONSES_CATALOG)
+            self.assertNotIn(RESPONSES_MODELS[0]['name'], json.dumps(values['configuration']))
+            self.assertNotIn(RESPONSES_MODELS[0]['name'], sys.stdout.getvalue())
+
+    def test_inventory_failure_stops_before_deploying_the_broker(self):
+        config, state = fixture()
+        config['publishApis'] = True
+        with self.isolated_cli(config, state) as (arguments, observed):
+            observed['read_models'].side_effect = ValueError('unavailable inventory')
+            for options in ([], ['--allow-empty-responses']):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'unavailable inventory'):
+                    gateway.main(arguments + options)
+            observed['build_image'].assert_not_called()
+            observed['deploy_release'].assert_not_called()
+
+    def test_allow_empty_responses_publishes_an_empty_broker_catalog_only_when_confirmed(self):
+        config, state = fixture()
+        config['publishApis'] = True
+        with self.isolated_cli(config, state) as (arguments, observed):
+            arguments += ['--image-digest', DIGEST, '--allow-empty-responses']
+            observed['read_models'].return_value = []
+            self.assertEqual(gateway.main(arguments), 0)
+            observed['read_models'].assert_called_once_with(config, state, observed['transport'].return_value,
+                                                          allow_empty=True)
+            expected = {'schemaVersion': 1, 'models': []}
+            self.assertEqual(json.loads(observed['deploy_release'].call_args.args[2]['responsesCatalog']), expected)
+            observed['read_models'].reset_mock()
+            workspace = local_paths(config, gateway.REPOSITORY)
+            with gateway.lock_environment(workspace):
+                self.assertEqual(gateway.main(arguments, _locked_workspace=workspace, _responses=[]), 0)
+            observed['read_models'].assert_not_called()
+            self.assertEqual(json.loads(observed['deploy_release'].call_args.args[2]['responsesCatalog']), expected)
 
     def test_release_reuses_only_its_already_held_gateway_environment_lock(self):
         config, state = fixture()
@@ -433,8 +477,11 @@ class GatewayDeploymentTests(unittest.TestCase):
                     gateway.main(arguments)
                 with self.assertRaisesRegex(ValueError, 'held release lock does not match'):
                     gateway.main(arguments, _locked_workspace=object())
-                self.assertEqual(gateway.main(arguments + ['--image-digest', DIGEST], _locked_workspace=workspace), 0)
+                self.assertEqual(gateway.main(arguments + ['--image-digest', DIGEST], _locked_workspace=workspace,
+                                              _responses=RESPONSES_MODELS), 0)
+            observed['read_models'].assert_not_called()
             observed['deploy_release'].assert_called_once()
+            self.assertEqual(observed['deploy_release'].call_args.args[2]['responsesCatalog'], RESPONSES_CATALOG)
 
     def test_generated_source_is_saved_protected_and_excluded_from_cli_summary(self):
         config, state = fixture()
@@ -491,7 +538,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         transport = mock.Mock()
         transport.request.side_effect = lambda *args: events.append('schema-start') or ok({'name': 'schema-run'})
         schema_wait = mock.Mock(side_effect=lambda *args: events.append('schema-wait'))
-        readiness_wait = mock.Mock(side_effect=lambda *args: events.append('ready'))
+        readiness_wait = mock.Mock(side_effect=lambda *args, **kwargs: events.append('ready'))
         callback_waf = mock.Mock()
         values = {'deployApplication': False, 'imageDigest': DIGEST, 'brokerKey': 'synthetic-initial-key'}
         def settings(*args):
@@ -510,7 +557,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         self.assertEqual(events, ['database', 'maintenance', 'schema-start', 'schema-wait',
                                  'app', 'maintenance', 'ready', 'named-values', 'apis', 'data-waf'])
         schema_wait.assert_called_once_with(config, 'schema-run', transport)
-        readiness_wait.assert_called_once_with(config, transport)
+        readiness_wait.assert_called_once_with(config, transport, expected_catalog=RESPONSES_CATALOG)
         callback_waf.assert_not_called()
         self.assertEqual(transport.request.call_args.args[0], 'POST')
         self.assertTrue(result['sqlInitialized'])
@@ -536,13 +583,18 @@ class GatewayDeploymentTests(unittest.TestCase):
                     mock.patch.object(gateway, 'verify_existing_provider_registrations') as providers, \
                     mock.patch.object(gateway, 'run_json') as runner, \
                     mock.patch.object(gateway, 'ArmTransport') as transport, \
+                    mock.patch.object(gateway.responses_catalog, 'read_models') as read_models, \
                     mock.patch('sys.stdout', new=io.StringIO()):
-                self.assertEqual(gateway.main(['--config', str(params), '--state-file', str(state_file), '--output', str(output)]), 0)
+                arguments = ['--config', str(params), '--state-file', str(state_file), '--output', str(output)]
+                for options in ([], ['--allow-empty-responses']):
+                    self.assertEqual(gateway.main(arguments + options), 0)
             providers.assert_not_called()
             runner.assert_not_called()
             transport.assert_not_called()
             self.assertEqual(params.read_text(), 'original-user-input')
             plan = json.loads(output.read_text(encoding='utf-8'))
+            read_models.assert_not_called()
+            self.assertTrue(plan['responsesCatalogPending'])
             self.assertEqual(plan['azureWrites'], 0)
             self.assertFalse(plan['azdUpRequired'])
             self.assertEqual(plan['parameters']['brokerCpu'], '0.5')
@@ -575,7 +627,7 @@ class GatewayDeploymentTests(unittest.TestCase):
             result = deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
                 deploy=lambda *args: {}, refresh=lambda *args: None,
                 publish=lambda *args: events.append('apis') or {}, speech_waf=speech,
-                schema_wait=lambda *args: None, readiness_wait=lambda *args: None,
+                schema_wait=lambda *args: None, readiness_wait=lambda *args, **kwargs: None,
                 client_prepare=lambda *args, **kwargs: None, data_waf=lambda *args, **kwargs: None,
                 progress=lambda *args, **kwargs: None)
         self.assertEqual(events, ['apis', 'speech-waf'])
@@ -593,7 +645,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                 deploy_release(config, state, {'imageDigest': DIGEST, 'deployApplication': False}, {'gateway': {}, 'apis': {}}, transport,
                     deploy=lambda *args: {}, refresh=lambda *args: None, publish=lambda *args: {},
                     speech_waf=mock.Mock(side_effect=ValueError('speech WAF failed')),
-                    schema_wait=lambda *args: None, readiness_wait=lambda *args: None,
+                    schema_wait=lambda *args: None, readiness_wait=lambda *args, **kwargs: None,
                     client_prepare=lambda *args, **kwargs: None,
                     progress=lambda *args, **kwargs: None)
 
@@ -620,7 +672,7 @@ class GatewayDeploymentTests(unittest.TestCase):
         with mock.patch.object(gateway.api_publication,'prepare_plan',return_value={}):
             result=deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
                 deploy=lambda *args:{},refresh=lambda *args:None,publish=lambda *args:events.append('apis') or {},document_waf=document,
-                schema_wait=lambda *args:None,readiness_wait=lambda *args:None,client_prepare=lambda *args,**kwargs:None,
+                schema_wait=lambda *args:None,readiness_wait=lambda *args,**kwargs:None,client_prepare=lambda *args,**kwargs:None,
                 data_waf=lambda *args,**kwargs:events.append('data-waf') or {},progress=lambda *args,**kwargs:None)
         self.assertEqual(events,['apis','document-waf','data-waf'])
         self.assertEqual(result['documentWaf']['paths'],['/tools/documents/v1/analyze'])
@@ -629,7 +681,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                 deploy_release(config,state,{'imageDigest':DIGEST,'deployApplication':False},{'gateway':{},'apis':{}},transport,
                     deploy=lambda *args:{},refresh=lambda *args:None,publish=lambda *args:{},
                     document_waf=mock.Mock(side_effect=ValueError('document WAF failed')),
-                    schema_wait=lambda *args:None,readiness_wait=lambda *args:None,client_prepare=lambda *args,**kwargs:None,
+                    schema_wait=lambda *args:None,readiness_wait=lambda *args,**kwargs:None,client_prepare=lambda *args,**kwargs:None,
                     progress=lambda *args,**kwargs:None)
 
     def test_offline_plan_includes_document_waf_without_writing_azure(self):

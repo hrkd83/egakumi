@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 CAPABILITIES_FILE = Path(__file__).resolve().parents[2] / "apps/foundry/model-capabilities.json"
 LIMIT_KINDS = {"documented", "dynamic", "unsupported", "unverified"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
-MODEL_OPERATIONS = {"bodyModel", "statelessResponses", "textEmbeddings", "pathModel", "rerank"}
+MODEL_OPERATIONS = {"bodyModel", "textEmbeddings", "pathModel", "rerank"}
 
 
 def _identifier(value):
@@ -77,16 +77,6 @@ def load_model_capabilities(path=CAPABILITIES_FILE):
     return value
 
 
-def codex_catalog_models() -> set[str]:
-    """Brokerが配布する候補を配備検査にだけ使い、APIMには転記しない。"""
-    path = CAPABILITIES_FILE.parents[1] / "credential-broker/credential_broker/codex_models.json"
-    models = json.loads(path.read_text(encoding="utf-8"))["models"]
-    names = [item["slug"] for item in models]
-    if not names or not all(map(_identifier, names)) or len(set(names)) != len(names):
-        raise ValueError("Invalid Codex catalog model identifiers")
-    return set(names)
-
-
 def apply_model_capabilities(definitions, capabilities=None, bindings=None, *, include_limits=True):
     """配備確認用の候補を展開する。モデル別の表示用上限はPortalにだけ渡す。"""
     capabilities = capabilities if capabilities is not None else load_model_capabilities()
@@ -101,6 +91,9 @@ def apply_model_capabilities(definitions, capabilities=None, bindings=None, *, i
         catalog = capabilities.get("operationModels", {}).get(api["name"], {})
         websocket = api.get("websocket", {})
         for operation, constraint in api.get("authorization", {}).get("operationConstraints", {}).items():
+            # Responses の対応状況は Foundry 側で決まり、操作の公開とは独立する。
+            if constraint.get("kind") == "statelessResponses":
+                continue
             entries = index.get((api["name"], operation), {})
             if "allowedModels" not in constraint and constraint.get("kind") in MODEL_OPERATIONS:
                 models = list(entries) or list(catalog.get(operation, []))

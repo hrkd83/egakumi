@@ -29,6 +29,7 @@ from deployment.helpers.portal_authentication import prepare_secret
 from deployment.helpers.portal_resources import resource_names
 from deployment.helpers.portal_image import source_bundle, build_image, reusable_image, read_build_receipt, model_catalog_availability
 from deployment.helpers.foundry_accounts import published_foundry_models
+from deployment.helpers import responses_catalog
 from deployment.helpers.foundry_receipt import publication_inventory, read_foundry_receipt
 from deployment.helpers.portal_gateway import configure_portal_callback_waf, require_appgw_backend_tls_ready
 from deployment.helpers.public_health_http import read_public_json
@@ -341,13 +342,15 @@ def deploy_release(config, values, template, transport, *, state=None,
     return {'backendTls': gateway_readiness, 'callbackWaf': callback_waf, 'dataWaf': data_waf}
 
 
-def main(argv=None, *, _locked_workspace=None):
+def main(argv=None, *, _locked_workspace=None, _responses=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--state-file', type=Path)
     parser.add_argument('--deployment-name', help='Completed infrastructure deployment at subscription scope, when using CI or no local state file')
     parser.add_argument('--image-digest', help='Use an already registered portal image instead of building it')
     parser.add_argument('--execute', action='store_true')
+    parser.add_argument('--allow-empty-responses', action='store_true',
+                        help='Responses 対応の配備が 0 件でも Portal に空の一覧を配布する')
     args = parser.parse_args(argv)
     config = load_configuration(args.config)
     workspace = local_paths(config, REPOSITORY)
@@ -356,7 +359,7 @@ def main(argv=None, *, _locked_workspace=None):
     if _locked_workspace is not None:
         if not args.execute or _locked_workspace != workspace:
             raise ValueError('The held release lock does not match the selected Portal environment')
-        return run_portal(args, config, workspace)
+        return run_portal(args, config, workspace, responses=_responses)
     if args.execute:
         with lock_environment(workspace):
             config = load_configuration(args.config)
@@ -367,7 +370,7 @@ def main(argv=None, *, _locked_workspace=None):
     return run_portal(args, config, workspace)
 
 
-def run_portal(args, config, workspace):
+def run_portal(args, config, workspace, *, responses=None):
     args.state_file = workspace.checked(args.state_file or workspace.state / 'latest.json')
     if args.deployment_name:
         result = run_json(['az', 'deployment', 'sub', 'show', '--name', args.deployment_name,
@@ -383,8 +386,14 @@ def run_portal(args, config, workspace):
     data, source_hash = (None, None) if args.image_digest else source_bundle()
     build_record = workspace.state / 'portal-build.json'
     transport = ArmTransport(config) if args.execute else None
+    with_catalog = responses_catalog.uses_responses(config)
     if transport is not None:
         require_appgw_backend_tls_ready(config, transport)
+        if with_catalog:
+            if responses is None:
+                responses = responses_catalog.read_models(config, state, transport,
+                                                           allow_empty=args.allow_empty_responses)
+            values['modelAvailability'] = responses_catalog.portal_catalog(values['modelAvailability'], responses)
     if not args.image_digest:
         values['imageDigest'] = reusable_image(config, state, source_hash, build_record, transport=transport)
     plan = {'status': 'planned', 'azureWrites': 0, 'azdUpRequired': False,
@@ -392,6 +401,7 @@ def run_portal(args, config, workspace):
         'imageBuild': values['imageDigest'] is None,
         'apiAuthenticationEnabled': bool(values['apiAuthentication'].get('scope')),
         'imageReuseVerificationPending': not args.execute and not args.image_digest,
+        'responsesCatalogPending': with_catalog and not args.execute,
         'steps': ['verify-core-database', 'verify-gateway-backend-tls', 'verify-portal-subnet', 'build-and-push-image', 'prepare-runtime-permissions', 'initialize-sql', 'configure-portal-auth-callback-waf', 'update-application', 'verify-expected-image-catalog-and-https-ingress', 'verify-public-health']}
     protected_json(workspace.state / 'portal-plan.json', {**plan, 'parameters': values, 'sourceSha256': source_hash})
     if not args.execute:

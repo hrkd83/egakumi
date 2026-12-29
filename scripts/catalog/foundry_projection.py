@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 
-from catalog.model_capabilities import codex_catalog_models
 from deployment.helpers.foundry_accounts import FOUNDRY_ACCOUNT_KEYS, model_account
 
 MODEL_MAPS = ("maxOutputTokensByModel", "outputTokenLimitKinds")
@@ -63,10 +62,6 @@ def _project_operations(api: dict, models_by_account: dict[str, set[str]]) -> bo
             _restrict_constraint(constraint, models)
         retained.add(name)
 
-    if "codex-models" in retained:
-        responses = constraints.get("responses-create", {})
-        if "responses-create" not in retained or not codex_catalog_models() <= set(responses.get("allowedModels", [])):
-            retained.remove("codex-models")
     if not any(constraints[name]["kind"] == "realtimeCreate" for name in retained):
         retained = {name for name in retained if constraints[name]["kind"] != "realtimeHangup"}
     if not retained:

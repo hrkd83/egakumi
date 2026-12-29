@@ -12,6 +12,7 @@ from deployment.helpers.credential_broker_lifecycle import broker_environment_id
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.credential_pools import broker_session_settings, logical_profiles, resource_names
 from deployment.helpers.paths import REPOSITORY
+from deployment.helpers.responses_catalog import BROKER_ENV
 from deployment.helpers.sql_migration import run_migration
 
 APP_API = "2025-01-01"
@@ -102,6 +103,11 @@ def prepare_broker_only_update(config, state, transport):
     # A full Gateway deployment installs the settings atomically. The image-only
     # maintenance entry must preserve the settings of an already upgraded Broker.
     expected.update(pii_env)
+    # イメージ単体の保守では配備済みの一覧をそのまま保持する。
+    catalog = env.get(BROKER_ENV, {}).get('value')
+    if not isinstance(catalog, str) or not catalog or env[BROKER_ENV].get('secretRef'):
+        raise ValueError('Deploy the Gateway catalog before a Broker-only update')
+    expected[BROKER_ENV] = catalog
     if any(env.get(key, {}).get('value') != value for key, value in expected.items()):
         raise ValueError('Broker-only update cannot change existing connection or session settings')
     secrets_rows = environment.get('secrets', [])
@@ -157,7 +163,7 @@ def prepare_broker_only_update(config, state, transport):
         'sqlServer': foundation['sqlServer'], 'database': foundation['databaseName'], 'profiles': profiles,
         'publicOrigin': expected['BROKER_PUBLIC_ORIGIN'], 'apimPrincipalId': foundation['apimPrincipalId'],
         'apimName': foundation['apimName'], 'brokerKeySecretUri': broker_uri, 'credentialOidcIdentity': oidc_identity,
-        'piiMasking': pii,
+        'piiMasking': pii, 'responsesCatalog': catalog,
         'minReplicas': scale['minReplicas'], 'maxReplicas': scale['maxReplicas'],
         'cpu': str(cpu), 'memory': memory, 'imageDigest': '',
         'deployApplication': False, 'schemaAction': 'observe-schema', **{key: session[key] for key in timing}}
@@ -323,6 +329,7 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
         expected_identities.add(oidc_identity['id'].lower())
     identities = deployed_app.get('identity', {}).get('userAssignedIdentities', {})
     expected_env = {**runtime_environment(graph_obo), **credential_oidc_identity.runtime_environment(oidc_identity)}
+    expected_env[BROKER_ENV] = values['responsesCatalog']
     actual_env = [row for row in deployed_containers[0].get('env', []) if row['name'] in expected_env]
     if ({key.lower() for key in identities} != expected_identities or len(actual_env) != len(expected_env)
             or any(row.get('secretRef') for row in actual_env)
@@ -359,7 +366,8 @@ def group_scope(config):
     return '/subscriptions/' + config['subscriptionId'] + '/resourceGroups/' + config['resourceGroupNames']['svc']
 
 
-def wait_for_application(config, transport, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900, progress=print):
+def wait_for_application(config, transport, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900, progress=print,
+                         expected_catalog=None, previous_revision=None):
     target = group_scope(config) + '/providers/Microsoft.App/containerApps/' + resource_names(config)['application']
     environment_id = broker_environment_id(config)
     deadline = monotonic() + timeout
@@ -370,11 +378,17 @@ def wait_for_application(config, transport, *, sleep=time.sleep, monotonic=time.
         if not uses_broker_environment(properties, environment_id):
             raise ValueError('Credential Broker readiness requires its dedicated environment')
         revision = properties.get('latestRevisionName')
-        if revision and properties.get('latestReadyRevisionName') == revision:
+        if revision and revision != previous_revision and properties.get('latestReadyRevisionName') == revision:
             ready = checked(transport, 'GET', target + '/revisions/' + revision + '?api-version=' + APP_API,
                             label='Read broker revision health').get('properties', {})
             if (ready.get('healthState') == 'Healthy' and ready.get('provisioningState') == 'Provisioned'
                     and ready.get('runningState') == 'Running'):
+                if expected_catalog is not None:
+                    for source in (properties, ready):
+                        containers = source.get('template', {}).get('containers', [])
+                        if len(containers) != 1 or [row.get('value') for row in containers[0].get('env', [])
+                                                    if row.get('name') == BROKER_ENV] != [expected_catalog]:
+                            raise ValueError('Broker revision catalog differs from the selected Foundry inventory')
                 return
         if properties.get('provisioningState') == 'Failed':
             raise ValueError('Credential broker application failed to provision')

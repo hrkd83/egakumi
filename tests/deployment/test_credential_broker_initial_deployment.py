@@ -273,6 +273,48 @@ class InitialDeploymentTests(unittest.TestCase):
         deploy.wait_for_application(config, Transport(), sleep=waits.append)
         self.assertEqual(waits, [10])
 
+    def test_sync_waits_for_patch_to_replace_the_previous_broker_revision(self):
+        config, _ = fixture()
+        def revision(name):
+            return ok({'properties': {'managedEnvironmentId': deploy.broker_environment_id(config),
+                                      'latestRevisionName': name, 'latestReadyRevisionName': name}})
+        transport = mock.Mock()
+        transport.request.side_effect = [
+            revision('broker--old'), revision('broker--new'),
+            ok({'properties': {'healthState': 'Healthy', 'provisioningState': 'Provisioned',
+                               'runningState': 'Running'}})]
+        waits = []
+        deploy.wait_for_application(config, transport, sleep=waits.append, previous_revision='broker--old')
+        self.assertEqual(waits, [10])
+        self.assertIn('/revisions/broker--new?', transport.request.call_args.args[1])
+
+    def test_readiness_checks_catalog_in_application_and_healthy_revision(self):
+        config, _ = fixture()
+        catalog = json.dumps({'schemaVersion': 1, 'models': [
+            {'name': 'synthetic-deployment', 'model': 'synthetic-base', 'version': '1'},
+        ]})
+        def template(values):
+            return {'containers': [{'env': [{'name': 'FOUNDRY_RESPONSES_CATALOG', 'value': value}
+                                            for value in values]}]}
+
+        for source in ('application', 'revision'):
+            for values in ([catalog], [], ['old-catalog'], [catalog, catalog]):
+                with self.subTest(source=source, entries=len(values), matches=values == [catalog]):
+                    app = {'managedEnvironmentId': deploy.broker_environment_id(config),
+                           'latestRevisionName': 'broker--new', 'latestReadyRevisionName': 'broker--new',
+                           'template': template(values if source == 'application' else [catalog])}
+                    revision = {'healthState': 'Healthy', 'provisioningState': 'Provisioned',
+                                'runningState': 'Running',
+                                'template': template(values if source == 'revision' else [catalog])}
+                    transport = mock.Mock()
+                    transport.request.side_effect = [ok({'properties': app}), ok({'properties': revision})]
+                    if values == [catalog]:
+                        deploy.wait_for_application(config, transport, expected_catalog=catalog)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'catalog differs'):
+                            deploy.wait_for_application(config, transport, expected_catalog=catalog)
+                    self.assertEqual([call.args[0] for call in transport.request.call_args_list], ['GET', 'GET'])
+
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'),
                          'Guest build execution requires Bash on POSIX')
     def test_guest_build_pipeline_and_failure_cleanup_with_stubbed_docker(self):

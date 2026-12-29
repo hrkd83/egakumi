@@ -47,14 +47,31 @@ const definitionSchema = z.object({
 type ModelApi = z.infer<typeof definitionSchema>;
 const catalog = z.object({ schemaVersion: z.literal(1), definitions: z.array(definitionSchema).min(1) }).parse(snapshot);
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+const responseDeploymentSchema = z.object({
+  name: identifier.max(160), model: identifier, version: z.string().trim().min(1),
+  maxOutputTokens: z.number().int().min(16).optional(),
+  contextWindow: z.number().int().positive().optional(),
+}).strict();
 const availabilitySchema = z.object({
   schemaVersion: z.literal(1), apis: z.record(identifier, z.record(identifier, z.array(identifier))),
+  responses: z.array(responseDeploymentSchema).optional(),
 }).strict();
 
+const encodedAvailability = process.env.PORTAL_MODEL_AVAILABILITY;
+const availability = encodedAvailability === undefined ? undefined : availabilitySchema.parse(JSON.parse(encodedAvailability));
+const responseNames = availability?.apis["openai-inference-v1"]?.["responses-create"] ?? [];
+const responseDeployments = new Map(availability?.responses?.map((entry) => [entry.name, entry]));
+// 配備名のみの旧形式も受け付けます。詳細がある場合は順序によらず配備名で一対一に照合します。
+if (new Set(responseNames).size !== responseNames.length || responseNames.some((name) => name.length > 160) ||
+    (availability?.responses && (responseDeployments.size !== availability.responses.length ||
+      responseDeployments.size !== responseNames.length || responseNames.some((name) => !responseDeployments.has(name))))) {
+  throw new Error("Responses deployment names are invalid or inconsistent");
+}
+
 /** 実配備で公開された操作とモデルだけを、共通イメージに含まれる公開契約から選びます。 */
-function availableDefinitions(encoded: string | undefined): ModelApi[] {
-  if (encoded === undefined) return catalog.definitions;
-  const { apis } = availabilitySchema.parse(JSON.parse(encoded));
+function availableDefinitions(): ModelApi[] {
+  if (!availability) return catalog.definitions;
+  const { apis } = availability;
   const selected: ModelApi[] = [];
   for (const definition of catalog.definitions) {
     const available = apis[definition.name];
@@ -65,6 +82,10 @@ function availableDefinitions(encoded: string | undefined): ModelApi[] {
     for (const { name } of operations) {
       const constraint = definition.authorization.operationConstraints[name];
       if (!constraint) throw new Error("Deployed model catalog operation constraint is missing");
+      if (constraint.kind === "statelessResponses") {
+        constraints[name] = constraint;
+        continue;
+      }
       const allowedModels = constraint.allowedModels?.filter((model) => available[name].includes(model));
       constraints[name] = { ...constraint, ...(allowedModels ? { allowedModels } : {}) };
     }
@@ -90,7 +111,7 @@ function availableDefinitions(encoded: string | undefined): ModelApi[] {
   return selected;
 }
 
-const definitions = availableDefinitions(process.env.PORTAL_MODEL_AVAILABILITY);
+const definitions = availableDefinitions();
 const capabilities = z.object({ schemaVersion: z.literal(1), entries: z.array(z.object({
   apiIds: z.array(z.string()), operationIds: z.array(z.string()), modelId: z.string(),
   maxOutputTokens: z.number().int().positive().nullable(), numericMaxOutputTokens: z.number().int().positive().optional(), supportsMaximumOutput: z.boolean().optional(),
@@ -118,6 +139,7 @@ function categoryFor(apiId: string, operationId: string): ModelCategoryId {
 
 /** API定義がモデル名として公開している値を集め、未解決の配備用変数は除きます。 */
 function operationModels(definition: z.infer<typeof definitionSchema>, operationId: string): string[] {
+  if (definition.name === "openai-inference-v1" && operationId === "responses-create") return [...responseNames];
   const constraint = definition.authorization.operationConstraints[operationId];
   const values = [
     ...(constraint?.allowedModels ?? []), ...(constraint?.model ? [constraint.model] : []),
@@ -171,8 +193,8 @@ function providerFor(model: string): { providerId: TextModelProviderId; provider
 }
 
 /**
- * テキスト生成モデルを、公開操作・能力表とPortalの送信仕様から作ります。
- * @remarks 両形式を使えるモデルは、同じ実モデル名のまま操作ごとに一覧へ含めます。
+ * Chatは能力表、ResponsesはFoundryの配備情報から、操作別の候補と出力上限を取得します。
+ * @remarks 配備名が基盤モデル名と異なる場合も、表示と送信には配備名を使います。
  * 選択時はモデル名とoperationIdの組合せで識別し、片方のAPIへ暗黙に置き換えません。
  */
 export function getTextGenerationModels(): TextGenerationModel[] {
@@ -184,18 +206,24 @@ export function getTextGenerationModels(): TextGenerationModel[] {
     const constraint = definition.authorization.operationConstraints[operationId];
     if (!operation) continue;
     if (!constraint) throw new Error("Text generation API definition is incomplete");
-    for (const id of constraint.allowedModels ?? []) {
+    const isResponses = operationId === "responses-create";
+    for (const id of operationModels(definition, operationId)) {
+      const deployment = isResponses ? responseDeployments.get(id) : undefined;
+      const baseModel = deployment?.model ?? id;
       const maxRequestBytes = constraint.maxRequestBytes;
-      const maxOutputTokens = outputLimitFor(constraint, id);
-      const outputTokenParameter = textOutputTokenParameter(operationId, id);
+      const maxOutputTokens = isResponses ? deployment?.maxOutputTokens ?? null : outputLimitFor(constraint, id);
+      const outputTokenLimitKind = isResponses
+        ? maxOutputTokens !== null ? "configured" : baseModel === "model-router" ? "dynamic" : "unverified"
+        : constraint.outputTokenLimitKinds?.[id] ?? "configured";
+      const outputTokenParameter = textOutputTokenParameter(operationId, baseModel);
       if (!maxRequestBytes || maxOutputTokens === undefined) {
         throw new Error("Text generation model settings are incomplete");
       }
       models.push({
-        id, label: id, ...providerFor(id), apiId: definition.name, operationId,
+        id, label: id, ...providerFor(baseModel), apiId: definition.name, operationId,
         path: `/${definition.path}${operation.urlTemplate}`,
-        maxRequestBytes, maxOutputTokens, minOutputTokens: operationId === "responses-create" ? 16 : 1,
-        outputTokenParameter, outputTokenLimitKind: constraint.outputTokenLimitKinds?.[id] ?? "configured",
+        maxRequestBytes, maxOutputTokens, minOutputTokens: isResponses ? 16 : 1,
+        outputTokenParameter, outputTokenLimitKind,
       });
     }
   }

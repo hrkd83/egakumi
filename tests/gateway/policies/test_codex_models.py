@@ -6,7 +6,6 @@ import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 
-from tests import REPOSITORY
 from tests.gateway.policies.test_inference_pii_masking import CONTEXT
 from tests.gateway.publication.test_api_protocols import bound_coverage
 from tests.support.arm_helpers import compiled_policy_value
@@ -105,8 +104,12 @@ class CodexModelsPolicyTests(unittest.TestCase):
         source = source.replace("__STATUS__", expression("gatewayAuditStatus"))
         source = source.replace("__OUTPUT__", single_expression(self.route.findtext("./return-response/set-body")))
         valid = {"client_version": ["0.178.0"]}
-        # Brokerの同梱定義を通して長い指示文や推論設定も欠落せず返ることを確かめる。
-        reply = (REPOSITORY / "apps/credential-broker/credential_broker/codex_models.json").read_text(encoding="utf-8")
+        # Foundry の配備名やクライアント用設定を、APIM が書き換えず返すことを確認する。
+        reply = json.dumps({"models": [{
+            "slug": "synthetic-deployment",
+            "base_instructions": "synthetic instructions\n" * 1024,
+            "supported_reasoning_levels": [{"effort": "medium", "description": "synthetic"}],
+        }]})
         base = {"query": valid, "method": "GET", "reply": reply, "status": 200}
         cases = [(200, base), (400, dict(base, method="POST"))]
         cases.extend((200, dict(base, reply=value)) for value in (

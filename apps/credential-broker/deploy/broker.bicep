@@ -10,6 +10,7 @@ param reconcileIdentity object
 param sqlServer string
 param database string
 param profiles object
+param responsesCatalog string
 param publicOrigin string
 param apimPrincipalId string
 param apimName string
@@ -57,7 +58,11 @@ var commonEnvironment = {
   BROKER_TRANSACTION_TTL_SECONDS: string(transactionLifetimeSeconds)
   BROKER_LOGIN_CALLS_PER_MINUTE: string(loginCallsPerMinute)
 }
-var runtimeEnvironment = union(commonEnvironment, { AZURE_CLIENT_ID: runtimeIdentity.clientId })
+var runtimeEnvironment = union(
+  commonEnvironment,
+  { AZURE_CLIENT_ID: runtimeIdentity.clientId },
+  { FOUNDRY_RESPONSES_CATALOG: responsesCatalog }
+)
 var piiEnvironment = {
   PII_COSMOS_ENDPOINT: piiMasking.cosmosEndpoint
   PII_COSMOS_DATABASE: piiMasking.database

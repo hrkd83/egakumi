@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { getTextGenerationModels } from "../lib/model-catalog.ts";
-import { handleSubscriptionTest } from "../lib/api-auth/subscription-test.ts";
+import { textAvailability, withModelAvailability } from "./helpers/deployed-model-catalog.ts";
 import { readSubscriptionTestResponse } from "../lib/api-auth/subscription-test-contract.ts";
 import type { SubscriptionGraphChallenge } from "../lib/api-auth/subscription-graph-gateway.ts";
+
+const { handleSubscriptionTest } = await withModelAvailability(textAvailability, () => import("../lib/api-auth/subscription-test.ts"));
 
 const portal = "https://portal.example.com";
 const gateway = "https://gateway.example.com";
@@ -21,15 +22,14 @@ const path = portal + "/api/api-auth/test-subscription";
 const post = (body: object) => new Request(path, { method: "POST", headers, body: JSON.stringify(body) });
 
 test("Responses uses a published model, a fixed message and only the configured subscription key", async () => {
-  const model = getTextGenerationModels().find((item) => item.operationId === "responses-create");
-  assert.ok(model);
+  const [model] = textAvailability.responses;
   let sent = 0;
   const response = await handleSubscriptionTest(post({ target: "responses" }), {
     ...dependencies,
     fetch: async (input) => {
       const request = new Request(input);
       sent++;
-      assert.equal(request.url, gateway + model.path);
+      assert.equal(request.url, gateway + "/models/openai/v1/responses");
       assert.equal(request.method, "POST");
       assert.equal(request.redirect, "error");
       assert.equal(request.cache, "no-store");
@@ -37,7 +37,8 @@ test("Responses uses a published model, a fixed message and only the configured 
       assert.equal(request.headers.get("x-fixture-key"), sampleKey);
       for (const name of ["api-key", "cookie", "authorization"]) assert.equal(request.headers.has(name), false);
       const body = await request.json();
-      assert.equal(body.model, model.id);
+      assert.equal(body.model, model.name);
+      assert.equal(body.max_output_tokens, 16);
       assert.equal(body.input, "Reply with OK.");
       assert.equal(body.store, false);
       assert.equal(body.stream, false);

@@ -12,7 +12,7 @@ egakumiのAIモデルとツールAPIのガイドを確認し、Microsoft Entra�
 
 モデル・ツールの詳細ページには「使い方ガイド」「API仕様」「試す」を用意しています。入力や選択に応じた要求例・組み込みコード例と、実APIの応答を確認できます。利用できるモデル・操作・入力上限は、配備したAPI定義と画面の案内に従います。
 
-Portalは[Foundryの能力表](../foundry/model-capabilities.json)と配備結果から掲載モデルと出力上限を取得します。公開パスと要求サイズは[GatewayのAPI定義](../api-gateway/apis/)に従います。画面・送信例・実行処理で使うテキスト出力項目、埋め込み次元、画像品質は[Portalの入力仕様](lib/model-request-options.ts)にまとめ、Portalイメージに同梱します。入力仕様だけを更新するときにAPIMの再配備は不要です。
+Responses の候補は [Foundry の実配備から同期](../../docs/operations/foundry.md#responsesの一覧を同期する)します。出力上限が不明なときは要求から `max_output_tokens` を省略します。Chat などの掲載候補には[Foundryの能力表](../foundry/model-capabilities.json)と配備結果を使います。公開パスと要求サイズは[GatewayのAPI定義](../api-gateway/apis/)に従います。画面・送信例・実行処理で使うテキスト出力項目、埋め込み次元、画像品質は[Portalの入力仕様](lib/model-request-options.ts)にまとめ、Portalイメージに同梱します。入力仕様だけを更新するときにAPIMの再配備は不要です。
 
 FLUX.2の画像生成では、flexとproで公開パスが異なります。PortalはFoundryの能力表にある `operationModels` から配備名と操作の組み合わせを取得し、コード例と「試す」で[同じ生成用パス](lib/image-routes.ts)を使います。画像編集は独立した操作としてカタログに掲載し、画像生成の選択肢には含めません。
 

@@ -104,7 +104,7 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 | DeepSeek・Mistral・Grok Chat | OpenAI Chat と同じ操作で配備名を指定 | Portal の出力項目は `max_tokens`。出力指定の適否は提供元が判定 |
 | Model Router | 本文のモデル名からRouter配備を呼ぶ | 振り分け先で変わるため、固定最大値を設定せず自動値 |
 | Responses | `model` をそのまま転送。共有資源を扱うツールと参照を検査。`store=false`を設定し、指定時は`conversation=null`と`background=false`に変更 | Portal の出力項目は `max_output_tokens`。クライアントが会話入力を送る |
-| Codex 用モデル一覧 | 認証と利用枠の確認後、クライアント版を内部 Broker に渡して [カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) を取得 | APIM は応答の構造と各 `slug` が空でない文字列であることを検査する。掲載名と件数は Broker が管理する。推論は行わない |
+| Codex 用モデル一覧 | 認証と利用枠の確認後、クライアント版を内部 Broker に渡して [カタログ](../../../apps/api-gateway/policies/snippets/request/codex-models/README.md) を取得 | Broker は同期済みの候補から配備名を `slug` として返す。APIM は応答の構造と各 `slug` が空でない文字列であることを検査し、空配列もそのまま返す。推論は行わない |
 | FLUX 2 flex／pro | [生成・編集の4操作](api-contracts.md#flux-2の生成編集) それぞれの `backendUrlTemplate` を使う | クライアントは公開操作と配備名を指定する。Portal の生成画面は1枚を指定し、提供元が受付件数を判定する |
 | GPT Image | 生成は `model` の必須・型の判定を提供元に委ねる。編集は URL の配備名を確認し、Azure 用 URI へ書き換える | 生成5モデル。Portal が件数・寸法・品質・形式の入力を検査する |
 | Embedding・Rerank | 本文サイズを確認し、本文をそのまま転送 | 埋め込みの入力形式と次元、Rerank の検索文・文書・任意の `top_n` の適否は提供元が判定。検索側のモデル・次元・版を合わせる |
@@ -119,7 +119,7 @@ Content-Type宣言の条件を満たさない要求は、共有HTTPテンプレ�
 
 標準 API と追加 API で、操作の制約を選ぶために本文の `model` を読み取る処理はない。本文サイズ検査、保存禁止、PII マスキング、監査は各操作の設定に従って実行する。監査では `operationId` で公開操作を、`targetModel` で要求に含まれた配備名を確認する。
 
-[モデル能力表](../../../apps/foundry/model-capabilities.json) は配備時の候補照合と Portal の出力上限表示に使う。出力トークン項目名、画像品質、埋め込み次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。APIM の実行設定と API 説明には、掲載候補の一覧やモデルごとの出力上限を含めない。
+[モデル能力表](../../../apps/foundry/model-capabilities.json) は Chat などの候補照合と Portal の出力上限表示に使う。Portal と Broker で使う Responses の候補は、[言語用 Foundry から同期](foundry-model-catalog.md#responsesの候補を同期する)する。出力上限を確認できない場合はその項目を省略する。出力トークン項目名、画像品質、埋め込み次元は [Portal の要求設定](../../../apps/portal/lib/model-request-options.ts) で管理する。APIM の実行設定と API 説明には、掲載候補の一覧やモデルごとの出力上限を含めない。
 
 Chat・Responses の要求では出力トークン項目を省略できる。指定された項目名と値の適否は提供元が判定する。Realtime WebRTC のセッション作成では `initialOutputTokens` と `maxOutputTokens` を実行設定に残す。標準の初期値は 512 で、初期値を省略した場合はモデル上限の 4,096 を使う。WebSocket 確立後や WebRTC の DataChannel は APIM ポリシーで検査しない。
 

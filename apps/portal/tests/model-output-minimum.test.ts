@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getTextGenerationModels } from "../lib/model-catalog.ts";
+import { loadDeployedCatalog, textAvailability } from "./helpers/deployed-model-catalog.ts";
 import { buildTextGenerationRequest, getTextGenerationRequestSchema } from "../lib/model-integration.ts";
 import { getMinimumTextOutputTokens, textGenerationExecutionSchema } from "../lib/model-request.ts";
 import { chatModel, responsesModel } from "./helpers/model-fixtures.ts";
@@ -19,8 +19,10 @@ test("Responsesの16未満を拒否し、Chatの1とモデル最大の既定値�
   assert.equal(buildTextGenerationRequest(responsesModel, { message: "Say OK", maxOutputTokens: responsesModel.maxOutputTokens, stream: false }).max_output_tokens, responsesModel.maxOutputTokens);
 });
 
-test("全公開Responsesモデルのフォームと部分スキーマが出力下限16を使う", () => {
-  for (const model of getTextGenerationModels()) {
+test("配備済みのResponsesモデルのフォームと部分スキーマが出力下限16を使う", async () => {
+  const models = (await loadDeployedCatalog(textAvailability)).getTextGenerationModels();
+  assert.equal(models.length, 2);
+  for (const model of models) {
     const minimum = model.operationId === "responses-create" ? 16 : 1;
     assert.equal(getMinimumTextOutputTokens(model), minimum);
     if (model.maxOutputTokens !== null) {

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
@@ -23,7 +24,8 @@ from credential_broker.codex_catalog import models_response
 
 
 CODEX = shutil.which("codex")
-MODEL = "gpt-6.3-astra"
+ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
+GENERIC = {"name": "synthetic-deployment", "model": "synthetic-base", "version": "1"}
 CATALOG_PATH = "/models/openai/v1/codex/models"
 
 
@@ -76,7 +78,16 @@ async def query_models(env):
 
 @unittest.skipUnless(CODEX, "Codex CLI がインストールされていません")
 class CatalogIntegrationTests(unittest.TestCase):
-    def test_only_astra_appears_in_model_picker(self):
+    def test_model_picker_follows_inventory_order_and_deployment_names(self):
+        self.check_model_picker([GENERIC, ASTRA], [GENERIC["name"], "GPT-6.3-Astra"])
+
+    def test_generic_deployment_can_be_the_only_candidate(self):
+        self.check_model_picker([GENERIC], [GENERIC["name"]])
+
+    def test_empty_inventory(self):
+        self.check_model_picker([], [])
+
+    def check_model_picker(self, deployments, labels):
         requests = []
 
         class CatalogHandler(BaseHTTPRequestHandler):
@@ -106,7 +117,9 @@ class CatalogIntegrationTests(unittest.TestCase):
             client_version = re.search(r"\d+\.\d+\.\d+", version).group()
             if tuple(map(int, client_version.split("."))) < (0, 177, 0):
                 self.skipTest("Codex CLI 0.177.0 以降で検証してください")
-            payload = json.dumps(models_response(client_version)).encode()
+            inventory = json.dumps({"schemaVersion": 1, "models": deployments})
+            with patch.dict(os.environ, {"FOUNDRY_RESPONSES_CATALOG": inventory}):
+                payload = json.dumps(models_response(client_version)).encode()
             # モデルの既定値を指定せず、カタログだけで候補が決まることを確認する。
             (home / "config.toml").write_text(
                 'model_provider = "example"\n'
@@ -134,14 +147,14 @@ class CatalogIntegrationTests(unittest.TestCase):
             self.assertEqual(request, (CATALOG_PATH, {"client_version": [client_version]}, True))
         for result in results:
             self.assertIsNone(result["nextCursor"])
-            self.assertEqual([m["model"] for m in result["data"]], [MODEL])
-            item = result["data"][0]
-            self.assertEqual(item["displayName"], "GPT-6.3-Astra")
-            self.assertFalse(item["hidden"])
-            self.assertTrue(item["isDefault"])
-            self.assertFalse(item.get("serviceTiers"))
-            self.assertFalse(item.get("additionalSpeedTiers"))
-            self.assertIsNone(item.get("defaultServiceTier"))
+            self.assertEqual([m["model"] for m in result["data"]], [entry["name"] for entry in deployments])
+            self.assertEqual([m["displayName"] for m in result["data"]], labels)
+            for index, item in enumerate(result["data"]):
+                self.assertFalse(item["hidden"])
+                self.assertEqual(item["isDefault"], index == 0)
+                self.assertFalse(item.get("serviceTiers"))
+                self.assertFalse(item.get("additionalSpeedTiers"))
+                self.assertIsNone(item.get("defaultServiceTier"))
 
 
 if __name__ == "__main__":

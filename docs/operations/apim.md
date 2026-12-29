@@ -28,13 +28,13 @@ HTTP操作は `operations[].queryObservation`、生成MCPは `mcp.queryObservati
 
 公開済みの `POST /models/openai/v1/chat/completions` と `POST /models/openai/v1/responses` では、本文の `model` に、操作の接続先である language 用 Foundry アカウントの配備名を指定します。APIM は操作 ID で制約を選び、配備名をそのまま転送します。例えば `gpt-6.3-astra` を使うには、その配備が接続先に存在し、使う操作に対応していることを確認します。Chat と Responses の対応はそれぞれ、合成の短い入力で応答を確かめます。
 
-この場合、新しい配備名を使うためだけに APIM を再配備する必要はありません。Portal に掲載する場合は、[モデル能力表](../../apps/foundry/model-capabilities.json) の `entries` に対象操作と配備名を記載し、検証済みの Foundry 配備記録を使って Portal を更新します。出力トークン項目名は [Portal の要求設定](../../apps/portal/lib/model-request-options.ts) で確認します。操作を新設する場合や本文上限・転送先を変える場合には、Gateway の公開設定も更新します。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補) · [モデル変更後に反映する範囲](foundry.md#モデル変更後に反映する範囲)
+配備名の追加だけで APIM を再配備する必要はありません。Responses は [Foundry の配備を同期](foundry.md#responsesの一覧を同期する)すると Portal と Codex の候補に反映されます。Chat の掲載候補は [モデル能力表](../../apps/foundry/model-capabilities.json) と配備記録を使います。操作を新設する場合や本文上限・転送先を変える場合には、Gateway の公開設定も更新します。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補) · [モデル変更後に反映する範囲](foundry.md#モデル変更後に反映する範囲)
 
 標準 API と追加 API の共通処理では、モデル名を別名から変換しません。従来の別名に依存する呼び出し元は、Foundry にある配備名を直接送るように変更します。操作ごとの本文上限、Responses の保存指定、対象操作の PII マスクは引き続き適用します。監査の `operationId` で操作を、`targetModel` で要求した配備名を確認します。 [監査識別情報](../reference/audit/audit-identification.md) · [Responsesのツールと保存指定](../reference/gateway/apim-policy-catalog.md#responsesのツールと保存指定) · [PIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
 ## Codexの掲載モデルを確認する
 
-Codex のモデル選択欄には [Broker の配布データ](../../apps/credential-broker/credential_broker/codex_models.json) を使います。現在の掲載対象は `gpt-6.3-astra` の1件です。Gateway 配備時に各 `slug` を Responses の候補と検証済みの配備記録に照らし、全件を提供できる場合に `GET /models/openai/v1/codex/models` を公開計画に含めます。APIM は要求ごとにモデル名や件数を固定値と照合しません。対応するクライアント版で [Codex 用カタログ](../../apps/api-gateway/policies/snippets/request/codex-models/README.md) の応答と選択欄を確認します。
+言語用 Foundry の配備で `provisioningState` が `Succeeded`、`capabilities.responses` が真の配備名を確認します。対応クライアントから認証付きで [Codex 用カタログ](../../apps/api-gateway/policies/snippets/request/codex-models/README.md) を取得し、各 `slug` がその配備名に一致することと、選択後の推論を確認します。対応していないクライアント版には空配列を返す場合があります。[Broker の動作設定](../../apps/credential-broker/README.md#codex-のモデルカタログ)がないモデルにも汎用のテキスト入力設定を使います。推論レベルやツールなどの追加機能は個別に確認します。
 
 ## HTTP API の操作設定を切り替える
 

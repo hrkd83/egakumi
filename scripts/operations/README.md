@@ -7,6 +7,7 @@
 | 入口 | 用途 | 計画時のAzure通信 |
 | --- | --- | --- |
 | `release.py` | `--component gateway/portal/all`で既存の個別配備を利用。単体は`--image-digest`で互換な旧版へ切戻し | なし |
+| `sync_responses_catalog.py` | [Foundry の Responses 候補](../../docs/operations/foundry.md#responsesの一覧を同期する)を Broker と Portal に同期 | 配備、バックエンド、両アプリの設定を読む |
 | `model.py` | config正本の一配備を`--name`と`--intent create/update`で選ぶ。容量はPATCH、版変更は追加の明示指定 | 現物を読んで比較する |
 | `certificate.py` | `--stage check/renew/sync`で証明書用Container Apps JobとAppGW・公開TLSを確認する。期限前の更新は`--stage renew --rotate` | 既定計画は通信なし。実際の確認にも`--execute`を使う |
 | `waf.py` | `--scope gateway/portal/all`で用途別のWAFを同期。既存Gatewayの[本文検査とSpeechの更新](../../docs/operations/platform-settings.md#gatewayのwafを更新する)は`--scope gateway`で`--manifest`を省略 | なし |

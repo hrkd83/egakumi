@@ -34,7 +34,7 @@ python -B scripts/deployment/deploy_portal.py --config "$env:DEPLOY_PARAMS_FILE"
 3. 認証コールバックのWAF設定、Portalサブネットから公開GatewayへのHTTPS許可、Key VaultとマネージドIDの設定を配備し、Portal本体をdigest指定のイメージへ更新します。
 4. Portalの正常なリビジョン、App GatewayのHTTPSバックエンドとプローブ、公開 `/api/health` を確認します。Container Appsの `/api/health/ready` はSQLを検査し、配備コマンドは公開 `/api/health/api-auth` でSQLと試用の暗号鍵を確認します。
 
-Portal のモデル一覧と試用画面には、Gateway と同じ Foundry の配備記録を使って選んだ API・操作・モデルが表示されます。表示と試用の候補を、第15章の Gateway の結果と照合してください。
+Portal の Responses は言語用 Foundry から実配備を取得します。ほかの操作は Gateway と同じ配備記録を使います。表示と試用の候補を、第15章の Gateway の結果と照合してください。配備の間に Responses の候補が変わった場合は [両アプリを同期](../operations/foundry.md#responsesの一覧を同期する)してください。
 
 途中で失敗した場合は、原因を修正し、同じ環境の入力でPortal配備を再試行します。強制終了や接続断で回収を確認できない場合は、承認済み経路を使うDBAが次のコマンドで一時ユーザーと残存Job実行を回収してください。 [途中失敗時の再開](../operations/deployment.md#アプリ配備の途中で失敗した場合)
 
