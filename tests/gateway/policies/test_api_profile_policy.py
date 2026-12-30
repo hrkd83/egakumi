@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+from tests.gateway.policies.test_pii_relay import assert_fixed_image_route
 from tests.support.arm_helpers import PolicyExpression, compiled_policy_value
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.powershell import PWSH
@@ -1985,8 +1986,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             path, target = expected[name]
             self.assertEqual(operation['urlTemplate'], path)
             actual = ET.fromstring(compiled_policy_value(template, parameters, index=index, resource_name='operationPolicies'))
-            self.assertEqual([node.tag for node in actual.find('inbound')], ['base', 'rewrite-uri'])
-            self.assertEqual(actual.find('inbound/rewrite-uri').attrib, {'template': target, 'copy-unmatched-params': 'false'})
+            assert_fixed_image_route(self, actual, target, generation=name.endswith('-generate'))
             for variant in ('flex', 'pro'):
                 with self.subTest(operation=name, requested=variant):
                     result = self.results['flux-' + name + '-' + variant]

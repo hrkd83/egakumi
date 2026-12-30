@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 from fastavro import reader
 
+from capture_request import read_request
 from index_archive import run
 from parallel_job import ParallelArchive, main, receipt_name, settings
 from request_history import RequestHistory
@@ -74,6 +75,18 @@ class ParallelArchiveTests(unittest.TestCase):
         self.assertEqual(self.job.index_blob(self.entry)["captureConfirmed"], 1)
         self.assertFalse(self.receipt()["requests"])
         self.assertFalse(self.store.manifests())
+
+    def test_responses_websocket_event_array_reassembles_and_stays_in_capture(self):
+        body = b'[{"type":"response.create","previous_response_id":"example","input":[]}]'
+        turn = {"connectionId": "c" * 32, "turnSequence": 1, "observedAt": self.created.isoformat()}
+        end = terminal(2, len(body)) | turn | {"operationId": "responses-ws"}
+        source = avro(chunk(1, body[10:]) | turn, end, chunk(0, body[:10]) | turn)
+        self.data[self.name] = source
+        self.assertEqual(self.job.index_blob(self.entry)["captureConfirmed"], 1)
+        self.assertFalse(self.receipt()["requests"])
+        self.assertFalse(self.store.manifests())
+        events = (json.loads(row["Body"]) for row in reader(io.BytesIO(self.data[self.name])))
+        self.assertEqual(read_request(events, AUDIT_ID), body)
 
     def test_unsupported_body_records_fallback(self):
         self.data[self.name] = avro(chunk(0, b"!" * len(BODY)), self.end)

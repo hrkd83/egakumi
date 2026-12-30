@@ -9,6 +9,7 @@
 | 共通基盤の設定 | [WAF・外向き通信・監視・容量](platform-settings.md)から対象を選び、変更後に現物と構築入力を合わせます |
 | Foundryのモデル | 標準候補の作成と増枠は[Foundryモデルの個別配備](../tips/foundry-model-deployment.md)。[手動の容量変更](foundry.md#容量だけを変更する)・[版の変更](foundry.md#版変更新規配備を明示する)は配備ごとに行う |
 | Gatewayのみ | `python3 -B scripts/operations/release.py --component gateway --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
+| PII 専用中継と Responses WebSocket | [段階的な切替](#pii-専用中継と-responses-websocket-を切り替える)に従い、初期鍵、専用 ACA、REST 接続、WebSocket 接続を順に確認して反映 |
 | Portalのみ | `python3 -B scripts/operations/release.py --component portal --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | 両アプリを順に更新 | `python3 -B scripts/operations/release.py --component all --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`でGateway→Portalを実行 |
 
@@ -29,6 +30,30 @@ Gatewayは、採用時のBrokerイメージ作成・DB／CM配備・SQL初期化
 構築入力へ戻す基盤変更は、NSG・UDR・APIMホストと証明書・外向き許可の現在値を確認し、次回配備の入力に反映してください。企業ネットワーク変更時は[ハブ接続手順](../tips/hub-spoke.md)も確認します。変更後の公開API実行・Portalログイン・本人接続・ログ到達は [動作テスト](../testing/integration-tests.md)で別途確認します。Gatewayの`status: deployed`は業務APIの`runtimeVerified`を合格へ変更するものではありません。
 
 API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認してください。
+
+## PII 専用中継と Responses WebSocket を切り替える
+
+[第15章の個別配備](../setup/15-deploy-gateway.md#pii-relay)と[個別配備 CLI](../../apps/pii-relay/deploy/README.md)に従います。専用中継、Gateway、カタログ同期のコマンドは `--execute` なしで計画を確認し、同じ引数に `--execute` を付けて反映します。
+
+以下は対象の REST 操作に専用中継を初めて導入する手順です。新規構築では手順 2 を、HTTP/SSE だけで利用する場合は手順 5〜7 を省略します。導入済み環境の更新や中断後の再開では、現在の設定を維持して必要な段階から進めます。
+
+| 順序 | 操作と次へ進む条件 |
+| --- | --- |
+| 1. 基盤 | [専用サブネット](../reference/configuration/parameters.md)を用意し、`gateway.piiRelayEnabled=false` で基盤を配備します。WebSocket を採用する場合は内部パスの競合がないことを確認し、この時点で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。 |
+| 2. 公開済みの業務 API への初導入のみ | 第15章の手順 4 を従来の REST 経路のまま実行し、共通認証と両経路に対応する画像生成操作を先に更新します。手順 5 で本人接続を試験します。 |
+| 3. 専用中継 | Foundry の配備後、`gateway.piiRelayEnabled=false` のまま第15章の手順 6-1 に進みます。`--stage keys` で不足する鍵を初回作成し、`--stage app` で専用 ACA を配備します。`--stage rest` で APIM の名前付きの値と内部バックエンドを準備し、TLS と Key Vault 参照を確認します。 |
+| 4. REST の公開と確認 | `gateway.piiRelayEnabled=true` にします。新規構築では第15章の手順 4 で Gateway を 1 回配備し、手順 5 で本人接続を試験します。公開済みの環境では手順 6-2 で手順 4 を再実行します。どちらも手順 6-2 でマスキング、許可された検査の省略、検査失敗時の送信停止と SSE の逐次転送を確認します。 |
+| 5. WebSocket | 社員向けの明示的なトークン上限がある場合は HTTP/SSE を維持します。開通する場合は両設定を有効にし、`--stage websocket` を実行します。接続先を閉じた状態で認証、Product 所属、PII と監査の稼働版を照合し、最後に APIM で開通します。既に開通している場合は照合のみ行います。 |
+| 6. 実通信 | 実経路で HTTP 101、差分送信、切断後の文脈再送、PII 検査、本文監査を[受入条件](../reference/architecture/responses-websocket-and-pii.md#4-配置容量受入条件)に照らして確認します。 |
+| 7. カタログ | 受入後、Portal 本体と Broker が稼働していることを確認し、[Responses の一覧を同期](foundry.md#responsesの一覧を同期する)します。新規構築では第16章で Portal 本体を配備してから同期します。Codex 向けの `prefer_websockets` とクライアント側の接続設定を確認します。 |
+
+**中断時の復旧**では、実行中の配備がないことを独立した管理経路で確認します。初期鍵は[作成時の世代の照合](../../apps/pii-relay/deploy/README.md#初回の鍵の作成と中断時の扱い)に従います。REST は API 単位で転送先と URI をまとめて変更します。更新途中で停止した場合は対象ごとの転送経路を確認し、同じ設定での再実行で未反映分を適用します。複数の API 全体が同時に切り替わる保証はありません。
+
+**権限の縮小と切り戻し**では、WebSocket API が配備済みなら `--stage websocket-stop` で新規接続を先に停止します。停止後に Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。既存接続の終了と HTTP/SSE の動作を確認します。開通と停止は専用 API の ETag を照合し、接続先だけを変更します。更新競合や応答消失時は稼働中の接続先を読み戻してから再計画します。監査中継の転送準備を維持すれば、再開に `azd up` は不要です。
+
+通常の Gateway 更新では、専用 API `core-responses-ws` と本人認証用の専用 Product `core-responses-relay-users` の関連付けを自動で削除しません。HTTP 側の公開範囲を縮小するときは、専用 Product と購読用の `released-apis` についても所有と対象を確認し、不要になった専用 API の関連付けだけを別途解除します。
+
+再開時は手順 5 の計画で、HTTP 側の公開範囲、専用 API の Product 所属、`onHandshake` の許可設定を照合します。以前の許可設定が残るなどの不一致で停止した場合は、受付を停止したまま対象の関連付けとポリシーを確認し、整合を取ってから再計画します。REST も元に戻す場合は、従来の Broker の機能と権限を確認してから `gateway.piiRelayEnabled=false` で Gateway を更新します。
 
 ## 稼働中の Credential Broker で CM の実装だけを更新する
 

@@ -162,7 +162,7 @@ def update(ctx, args, progress=print):
     before, after, revision, source = evidence
     progress('current-workload')
     ids = _targets(ctx.config)
-    plan = prepare_broker_only_update(ctx.config, ctx.state, ctx.transport)
+    plan = prepare_broker_only_update(ctx.config, ctx.state, ctx.transport, config_path=ctx.config_path)
     require(plan['sourceSha256'] == source)
     resources = _resources(plan, ids)
     settings = {k: _fingerprint(r) for k, r in resources.items()}
@@ -202,7 +202,7 @@ def update(ctx, args, progress=print):
         _change(ctx, role, rid, before, after, settings[role])
         ctx.record('broker-cm-update', {'stage': role, 'status': 'updated', 'sourceSha256': source})
     progress('verify-release')
-    deployed = prepare_broker_only_update(ctx.config, ctx.state, ctx.transport)
+    deployed = prepare_broker_only_update(ctx.config, ctx.state, ctx.transport, config_path=ctx.config_path)
     require(deployed['sourceSha256'] == source)
     ready = verify_workload(ctx.config, deployed, after, previous_revision=revision)
     require(settings == {k: _fingerprint(r) for k, r in _resources(deployed, ids).items()})

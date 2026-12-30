@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CATALOG_DIRECTORY = ROOT / 'infra/modules/network/nsg'
 NSG_TYPE = 'Microsoft.Network/networkSecurityGroups'
 GROUPS = ('agw', 'apim', 'pep', 'management', 'portal', 'broker')
-SUFFIXES = {role: role for role in (*GROUPS, 'relay', 'index', 'build', 'acme')}
-ACA_ENVIRONMENT_SUFFIXES = {'portal': '', 'broker': '-broker', 'relay': '-audit', 'index': '-audit-index'}
+SUFFIXES = {role: role for role in (*GROUPS, 'relay', 'index', 'pii', 'build', 'acme')}
+ACA_ENVIRONMENT_SUFFIXES = {'portal': '', 'broker': '-broker', 'relay': '-audit', 'index': '-audit-index', 'pii': '-pii'}
 CA_VAULT_BINDINGS = frozenset({('ipSets', 'firewallRootVault'), ('ipSets', 'firewallIntermediateVault')})
 CA_ENDPOINT_BINDINGS = CA_VAULT_BINDINGS | {('ipSets', 'registry'), ('ipSets', 'certificateBlob')}
 _PAIRS = (('sourcePortRange', 'sourcePortRanges'), ('destinationPortRange', 'destinationPortRanges'),
@@ -52,18 +52,23 @@ def _active_groups(config):
     groups = GROUPS if 'broker' in subnet_prefixes else GROUPS[:-1]
     if 'relay' in subnet_prefixes:
         groups += ('relay', 'index')
+    if 'pii' in subnet_prefixes:
+        groups += ('pii',)
     if 'build' in subnet_prefixes:
         groups += ('build',)
     return groups
 
 
-def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, rdp=False, build=False):
+def _fixed_catalog(*, certificate=False, audit=False, firewall_ca=False, rdp=False, build=False, pii=False):
     groups = _catalog('core-rules.json')['groups']
     if not firewall_ca:
         del groups['pep']['rules']['allow-inspection-https-ingress']
     if not rdp:
         del groups['management']['rules']['allow-rdp-ingress']
     additions = []
+    if pii:
+        groups['pii'] = {'suffix': 'pii', 'rules': {}}
+        additions.append('pii-rules.json')
     if build:
         groups['build'] = {'suffix': 'build', 'rules': {}}
         additions.append('build-rules.json')
@@ -420,15 +425,30 @@ def _shared_pe_targets(service_prefix, stem):
     }
 
 
+def _pii_subnet_pending(parents):
+    """VNet 更新前に並行作成される、未関連付けの PII 用 NSG と静的規則だけを許容する。"""
+    parent = parents['pii']
+    if parent and any(parent['properties'].get(key) not in (None, []) for key in ('subnets', 'networkInterfaces')):
+        return False
+    groups = _catalog('pii-rules.json')['groups']
+    if any(_inventory(parents[key]).keys() & groups[key].keys() for key in ('apim', 'pep')):
+        return False
+    static = {name for name, rule in groups['pii'].items()
+              if rule['access'] == 'Allow'
+              and all(value.startswith(('subnet:', 'tag:')) for value in rule['source'] + rule['destination'])}
+    # 規則名だけで通さず、呼び出し元の verify_fixed_nsg_inventory で各値も照合する。
+    return _inventory(parent).keys() <= static
+
+
 def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=False, permit_pending_bindings=False,
                             _required_bindings=None):
     """Read and verify resource identities, subnet links, PE targets and all NIC IPs."""
     if type(permit_unassociated_portal) is not bool or type(permit_pending_bindings) is not bool:
         raise FixedNsgError('The internal NSG binding phase is invalid')
     nsg_groups = _active_groups(config)
-    allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'relay', 'management')}
+    allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'relay', 'pii', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
-                            ('foundry', 'piiLanguage', 'piiReceipts', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
+                            ('foundry', 'piiLanguage', 'piiCreative', 'piiReceipts', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
                              'certificateVault', 'certificateBlob', 'auditEventHub'))
     allowed_bindings |= CA_VAULT_BINDINGS
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
@@ -481,9 +501,9 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     parents = _parents(config, transport)
     found = {str(subnet.get('name', '')).casefold() for subnet in raw_subnets if isinstance(subnet, dict)}
     subnet_groups = tuple(key for key in nsg_groups
-        if not (permit_pending_bindings and key in ('broker', 'relay', 'index', 'build')
+        if not (permit_pending_bindings and key in ('broker', 'relay', 'index', 'pii', 'build')
                 and SUBNET_NAMES[key].casefold() not in found
-                and not _inventory(parents[key])))
+                and (_pii_subnet_pending(parents) if key == 'pii' else not _inventory(parents[key]))))
     if (len(certificate_subnets) > 1
             or len(raw_subnets) != len(subnet_groups) + 1 + len(certificate_subnets) + firewall_ca_present + bastion_present):
         raise FixedNsgError('The owned VNet subnet inventory differs')
@@ -516,9 +536,17 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if address_prefixes != [prefixes[key]]: raise FixedNsgError('The owned subnet CIDR differs')
         if key == 'pep' and p.get('privateEndpointNetworkPolicies') != 'NetworkSecurityGroupEnabled':
             raise FixedNsgError('The initial Private Endpoint subnet NSG enforcement policy differs')
-        if key in ('broker', 'relay', 'index', 'build') and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-' + SUFFIXES[key]).casefold():
+        if key == 'pii':
+            delegations = p.get('delegations')
+            if p.get('defaultOutboundAccess') is not False:
+                raise FixedNsgError('The PII subnet must disable default outbound access')
+            if (not isinstance(delegations, list) or len(delegations) != 1
+                    or not isinstance(delegations[0], dict) or not isinstance(delegations[0].get('properties'), dict)
+                    or delegations[0]['properties'].get('serviceName') != 'Microsoft.App/environments'):
+                raise FixedNsgError('The PII subnet must be delegated exclusively to Container Apps')
+        if key in ('broker', 'relay', 'index', 'pii', 'build') and _ref(p.get('routeTable')) != (nw + 'routeTables/rt-' + stem + '-' + SUFFIXES[key]).casefold():
             raise FixedNsgError('The dedicated ' + key.title() + ' subnet route table differs')
-        if key in ('relay', 'index', 'build') and not permit_pending_bindings:
+        if key in ('relay', 'index', 'pii', 'build') and not permit_pending_bindings:
             _verify_firewall_egress_path(config, transport, p, role=key)
         associated = _ref(p.get('networkSecurityGroup'))
         if key == 'firewall':
@@ -563,7 +591,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         if (not isinstance(configuration, dict) or configuration.get('internal') is not True
                 or str(configuration.get('infrastructureSubnetId', '')).casefold() != subnet_ids[key].casefold()):
             raise FixedNsgError('The owned ACA environment subnet differs')
-        if key in ('broker', 'relay', 'index') and environment['properties'].get('publicNetworkAccess') != 'Disabled':
+        if key in ('broker', 'relay', 'index', 'pii') and environment['properties'].get('publicNetworkAccess') != 'Disabled':
             raise FixedNsgError('The ' + key.title() + ' ACA environment does not have public access disabled')
         ips[key] = _address(environment['properties'].get('staticIp'), prefixes[key])
     if required('ips', 'management'):
@@ -628,6 +656,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
         archive_ips = [sets.pop(key, None) for key in archive_locations]
         if all(archive_ips):
             sets['auditFoundryBlob'] = sorted(ip for addresses in archive_ips for ip in addresses)
+    if 'pii' in subnet_groups and 'foundryCreative' in sets:
+        sets['piiCreative'] = sets['foundryCreative']
     if LANGUAGE_ACCOUNT_KEY in sets:
         sets['piiLanguage'] = sets[LANGUAGE_ACCOUNT_KEY]
         if all(key in sets for key in AI_ACCOUNT_SUFFIXES):
@@ -649,7 +679,8 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
         is_ai_account = key in AI_ACCOUNT_SUFFIXES
         binding = 'foundry' if is_ai_account else 'auditFoundryBlob' if key in archive_locations else key
         if not (required('ipSets', binding)
-                or key == LANGUAGE_ACCOUNT_KEY and required('ipSets', 'piiLanguage')):
+                or key == LANGUAGE_ACCOUNT_KEY and required('ipSets', 'piiLanguage')
+                or key == 'foundryCreative' and required('ipSets', 'piiCreative')):
             continue
         pe_id = nw + 'privateEndpoints/pep-' + stem + '-' + suffix
         pending_other = key in archive_locations or key in ('auditPlatformBlob', 'certificateVault',
@@ -748,7 +779,7 @@ def _definition(rule, bindings):
 def verify_fixed_nsg_inventory(parents, bindings, *, require_complete=False):
     """Accept only exact current rule tuples; completion also requires every rule."""
     subnets = bindings['subnets']
-    fixed = _fixed_catalog(certificate='acme' in subnets, audit='relay' in subnets,
+    fixed = _fixed_catalog(certificate='acme' in subnets, audit='relay' in subnets, pii='pii' in subnets,
                            firewall_ca='inspection' in subnets,
                            rdp=bool(bindings.get('cidrs', {}).get('rdpSources')), build='build' in subnets)
     for group, parent in parents.items():
@@ -775,7 +806,7 @@ def verify_fixed_nsg_before_deployment(config, transport):
     parents = _parents(config, transport)
     groups, stem, prefixes = _scope(config)
     rdp_sources = _rdp_sources(config, prefixes)
-    fixed = _fixed_catalog(certificate='acme' in prefixes, audit='relay' in prefixes,
+    fixed = _fixed_catalog(certificate='acme' in prefixes, audit='relay' in prefixes, pii='pii' in prefixes,
                            firewall_ca='inspection' in prefixes, rdp=bool(rdp_sources), build='build' in prefixes)
     required_bindings = set()
     for group, parent in parents.items():

@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from operations import broker_cm_update as cm
+import broker_deployment as deploy
 from tests.deployment.test_broker_workload import (
     CONFIG, IMAGE, REVISION, _container, _fixture,
 )
@@ -16,6 +17,65 @@ from tests.deployment.test_broker_workload import (
 TARGET = IMAGE.split('@')[0] + '@sha256:' + 'b' * 64
 SOURCE = 'c' * 64
 NEXT = REVISION + '-next'
+
+
+class BrokerRouteTests(unittest.TestCase):
+    def test_enabled_preference_uses_selected_input_and_live_apim_collections(self):
+        from deployment.helpers import configuration, current_foundation, pii_platform, responses_catalog
+        from tests.deployment import test_pii_routing as routing
+        from tests.deployment.test_responses_catalog import audit_relay
+
+        arm = routing.CurrentRouting()
+        arm.setUp()
+        arm.config['publishApis'] = True
+        arm.config['apiDefinitions'][0].update(path='models/openai/v1', backendService='foundryOpenAi')
+        arm.socket(arm.publish())
+        relay = audit_relay(arm.config)
+        config = {**arm.config, 'apiDefinitions': []}
+        selected = Path('params.local.json')
+        env = {deploy.WEBSOCKET_ENV: {'value': 'true'}}
+
+        def read(method, path, headers=None):
+            self.assertEqual(method, 'GET')
+            if path.split('?')[0] == relay['id']:
+                return {'statusCode': 200, 'body': relay}
+            return arm.request(method, path, headers=headers)
+
+        transport = mock.Mock()
+        transport.request.side_effect = read
+        with (mock.patch.object(configuration, 'load_configuration_source', return_value=config) as load,
+              mock.patch.object(current_foundation, 'base_state'),
+              mock.patch.object(responses_catalog, 'resolve_websocket_source', return_value=arm.config),
+              mock.patch.object(pii_platform, 'verify_pii_platform', return_value=routing.PLATFORM)):
+            self.assertTrue(deploy._preserve_websocket_preference(config, env, transport, config_path=selected))
+            load.assert_called_once_with(selected)
+            self.assertIn(routing.WS + '/products', arm.requests)
+            self.assertIn(routing.PRODUCT + '/apis', arm.requests)
+            with mock.patch.dict(arm.entries, {routing.WS + '/products': []}):
+                with self.assertRaisesRegex(ValueError, 'Synchronize'):
+                    deploy._preserve_websocket_preference(config, env, transport, config_path=selected)
+
+    def test_image_update_never_enables_or_reinterprets_a_preference(self):
+        transport = mock.Mock()
+        with mock.patch.object(deploy, 'prefer_websockets') as verify:
+            self.assertFalse(deploy._preserve_websocket_preference({}, {}, transport, config_path=None))
+            for row in ({'value': 'false'}, {'value': 'true', 'secretRef': 'synthetic'}):
+                with self.assertRaisesRegex(ValueError, 'Synchronize'):
+                    deploy._preserve_websocket_preference({}, {deploy.WEBSOCKET_ENV: row}, transport, config_path=None)
+            verify.assert_not_called()
+
+    def test_broker_snapshots_still_require_resource_ids_and_both_readers_reject_writes(self):
+        transport = mock.Mock()
+        transport.request.return_value = {'statusCode': 200, 'body': {'value': []}}
+        snapshot = {}
+        broker = deploy._ReadOnly(transport, snapshot=snapshot)
+        for reader in (broker, deploy._ReadOnly(transport)):
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                reader.request('PUT', '/synthetic')
+        transport.request.assert_not_called()
+        with self.assertRaisesRegex(ValueError, 'requested resource'):
+            broker.request('GET', '/synthetic')
+        self.assertEqual(snapshot, {})
 
 
 class BrokerUpdateTests(unittest.TestCase):
@@ -41,7 +101,7 @@ class BrokerUpdateTests(unittest.TestCase):
         )
         self.checkpoint = mock.Mock(spec=Path)
         self.checkpoint.exists.return_value = False
-        self.ctx = mock.Mock(config=CONFIG, state={}, transport=object())
+        self.ctx = mock.Mock(config=CONFIG, config_path=Path('params.local.json'), state={}, transport=object())
         self.ctx.workspace.state = Path('synthetic-state')
         self.ctx.workspace.checked.return_value = self.checkpoint
         self.ctx.save_private.side_effect = self._save
@@ -57,7 +117,7 @@ class BrokerUpdateTests(unittest.TestCase):
         self.images = patch('_images')
         self.images.return_value = (IMAGE, TARGET, REVISION, SOURCE)
         self.prepare = patch('prepare_broker_only_update')
-        self.prepare.side_effect = lambda *_: deepcopy(self.plan)
+        self.prepare.side_effect = lambda *_, config_path: deepcopy(self.plan)
         self.wait = patch('wait_for_application')
         patch('check_private_permissions')
 
@@ -138,6 +198,8 @@ class BrokerUpdateTests(unittest.TestCase):
 
     def test_only_three_image_patches_then_reject_duplicate(self):
         self.assertEqual(self._update(), 'ready')
+        expected = mock.call(self.ctx.config, self.ctx.state, self.ctx.transport, config_path=self.ctx.config_path)
+        self.assertEqual(self.prepare.call_args_list, [expected, expected])
         self.assertEqual(self.patches, self.ids)
         self.wait.assert_called_once()
         receipt = self.ctx.record.call_args.args[1]
@@ -165,7 +227,7 @@ class BrokerUpdateTests(unittest.TestCase):
         self.assertFalse(self.patches)
 
     def test_final_read_detects_later_changes_to_an_updated_job(self):
-        def prepare(*_):
+        def prepare(*_, config_path):
             if self.patches:
                 self.live[self.ids[0]]['tags'] = {'changed': 'yes'}
             return deepcopy(self.plan)

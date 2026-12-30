@@ -48,20 +48,39 @@ with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
     for item in members:
         if not item.isfile() or not 0 < item.size <= 512 * 1024:
             raise SystemExit(1)
-        target = folder / 'source' / item.name
+        relative = pathlib.PurePosixPath(item.name)
+        if relative.is_absolute() or '..' in relative.parts or relative.as_posix() != item.name:
+            raise SystemExit(1)
+        target = folder / 'source' / relative
+        target.parent.mkdir(exist_ok=True, mode=0o700)
         target.write_bytes(archive.extractfile(item).read())
 PY
 # Ubuntuの署名付きパッケージを利用。既存Dockerの設定・資格情報は変更しない。
 stage=docker-install
+packages=()
 if ! command -v docker >/dev/null 2>&1; then
+    packages+=(docker.io)
+fi
+if [ '__IMAGE_REPOSITORY__' = pii-relay ] && ! docker buildx version >/dev/null 2>&1; then
+    packages+=(docker-buildx)
+fi
+if (( ${#packages[@]} )); then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update >"$work/install.log" 2>&1
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends docker.io >>"$work/install.log" 2>&1
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "${packages[@]}" >>"$work/install.log" 2>&1
 fi
 systemctl start docker >"$work/docker-start.log" 2>&1
 docker info >"$work/docker-info.log" 2>&1
 stage=image-build
 # hostネットワークで既存のVM→Firewall経路を使う。Dockerのiptables設定は変更しない。
-DOCKER_BUILDKIT=0 docker build --pull --platform linux/amd64 --network host --tag "$image" "$work/source" >"$work/build.log" 2>&1
+export DOCKER_BUILDKIT=0
+options=()
+if [ '__IMAGE_REPOSITORY__' = pii-relay ]; then
+    # VM の標準 CA バンドルを依存取得時だけマウントし、context・レイヤーに含めない。
+    export DOCKER_BUILDKIT=1
+    test -s /etc/ssl/certs/ca-certificates.crt
+    options+=(--secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt)
+fi
+docker build --pull --platform linux/amd64 --network host "${options[@]}" --tag "$image" "$work/source" >"$work/build.log" 2>&1
 stage=image-startup-check
 __STARTUP_CHECK__
 stage=image-id

@@ -1,0 +1,8 @@
+<set-header name="X-Core-Pii-Key" exists-action="delete" />
+<set-header name="X-Core-Pii-Caller" exists-action="delete" />
+<set-header name="X-Core-Pii-Mask" exists-action="delete" />
+<set-header name="X-Core-Pii-Expires" exists-action="delete" />
+<set-variable id="core-pii-masking-control" name="gatewayPiiMaskStatus" value="@{
+      __PII_RELAY_CONTROL_CSHARP__
+    }" />
+<set-header name="X-PII-Masking" exists-action="delete" />

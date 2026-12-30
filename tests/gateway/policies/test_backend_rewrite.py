@@ -7,7 +7,8 @@ import json
 import unittest
 import xml.etree.ElementTree as ET
 
-from tests.support.arm_helpers import compiled_policy_value
+from tests.gateway.policies.test_pii_relay import assert_fixed_image_route
+from tests.support.arm_helpers import PolicyExpression, compiled_policy_value
 from tests.support.bicep_helpers import compile_bicep
 from tests import REPOSITORY
 
@@ -21,6 +22,13 @@ class BackendRewriteDeploymentTests(unittest.TestCase):
     def setUpClass(cls):
         cls.template = compile_bicep('apps/api-gateway/api-publication.bicep')
 
+    def test_path_model_string_literal_preserves_escaping_and_empty_input(self):
+        reader = PolicyExpression("[__bicep.csharpStringLiteral(parameters('text'))]", self.template['variables'],
+                                  functions=self.template['functions'])
+        for text in ('', '"', 'a\\b', 'first\nsecond', '[]', '経路'):
+            with self.subTest(text=text):
+                self.assertEqual(json.loads(reader.evaluate({'text': text})), text)
+
     def test_compiled_operation_policy_keeps_auth_and_fixed_query_contract(self):
         definition = CORE / 'apps/api-gateway/apis/blackforest-images-v1.json'
         api = json.loads(definition.read_text(encoding='utf-8'))
@@ -29,10 +37,8 @@ class BackendRewriteDeploymentTests(unittest.TestCase):
             with self.subTest(operation=operation['name']):
                 xml = compiled_policy_value(self.template, {'apiDefinitions': [api]}, index=index, resource_name='operationPolicies')
                 policy = ET.fromstring(xml)
-                inbound = list(policy.find('inbound'))
-                self.assertEqual([node.tag for node in inbound], ['base', 'rewrite-uri'])
-                self.assertEqual(inbound[1].attrib, {
-                    'template': operation['backendUrlTemplate'], 'copy-unmatched-params': 'false'})
+                assert_fixed_image_route(self, policy, operation['backendUrlTemplate'],
+                                         generation=operation['name'].endswith('-generate'))
                 for section in ('outbound', 'backend', 'on-error'):
                     self.assertEqual([node.tag for node in policy.find(section)], ['base'])
 

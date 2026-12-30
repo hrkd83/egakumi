@@ -22,8 +22,11 @@ class BuildWorkerTests(unittest.TestCase):
                                            create_key=lambda _: 'synthetic-public-key', **kwargs)
 
     def test_each_build_has_its_own_repository_and_observes_isolation_before_grant(self):
+        repositories = {'certificate-jobs', 'credential-broker', 'portal',
+                        'gateway-audit-relay', 'gateway-audit-index', 'pii-relay'}
+        self.assertEqual(build_worker.PURPOSES - {build_worker.RECEIPT}, repositories)
         ids = set()
-        for repository in sorted(build_worker.PURPOSES - {build_worker.RECEIPT}):
+        for repository in sorted(repositories):
             with self.subTest(repository=repository), self.worker(repository) as worker:
                 ids.add(worker.vm_id)
                 self.assertEqual(worker.name, f"vm-{self.config['resourceStem']}-build-{worker.attempt[:16]}")
@@ -66,7 +69,7 @@ class BuildWorkerTests(unittest.TestCase):
             calls = [(method, path.split('?', 1)[0]) for method, path, _ in self.transport.calls]
             self.assertLess(calls.index(('DELETE', worker.role_id)), calls.index(('DELETE', worker.vm_id)))
             self.assertLess(calls.index(('DELETE', worker.vm_id)), calls.index(('DELETE', worker.identity_id)))
-        self.assertEqual(len(ids), 5)
+        self.assertEqual(len(ids), len(repositories))
 
     def test_receipt_role_can_read_only_one_blob_during_the_worker_window(self):
         with self.worker(build_worker.RECEIPT, blob_attempt='a' * 32) as worker:

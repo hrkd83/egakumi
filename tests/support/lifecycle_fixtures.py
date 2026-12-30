@@ -240,6 +240,9 @@ class LifecycleFixture:
         if "relay" in config["network"]["subnetPrefixes"]:
             nsg_suffixes.extend(("relay", "index"))
             route_suffixes.extend(("relay", "index"))
+        if "pii" in config["network"]["subnetPrefixes"]:
+            nsg_suffixes.append("pii")
+            route_suffixes.append("pii")
         if "build" in config["network"]["subnetPrefixes"]:
             nsg_suffixes.append("build")
             route_suffixes.append("build")

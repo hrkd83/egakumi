@@ -70,7 +70,7 @@ class ApiPublicationPrerequisiteTests(unittest.TestCase):
         # value/modeという実際のARMプロパティまで検査し、name等の誤ったキーも検出する。
         expected_header_masking = (
             "[map(createArray(parameters('subscriptionKeyHeader'), 'Authorization', 'Cookie', "
-            "'X-Core-Broker-Key', 'X-Core-Connection-Session', 'X-Core-Connection-Poll', 'X-Core-Connection-Update', 'X-Core-Connection-Update-Id'), "
+            "'X-Core-Broker-Key', 'X-Core-Pii-Key', 'X-Core-Pii-Caller', 'X-Core-Connection-Session', 'X-Core-Connection-Poll', 'X-Core-Connection-Update', 'X-Core-Connection-Update-Id'), "
             "lambda('name', createObject('value', lambdaVariables('name'), 'mode', 'Mask')))]"
         )
         expected_query_masking = (

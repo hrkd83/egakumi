@@ -12,32 +12,51 @@ from deployment.helpers.credential_broker_lifecycle import broker_environment_id
 from deployment.helpers import credential_oidc_identity
 from deployment.helpers.credential_pools import broker_session_settings, logical_profiles, resource_names
 from deployment.helpers.paths import REPOSITORY
-from deployment.helpers.responses_catalog import BROKER_ENV
+from deployment.helpers.responses_catalog import BROKER_ENV, WEBSOCKET_ENV, prefer_websockets
 from deployment.helpers.sql_migration import run_migration
 
 APP_API = "2025-01-01"
 BROKER_MODULE = REPOSITORY / 'apps/credential-broker/deploy/broker.bicep'
 
 
-def prepare_broker_only_update(config, state, transport):
-    """現在の設定と実資源を照合し、Broker・SQLジョブだけの更新入力を作ります。"""
-    # Gateway全体の配備と同じ基盤照合を再利用します。実行時importで循環を避けます。
-    from deployment.deploy_gateway import foundation_inputs, verify_foundation
-    from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
-    snapshot = {}
-    class ReadOnly:
-        def request(self, method, path, body=None, headers=None):
-            if method != 'GET' or body is not None:
-                raise ValueError('Broker preparation must remain read-only')
-            response = transport.request(method, path, headers=headers)
+class _ReadOnly:
+    """Broker のバックアップ対象だけをリソース ID で照合し、経路確認も GET に限定する。"""
+
+    def __init__(self, transport, *, snapshot=None):
+        self.transport = transport
+        self.snapshot = snapshot
+
+    def request(self, method, path, body=None, headers=None):
+        if method != 'GET' or body is not None:
+            raise ValueError('Broker preparation must remain read-only')
+        response = self.transport.request(method, path, headers=headers)
+        if self.snapshot is not None:
             target = path.split('?', 1)[0]
             if response.get('statusCode') == 200 and not target.endswith('/revisions'):
                 found = response.get('body', {}).get('id')
                 if not isinstance(found, str) or found.lower() != target.lower():
                     raise ValueError('Existing Broker foundation response differs from the requested resource')
-            snapshot[path] = copy.deepcopy(response)
-            return response
-    reader = ReadOnly()
+            self.snapshot[path] = copy.deepcopy(response)
+        return response
+
+
+def _preserve_websocket_preference(config, env, transport, *, config_path):
+    if WEBSOCKET_ENV not in env:
+        return False
+    # APIM の関連一覧などには単一のリソース ID がない。経路専用の照合を通し、バックアップに含めない。
+    if (env[WEBSOCKET_ENV].get('secretRef') or env[WEBSOCKET_ENV].get('value') != 'true'
+            or not prefer_websockets(config, _ReadOnly(transport), config_path=config_path)):
+        raise ValueError('Synchronize the Responses catalog before preserving its WebSocket preference')
+    return True
+
+
+def prepare_broker_only_update(config, state, transport, *, config_path=None):
+    """現在の設定と実資源を照合し、Broker・SQLジョブだけの更新入力を作ります。"""
+    # Gateway全体の配備と同じ基盤照合を再利用します。実行時importで循環を避けます。
+    from deployment.deploy_gateway import foundation_inputs, verify_foundation
+    from deployment.helpers.gateway_obo_identity import deployment_settings, runtime_environment
+    snapshot = {}
+    reader = _ReadOnly(transport, snapshot=snapshot)
     foundation = foundation_inputs(config, state)
     verify_foundation(config, foundation, reader)
     names, scope = resource_names(config), group_scope(config)
@@ -108,6 +127,9 @@ def prepare_broker_only_update(config, state, transport):
     if not isinstance(catalog, str) or not catalog or env[BROKER_ENV].get('secretRef'):
         raise ValueError('Deploy the Gateway catalog before a Broker-only update')
     expected[BROKER_ENV] = catalog
+    websocket = _preserve_websocket_preference(config, env, transport, config_path=config_path)
+    if websocket:
+        expected[WEBSOCKET_ENV] = 'true'
     if any(env.get(key, {}).get('value') != value for key, value in expected.items()):
         raise ValueError('Broker-only update cannot change existing connection or session settings')
     secrets_rows = environment.get('secrets', [])
@@ -163,7 +185,7 @@ def prepare_broker_only_update(config, state, transport):
         'sqlServer': foundation['sqlServer'], 'database': foundation['databaseName'], 'profiles': profiles,
         'publicOrigin': expected['BROKER_PUBLIC_ORIGIN'], 'apimPrincipalId': foundation['apimPrincipalId'],
         'apimName': foundation['apimName'], 'brokerKeySecretUri': broker_uri, 'credentialOidcIdentity': oidc_identity,
-        'piiMasking': pii, 'responsesCatalog': catalog,
+        'piiMasking': pii, 'responsesCatalog': catalog, 'responsesWebSocketEnabled': websocket,
         'minReplicas': scale['minReplicas'], 'maxReplicas': scale['maxReplicas'],
         'cpu': str(cpu), 'memory': memory, 'imageDigest': '',
         'deployApplication': False, 'schemaAction': 'observe-schema', **{key: session[key] for key in timing}}
@@ -249,14 +271,15 @@ def _broker_plan_matches(current, prepared):
 
 
 def execute_broker_only_update(config, state, plan, template, transport, image_digest, *, backup, record,
-                              read_schema_observation, sleep=time.sleep, timeout=1800, sql_migrate=run_migration):
+                              read_schema_observation, sleep=time.sleep, timeout=1800, sql_migrate=run_migration,
+                              config_path=None):
     """SQL観測→移行→対応版Brokerを配備し、APIMやCM・Portalには書き込みません。"""
     _validate_broker_only_template(template)
     if not all(callable(value) for value in (backup, record, read_schema_observation)):
         raise ValueError('Broker-only update requires protected backup, checkpoints and schema observation')
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', image_digest):
         raise ValueError('Broker-only update requires the current immutable image digest')
-    if not _broker_plan_matches(prepare_broker_only_update(config, state, transport), plan):
+    if not _broker_plan_matches(prepare_broker_only_update(config, state, transport, config_path=config_path), plan):
         raise ValueError('Existing Broker resources or current source changed after preparation')
     backup(copy.deepcopy(plan))
     values = copy.deepcopy(plan['parameters'])
@@ -312,7 +335,8 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
     if _broker_response_for_comparison(current_app) != _broker_response_for_comparison(plan['snapshot'].get(app_path)):
         raise ValueError('Existing Broker application changed during schema migration; application update stopped')
     deploy()
-    wait_for_application(config, transport, sleep=sleep, timeout=max(1, deadline - time.monotonic()))
+    wait_for_application(config, transport, sleep=sleep, timeout=max(1, deadline - time.monotonic()),
+                         expected_catalog=values['responsesCatalog'], expected_websocket=values['responsesWebSocketEnabled'])
     deployed_app = checked(transport, 'GET', app_path, label='Verify current Broker image after readiness')
     deployed_containers = deployed_app.get('properties', {}).get('template', {}).get('containers', [])
     expected_image = values['registryName'] + '.azurecr.io/credential-broker@' + image_digest
@@ -330,6 +354,8 @@ def execute_broker_only_update(config, state, plan, template, transport, image_d
     identities = deployed_app.get('identity', {}).get('userAssignedIdentities', {})
     expected_env = {**runtime_environment(graph_obo), **credential_oidc_identity.runtime_environment(oidc_identity)}
     expected_env[BROKER_ENV] = values['responsesCatalog']
+    if values.get('responsesWebSocketEnabled'):
+        expected_env[WEBSOCKET_ENV] = 'true'
     actual_env = [row for row in deployed_containers[0].get('env', []) if row['name'] in expected_env]
     if ({key.lower() for key in identities} != expected_identities or len(actual_env) != len(expected_env)
             or any(row.get('secretRef') for row in actual_env)
@@ -367,7 +393,7 @@ def group_scope(config):
 
 
 def wait_for_application(config, transport, *, sleep=time.sleep, monotonic=time.monotonic, timeout=900, progress=print,
-                         expected_catalog=None, previous_revision=None):
+                         expected_catalog=None, previous_revision=None, expected_websocket=False):
     target = group_scope(config) + '/providers/Microsoft.App/containerApps/' + resource_names(config)['application']
     environment_id = broker_environment_id(config)
     deadline = monotonic() + timeout
@@ -389,6 +415,10 @@ def wait_for_application(config, transport, *, sleep=time.sleep, monotonic=time.
                         if len(containers) != 1 or [row.get('value') for row in containers[0].get('env', [])
                                                     if row.get('name') == BROKER_ENV] != [expected_catalog]:
                             raise ValueError('Broker revision catalog differs from the selected Foundry inventory')
+                        preference = [row.get('value') if not row.get('secretRef') else None
+                                      for row in containers[0].get('env', []) if row.get('name') == WEBSOCKET_ENV]
+                        if preference != (['true'] if expected_websocket else []):
+                            raise ValueError('Broker revision WebSocket preference differs from the verified route')
                 return
         if properties.get('provisioningState') == 'Failed':
             raise ValueError('Credential broker application failed to provision')

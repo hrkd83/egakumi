@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 
-internal sealed class BodyObservation
+internal sealed class BodyObservation : IStreamObservation
 {
     private const int ChunkSize = 16 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -32,6 +32,7 @@ internal sealed class BodyObservation
     private bool initialized;
     private bool active;
     private bool finished;
+    private bool socketMessages;
 
     public BodyObservation(IAuditQueue queue, SemaphoreSlim slots, string auditId, string direction,
         string? traceId, string? contentType, string contentEncoding, long? requestLength, string? bodyExcluded,
@@ -88,6 +89,29 @@ internal sealed class BodyObservation
     {
         lock (sync)
             Finish(requestLength is null || requestLength == observed, "request_body_incomplete");
+    }
+
+    // A single producer per direction holds the connection's audit lock for these calls.
+    public void BeginSocketMessage()
+    {
+        var first = !socketMessages;
+        socketMessages = true;
+        Accept(first ? "["u8 : ","u8);
+    }
+
+    public string EndSocketMessage()
+    {
+        var type = sanitizer?.TakeEventType() ?? throw new FormatException("Incomplete audit event.");
+        if (position > 0 && (lastSentAt == 0 || Stopwatch.GetElapsedTime(lastSentAt) >= TimeSpan.FromSeconds(1)))
+            SendChunk();
+        return type;
+    }
+
+    public void FinishSocketMessages(bool complete, string reason)
+    {
+        if (socketMessages && complete)
+            Accept("]"u8);
+        Finish(complete, reason);
     }
 
     public void FinishWithoutBody()
@@ -153,7 +177,7 @@ internal sealed class BodyObservation
         }
         chunk = new byte[ChunkSize];
         encoder = Utf8.GetEncoder();
-        sanitizer = new BodySanitizer(textFormat, WriteText);
+        sanitizer = new BodySanitizer(textFormat, WriteText, socketMessages);
     }
 
     private static string? TextFormat(string mime, string? charset)

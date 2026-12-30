@@ -10,6 +10,7 @@ from .foundry_accounts import LANGUAGE_ACCOUNT_KEY, ai_account_ids
 
 ARM_VERSION = '2025-06-01'
 BROKER_ENV = 'FOUNDRY_RESPONSES_CATALOG'
+WEBSOCKET_ENV = 'RESPONSES_WEBSOCKET_ENABLED'
 PORTAL_ENV = 'PORTAL_MODEL_AVAILABILITY'
 API_NAME = 'openai-inference-v1'
 OPERATION = 'responses-create'
@@ -142,6 +143,93 @@ def read_models(config, state, transport, *, allow_empty=False):
     if not models and not allow_empty:
         raise ValueError('No Responses deployments found. Verify the source before clearing the catalog')
     return sorted(models, key=_catalog_order)
+
+
+def resolve_websocket_configuration(config, transport, config_path):
+    """基盤の空配列を、選択した入力と現在の Foundry から Gateway 公開時と同じ定義に展開する。"""
+    if config.get('publishApis') is not True:
+        raise ValueError('Responses WebSocket requires API publication')
+    if config.get('apiDefinitions'):
+        return config
+    if config.get('apiDefinitions') != [] or config_path is None:
+        raise ValueError('Resolve the selected API definitions before enabling Responses WebSocket')
+    from .configuration import load_configuration_source
+    from .current_foundation import base_state
+
+    return resolve_websocket_source(config, transport, load_configuration_source(config_path), base_state(config))
+
+
+def resolve_websocket_source(config, transport, source, state):
+    """認証情報を含む公開用の入力と今回取得した基盤を使う。過去の配備台帳には依存しない。"""
+    if config.get('publishApis') is not True or source.get('publishApis') is not True:
+        raise ValueError('Responses WebSocket requires API publication')
+    if config.get('apiDefinitions'):
+        return config
+    if config.get('apiDefinitions') != [] or source.get('apiDefinitions') != []:
+        raise ValueError('The API selection changed during Responses WebSocket verification')
+    from catalog.standard_apis import resolve_publication_configuration
+    from .apim_naming import apim_instance_id
+    from .current_foundation import public_gateway
+    from .foundry_receipt import current_foundry_receipt
+
+    public_gateway(config, transport)
+    outputs = state['outputs']
+    endpoints = {**outputs['endpoints'], 'public': 'https://' + config['gateway']['publicHostName']}
+    state = {**state, 'outputs': {**outputs, 'endpoints': endpoints}}
+    receipt = current_foundry_receipt(config, state, transport)
+    selected = resolve_publication_configuration(source, state, foundry_receipt=receipt)
+    if (selected.get('publishApis') is not True or apim_instance_id(selected) != apim_instance_id(config)
+            or any(selected['gateway'].get(key) != config['gateway'].get(key)
+                   for key in ('piiRelayEnabled', 'responsesWebSocketEnabled'))):
+        raise ValueError('The selected Gateway changed during Responses WebSocket verification')
+    return selected
+
+
+def audit_socket_ready(config, transport):
+    """開通前とカタログ同期時に、同じ監査中継の稼働版と転送設定を照合する。"""
+    from .apim_naming import apim_name
+    from .current_foundation import _owned, _prefix
+
+    stem = config['resourceStem']
+    prefix = _prefix(config, 'svc') + 'Microsoft.App/'
+    name = f'ca-{stem}-audit'
+    relay = _owned(config, transport, prefix + 'containerApps/' + name, '2025-07-01', 'svc')
+    props = relay['properties']
+    environments = [props[k] for k in ('environmentId', 'managedEnvironmentId') if props.get(k)]
+    expected = prefix + f'managedEnvironments/cae-{stem}-audit'
+    if (relay.get('name') != name or not environments
+            or any(str(value).casefold() != expected.casefold() for value in environments)
+            or props.get('configuration', {}).get('activeRevisionsMode') != 'Single'
+            or props.get('runningStatus') != 'Running' or not props.get('latestRevisionName')
+            or props['latestRevisionName'] != props.get('latestReadyRevisionName')):
+        return False
+    container, = props['template']['containers']
+    env = container['env']
+    def values(key):
+        return [row.get('value') if not row.get('secretRef') else None for row in env if row['name'] == key]
+    return (container.get('name') == 'relay' and values(WEBSOCKET_ENV) == ['true']
+            and values('APIM_GATEWAY_HOST') == [apim_name(config) + '.azure-api.net'])
+
+
+def prefer_websockets(config, transport, *, config_path=None):
+    """認証・利用制限を含む経路全体が揃うまで、Broker では HTTP/SSE を案内する。"""
+    gateway = config.get('gateway', {})
+    if gateway.get('responsesWebSocketEnabled') is not True or gateway.get('piiRelayEnabled') is not True:
+        return False
+    from ..arm_response import DeploymentError
+    from .pii_platform import verify_pii_platform
+    from .pii_routing import verify_routing
+
+    try:
+        config = resolve_websocket_configuration(config, transport, config_path)
+        if not config.get('apiDefinitions') or not uses_responses(config):
+            return False
+        platform = verify_pii_platform(config, transport)
+        verify_routing(config, transport, platform, provision_socket=True, after=True)
+        return audit_socket_ready(config, transport)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, DeploymentError):
+        # 依存先がまだない場合も REST/SSE の一覧は維持する。未確認の経路は広告しない。
+        return False
 
 
 def broker_catalog(models):

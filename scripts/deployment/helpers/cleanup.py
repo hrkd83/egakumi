@@ -1093,6 +1093,8 @@ def _application_infrastructure(configuration: dict, inventory: Any) -> list[dic
     service_prefix = _rg_id(configuration, 'svc') + path
     environments = {(service_prefix + suffix).casefold(): service_prefix + suffix
                     for suffix in ('', '-certificate', '-broker', '-audit', '-firewall-ca')}
+    if 'pii' in configuration['network']['subnetPrefixes']:
+        environments[(service_prefix + '-pii').casefold()] = service_prefix + '-pii'
     monitor_prefix = _rg_id(configuration, 'monitor') + path
     index_environment = monitor_prefix + '-audit-index'
     environments[index_environment.casefold()] = index_environment
@@ -1633,17 +1635,20 @@ def _delete_certificate_environment(configuration, targets, transport, *, max_ch
     return {'environmentId': identifier, 'status': 'absent', 'jobs': jobs, 'subnet': subnet}
 
 
-def _audit_environment_preflight(configuration, state, transport, *, index=False):
-    if 'relay' not in configuration['network']['subnetPrefixes']:
+def _private_environment_preflight(configuration, state, transport, *, role):
+    """専用サブネットを解放する前に、単一の業務アプリまたは索引ジョブの所有を照合する。"""
+    suffix = {'relay': '-audit', 'index': '-audit-index', 'pii': '-pii'}[role]
+    if role not in configuration['network']['subnetPrefixes']:
         return None
     stem = configuration['resourceStem']
+    index = role == 'index'
     group = _rg_id(configuration, 'monitor' if index else 'svc')
-    suffix = '-audit-index' if index else '-audit'
     workload = 'jobs/' + index_job_name(stem) if index else 'containerApps/ca-' + stem + suffix
     targets = {
         'environmentId': group + '/providers/Microsoft.App/managedEnvironments/cae-' + stem + suffix,
         'childId': group + '/providers/Microsoft.App/' + workload,
-        'subnetId': subnet_resource_id(configuration, 'index' if index else 'relay'),
+        'subnetId': subnet_resource_id(configuration, role),
+        'ownerError': 'pii-environment-mismatch' if role == 'pii' else 'audit-environment-mismatch',
         'applicationInfrastructure': _application_infrastructure(configuration, state.get('applicationInfrastructure', [])),
     }
     identifier = targets['environmentId']
@@ -1654,18 +1659,18 @@ def _audit_environment_preflight(configuration, state, transport, *, index=False
     child = targets['childId']
     resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
     if resource is not None:
-        _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
+        _app_resource_owner(configuration, child, identifier, resource, code=targets['ownerError'])
     return targets
 
 
-def _delete_audit_environment(configuration, targets, transport, *, max_checks, wait_seconds, sleep):
+def _delete_private_environment(configuration, targets, transport, *, max_checks, wait_seconds, sleep):
     if targets is None:
         return None
     identifier = targets['environmentId']
     child = targets['childId']
     resource = _expect_read(_request(transport, 'GET', child, API['containerApps']), child)
     if resource is not None:
-        _app_resource_owner(configuration, child, identifier, resource, code='audit-environment-mismatch')
+        _app_resource_owner(configuration, child, identifier, resource, code=targets['ownerError'])
         if str(resource['properties'].get('provisioningState', '')).casefold() != 'deleting':
             _request(transport, 'DELETE', child, API['containerApps'])
         _wait_absent(transport, child, API['containerApps'], max_checks=max_checks, wait_seconds=wait_seconds, sleep=sleep)
@@ -1702,8 +1707,9 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     portal_targets = _portal_preflight(configuration, state, transport)
     certificate_targets = _certificate_environment_preflight(configuration, state, transport)
     firewall_ca_targets = _certificate_environment_preflight(configuration, state, transport, firewall_ca=True)
-    audit_targets = _audit_environment_preflight(configuration, state, transport)
-    audit_index_targets = _audit_environment_preflight(configuration, state, transport, index=True)
+    audit_targets = _private_environment_preflight(configuration, state, transport, role='relay')
+    audit_index_targets = _private_environment_preflight(configuration, state, transport, role='index')
+    pii_targets = _private_environment_preflight(configuration, state, transport, role='pii')
     portal_targets['broker'] = _broker_preflight(configuration, state, portal_targets, transport)
     portal_children = _portal_children_preflight(configuration, portal_targets, transport)
     credential_apps = _credential_apps_preflight(configuration, state, transport, portal_targets['credentialEnvironmentId'])
@@ -1763,14 +1769,14 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
 
     if checkpoint is not None:
         inventory = portal_targets['applicationInfrastructure']
-        for environment in (certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
+        for environment in (certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets, pii_targets):
             if environment is not None:
                 inventory = _application_infrastructure(
                     configuration, [*inventory, *environment['applicationInfrastructure']])
         checkpoint([dict(item) for item in inventory])
     if recover_build_workers is not None:
         recover_build_workers()
-    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets):
+    for environment in (portal_targets, certificate_targets, firewall_ca_targets, audit_targets, audit_index_targets, pii_targets):
         if environment is not None:
             environment['infrastructureFrozen'] = True
     firewall_ca = _delete_certificate_environment(configuration, firewall_ca_targets, transport,
@@ -1784,9 +1790,11 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep, state=state)
     certificate = _delete_certificate_environment(configuration, certificate_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
-    audit = _delete_audit_environment(configuration, audit_targets, transport,
+    audit = _delete_private_environment(configuration, audit_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
-    audit_index = _delete_audit_environment(configuration, audit_index_targets, transport,
+    audit_index = _delete_private_environment(configuration, audit_index_targets, transport,
+        max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
+    pii = _delete_private_environment(configuration, pii_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
     management = _delete_management_before_network(configuration, management_targets, transport,
         max_checks=apim_max_checks, wait_seconds=apim_wait_seconds, sleep=sleep)
@@ -1831,6 +1839,8 @@ def pre_down(config_path: str | Path, state: Mapping[str, Any], transport: Trans
     if audit is not None:
         result["auditEnvironment"] = audit
         result["auditIndexEnvironment"] = audit_index
+    if pii is not None:
+        result["piiEnvironment"] = pii
     credential_manager = _credential_manager_release(configuration)
     if credential_manager is not None:
         credential_manager["apimServiceDeletionVerified"] = apim.get("apimDeletionVerified") is True

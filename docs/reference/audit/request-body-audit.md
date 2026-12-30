@@ -11,7 +11,8 @@ App Gateway、Azure Firewall、APIM、Foundryの診断ログをLog Analyticsで�
 | APIM | 認証主体・方式、API・操作、応答、ルーティング、要求ID、利用量と接続イベント。利用者の本文・購読キー・アクセストークンはAPIM監査に保存しない |
 | FoundryのモデルREST API | 推論結果と所要時間、使用量。Chat Completions、Responses、Claude Messagesの直接呼び出しは、APIMとFoundryの診断情報に加え、対象形式の本文は監査中継の記録を参照する |
 | Foundryエージェント | Application Insightsに連携した標準トレースでプロンプトとモデル入出力を取得する。初回構築はモデル配備と連携設定まで。利用するエージェントごとに本文と長期保管の着信を確認する |
-| WebSocket・WebRTC | 基盤が観測した接続、切断、失敗、セッション制御。セッション中の業務テキストや文字起こしが必要な場合は、利用する業務システム側で記録する |
+| [Responses WebSocket](../architecture/responses-websocket-and-pii.md)（有効時） | 接続 ID と推論ごとの監査 ID で、資格情報を除去したマスク前の入力と応答イベントを照合する。切断や欠落の記録も確認する |
+| その他の WebSocket・WebRTC | 基盤が観測した接続、切断、失敗、セッション制御。セッション中の業務テキストや文字起こしが必要な場合は、利用する業務システム側で記録する |
 
 直接呼び出しで本文保存を必須とするAPIは、公開前に採取元と保存先を確認する。診断ログの取り込みとBlobへの保管はAPIの応答と独立している。
 

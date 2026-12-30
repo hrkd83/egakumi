@@ -1,0 +1,51 @@
+# PII 専用中継
+
+[設計と受入条件](../../docs/reference/architecture/responses-websocket-and-pii.md)に基づく内部向けサービス。APIM が認証・認可した要求だけを処理する。監査用の本文コピーは APIM 前段の[監査中継](../gateway-audit/relay/README.md)が担当する。
+
+## 転送する操作
+
+| APIM が選んだ操作 | 内部入口 | 転送先 |
+| --- | --- | --- |
+| Responses と Chat Completions | `POST /internal/pii/responses-create`、`chat-completions` | 言語用 Foundry |
+| 画像生成 | `POST /internal/pii/image-generate`、`flux2-flex-generate`、`flux2-pro-generate` | 画像用 Foundry |
+| Responses WebSocket | `GET /internal/responses-ws` と Upgrade | 言語用 Foundry の Responses WebSocket |
+
+REST の各操作は共通の `/internal/pii/` に操作 ID を付ける。画像編集と音声 WebSocket は既存経路を維持する。APIM が指示する検査方針は接続中固定する。専用中継は入口鍵、主体、検査方針、期限の欠落や重複を拒否する。Foundry への要求は固定パスと専用マネージド ID で作り、入口側のヘッダー、Cookie、クエリを引き継がない。
+
+REST と WebSocket は同じ [抽出・検査・置換処理](pii_relay/masking.py) を使う。検査済みの断片を再利用し、検査が完了しなければ転送を停止する。PII 検査対象の Chat と画像生成は本文 4 MiB まで。Responses は REST で 500 MiB、WebSocket は中継の 1 メッセージにつき 32 MiB を上限とする。経路上のサービスにも個別の制約がある。読み込み中と検査中の入力サイズには合計予算を設ける。JSON 展開や置換に必要なメモリは入力より大きくなり得るため、実経路でのサイズ試験とメモリ計測が必要。
+
+WebSocket は上流接続に成功した後に 101 を返す。生成中の `response.inject` は実行中の応答 ID と照合し、関数結果を検査する。`response.create` はウォームアップを含めて検査し、保存を無効にする。同じ接続内の直前の成功 ID だけを次回の `previous_response_id` に使える。ID の不一致は `previous_response_not_found`、接続期限は `websocket_connection_limit_reached` を返す。上流が返したエラーはそのままクライアントへ渡す。自動で推論を再実行しない。
+
+## 段階的な切替
+
+1. [構築入力](../../docs/reference/configuration/parameters.md)に専用サブネット `network.subnetPrefixes.pii` を指定し、`gateway.piiRelayEnabled=false` で基盤を準備する。WebSocket も採用する場合は、内部パスの競合がないことを確認し、初回の `azd up` から `gateway.responsesWebSocketEnabled=true` で監査中継の転送を準備する。既定値はどちらも無効。
+2. **公開済みの業務 API に初めて導入するときだけ**、[第15章](../../docs/setup/15-deploy-gateway.md#pii-relay)の手順 4 で従来経路のまま共通認証と両経路に対応した画像生成操作を先に更新し、手順 5 で本人接続を試験する。新規構築ではこの更新を省略する。
+3. Foundry の配備後、`gateway.piiRelayEnabled=false` のまま第15章の手順 6-1 に進む。[個別配備の手順](deploy/README.md)に従い、`--stage keys` で専用の鍵を用意する。`--stage app` で専用 ACA を配備し、`--stage rest` で APIM の名前付きの値と内部バックエンドを準備する。
+4. `gateway.piiRelayEnabled=true` にする。新規構築では第15章の手順 4 で Gateway を 1 回配備し、手順 5 で本人接続を試験する。公開済みの環境では手順 6-2 で手順 4 を再実行し、API ごとに転送先と URI を一緒に切り替える。どちらも手順 6-2 でマスキング、許可された検査の省略、検査失敗時の送信停止、SSE の逐次転送を確認する。Broker の既存機能と権限を残す。
+5. WebSocket を使う場合は手順 6-3 で両設定が有効なことを確認し、`--stage websocket` を実行する。APIM の接続先を閉じた状態で認証、Product、監査中継、PII 専用 ACA を確認し、最後に開通する。開通済みなら照合だけを行う。APIM は接続時に回数制限を適用する。社員向けの明示的なトークン上限がある場合は HTTP/SSE を維持する。
+6. WebSocket の開通後に接続、差分、切断後の再送、監査を実経路で試験する。監査本文は方向別の JSON 配列で保管し、音声本文を含めない。受入後、Broker と Portal 本体の稼働を確認して[手順 6-4 のカタログ同期](../../docs/setup/15-deploy-gateway.md#responses-catalog)を行う。新規構築では第16章で Portal 本体を配備してから同期する。クライアント側の WebSocket 設定は別途管理する。
+
+導入済みの更新や中断後の再開は、現在の設定を維持して必要な段階から進める。
+
+[切り戻しと公開範囲の縮小](../../docs/operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)では、WebSocket API が配備済みなら `--stage websocket-stop` で新規接続を閉じる。Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除する。既存接続の終了と HTTP/SSE の動作を確認する。REST も戻す場合は Broker の機能と権限を確認してから `gateway.piiRelayEnabled=false` で Gateway を更新する。設定変更だけでは Azure 上のリソースや権限は削除されない。
+
+## ローカル試験
+
+Python 3.12 の隔離環境でこのディレクトリから実行する。検出器と接続先は合成データを使い、実際の Azure 資格情報は不要。通信試験はループバックに限定する。
+
+```sh
+python3 -B -m pip install -r requirements.txt
+python3 -B -m unittest discover -s tests
+```
+
+Ubuntu でオンラインビルドを確認するときは、Docker と Buildx を用意し、同じディレクトリにローカルの wheel がない状態で実行する。BuildKit は依存パッケージを取得する間だけホストの信頼済み CA をマウントする。証明書の検証は有効なままにする。
+
+```sh
+DOCKER_BUILDKIT=1 docker build --pull --platform linux/amd64 \
+  --secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt -t pii-relay:local .
+docker run --rm --network none pii-relay:local python -B -m pip check
+docker run --rm --network none --mount "type=bind,src=$PWD/tests,dst=/app/tests,readonly" \
+  pii-relay:local python -B -m unittest discover -s tests
+```
+
+Azure での接続確立、権限の反映、負荷、再接続集中、監査の欠落・通知は別途受入試験で確認する。上記の専用アプリと APIM 接続の配備は独立した工程で、通常の `azd up` だけでは完了しない。

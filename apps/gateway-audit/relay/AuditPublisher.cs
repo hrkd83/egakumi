@@ -10,7 +10,7 @@ internal sealed record AuditRecord(string Kind, string AuditId, string Direction
     DateTimeOffset ObservedAt, [property: JsonIgnore] byte[]? Body = null, long? ObservedBytes = null, long? CapturedBytes = null,
     bool? Complete = null, string? Reason = null, int? StatusCode = null, string? MediaType = null,
     string? AppGatewayTraceId = null, string? ApimRequestId = null, string? BinarySha256 = null,
-    string? OperationId = null, bool? CodexClient = null)
+    string? OperationId = null, bool? CodexClient = null, string? ConnectionId = null, long? TurnSequence = null)
 {
     public int SchemaVersion => 1;
 

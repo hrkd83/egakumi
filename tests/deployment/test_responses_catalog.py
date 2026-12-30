@@ -32,7 +32,92 @@ def inventory(*pages, service=SERVICE):
     return arm
 
 
+def audit_relay(config):
+    from deployment.helpers.apim_naming import apim_name
+    from deployment.helpers.current_foundation import _prefix
+
+    prefix = _prefix(config, 'svc') + 'Microsoft.App/'
+    settings = [{'name': 'APIM_GATEWAY_HOST', 'value': apim_name(config) + '.azure-api.net'},
+                {'name': rc.WEBSOCKET_ENV, 'value': 'true'}]
+    return {'name': 'ca-test-sample-audit', 'id': prefix + 'containerApps/ca-test-sample-audit',
+            'type': 'Microsoft.App/containerApps', 'tags': {**SERVICE['tags'], 'module': 'svc'},
+            'location': config['location'], 'properties': {
+                'environmentId': prefix + 'managedEnvironments/cae-test-sample-audit',
+                'configuration': {'activeRevisionsMode': 'Single'},
+                'runningStatus': 'Running', 'provisioningState': 'Succeeded',
+                'latestRevisionName': 'r1', 'latestReadyRevisionName': 'r1',
+                'template': {'containers': [{'name': 'relay', 'env': settings}]}}}
+
+
 class CatalogTests(unittest.TestCase):
+    def test_catalog_requires_opt_in_and_the_ready_pii_apim_audit_chain(self):
+        from deployment.helpers import pii_platform, pii_routing
+        api = {'name': rc.API_NAME, 'path': 'models/openai/v1', 'backendService': 'foundryOpenAi',
+               'released': True, 'subscriptionKeyHeader': 'api-key',
+               'operations': [{'name': rc.OPERATION, 'urlTemplate': '/responses', 'method': 'POST',
+                               'piiMasking': 'responses'}]}
+        config = {**CONFIG, 'publishApis': True, 'apiDefinitions': [api],
+                  'gateway': {'piiRelayEnabled': True, 'responsesWebSocketEnabled': True},
+                  'services': {'apimInstanceId': 'sample'}, 'location': 'test'}
+        relay = audit_relay(config)
+        props = relay['properties']
+        settings = props['template']['containers'][0]['env']
+        arm = Mock()
+        arm.request.return_value = {'statusCode': 200, 'body': relay}
+        with patch.object(pii_platform, 'verify_pii_platform') as pii, \
+                patch.object(pii_routing, 'verify_routing') as ws:
+            for gateway in ({}, {'responsesWebSocketEnabled': True},
+                            {'responsesWebSocketEnabled': 'true', 'piiRelayEnabled': True}):
+                self.assertFalse(rc.prefer_websockets({**config, 'gateway': gateway}, arm))
+            for change in ({'apiDefinitions': []}, {'publishApis': False},
+                           {'apiDefinitions': [{**api, 'operations': []}]}):
+                self.assertFalse(rc.prefer_websockets({**config, **change}, arm))
+            pii.assert_not_called()
+            ws.side_effect = ValueError('Explicit token limits require the Responses HTTP route')
+            self.assertFalse(rc.prefer_websockets(config, arm))
+            arm.request.assert_not_called()
+            ws.side_effect = None
+            self.assertTrue(rc.prefer_websockets(config, arm))
+            ws.assert_called_with(config, arm, pii.return_value, provision_socket=True, after=True)
+            for changed in ({'latestReadyRevisionName': 'r0'}, {'runningStatus': 'Stopped'},
+                            {'environmentId': 'other'}):
+                with patch.dict(props, changed):
+                    self.assertFalse(rc.prefer_websockets(config, arm))
+            for value in ('false', 'TRUE', ''):
+                with patch.dict(settings[-1], value=value):
+                    self.assertFalse(rc.prefer_websockets(config, arm))
+            settings.append(settings[-1])
+            self.assertFalse(rc.prefer_websockets(config, arm))
+
+    def test_websocket_preference_tracks_actual_handshake_and_user_limits(self):
+        from deployment.helpers import pii_platform
+        from tests.deployment import test_pii_routing as routing
+
+        arm = routing.CurrentRouting()
+        arm.setUp()
+        config = arm.config
+        config['publishApis'] = True
+        config['apiDefinitions'][0].update(path='models/openai/v1', backendService='foundryOpenAi')
+        arm.socket(arm.publish())
+        relay = audit_relay(config)
+        transport = Mock()
+        def read(method, path, headers=None):
+            if path.split('?')[0] == relay['id']:
+                self.assertEqual(method, 'GET')
+                return {'statusCode': 200, 'body': relay}
+            return arm.request(method, path, headers=headers)
+        transport.request.side_effect = read
+        with patch.object(pii_platform, 'verify_pii_platform', return_value=routing.PLATFORM):
+            self.assertTrue(rc.prefer_websockets(config, transport))
+            limits = config['gateway']['authentication']['entra']['userLimits']
+            for change in ({'tokensPerMinute': 100}, {'tokenQuota': {'tokens': 100, 'period': 'Daily'}}):
+                with self.subTest(change=change), patch.dict(limits, change):
+                    self.assertFalse(rc.prefer_websockets(config, transport))
+            with patch.dict(arm.entries, {routing.WS + routing.POLICY: '<policies />'}):
+                self.assertFalse(rc.prefer_websockets(config, transport))
+            with patch.dict(arm.entries, {routing.WS + '/products': []}):
+                self.assertFalse(rc.prefer_websockets(config, transport))
+
     def test_only_broker_gets_verified_openai_placement(self):
         eligible = deployment('alias', model='gpt-6-sol')
         eligible['properties']['model'].update(format='OpenAI', version='2026-09-22')
@@ -184,6 +269,71 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.broker_wait.call_count, 2)
         self.assertEqual(self.portal_wait.call_count, 2)
         self.assertIsNone(self.broker_wait.call_args.kwargs['previous_revision'])
+
+    def test_catalog_preference_can_be_switched_without_changing_the_model_list(self):
+        with patch.object(rc, 'prefer_websockets', return_value=True):
+            result = sync.synchronize(self.ctx, execute=True)
+        self.assertTrue(result['preferWebsockets'])
+        broker = self.apps['credential-broker']
+        self.assertEqual(sync._setting(broker, rc.WEBSOCKET_ENV)['value'], 'true')
+        self.assertTrue(self.broker_wait.call_args.kwargs['expected_websocket'])
+        self.ctx.transport = inventory({'value': [deployment()]})
+        result = sync.synchronize(self.ctx, execute=True)
+        self.assertEqual(result['updated'], ['credential-broker'])
+        self.assertFalse(result['preferWebsockets'])
+        self.assertFalse(self.broker_wait.call_args.kwargs['expected_websocket'])
+        self.assertEqual([r['name'] for r in sync._container(self.apps['credential-broker'])['env']],
+                         [rc.BROKER_ENV, 'SHARED'])
+
+    def test_independent_sync_expands_standard_apis_and_checks_current_routing(self):
+        from deployment.helpers import configuration, current_foundation, foundry_receipt, pii_platform, pii_routing
+        from deployment.helpers.foundry_accounts import foundry_account_ids
+        from tests import REPOSITORY
+        from tests.deployment.configuration.test_standard_apis import standard_fixture
+
+        source, state = standard_fixture(product_name='sample')
+        source['publishApis'] = True
+        source['network']['subnetPrefixes']['pii'] = json.loads(
+            (REPOSITORY / 'params/prod.example.json').read_text(encoding='utf-8')
+        )['network']['subnetPrefixes']['pii']
+        source['gateway'].update(piiRelayEnabled=True, responsesWebSocketEnabled=True)
+        config = self.ctx.config = configuration.normalize_configuration(source)
+        self.ctx.state = current_foundation.base_state(config)
+        receipt = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'capacityProfile',
+                                                 'foundryLocations')}
+        receipt.update(status='deployed', serviceResourceIds=foundry_account_ids(config),
+                       foundryModels=state['foundryModels'], skippedFoundryModels=[])
+        audit = audit_relay(config)
+        with (patch.object(configuration, 'load_configuration_source', return_value=source) as load,
+              patch.object(current_foundation, 'public_gateway') as gateway,
+              patch.object(foundry_receipt, 'current_foundry_receipt', return_value=receipt) as current,
+              patch.object(rc, 'read_models', return_value=NEW),
+              patch.object(pii_platform, 'verify_pii_platform') as platform,
+              patch.object(pii_routing, 'verify_routing') as routing,
+              patch.object(current_foundation, '_owned', return_value=audit)):
+            result = sync.synchronize(self.ctx, execute=True)
+            self.assertTrue(result['preferWebsockets'])
+            load.assert_called_once_with(self.ctx.config_path)
+            gateway.assert_called_once_with(config, self.ctx.transport)
+            current.assert_called_once()
+            selected = routing.call_args.args[0]
+            self.assertTrue(selected['apiDefinitions'])
+            self.assertTrue(rc.uses_responses(selected))
+            self.assertEqual(config['apiDefinitions'], [])
+            self.assertNotIn('public', self.ctx.state['outputs']['endpoints'])
+            routing.assert_called_once_with(selected, self.ctx.transport, platform.return_value,
+                                            provision_socket=True, after=True)
+            routing.side_effect = ValueError('The Responses handshake differs from the managed policy')
+            fallback = sync.synchronize(self.ctx, execute=True)
+            self.assertFalse(fallback['preferWebsockets'])
+            self.assertEqual(fallback['updated'], ['credential-broker'])
+            self.assertFalse(self.broker_wait.call_args.kwargs['expected_websocket'])
+            routing.reset_mock()
+            with patch.dict(source, publishApis=False):
+                self.assertFalse(sync.synchronize(self.ctx)['preferWebsockets'])
+            with patch.dict(source['services'], apimInstanceId='abcdef'):
+                self.assertFalse(sync.synchronize(self.ctx)['preferWebsockets'])
+            routing.assert_not_called()
 
     def test_legacy_application_stops_both_updates(self):
         settings = sync._container(self.apps['portal'])['env']

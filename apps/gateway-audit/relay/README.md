@@ -2,11 +2,21 @@
 
 App Gatewayから受けた要求をYARPでAPIMへ転送し、通常HTTPとSSEの入出力から監査コピーを生成します。転送先、TLSの証明書検証、認証ヘッダーの扱いは中継で固定します。
 
-監査コピーの対象は、`Content-Encoding`が未指定または`identity`のUTF-8のJSON、`application/*+json`、`text/plain`、`text/event-stream`です。本文内で認識できる資格情報はコピーから除きます。フォームの本文（`application/x-www-form-urlencoded`と`multipart/form-data`）、その他の未対応形式、WebSocketのメッセージは本文を採取せず、終端レコードに観測範囲を記録します。
+HTTPの監査コピーの対象は、`Content-Encoding`が未指定または`identity`のUTF-8のJSON、`application/*+json`、`text/plain`、`text/event-stream`です。本文内で認識できる資格情報はコピーから除きます。フォームの本文（`application/x-www-form-urlencoded`と`multipart/form-data`）、その他の未対応形式では本文を採取せず、終端レコードに観測範囲を記録します。
 
 通信上の`Content-Encoding: gzip`や`br`はそのまま転送します。圧縮済みの本文は採取対象外となり、対象形式なら終端レコードと欠落通知に`unsupported_content_encoding`を記録します。保管する監査コピーは、資格情報の除去後に断片単位でgzip圧縮します。
 
 `/auth/connections`配下の資格情報フローは入出力の本文を採取せず、HTTPステータスと照合用の識別子を記録します。業務APIが本人接続を案内する応答では、監査コピーからセッショントークン、ポーリング用の秘密、ログインURL、コールチケットを含む資格情報を除きます。
+
+### Responses WebSocket
+
+HTTP/1.1 の正規の `GET /models/openai/v1/responses` と WebSocket Upgrade を照合します。既定は無効で、この接続要求には中継が HTTP 426 を返し、APIM への転送を止めます。同じパスへの通常の POST と SSE、音声・文字起こしの WebSocket は従来の経路で転送します。
+
+`RESPONSES_WEBSOCKET_ENABLED=true` のときは、対象の Upgrade を固定の APIM 宛先の `/internal/responses-ws` へ転送します。外部の `X-Core-Responses-Upgrade` ヘッダーは破棄し、選択した経路にだけ値 `1` を付けます。圧縮拡張を提示しません。音声・文字起こしを含む他の WebSocket では接続情報のみを記録します。
+
+YARP の 101 成功後、双方向のフレームを転送しながら監査用のコピーでテキストを復元します。監査中継は推論の再送や PII の置換を行いません。ハンドシェイクの `auditId` が各推論の `connectionId` です。接続内の `turnSequence` は 0 から始まり、各推論に独立した `auditId` を発行します。ウォームアップも 1 件とし、生成中の追加入力は同じ推論に含めます。方向ごとにイベントの JSON 配列を構成し、HTTP と同様に資格情報を除去して連番付きの断片と終端を送ります。要求終端の `operationId` は `responses-ws` です。101 は接続成立を表し、PII 検査や推論の成功は後段の記録と照合します。
+
+接続待機中に本文枠は確保しません。通知キューの飽和や途中切断では欠落を記録します。非対応のバイナリや不正なフレームなどでメッセージの境界を確定できない場合は、その接続の本文採取を中止して欠落を通知し、通信の転送は維持します。
 
 ### 社内監査用コピーの除外
 

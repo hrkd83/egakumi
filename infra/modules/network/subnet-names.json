@@ -5,6 +5,7 @@
   "apim": "ApiManagementSubnet",
   "portal": "PortalSubnet",
   "broker": "CredentialBrokerSubnet",
+  "pii": "PiiMaskingSubnet",
   "acme": "CertificateJobSubnet",
   "inspection": "FirewallCaJobSubnet",
   "management": "ManagementSubnet",

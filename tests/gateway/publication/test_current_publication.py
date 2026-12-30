@@ -81,6 +81,27 @@ class CurrentPublicationTests(unittest.TestCase):
         self.assertEqual(self.writes(), [("PUT", self.transport.global_id)])
         self.assertEqual(self.transport.members, before)
 
+    def test_dedicated_socket_outside_the_public_api_list_survives_gateway_updates(self):
+        from tests.deployment import test_pii_routing as routing
+
+        self.start()
+        relay = routing.CurrentRouting()
+        relay.setUp()
+        relay.socket(relay.publish())
+        for suffix, item in relay.entries.items():
+            if not suffix.startswith((routing.WS, routing.PRODUCT)):
+                continue
+            rid = self.apim + suffix
+            if isinstance(item, list):
+                rows = [{"id": self.apim + entry} if isinstance(entry, str) else entry for entry in item]
+                self.transport.refresh(rid, value=rows)
+            else:
+                self.transport.refresh(rid, {"value": item} if isinstance(item, str) else item)
+        self.transport.inventory[self.apim + "/apis"]["body"]["value"].append({"id": self.apim + routing.WS})
+        self.auth.update(value=fixtures.xml("replacement"), changed=True)
+        self.run_plan()
+        self.assertEqual(self.writes(), [("PUT", self.transport.global_id)])
+
     def test_azure_monitor_equivalent_decimal_sampling_only_preserves_strict_privacy_checks(self):
         target = {"sampling": {"samplingType": "fixed", "percentage": 100}, "logClientIp": False,
                   "largeLanguageModel": {"logs": "disabled"},

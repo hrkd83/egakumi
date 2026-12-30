@@ -22,6 +22,8 @@ Captureは `{Namespace}/{EventHub}/{Year}/{Month}/{Day}/{Hour}/{Minute}/{Second}
 
 索引Blobは作成から `prod` は2,557日、`stg` と `dev` は21日を超えるとライフサイクルの削除対象になります。日付の範囲を決めて索引を読み、`auditId` が一致する行の `blob` を確認してください。同じ要求が複数のBlobにまたがるときは該当する参照をすべて対象にします。本文のBlobがArchive層にある場合は、監査担当が原本を維持し、許可されたオンラインの調査先にコピーして復元します。 [本文監査の保管設計](../../../docs/reference/audit/gateway-payload-audit-design.md) · [Archive層の復元](https://learn.microsoft.com/azure/storage/blobs/archive-rehydrate-overview)
 
+Responses WebSocket の推論を含む Blob は、推論ごとの監査 ID と接続開始時の監査 ID の両方で検索できます。接続開始時の ID から調べる場合は、接続中の時間帯も検索し、該当する Avro 内で `connectionId` が一致するイベントを `turnSequence` 順に確認します。本文の復元や連番の照合には各推論の `auditId` を使います。要求と応答は方向ごとに JSON イベントの配列として記録され、HTTP の Codex 要求を対象とする履歴変換には含めません。
+
 ジョブのログには処理件数と走査の遅れを出力します。 `missingCaptureBlob` は一覧取得後に元のBlobを取得できなかった件数です。 `unreadableCaptureBlob` と `invalidAuditRecord` はそれぞれ、読み取れないCapture Blobと解釈できないイベントを示します。索引の走査で確認できる範囲は、Captureに着信して一覧に現れたBlobです。本文の欠落や着信遅延は、中継とEvent Hubsの監視を併用して調査します。
 
 ## サービス提供前の単発比較

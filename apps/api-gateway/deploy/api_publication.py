@@ -151,6 +151,86 @@ def _verify_operation_model_account(api, operation, account, models_by_account):
         raise ValueError("API operation references a model deployment outside its selected Foundry account")
 
 
+def _pii_relay_host(config, outputs, definitions):
+    """専用中継の対象は固定する。任意の API や別の下流へ内部鍵を付けない。"""
+    if config["gateway"].get("piiRelayEnabled") is not True:
+        return ""
+    # Foundry の配備状況で絞り込まれた操作だけを照合する。None は中継しない既知の操作。
+    expected = {
+        "openai-inference-v1": {"responses-create": "responses", "chat-completions": "chat", "codex-models": None},
+        "openai-images-v1": {"image-generate": "prompt", "image-edit": None},
+        "blackforest-images-v1": {"flux2-flex-generate": "prompt", "flux2-pro-generate": "prompt",
+                                  "flux2-flex-edit": None, "flux2-pro-edit": None},
+    }
+    active = False
+    for api in definitions:
+        profiles = expected.get(api["name"], {})
+        selected = False
+        for op in api.get("operations", []):
+            if profiles and op["name"] not in profiles:
+                raise ValueError("Unexpected PII relay operation or backend")
+            profile = profiles.get(op["name"])
+            if profile is None:
+                if "piiMasking" in op:
+                    raise ValueError("Unexpected PII relay operation or backend")
+                continue
+            if op.get("piiMasking") != profile or op.get("method") != "POST":
+                raise ValueError("Unexpected PII relay operation or backend")
+            selected = True
+        if selected and (api["apiType"] != "http" or "credentialConnection" in api
+                         or any("backendOverride" in op for op in api["operations"])):
+            raise ValueError("Unexpected PII relay operation or backend")
+        active |= selected
+    if not active:
+        return ""
+    platform = outputs.get("piiPlatform") or {}
+    name = "ca-" + config["resourceStem"] + "-pii"
+    domain = platform.get("defaultDomain")
+    if (not isinstance(domain, str) or not re.fullmatch(r"(?:[a-z0-9-]{1,63}\.)+azurecontainerapps\.io", domain)
+            or platform.get("appName") != name or platform.get("backendHost") != name + "." + domain):
+        raise ValueError("A verified PII relay is required to publish masked operations")
+    return platform["backendHost"]
+
+
+def _pii_image_preflight(plan, source, transport, *, reconcile, on_plan):
+    """親 API の切替後に、既存の画像生成操作が中継用 URI を上書きするのを防ぐ。"""
+    params = plan["parameters"]
+    if not params.get("piiRelayHost", {}).get("value"):
+        return on_plan
+    # _pii_relay_host で検証済みのうち、固定 URI を持つ画像生成だけが先行更新を要する。
+    operations = {f"/apis/{api['name']}/operations/{op['name']}"
+                  for api in params["apiDefinitions"]["value"] for op in api.get("operations", [])
+                  if op.get("piiMasking") == "prompt"}
+    if not operations:
+        return on_plan
+    message = ("Update Gateway with gateway.piiRelayEnabled=false before enabling the PII relay "
+               "to install compatible image generation policies")
+
+    if reconcile:
+        # 通常更新は現行 XML と今回の生成元の構造比較を再利用する。新規操作は親と同時に配備できる。
+        def check(changes):
+            changed = set(changes["create"]) | set(changes["update"])
+            if any(op + "/policies/policy" in changed for op in operations.difference(changes["create"])):
+                raise ValueError(message)
+            if on_plan is not None:
+                on_plan(changes)
+
+        return check
+
+    # 閉鎖段階の再開では通常の差分計画を通らない。今回の生成元と対象操作の現物だけを照合する。
+    expected = {item["suffix"]: item["value"] for item in (source or {}).get("policies", [])}
+    for op in sorted(operations):
+        rid = plan["apimId"] + op
+        if current_publication._read(rid, transport, {}, missing=True) is None:
+            continue
+        suffix = op + "/policies/policy"
+        policy = plan["apimId"] + suffix
+        actual = current_publication._read(policy, transport, {}, missing=True)
+        if actual is None or not current_publication._matches(policy, actual, {"value": expected.get(suffix)}):
+            raise ValueError(message)
+    return on_plan
+
+
 def prepare_plan(config: dict, state: dict, *, resume=False) -> dict:
     """設定と配備記録から公開計画を作る。認証・通信・Azure変更は行わない。
 
@@ -231,6 +311,9 @@ def prepare_plan(config: dict, state: dict, *, resume=False) -> dict:
         "credentialLogin": credential_login.settings(config) or {},
         "l7IngressSecretIdentifier": vault_base + ingress.SECRET_NAME,
         "realtimeTicketSecretIdentifier": vault_base + ingress.TICKET_NAME if ticket_on else ""}
+    relay_host = _pii_relay_host(config, outputs, resolved)
+    if relay_host:
+        params["piiRelayHost"] = relay_host
     if entra["enabled"]:
         params["entraAuthentication"] = entra
         obo_configured = entra_app_separation_enabled(config)
@@ -1521,8 +1604,16 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
             _prior_published_ids(prior, config, plan)
     parameters = {name: item["value"] for name, item in plan["parameters"].items()}
     verify_backend_secret_access(config, parameters["apiDefinitions"], state["serviceResourceIds"]["apimVault"], apim, transport)
-    for prefix in ("l7Ingress", "realtimeTicket"):
-        secret_id = parameters[prefix + "SecretIdentifier"]
+    secret_ids = [parameters[prefix + "SecretIdentifier"] for prefix in ("l7Ingress", "realtimeTicket")]
+    if parameters.get("piiRelayHost"):
+        from deployment.helpers.pii_platform import verify_pii_platform
+        from deployment.helpers.pii_routing import verify_routing
+        platform = verify_pii_platform(config, transport)
+        if platform["backendHost"] != parameters["piiRelayHost"]:
+            raise ValueError("The PII relay changed before publication")
+        # REST の切替前にも中継先の TLS、転送設定、専用鍵の参照を現物で照合する。
+        verify_routing(config, transport, platform, provision_socket=False, after=True)
+    for secret_id in secret_ids:
         if not secret_id:
             continue
         # APIM の KV 参照は system MI。AppGW の証明書用 UAMI の有無で判定しない。
@@ -1655,6 +1746,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
         if generated_source.get("schemaVersion") != 2 or names != expected_names:
             raise ValueError("Generated publication source must cover exactly the reviewed protected APIs")
         entra_publication.source_manifest(generated_source, plan["apimId"], names, authentication_policy["value"])
+    on_plan = _pii_image_preflight(plan, generated_source, transport, reconcile=reconcile, on_plan=on_plan)
     if resume is not None:
         attempted_source = entra_publication.retain_product_memberships(prior_source, generated_source)
         attempted = entra_publication.source_manifest(attempted_source, plan["apimId"], old_names, authentication_policy["previousValue"])

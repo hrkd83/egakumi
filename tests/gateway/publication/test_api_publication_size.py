@@ -13,6 +13,7 @@ import sys
 import unittest
 import xml.etree.ElementTree as ET
 
+from tests.gateway.policies.test_pii_relay import assert_fixed_image_route
 from tests.gateway.publication.test_api_protocols import bound_coverage, configuration
 from tests.support.arm_helpers import DiscoveryExpression
 from deployment.helpers import credential_login
@@ -723,11 +724,7 @@ class ApiPublicationSizeTests(unittest.TestCase):
         for resource in flux:
             operation = resource["name"].split("/blackforest-images-v1/")[1].split("/")[0]
             root = ET.fromstring(resource["properties"]["value"])
-            self.assertIsNotNone(root.find("./inbound/base"))
-            route, = root.findall(".//rewrite-uri")
-            self.assertIs(route, root.find("./inbound/rewrite-uri"))
-            self.assertEqual(route.get("template"), expected.pop(operation))
-            self.assertEqual(route.get("copy-unmatched-params"), "false")
+            assert_fixed_image_route(self, root, expected.pop(operation), generation=operation.endswith("-generate"))
         live = [r for r in policies if '/openai-live-control-v1/live-create/' in r['name']]
         self.assertEqual(len(live), 1)
         root = ET.fromstring(live[0]['properties']['value'])

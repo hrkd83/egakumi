@@ -106,6 +106,34 @@
   "literal_exceptions": [
     {
       "rule": "nonpublic-ip",
+      "value": "10.40.4.64",
+      "reason": "Independently synthesized PII relay subnet at offset 64 of the fifth public example address space.",
+      "paths": [
+        "docs/reference/configuration/parameters.md",
+        "infra/config/configuration.schema.json",
+        "params/params.schema.json",
+        "params/prod.example.json",
+        "tests/network/test_parameter_ip_ownership.py"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.41.4.64",
+      "reason": "Independently synthesized PII relay subnet at offset 64 of the fifth staging example address space.",
+      "paths": [
+        "params/stg.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
+      "value": "10.42.4.64",
+      "reason": "Independently synthesized PII relay subnet at offset 64 of the fifth development example address space.",
+      "paths": [
+        "params/dev.example.json"
+      ]
+    },
+    {
+      "rule": "nonpublic-ip",
       "value": "10.40.4.128",
       "reason": "Synthetic notification sender subnet at offset 128 of the fifth public example address space. Restricted to the matching profile and its documentation or contract test.",
       "paths": [
@@ -6219,6 +6247,7 @@
       "reason": "Public Cognitive Services token audience documented by Microsoft and used in synthetic deployment fixtures; exact host and enumerated source paths only.",
       "paths": [
         "apps/credential-broker/credential_broker/pii_language.py",
+        "apps/pii-relay/pii_relay/pii_language.py",
         "scripts/validation/pii/policy.py",
         "apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml",
         "apps/audit-relay/audit_relay/settings.py",

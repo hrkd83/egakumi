@@ -102,6 +102,7 @@ class ArmExpression:
         if name == "not":
             return not values[0]
         if name == "add": return values[0] + values[1]
+        if name == "max": return max(values)
         if name == "format":
             return values[0].format(*values[1:])
         if name == "trim":

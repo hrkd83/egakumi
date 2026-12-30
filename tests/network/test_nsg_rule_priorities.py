@@ -10,7 +10,8 @@ from tests import REPOSITORY
 
 ROOT = REPOSITORY
 GROUPS = ('agw', 'apim', 'pep', 'management', 'portal', 'broker')
-MODULES = ('network', 'network-bindings', 'portal-network', 'portal-network-bindings', 'credential-broker-network')
+MODULES = ('network', 'network-bindings', 'portal-network', 'portal-network-bindings', 'credential-broker-network',
+           'pii-network')
 
 
 class FixedExpression(NetworkArmExpression):
@@ -96,6 +97,39 @@ class NsgRulePriorityTests(unittest.TestCase):
         if module in ('portal-network', 'credential-broker-network'):
             p['referencePrivateIps'] = p['__sets']['registry' if module == 'portal-network' else 'sql']
         return FixedExpression('[true()]', self.templates[module]).resolve(value, p)
+
+    def test_pii_relay_restricts_ingress_and_both_ends_of_each_pe_connection(self):
+        parameters = self.parameters()
+        subnet = '203.0.113.64/26'
+        parameters['subnetPrefixes']['pii'] = subnet
+        sets = parameters['__sets']
+        pep = ip_network(parameters['subnetPrefixes']['pep'])
+        parameters.update(piiPrefix=subnet, piiPrivateIp='203.0.113.68',
+                          creativePrivateIps=[str(pep[24]), str(pep[25])],
+                          receiptPrivateIps=sets['piiReceipts'], registryPrivateIps=sets['registry'],
+                          keyVaultPrivateIps=sets['keyVault'] + sets['apimKeyVault'])
+        resources = self.templates['pii-network']['resources']
+        apim = canonical(self.resolve('pii-network', resources['apimOut']['properties'], parameters))
+        self.assertEqual(apim['source'], [parameters['apimPrefix']])
+        self.assertEqual(apim['destination'], ['203.0.113.68/32'])
+        self.assertEqual(apim['destinationPorts'], ['443'])
+        destinations = (sets['piiLanguage'] + parameters['creativePrivateIps'], sets['piiReceipts'],
+                        sets['keyVault'] + sets['apimKeyVault'], sets['registry'])
+        for name, direction in (('pepIn', 'Inbound'), ('piiOut', 'Outbound')):
+            resource = resources[name]
+            self.assertEqual(self.resolve('pii-network', resource['copy']['count'], parameters), len(destinations))
+            expr = FixedExpression(resource['properties'], self.templates['pii-network'])
+            for index, ips in enumerate(destinations):
+                rule = canonical(expr.evaluate(parameters, index))
+                self.assertEqual(rule['direction'], direction)
+                self.assertEqual(rule['source'], [subnet])
+                self.assertCountEqual(rule['destination'], [ip + '/32' for ip in ips])
+                self.assertEqual(rule['destinationPorts'], ['443'])
+        collections = self.templates['network']['resources']['piiPlatformRules']['properties']['ruleCollections']
+        for group in self.resolve('network', collections, parameters):
+            self.assertTrue(group['rules'])
+            for rule in group['rules']:
+                self.assertEqual(rule['sourceAddresses'], [subnet])
 
     def test_firewall_ingress_inspects_only_the_app_gateway_backend_hosts(self):
         parameters = self.parameters()

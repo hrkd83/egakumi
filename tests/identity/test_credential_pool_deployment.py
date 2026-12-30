@@ -127,6 +127,12 @@ class CredentialPoolDeploymentTests(unittest.TestCase):
                          "[parameters('responsesCatalog')]")
         self.assertIn("'FOUNDRY_RESPONSES_CATALOG', parameters('responsesCatalog')",
                       broker['variables']['runtimeEnvironment'])
+        self.assertIs(gateway['parameters']['responsesWebSocketEnabled']['defaultValue'], False)
+        self.assertIs(broker['parameters']['responsesWebSocketEnabled']['defaultValue'], False)
+        self.assertEqual(broker_module['properties']['parameters']['responsesWebSocketEnabled']['value'],
+                         "[parameters('responsesWebSocketEnabled')]")
+        self.assertIn("if(parameters('responsesWebSocketEnabled'), createObject('RESPONSES_WEBSOCKET_ENABLED', 'true')",
+                      broker['variables']['runtimeEnvironment'])
         app, = [item for item in broker['resources'] if item['type'].lower() == 'microsoft.app/containerapps']
         self.assertIn("variables('runtimeEnvironment')", app['properties']['template']['containers'][0]['env'])
         self.assertEqual(app['properties']['template']['containers'][0]['resources']['cpu'], "[json(parameters('cpu'))]")

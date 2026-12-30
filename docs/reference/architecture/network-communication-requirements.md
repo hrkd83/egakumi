@@ -32,13 +32,16 @@
 
 ```mermaid
 flowchart LR
-    Client[利用端末] -->|HTTPS443| GW["App Gateway<br/>AppGatewaySubnet"]
-    GW -->|HTTPS443| FW["Azure Firewall Premium / TLS検査<br/>AzureFirewallSubnet"]
-    FW -->|HTTPS443| Audit["本文監査中継 / 専用ACA<br/>AuditRelaySubnet"]
-    Audit -->|HTTPS443・直接| APIM["内部APIM<br/>ApiManagementSubnet"]
+    Client[利用端末] -->|HTTPS/WSS 443| GW["App Gateway<br/>AppGatewaySubnet"]
+    GW -->|HTTPS/WSS 443| FW["Azure Firewall Premium / TLS検査<br/>AzureFirewallSubnet"]
+    FW -->|HTTPS/WSS 443| Audit["本文監査中継 / 専用ACA<br/>AuditRelaySubnet"]
+    Audit -->|HTTPS/WSS 443・直接| APIM["内部APIM<br/>ApiManagementSubnet"]
     FW -->|HTTPS443| Portal["公開Portal / Portal用ACA<br/>PortalSubnet"]
     APIM -->|HTTPS443・直接| Foundry["Foundry PE<br/>PrivateEndpointSubnet"]
     APIM -->|HTTPS443・Broker内部VIP| Broker["Broker / 専用ACA<br/>CredentialBrokerSubnet"]
+    APIM -->|切替時・HTTPS/WSS 443| Relay["PII専用中継 / 内部ACA<br/>PiiMaskingSubnet"]
+    Relay -->|HTTPS443・PE| PII
+    Relay -->|HTTPS/WSS 443・PE| Inference["Foundry Language・Creative 推論"]
     Admin["Windows管理VM<br/>ManagementSubnet"] -->|TCP1433・直接| SQL["SQL PE<br/>PrivateEndpointSubnet"]
     Profile -->|TCP1433・直接| SQL
     Broker -->|TCP1433・直接| SQL
@@ -75,6 +78,10 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別の秘密と暗号化鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
 | <a id="flow-aca-sql"></a>`FLOW-ACA-SQL` | ACA App/Job → SQL PE群 | TCP1433、SQL接続時のTLS | 本人接続、Portal認証と試用、schema初期化・更新 | PE直接。ACA Outbound、PE Inbound。SQL権限は用途別の実行IDへ割り当てる |
 | <a id="flow-broker-pii"></a>`FLOW-BROKER-PII` | Broker → Language と Cosmos DB の PE | TCP443 / HTTPS | 入力断片の検査、検査済み範囲の読み書き | VNet 直接。Broker の実行 ID を使い、Cosmos DB は HTTPS の Gateway モードで接続する |
+| `FLOW-APIM-PII` | APIM → PII専用ACAの内部VIP | TCP443 / HTTPS、WSS | [切替対象のREST・Responses WebSocket](responses-websocket-and-pii.md) | 専用のPrivate DNSで解決する。送信先は内部VIPの `/32`、アプリの受信元はAPIMサブネットのみ |
+| `FLOW-PII-FOUNDRY` | PII専用ACA → Language・CreativeのPE | TCP443 / HTTPS、WSS | Languageの検出、推論APIへの転送 | PEの全NICの実アドレスを `/32` で両端のNSGに指定する。音声系は対象外 |
+| `FLOW-PII-RECEIPTS` | PII専用ACA → 検査記録用Cosmos DBのPE | TCP443 / HTTPS | 検査記録の照合と更新 | 実行IDで対象コンテナーへ接続する |
+| `FLOW-PII-PLATFORM` | PII専用ACA → Vault・ACRのPE | TCP443 / HTTPS | API用・業務用Vaultから鍵を参照し、ACRからイメージを取得する | 実行IDとイメージ取得用IDを分離する。ACA基盤の外向き通信は専用の既定経路と `rcg-pii` で制限する |
 | <a id="flow-aca-acr"></a>`FLOW-ACA-ACR` | ACA → 構築ACR PEの全IP | TCP443 / HTTPS | App/Jobイメージ取得 | PE直接。login/dataのPE全IPを両NSGへ設定 |
 | <a id="flow-aca-appgw"></a>`FLOW-ACA-APPGW` | Portal用ACA → 構築AppGW public IP | TCP443 / HTTPS、WSS | Portalサーバーから公開Gateway APIを呼ぶ | FW経由。Portal用ACA Outbound、AppGW Inbound |
 
@@ -86,7 +93,7 @@ AppGWのヘッダー書き換え構成には入口証明が含まれる。AppGW�
 
 ### ACA 環境内の暗号化
 
-Portal、Credential Broker、本文監査、公開 TLS 更新 Job、Firewall CA 更新 Job の全環境で `peerTrafficConfiguration.encryption.enabled` を有効にする。ACA が管理する環境専用の証明書で、Ingress プロキシからワークロードまでと、同一環境のアプリ間通信を暗号化する。各アプリはコンテナー内のポートで待ち受け、ACA の Ingress は HTTPS を使用する。 [ACA 環境内の TLS 暗号化](https://learn.microsoft.com/en-us/azure/container-apps/ingress-environment-configuration#peer-to-peer-encryption-in-the-azure-container-apps-environment)
+Portal、Credential Broker、本文監査、PII専用中継、公開 TLS 更新 Job、Firewall CA 更新 Job の全環境で `peerTrafficConfiguration.encryption.enabled` を有効にする。ACA が管理する環境専用の証明書で、Ingress プロキシからワークロードまでと、同一環境のアプリ間通信を暗号化する。各アプリはコンテナー内のポートで待ち受け、ACA の Ingress は HTTPS を使用する。 [ACA 環境内の TLS 暗号化](https://learn.microsoft.com/en-us/azure/container-apps/ingress-environment-configuration#peer-to-peer-encryption-in-the-azure-container-apps-environment)
 
 別環境・別サービスとの接続は各経路の HTTPS、WSS、SQL の TLS を使う。アプリのアクセス権限は引き続き Entra、アプリ側の認可、NSG で制御する。ACA のポートに対する HTTP ヘルスプローブ、ローカルの管理 ID エンドポイント、Azure 提供 DNS の名前解決はプラットフォームの経路として扱う。 [ACA の正常性プローブ](https://learn.microsoft.com/en-us/azure/container-apps/health-probes)
 

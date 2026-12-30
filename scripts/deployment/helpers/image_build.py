@@ -15,7 +15,7 @@ from .build_worker import IMDS_ORIGIN
 from .registry_naming import registry_name
 
 
-def source_bundle(sources):
+def source_bundle(sources, *, root=None):
     """公開ビルド入力として指定した通常ファイルだけを梱包する。"""
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as archive:
@@ -23,7 +23,8 @@ def source_bundle(sources):
             if path.resolve() != path or not path.is_file() or path.stat().st_size > 400_000:
                 raise ValueError("Image source is not an approved regular file")
             data = path.read_bytes().replace(b"\r\n", b"\n")
-            entry = tarfile.TarInfo(path.name)
+            name = path.name if root is None else path.relative_to(root).as_posix()
+            entry = tarfile.TarInfo(name)
             entry.size, entry.mode, entry.mtime = len(data), 0o600, 0
             archive.addfile(entry, io.BytesIO(data))
     data = gzip.compress(raw.getvalue(), mtime=0)
@@ -40,7 +41,9 @@ def render_private_build_script(root, config, target, data, source_hash, build_t
             or not re.fullmatch(r"build-[0-9a-f]{32}", build_tag)
             or not re.fullmatch(r"[a-z0-9-]+", repository)
             or not re.fullmatch(r"[A-Z_]+=", marker)
-            or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in names)):
+            or any(not (re.fullmatch(r"[A-Za-z0-9_.-]+", name) and name not in (".", "..")
+                        or repository == "pii-relay" and re.fullmatch(r"pii_relay/[a-z_]+\.py", name))
+                   for name in names)):
         raise ValueError("Invalid private image build inputs")
     path = Path(root).resolve() / "infra/guest/build-private-image.sh"
     if not path.is_file() or path.resolve() != path:

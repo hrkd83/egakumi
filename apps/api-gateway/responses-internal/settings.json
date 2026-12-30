@@ -1,0 +1,18 @@
+{
+  "audit": {
+    "serviceClass": "platform",
+    "backendService": "foundryOpenAi",
+    "backendAuthentication": "keyVaultHeader",
+    "operationBackends": {},
+    "measurementRole": "execution",
+    "llmOperationIds": [],
+    "websocketModel": "",
+    "targetAgent": ""
+  },
+  "control": {
+    "operationId": "",
+    "operationConstraints": { "onHandshake": {} },
+    "piiMaskingOperations": { "onHandshake": "responses" },
+    "tokenLimitOperationIds": []
+  }
+}

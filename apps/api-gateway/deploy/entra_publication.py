@@ -42,6 +42,7 @@ from deployment.helpers.apim_samples import SAMPLE_API, is_default_echo_api
 from deployment.helpers.released_apis import RELEASED_PRODUCT_ID
 from deployment.helpers.credential_login import API_ID as CREDENTIAL_LOGIN_API_ID, OPERATIONS as CREDENTIAL_LOGIN_OPERATIONS
 from deployment.helpers.credential_broker_lifecycle import broker_https_ingress
+from deployment.helpers.key_vault_naming import apim_vault_name
 from deployment.helpers.paths import REPOSITORY
 
 APIM_API = "2025-09-01-preview"
@@ -95,8 +96,11 @@ def _contains(actual, expected):
 
 
 def _resource_properties_match(resource_id, actual, expected):
-    """Entra NVのJSONだけを完全な型付き設定として照合し、他資源の比較は保持する。"""
+    """Entra の JSON 設定と専用中継の転送条件を含め、参照する資源の契約を照合する。"""
     name = resource_id.rsplit("/", 1)[-1]
+    if resource_id.endswith("/backends/core-pii-relay") and (
+            not isinstance(actual, dict) or any(actual.get(key) for key in ("credentials", "proxy", "pool", "resourceId"))):
+        return False
     if "/namedValues/" in resource_id and name in ENTRA_NAMED_VALUES:
         try:
             validate_entra_named_value({"properties": actual}, name, expected.get("value"))
@@ -225,9 +229,11 @@ def _normalize_key_vault_refresh(resource, resource_id=None):
 def _signature(response, *, resource_id=None):
     """構成とETagを照合する。KV参照の正常な自動更新情報だけを除く。"""
     body = copy.deepcopy(response.get("body", {}))
-    if isinstance(body, dict) and isinstance(body.get("properties"), dict):
-        body["properties"].pop("provisioningState", None)
     resource_id = resource_id.split("?", 1)[0] if isinstance(resource_id, str) else None
+    # 先行配備した PII 経路は公開直前まで準備完了であることを要求する。
+    pii = resource_id and resource_id.endswith(("/backends/core-pii-relay", "/namedValues/core-pii-ingress-key"))
+    if not pii and isinstance(body, dict) and isinstance(body.get("properties"), dict):
+        body["properties"].pop("provisioningState", None)
     refreshed = response.get("statusCode") == 200 and _normalize_key_vault_refresh(body, resource_id)
     if (response.get("statusCode") == 200 and isinstance(resource_id, str)
             and re.fullmatch(r"/subscriptions/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/resourceGroups/[^/?#\r\n]+/providers/Microsoft\.ApiManagement/service/[^/?#\r\n]+/namedValues", resource_id, re.IGNORECASE)
@@ -1206,6 +1212,48 @@ def _read_initial_azure_monitor(apim, inventories, transport, snapshot, *, initi
         raise ValueError("Existing APIM Azure Monitor diagnostics require review before initial publication")
 
 
+def _read_initial_pii(plan, inventories, transport, snapshot):
+    """独立して準備した中継先と入口鍵を対で照合し、公開直前の再確認に含める。"""
+    params = plan["parameters"]
+    host = params.get("piiRelayHost", {}).get("value")
+    backend = plan["apimId"] + "/backends/core-pii-relay"
+    key = "core-pii-ingress-key"
+    named = plan["apimId"] + "/namedValues/" + key
+    for kind, rid in (("backends", backend), ("namedValues", named)):
+        present = any(row["id"].casefold() == rid.casefold() for row in inventories[kind])
+        if present != bool(host):
+            raise ValueError("Initial publication requires the selected PII relay and its dedicated key together")
+    if not host:
+        return None
+    stem = plan["resourceStem"]
+    vault = apim_vault_name(stem)
+    if (not isinstance(host, str) or not host.startswith("ca-" + stem + "-pii.")
+            or not re.fullmatch(r"(?:[a-z0-9-]{1,63}\.)+azurecontainerapps\.io", host)
+            or params["names"]["value"]["apimVault"] != vault):
+        raise ValueError("Initial PII routing must use the selected application and API vault")
+
+    def read(rid):
+        body = _read(transport, rid, snapshot)
+        props = body.get("properties")
+        if (snapshot[rid][2]["statusCode"] != 200 or str(body.get("id")).casefold() != rid.casefold()
+                or not isinstance(props, dict) or props.get("provisioningState", "Succeeded") != "Succeeded"):
+            raise ValueError("Initial PII dependency is unready or refers to a different resource")
+        return props
+
+    required = {"protocol": "http", "url": "https://" + host,
+                "tls": {"validateCertificateChain": True, "validateCertificateName": True}}
+    if not _resource_properties_match(backend, read(backend), required):
+        raise ValueError("Initial PII backend must target the verified private relay with TLS validation")
+    props = read(named)
+    kv = props.get("keyVault")
+    if (props.get("displayName") != key or props.get("secret") is not True or props.get("value") is not None
+            or not isinstance(kv, dict) or kv.get("identityClientId") is not None
+            or kv.get("secretIdentifier") != f"https://{vault}.vault.azure.net/secrets/{key}"
+            or not isinstance(kv.get("lastStatus"), dict) or str(kv["lastStatus"].get("code")).lower() != "success"):
+        raise ValueError("Initial PII key must use the verified API vault and the APIM system identity")
+    return backend
+
+
 def read_fresh_publication(plan, transport):
     """初回sourceがない場合だけ、閉じた新規stageの衝突と全体policyを読む。
 
@@ -1238,8 +1286,11 @@ def read_fresh_publication(plan, transport):
             raise ValueError("An existing API revision cannot be treated as a fresh publication")
     if inventories["policyFragments"]:
         raise ValueError("Existing shared fragments require their protected source before initial activation")
+    pii_backend = _read_initial_pii(plan, inventories, transport, snapshot)
     allowed_backend = apim + "/backends/credential-broker" if plan.get("credentialLogin") else None
     for item in inventories["backends"]:
+        if pii_backend and item["id"].casefold() == pii_backend.casefold():
+            continue
         if allowed_backend is None or item["id"].casefold() != allowed_backend.casefold():
             raise ValueError("Existing shared backends require their protected source before initial activation")
         _read(transport, allowed_backend, snapshot)
@@ -1474,7 +1525,8 @@ def complete_named_value_expectations(manifest, plan, transport):
             expected[resource_id] = properties
     vault = "https://" + plan["parameters"]["names"]["value"]["apimVault"] + ".vault.azure.net/secrets/"
     secret_names = {"core-l7-ingress-secret": "core-l7-ingress-secret", "core-realtime-ticket-key": "core-realtime-ticket-key",
-                    "core-credential-broker-secret": "core-credential-broker-key"}
+                    "core-credential-broker-secret": "core-credential-broker-key",
+                    "core-pii-ingress-key": "core-pii-ingress-key"}
     for name in sorted(references):
         _identifier(name)
         resource_id = apim_id + "/namedValues/" + name
@@ -1534,6 +1586,17 @@ def complete_named_value_expectations(manifest, plan, transport):
         _identifier(name)
         resource_id = apim_id + "/backends/" + name
         if resource_id in expected_backends:
+            continue
+        if name == "core-pii-relay":
+            host = plan["parameters"].get("piiRelayHost", {}).get("value")
+            if not host or "core-pii-ingress-key" not in references:
+                raise ValueError("PII routing requires a verified application and a dedicated ingress key")
+            properties = _read(transport, resource_id, {}).get("properties", {})
+            required = {"protocol": "http", "url": "https://" + host,
+                        "tls": {"validateCertificateChain": True, "validateCertificateName": True}}
+            if not _resource_properties_match(resource_id, properties, required):
+                raise ValueError("The PII backend must use the verified private relay and TLS validation")
+            expected_backends[resource_id] = required
             continue
         if name != "credential-broker" or not plan.get("credentialLogin"):
             raise ValueError("A backend reference has no generated or approved connection settings")

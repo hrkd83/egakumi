@@ -237,7 +237,8 @@ def deploy_release(config, state, values, templates, transport, *, deploy=deploy
     values['deployApplication'] = True
     deployed = deploy(config, values, templates['gateway'], transport)
     client_prepare(config, state, deployed, transport, component='gateway')
-    readiness_wait(config, transport, expected_catalog=values['responsesCatalog'])
+    readiness_wait(config, transport, expected_catalog=values['responsesCatalog'],
+                   **({'expected_websocket': True} if values.get('responsesWebSocketEnabled') else {}))
     current = copy.deepcopy(state)
     current['outputs']['credentialBroker'] = deployed.get('credentialBroker', {})
     refresh(config, current['outputs'], transport)
@@ -410,6 +411,8 @@ def run_gateway(args, source, workspace, *, responses=None):
             responses = responses_catalog.read_models(config, state, transport,
                                                        allow_empty=args.allow_empty_responses)
         values['responsesCatalog'] = responses_catalog.broker_catalog(responses or [])
+        if with_catalog and responses_catalog.prefer_websockets(config, transport):
+            values['responsesWebSocketEnabled'] = True
     from deployment.helpers.gateway_obo_identity import deployment_settings as gateway_obo_settings
     graph_obo = gateway_obo_settings(config, state)
     if graph_obo:

@@ -13,6 +13,7 @@ param imageDigest string = ''
 @description('Container Apps に渡す CPU 数の JSON 表記。ARM の string() は小数を変換できません。')
 param brokerCpu string
 param responsesCatalog string
+param responsesWebSocketEnabled bool = false
 @description('SQL初期化成功後の2回目の配備でBroker本体・定期照合・APIM設定を反映します。')
 param deployApplication bool = false
 
@@ -91,6 +92,7 @@ module broker '../../credential-broker/deploy/broker.bicep' = {
     maxReplicas: configuration.credentialBroker.maxReplicas
     cpu: brokerCpu
     responsesCatalog: responsesCatalog
+    responsesWebSocketEnabled: responsesWebSocketEnabled
     memory: configuration.credentialBroker.?memory ?? '1Gi'
     deployApplication: deployApplication
   }
