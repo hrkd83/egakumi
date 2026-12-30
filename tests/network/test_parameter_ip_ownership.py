@@ -26,14 +26,15 @@ from deployment.lifecycle import parameters as arm_parameters
 
 NETWORK_INPUTS = {
     "firewallRootRotationEnabled": False,
-    # 5つ目の空間にはBastion専用サブネットと未割当の範囲がある。
+    # 5つ目の空間にはFirewall CA、ビルド、PII用の区画と未割当の範囲がある。
     "addressSpaces": ["10.40.0.0/24", "10.40.1.0/24", "10.40.2.0/24", "10.40.3.0/24", "10.40.4.0/24"],
     "subnetPrefixes": {"agw": "10.40.0.0/24", "pep": "10.40.1.0/24",
                        "firewall": "10.40.2.0/26", "apim": "10.40.2.64/26",
                        "management": "10.40.2.128/26", "bastion": "10.40.2.192/26",
                        "portal": "10.40.3.0/26", "broker": "10.40.3.64/26",
                        "acme": "10.40.3.128/27", "relay": "10.40.3.192/26",
-                       "index": "10.40.3.160/27", "inspection": "10.40.4.0/27", "build": "10.40.4.32/27"},
+                       "index": "10.40.3.160/27", "inspection": "10.40.4.0/27", "build": "10.40.4.32/27",
+                       "pii": "10.40.4.64/26"},
 }
 FIREWALL_INPUTS = {
     "snatPrivateRanges": ["IANAPrivateRanges"],
@@ -82,6 +83,38 @@ def load_documents(options, parameters):
 
 
 class ParameterIpOwnershipTests(unittest.TestCase):
+    def test_pii_network_is_explicit_and_route_switches_are_independent_of_provisioning(self):
+        options, params = custom_documents()
+        def config():
+            return normalize_configuration(load_documents(options, params))
+        baseline = config()
+        self.assertFalse(baseline['gateway']['piiRelayEnabled'])
+        self.assertFalse(baseline['gateway']['responsesWebSocketEnabled'])
+        dedicated = ip_network(params['network']['subnetPrefixes']['pii'])
+        overlap = ip_network(params['network']['subnetPrefixes']['inspection']).supernet()
+        for invalid in (str(next(dedicated.subnets())), str(dedicated.supernet()), str(overlap), '192.0.2.0/26'):
+            params['network']['subnetPrefixes']['pii'] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigurationError, 'subnetPrefixes'):
+                config()
+        del params['network']['subnetPrefixes']['pii']
+        self.assertNotIn('pii', config()['network']['subnetPrefixes'])
+        params['gateway']['piiRelayEnabled'] = True
+        with self.assertRaisesRegex(ConfigurationError, 'piiRelayEnabled'):
+            config()
+        params['network']['subnetPrefixes']['pii'] = str(dedicated)
+        self.assertTrue(config()['gateway']['piiRelayEnabled'])
+        params['gateway'].update(piiRelayEnabled=False, responsesWebSocketEnabled=True)
+        self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
+        del params['network']['subnetPrefixes']['pii']
+        with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
+            config()
+        params['network']['subnetPrefixes']['pii'] = str(dedicated)
+        params['gateway']['piiRelayEnabled'] = True
+        self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
+        params['gateway']['responsesWebSocketEnabled'] = 'true'
+        with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
+            config()
+
     def test_apim_monitor_namespace_is_a_single_environment_owned_label(self):
         key = "apimMonitorEventHubNamespace"
         options, params = custom_documents()
@@ -271,6 +304,15 @@ class ParameterIpOwnershipTests(unittest.TestCase):
         self.assertTrue(options_validator.is_valid(options), list(options_validator.iter_errors(options)))
         for path in ("params/params.schema.json", "infra/config/configuration.schema.json"):
             document = json.loads((CORE / path).read_text(encoding="utf-8"))
+            candidate = copy.deepcopy(parameters) if path.startswith("params/") else load_documents(options, parameters)
+            candidate["gateway"].update(responsesWebSocketEnabled=True, piiRelayEnabled=False)
+            schema = local_schema_validator(document)
+            with self.subTest(schema=path):
+                self.assertTrue(schema.is_valid(candidate), list(schema.iter_errors(candidate)))
+                for subnet in ("relay", "pii"):
+                    invalid = copy.deepcopy(candidate)
+                    del invalid["network"]["subnetPrefixes"][subnet]
+                    self.assertFalse(schema.is_valid(invalid))
             field = document["properties"]["network"]["properties"]["apimMonitorEventHubNamespace"]
             validator = jsonschema.Draft202012Validator(field)
             for value in ("aaaaa1", "a" * 50, "synthetic-monitor"):
@@ -447,6 +489,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             ("management", "ManagementSubnet", "management"),
             ("portal", "PortalSubnet", "portal"),
             ("broker", "CredentialBrokerSubnet", "broker"),
+            ("pii", "PiiMaskingSubnet", "pii"),
             ("acme", "CertificateJobSubnet", "acme"),
             ("relay", "AuditRelaySubnet", "relay"),
             ("index", "AuditIndexSubnet", "index"),
@@ -478,19 +521,16 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
                 else:
                     self.assertEqual(subnet["routeTable"]["id"],
                                      "/mock/Microsoft.Network/routeTables/rt-test-fixture-" + suffix)
-                if role in ("portal", "broker", "acme", "relay", "index", "inspection"):
+                if role in ("portal", "broker", "acme", "relay", "index", "inspection", "pii"):
                     self.assertEqual(subnet["delegations"][0]["properties"]["serviceName"],
                                      "Microsoft.App/environments")
         self.assertEqual(subnets["PrivateEndpointSubnet"]["privateEndpointNetworkPolicies"],
                          "NetworkSecurityGroupEnabled")
-        reserved_networks = (
-            ip_network("10.70.4.64/26"),
-        )
-        for reserved in reserved_networks:
-            with self.subTest(reserved_prefix=reserved):
-                self.assertTrue(any(reserved.subnet_of(ip_network(space)) for space in address_spaces))
-                self.assertFalse(any(reserved.overlaps(ip_network(subnet["addressPrefix"]))
-                                     for subnet in subnets.values()))
+        # 第5区画の後半は将来の拡張に残す。
+        _, reserved = ip_network(address_spaces[4]).subnets()
+        self.assertEqual(reserved.prefixlen, 25)
+        self.assertFalse(any(reserved.overlaps(ip_network(subnet["addressPrefix"]))
+                             for subnet in subnets.values()))
 
     def test_firewall_and_its_public_ip_default_to_azure_zone_allocation(self):
         config = self.configuration()

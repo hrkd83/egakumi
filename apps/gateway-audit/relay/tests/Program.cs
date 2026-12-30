@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
 await ForwardingTests.RunAsync();
+await ResponsesSocketTests.RunAsync();
 
 Check("only the exact Responses POST gets an operation and a recognized leading Codex product hint", () =>
 {
@@ -280,10 +281,16 @@ Check("fixed APIM Host preserves App Gateway proof and forwarding headers", () =
     context.Request.Headers["X-Core-L7-Ingress"] = "synthetic-proof";
     context.Request.Headers["X-Forwarded-For"] = "192.0.2.10";
     context.Request.Headers.Authorization = "Bearer synthetic-token";
+    context.Request.Headers[ApimRequestTransformer.UpgradeMarker] = "forged";
+    foreach (var field in new[] { "Key", "Caller", "Mask", "Expires" })
+        context.Request.Headers["X-Core-Pii-" + field] = "forged";
     using var message = new HttpRequestMessage(HttpMethod.Post, "https://apim.example.com/test");
     new ApimRequestTransformer().TransformRequestAsync(context, message, "https://apim.example.com", CancellationToken.None)
         .AsTask().GetAwaiter().GetResult();
     Equal(null, message.Headers.Host);
+    Equal(false, message.Headers.Contains(ApimRequestTransformer.UpgradeMarker));
+    foreach (var field in new[] { "Key", "Caller", "Mask", "Expires" })
+        Equal(false, message.Headers.Contains("X-Core-Pii-" + field));
     Equal("apim.example.com", message.RequestUri!.Host);
     Equal("synthetic-proof", message.Headers.GetValues("X-Core-L7-Ingress").Single());
     Equal("192.0.2.10", message.Headers.GetValues("X-Forwarded-For").Single());

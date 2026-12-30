@@ -9,6 +9,7 @@ from unittest import mock
 from tests.support.lifecycle_fixtures import ScriptedTransport, fixture, normalize_configuration
 from deployment import lifecycle
 from deployment.helpers import payload_audit
+from deployment.helpers.apim_naming import apim_name
 from deployment.helpers.tags import resource_tags
 from deployment.helpers.portal_gateway import gateway_id
 
@@ -239,7 +240,7 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             'tags': resource_tags(config, 'svc'), 'indexTags': resource_tags(config, 'monitor'),
             'location': config['location'], 'pullIdentityId': 'pull', 'eventHubName': 'payload-audit',
             'relay': {'id': 'relay'}, 'indexer': {'id': 'indexer'}, 'capacity': {'cpu': 1},
-            'eventHubHost': 'hub.example.com', 'apimGatewayHost': 'gateway.example.com',
+            'eventHubHost': 'hub.example.com', 'apimGatewayHost': apim_name(config) + '.azure-api.net',
             'storageUrl': 'https://storage.example.com/', 'eventHubNamespace': 'hub', 'replayDays': 1,
             'environmentName': environment_name, 'environmentId': environment_id,
             'indexEnvironmentName': index_environment_name, 'indexEnvironmentId': index_environment_id,
@@ -274,6 +275,18 @@ class CertificateCoreReleaseTests(unittest.TestCase):
                 settings = args['plan']['value']
                 field = 'indexEnvironmentId' if target == monitor else 'environmentId'
                 self.assertEqual(settings[field], plan[field])
+                if target == group:
+                    relay_id = verified[group]['relayId']
+                    image = settings['registryServer'] + '/gateway-audit-relay@' + args['relayDigest']['value']
+                    enabled = settings['responsesWebSocketEnabled']
+                    self.assertIs(enabled, config.get('gateway', {}).get('responsesWebSocketEnabled', False))
+                    deployments[relay_id] = {'id': relay_id, 'type': 'Microsoft.App/containerApps',
+                        'tags': settings['tags'], 'properties': {'environmentId': environment_id,
+                        'template': {'containers': [{'name': 'relay', 'image': image, 'env': [
+                            {'name': 'APIM_GATEWAY_HOST', 'value': settings['apimGatewayHost']},
+                            {'name': 'RESPONSES_WEBSOCKET_ENABLED', 'value': str(enabled).lower()}]}]}}}
+                else:
+                    self.assertNotIn('responsesWebSocketEnabled', settings)
                 deployments[identifier] = {'id': identifier, 'properties': {'provisioningState': 'Succeeded',
                     'outputs': {key: {'value': value} for key, value in verified[target].items()}}}
             return {'statusCode': 200, 'body': deployments[identifier]} if identifier in deployments else {'statusCode': 404}
@@ -292,6 +305,26 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             writes.clear()
             deploy()
             self.assertEqual(writes, [])
+            relay = deployments[verified[group]['relayId']]['properties']['template']['containers'][0]
+            next(item for item in relay['env'] if item['name'] == 'APIM_GATEWAY_HOST')['value'] = 'other.example.com'
+            deploy()
+            self.assertEqual(writes, [group])
+            writes.clear()
+            with (mock.patch.dict(config, {'gateway': {'responsesWebSocketEnabled': True}, 'publishApis': True,
+                                           'network': {'subnetPrefixes': {'pii': '203.0.113.0/26', 'relay': '203.0.113.64/26'}}}),
+                  mock.patch('deployment.helpers.responses_endpoint.responses_socket_open', return_value=True)):
+                with self.assertRaisesRegex(ValueError, 'Enable the PII relay'):
+                    deploy()
+                config['gateway']['piiRelayEnabled'] = True
+                with (mock.patch('deployment.helpers.responses_catalog.resolve_websocket_configuration', return_value=config),
+                      mock.patch('deployment.helpers.pii_platform.verify_pii_platform', return_value={'test': True}),
+                      mock.patch('deployment.helpers.pii_routing.verify_routing') as verify):
+                    deploy()
+                    verify.assert_called_once_with(config, transport, {'test': True}, provision_socket=True, after=True)
+            # 同じ配備名が過去に成功していても、稼働中の受付設定が異なれば適用し直す。
+            deploy()
+            self.assertEqual(writes, [group, group])
+            writes.clear()
             digests['processor'] = 'sha256:' + 'd' * 64
             deploy()
             self.assertEqual(writes, [monitor])

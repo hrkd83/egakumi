@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 internal delegate void WriteAuditText(ReadOnlySpan<char> value);
 
-internal sealed class BodySanitizer(string format, WriteAuditText write)
+internal sealed class BodySanitizer(string format, WriteAuditText write, bool observeEvents = false)
 {
     private static readonly Regex Jwt = new(
         @"\AeyJ[A-Za-z0-9_-]+\.(?:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\z",
@@ -15,12 +15,14 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
     private readonly Decoder decoder = new UTF8Encoding(false, true).GetDecoder();
     private readonly ITextFilter filter = format switch
     {
-        "json" => new JsonFilter(write),
+        "json" => new JsonFilter(write, observeEvents),
         "sse" => new SseFilter(write),
         _ => new LiteralFilter(write),
     };
 
     public void Accept(ReadOnlySpan<byte> value) => Decode(value, false);
+
+    public string? TakeEventType() => (filter as JsonFilter)?.TakeEventType();
 
     public void Complete(bool complete)
     {
@@ -286,7 +288,7 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
         }
     }
 
-    private sealed class JsonFilter(WriteAuditText output) : ITextFilter
+    private sealed class JsonFilter(WriteAuditText output, bool observeEvents = false) : ITextFilter
     {
         private enum State { Value, Done, KeyOrEnd, Key, Colon, FieldValue, FieldEnd, ElementOrEnd, Element, ElementEnd }
         private enum Number { Start, Sign, Zero, Integer, Dot, Fraction, ExponentStart, ExponentSign, Exponent }
@@ -297,6 +299,8 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
         private long fieldLength;
         private bool sensitiveField;
         private bool field;
+        private bool readingEventType;
+        private string? eventType;
         private bool quoted;
         private bool escaping;
         private int unicodeDigits;
@@ -307,6 +311,17 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
         private Number number;
         private bool Hidden => maskedValueDepth >= 0;
         private State Current { get => states[^1]; set => states[^1] = value; }
+
+        // WebSocket audit bodies are arrays of event objects. Inspect only the event's
+        // own type, never an input item's type or a nested tool result. No DOM buffering.
+        public string? TakeEventType()
+        {
+            if (states.Count != 2 || Current != State.ElementEnd || quoted)
+                return null;
+            var result = eventType;
+            eventType = null;
+            return result;
+        }
 
         public void Accept(char value)
         {
@@ -466,6 +481,8 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
 
         private void StartString(bool key)
         {
+            readingEventType = observeEvents && !key && states.Count == 3 &&
+                Current == State.FieldValue && fieldLength == 4 && fieldName.AsSpan(0, 4) is "type";
             quoted = true;
             field = key;
             fieldLength = 0;
@@ -518,7 +535,16 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
                     sensitiveField = fieldLength <= fieldName.Length && IsCredentialName(fieldName.AsSpan(0, (int)fieldLength), includeBinaryFields: true);
                     Current = State.Colon;
                 }
-                else CommitValue();
+                else
+                {
+                    if (readingEventType)
+                    {
+                        if (eventType is not null || fieldLength > fieldName.Length)
+                            throw InvalidJson();
+                        eventType = new string(fieldName, 0, (int)fieldLength);
+                    }
+                    CommitValue();
+                }
                 return;
             }
             if (value < 32) throw InvalidJson();
@@ -527,7 +553,7 @@ internal sealed class BodySanitizer(string format, WriteAuditText write)
 
         private void ReadDecoded(char value)
         {
-            if (field)
+            if (field || readingEventType)
             {
                 if (fieldLength < fieldName.Length)
                     fieldName[fieldLength] = value;

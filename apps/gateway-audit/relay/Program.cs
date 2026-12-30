@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Console;
 using Yarp.ReverseProxy.Forwarder;
 
-const string auditIdHeader = "X-Gateway-Audit-Id";
 const string ingressProofHeader = "X-Core-L7-Ingress";
 var settings = RelaySettings.FromEnvironment();
 var builder = WebApplication.CreateBuilder(args);
@@ -43,7 +42,6 @@ var requestConfig = new ForwarderRequestConfig
     VersionPolicy = HttpVersionPolicy.RequestVersionExact,
     ActivityTimeout = TimeSpan.FromSeconds(300),
 };
-var apimTransformer = new ApimRequestTransformer();
 
 app.UseWebSockets();
 app.MapGet("/__egakumi_audit_health", (HttpContext context) =>
@@ -67,69 +65,122 @@ app.MapGet("/__egakumi_audit_downstream_health", async (HttpContext context) =>
         return Results.StatusCode(503);
     }
 });
-app.Map("/{**path}", async (HttpContext context, IHttpForwarder forwarder) =>
-{
-    var auditId = Guid.NewGuid().ToString("N");
-    var traceId = CorrelationId(context.Request.Headers, "x-appgw-trace-id");
-    context.Request.Headers[auditIdHeader] = auditId;
-    context.Response.OnStarting(() =>
-    {
-        context.Response.Headers.Remove(auditIdHeader);
-        return Task.CompletedTask;
-    });
-
-    var requestBody = context.Request.Body;
-    var responseBody = context.Response.Body;
-    var webSocket = context.WebSockets.IsWebSocketRequest;
-    var bodyExclusion = AuditBodyPolicy.Exclusion(context.Request.Path, webSocket);
-    var hasRequestBody = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true;
-    var error = ForwarderError.Request;
-    int? ResponseStatus() => error == ForwarderError.None || context.Response.HasStarted || context.Response.StatusCode != 200
-        ? context.Response.StatusCode : null;
-    var request = new BodyObservation(audit, bodySlots, auditId, "request", traceId,
-        context.Request.ContentType, context.Request.Headers.ContentEncoding.ToString(),
-        context.Request.ContentLength,
-        bodyExcluded: bodyExclusion ?? (hasRequestBody ? null : "no_body"),
-        requestHints: RequestHints.From(context.Request, webSocket));
-    var response = new BodyObservation(audit, bodySlots, auditId, "response", traceId,
-        () => (context.Response.ContentType, context.Response.Headers.ContentEncoding.ToString()),
-        () => (ResponseStatus(), CorrelationId(context.Response.Headers, "apim-request-id")),
-        bodyExclusion);
-    try
-    {
-        if (webSocket || !hasRequestBody)
-            request.FinishWithoutBody();
-        else
-            context.Request.Body = new ObservedStream(requestBody, onRead: request);
-
-        if (!webSocket)
-            context.Response.Body = new ObservedStream(responseBody, onWrite: response);
-
-        // Preserve the App Gateway ingress proof for the existing APIM policy. The relay never records it.
-        error = await forwarder.SendAsync(context, settings.ApimOrigin, client, requestConfig, apimTransformer);
-    }
-    finally
-    {
-        var cancelled = context.RequestAborted.IsCancellationRequested;
-        request.FinishRequest(cancelled);
-        response.FinishResponse(context.Response.ContentLength, error == ForwarderError.None, cancelled,
-            HttpMethods.IsHead(context.Request.Method));
-        context.Request.Body = requestBody;
-        context.Response.Body = responseBody;
-    }
-});
+var relay = new RelayEndpoint(settings, client, requestConfig, audit, bodySlots);
+app.Map("/{**path}", relay.ForwardAsync);
 
 await app.RunAsync();
 
-static string? CorrelationId(IHeaderDictionary headers, string name)
+internal sealed class RelayEndpoint(RelaySettings settings, HttpMessageInvoker client,
+    ForwarderRequestConfig requestConfig, IAuditQueue audit, SemaphoreSlim bodySlots)
 {
-    if (!headers.TryGetValue(name, out var value) || value.Count != 1 || value[0]?.Length > 64)
-        return null;
-    return Guid.TryParse(value[0], out var id) && id != Guid.Empty ? id.ToString("D") : null;
+    private const string auditIdHeader = "X-Gateway-Audit-Id";
+    private readonly ApimRequestTransformer apimTransformer = new();
+    private readonly ApimRequestTransformer responsesTransformer = new(responsesWebSocket: true);
+
+    public async Task ForwardAsync(HttpContext context, IHttpForwarder forwarder)
+    {
+        var auditId = Guid.NewGuid().ToString("N");
+        var traceId = CorrelationId(context.Request.Headers, "x-appgw-trace-id");
+        context.Request.Headers[auditIdHeader] = auditId;
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.Remove(auditIdHeader);
+            return Task.CompletedTask;
+        });
+
+        var requestBody = context.Request.Body;
+        var responseBody = context.Response.Body;
+        var webSocket = context.WebSockets.IsWebSocketRequest;
+        var bodyExclusion = AuditBodyPolicy.Exclusion(context.Request.Path, webSocket);
+        var hasRequestBody = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true;
+        var error = ForwarderError.Request;
+        int? ResponseStatus() => error == ForwarderError.None || context.Response.HasStarted || context.Response.StatusCode != 200
+            ? context.Response.StatusCode : null;
+        var request = new BodyObservation(audit, bodySlots, auditId, "request", traceId,
+            context.Request.ContentType, context.Request.Headers.ContentEncoding.ToString(),
+            context.Request.ContentLength,
+            bodyExcluded: bodyExclusion ?? (hasRequestBody ? null : "no_body"),
+            requestHints: RequestHints.From(context.Request, webSocket));
+        var response = new BodyObservation(audit, bodySlots, auditId, "response", traceId,
+            () => (context.Response.ContentType, context.Response.Headers.ContentEncoding.ToString()),
+            () => (ResponseStatus(), CorrelationId(context.Response.Headers, "apim-request-id")),
+            bodyExclusion);
+        var upgrade = context.Features.Get<IHttpUpgradeFeature>();
+        ResponsesSocketAudit? socket = null;
+        try
+        {
+            if (context.Request.Path.StartsWithSegments(ApimRequestTransformer.ResponsesSocketPath))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            if (webSocket && ApimRequestTransformer.IsResponsesUpgrade(context.Request, upgrade))
+            {
+                if (!settings.ResponsesWebSocketEnabled)
+                {
+                    // Keep a disabled upgrade off the ordinary APIM route. Codex retries over HTTP/SSE.
+                    request.FinishWithoutBody();
+                    context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+                    context.Response.ContentLength = 0;
+                    error = ForwarderError.None;
+                    return;
+                }
+                socket = new ResponsesSocketAudit(upgrade!, audit, bodySlots, auditId, traceId,
+                    () => CorrelationId(context.Response.Headers, "apim-request-id"));
+                context.Features.Set<IHttpUpgradeFeature>(socket);
+            }
+            if (webSocket || !hasRequestBody)
+                request.FinishWithoutBody();
+            else
+                context.Request.Body = new ObservedStream(requestBody, onRead: request);
+
+            if (!webSocket)
+                context.Response.Body = new ObservedStream(responseBody, onWrite: response);
+
+            // Preserve the App Gateway ingress proof for the existing APIM policy. The relay never records it.
+            error = await forwarder.SendAsync(context, settings.ApimOrigin, client, requestConfig,
+                socket is null ? apimTransformer : responsesTransformer);
+        }
+        finally
+        {
+            if (socket is not null)
+            {
+                context.Features.Set(upgrade);
+                socket.Finish();
+            }
+            var cancelled = context.RequestAborted.IsCancellationRequested;
+            request.FinishRequest(cancelled);
+            response.FinishResponse(context.Response.ContentLength, error == ForwarderError.None, cancelled,
+                HttpMethods.IsHead(context.Request.Method));
+            context.Request.Body = requestBody;
+            context.Response.Body = responseBody;
+        }
+    }
+
+    private static string? CorrelationId(IHeaderDictionary headers, string name)
+    {
+        if (!headers.TryGetValue(name, out var value) || value.Count != 1 || value[0]?.Length > 64)
+            return null;
+        return Guid.TryParse(value[0], out var id) && id != Guid.Empty ? id.ToString("D") : null;
+    }
 }
 
-internal sealed class ApimRequestTransformer : HttpTransformer
+internal sealed class ApimRequestTransformer(bool responsesWebSocket = false) : HttpTransformer
 {
+    public const string ResponsesSocketPath = "/internal/responses-ws";
+    internal const string UpgradeMarker = "X-Core-Responses-Upgrade";
+
+    public static bool IsResponsesUpgrade(HttpRequest request, IHttpUpgradeFeature? upgrade)
+    {
+        // Require the public path before AND after Kestrel's decoding and normalization.
+        const string path = RequestHints.ResponsesPath;
+        var raw = request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        return request.Method == HttpMethods.Get && HttpProtocol.IsHttp11(request.Protocol) &&
+            upgrade?.IsUpgradableRequest == true && !request.PathBase.HasValue && request.Path.Value == path &&
+            (raw == path || raw?.StartsWith(path + "?", StringComparison.Ordinal) == true) &&
+            string.Equals(request.Headers.Upgrade, "websocket", StringComparison.OrdinalIgnoreCase);
+    }
+
     public override async ValueTask TransformRequestAsync(HttpContext context, HttpRequestMessage request,
         string destinationPrefix, CancellationToken cancellationToken)
     {
@@ -137,13 +188,26 @@ internal sealed class ApimRequestTransformer : HttpTransformer
         // The ACA ingress Host is for routing to this service. APIM gets the configured origin Host/SNI.
         // Preserve the forwarding headers already set by App Gateway and the ACA ingress.
         request.Headers.Host = null;
+        // Only APIM may construct the identity and masking decision sent to the PII service.
+        request.Headers.Remove("X-Core-Pii-Key");
+        request.Headers.Remove("X-Core-Pii-Caller");
+        request.Headers.Remove("X-Core-Pii-Mask");
+        request.Headers.Remove("X-Core-Pii-Expires");
+        request.Headers.Remove(UpgradeMarker);
+        if (responsesWebSocket)
+        {
+            request.RequestUri = new Uri(destinationPrefix + ResponsesSocketPath + context.Request.QueryString.ToUriComponent());
+            request.Headers.Add(UpgradeMarker, "1");
+            // The audit copy observes RFC 6455 text messages without negotiated extensions.
+            request.Headers.Remove("Sec-WebSocket-Extensions");
+        }
     }
 }
 
 // Untrusted hints for storage format selection only. Neither field establishes identity or access.
 internal readonly record struct RequestHints(string? OperationId, bool? CodexClient)
 {
-    private const string ResponsesPath = "/models/openai/v1/responses";
+    internal const string ResponsesPath = "/models/openai/v1/responses";
 
     public static RequestHints From(HttpRequest request, bool webSocket)
     {
@@ -188,7 +252,7 @@ internal static class AuditBodyPolicy
 }
 
 internal sealed record RelaySettings(string ApimOrigin, string EventHubNamespace, string EventHubName,
-    string ManagedIdentityClientId)
+    string ManagedIdentityClientId, bool ResponsesWebSocketEnabled = false)
 {
     public static RelaySettings FromEnvironment()
     {
@@ -201,7 +265,9 @@ internal sealed record RelaySettings(string ApimOrigin, string EventHubNamespace
             throw new InvalidOperationException("AUDIT_EVENT_HUB_NAME is missing or invalid.");
         if (!Guid.TryParse(identity, out var clientId) || clientId == Guid.Empty)
             throw new InvalidOperationException("AUDIT_AZURE_CLIENT_ID is missing or invalid.");
-        return new($"https://{apim}", hub, name, clientId.ToString("D"));
+        var enabled = Environment.GetEnvironmentVariable("RESPONSES_WEBSOCKET_ENABLED");
+        return new($"https://{apim}", hub, name, clientId.ToString("D"),
+            string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string DnsName(string key)

@@ -31,6 +31,8 @@ def discover_existing_network_security_groups(config: dict, transport: ArmTransp
     prefixes = config.get('network', {}).get('subnetPrefixes', {})
     if 'relay' in prefixes:
         suffixes += ('relay', 'index')
+    if 'pii' in prefixes:
+        suffixes += ('pii',)
     if 'build' in prefixes:
         suffixes += ('build',)
     for suffix in suffixes:
@@ -70,6 +72,8 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
     prefixes = config.get('network', {}).get('subnetPrefixes', {})
     if 'relay' in prefixes:
         suffixes += ('relay', 'index')
+    if 'pii' in prefixes:
+        suffixes += ('pii',)
     if 'build' in prefixes:
         suffixes += ('build',)
     for suffix in suffixes:
@@ -117,10 +121,10 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
             # id/type/etag/進行状態は読取用。既存の全書込可能値だけを複写する。
             sanitized.append({"name": route_name, "properties": {
                 key: copy.deepcopy(value) for key, value in fields.items() if key in route_properties}})
-        if suffix in ("portal", "acme", "broker", "relay", "index", "build"):
+        if suffix in ("portal", "acme", "broker", "relay", "index", "pii", "build"):
             if properties.get("disableBgpRoutePropagation") is not True:
                 raise DeploymentError("The isolated subnet requires BGP propagation to be disabled")
-            if suffix in ("acme", "relay", "index", "build") and any(route["name"] != "default-egress" for route in sanitized):
+            if suffix in ("acme", "relay", "index", "pii", "build") and any(route["name"] != "default-egress" for route in sanitized):
                 raise DeploymentError("The isolated subnet uses only the owned default Firewall route")
             try:
                 subnets = config["network"]["subnetPrefixes"]

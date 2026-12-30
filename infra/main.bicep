@@ -75,6 +75,7 @@ var groupKinds = ['id', 'nw', 'monitor', 'svc', 'maint']
 var deployCore = phase == 'core'
 var capacityProfile = configuration.?capacityProfile ?? 'dev'
 var payloadAuditEnabled = contains(configuration.network.subnetPrefixes, 'relay')
+var piiEnabled = contains(configuration.network.subnetPrefixes, 'pii')
 var eventHubCapacity = loadJsonContent('config/capacity/event-hubs.json').profiles[capacityProfile].auditEventHubs
 var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').profiles[capacityProfile].auditRelay
 var servicesConfig = configuration.services
@@ -645,6 +646,30 @@ module brokerEnvironment 'modules/container-apps/broker-platform.bicep' = if (de
   dependsOn: [monitoring, portalNetwork]
 }
 
+module piiEnvironment 'modules/container-apps/pii-platform.bicep' = if (deployCore && piiEnabled) {
+  name: '${stem}-pii-platform'
+  scope: svcGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.svc
+    subnetId: network!.outputs.subnetIds.pii
+    diagnosticSettingProperties: diagnosticSettingProperties['pii-aca']
+  }
+}
+
+module piiDns 'modules/container-apps/container-app-private-dns.bicep' = if (deployCore && piiEnabled) {
+  name: '${stem}-pii-dns'
+  scope: nwGroup
+  params: {
+    stem: '${stem}-pii'
+    defaultDomain: piiEnvironment!.outputs.platform.defaultDomain
+    staticIp: piiEnvironment!.outputs.platform.privateIp
+    vnetId: network!.outputs.vnetId
+    tags: moduleTags.nw
+  }
+}
+
 module brokerDns 'modules/container-apps/container-app-private-dns.bicep' = if (deployCore) {
   name: '${stem}-broker-dns'
   scope: nwGroup
@@ -717,7 +742,7 @@ module certificateNetwork 'modules/certificates/certificate-network.bicep' = if 
     acmeIssuerHost: split(acmeDirectoryUrl, '/')[2]
     // Gateway・Portal の公開証明書を確認するための経路を最初に用意する。
   }
-  dependsOn: [portalNetworkBindings, credentialNetwork, auditPrivateDnsLink]
+  dependsOn: [portalNetworkBindings, credentialNetwork, piiNetwork, auditPrivateDnsLink]
 }
 module certificateEnvironment 'modules/certificates/certificate-environment.bicep' = if (deployCore) {
   name: '${stem}-certificate-environment'
@@ -776,6 +801,26 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
     managementPrivateIp: management!.outputs.managementVm.privateIp
   }
   dependsOn: [portalNetworkBindings, brokerDns]
+}
+
+module piiNetwork 'modules/network/pii-network.bicep' = if (deployCore && piiEnabled) {
+  name: '${stem}-pii-network'
+  scope: nwGroup
+  params: {
+    apimPrefix: network!.outputs.subnetPrefixes.apim
+    apimNsgName: network!.outputs.nsgNames.apim
+    piiPrefix: network!.outputs.subnetPrefixes.pii
+    piiNsgName: network!.outputs.nsgNames.pii
+    piiPrivateIp: piiEnvironment!.outputs.platform.privateIp
+    pepNsgName: network!.outputs.nsgNames.pep
+    languagePrivateIps: endpoints!.outputs.languagePrivateIps
+    creativePrivateIps: endpoints!.outputs.creativePrivateIps
+    receiptPrivateIps: piiEndpoint!.outputs.privateIps
+    keyVaultPrivateIps: union(endpoints!.outputs.keyVaultPrivateIps, endpoints!.outputs.apimKeyVaultPrivateIps)
+    registryPrivateIps: portalNetwork!.outputs.registryPrivateIps
+  }
+  // APIMとPEのNSG更新をほかのモジュールと直列化します。
+  dependsOn: [credentialNetwork, piiDns]
 }
 
 // 基盤構築で作成した対象を渡します。アプリ配備は後段で作成したJobを追加します。
@@ -1077,6 +1122,7 @@ output portal object = deployCore ? union(portal!.outputs.platform, {
 }) : {}
 
 output brokerPlatform object = deployCore ? brokerEnvironment!.outputs.platform : {}
+output piiPlatform object = deployCore && piiEnabled ? piiEnvironment!.outputs.platform : {}
 
 // Gateway配備が参照する共通基盤の公開メタデータ。アプリ固有リソースや秘密値は含めません。
 output gatewayFoundation object = deployCore ? {

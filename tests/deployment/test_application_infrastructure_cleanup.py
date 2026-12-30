@@ -57,18 +57,20 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         self.assertEqual(retried["portal"]["applicationInfrastructure"], self.inventory)
         self.assertEqual(resumed.mutations(), [])
 
-    def test_audit_index_and_relay_release_only_their_own_environments_and_subnets(self):
-        self.configuration['network']['subnetPrefixes'].update(relay='192.0.2.0/27', index='192.0.2.32/27')
-        for index, group, suffix, network, kind, prefix in (
-            (True, self.monitor_rg, '-audit-index', 'AuditIndexSubnet', 'jobs', 'caj'),
-            (False, self.svc_rg, '-audit', 'AuditRelaySubnet', 'containerApps', 'ca'),
+    def test_private_workloads_release_only_their_own_environments_and_subnets(self):
+        self.configuration['network']['subnetPrefixes'].update(
+            relay='192.0.2.0/26', index='192.0.2.64/27', pii='192.0.2.128/26')
+        for role, group, suffix, network, kind, prefix in (
+            ('index', self.monitor_rg, '-audit-index', 'AuditIndexSubnet', 'jobs', 'caj'),
+            ('relay', self.svc_rg, '-audit', 'AuditRelaySubnet', 'containerApps', 'ca'),
+            ('pii', self.svc_rg, '-pii', 'PiiMaskingSubnet', 'containerApps', 'ca'),
         ):
-            with self.subTest(group=group):
+            with self.subTest(role=role):
                 base = group + '/providers/Microsoft.App/'
                 env = base + 'managedEnvironments/cae-test-egakumi' + suffix
                 subnet = self.subnet_prefix + network
                 child = base + kind + '/' + prefix + '-test-egakumi' + suffix
-                tags = {'azd-product': 'egakumi', 'azd-env-name': 'test', 'module': 'monitor' if index else 'svc'}
+                tags = {'azd-product': 'egakumi', 'azd-env-name': 'test', 'module': 'monitor' if role == 'index' else 'svc'}
                 resources = {
                     env: {'id': env, 'name': env.split('/')[-1], 'type': 'Microsoft.App/managedEnvironments',
                           'location': 'japaneast', 'tags': tags, 'properties': {
@@ -78,16 +80,17 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
                             'location': 'japaneast', 'tags': tags, 'properties': {'environmentId': env}},
                 }
                 transport = FakeTransport(resources)
-                targets = cleanup._audit_environment_preflight(self.configuration, self.state, transport, index=index)
+                targets = cleanup._private_environment_preflight(self.configuration, self.state, transport, role=role)
                 self.assertEqual(targets['applicationInfrastructure'], [
                     {'environmentId': env, 'resourceGroupId': self.managed_group}])
                 self.assertEqual(targets['subnetId'], subnet)
                 transport.resources[child]['properties']['environmentId'] = self.environment_id
-                self.assert_code('audit-environment-mismatch', lambda: cleanup._audit_environment_preflight(
-                    self.configuration, self.state, transport, index=index))
+                code = 'pii-environment-mismatch' if role == 'pii' else 'audit-environment-mismatch'
+                self.assert_code(code, lambda: cleanup._private_environment_preflight(
+                    self.configuration, self.state, transport, role=role))
                 self.assertEqual(transport.mutations(), [])
                 transport.resources[child]['properties']['environmentId'] = env
-                cleanup._delete_audit_environment(self.configuration, targets, transport,
+                cleanup._delete_private_environment(self.configuration, targets, transport,
                                                   max_checks=2, wait_seconds=0, sleep=lambda _: None)
                 self.assertEqual([entry['id'] for entry in transport.mutations()], [child, env])
 
@@ -98,7 +101,7 @@ class ApplicationInfrastructureCleanupTests(CleanupFixture, unittest.TestCase):
         config['resourceGroupNames'] = {key: f'rg-{stem}-{key}' for key in config['resourceGroupNames']}
         config['network']['subnetPrefixes'].update(relay='192.0.2.0/27', index='192.0.2.32/27')
         base = cleanup._rg_id(config, 'monitor') + '/providers/Microsoft.App/'
-        targets = cleanup._audit_environment_preflight(config, {}, FakeTransport({}), index=True)
+        targets = cleanup._private_environment_preflight(config, {}, FakeTransport({}), role='index')
         self.assertEqual(targets['childId'], base + f'jobs/caj-{stem}-index')
         self.assertEqual(targets['environmentId'], base + f'managedEnvironments/cae-{stem}-audit-index')
 

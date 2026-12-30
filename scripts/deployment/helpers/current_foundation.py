@@ -138,6 +138,9 @@ def _gateway(config, transport, state):
         piiMasking={"database": receipt_database_name(stem), "container": "receipts",
                     "cosmosEndpoint": f"https://{receipt_account_name(stem)}.documents.azure.com:443/",
                     "languageEndpoint": "https://" + names[LANGUAGE_ACCOUNT_KEY] + ".cognitiveservices.azure.com"})
+    if config["gateway"].get("piiRelayEnabled") is True:
+        from .pii_platform import verify_pii_platform
+        outputs["piiPlatform"] = verify_pii_platform(config, transport)
     if "relay" in config["network"]["subnetPrefixes"]:
         identifier = _prefix(config, "svc") + f"Microsoft.App/managedEnvironments/cae-{stem}-audit"
         props = _owned(config, transport, identifier, "2025-01-01", "svc")["properties"]

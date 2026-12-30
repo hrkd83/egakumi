@@ -1,0 +1,36 @@
+<choose>
+  <when condition="@{
+    var controls = JObject.Parse((string)context.Variables[&quot;gatewayControlSettings&quot;]);
+    return controls[&quot;piiMaskingOperations&quot;]?[context.Operation.Id] != null;
+  }">
+    <set-backend-service backend-id="core-pii-relay" />
+    <rewrite-uri template="@(&quot;/internal/pii/&quot; + context.Operation.Id)" copy-unmatched-params="false" />
+    <set-variable name="gatewayPiiRelaySelected" value="@(true)" />
+    <set-header name="X-Core-Pii-Key" exists-action="override"><value>{{core-pii-ingress-key}}</value></set-header>
+    <set-header name="X-Core-Pii-Caller" exists-action="override">
+      <value>@((string)JObject.Parse((string)context.Variables["gatewayDecision"])["callerId"])</value>
+    </set-header>
+    <set-header name="X-Core-Pii-Mask" exists-action="override">
+      <value>@((int)context.Variables["gatewayPiiMaskStatus"] == 204 ? "false" : "true")</value>
+    </set-header>
+    <set-header name="X-Core-Pii-Expires" exists-action="override">
+      <value>@{
+        var expires = DateTime.UtcNow.AddHours(1);
+        if (context.Subscription == null) {
+          var validUntil = ((Jwt)context.Variables["gatewayValidatedToken"]).ExpirationTime;
+          if (!validUntil.HasValue) { return "0"; }
+          if (validUntil.Value &lt; expires) { expires = validUntil.Value; }
+        } else if (context.Subscription.EndDate.HasValue &amp;&amp; context.Subscription.EndDate.Value &lt; expires) {
+          expires = context.Subscription.EndDate.Value;
+        }
+        return ((long)(expires - new DateTime(1970, 1, 1)).TotalSeconds).ToString();
+      }</value>
+    </set-header>
+    <set-header name="Proxy-Authorization" exists-action="delete" />
+    <set-header name="x-api-key" exists-action="delete" />
+  </when>
+  <otherwise>
+    __DEFAULT_BACKEND_XML__
+    __BACKEND_AUTHENTICATION_XML__
+  </otherwise>
+</choose>

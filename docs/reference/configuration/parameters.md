@@ -27,6 +27,7 @@
 | `network.subnetPrefixes.acme` | VNet内IPv4 CIDR | 証明書Job専用ACA |
 | `network.subnetPrefixes.inspection` | 任意。VNet内IPv4 CIDR、/27以上 | Firewall CA専用ACA。省略時はVNetの空き範囲から/27を自動割り当て |
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
+| `network.subnetPrefixes.pii` | 任意。VNet内IPv4 CIDR、`/26` 固定 | PII専用の内部ACA環境。指定すると基盤を準備し、省略すると作成しない |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
 | `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
@@ -37,6 +38,8 @@
 | `gateway.authentication.credentialLogin.identity.clientId` | egakumi-credentialの非ゼロClient ID。基盤構築後に設定 | 独立した接続窓口アプリ |
 | `credentialProviders.graphDelegated.clientId` | egakumi-graphの非ゼロClient ID。基盤構築後に設定 | APIM Credential ManagerのGraph委任接続用アプリ |
 | `gateway.publicHostName` | `gateway.example.com`の架空例 | Gateway公開DNS名 |
+| `gateway.piiRelayEnabled` | 既定は `false` | 対象RESTをPII専用ACA経由に切り替える。専用サブネットと稼働中のアプリが必要 |
+| `gateway.responsesWebSocketEnabled` | 既定は `false` | 監査中継で Responses WebSocket の転送を準備する。`pii` と `relay` の両サブネットが必要。実際の開通は第15章で行う |
 | `management.adminUsername` | Windowsの初期ローカルアカウント名 | 初回設定時に無効化する管理者 |
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
@@ -115,6 +118,7 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | 4 | `relay` | `10.40.3.192/26` | `AuditRelaySubnet` |
 | 5 | `inspection` | `10.40.4.0/27` | `FirewallCaJobSubnet` |
 | 5 | `build` | `10.40.4.32/27` | `BuildWorkerSubnet` |
+| 5 | `pii` | `10.40.4.64/26` | `PiiMaskingSubnet` |
 
 各サブネット名はVNet内で用途を表します。配備、再開時の照合、撤去は同じ[命名の正本](../../../infra/modules/network/subnet-names.json)を使います。
 
@@ -128,10 +132,15 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
 | 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
+| PII専用中継（`pii` 指定時） | `cae-<stem>-pii` | `PiiMaskingSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
-3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CAとLinuxビルドに使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
+3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CA、Linuxビルド、PII専用中継に使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
+
+PII 専用中継を使う場合は未使用の専用 `/26` を指定します。Responses WebSocket も使う場合は、初回の `azd up` で `gateway.responsesWebSocketEnabled=true`、`gateway.piiRelayEnabled=false` にして監査中継の転送を準備します。
+
+新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵・専用 ACA・APIM の REST 接続を準備し、`gateway.piiRelayEnabled=true` にして Gateway を初回配備します。業務 API を公開済みの環境に初めて導入する場合は、準備の前に従来経路のまま Gateway を更新します。WebSocket は REST の動作を確認し、両設定を有効にしてから開通します。[設計と受入条件](../architecture/responses-websocket-and-pii.md)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)
@@ -214,6 +223,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `nsg-<stem>-acme` | 公開TLS証明書サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-index` | 監査索引サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-relay` | 本文監査中継サブネットのNSG | `rg-<stem>-nw` |
+| `nsg-<stem>-pii` | PII専用中継サブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-inspection` | Firewall検査用CAサブネットのNSG | `rg-<stem>-nw` |
 | `nsg-<stem>-build` | 一時Linux VMサブネットのNSG | `rg-<stem>-nw` |
 | `rt-<stem>-agw` | App Gatewayサブネットのルートテーブル | `rg-<stem>-nw` |
@@ -224,6 +234,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `rt-<stem>-acme` | 公開TLS証明書サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-index` | 監査索引サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-relay` | 本文監査中継サブネットのルートテーブル | `rg-<stem>-nw` |
+| `rt-<stem>-pii` | PII専用中継サブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-inspection` | Firewall検査用CAサブネットのルートテーブル | `rg-<stem>-nw` |
 | `rt-<stem>-build` | 一時Linux VMサブネットのルートテーブル | `rg-<stem>-nw` |
 | `agw-<stem>` | 公開Gateway・PortalへのApp Gateway | `rg-<stem>-nw` |
@@ -239,6 +250,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `afwp-<stem>` | Azure Firewallの通信ポリシー | `rg-<stem>-nw` |
 | `rcg-acme` | 公開TLS証明書Job用のFirewallルールコレクショングループ | `rg-<stem>-nw` |
 | `rcg-relay-index` | 本文監査中継・索引用のFirewallルールコレクショングループ | `rg-<stem>-nw` |
+| `rcg-pii` | PII専用ACA基盤のFirewallルールコレクショングループ | `rg-<stem>-nw` |
 | `ng-<stem>-firewall-ca` | Firewall検査用CA Job専用NAT Gateway | `rg-<stem>-nw` |
 | `pip-<stem>-firewall-ca-egress` | Firewall検査用CA Jobの送信用Public IP | `rg-<stem>-nw` |
 | `pip-apim-<stem>-<apimInstanceId>-management` | APIMの管理用Public IP | `rg-<stem>-nw` |
@@ -304,6 +316,8 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `ca-<stem>-portal` | PortalのApp | `rg-<stem>-svc` |
 | `caj-<stem>-psql` | Portalのスキーマ移行Job | `rg-<stem>-svc` |
 | `cae-<stem>-audit` | 本文監査中継のContainer Apps環境 | `rg-<stem>-svc` |
+| `cae-<stem>-pii` | PII専用中継のContainer Apps環境 | `rg-<stem>-svc` |
+| `ca-<stem>-pii` | PII専用中継のApp | `rg-<stem>-svc` |
 | `ca-<stem>-audit` | 本文監査中継のApp | `rg-<stem>-svc` |
 | `cae-<stem>-audit-index` | 監査索引のContainer Apps環境 | `rg-<stem>-monitor` |
 | `caj-<stem>-history` | 開発用の監査履歴照合Job（個別に作成する場合） | `rg-<stem>-monitor` |
@@ -333,6 +347,8 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `id-<stem>-audit-relay` | 本文監査中継用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-audit-index` | 監査索引用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-audit-pull` | 本文監査のイメージ取得用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-pii` | PII専用中継の実行用マネージドID | `rg-<stem>-id` |
+| `id-<stem>-pii-pull` | PII専用中継のイメージ取得用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-cert-tls` | 公開TLS証明書の発行・更新用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-cert-pull` | 公開TLS・Firewall検査用CAのイメージ取得用マネージドID | `rg-<stem>-id` |
 | `id-<stem>-certificate` | App Gatewayの公開TLS証明書読み取り用マネージドID | `rg-<stem>-id` |
@@ -371,6 +387,7 @@ Firewall検査用CAのJob名が31文字を超える場合は、該当名の `-ca
 | `acme` | `CertificateJobSubnet` | 公開TLS証明書Job用ACA環境 |
 | `index` | `AuditIndexSubnet` | 監査索引Job用ACA環境 |
 | `relay` | `AuditRelaySubnet` | 本文監査中継用ACA環境 |
+| `pii` | `PiiMaskingSubnet` | PII専用中継用ACA環境 |
 | `inspection` | `FirewallCaJobSubnet` | Firewall検査用CA JobのACA環境 |
 | `build` | `BuildWorkerSubnet` | イメージを作る一時Linux VMと、公開TLSの証跡Blobを読む別の一時Linux VM |
 

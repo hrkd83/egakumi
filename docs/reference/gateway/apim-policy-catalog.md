@@ -133,6 +133,8 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 ### 生成AIの入力に対するPIIマスキング
 
+以下の APIM と Broker の分担は既定の REST 経路に適用する。`gateway.piiRelayEnabled=true` で切替後は、APIM が認証・認可と検査方針を確定し、後段の [PII 専用 ACA](../../../apps/pii-relay/README.md) が抽出・検査・置換と Foundry への転送を行う。検査を明示的に省略した対象操作も専用 ACA を通る。Responses WebSocket では [接続時のポリシー](../../../apps/api-gateway/responses-internal/handshake.xml)で方針を固定し、ウォームアップと追加入力を含めて受信ごとにその方針を適用する。
+
 標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2-flex/generations`、`/models/blackforestlabs/v1/flux-2-pro/generations` が対象。APIM が操作の `piiMasking` に従って入力のテキストを抽出し、内部の Broker がマスクすべき文字位置を返す。APIM は今回の入力にその位置を適用してから、モデルに転送する。画像生成では `prompt` と、共通項目の `client_metadata` 直下にある文字列が対象。FLUX の編集操作では `prompt` も参照画像もマスクされない。Foundry の生成と編集は同じ転送先を使うため、ゲートウェイの操作名だけでは参照画像の有無を判定できない。
 
 | `X-PII-Masking` | 対象操作の動作 |

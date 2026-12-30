@@ -106,7 +106,7 @@ PARAMETER_SECTION_KEYS = {
     "codex": {"clientId"},
     "network": PARAMETER_NETWORK_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
-    "gateway": {"publicHostName", "authentication"},
+    "gateway": {"publicHostName", "authentication", "piiRelayEnabled", "responsesWebSocketEnabled"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
     "monitoring": {"operatorEmailAddresses"},
@@ -433,7 +433,7 @@ def _network(raw: Any, *, bastion: bool) -> dict:
         if not isinstance(namespace, str) or not re.fullmatch(r"[a-z][a-z0-9-]{4,48}[a-z0-9]", namespace):
             _fail("network.apimMonitorEventHubNamespace", "expected one lowercase Event Hubs namespace without the DNS suffix")
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
-    subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build")
+    subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build", "pii")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
@@ -448,6 +448,8 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     for key in (kind for kind in subnet_kinds if kind in prefixes):
         item = _cidrs([prefixes[key]], "network.subnetPrefixes." + key, minimum=1)[0]
         subnet = ipaddress.ip_network(item)
+        if key == "pii" and subnet.prefixlen != 26:
+            _fail("network.subnetPrefixes.pii", "provide a dedicated /26 for the PII masking environment")
         maximum_prefix = {"agw": 24, "pep": 24, "portal": 27, "broker": 27, "acme": 27,
                           "index": 27, "inspection": 27, "build": 27}.get(key, 26)
         if subnet.prefixlen > maximum_prefix or not any(subnet.subnet_of(parent) for parent in networks):
@@ -1199,7 +1201,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
             _string(model["quotaUsageName"], p + ".quotaUsageName", maximum=256)
     c["services"] = s
     # AppGW本体とPublic IPのゾーンは一致させる。WAFの本文上限と検査上限も整合させる。
-    g = _object(c.get("gateway", {}), "gateway", {"publicHostName", "authentication", "skuName", "autoscaleMinCapacity", "autoscaleMaxCapacity", "zones", "existingWafPolicyId", "wafMode", "wafCustomRules", "wafExclusions", "backendRequestTimeoutSeconds", "wafMaxRequestBodySizeInKb", "wafRequestBodyInspectLimitInKb", "wafFileUploadLimitInMb", "realtimeControlEnabled"})
+    g = _object(c.get("gateway", {}), "gateway", {"publicHostName", "authentication", "skuName", "autoscaleMinCapacity", "autoscaleMaxCapacity", "zones", "existingWafPolicyId", "wafMode", "wafCustomRules", "wafExclusions", "backendRequestTimeoutSeconds", "wafMaxRequestBodySizeInKb", "wafRequestBodyInspectLimitInKb", "wafFileUploadLimitInMb", "realtimeControlEnabled", "piiRelayEnabled", "responsesWebSocketEnabled"})
     g["publicHostName"] = _host(g.get("publicHostName"), "gateway.publicHostName")
     # 共通入口は購読キーの提示を優先し、キーなしBearer要求にはEntra認証を使います。
     authentication = _object(g.get("authentication"), "gateway.authentication", {"subscriptionKeyHeader", "credentialLogin", "entra"})
@@ -1257,6 +1259,12 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         _list(g.setdefault(key, []), "gateway." + key)
     g.setdefault("existingWafPolicyId", "")
     _bool(g.setdefault("realtimeControlEnabled", False), "gateway.realtimeControlEnabled")
+    masking_relay = _bool(g.setdefault("piiRelayEnabled", False), "gateway.piiRelayEnabled")
+    responses_ws = _bool(g.setdefault("responsesWebSocketEnabled", False), "gateway.responsesWebSocketEnabled")
+    if masking_relay and "pii" not in audit_subnets:
+        _fail("gateway.piiRelayEnabled", "requires a dedicated network.subnetPrefixes.pii subnet")
+    if responses_ws and not {"pii", "relay"} <= audit_subnets.keys():
+        _fail("gateway.responsesWebSocketEnabled", "requires the PII and audit relay subnets")
     c["gateway"] = g
     # 管理VMのWindowsイメージ、ディスク方式と復旧用管理者名を検査する。
     # latestは配備前にリージョンで解決し、具体版をBicepへ渡す。

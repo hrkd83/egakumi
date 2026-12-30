@@ -18,6 +18,8 @@
 
 上表はリポジトリの標準API定義の件数である。Azureに登録済みの件数とは区別する。WebSocketの`invoke`／`onHandshake`は接続時の代表操作として扱い、HTTP Operationの件数には含めない。PII生成MCPと、採用時のCM補助API2個は別計上する。
 
+[Responses WebSocket](../architecture/responses-websocket-and-pii.md) は個別配備する内部 API を使用し、標準定義の件数には含めない。有効時は公開パス `/models/openai/v1/responses` の GET と Upgrade を監査中継が振り分ける。同じパスの POST は HTTP/SSE を使う。`store=false` を共通とし、`previous_response_id` は同一 WebSocket 接続で直前に成功した応答に限り許可する。
+
 Live会話・リアルタイム文字起こしの3 APIは、Microsoft公式のAzure用接続先に対応する。公開前に、実環境の上流URL・MI権限・ネットワーク到達と音声イベントの受入を確認する。
 
 ## APIとOperationの分類思想

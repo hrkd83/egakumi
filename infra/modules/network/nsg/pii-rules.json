@@ -1,0 +1,355 @@
+{
+  "groups": {
+    "pii": {
+      "allow-apim-https-ingress": {
+        "designRecordId": "N-PII-IN-APIM",
+        "direction": "Inbound",
+        "priority": 120,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:apim"
+        ],
+        "destination": [
+          "subnet:pii"
+        ],
+        "destinationPorts": [
+          "443",
+          "31443"
+        ]
+      },
+      "allow-azure-load-balancer-ingress": {
+        "designRecordId": "N-PII-IN-LOAD-BALANCER",
+        "direction": "Inbound",
+        "priority": 320,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "tag:AzureLoadBalancer"
+        ],
+        "destination": [
+          "subnet:pii"
+        ],
+        "destinationPorts": [
+          "30000-32767"
+        ]
+      },
+      "allow-aca-internal-ingress": {
+        "designRecordId": "N-PII-IN-ACA-INTERNAL",
+        "direction": "Inbound",
+        "priority": 330,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "subnet:pii"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "allow-aca-internal-egress": {
+        "designRecordId": "N-PII-OUT-ACA-INTERNAL",
+        "direction": "Outbound",
+        "priority": 330,
+        "access": "Allow",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "subnet:pii"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "allow-entra-egress": {
+        "designRecordId": "N-PII-OUT-ENTRA",
+        "direction": "Outbound",
+        "priority": 320,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "tag:AzureActiveDirectory"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-monitor-egress": {
+        "designRecordId": "N-PII-OUT-MONITOR",
+        "direction": "Outbound",
+        "priority": 321,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "tag:AzureMonitor"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-mcr-egress": {
+        "designRecordId": "N-PII-OUT-MCR",
+        "direction": "Outbound",
+        "priority": 322,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "tag:MicrosoftContainerRegistry"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-afd-first-party-egress": {
+        "designRecordId": "N-PII-OUT-AFD",
+        "direction": "Outbound",
+        "priority": 323,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "tag:AzureFrontDoor.FirstParty"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-firewall-routed-public-https-egress": {
+        "designRecordId": "N-PII-OUT-HTTPS",
+        "direction": "Outbound",
+        "priority": 340,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "tag:Internet"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "deny-any-ingress": {
+        "designRecordId": "N-PII-IN-TERMINAL",
+        "direction": "Inbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "literal:*"
+        ],
+        "destination": [
+          "literal:*"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "deny-any-egress": {
+        "designRecordId": "N-PII-OUT-TERMINAL",
+        "direction": "Outbound",
+        "priority": 4096,
+        "access": "Deny",
+        "protocol": "*",
+        "sourcePort": "*",
+        "source": [
+          "literal:*"
+        ],
+        "destination": [
+          "literal:*"
+        ],
+        "destinationPorts": [
+          "*"
+        ]
+      },
+      "allow-foundry-https-egress": {
+        "designRecordId": "N-PII-OUT-FOUNDRY",
+        "direction": "Outbound",
+        "priority": 120,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:piiLanguage",
+          "ips:piiCreative"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-receipts-https-egress": {
+        "designRecordId": "N-PII-OUT-RECEIPTS",
+        "direction": "Outbound",
+        "priority": 121,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:piiReceipts"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-key-vault-https-egress": {
+        "designRecordId": "N-PII-OUT-KEY-VAULT",
+        "direction": "Outbound",
+        "priority": 122,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:keyVault",
+          "ips:apimKeyVault"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-acr-https-egress": {
+        "designRecordId": "N-PII-OUT-ACR",
+        "direction": "Outbound",
+        "priority": 123,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:registry"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      }
+    },
+    "apim": {
+      "allow-pii-https-egress": {
+        "designRecordId": "N-APIM-OUT-PII",
+        "direction": "Outbound",
+        "priority": 242,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:apim"
+        ],
+        "destination": [
+          "ip:pii"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      }
+    },
+    "pep": {
+      "allow-pii-foundry-https-ingress": {
+        "designRecordId": "N-PEP-IN-PII-FOUNDRY",
+        "direction": "Inbound",
+        "priority": 242,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:piiLanguage",
+          "ips:piiCreative"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-pii-receipts-https-ingress": {
+        "designRecordId": "N-PEP-IN-PII-RECEIPTS",
+        "direction": "Inbound",
+        "priority": 243,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:piiReceipts"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-pii-key-vault-https-ingress": {
+        "designRecordId": "N-PEP-IN-PII-KEY-VAULT",
+        "direction": "Inbound",
+        "priority": 244,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:keyVault",
+          "ips:apimKeyVault"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      },
+      "allow-pii-acr-https-ingress": {
+        "designRecordId": "N-PEP-IN-PII-ACR",
+        "direction": "Inbound",
+        "priority": 245,
+        "access": "Allow",
+        "protocol": "Tcp",
+        "sourcePort": "*",
+        "source": [
+          "subnet:pii"
+        ],
+        "destination": [
+          "ips:registry"
+        ],
+        "destinationPorts": [
+          "443"
+        ]
+      }
+    }
+  }
+}

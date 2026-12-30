@@ -1,6 +1,13 @@
+internal interface IStreamObservation
+{
+    void Accept(ReadOnlySpan<byte> value);
+    void ReadEnded() { }
+}
+
 // The HTTP server owns both underlying streams. The observer only copies bytes read or written.
 internal sealed class ObservedStream(
-    Stream inner, BodyObservation? onRead = null, BodyObservation? onWrite = null) : Stream
+    Stream inner, IStreamObservation? onRead = null, IStreamObservation? onWrite = null,
+    IStreamObservation? beforeWrite = null) : Stream
 {
     public override bool CanRead => inner.CanRead;
     public override bool CanWrite => inner.CanWrite;
@@ -31,6 +38,7 @@ internal sealed class ObservedStream(
 
     public override void Write(ReadOnlySpan<byte> bytes)
     {
+        beforeWrite?.Accept(bytes);
         inner.Write(bytes);
         onWrite?.Accept(bytes);
     }
@@ -40,6 +48,7 @@ internal sealed class ObservedStream(
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
+        beforeWrite?.Accept(bytes.Span);
         await inner.WriteAsync(bytes, cancellationToken);
         onWrite?.Accept(bytes.Span);
     }

@@ -52,7 +52,9 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 各行で対応リージョンも照合します。
 
-高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null、`prefer_websockets` は false です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
+高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
+
+`prefer_websockets` の既定は false です。`gateway.responsesWebSocketEnabled` と `gateway.piiRelayEnabled` を明示的に有効にし、PII 専用中継、APIM の Responses WebSocket 転送先、監査中継の有効なリビジョンを配備時に確認できた場合だけ、Broker の環境変数 `RESPONSES_WEBSOCKET_ENABLED=true` で全候補を true にします。初回は実経路の受入後に Broker と Portal 本体の稼働を確認し、[カタログ同期](../../scripts/operations/sync_responses_catalog.py)で最後に切り替えます。同期結果の `preferWebsockets` は設定の照合結果です。実際の通信は別途検証します。停止時は [個別配備](../../docs/setup/15-deploy-gateway.md#pii-relay) の `--stage websocket-stop` で新規接続を閉じます。Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。
 
 ### 同梱版の更新と確認
 

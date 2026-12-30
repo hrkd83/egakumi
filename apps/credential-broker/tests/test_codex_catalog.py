@@ -27,6 +27,18 @@ def inventory(*items):
 
 
 class CodexCatalogTests(BrokerTestCase):
+    def test_websocket_preference_is_controlled_only_by_verified_gateway_setting(self):
+        items = (ROUTER, ASTRA, GENERIC)
+        with patch.dict(os.environ, {CATALOG: inventory(*items)}), TestClient(create_app(self.service)) as client:
+            for flag in (None, "false", "", "True", "1", "true", "false"):
+                with self.subTest(flag=flag):
+                    if flag is None:
+                        os.environ.pop("RESPONSES_WEBSOCKET_ENABLED", None)
+                    else:
+                        os.environ["RESPONSES_WEBSOCKET_ENABLED"] = flag
+                    models = client.get(URL, headers=[BROKER, USER]).json()["models"]
+                    self.assertEqual([entry["prefer_websockets"] for entry in models], [flag == "true"] * 3)
+
     @patch.dict(os.environ, {CATALOG: inventory(ASTRA)})
     def test_verified_callers_see_the_deployed_astra_profile(self):
         with TestClient(create_app(self.service)) as client:

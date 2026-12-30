@@ -43,6 +43,7 @@ resource relay 'Microsoft.App/containerApps@2025-07-01' = {
         resources: { cpu: plan.capacity.cpu, memory: plan.capacity.memory }
         env: [
           { name: 'APIM_GATEWAY_HOST', value: plan.apimGatewayHost }
+          { name: 'RESPONSES_WEBSOCKET_ENABLED', value: (plan.?responsesWebSocketEnabled ?? false) ? 'true' : 'false' }
           { name: 'AUDIT_EVENT_HUB_NAMESPACE', value: plan.eventHubHost }
           { name: 'AUDIT_EVENT_HUB_NAME', value: plan.eventHubName }
           { name: 'AUDIT_AZURE_CLIENT_ID', value: plan.relay.clientId }

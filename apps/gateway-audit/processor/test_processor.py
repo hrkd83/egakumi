@@ -72,11 +72,27 @@ class CaptureIndexTests(unittest.TestCase):
         ])
         self.assertNotIn(b"contents", b"".join(lines))
 
+    def test_websocket_turns_are_locatable_from_handshake_even_in_a_later_blob(self):
+        handshake = "c" * 32
+        body = avro(chunk(0, b"synthetic", connectionId=handshake, turnSequence=0),
+                    record("terminal", 1, connectionId=handshake, turnSequence=0),
+                    record("terminal", 0, audit_id="d" * 32, connectionId=handshake, turnSequence=1))
+        out = io.BytesIO()
+        self.assertEqual(write_index(reader(io.BytesIO(body)), SOURCE, out), (3, 0))
+        self.assertCountEqual([json.loads(line) for line in gzip.decompress(out.getvalue()).splitlines()], [
+            {"observedAt": "2026-01-03T10:23:15.000000Z", "auditId": key, "blob": SOURCE}
+            for key in (AUDIT_ID, handshake, "d" * 32)
+        ])
+
     def test_untrusted_capture_fields_do_not_become_locator_fields(self):
         for envelope in (
             record("unknown", 0), record("chunk", 0, audit_id="malformed"),
             record("chunk", 0, observedAt="2026-01-03T10:23:15+05:00"),
             record("chunk", True), record("chunk", -1), record("terminal", 0, direction="neither"),
+            record("chunk", 0, connectionId="invalid", turnSequence=0),
+            record("chunk", 0, connectionId=AUDIT_ID, turnSequence=1),
+            record("chunk", 0, connectionId="c" * 32, turnSequence=True),
+            record("terminal", 0, connectionId="c" * 32, turnSequence=-1),
         ):
             with self.subTest(envelope=envelope), self.assertRaises(ValueError):
                 locator({"Body": json.dumps(envelope).encode()}, SOURCE)

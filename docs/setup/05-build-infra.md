@@ -4,6 +4,8 @@
 
 第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。ネットワーク、APIM、Foundryのアカウントとプロジェクト、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDとWindows管理VMを配備します。`azd provision` でも同じ工程を実行できます。
 
+[第04章で Responses WebSocket を選んだ場合](04-params.md#responses-websocket-preparation)は、`gateway.responsesWebSocketEnabled=true`、`gateway.piiRelayEnabled=false` で初回の `azd up` を実行します。監査中継の転送を準備し、専用サブネット上に PII 中継用の内部環境を作ります。専用アプリと APIM の経路は[第15章](15-deploy-gateway.md#pii-relay)で個別に配備します。ここでは WebSocket の実通信を開始せず、開通のために基盤を再配備する必要もありません。
+
 この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
 承認済み踏み台を使う場合は `management.accessMode=private` と `management.rdpSourceCidrs` を指定します。公開例の `bastion` は、専用のAzure Bastionと承認済みHTTPS接続元を設定します。Windows管理VMへのRDPは選択した踏み台の送信元からVMのプライベートIPへのTCP 3389に限定します。 [Windows管理VMへの接続](../operations/management-vm-access.md)
@@ -115,7 +117,7 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 Entra アプリを登録済みの環境に再適用する場合は、同じ環境、APIM インスタンス、公開ホスト名を維持します。先行配備で基盤の記録が更新されるため、実行前に [3件の認証用 ID と APIM のフェデレーション設定](../operations/portal-authentication.md)を保護領域に記録します。再配備の前後で [第12章の照合](12-entra-graph.md)と Web 戻り先の比較を行います。既存のマネージド ID が見つからない場合は、同名で作り直す前に停止してください。再作成すると Principal ID が変わります。
 
-この章で PII 入力マスキングの検査記録を保持する Cosmos DB と Private Endpoint を作成します。Broker の実行 ID が検査記録を読み書きし、Azure Language でテキストを検査できる権限も基盤で準備します。既存環境へ初めてこの方式を適用する場合は、同じ環境の基盤をこの章で更新し、更新後の配備記録を使って第15章の Broker、APIM ポリシーの順に反映します。 [第15章の Gateway 配備](15-deploy-gateway.md) · [検査記録の内容](../../apps/credential-broker/README.md#piiの検査記録)
+この章で PII 入力マスキングの検査記録を保持する Cosmos DB と Private Endpoint を作成します。従来の経路で Broker が検査記録を読み書きし、Azure Language でテキストを検査する権限も基盤で準備します。PII 専用中継を採用する場合は、専用アプリの実行 ID と権限を第15章で配備します。 [第15章の Gateway 配備](15-deploy-gateway.md) · [検査記録の内容](../../apps/credential-broker/README.md#piiの検査記録)
 
 Azure の推奨略称を使い、Azure Cosmos DB for NoSQL のアカウントを `cosno-<stem>-pii`、そのデータベースを `cosmos-<stem>-masking` と命名します。検査記録を保存するコンテナー名は `receipts` です。 [Azure リソース名の推奨される省略形](https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations#databases)
 

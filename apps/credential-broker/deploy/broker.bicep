@@ -11,6 +11,7 @@ param sqlServer string
 param database string
 param profiles object
 param responsesCatalog string
+param responsesWebSocketEnabled bool = false
 param publicOrigin string
 param apimPrincipalId string
 param apimName string
@@ -61,7 +62,8 @@ var commonEnvironment = {
 var runtimeEnvironment = union(
   commonEnvironment,
   { AZURE_CLIENT_ID: runtimeIdentity.clientId },
-  { FOUNDRY_RESPONSES_CATALOG: responsesCatalog }
+  { FOUNDRY_RESPONSES_CATALOG: responsesCatalog },
+  responsesWebSocketEnabled ? { RESPONSES_WEBSOCKET_ENABLED: 'true' } : {}
 )
 var piiEnvironment = {
   PII_COSMOS_ENDPOINT: piiMasking.cosmosEndpoint

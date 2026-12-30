@@ -68,7 +68,7 @@ def _setting(app, key):
     return row
 
 
-def _expected(app, key, models):
+def _expected(app, key, models, *, prefer_websockets=False):
     result = copy.deepcopy(app)
     row = _setting(result, key)
     current = json.loads(row['value'])
@@ -76,6 +76,16 @@ def _expected(app, key, models):
         if current.get('schemaVersion') != 1 or not isinstance(current.get('models'), list):
             raise ValueError('Upgrade the Broker before synchronizing')
         row['value'] = catalog.broker_catalog(models)
+        env = _container(result)['env']
+        preference = [item for item in env if item['name'] == catalog.WEBSOCKET_ENV]
+        if preference:
+            setting = _setting(result, catalog.WEBSOCKET_ENV)
+            if not prefer_websockets:
+                env.remove(setting)
+            else:
+                setting['value'] = 'true'
+        elif prefer_websockets:
+            env.append({'name': catalog.WEBSOCKET_ENV, 'value': 'true'})
     else:
         if not isinstance(current.get('responses'), list):
             raise ValueError('Upgrade the Portal before synchronizing')
@@ -87,6 +97,8 @@ def _verify(ctx, role, expected, *, previous_revision=None):
     if role == 'credential-broker':
         wait_for_application(ctx.config, ctx.transport,
                              previous_revision=previous_revision,
+                             expected_websocket=any(item['name'] == catalog.WEBSOCKET_ENV
+                                                    for item in _container(expected)['env']),
                              expected_catalog=_setting(expected, catalog.BROKER_ENV)['value'])
     else:
         wait_application(ctx.config, ctx.transport,
@@ -99,14 +111,16 @@ def _verify(ctx, role, expected, *, previous_revision=None):
 def synchronize(ctx, *, execute=False, allow_empty=False):
     _backend(ctx)
     models = catalog.read_models(ctx.config, ctx.state, ctx.transport, allow_empty=allow_empty)
+    prefer_websockets = catalog.prefer_websockets(ctx.config, ctx.transport, config_path=ctx.config_path)
     applications = {}
     for role, key in [('credential-broker', catalog.BROKER_ENV), ('portal', catalog.PORTAL_ENV)]:
         before = _read(ctx, role)
-        expected = _expected(before, key, models)
+        expected = _expected(before, key, models, prefer_websockets=prefer_websockets)
         applications[role] = before, expected
     changes = [role for role, (before, expected) in applications.items()
                if _container(before) != _container(expected)]
-    report = {'models': len(models), 'applications': changes, 'updated': []}
+    report = {'models': len(models), 'applications': changes, 'updated': [],
+              'preferWebsockets': prefer_websockets}
     if not execute:
         ctx.record('responses-catalog', {'status': 'planned', **report})
         return report

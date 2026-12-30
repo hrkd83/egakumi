@@ -14,6 +14,8 @@ param credentialLogin object = {}
 param entraAuthentication object = {}
 @description('Graph /meのBearer経路に、準備済みの専用OBO署名鍵を使います。')
 param graphOboEnabled bool = false
+@description('配備済みの専用 PII ACA の照合済み FQDN。空欄なら従来の本文検査を使います。')
+param piiRelayHost string = ''
 @description('基盤と各APIで照合済みの購読キーヘッダー名。診断の秘密マスクにも使います。')
 param subscriptionKeyHeader string = 'api-key'
 @description('この明示的な API 登録処理の指定です。APIM 全体の公開・停止スイッチではありません。')
@@ -32,7 +34,7 @@ var diagnosticRequest = {
   headers: ['x-ms-client-request-id', 'x-appgw-trace-id']
   body: { bytes: 0 }
   dataMasking: {
-    headers: map([subscriptionKeyHeader, 'Authorization', 'Cookie', 'X-Core-Broker-Key', 'X-Core-Connection-Session', 'X-Core-Connection-Poll', 'X-Core-Connection-Update', 'X-Core-Connection-Update-Id'], name => { value: name, mode: 'Mask' })
+    headers: map([subscriptionKeyHeader, 'Authorization', 'Cookie', 'X-Core-Broker-Key', 'X-Core-Pii-Key', 'X-Core-Pii-Caller', 'X-Core-Connection-Session', 'X-Core-Connection-Poll', 'X-Core-Connection-Update', 'X-Core-Connection-Update-Id'], name => { value: name, mode: 'Mask' })
     queryParams: map(['launch', 'state', 'code', 'session_state', 'error_description', 'transactionId', 'api-key', 'subscription-key'], name => { value: name, mode: 'Hide' })
   }
 }
@@ -58,7 +60,7 @@ var globalDiagnosticRequest = {
 // XML 属性・本文へ入れる公開文字列を escape します。URL やヘッダー値を XML の別要素として解釈させません。
 func xmlText(value string) string => replace(replace(replace(replace(value, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
 // C#へ埋め込む公開文字列をJSONの文字列リテラルにし、引用符・改行等をコードへ混入させません。
-func csharpStringLiteral(value string) string => substring(string([value]), 1, length(string([value])) - 2)
+func csharpStringLiteral(value string) string => substring(string([value]), 1, max(0, length(string([value])) - 2))
 // XML属性の改行が空白になっても実行コードを隠さないよう、説明行を安全なブロックコメントへ変換します。
 func sourceCommentLine(line string) string => startsWith(trim(line), '//') ? '${substring(line, 0, indexOf(line, '//'))}/*${replace(substring(line, indexOf(line, '//') + 2), '*/', '* /')} */' : line
 func sourceWithExplanations(source string) string => join(map(split(replace(source, '\r\n', '\n'), '\n'), line => sourceCommentLine(line)), '\n')
@@ -78,7 +80,6 @@ func backendAuthenticationPolicy(backend object, secretName string) string => ba
 func backendHeaderPolicy(backend object) string => join(map(items(backend.backendHeaders), header => '<set-header name="${header.key}" exists-action="override"><value>${xmlText(header.value)}</value></set-header>'), '')
 func operationBackendId(apiName string, operationName string) string => 'op-${uniqueString(apiName, operationName)}-backend'
 func operationBackendPolicy(apiName string, operation object) string => '<set-backend-service backend-id="${operationBackendId(apiName, operation.name)}" />${backendAuthenticationPolicy(operation.backendOverride, '${operationBackendId(apiName, operation.name)}-secret')}${backendHeaderPolicy(operation.backendOverride)}'
-func websocketFixedParameters(api object) object => api.websocket.?queryParameters ?? {}
 // 元の登録済みURIを配備時に式へ変換し、モデルを含むplaceholderの値を一要素として符号化します。
 // APIMが照合した値を使い、固定パス・query・API版はそのまま残します。
 func pathModelBackendUriPart(part string) string => !contains(part, '}') ? csharpStringLiteral(part)
@@ -406,7 +407,7 @@ func renderPolicySource(source string, body bool, trimmed bool, indent string) s
 // 配列順にmarkerを展開し、配備資源と保護sourceへ同じXMLを渡します。
 func renderPolicyTemplate(template string, source string, slots array) string => reduce(slots, template, (policy, slot) => replace(policy, slot.marker, renderPolicySource(empty(slot.section) ? source : policySourceSection(source, slot.section), slot.body, slot.trimmed, slot.indent)))
 // 同じowner受取りを3正本へ複製せず、生成時にinline展開します。Azure fragmentは増やしません。
-func realtimeOwnerContextValue(template string, source string) string => trim(join(map(split(replace(replace(replace(replace(template, '\r\n', '\n'), '__REALTIME_OWNER_CONTEXT_CSHARP__', replace(trim(replace(auditSourceXml(source), '\r\n', '\n')), '\n', '\n      ')), '<fragment>', ''), '</fragment>', ''), '\n'), line => startsWith(line, '  ') ? substring(line, 2, length(line) - 2) : line), '\n'))
+func realtimeOwnerContextValue(template string, source string) string => trim(join(map(split(replace(replace(replace(replace(template, '\r\n', '\n'), '__REALTIME_OWNER_CONTEXT_CSHARP__', replace(trim(replace(auditSourceXml(source), '\r\n', '\n')), '\n', '\n      ')), '<fragment>', ''), '</fragment>', ''), '\n'), line => startsWith(line, '  ') ? substring(line, 2) : line), '\n'))
 // 配備と保護sourceは、同じC#正本・owner snippetを同じ字下げで展開します。
 func realtimePolicyValue(template string, marker string, source string, ownerTemplate string, ownerSource string, ownerIndent string, sourceIndent string) string => replace(replace(template, marker, replace(trim(replace(auditSourceXml(source), '\r\n', '\n')), '\n', '\n${sourceIndent}')), '__REALTIME_OWNER_CONTEXT_XML__', replace(realtimeOwnerContextValue(ownerTemplate, ownerSource), '\n', '\n${ownerIndent}'))
 var backendAuditFragmentSlots = [
@@ -503,8 +504,18 @@ var piiMaskingFragmentSlots = [
   { marker: '__CORE_PII_MASKING_APPLY_CSHARP__', section: 'apply', body: false, trimmed: true, indent: '      ' }
   { marker: '__CORE_PII_MASKING_OUTPUT_CSHARP__', section: 'output', body: false, trimmed: true, indent: '      ' }
 ]
-var piiMaskingApis = filter(apiDefinitions, api => !empty(piiMaskingOperations(api)))
+var piiMaskingApis = filter(apiDefinitions, api => empty(piiRelayHost) && !empty(piiMaskingOperations(api)))
 var piiMaskingFragmentXml = empty(piiMaskingApis) ? '' : renderPolicyTemplate(piiMaskingTemplate, piiMaskingSource, piiMaskingFragmentSlots)
+// 専用中継への切替は API 単位で行います。他の API が使用中の検査部品を上書きしません。
+// 判定は既存の control 区画を共有し、中継用 XML には専用の挿入位置を持たせます。
+var piiRelayControl = renderPolicyTemplate(loadTextContent('policies/snippets/request/pii-relay/control.xml'), piiMaskingSource, [
+  { marker: '__PII_RELAY_CONTROL_CSHARP__', section: 'control', body: false, trimmed: true, indent: '      ' }
+])
+var piiRelayRouting = loadTextContent('policies/snippets/request/pii-relay/backend.xml')
+func selectPiiRelay(template string, control string, routing string) string => empty(routing) ? template : replace(replace(replace(template,
+  '__BACKEND_AUTHENTICATION_XML__', ''),
+  '__PII_MASKING_XML__', control),
+  '__DEFAULT_BACKEND_XML__', routing)
 // 本文サイズの確認部品を、同名XMLとC#から説明コメント付きで展開します。
 var modelLimitsFragmentSlots = [
   { marker: '__CORE_MODEL_LIMITS_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
@@ -653,7 +664,7 @@ func selectGraphOboPolicy(api object, policy string, enabled bool) string => ena
   '__GRAPH_OBO_ASSERTION_XML__', graphOboSection('assertion')) : replace(policy, '__GRAPH_OBO_ASSERTION_XML__', '')
 func selectHttpCredentialPolicy(api object, policy string, graphOboEnabled bool) string => api.apiType != 'http' || contains(api, 'credentialConnection') || (graphOboEnabled && graphOboApi(api)) ? policy
   : replaceCredentialBranch(replaceCredentialBranch(policy, '<!-- core-http-credential-inbound-start -->', '<!-- core-http-credential-inbound-end -->', '__BACKEND_AUTHENTICATION_XML__'), '<!-- core-http-credential-outbound-start -->', '<!-- core-http-credential-outbound-end -->', '')
-func baseApiPolicy(api object, policyTemplate string, backendAuthentication string, backendHeaders string, credentialCallerError string, graphOboEnabled bool) string => replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(selectGraphOboPolicy(api, selectHttpCredentialPolicy(api, policyTemplate, graphOboEnabled), graphOboEnabled),
+func baseApiPolicy(api object, policyTemplate string, backendAuthentication string, backendHeaders string, credentialCallerError string, graphOboEnabled bool, piiControl string, piiRoute string) string => replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(selectPiiRelay(selectGraphOboPolicy(api, selectHttpCredentialPolicy(api, policyTemplate, graphOboEnabled), graphOboEnabled), piiControl, piiRoute),
   '__AUTHORIZATION_BASE64__', base64(string(api.authorization))),
   '__WEBSOCKET_SETTINGS_BASE64__', api.apiType == 'websocket' ? base64(string(api.websocket)) : ''),
   '__KEY_HEADER__', api.subscriptionKeyHeader),
@@ -678,8 +689,9 @@ func selectCodexModelsPolicy(api object, template string) string => replace(temp
   api.name == 'openai-inference-v1' && contains(api.authorization.operationConstraints, 'codex-models') ? replace(replace(codexModelsXml, '<fragment>', ''), '</fragment>', '') : '')
 
 // ws.csと同じく、defaultModelを指定した接続では要求のmodelまたは既定値を使います。
+var emptyWebsocketQuery = {}
 var protocolQueriesXml = [for api in apiDefinitions: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel'))
-  ? '${join(map(filter(items(websocketFixedParameters(api)), item => item.key != 'model' || !contains(api.websocket, 'defaultModel')), item => '<set-query-parameter name="${item.key}" exists-action="override"><value>${xmlText(item.value)}</value></set-query-parameter>'), '')}${contains(api.websocket, 'defaultModel') ? '<set-query-parameter name="model" exists-action="override"><value>@((string)context.Variables["gatewayProtocolModel"])</value></set-query-parameter>' : ''}' : '']
+  ? '${join(map(filter(items(api.websocket.?queryParameters ?? emptyWebsocketQuery), item => item.key != 'model' || !contains(api.websocket, 'defaultModel')), item => '<set-query-parameter name="${item.key}" exists-action="override"><value>${xmlText(item.value)}</value></set-query-parameter>'), '')}${contains(api.websocket, 'defaultModel') ? '<set-query-parameter name="model" exists-action="override"><value>@((string)context.Variables["gatewayProtocolModel"])</value></set-query-parameter>' : ''}' : '']
 var observerApis = filter(apiDefinitions, api => api.apiType == 'websocket' && contains(api.websocket, 'realtimeObserver'))
 var observerPoliciesXml = [for api in apiDefinitions: api.apiType == 'websocket' && contains(api.websocket, 'realtimeObserver')
   ? '<set-variable name="gatewayOperationConstraint" value="@(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(&quot;${base64(string(api.websocket.realtimeObserver))}&quot;)))" /><include-fragment fragment-id="core-realtime-observer" />' : '']
@@ -707,11 +719,13 @@ var mcpMetadataGuardXml = loadTextContent('policies/snippets/request/mcp-metadat
 // here and again in resources/source would exceed ARM's expanded size budget.
 var policySettings = [for (api, index) in apiDefinitions: {
   graphOboEnabled: graphOboEnabled
+  piiControl: !empty(piiRelayHost) && !empty(piiMaskingOperations(api)) ? piiRelayControl : ''
+  piiRoute: !empty(piiRelayHost) && !empty(piiMaskingOperations(api)) ? piiRelayRouting : ''
   authentication: backendAuthenticationXml[index]
   headers: backendHeadersXml[index]
   cleanup: protocolRateCleanupXml[index]
   queries: protocolQueriesXml[index]
-  websocketQuery: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel')) ? base64(string(api.websocket.?queryParameters ?? {})) : ''
+  websocketQuery: api.apiType == 'websocket' && (contains(api.websocket, 'queryParameters') || contains(api.websocket, 'defaultModel')) ? base64(string(api.websocket.?queryParameters ?? emptyWebsocketQuery)) : ''
   observer: observerPoliciesXml[index]
   mcpRoute: mcpProxyRoutingXml[index]
   metadataGuard: api.apiType == 'mcp' ? mcpMetadataGuardXml : ''
@@ -721,7 +735,7 @@ var policySettings = [for (api, index) in apiDefinitions: {
 }]
 func apiPolicyValue(api object, template string, errorXml string, values object) string =>
   replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
-    replace(replace(replace(baseApiPolicy(api, selectCodexModelsPolicy(api, template), values.authentication, values.headers, values.credentialCallerError, values.graphOboEnabled),
+    replace(replace(replace(baseApiPolicy(api, selectCodexModelsPolicy(api, template), values.authentication, values.headers, values.credentialCallerError, values.graphOboEnabled, values.piiControl, values.piiRoute),
       '__RATE_LIMIT_ERROR_XML__', errorXml), '__RATE_LIMIT_CLEANUP_XML__', values.cleanup),
       '__API_SETTINGS_BASE64__', base64(apiSettings(api, '', false))),
     '__PROTOCOL_QUERY_XML__', values.queries), '__WEBSOCKET_QUERY_BASE64__', values.websocketQuery),
@@ -1178,6 +1192,12 @@ resource operations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01'
   properties: operationProperties(entry)
   dependsOn: [apis, piiSchemas, documentSchemas, apiPolicies]
 }]
+// 画像生成は切替前から両経路に対応させ、親 API が選んだ中継先の URI を上書きしません。
+// 操作の書換え規則は切替時と切り戻し時で同じです。
+func operationRewrite(operation object, rewrite string) string => contains(operation, 'piiMasking') && !empty(rewrite)
+  ? '<choose><when condition="@(!context.Variables.ContainsKey(&quot;gatewayPiiRelaySelected&quot;))">${rewrite}</when></choose>'
+  : rewrite
+
 // 操作固有の制約を追加。モデル・PII・Realtime 等の用途別検証を切り替えます。
 // APIと握手の設定後に１件ずつ書き、別ループの重いポリシー適用とも重ねません。
 // DocumentのAPI版は公開スキーマから補完済みの操作設定を使い、開始・取得・照合へ同じ値を渡します。
@@ -1195,9 +1215,9 @@ func operationPolicyValue(entry object, policyTemplate string) string => entry.c
           // 本文の検査方式は、API側の共通部品と操作設定で選びます。
           // TTSのSSML検査もAPI側で完了してから、この操作ポリシーへ戻ります。
           contains(entry.operation, 'staticResponse') ? '<return-response><set-status code="200" reason="OK" /><set-header name="apim-request-id" exists-action="override"><value>@(context.RequestId.ToString())</value></set-header><set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header><set-body>${xmlText(string(entry.operation.staticResponse.body))}</set-body></return-response>' : ''
-          contains(entry.operation, 'backendUrlTemplate') ? entry.constraint.kind == 'pathModel'
+          operationRewrite(entry.operation, contains(entry.operation, 'backendUrlTemplate') ? entry.constraint.kind == 'pathModel'
             ? '<!-- モデルを含むパス値を一要素として符号化し、登録済みの上流URIへ書き換えます。固定queryは保持します。 --><rewrite-uri template="${xmlText(pathModelBackendUriExpression(entry.operation.backendUrlTemplate))}" copy-unmatched-params="false" />'
-            : '<!-- 登録済みの上流URIへ書き換えます。転送queryは定義した値に揃えます。 --><rewrite-uri template="${xmlText(entry.operation.backendUrlTemplate)}" copy-unmatched-params="false" />' : ''
+            : '<!-- 登録済みの上流URIへ書き換えます。転送queryは定義した値に揃えます。 --><rewrite-uri template="${xmlText(entry.operation.backendUrlTemplate)}" copy-unmatched-params="false" />' : '')
           '</inbound><backend><base /></backend><outbound><base /></outbound><on-error><base /></on-error></policies>'], '')
 // Pass the selected template directly; retaining another object of all full XML
 // templates would count the same bytes again in ARM's expanded variables.

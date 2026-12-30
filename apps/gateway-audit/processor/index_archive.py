@@ -70,13 +70,25 @@ def audit_sequence(envelope):
     return direction, sequence
 
 
-def locator(record, source_name):
-    """Accept a relay record and project its minimum retrieval metadata."""
+def locator_rows(record, source_name):
+    """Index Responses WebSocket turns by both their own ID and the handshake ID."""
     envelope = audit_envelope(record)
     if envelope["kind"] != "connection":
         audit_sequence(envelope)
     audit_id = envelope["auditId"]
-    return {"observedAt": event_timestamp(envelope.get("observedAt")), "auditId": audit_id, "blob": source_name}
+    row = {"observedAt": event_timestamp(envelope.get("observedAt")), "auditId": audit_id, "blob": source_name}
+    if envelope["kind"] == "connection" or "turnSequence" not in envelope:
+        return (row,)
+    connection_id, turn = envelope.get("connectionId"), envelope["turnSequence"]
+    if (not isinstance(connection_id, str) or not AUDIT_ID.fullmatch(connection_id) or connection_id == audit_id
+            or type(turn) is not int or not 0 <= turn < 2**63):
+        raise ValueError("invalid Responses WebSocket turn")
+    return row, {**row, "auditId": connection_id}
+
+
+def locator(record, source_name):
+    """Return the original record's locator without its optional connection alias."""
+    return locator_rows(record, source_name)[0]
 
 
 @dataclass
@@ -232,15 +244,16 @@ def write_index(records, source_name, destination):
     with gzip.GzipFile(fileobj=destination, mode="wb", mtime=0) as output:
         for record in records:
             try:
-                row = locator(record, source_name)
+                rows = locator_rows(record, source_name)
             except (AttributeError, ValueError, OverflowError, RecursionError):
                 invalid += 1
                 continue
-            existing = pending.get(row["auditId"])
-            if existing is None or row["observedAt"] < existing["observedAt"]:
-                pending[row["auditId"]] = row
-            if len(pending) >= 1024:
-                indexed += flush(output)
+            for row in rows:
+                existing = pending.get(row["auditId"])
+                if existing is None or row["observedAt"] < existing["observedAt"]:
+                    pending[row["auditId"]] = row
+                if len(pending) >= 1024:
+                    indexed += flush(output)
         indexed += flush(output)
     return indexed, invalid
 

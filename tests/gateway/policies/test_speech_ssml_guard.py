@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from tests.support.arm_helpers import PolicyExpression
+from tests.support.arm_helpers import PolicyExpression, compiled_policy_value
 from tests.support.bicep_helpers import compile_bicep
 from tests.support.powershell import PWSH
 
@@ -168,15 +168,13 @@ class SpeechSsmlGuardPublicationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.template = compile_bicep('apps/api-gateway/api-publication.bicep')
-        resources = cls.template['resources']
-        cls.policy = next(item for item in (resources.values() if isinstance(resources, dict) else resources)
-            if item.get('copy', {}).get('name') == 'operationPolicies')
 
-    def evaluate(self, entry):
-        parameters = {name: definition['defaultValue'] for name, definition in self.template['parameters'].items()
-                      if 'defaultValue' in definition}
-        return PolicyExpression(self.policy['properties']['value'], self.template['variables'],
-            cache={'operationEntries': [entry]}, functions=self.template['functions']).evaluate(parameters)
+    def evaluate(self, entry, **parameters):
+        # 配備テンプレートで転送先を選ばせ、音声が PII の切替対象外であることも検証する。
+        api = {**SPEECH, 'name': entry['apiName'], 'apiType': 'http', 'backendUrl': 'https://speech.example.invalid',
+               'operations': [entry['operation']], 'authorization': {'operationConstraints': {'tts': entry['constraint']}}}
+        return compiled_policy_value(self.template, dict(parameters, apiDefinitions=[api]),
+                                     resource_name='operationPolicies')
 
     def entry(self):
         return {'apiName': SPEECH['name'], 'operation': next(operation for operation in SPEECH['operations'] if operation['name'] == 'tts'),
@@ -185,6 +183,7 @@ class SpeechSsmlGuardPublicationTests(unittest.TestCase):
     def test_operation_inherits_the_api_guard_without_expanding_another_body_reader(self):
         entry = self.entry()
         rendered = self.evaluate(entry).replace("\r\n", "\n")
+        self.assertEqual(rendered, self.evaluate(entry, piiRelayHost='relay.example.invalid').replace("\r\n", "\n"))
         root = ET.fromstring(rendered)
         self.assertEqual([child.tag for child in root.find('inbound')], ['base', 'rewrite-uri'])
         self.assertNotIn('gatewaySpeechSsmlDecision', rendered)

@@ -37,7 +37,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 01 | [事前準備](docs/setup/01-prerequisites.md) | 端末・Azure権限・命名・IP計画を確認し、paramsのひな型とAPIM識別子を用意 |
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
-| 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入 |
+| 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入し、Responses WebSocket の利用予定に合わせて監査中継を設定 |
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
 | 07 | [監視の通知先を確認](docs/setup/07-notification-recipients.md) | Azure Monitorのアクショングループと受信者を照合し、必要なメールアドレスの確認を完了 |
@@ -48,11 +48,13 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 12 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/12-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
 | 13 | [管理VMでアプリ配備を準備する](docs/setup/13-prepare-management-vm.md) | DBA本人の接続、配備ツール、保護ファイルの引継ぎとSQL Private Endpointへの経路を確認 |
 | 14 | [Foundryモデルを個別配備する](docs/setup/14-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
-| 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | `deploy_gateway.py` でBroker・CM接続の資材、APIMのAPI・ポリシー・バックエンド・製品を配備 |
-| 16 | [Portalを個別配備する](docs/setup/16-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え |
+| 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | 採用時は [PII 専用中継](docs/setup/15-deploy-gateway.md#pii-relay) を準備。`deploy_gateway.py` で Broker、CM 接続、APIM の API とポリシーを配備。REST の確認後、必要に応じて Responses WebSocket を開通 |
+| 16 | [Portalを個別配備する](docs/setup/16-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え。WebSocket の実経路を確認済みの場合は [Responses の一覧を同期](docs/setup/15-deploy-gateway.md#responses-catalog) |
 | 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認。[ローカルPCと管理VMの構築記録を保管](docs/setup/17-verify-deployment.md#構築記録を保管する) |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
+
+**Responses WebSocket を使う場合**は、[第04章](docs/setup/04-params.md#responses-websocket-preparation)で設定し、第05章の初回 `azd up` で監査中継の転送を準備します。新規構築では第15章で専用鍵・PII 専用アプリ・APIM の接続先を先に用意し、Gateway を 1 回配備します。REST の動作を確認してから WebSocket を開通します。従来の HTTP/SSE 経路を使う場合は専用中継の手順を省略できます。
 
 基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第16章の配備後に確認します。
 
@@ -66,10 +68,11 @@ Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` �
 
 | 用途 | 通信経路・配置 |
 | --- | --- |
-| APIのHTTPS入口 | 利用端末またはPortalサーバー → AppGW:443 → Firewall → Internal APIM → Foundry・Document IntelligenceのPE／登録済みbackend |
+| APIのHTTPS入口 | 利用端末またはPortalサーバー → AppGW:443 → Firewall → 監査中継 → Internal APIM → Foundry・Document IntelligenceのPE／登録済みbackend。PII 専用中継を採用した対象操作は APIM から専用中継へ転送 |
 | PortalのHTTPS入口 | 利用端末 → AppGW:443 → 基盤内Portal。API実行はPortalサーバーがGatewayを呼び出す |
 | 汎用外部中継（個別連携時） | APIM → 許可した外向き経路 → 外部REST／MCP／A2A。サンプル入口はGatewayの標準APIに含めない |
-| WebSocket音声 | 制御・音声をAppGW → Firewall → APIMで中継 |
+| Responses WebSocket（採用時） | AppGW → Firewall → 監査中継 → APIM → PII 専用中継 → Foundry |
+| WebSocket音声 | AppGW → Firewall → 監査中継 → APIM → 音声サービス。音声の本文は監査対象外 |
 | WebRTC音声 | 接続準備・制御はGateway。音声本体は端末とAzureの間 |
 | 運用 | Windows管理VM、作業時のみ作成するLinuxビルドVM、Key Vault、Log Analytics／Application Insights、監査Storage |
 
@@ -83,7 +86,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、Gateway・Portal・監査中継、証明書処理、ACR |
 | `rg-<environment>-<product>-maint` | Windows管理VM、保守と非公開ACR向けの一時ビルド環境 |
 
-RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/16-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。GatewayのHTTPとSSEは、Firewallの後ろにある専用の中継からAPIMに届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
+RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/16-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。Gateway の HTTP、SSE、WebSocket は、Firewall の後ろにある監査中継から APIM に届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 
 [標準APIの一覧](docs/reference/gateway/api-contracts.md)で公開経路と操作を確認できます。[配備用JSON](apps/api-gateway/apis/)は1 API 1ファイルで管理します。
 

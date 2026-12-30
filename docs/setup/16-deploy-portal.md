@@ -59,4 +59,8 @@ GitHub Actionsの例では、同じ `deploy_portal.py` で読み取り計画を�
 
 ## 受入確認
 
-終了コード `0` を確認します。今回の `.local/<environment>/state/portal-deployment.json` で `status: deployed` と `publicHealthVerified: true` を確認し、[第17章](17-verify-deployment.md)へ進みます。
+終了コード `0` を確認します。今回の `.local/<environment>/state/portal-deployment.json` で `status: deployed` と `publicHealthVerified: true` を確認します。
+
+[第15章で Responses WebSocket を開通した場合](15-deploy-gateway.md#pii-relay)は、実経路の受入を終えてから [Responses の一覧を同期](15-deploy-gateway.md#responses-catalog)します。初回構築では、この章で Portal 本体が稼働してから Broker と Portal の一覧をそろえます。受入が保留中の場合は WebSocket の案内を保留します。
+
+[第17章](17-verify-deployment.md)で配備結果と実通信を確認します。

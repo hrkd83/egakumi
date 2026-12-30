@@ -47,6 +47,9 @@ def fixture_bindings(config):
                        'apimKeyVault': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
                                         for offset in (20, 21)]}}
     bindings['ipSets']['piiLanguage'] = bindings['ipSets']['foundry'].copy()
+    if 'pii' in bindings['subnets']:
+        bindings['ips']['pii'] = str(ip_network(bindings['subnets']['pii'])[4])
+        bindings['ipSets']['piiCreative'] = fixture_foundry_ips(config, 'foundryCreative')
     bindings['ipSets']['piiReceipts'] = [str(ip_network(bindings['subnets']['pep'])[36])]
     for _, address in fixture_archive_ips(config):
         bindings['ipSets']['auditFoundryBlob'].append(address)
@@ -112,6 +115,9 @@ class MemoryTransport:
         has_audit = 'relay' in self.prefixes
         has_ca = 'inspection' in self.prefixes
         has_build = 'build' in self.prefixes
+        has_pii = 'pii' in self.prefixes
+        if has_pii:
+            subnet_names['pii'] = 'PiiMaskingSubnet'
         if has_audit:
             subnet_names['relay'] = 'AuditRelaySubnet'
             subnet_names['index'] = 'AuditIndexSubnet'
@@ -128,7 +134,10 @@ class MemoryTransport:
             properties = {'addressPrefix': self.prefixes[key]}
             if key == 'pep':
                 properties['privateEndpointNetworkPolicies'] = 'NetworkSecurityGroupEnabled'
-            if key in ('portal', 'broker', 'relay', 'index', 'build'):
+            if key == 'pii':
+                properties['defaultOutboundAccess'] = False
+                properties['delegations'] = [{'properties': {'serviceName': 'Microsoft.App/environments'}}]
+            if key in ('portal', 'broker', 'relay', 'index', 'pii', 'build'):
                 route_table = self.nw + 'routeTables/rt-' + self.stem + '-' + nsg.SUFFIXES[key]
                 properties.update(routeTable={'id': route_table}, defaultOutboundAccess=False)
             if key == 'inspection':
@@ -155,7 +164,7 @@ class MemoryTransport:
                        for name, destination in (('default-egress', '0.0.0.0/0'),
                                                  ('agw-return', self.prefixes['agw']))],
         })
-        for role in ('relay', 'index', 'build'):
+        for role in ('relay', 'index', 'pii', 'build'):
             if role in self.prefixes:
                 suffix = nsg.SUFFIXES[role]
                 self.add(self.nw + 'routeTables/rt-' + self.stem + '-' + suffix, 'Microsoft.Network/routeTables', {
@@ -163,7 +172,7 @@ class MemoryTransport:
                         'addressPrefix': '0.0.0.0/0', 'nextHopType': 'VirtualAppliance', 'nextHopIpAddress': self.firewall_ip}}],
                 })
         rdp = config.get('management', {}).get('accessMode') == 'private' and 'cidrs' in self.bindings
-        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca, build=has_build, rdp=rdp)
+        manifest = nsg._fixed_catalog(audit=has_audit, firewall_ca=has_ca, build=has_build, rdp=rdp, pii=has_pii)
         for key in nsg._active_groups(config):
             rules = [] if empty else [self.child(self.nsg_id(key), name, nsg._definition(rule, self.bindings))
                     for name, rule in manifest[key]['rules'].items()]
@@ -177,6 +186,8 @@ class MemoryTransport:
                  {'privateIPAddresses': [self.bindings['ips']['apim']], 'virtualNetworkType': 'Internal',
                   'virtualNetworkConfiguration': {'subnetResourceId': self.subnets['apim']}})
         environments = [('portal', ''), ('broker', '-broker')]
+        if has_pii:
+            environments.append(('pii', '-pii'))
         if has_audit:
             environments.extend([('relay', '-audit'), ('index', '-audit-index')])
         for key, suffix in environments:
@@ -441,6 +452,80 @@ class FixedNsgValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(nsg.FixedNsgError, 'public traffic uses the owned Firewall'):
                 nsg.verify_fixed_nsg_after_deployment(config, transport)
             properties['nextHopType'] = 'VirtualAppliance'
+        self.assertFalse(transport.mutations())
+
+    def test_pii_subnet_addition_resumes_with_only_unattached_static_rules(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes'].update(relay='203.0.113.128/26', index='203.0.113.192/27')
+        old = MemoryTransport(config)
+        config['network']['subnetPrefixes']['pii'] = '203.0.113.64/26'
+        built = MemoryTransport(config)
+        identifier = built.nsg_id('pii')
+        old.resources[identifier] = copy.deepcopy(built.resources[identifier])
+        props = old.resources[identifier]['properties']
+        props['subnets'] = []
+        rules = {rule['name']: rule for rule in props['securityRules']}
+        props['securityRules'] = [rules['allow-apim-https-ingress'], rules['allow-monitor-egress']]
+        nsg.verify_fixed_nsg_before_deployment(config, old)
+        with self.assertRaises(nsg.FixedNsgError):
+            nsg.verify_fixed_nsg_after_deployment(config, old)
+        for key in ('networkInterfaces', 'subnets'):
+            props[key] = [{'id': old.subnets['broker']}]
+            with self.subTest(association=key), self.assertRaises(nsg.FixedNsgError):
+                nsg.verify_fixed_nsg_before_deployment(config, old)
+            props[key] = []
+        for name in ('allow-receipts-https-egress', 'deny-any-ingress'):
+            props['securityRules'].append(rules[name])
+            with self.subTest(rule=name), self.assertRaises(nsg.FixedNsgError):
+                nsg.verify_fixed_nsg_before_deployment(config, old)
+            props['securityRules'].pop()
+        for group in ('apim', 'pep'):
+            target = old.resources[old.nsg_id(group)]['properties']['securityRules']
+            target.append(next(rule for rule in built.resources[built.nsg_id(group)]['properties']['securityRules']
+                               if rule['name'].startswith('allow-pii-')))
+            with self.subTest(peer=group), self.assertRaises(nsg.FixedNsgError):
+                nsg.verify_fixed_nsg_before_deployment(config, old)
+            target.pop()
+        props['securityRules'][0]['properties']['sourceAddressPrefix'] = old.prefixes['broker']
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'manually modified'):
+            nsg.verify_fixed_nsg_before_deployment(config, old)
+        self.assertFalse(old.mutations())
+
+    def test_pii_platform_uses_its_dedicated_subnet_and_only_the_inference_endpoint_sets(self):
+        config = fixture_config()
+        config['network']['subnetPrefixes'].update(relay='203.0.113.128/26', index='203.0.113.192/27')
+        existing = MemoryTransport(config)
+        config['network']['subnetPrefixes']['pii'] = '203.0.113.64/26'
+        nsg.verify_fixed_nsg_before_deployment(config, existing)
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'subnet inventory'):
+            nsg.verify_fixed_nsg_after_deployment(config, existing)
+        transport = MemoryTransport(config)
+        nsg.verify_fixed_nsg_before_deployment(config, transport)
+        nsg.verify_fixed_nsg_after_deployment(config, transport)
+        routes = transport.resources[transport.nw + 'routeTables/rt-' + transport.stem + '-pii']['properties']['routes']
+        routes[0]['properties']['nextHopType'] = 'Internet'
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'public traffic uses the owned Firewall'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
+        routes[0]['properties']['nextHopType'] = 'VirtualAppliance'
+        subnet = next(v for v in transport.resources[transport.vnet_id]['properties']['subnets']
+                      if v['name'] == 'PiiMaskingSubnet')
+        subnet['properties']['defaultOutboundAccess'] = True
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'disable default outbound'):
+            nsg.verify_fixed_nsg_before_deployment(config, transport)
+        subnet['properties']['defaultOutboundAccess'] = False
+        subnet['properties']['delegations'] = []
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'delegated exclusively'):
+            nsg.verify_fixed_nsg_before_deployment(config, transport)
+        subnet['properties']['delegations'] = [{'properties': {'serviceName': 'Microsoft.App/environments'}}]
+        rules = transport.resources[transport.nsg_id('pii')]['properties']['securityRules']
+        destinations = next(v['properties']['destinationAddressPrefixes'] for v in rules
+                            if v['name'] == 'allow-foundry-https-egress')
+        expected = [ip + '/32' for key in ('foundryLanguage', 'foundryCreative')
+                    for ip in fixture_foundry_ips(config, key)]
+        self.assertCountEqual(destinations, expected)
+        destinations.append(fixture_foundry_ips(config, 'foundryAudio')[0] + '/32')
+        with self.assertRaisesRegex(nsg.FixedNsgError, 'manually modified'):
+            nsg.verify_fixed_nsg_after_deployment(config, transport)
         self.assertFalse(transport.mutations())
 
     def test_audit_blob_discovery_keeps_every_ip_across_every_endpoint_nic(self):

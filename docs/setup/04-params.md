@@ -62,6 +62,22 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 クラウドプロキシを使う場合は、Azure ポータルを開くブラウザーから Bastion 宛てに使う承認済み出口をネットワーク担当者と確認します。ブラウザーの IP 確認サイトが示す値は、そのブラウザーがサイトへ接続したときの出口です。宛先ごとに出口が変わる場合は、Bastion のホスト名に対するプロキシの通信ログで照合します。RDP 接続後は Bastion の監査ログに `ClientIpAddress` が記録されていれば、その値を照合できます。 [Bastion の接続要件](https://learn.microsoft.com/en-us/troubleshoot/azure/bastion/troubleshoot-connection-blocked-ports) · [Bastion 監査ログの列](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/microsoftazurebastionauditlogs)
 
+<a id="responses-websocket-preparation"></a>
+
+### Responses WebSocket を使うか決める
+
+[第15章の専用中継](15-deploy-gateway.md#pii-relay)を利用する場合は、初回の `azd up` より前に `params.local.json` の `gateway` に次の真偽値を設定します。既存の公開名と認証設定は保持します。両項目は省略時に `false` です。
+
+| 利用する経路 | 初回の `gateway.responsesWebSocketEnabled` | 初回の `gateway.piiRelayEnabled` |
+| --- | --- | --- |
+| 従来の HTTP/SSE | `false` | `false` |
+| PII 専用中継で HTTP/SSE を処理 | `false` | `false` |
+| PII 専用中継で HTTP/SSE と Responses WebSocket を処理 | `true` | `false` |
+
+PII 専用中継には `network.subnetPrefixes.pii` の専用 `/26` が必要です。Responses WebSocket も使う場合は `network.subnetPrefixes.relay` も確認し、第05章で監査中継の転送を準備します。音声用 WebSocket の設定は変更しません。
+
+新規構築で専用中継を使う場合は、[第15章の手順 6-1](15-deploy-gateway.md#pii-relay) で専用鍵・専用アプリ・APIM の接続先を準備するまで `gateway.piiRelayEnabled=false` に保ちます。準備が済んだら `true` に変更して手順 4 で Gateway を初回配備します。
+
 ### 証明書検証の公開DNS設定
 
 | paramsの項目 | 設定する値 |

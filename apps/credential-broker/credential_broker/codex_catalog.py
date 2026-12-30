@@ -117,7 +117,6 @@ def _generic_model(name: str) -> dict:
         "support_verbosity": False,
         "experimental_supported_tools": [],
         "node_repl_disabled": True,
-        "prefer_websockets": False,
         "service_tiers": [],
         "additional_speed_tiers": [],
         "default_service_tier": None,
@@ -156,7 +155,7 @@ def _deployment_model(item: dict) -> dict | None:
 
     # 同じ基底モデルの別配備に変更を持ち越さない。経路・料金・移行先は Gateway が決める。
     model = deepcopy(profile)
-    model.update(prefer_websockets=False, default_service_tier=None, upgrade=None, availability_nux=None)
+    model.update(default_service_tier=None, upgrade=None, availability_nux=None)
     if _version(model["minimal_client_version"]) < _version(_MIN_CLIENT):
         model["minimal_client_version"] = _MIN_CLIENT
     if (_supports_fast(item, base) and "fast" in profile["additional_speed_tiers"]
@@ -174,13 +173,15 @@ def _deployment_model(item: dict) -> dict | None:
 def models_response(client_version: str) -> dict:
     """配備側で確認した順序を保ち、対象クライアント向けの ModelsResponse を返す。"""
     version = _version(client_version)
+    # 公式カタログの値は引き継がず、配備側が確認した経路だけを案内する。
+    prefer_websockets = os.environ.get("RESPONSES_WEBSOCKET_ENABLED") == "true"
     models = []
     for item in _deployments():
         model = _deployment_model(item)
         if model is None or version < _version(model["minimal_client_version"]):
             continue
         name = item["name"]
-        model.update(slug=name, priority=len(models) + 1)
+        model.update(slug=name, priority=len(models) + 1, prefer_websockets=prefer_websockets)
         if name != item["model"]:
             model["display_name"] = name
         if "contextWindow" in item:

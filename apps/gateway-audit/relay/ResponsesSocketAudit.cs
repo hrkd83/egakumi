@@ -1,0 +1,203 @@
+using System.Buffers.Binary;
+using Microsoft.AspNetCore.Http.Features;
+
+// Only YARP performs the handshake, proxying and close. Observe the HTTP/1.1 upgrade
+// stream after success, leaving bytes, frame boundaries, control frames and errors intact.
+internal sealed class ResponsesSocketAudit(
+    IHttpUpgradeFeature original, IAuditQueue audit, SemaphoreSlim slots,
+    string connectionId, string? traceId, Func<string?> apimRequestId) : IHttpUpgradeFeature
+{
+    private readonly object sync = new();
+    private long turnSequence;
+    private string? auditId;
+    private BodyObservation? request;
+    private BodyObservation? response;
+    private bool stopped;
+
+    public bool IsUpgradableRequest => original.IsUpgradableRequest;
+
+    public async Task<Stream> UpgradeAsync()
+    {
+        var stream = await original.UpgradeAsync();
+        // Observe server events before delivering them. The client can send the next
+        // response.create immediately upon receiving response.completed.
+        return new ObservedStream(stream, onRead: new FrameReader(this, fromClient: true),
+            beforeWrite: new FrameReader(this, fromClient: false));
+    }
+
+    public void Finish()
+    {
+        lock (sync)
+        {
+            if (auditId is not null)
+                Incomplete("websocket_disconnected");
+            stopped = true;
+        }
+    }
+
+    private BodyObservation BeginMessage(bool fromClient)
+    {
+        if (auditId is null)
+        {
+            auditId = Guid.NewGuid().ToString("N");
+            var queue = new TurnQueue(audit, connectionId, turnSequence++);
+            request = new BodyObservation(queue, slots, auditId, "request", traceId,
+                "application/json", "", null, null, new RequestHints("responses-ws", null));
+            response = new BodyObservation(queue, slots, auditId, "response", traceId,
+                () => ("application/json", ""), () => (StatusCodes.Status101SwitchingProtocols, apimRequestId()), null);
+        }
+        var body = fromClient ? request! : response!;
+        body.BeginSocketMessage();
+        return body;
+    }
+
+    private void EndMessage(BodyObservation body, bool fromClient)
+    {
+        var type = body.EndSocketMessage();
+        // One active generation per connection. Injections and interrupts belong to that turn.
+        if (!fromClient && type is "response.completed" or "response.failed" or "response.incomplete" or
+            "response.cancelled" or "response.canceled" or "error")
+            CloseTurn(true, "complete");
+    }
+
+    private void CloseTurn(bool complete, string reason)
+    {
+        request?.FinishSocketMessages(complete, reason);
+        response?.FinishSocketMessages(complete, reason);
+        request = response = null;
+        auditId = null;
+    }
+
+    private void Incomplete(string reason)
+    {
+        audit.ReportLoss(reason, auditId ?? connectionId);
+        CloseTurn(false, reason);
+    }
+
+    private sealed class TurnQueue(IAuditQueue inner, string connectionId, long turn) : IAuditQueue
+    {
+        public bool TryEnqueue(AuditRecord record) =>
+            inner.TryEnqueue(record with { ConnectionId = connectionId, TurnSequence = turn });
+
+        public void ReportLoss(string reason, string? auditId, int recordCount = 1) =>
+            inner.ReportLoss(reason, auditId, recordCount);
+    }
+
+    // RFC 6455 framing for the audit copy only. Read headers across arbitrary transport
+    // reads, decode masked bytes into bounded scratch space, and stream JSON directly to
+    // the existing sanitizer. No allocation based on a peer-declared payload length.
+    private sealed class FrameReader(ResponsesSocketAudit owner, bool fromClient) : IStreamObservation
+    {
+        private readonly byte[] header = new byte[14];
+        private int used;
+        private int needed = 2;
+        private ulong remaining;
+        private int maskOffset;
+        private bool control;
+        private BodyObservation? message;
+
+        public void Accept(ReadOnlySpan<byte> value)
+        {
+            lock (owner.sync)
+            {
+                if (owner.stopped)
+                    return;
+                try
+                {
+                    ReadFrames(value);
+                }
+                catch (FormatException)
+                {
+                    // Resynchronizing inside a frame could capture binary or credential data.
+                    owner.stopped = true;
+                    owner.Incomplete("websocket_capture_incomplete");
+                }
+            }
+        }
+
+        private void ReadFrames(ReadOnlySpan<byte> bytes)
+        {
+            while (!bytes.IsEmpty)
+            {
+                if (used < needed)
+                {
+                    var count = Math.Min(bytes.Length, needed - used);
+                    bytes[..count].CopyTo(header.AsSpan(used));
+                    bytes = bytes[count..];
+                    used += count;
+                    if (used < needed)
+                        return;
+                    if (needed == 2)
+                    {
+                        needed += (header[1] & 127) switch { 126 => 2, 127 => 8, _ => 0 };
+                        if (fromClient)
+                            needed += 4;
+                        if (used < needed)
+                            continue;
+                    }
+                    StartFrame();
+                }
+
+                var length = (int)Math.Min(remaining, (ulong)bytes.Length);
+                if (!control)
+                    CopyPayload(bytes[..length]);
+                bytes = bytes[length..];
+                remaining -= (ulong)length;
+                if (remaining != 0)
+                    return;
+                if (!control && (header[0] & 128) != 0)
+                {
+                    owner.EndMessage(message!, fromClient);
+                    message = null;
+                }
+                used = 0;
+                needed = 2;
+            }
+        }
+
+        private void StartFrame()
+        {
+            var opcode = header[0] & 15;
+            var final = (header[0] & 128) != 0;
+            if ((header[0] & 112) != 0 || ((header[1] & 128) != 0) != fromClient)
+                throw new FormatException();
+            remaining = (header[1] & 127) switch
+            {
+                126 => BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(2)),
+                127 => BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(2)),
+                var shortLength => (ulong)shortLength,
+            };
+            maskOffset = 0;
+            control = opcode is 8 or 9 or 10;
+            if (control)
+            {
+                if (!final || remaining > 125)
+                    throw new FormatException();
+                return;
+            }
+            if (opcode == 1 && message is null)
+                message = owner.BeginMessage(fromClient);
+            else if (opcode != 0 || message is null)
+                throw new FormatException();
+        }
+
+        private void CopyPayload(ReadOnlySpan<byte> bytes)
+        {
+            if (!fromClient)
+            {
+                message!.Accept(bytes);
+                return;
+            }
+            Span<byte> plain = stackalloc byte[1024];
+            while (!bytes.IsEmpty)
+            {
+                var count = Math.Min(bytes.Length, plain.Length);
+                for (var i = 0; i < count; i++)
+                    plain[i] = (byte)(bytes[i] ^ header[needed - 4 + ((maskOffset + i) & 3)]);
+                maskOffset = (maskOffset + count) & 3;
+                message!.Accept(plain[..count]);
+                bytes = bytes[count..];
+            }
+        }
+    }
+}

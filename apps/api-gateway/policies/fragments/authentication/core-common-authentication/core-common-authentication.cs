@@ -23,8 +23,15 @@
     // 手動追加APIは、専用Productに明示的に所属させたmanual-のAPI IDだけを受け付けます。
     if (context.Subscription != null || context.Product == null) { return "Invalid bearer context"; }
     var product = context.Product.Id;
-    if (product != "__ENTRA_OPEN_PRODUCT_ID__"
-        && (product != "manual-entra-users" || !(context.Api?.Id ?? "").StartsWith("manual-", StringComparison.Ordinal))) {
+    var api = context.Api?.Id ?? "";
+    // 専用の WebSocket だけは、公開 API の Product と分離し、正規 Upgrade を確認した場合に限る。
+    if (api == "core-responses-ws") {
+        object verified;
+        if (product != "core-responses-relay-users" ||
+            !context.Variables.TryGetValue("gatewayResponsesRelayVerified", out verified) ||
+            !(verified is bool) || !(bool)verified) { return "Invalid bearer context"; }
+    } else if (product != "__ENTRA_OPEN_PRODUCT_ID__"
+        && (product != "manual-entra-users" || !api.StartsWith("manual-", StringComparison.Ordinal))) {
         return "Invalid bearer context";
     }
     if (context.Request.Url.Query.ContainsKey("subscription-key") || context.Request.Url.Query.ContainsKey("api-key")) { return "Credentials must use the configured headers"; }

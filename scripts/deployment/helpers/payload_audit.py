@@ -155,6 +155,14 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
     common = ("location", "registryServer", "pullIdentityId", "eventHubName")
     relay_plan = {key: plan[key] for key in (*common, "environmentName", "environmentId", "appName", "tags",
                                             "relay", "capacity", "apimGatewayHost", "eventHubHost", "backendRouteName")}
+    enabled = config.get("gateway", {}).get("responsesWebSocketEnabled", False)
+    if enabled:
+        from .apim_naming import apim_name
+        if enabled is not True or not {"pii", "relay"} <= config.get("network", {}).get("subnetPrefixes", {}).keys():
+            raise ValueError("Prepare the dedicated PII and audit subnets for Responses WebSocket")
+        if relay_plan["apimGatewayHost"] != apim_name(config) + ".azure-api.net":
+            raise ValueError("The audit relay must target the selected APIM gateway")
+    relay_plan["responsesWebSocketEnabled"] = enabled
     index_plan = {key: plan[key] for key in (*common, "indexEnvironmentId", "jobName", "indexTags", "indexer",
                                             "storageUrl", "eventHubNamespace", "replayDays")}
 
@@ -165,11 +173,52 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
     modules = Path(repository) / "infra/modules/audit"
     relay_template = run(["az", "bicep", "build", "--file", str(modules / "workloads.bicep"), "--stdout"])
     index_template = run(["az", "bicep", "build", "--file", str(modules / "index-job.bicep"), "--stdout"])
+    # 初回は内部パスの競合を確認して待機する。稼働中の経路では既存の検査を省略しない。
+    from .responses_endpoint import responses_socket_open
+    if enabled and responses_socket_open(config, transport):
+        from .pii_platform import verify_pii_platform
+        from .pii_routing import verify_routing
+        from .responses_catalog import resolve_websocket_configuration, uses_responses
+
+        if config["gateway"].get("piiRelayEnabled") is not True:
+            raise ValueError("Enable the PII relay for the active Responses WebSocket API")
+        selected = resolve_websocket_configuration(config, transport, workspace.checked(workspace.params))
+        if not uses_responses(selected):
+            raise ValueError("Publish Responses before accepting WebSocket requests")
+        platform = verify_pii_platform(selected, transport)
+        verify_routing(selected, transport, platform, provision_socket=True, after=True)
     _deploy_workload(transport, group_id, relay_template, {"plan": relay_plan, "relayDigest": relay},
                      {**relay_targets, "backendHost": backend_host}, sleep=sleep, monotonic=monotonic)
     _deploy_workload(transport, index_group_id, index_template, {"plan": index_plan, "indexDigest": index},
                      index_targets, sleep=sleep, monotonic=monotonic)
     return {**bootstrap, "relayDigest": relay, "indexDigest": index, **relay_targets, **index_targets}
+
+
+def _relay_matches(transport, identifier, plan, digest):
+    """切り戻し時に過去の同一配備名があっても、現行の受付設定を確認する。"""
+    app = credential_image.checked(transport, "GET", identifier + "?api-version=2025-07-01",
+                                   allowed=(200, 404), label="Read audit relay configuration")
+    if not app:
+        return False
+    tags = app.get("tags") or {}
+    props = app.get("properties") or {}
+    environment = props.get("environmentId") or props.get("managedEnvironmentId")
+    if (str(app.get("id")).casefold() != identifier.casefold()
+            or str(app.get("type")).casefold() != "microsoft.app/containerapps"
+            or str(environment).casefold() != plan["environmentId"].casefold()
+            or any(tags.get(key) != plan["tags"][key] for key in ("azd-env-name", "azd-product", "module"))):
+        raise ValueError("Audit relay differs from the selected environment")
+    containers = (props.get("template") or {}).get("containers") or []
+    relays = [item for item in containers if item.get("name") == "relay"]
+    if len(relays) != 1 or relays[0].get("image") != f"{plan['registryServer']}/gateway-audit-relay@{digest}":
+        return False
+
+    def values(name):
+        return [item.get("value") if not item.get("secretRef") else None
+                for item in (relays[0].get("env") or []) if item.get("name") == name]
+
+    return (values("RESPONSES_WEBSOCKET_ENABLED") == ["true" if plan["responsesWebSocketEnabled"] else "false"]
+            and values("APIM_GATEWAY_HOST") == [plan["apimGatewayHost"]])
 
 
 def _deploy_workload(transport, group_id, template, settings, expected, *, sleep, monotonic):
@@ -179,7 +228,10 @@ def _deploy_workload(transport, group_id, template, settings, expected, *, sleep
     result = credential_image.checked(transport, "GET", path, allowed=(200, 404), label="Read audit workload deployment")
     if result and str(result.get("id", "")).casefold() != identifier.casefold():
         raise ValueError("Audit deployment belongs to another resource group")
-    if not result or result.get("properties", {}).get("provisioningState") in ("Failed", "Canceled"):
+    status = result.get("properties", {}).get("provisioningState") if result else None
+    changed = (status == "Succeeded" and "relayId" in expected
+               and not _relay_matches(transport, expected["relayId"], settings["plan"], settings["relayDigest"]))
+    if not result or status in ("Failed", "Canceled") or changed:
         credential_image.checked(transport, "PUT", path, {
             "properties": {"mode": "Incremental", "template": template,
                            "parameters": {key: {"value": value} for key, value in settings.items()}}},

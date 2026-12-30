@@ -207,6 +207,7 @@ module apimVaultAddresses './private-endpoint-addresses.bicep' = {
 
 // 複数 NIC の IP 配列を平坦化し、重複を除いて後続 NSG にすべて渡します。
 output languagePrivateIps array = union([], flatten(foundryLanguageAddresses.outputs.privateIpsByNic))
+output creativePrivateIps array = union([], flatten(foundryCreativeAddresses.outputs.privateIpsByNic))
 output foundryPrivateIps array = union(
   [],
   flatten(foundryLanguageAddresses.outputs.privateIpsByNic),

@@ -18,6 +18,8 @@ def rate_publication_fixture():
             if "backendOverride" in operation:
                 operation["backendOverride"].setdefault("backendUrl", "https://backend.example.invalid")
     parameters = {
+        **{name: copy.deepcopy(value["defaultValue"]) for name, value in template["parameters"].items()
+           if "defaultValue" in value},
         "apiDefinitions": api_definitions,
         "credentialLogin": {},
         "names": {"foundryLanguage": "language-configuration-fixture"},
