@@ -180,6 +180,7 @@ class MonitoringPreparationTests(unittest.TestCase):
         raw = json.loads(source.read_text(encoding="utf-8"))
         self.assertEqual(raw["services"]["apimInstanceId"], "m8q3r2")
         self.assertIs(raw["network"]["firewallRootRotationEnabled"], False)
+        self.assertEqual(raw.pop("constructionAccess"), {"sourceIps": ["192.0.2.8/31", "198.51.100.64/31"]})
 
         # 初回の基盤検査に必要なID、公開名と通知先を合成値に置換する。
         synthetic = public_parameters(profile)

@@ -6,6 +6,14 @@
 
 ## 1-1. 実行する端末を用意する
 
+初期構築の配備と記録の更新は、第17章まで同じローカルPCの一つのチェックアウトで行います。作業PCからSQL Private Endpointへ到達できない場合は、第05章でSQLへの一時アクセスを許可し、第17章の冒頭で閉じます。組織がSQLの一時許可を認めない場合は、最初からSQL Private Endpointへ接続できる承認済み端末を使います。 [構築用の一時アクセス](../operations/construction-access.md)
+
+作業PCが複数の出口を使う場合は、ネットワーク担当者とSQL・HTTPSの出口を確認し、[第04章](04-params.md#construction-sources)の `constructionAccess.sourceIps` に共通の一覧を指定できます。省略時はSQLとHTTPSの送信元を別々に自動検出します。HTTPSを自動検出する場合だけ、送信元の確認にLog Analyticsの `StorageBlobLogs` を検索する権限が必要です。 [自動検出と送信元の指定](../operations/construction-access.md#source-ips)
+
+第05章で作成する維持管理資料専用のAzure Blob Storageへ、第17章で構築記録を保管します。構築担当者と運用担当者の本人確認・アクセス権の付与と回収を担当する人を決めます。 [維持管理資料の世代管理](../operations/maintenance-records.md)
+
+**作業PCから専用Blobの公開経路を使えることが前提です。** SQLへの接続方式にかかわらず、専用Blobの標準ホスト名が作業PCから公開IPに解決され、HTTPSで到達できる経路が必要です。専用BlobのPrivate Endpointは管理VM専用です。社内DNSが常にこのPrivate EndpointのIPを返す場合は第17章の一時許可を使えないため、事前にネットワーク担当者と承認済みの構築経路を確認してください。
+
 WindowsではPowerShell 7の `pwsh` とWindows版のAzure CLI・Azure Developer CLI・Pythonを使います。macOS・Linux・WSLではPOSIX `sh` を使います。条件付きアクセスでLinux上のサインインが許可されない場合は、会社の承認済みWindows端末から基盤を配備します。 [Azure Developer CLIのOS別フック](https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema#hook-definition)
 
 PowerShellで以降のPOSIX例を読む場合、`export NAME='値'` は `$env:NAME = '値'`、`$NAME` は `$env:NAME`、`python3` は `python` に読み替えます。インターネットへ接続し、GitHub、Microsoftのログイン／Azure管理API、ツール・PowerShellモジュールの配布元へ到達できる必要があります。
@@ -25,6 +33,7 @@ Linux用スクリプトの改行は`.gitattributes`でLFを指定しています
 | Bicep CLI | 名前計算・テンプレートのコンパイル | `az bicep version` | [Microsoft](https://learn.microsoft.com/azure/azure-resource-manager/bicep/install) |
 | PowerShell | 7.2以上。監視設定に使用 | `pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'` | [Microsoft](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) |
 | OpenSSH | 一時Linuxワーカー作成用の鍵生成 | Windowsは `Get-Command ssh-keygen`、POSIXは `command -v ssh-keygen` | OSのOpenSSHを導入 |
+| Microsoft ODBC Driver 18 for SQL Server、`pyodbc` | 第05章のSQL一時許可と第13章以降のDBA本人接続 | 配備用Pythonでドライバーを確認 | [配備ツールの確認](13-prepare-management-vm.md#13-2-配備ツールを確認する) |
 
 Bicepが未導入なら、`az bicep install`で導入します。Azure CLIで導入したBicepを使う場合は、すでにインストール済みでも、配備を実行するシェルで実行ファイルを確認します。
 
@@ -166,7 +175,7 @@ $env:WORKFORCE_CONFIG = $env:DEPLOY_PARAMS_FILE
 
 初回の準備コマンドは、英小文字・数字の6文字からなる`services.apimInstanceId`をparamsへ保存します。同じコマンドで再開すると、生成済みの識別子を含む既存のparamsを保持します。
 
-3つの公開ひな型では `network.firewallRootRotationEnabled` は `false` です。[第04章](04-params.md)で `monitoring.operatorEmailAddresses` の架空例を導入先の受信者に置き換えます。
+3つの公開ひな型では `network.firewallRootRotationEnabled` は `false` です。[第04章](04-params.md)で `monitoring.operatorEmailAddresses` の架空例を導入先の受信者に置き換えます。`constructionAccess.sourceIps` の例も承認済みの送信元に置き換えます。[自動検出を使う場合](04-params.md#construction-sources)は `constructionAccess` を削除します。準備コマンドは既存の入力を上書きしません。
 
 | 保存先 | 用途 |
 | --- | --- |

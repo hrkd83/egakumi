@@ -30,7 +30,11 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**`azd up` は独立したVNetに共用基盤を構築します。** このリポジトリでは `azd provision` と同じ処理です。基盤はAPIM、Foundryのアカウントとプロジェクト、Document Intelligence、SQLと両アプリ用DB、ACA環境、ネットワーク、認証用マネージドID、本文監査の中継と保存先を用意します。第05章でAzure Monitorの監視規則とメール通知先も設定します。第06章で基盤を照合し、第07〜08章で宛先の確認と標準メールの受信試験を行います。第09〜12章でEntraアプリを登録し、第13章で管理VMを準備します。第14章でFoundryモデルを個別配備し、その記録を使ってGateway、Portalの順に配備します。 [Foundryモデルの初回配備](docs/setup/14-deploy-foundry.md)
+**初期構築の第01〜17章は、同じローカルPCで進めます。** 一つのチェックアウトで `params.local.json` と `state/` を更新します。管理VMへの本人接続など、実際の経路を確かめる試験は対象の端末で行います。
+
+第05章の `azd up` は独立したVNetに共用基盤とPrivate Endpoint、維持管理資料専用のAzure Blob Storageを作ります。このリポジトリでは `azd provision` と同じ処理です。作業PCからの[構築用の一時アクセス](docs/operations/construction-access.md)は基盤の配備後に必要なサービスだけに許可します。`params.local.json` の [`constructionAccess.sourceIps`](docs/operations/construction-access.md#source-ips) に複数の公開IPv4やCIDRを指定すると、選択したサービスだけに共通の一覧を適用します。省略時はSQLとHTTPSの送信元を別々に自動検出します。
+
+第17章の冒頭で[維持管理資料を保管](docs/operations/maintenance-records.md)し、一時アクセスを終了します。運用時は管理VMで最新版を取得し、更新後に新しい世代として保存します。構築用の送信元を指定したまま再配備しても、一時アクセスは再開されません。
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
@@ -38,7 +42,7 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
 | 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入し、Responses WebSocket の利用予定に合わせて監査中継を設定 |
-| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` でFoundryアカウント・プロジェクトなどの共用基盤を構築 |
+| 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤を構築し、作業PCから必要な接続だけを一時許可 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
 | 07 | [監視の通知先を確認](docs/setup/07-notification-recipients.md) | Azure Monitorのアクショングループと受信者を照合し、必要なメールアドレスの確認を完了 |
 | 08 | [標準メールの受信を試験](docs/setup/08-notification-test.md) | 承認済みの宛先にアクショングループのテスト通知を送り、受信結果を記録 |
@@ -46,11 +50,11 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 10 | [egakumi-credentialを登録](docs/setup/10-entra-credential.md) | 本人確認用のWeb戻り先、OIDCの管理者同意、フェデレーション資格情報を設定 |
 | 11 | [egakumi-portalを新規登録](docs/setup/11-entra-portal.md) | Portal専用アプリにフェデレーション資格情報・リダイレクトURI・委任権限を設定し、paramsにClient IDを追記 |
 | 12 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/12-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
-| 13 | [管理VMでアプリ配備を準備する](docs/setup/13-prepare-management-vm.md) | DBA本人の接続、配備ツール、保護ファイルの引継ぎとSQL Private Endpointへの経路を確認 |
+| 13 | [ローカルPCでアプリ配備を準備する](docs/setup/13-prepare-management-vm.md) | 同じ環境の入力と記録、配備ツール、DBA本人の両DBへの接続を確認 |
 | 14 | [Foundryモデルを個別配備する](docs/setup/14-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
 | 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | 採用時は [PII 専用中継](docs/setup/15-deploy-gateway.md#pii-relay) を準備。`deploy_gateway.py` で Broker、CM 接続、APIM の API とポリシーを配備。REST の確認後、必要に応じて Responses WebSocket を開通 |
 | 16 | [Portalを個別配備する](docs/setup/16-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え。WebSocket の実経路を確認済みの場合は [Responses の一覧を同期](docs/setup/15-deploy-gateway.md#responses-catalog) |
-| 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | 公開DNS・TLS、Gatewayのキー／Bearer、Portalのヘルス・サインインと必要な機能を確認。[ローカルPCと管理VMの構築記録を保管](docs/setup/17-verify-deployment.md#構築記録を保管する) |
+| 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | [構築記録の保管と一時許可の終了](docs/setup/17-verify-deployment.md#finalize-construction)を実施し、管理VMでの復元、非公開経路と公開DNS・TLS、Gateway・Portalの動作を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
@@ -84,7 +88,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | `rg-<environment>-<product>-nw` | VNet、NSG、ルート、Firewall、AppGW、PE、Private DNS |
 | `rg-<environment>-<product>-monitor` | 監視規則、通知用アクショングループ、監査ログの保存・索引と索引用の実行環境 |
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、Gateway・Portal・監査中継、証明書処理、ACR |
-| `rg-<environment>-<product>-maint` | Windows管理VM、保守と非公開ACR向けの一時ビルド環境 |
+| `rg-<environment>-<product>-maint` | Windows管理VM、維持管理資料専用のStorage、保守と非公開ACR向けの一時ビルド環境 |
 
 RG、マネージドID、Portal用とBroker用のDBは`azd up`が作成します。[管理ポータル](docs/setup/16-deploy-portal.md)用のACA環境・初期CA・非公開ACRと、`portal.<domain>`のApp Gateway入口も共通基盤に含みます。PortalのSQL初期化・本体・ヘルス監視・WAF調整は`deploy_portal.py`、BrokerのSQL初期化・本体・CM接続の権限・API公開は`deploy_gateway.py`が担当します。Gateway の HTTP、SSE、WebSocket は、Firewall の後ろにある監査中継から APIM に届きます。 [Gatewayの本文監査](docs/reference/audit/gateway-payload-audit-design.md)
 

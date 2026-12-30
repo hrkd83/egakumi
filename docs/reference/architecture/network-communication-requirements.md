@@ -109,6 +109,7 @@ Portal、Credential Broker、本文監査、PII専用中継、公開 TLS 更新 
 | <a id="flow-mgmt-portal"></a>`FLOW-MGMT-PORTAL` | 許可された保守端末 → Portal公開FQDN | TCP443 / HTTPS | 公開ヘルスとサインインの確認 | 管理VMからはFirewallのFQDN許可を経由し、公開AppGWのWAFを通る。バックエンド正常性はAzure管理面で確認 |
 | <a id="flow-mgmt-audit-platform"></a>`FLOW-MGMT-AUDIT-PLATFORM` | 管理VM → 基盤監査Storage（`collectPlatform`）のBlob PE群 | TCP443 / HTTPS | APIM、Firewall、WAFなどの基盤監査Blobの閲覧 | PE直接。管理VM Outbound227、PE Inbound229。構築コンテナー単位の読取権限 |
 | <a id="flow-mgmt-audit-foundry"></a>`FLOW-MGMT-AUDIT-FOUNDRY` | 管理VM → collectFoundry監査StorageのBlob PE群 | TCP443 / HTTPS | Foundry側監査Blobの閲覧 | PE直接。管理VM Outbound228、PE Inbound230。Foundry APIへの接続とは別 |
+| <a id="flow-mgmt-maintenance"></a>`FLOW-MGMT-MAINTENANCE` | 管理VM → 維持管理資料専用StorageのBlob PE | TCP443 / HTTPS | 担当者本人が維持管理資料の最新世代を取得・更新 | PE直接。管理VM Outbound229、PE Inbound246。`maintenance` コンテナーでEntra本人に読み取り・更新の権限を付与 |
 | <a id="flow-mgmt-aca-dev"></a>`FLOW-MGMT-ACA-DEV` | 管理VM → 構築リージョンのACA Dev gateway | TCP443 / HTTPS、WSS | 対象App・Jobの期限付きライブ取得、App exec | FW経由。NSGのInternet443とFWの単一リージョン宛FQDN規則。本人のARMトークン、対象App・Jobへの時限RBAC、対象実行の存続が必要 |
 
 保守操作の権限とclientは[管理VMの保守操作](../../operations/management-client.md#管理vmから保守データを取得する)を参照する。NSGのTCP1433/443許可だけで、SQL保守、Blob閲覧、ACA execが認可されるわけではない。手動Jobのログ確認のためだけにDDLや初期データ更新を再実行しない。

@@ -1,6 +1,6 @@
 # 12. Graph用アプリとAPIMの本人接続を準備する
 
-前：[11. egakumi-portalの登録](11-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[13. 管理VMでアプリ配備を準備](13-prepare-management-vm.md)
+前：[11. egakumi-portalの登録](11-entra-portal.md) · [README](../../README.md#新規クローンから構築する) · 次：[13. ローカルPCでアプリ配備を準備](13-prepare-management-vm.md)
 
 `egakumi-graph` は、購読キーで呼ばれたGraph APIが利用するAPIM Credential ManagerのOAuthクライアントです。利用者が自分のMicrosoft Graph接続を作成するときに使います。GatewayのAPI認可は[egakumi-api](09-entra-api.md)、接続を始める利用者の本人確認は[egakumi-credential](10-entra-credential.md)が担当します。
 
@@ -128,6 +128,6 @@ python -B scripts/deployment/prepare_gateway_federation.py --config $env:DEPLOY_
 
 `--verify` はAPI・Credential・Portal用アプリの資格情報を最新の基盤配備記録のUAMI出力と照合し、Graph用アプリの資格情報をAPIMのプロバイダー出力と照合します。各アプリが対象テナントのシングルテナントアプリであること、クライアントシークレットと証明書が登録されていないこと、資格情報の不足・余分な登録・重複がないことも確認します。
 
-今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。管理VMの準備と[Foundryモデルの個別配備](14-deploy-foundry.md)は、12-5の完了前から進められます。第15章のGateway配備は、12-5の照合、第13章の配備準備、第14章のFoundry配備記録が揃ってから行います。
+今回の実行の終了コード `0` と `status: verified` を確認してから、`.local/<environment>/state/credential-provider-federation.json` の `entraFederationVerified: true` を確認します。ローカルPCの配備ツールの準備と[Foundryモデルの個別配備](14-deploy-foundry.md)は、12-5の完了前から進められます。第15章のGateway配備は、12-5の照合、第13章の配備準備、第14章のFoundry配備記録が揃ってから行います。
 
-次：[13. 管理VMでアプリ配備を準備](13-prepare-management-vm.md)
+次：[13. ローカルPCでアプリ配備を準備](13-prepare-management-vm.md)

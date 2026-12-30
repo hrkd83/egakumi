@@ -2,7 +2,7 @@
 
 ## 同じ環境を更新する
 
-[対象環境と記録](common.md)を確認し、変更対象に応じた入口を選びます。Windows 管理 VM を使う場合は、[管理 VM から配備する](management-vm-access.md#管理-vm-から配備する)に沿って資材の更新、本人認証、反映と回収を進めます。
+運用移行後は[管理VMから配備する](management-vm-access.md#管理-vm-から配備する)に沿って本人で接続し、維持管理資料の最新版を取得して[対象環境と記録](common.md)を確認します。変更を反映したら[新しい世代として保管・照合](maintenance-records.md)します。通常の `azd up` や個別配備で[構築用の一時許可](construction-access.md)を再開しません。
 
 | 変更対象 | 実行する入口 |
 | --- | --- |
@@ -13,9 +13,9 @@
 | Portalのみ | `python3 -B scripts/operations/release.py --component portal --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | 両アプリを順に更新 | `python3 -B scripts/operations/release.py --component all --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`でGateway→Portalを実行 |
 
-Gateway・Portalの反映は、対象SQL Private Endpointの名前解決と到達が確認済みの端末でDBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
+運用時のGateway・Portalの反映は、管理VMで対象SQL Private Endpointの名前解決と到達を確認し、DBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第05章の基盤構築](../setup/05-build-infra.md)から進めます。[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、Gateway、Portalの順に配備します。[第17章](../setup/17-verify-deployment.md)でアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
+初回構築は[第01章](../setup/01-prerequisites.md)から同じローカルPCで進めます。[第05章の基盤構築](../setup/05-build-infra.md)、[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、Gateway、Portalの順に配備します。[第17章](../setup/17-verify-deployment.md)の冒頭で維持管理資料を保管し、一時許可を閉じてからアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
 
 構築後のGateway・Portal更新は上表の入口を使います。計画時に保存済みの基盤記録を利用できます。通常の反映では `--execute` を付け、対象環境の入力と稼働中の基盤を照合します。APIM の更新対象は[今回の資材と Azure 上の定義の差分](apim.md#apiポリシー購読を変更する)で決まります。
 

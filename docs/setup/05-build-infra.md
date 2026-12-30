@@ -14,6 +14,8 @@
 
 再開や[撤去](../operations/teardown.md)には対象を特定する記録が必要です。管理リソースグループの回収記録と保護された配備出力は保管してください。
 
+従来の手順で構築を始めた環境は、[第13章の移行時の引き継ぎ](13-prepare-management-vm.md#existing-handoff)で作業PCに記録を集約してから再配備します。維持管理資料の専用ストレージがない環境では、構築用アクセスの状態確認やSQL接続確認も実行できません。
+
 ## 5-1. 実行フォルダと入力を確認する
 
 第01章でcloneしたリポジトリのルート（`azure.yaml`のあるフォルダ）で操作します。新しいターミナルを使う場合は、自社の設定表から第01章の`DEPLOY_*`変数を設定し直してください。
@@ -149,7 +151,7 @@ Firewall CA の初回 Job を起動する前に、ワーカー用 NSG とルー�
 
 ### SQLの基盤を準備する
 
-共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。[配備端末の準備](13-prepare-management-vm.md)でDBAが承認済みのPrivate Endpoint経路から本人認証できることを確認してから、[Gateway配備](15-deploy-gateway.md)と[Portal配備](16-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
+共用SQLサーバーのEntra管理者には、構築時に指定したDBAグループを設定します。`azd up` はサーバー、両DB、Private Endpoint、Private DNS、用途別IDを準備します。アプリやジョブは初回から非公開経路を使います。[第13章](13-prepare-management-vm.md)で作業PCからDBA本人の接続を確認し、[Gateway配備](15-deploy-gateway.md)と[Portal配備](16-deploy-portal.md)で対象DBごとにSQLユーザーの作成、スキーマ移行、実行用権限の設定を行います。 [SQLのプライベート接続](../reference/architecture/sql-connectivity.md)
 
 ### 基盤構築を実行する
 
@@ -166,5 +168,51 @@ WindowsのPowerShellの場合
 azd up --environment $env:DEPLOY_ENVIRONMENT
 Write-Output "終了コード: $LASTEXITCODE"
 ```
+
+<a id="construction-access"></a>
+
+## 5-5. 初期構築中だけ作業PCからの接続を許可する
+
+`azd up` の終了コード `0` を確認します。基盤の配備だけではSQLのパブリックアクセスは有効になりません。作業PCからSQL Private Endpointへ接続できる場合は、SQLの一時許可を省略します。**運用移行後の再配備では、この節の操作は不要です。**
+
+作業PCで[ODBC Driver 18とpyodbc](13-prepare-management-vm.md#13-2-配備ツールを確認する)を確認します。構築先のEntra DBAグループに所属し、対象リソースのネットワーク設定を変更できる本人でAzure CLIにサインインします。
+
+[第04章](04-params.md#construction-sources)の `params.local.json` で `constructionAccess.sourceIps` を指定した場合は、選択した各サービスに同じ一覧を適用します。許可する範囲は列挙した公開IPv4とCIDRだけです。省略時はSQLとHTTPSで別々に送信元を自動検出します。NATやプロキシを共有する場合は同じ外向きIPの他端末にも通信経路が開きます。 [送信元の指定と自動検出](../operations/construction-access.md#source-ips)
+
+既定の対象はSQLだけです。Foundryのモデル配備はAzure管理APIを使うため、推論用エンドポイントの公開は不要です。作業PCからFoundryや監査Blobへ直接接続する場合だけ、[対象サービスの選択](../operations/construction-access.md)に従います。`--service` を指定すると列挙した対象だけを許可するため、SQLも必要な場合は `--service sql` も指定します。HTTPSの自動検出を使う場合は[専用Blobと診断ログの前提](#maintenance-access)を先に確認します。
+
+**既設のSQLを一時許可する場合**は、公開を有効にする前にDBAが管理VMなどからPrivate Endpoint経由で各DBに接続し、`SELECT COUNT(*) FROM sys.database_firewall_rules` が各DBで `0` になることを確認します。既存の許可がある場合や確認できない場合は、SQLの `open` を保留します。
+
+以下はPowerShellの例です。POSIXでは `python` を `python3`、`$env:DEPLOY_PARAMS_FILE` を `$DEPLOY_PARAMS_FILE` に読み替えます。対象を確認してから `--execute` を付けた行を実行し、`status` で実際の設定を確認します。
+
+```powershell
+python -I -B scripts/operations/construction_access.py open --config "$env:DEPLOY_PARAMS_FILE"
+python -I -B scripts/operations/construction_access.py open --config "$env:DEPLOY_PARAMS_FILE" --execute
+python -I -B scripts/operations/construction_access.py status --config "$env:DEPLOY_PARAMS_FILE"
+```
+
+通知やEntraの作業待ち、長時間の中断、送信元・対象サービスの変更、基盤の再配備の前には、次のコマンドで一時許可を閉じ、`status` で確認します。再開時は接続が必要になった時点でこの節の `open` からやり直します。第17章では `finalize` で[構築用アクセスを終了](17-verify-deployment.md#finalize-construction)します。
+
+```powershell
+python -I -B scripts/operations/construction_access.py close --config "$env:DEPLOY_PARAMS_FILE" --execute
+python -I -B scripts/operations/construction_access.py status --config "$env:DEPLOY_PARAMS_FILE"
+```
+
+<a id="maintenance-access"></a>
+
+## 5-6. 維持管理資料の保管先と担当者の権限を確認する
+
+`azd up` で `rg-<stem>-maint` に専用ストレージアカウント `st<compact>ops` と `maintenance` コンテナーを作成します。`<stem>` は環境名と製品名をハイフンで結んだ値、`<compact>` はそこからハイフンを除いた値です。標準ホスト名 `<STORAGE_ACCOUNT_NAME>.blob.core.windows.net` が作業PCでは公開IP、管理VMでは専用のPrivate EndpointのIPに解決されることを確認します。作業PCからの書き込みは[第17章の `finalize`](17-verify-deployment.md#finalize-construction)が一時的に許可して回収します。
+
+以下は権限付与担当者の操作です。ここで対象と手順を確認し、担当者が作業する時間に合わせて権限を付与します。Blob内の資料へのアクセス権とは別に、対象ストレージアカウントとコンテナーの設定をAzure管理APIで読み取れることを確認します。第17章の実行者には、ネットワーク設定の変更と構築終了を示すコンテナーの作成権限が必要です。
+
+**HTTPSの送信元を自動検出する場合だけ**、`rg-<stem>-monitor` のLog Analyticsワークスペース `log-<stem>` で `StorageBlobLogs` を検索する権限が必要です。`constructionAccess.sourceIps` を指定する場合は、この検索権限は不要です。
+
+1. Azureポータルで対象サブスクリプションと `rg-<stem>-maint` を確認し、`st<compact>ops` の **データ ストレージ → コンテナー → maintenance → アクセス制御 (IAM)** を開きます。対象スコープの末尾が `/blobServices/default/containers/maintenance` であることを確認します。
+2. **アクセスの確認** で、担当者本人の直接付与・グループ経由・上位スコープからの継承を確認します。保存する本人に必要な権限がない場合は、**追加 → ロールの割り当ての追加** で `Storage Blob Data Contributor` を選択します。**ユーザー、グループ、またはサービス プリンシパル** で対象テナントの本人を選び、Object IDを照合してこのコンテナーだけに割り当てます。復元・照合だけを行う人には `Storage Blob Data Reader` を使います。
+3. **ロールの割り当て** で対象者、ロール、スコープが **このリソース** であることを確認します。第17章で保存する本人と管理VMで復元する本人が異なる場合は、それぞれの作業に必要な権限を付与します。割り当ての反映を待ってから本人がAzure CLIでサインインします。
+4. 保存・照合後に今回限りの付与を回収し、対象の割り当てが残っていないことを確認します。運用時も管理VMに接続する本人に必要な間だけ付与します。アカウントキーやSASは使いません。
+
+[Blobデータへのアクセス権を割り当てる](https://learn.microsoft.com/ja-jp/azure/storage/blobs/assign-azure-role-data-access) · [維持管理資料の世代管理](../operations/maintenance-records.md)
 
 次：[06. 基盤の構築結果を確認する](06-verify-infra.md)

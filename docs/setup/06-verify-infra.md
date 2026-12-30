@@ -14,7 +14,7 @@
 4. `state/public-dns.json` で、Gateway・Portal用Aエイリアスが対象のApp GatewayのPublic IPに接続されたことを確認します。`postprovision` は証明書Jobの発行結果とApp Gatewayの配備結果を確認し、各公開名と最も長く一致するAzure公開DNSゾーンにAエイリアスを登録します。既存レコードのTTL・メタデータは保持し、別の接続先や同名CNAMEと競合した場合は停止します。公開HTTPSの疎通は[アプリ配備後の受入確認](17-verify-deployment.md#gatewayとportalの実接続)で確認します。
 5. 初回はPortal用のContainer AppにMicrosoftのQuickstartイメージが配備されたことを確認します。初期イメージの段階では、App GatewayのPortalバックエンドが異常と表示されることがあります。既にPortalを配備した環境では、更新前のイメージが維持されていることを確認します。
 6. Azure Monitorで対象の監視規則が有効で、通知先にこの環境の `ag-<stem>-ops` が設定されていることを確認します。
-7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/06/` に記録します。
+7. SQLサーバーのEntra管理者が指定したDBAグループであることと、SQL Private Endpointと両DBの配備を確認します。[第05章の一時許可](05-build-infra.md#construction-access)を使う場合は、`status` とAzureの設定で対象サービスを確認します。各経路に許可した送信元が[指定したIP・CIDRの範囲](../operations/construction-access.md#source-ips)または自動検出した1件と一致することを照合します。構築コマンドの終了コードと確認結果を `.local/<environment>/evidence/06/` に記録します。
 8. Azure ポータルで対象 VNet の **サブネット** を開き、作成された名前と CIDR を[第05章の入力検査](05-build-infra.md#5-1-実行フォルダと入力を確認する)の `subnets` 出力と照合します。
 
 ### Azure Monitorの監視規則を照合する
@@ -99,9 +99,13 @@ python3 -B scripts/deployment/lifecycle.py finish-firewall-ca --config "$DEPLOY_
 | Firewall CA の自動更新を有効にした場合 | 定期配備の成功、`rootRotationActive` と3ジョブのイメージ・自動更新設定・実行予定の一致 | 設定が一致しない場合は配備内容を確認。初回の日次実行は[運用手順](../operations/secrets-and-certificates.md#firewall-ca-daily-check)に引き継ぐ |
 | 監視と通知 | 監視規則、対象とアクショングループの対応を照合 | [第07章](07-notification-recipients.md)で宛先、[第08章](08-notification-test.md)で受信を確認。各規則の評価は[監視の受入試験](../testing/notification-alerts.md)で確認する |
 
+## 維持管理資料の保管先を確認する
+
+管理用リソースグループに[第05章の専用ストレージとコンテナー](05-build-infra.md#maintenance-access)があり、BlobのPrivate Endpoint接続が承認され、ストレージのパブリックネットワークアクセスが無効であることを確認します。Blobのバージョン管理とBlob・コンテナーの30日間の論理削除、`StorageRead` の `log-<stem>` への転送を確認します。第17章で初回の保存と管理VMからの復元を確認します。
+
 ## 配備記録を次の工程へ引き継ぐ
 
-`azd up` の初回実行と再実行では、Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権などの共用基盤を管理します。第13章の配備端末準備に続く第14章で、同じ環境の最新の `state/latest.json` を使ってモデルを個別配備します。 [第14章のFoundryモデル配備](14-deploy-foundry.md)
+第17章まで、作業PCの同じチェックアウトで `params.local.json` と `state/` を更新します。管理VMの接続確認に配備記録の転送は不要です。第14章では `azd up` で用意した Foundry のアカウント、プロジェクト、Private Endpoint、アクセス権を確認してからモデルを個別配備します。 [第14章のFoundryモデル配備](14-deploy-foundry.md)
 
 [第07章](07-notification-recipients.md)で通知先を照合し、[第08章](08-notification-test.md)で標準メールの受信を確認します。受信確認の保留中も[第09章のAPIアプリ登録](09-entra-api.md)へ進めます。基盤の配備記録には第05章で作成した `state/latest.json` を使います。
 

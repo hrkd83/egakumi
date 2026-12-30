@@ -48,6 +48,7 @@ class FixedInitialConfigurationTests(unittest.TestCase):
         self.options_file.parent.mkdir()
         self.parameters = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))
         self.parameters.pop("capacity")
+        self.parameters.pop("constructionAccess")
         self.options = profile_options("prod", CORE)
         # 独立した options ファイルでは標準プロファイルの SKU・版の解決を行わない。
         for model in self.options["services"]["modelDeployments"]:

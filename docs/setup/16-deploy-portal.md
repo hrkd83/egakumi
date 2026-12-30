@@ -14,7 +14,7 @@
 
 オフラインで計画を確認するときは、同じ環境の `.local/<environment>/state/latest.json` と `state/foundry-deployment.json` を使います。基盤配備記録がない場合は、計画時にも Azure から現在の基盤とモデル配備を読み取ります。モデル配備記録だけがなく、基盤記録にもモデル一覧がない場合は、モデル配備を Azure に照会します。通常の反映時は、今回の入力で対象を特定し、Azure の現在の状態を照合します。
 
-対象Azure環境へログインし、Python 3.11以上とBicep CLIを使える端末で、リポジトリのルートから計画を確認します。反映は、第13章で確認した管理VMまたは承認済みの配備端末から、構築で指定したEntra DBAグループの担当者本人が行います。同じ端末でAzure CLIの本人認証、対象リソースの配備権限、対象のPortal用DBへの暗号化されたSQL接続、`pyodbc`とMicrosoft ODBC Driver 18 for SQL Serverを確認します。 [DBAの配備経路](15-deploy-gateway.md#3-基盤とdbaの配備経路を確認する)
+対象Azure環境へログインし、Python 3.11以上とBicep CLIを使ってリポジトリのルートから計画を確認します。初期構築では第15章と同じローカルPC、運用移行後は管理VMで、構築時に指定したEntra DBAグループの担当者本人が反映します。同じ端末でAzure CLIの本人認証、対象リソースの配備権限、Portal用DBへの暗号化されたSQL接続、`pyodbc`とMicrosoft ODBC Driver 18 for SQL Serverを確認します。 [DBAの配備経路](15-deploy-gateway.md#3-基盤とdbaの配備経路を確認する)
 
 配備コマンドは公開HTTPSでPortalのヘルスを検査します。構築後に公開入口を絞った環境では、App Gatewayから見える実行端末や配備runnerの送信元IPv4アドレスが許可されていることを確認してから個別配備します。NATやプロキシを経由する場合は、その外向きIPv4アドレスを確認します。 [公開入口の制限](../operations/network-security-groups.md#構築後に公開入口を絞る)
 
@@ -63,4 +63,4 @@ GitHub Actionsの例では、同じ `deploy_portal.py` で読み取り計画を�
 
 [第15章で Responses WebSocket を開通した場合](15-deploy-gateway.md#pii-relay)は、実経路の受入を終えてから [Responses の一覧を同期](15-deploy-gateway.md#responses-catalog)します。初回構築では、この章で Portal 本体が稼働してから Broker と Portal の一覧をそろえます。受入が保留中の場合は WebSocket の案内を保留します。
 
-[第17章](17-verify-deployment.md)で配備結果と実通信を確認します。
+初期構築では、続けて[第17章の冒頭で一時許可を終了](17-verify-deployment.md#finalize-construction)します。ここで中断する場合も[第05章の `close`](05-build-infra.md#construction-access)で一時許可を回収します。

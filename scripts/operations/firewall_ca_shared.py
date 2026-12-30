@@ -131,8 +131,8 @@ class _NoRedirect(HTTPRedirectHandler):
 class AzureHttp:
     """Return bounded server responses without forwarding authentication or emitting body data."""
 
-    def __init__(self):
-        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+    def __init__(self, *, use_proxy=False):
+        self._opener = build_opener(_NoRedirect()) if use_proxy else build_opener(ProxyHandler({}), _NoRedirect())
 
     def request(self, method, url, *, headers, body=None, timeout=25, limit=MAX_SHARED_BYTES):
         request = Request(url, method=method, headers=headers, data=body)

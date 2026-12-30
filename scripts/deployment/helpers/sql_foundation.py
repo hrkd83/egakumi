@@ -48,16 +48,25 @@ def verify_identity(config, expected, transport, checked):
         raise ValueError('The Core SQL identity has changed; verify the contained SQL user')
 
 
-def verify_database(config, server_id, server_host, database_id, transport, checked):
-    server = checked(transport, 'GET', server_id + '?$expand=administrators/activedirectory&api-version=2023-08-01',
-                     label='Read Core SQL server')
+def verify_server(config, server_id, server_host, server):
     properties = server.get('properties', {})
     admin = properties.get('administrators') or {}
     if (not _same(server.get('id'), server_id) or properties.get('fullyQualifiedDomainName') != server_host
-            or properties.get('publicNetworkAccess') != 'Disabled' or admin.get('principalType') != 'Group'
+            or admin.get('principalType') != 'Group'
             or not _same(admin.get('sid'), config['sqlAdministration']['entraDbaGroupId'])
             or not _same(admin.get('tenantId'), config['tenantId']) or admin.get('azureADOnlyAuthentication') is not True):
-        raise ValueError('Core SQL must be private and use the selected Entra DBA group')
+        raise ValueError('Core SQL must use the selected Entra DBA group')
+
+
+def verify_database(config, server_id, server_host, database_id, transport, checked):
+    server = checked(transport, 'GET', server_id + '?$expand=administrators/activedirectory&api-version=2023-08-01',
+                     label='Read Core SQL server')
+    verify_server(config, server_id, server_host, server)
+    construction = server['properties'].get('publicNetworkAccess') != 'Disabled'
+    if construction:
+        from .construction_sql import require_open
+        require_open(config, transport, server_id)
     database = checked(transport, 'GET', database_id + '?api-version=2023-08-01', label='Read Core application database')
     if not _same(database.get('id'), database_id) or database.get('properties', {}).get('status') != 'Online':
         raise ValueError('The selected Core database must be online before the schema job starts')
+    return construction

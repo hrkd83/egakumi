@@ -453,7 +453,7 @@ class PortalDeploymentTests(unittest.TestCase):
             'fullyQualifiedDomainName': values['sqlServer'], 'publicNetworkAccess': 'Disabled',
             'administrators': {'principalType': 'Group', 'sid': config['sqlAdministration']['entraDbaGroupId'],
                                'tenantId': config['tenantId'], 'azureADOnlyAuthentication': False}}}}
-        with self.assertRaisesRegex(ValueError, 'Core SQL must be private and use the selected Entra DBA group'):
+        with self.assertRaisesRegex(ValueError, 'Core SQL must use the selected Entra DBA group'):
             portal.verify_database(config, server_id, values['sqlServer'], values['databaseResourceId'],
                                    transport, portal.checked)
         transport.request.assert_called_once_with(

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from uuid import UUID
 from tests.support.schema_helpers import local_schema_validator, read_schema, schema_path
 from tests.support.configuration_fixtures import bind_credential_fixture_id, fixture, profile_options, public_parameters
@@ -19,6 +20,8 @@ from deployment.helpers.configuration import (ConfigurationError, build_bicep_co
                            load_configuration, load_configuration_source,
                            normalize_configuration, PARAMETER_OWNED_PATHS)
 from deployment.helpers.foundry_accounts import DOCUMENT_ACCOUNT_KEY, ai_account_location, foundry_account_locations
+from deployment.helpers import construction_sql
+from deployment.lifecycle import parameters as deployment_parameters
 
 
 NETWORK_IP_KEYS = ("addressSpaces", "subnetPrefixes")
@@ -184,6 +187,7 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_project_defaults_use_egakumi_display_name(self):
         raw = load_configuration_source(CORE / "params/dev.example.json")
+        raw.pop("constructionAccess")
         raw["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
         raw["tenantId"] = "99999999-9999-4999-8999-999999999999"
         adopt_azure_dns_references(raw)
@@ -231,6 +235,7 @@ class SplitConfigurationTests(unittest.TestCase):
     def test_complete_split_configuration_requires_environment_cidrs(self):
         options = profile_options("dev", CORE)
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
+        parameters.pop("constructionAccess")
         for key in ("tenantId", "subscriptionId"): parameters[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(parameters)
         parameters.pop("configFile")
@@ -260,6 +265,7 @@ class SplitConfigurationTests(unittest.TestCase):
         options["monitoring"]["auditImmutabilityMode"] = "Locked"
         options["services"].pop("modelDeployments")
         parameters = json.loads((CORE / "params/dev.example.json").read_text())
+        parameters.pop("constructionAccess")
         parameters.pop("configFile")
         parameters.pop("capacity")
         for key in ("tenantId", "subscriptionId"):
@@ -344,6 +350,8 @@ class SplitConfigurationTests(unittest.TestCase):
                     parameters["codex"] = {"clientId": fixture()["subscriptionId"]}
                 if path == ("sqlAdministration",):
                     parameters["sqlAdministration"] = public_parameters()["sqlAdministration"]
+                if path == ("constructionAccess",):
+                    parameters["constructionAccess"] = {}
                 if region_section:
                     parameters["foundryLocations"] = public_parameters()["foundryLocations"]
                 with self.subTest(path=".".join(path), empty=not value):
@@ -368,6 +376,7 @@ class SplitConfigurationTests(unittest.TestCase):
 
     def test_environment_regions_do_not_silently_fall_back_to_another_region(self):
         raw = load_configuration_source(CORE / "params/dev.example.json")
+        raw.pop("constructionAccess")
         for key in ("subscriptionId", "tenantId"):
             raw[key] = "11111111-1111-4111-8111-111111111111"
         adopt_azure_dns_references(raw)
@@ -604,6 +613,69 @@ class SplitSchemaTests(unittest.TestCase):
             schema = json.loads((CORE / "infra/config/configuration.schema.json").read_text())
             with self.subTest(name=name, kind="merged"):
                 local_schema_validator(schema).validate(merged)
+
+    def test_common_construction_sources_do_not_enter_deployment_parameters(self):
+        # 文書用範囲を公開アドレスとして受け入れるのは、この合成試験のスタブ内だけ。
+        sources = ["192.0.2.1", "192.0.2.8/31", "192.0.2.16/32", "198.51.100.0/26", "198.51.100.64/26"]
+        for selected in (None, {}, {"sourceIps": sources}):
+            with self.subTest(selected=selected), mock.patch.object(
+                    construction_sql, "public_sources", side_effect=list) as check:
+                params = public_parameters()
+                if selected is not None:
+                    params["constructionAccess"] = selected
+                params["configFile"] = str(CORE / "infra/config/dev.json")
+                with tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "synthetic.json"
+                    path.write_text(json.dumps(params), encoding="utf-8")
+                    config = load_configuration(path, foundation_only=True)
+                self.assertEqual(config["constructionAccess"], selected or {})
+                self.assertEqual(check.call_args_list, [mock.call(sources)] if selected else [])
+                for generated in (build_bicep_configuration(config), deployment_parameters(config, "core")):
+                    text = json.dumps(generated)
+                    self.assertNotIn("constructionAccess", text)
+                    for entry in sources:
+                        self.assertNotIn(entry, text)
+                self.assertEqual(config["constructionAccess"], selected or {})
+
+    def test_construction_sources_reject_invalid_addresses_without_echoing_input(self):
+        raw = fixture()
+        for settings in (None, [], {"other": []}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(ConfigurationError, "constructionAccess"):
+                normalize_configuration({**raw, "constructionAccess": settings})
+        for invalid in (None, [], "192.0.2.1", ["192.0.2.1"], ["2001:db8::1"], ["192.0.2.1/24"],
+                        ["192.0.2.0/25", "192.0.2.1"], ["192.0.2.1", "192.0.2.1"],
+                        [f"192.0.2.{i}" for i in range(101)]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    ConfigurationError, r"constructionAccess\.sourceIps") as caught:
+                normalize_configuration({**raw, "constructionAccess": {"sourceIps": invalid}})
+            self.assertNotIn("192.0.2.", str(caught.exception))
+            self.assertNotIn("2001:db8", str(caught.exception))
+
+    def test_construction_source_schemas_check_shape_count_and_duplicates(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema is available in the integration venv")
+        for name in ("params", "configuration"):
+            sample = (public_parameters() if name == "params"
+                      else load_configuration_source(CORE / "params/dev.example.json"))
+            source = public_parameters()
+            for key in ("tenantId", "subscriptionId"):
+                sample[key] = source[key]
+            adopt_azure_dns_references(sample)
+            validator = local_schema_validator(read_schema(name))
+            hundred = [f"192.0.2.{i}" for i in range(100)]
+            for valid in (["192.0.2.1"], hundred, ["192.0.2.0/25", "192.0.2.128/31", "192.0.2.130/32"]):
+                with self.subTest(schema=name, count=len(valid)):
+                    sample["constructionAccess"] = {"sourceIps": valid}
+                    validator.validate(sample)
+            with self.subTest(schema=name), self.assertRaises(jsonschema.ValidationError):
+                validator.validate({**sample, "constructionAccess": {"other": hundred}})
+            for invalid in ([], hundred + ["192.0.2.100"], ["192.0.2.1", "192.0.2.1"],
+                            ["192.0.2.0/33"], ["192.0.2.0/0"], ["192.0.2.256"], ["2001:db8::1"]):
+                with self.subTest(schema=name, invalid=invalid), self.assertRaises(jsonschema.ValidationError):
+                    sample["constructionAccess"]["sourceIps"] = invalid
+                    validator.validate(sample)
 
     def test_monitoring_recipients_match_in_both_input_schemas(self):
         try:

@@ -1,4 +1,4 @@
-// 監査StorageのBlob接続用PEを常設します。Storage本体のACL・監査・保持設定は変更しません。
+// 監査・維持管理 Storage の Blob 接続用 PE を常設します。Storage 本体の設定は変更しません。
 // 全NICの割当IPを後続NSGへ渡し、DNSのVNetリンクはNSGとAレコードの準備後に別モジュールで有効化します。
 targetScope = 'resourceGroup'
 
@@ -10,12 +10,16 @@ param pepSubnetId string
 @description('構築した監査Storageの出力。各保存先の実IDを使います。')
 param auditStorage object
 param foundryAuditCollectors array = []
+param maintenanceStorageId string
 
 var archive = loadJsonContent('audit-archive.json')
 var collectors = concat([
   { key: 'collectPlatform', suffix: archive.collectors.collectPlatform.endpointSuffix }
   { key: 'collectDocumentIntelligence', suffix: archive.collectors.collectDocumentIntelligence.endpointSuffix }
-], map(foundryAuditCollectors, collector => { key: collector.key, suffix: collector.endpointSuffix }))
+], map(foundryAuditCollectors, collector => { key: collector.key, suffix: collector.endpointSuffix }), [
+  { key: 'maintenance', suffix: 'ops' }
+])
+var maintenanceIndex = length(collectors) - 1
 
 // 同じサブネットを参照するPEの作成は順に行います。
 @batchSize(1)
@@ -29,7 +33,7 @@ resource endpoints 'Microsoft.Network/privateEndpoints@2025-01-01' = [for collec
     privateLinkServiceConnections: [{
       name: 'blob'
       properties: {
-        privateLinkServiceId: auditStorage[collector.key].id
+        privateLinkServiceId: collector.key == 'maintenance' ? maintenanceStorageId : auditStorage[collector.key].id
         groupIds: ['blob']
       }
     }]
@@ -42,6 +46,11 @@ module addresses '../network/private-endpoint-addresses.bicep' = [for (collector
   name: '${resourcePrefix}-${collector.suffix}-addresses'
   params: { privateEndpointNicIds: map(endpoints[index].properties.networkInterfaces, nic => nic.id) }
 }]
+
+output maintenanceEndpoint object = {
+  id: endpoints[maintenanceIndex].id
+  privateIps: union([], flatten(addresses[maintenanceIndex].outputs.privateIpsByNic))
+}
 
 output additionalPrivateEndpoints array = [for (collector, index) in foundryAuditCollectors: {
   key: collector.key

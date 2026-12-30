@@ -64,6 +64,12 @@
     "bastionAllowedSourceCidrs": [],
     "rdpSourceCidrs": []
   },
+  "constructionAccess": {
+    "sourceIps": [
+      "192.0.2.8/31",
+      "198.51.100.64/31"
+    ]
+  },
   "sqlAdministration": {
     "entraDbaGroupId": "00000000-0000-0000-0000-000000000000",
     "entraDbaGroupName": "Example SQL Administrators"

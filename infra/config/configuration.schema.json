@@ -68,6 +68,10 @@
       "$ref": "#/$defs/guid",
       "description": "Azureサブスクリプション、アプリ登録、フェデレーション用マネージドIDに共通のテナントIDです。"
     },
+    "constructionAccess": {
+      "$ref": "../../params/params.schema.json#/properties/constructionAccess",
+      "description": "SQLとHTTPSに共通の構築用送信元です。Bicepの配備パラメーターから除外します。"
+    },
     "sqlAdministration": {
       "type": "object",
       "additionalProperties": false,

@@ -56,7 +56,9 @@ def prepare(environment: str, profile: str, repository: Path = REPOSITORY, *, ne
     document["services"]["apimInstanceId"] = generate_apim_instance_id()
     document["configFile"] = config_reference
     document["$schema"] = "../../params/params.schema.json"
-    document["$comment"] = "Local deployment inputs. Keep this file and its related runtime data out of Git and published artifacts."
+    document["$comment"] = ("Local deployment inputs. Keep this file and its related runtime data out of Git and published artifacts. "
+                            "Replace the sample constructionAccess.sourceIps with approved public IPv4 addresses or CIDRs, "
+                            "or remove constructionAccess for automatic detection.")
     paths.ensure()
     target = private_parent(paths.params, paths.repository)
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

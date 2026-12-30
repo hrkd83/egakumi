@@ -172,6 +172,7 @@ class FreshCloneReadinessTests(unittest.TestCase):
     def enterprise_parameters(self, profile):
         """公開例へ架空の企業情報だけを設定し、標準configは編集しない。"""
         raw = json.loads((self.root / "params" / (profile + ".example.json")).read_text())
+        raw.pop("constructionAccess")
         raw["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.8/32"])
         raw["network"]["subnetPrefixes"].pop("bastion", None)
         self.assertNotIn("codex", raw)

@@ -318,7 +318,20 @@ module management 'modules/management/management.bicep' = if (deployCore) {
   }
 }
 
-// 監査Storage本体を再定義せず、構築済み保存先にBlob PEを常設します。
+// 維持管理資料の保管先は監査 Storage と権限・保存期間を分けます。
+module maintenanceStore 'modules/management/maintenance-storage.bicep' = if (deployCore) {
+  name: '${stem}-maintenance-storage'
+  scope: maintGroup
+  params: {
+    stem: stem
+    location: location
+    tags: moduleTags.maint
+    diagnosticSettingProperties: diagnosticSettingProperties['maintenance-blob-logs']
+  }
+  dependsOn: [monitoring]
+}
+
+// 監査と維持管理の Blob PE は同じサブネットに順に作成します。
 module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints.bicep' = if (deployCore) {
   name: '${stem}-audit-private-endpoints'
   scope: nwGroup
@@ -329,6 +342,7 @@ module auditPrivateEndpoints 'modules/monitoring/audit-storage-private-endpoints
     pepSubnetId: network!.outputs.subnetIds.pep
     auditStorage: auditStorage
     foundryAuditCollectors: foundryAuditCollectors
+    maintenanceStorageId: maintenanceStore!.outputs.storage.id
   }
 }
 var auditEndpoints = deployCore ? union(auditPrivateEndpoints!.outputs.privateEndpoints, toObject(auditPrivateEndpoints!.outputs.additionalPrivateEndpoints, row => row.key, row => row.value)) : {}
@@ -425,23 +439,26 @@ module networkBindings 'modules/network/network-bindings.bicep' = if (deployCore
     rdpSourceCidrs: managementConfig.rdpSourceCidrs
     auditPlatformBlobPrivateIps: auditEndpoints.collectPlatform.privateIps
     auditFoundryBlobPrivateIps: union([], flatten(map(skip(auditCollectorKeys, 1), key => auditEndpoints[key].privateIps)))
+    maintenanceBlobPrivateIps: auditPrivateEndpoints!.outputs.maintenanceEndpoint.privateIps
   }
 }
 
 // 対向NSGの完了後にzone groupを作り、実Aレコードを読むまでDNSリンクを作りません。
+var blobDnsKeys = concat(auditCollectorKeys, ['maintenance'])
+var blobEndpoints = deployCore ? union(auditEndpoints, { maintenance: auditPrivateEndpoints!.outputs.maintenanceEndpoint }) : {}
 module auditPrivateDns 'modules/monitoring/audit-storage-private-dns.bicep' = if (deployCore) {
   name: '${stem}-audit-private-dns'
   scope: nwGroup
   params: {
     tags: moduleTags.nw
-    auditStorage: auditStorage
-    privateEndpoints: auditEndpoints
-    collectorKeys: auditCollectorKeys
+    auditStorage: union(auditStorage, { maintenance: maintenanceStore!.outputs.storage })
+    privateEndpoints: blobEndpoints
+    collectorKeys: blobDnsKeys
   }
   dependsOn: [networkBindings]
 }
-var auditDnsAddresses = deployCore ? map(auditCollectorKeys, key => {
-  endpoints: auditEndpoints[key].privateIps
+var auditDnsAddresses = deployCore ? map(blobDnsKeys, key => {
+  endpoints: blobEndpoints[key].privateIps
   records: auditPrivateDns!.outputs.recordPrivateIps[key]
 }) : []
 var auditDnsChecks = deployCore ? map(auditDnsAddresses, address => length(address.endpoints) > 0 && length(address.records) == length(address.endpoints) && length(intersection(address.records, address.endpoints)) == length(address.endpoints)) : [false]
@@ -1034,9 +1051,12 @@ output auditStorage object = auditStorage
 output auditStoragePrivateAccess object = deployCore ? {
   privateEndpoints: auditEndpoints
   privateDnsZoneId: auditPrivateDns!.outputs.privateDnsZoneId
-  privateDnsZoneGroupIds: auditPrivateDns!.outputs.privateDnsZoneGroupIds
+  privateDnsZoneGroupIds: take(auditPrivateDns!.outputs.privateDnsZoneGroupIds, length(auditCollectorKeys))
   privateDnsLinkId: auditPrivateDnsLink!.outputs.privateDnsLinkId
 } : {}
+output maintenanceStorage object = deployCore ? union(maintenanceStore!.outputs.storage, {
+  privateEndpointId: auditPrivateEndpoints!.outputs.maintenanceEndpoint.id
+}) : {}
 output managementMaintenance object = deployCore ? {
   roleDefinitionIds: managementMaintenanceRoles!.outputs.roleDefinitionIds
 } : {}

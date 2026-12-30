@@ -78,6 +78,25 @@ class AuditStorageNetworkTests(unittest.TestCase):
         endpoint = next(resource for resource in self.pe['resources'] if resource['type'] == 'Microsoft.Network/privateEndpoints')
         self.assertEqual(endpoint['properties']['privateLinkServiceConnections'][0]['properties']['groupIds'], ['blob'])
 
+    def test_maintenance_endpoint_targets_the_owned_blob_and_preserves_all_nic_addresses(self):
+        parameters = self.parameters()
+        parameters["maintenanceStorageId"] = "/synthetic/maintenance/storageAccounts/sampleops"
+        parameters["foundryAuditCollectors"] = [{"key": "example", "endpointSuffix": "audit-example-blob"}]
+        name = parameters["resourcePrefix"] + "-ops"
+        parameters["references"] = {
+            "/mock/Microsoft.Resources/deployments/" + name + "-addresses": {
+                "outputs": {"privateIpsByNic": {"value": [["192.0.2.12"], ["192.0.2.13", "192.0.2.14"]]}}}}
+        expr = AuditExpression("[true()]", self.pe)
+        endpoint = next(item for item in template_resources(self.pe) if item["type"] == "Microsoft.Network/privateEndpoints")
+        index = expr.resolve(endpoint["copy"]["count"], parameters) - 1
+        self.assertEqual(expr.resolve(endpoint["name"], parameters, index), "pep-" + name)
+        link = endpoint["properties"]["privateLinkServiceConnections"][0]["properties"]
+        self.assertEqual(expr.resolve(link, parameters, index), {
+            "privateLinkServiceId": parameters["maintenanceStorageId"], "groupIds": ["blob"]})
+        self.assertEqual(expr.resolve(self.pe["outputs"]["maintenanceEndpoint"]["value"], parameters), {
+            "id": "/mock/Microsoft.Network/privateEndpoints/pep-" + name,
+            "privateIps": ["192.0.2.12", "192.0.2.13", "192.0.2.14"]})
+
     def test_colocated_foundry_archives_have_distinct_metric_alert_names_and_scopes(self):
         audio = 'collectFoundry-audio-eastus2'
         workflow = 'collectFoundry-workflow-eastus2'

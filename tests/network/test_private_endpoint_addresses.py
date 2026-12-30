@@ -65,7 +65,7 @@ class PrivateEndpointAddressTests(unittest.TestCase):
             'foundry-language', 'foundry-audio', 'foundry-creative', 'foundry-workflow', 'foundry-document',
             'kv', 'kv-api', 'kv-tls', 'sql', 'pii-receipts', 'audit-event-hub',
             'audit-platform-blob', 'audit-document-intelligence-blob', 'audit-foundry-test-blob',
-            'acr', 'certificate-blob',
+            'acr', 'certificate-blob', 'ops',
             # Firewall CA の事前構築でも、共用の ACR と証明書 Blob を同じ名前で作成する。
             'acr', 'certificate-blob', 'kv-rca', 'kv-ica',
         )
