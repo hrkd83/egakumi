@@ -979,7 +979,6 @@ resource egressRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@20
   }
 }
 
-// ポリシーが完成してから Firewall を作成。割り当てられたプライベート IP を UDR に渡します。
 // ACA の環境作成時から管理通信を許可します。アプリ用 PE 規則は IP 確定後に加えます。
 resource auditPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = if (auditEnabled) {
   name: '${firewallPolicyName}/rcg-relay-index'
@@ -1029,12 +1028,13 @@ resource piiPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGrou
   dependsOn: [egressRules, auditPlatformRules]
 }
 
+// 既存の Firewall では規則の反映と本体の更新が競合するため、有効な規則グループをすべて待ちます。
 resource firewall 'Microsoft.Network/azureFirewalls@2025-01-01' = {
   name: 'afw-${resourcePrefix}'
   location: location
   tags: tags
   zones: empty(zones) ? null : zones
-  dependsOn: [egressRules]
+  dependsOn: [egressRules, auditPlatformRules, piiPlatformRules]
   properties: {
     sku: { name: 'AZFW_VNet', tier: 'Premium' }
     firewallPolicy: { id: firewallPolicyId }

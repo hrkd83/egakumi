@@ -119,12 +119,15 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                 attached = deployed["firewall"]["properties"]["firewallPolicy"]["id"]
                 self.assertEqual(reader.resolve(attached, parameters), f"/synthetic/Microsoft.Network/firewallPolicies/{name}")
                 for symbol, suffix in (("platformRules", "platform"), ("egressRules", "egress"),
-                                       ("auditPlatformRules", "relay-index")):
+                                       ("auditPlatformRules", "relay-index"), ("piiPlatformRules", "pii")):
                     self.assertEqual(reader.resolve(deployed[symbol]["name"], parameters), f"{name}/rcg-{suffix}")
         self.assertIn(parent_symbol, deployed["platformRules"]["dependsOn"])
         self.assertIn("platformRules", deployed["egressRules"]["dependsOn"])
         self.assertIn("egressRules", deployed["auditPlatformRules"]["dependsOn"])
-        self.assertIn("egressRules", deployed["firewall"]["dependsOn"])
+        for rule in ("egressRules", "auditPlatformRules"):
+            self.assertIn(rule, deployed["piiPlatformRules"]["dependsOn"])
+        for rule in ("egressRules", "auditPlatformRules", "piiPlatformRules"):
+            self.assertIn(rule, deployed["firewall"]["dependsOn"])
 
     def test_audit_storage_accounts_fix_empty_public_ip_rules_and_keep_diagnostic_ingestion(self):
         template = self.templates["monitoring"]
