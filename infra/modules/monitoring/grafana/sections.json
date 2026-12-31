@@ -73,7 +73,7 @@
         {"title": "ジョブ ｜ メモリ最大", "source": "jobs", "metric": "UsageBytes", "aggregation": "Maximum", "unit": "bytes", "guide": "実行時間とメモリ不足の有無を確認。手動ジョブの未実行は異常を示しません。"},
         {"title": "ジョブ ｜ 再起動", "source": "jobs", "metric": "RestartCount", "aggregation": "Maximum", "unit": "short", "guide": "増加したら個々の実行履歴を確認。"},
         {"title": "Key Vault ｜ 飽和度", "source": "vaults", "metric": "SaturationShoebox", "aggregation": "Average", "unit": "percent", "guide": "上昇が続いたらアクセスの集中と再試行を確認。"},
-        {"title": "Container Registry ｜ 保存量", "source": "registry", "metric": "StorageUsed", "aggregation": "Average", "unit": "bytes", "guide": "旧版の蓄積と利用中のイメージを確認。"},
+        {"title": "Container Registry ｜ 保存量", "source": "registry", "metric": "StorageUsed", "timeGrain": "PT1H", "aggregation": "Average", "unit": "bytes", "guide": "1 時間ごとの保存量。旧版の蓄積と利用中のイメージを確認。"},
         {"title": "Log Analytics ｜ エクスポート失敗", "source": "logs", "metric": "ExportFailed", "aggregation": "Total", "unit": "short", "guide": "失敗時はデータ出力規則と保存先を確認。"}
       ]
     }

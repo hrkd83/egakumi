@@ -284,10 +284,16 @@ class HealthDashboardTests(unittest.TestCase):
                     self.assertEqual(self.metric_targets(body, namespace, metric),
                                      {(f"rg-test-demo-{group}", name, "japaneast")})
 
+    def test_capacity_panels_use_hourly_intervals(self):
+        for features, body in self.dashboards.items():
+            for name in ("StorageUsed", "UsedCapacity"):
+                with self.subTest(features=features, metric=name):
+                    self.assertEqual({q["timeGrain"] for q in metrics(body) if q["metricName"] == name},
+                                     {"PT1H"})
+
     def test_storage_and_ai_keep_their_own_regions(self):
         body = self.dashboards[True, True]
         capacity = [q for q in metrics(body) if q["metricName"] == "UsedCapacity"]
-        self.assertEqual({q["timeGrain"] for q in capacity}, {"PT1H"})
         self.assertEqual({q["alias"] for q in capacity}, {"基盤", "文書解析", "証明書", "維持管理"})
         storage = {(MONITOR_GROUP, "sttestdemoplat", "japaneast"),
                    (MONITOR_GROUP, "sttestdemodfixture", "japanwest"),
