@@ -14,4 +14,4 @@ COPY --from=packages /install/ /usr/local/
 COPY --chown=10001:10001 pii_relay/ ./pii_relay/
 USER 10001:10001
 EXPOSE 8080
-CMD ["python", "-B", "-m", "uvicorn", "pii_relay.app:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--no-proxy-headers", "--ws", "websockets-sansio", "--ws-max-size", "33554432", "--ws-per-message-deflate", "false"]
+CMD ["python", "-B", "-m", "pii_relay.server"]

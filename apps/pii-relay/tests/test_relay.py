@@ -7,15 +7,18 @@ from threading import Barrier, Thread
 from time import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock
 
 import httpx
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 from pii_relay.app import create_app
 from pii_relay.requests import Rejected
-from pii_relay.runtime import MIB, Runtime
-from pii_relay.session import Session
+from pii_relay.runtime import Authorization, MIB, Runtime
+from pii_relay.session import Session, logger, serve
 
 WS = "/internal/responses-ws"
 REST = "/internal/pii/"
@@ -58,7 +61,10 @@ class Upstream:
         if body["type"] == "response.create":
             await self.queue.put(json.dumps({"type": "response.created", "response": {"id": rid}}))
         if body.get("input") != "wait":
-            await self.queue.put(json.dumps({"type": "response.completed", "response": {"id": rid}}))
+            response = {"id": rid}
+            if body["type"] == "response.interrupt":
+                response["status"] = "completed"
+            await self.queue.put(json.dumps({"type": "response.completed", "response": response}))
 
 
 class RelayTests(unittest.TestCase):
@@ -130,9 +136,12 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(ws.receive_json()["error"]["param"], "previous_response_id")
         self.assertFalse(self.sockets[1].received)
         with self.open_socket() as ws:
-            self.turn(ws, input=[{"role": "user", "content": "sample"}])
+            resumed = self.turn(ws, input=[{"role": "user", "content": "sample"}])
+            self.turn(ws, previous_response_id=resumed, input="next")
         self.assertEqual(self.sockets[2].received[0]["input"][0]["content"], "******")
         self.assertNotIn("previous_response_id", self.sockets[2].received[0])
+        self.assertEqual(self.sockets[2].received[1], CREATE | {
+            "previous_response_id": resumed, "input": "next", "store": False})
 
     def test_inject_and_overlap(self):
         with self.open_socket() as ws:
@@ -156,6 +165,63 @@ class RelayTests(unittest.TestCase):
                 session.commit(cancel["type"], cancel["response_id"], session.prepare(cancel))
                 session.observe({"type": kind, "response": {"id": "pending"}})
                 self.assertIsNone(session.current)
+                self.assertEqual(session.images, 0)
+                with self.assertRaises(Rejected) as error:
+                    session.prepare(CREATE | {"previous_response_id": "pending"})
+                self.assertEqual(error.exception.code, "previous_response_not_found")
+                self.assertEqual(session.prepare(CREATE.copy()), 0)
+
+    def test_completed_interrupt_allows_masked_continuation_on_same_socket(self):
+        with self.open_socket() as ws:
+            ws.send_json(CREATE | {"input": "wait"})
+            rid = ws.receive_json()["response"]["id"]
+            ws.send_json({"type": "response.interrupt", "response_id": rid, "mode": "discard_partial_items"})
+            self.assertEqual(ws.receive_json(), {"type": "response.completed",
+                                                "response": {"id": rid, "status": "completed"}})
+            next_id = self.turn(ws, previous_response_id=rid)
+            self.turn(ws, previous_response_id=next_id)
+            ws.send_json(CREATE | {"previous_response_id": rid})
+            self.assertEqual(ws.receive_json()["error"]["code"], "previous_response_not_found")
+        self.assertEqual(len(self.sockets), 1)
+        sent = self.sockets[0].received
+        self.assertEqual(len(sent), 4)
+        self.assertEqual(sent[2], CREATE | {"previous_response_id": rid, "input": "******", "store": False})
+
+    def test_interrupt_rejects_mismatched_ids_and_repeated_controls(self):
+        session = Session(active=True, current="pending", images=3)
+        interrupt = {"type": "response.interrupt", "response_id": "pending", "mode": "discard_partial_items"}
+        with self.assertRaises(Rejected):
+            session.prepare(interrupt | {"response_id": "other"})
+        session.commit(interrupt["type"], "pending", session.prepare(interrupt))
+        with self.assertRaises(Rejected):
+            session.prepare(interrupt)
+        with self.assertRaises(Rejected) as error:
+            session.observe({"type": "response.completed", "response": {"id": "other", "status": "completed"}})
+        self.assertEqual(error.exception.code, "invalid_upstream_event")
+        self.assertIsNone(session.previous)
+        session.observe({"type": "response.completed", "response": {"id": "pending", "status": "completed"}})
+        self.assertEqual(session.prepare(CREATE | {"previous_response_id": "pending"}), 3)
+
+    def test_unsuccessful_interrupt_and_cancel_cannot_be_referenced(self):
+        interrupt = {"type": "response.interrupt", "mode": "discard_partial_items", "response_id": "pending"}
+        cancel = {"type": "response.cancel", "response_id": "pending"}
+        for control, terminal, status in (
+            (cancel, "response.completed", "completed"),
+            (interrupt, "response.completed", None),
+            (interrupt, "response.completed", "cancelled"),
+            (interrupt, "response.completed", "incomplete"),
+            (interrupt, "response.completed", "failed"),
+            (interrupt, "response.failed", "failed"),
+            (interrupt, "response.incomplete", "incomplete"),
+            (interrupt, "response.cancelled", "cancelled"),
+        ):
+            with self.subTest(control=control["type"], terminal=terminal, status=status):
+                session = Session(active=True, current="pending", images=4)
+                session.commit(control["type"], "pending", session.prepare(control))
+                response = {"id": "pending"}
+                if status is not None:
+                    response["status"] = status
+                session.observe({"type": terminal, "response": response})
                 self.assertEqual(session.images, 0)
                 with self.assertRaises(Rejected) as error:
                     session.prepare(CREATE | {"previous_response_id": "pending"})
@@ -237,3 +303,83 @@ class RelayTests(unittest.TestCase):
             worker.join(8)
         self.assertEqual(codes, [200] * 5)
         self.assertEqual(len(self.backend.documents), 5)
+
+
+class DisconnectLogTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def wait():
+            await asyncio.Future()
+
+        self.socket = AsyncMock()
+        self.socket.scope = {}
+        self.socket.receive.side_effect = wait
+        self.upstream = AsyncMock()
+        self.upstream.recv.side_effect = wait
+        self.runtime = AsyncMock()
+        self.auth = Authorization("synthetic-caller", True, asyncio.get_running_loop().time() + 30)
+
+    async def check_exit(self, reason, detail):
+        with self.assertLogs(logger, level="INFO") as logs:
+            async with asyncio.timeout(3):
+                await serve(self.socket, self.upstream, self.auth, self.runtime)
+        self.assertEqual([record.getMessage() for record in logs.records],
+                         [f"PII Responses WebSocket closed reason={reason} detail={detail}"])
+        self.assertIsNone(logs.records[0].exc_info)
+
+    async def test_client_disconnect_does_not_log_reason_or_private_code(self):
+        for code, reason, detail in ((1000, "client_closed", "1000"), (1012, "client_disconnected", "1012"),
+                                     (4321, "client_disconnected", "other")):
+            with self.subTest(code=code):
+                self.socket.receive.side_effect = [{"type": "websocket.disconnect", "code": code,
+                                                    "reason": "synthetic-private-text"}]
+                await self.check_exit(reason, detail)
+
+    async def test_upstream_disconnect_does_not_log_exception(self):
+        self.upstream.recv.side_effect = ConnectionClosedError(Close(1011, "synthetic-private-text"), None)
+        await self.check_exit("upstream_disconnected", "1011")
+
+    async def test_receive_error_identifies_peer(self):
+        for method, reason in ((self.socket.receive, "client_error"), (self.upstream.recv, "upstream_error")):
+            with self.subTest(reason=reason):
+                wait = method.side_effect
+                method.side_effect = OSError("synthetic-private-text")
+                await self.check_exit(reason, "receive")
+                self.socket.close.assert_awaited_with(code=1011)
+                method.side_effect = wait
+
+    async def test_connection_deadline(self):
+        self.auth = SimpleNamespace(validate=lambda: None, deadline=0)
+        await self.check_exit("expired", "websocket_connection_limit_reached")
+        self.socket.close.assert_awaited_with(code=1008)
+
+    async def test_task_cancellation_is_logged_and_propagated(self):
+        self.upstream.recv.side_effect = asyncio.CancelledError()
+        with self.assertLogs(logger, level="INFO") as logs, self.assertRaises(asyncio.CancelledError):
+            await serve(self.socket, self.upstream, self.auth, self.runtime)
+        self.assertEqual([record.getMessage() for record in logs.records],
+                         ["PII Responses WebSocket closed reason=cancelled detail=task"])
+
+    async def test_upstream_errors_distinguish_cache_miss_and_hide_unknown_codes(self):
+        for code, detail in (("previous_response_not_found", "previous_response_not_found"),
+                             ("synthetic-private-text", "other")):
+            with self.subTest(code=code):
+                raw = json.dumps({"type": "error", "error": {"code": code, "message": "synthetic-private-text"}})
+                self.upstream.recv.side_effect = [raw]
+                await self.check_exit("upstream_error", detail)
+                self.socket.send_text.assert_awaited_with(raw)
+
+    async def test_rejection_survives_cleanup_errors(self):
+        self.socket.send_json.side_effect = WebSocketDisconnect(1006, "synthetic-private-text")
+        self.socket.close.side_effect = OSError("synthetic-private-text")
+        for code, reason, detail in (("previous_response_not_found", "rejected", "previous_response_not_found"),
+                                     ("synthetic-private-text", "rejected", "other"),
+                                     ("authorization_expired", "expired", "authorization_expired")):
+            with self.subTest(code=code):
+                self.socket.receive.side_effect = [{"type": "websocket.receive", "text": "synthetic-private-text"}]
+                self.runtime.process.side_effect = Rejected(400, code)
+                await self.check_exit(reason, detail)
+                self.socket.close.assert_awaited_with(code=1008)
+
+    async def test_internal_error_does_not_log_exception(self):
+        self.socket.receive.side_effect = ValueError("synthetic-private-text")
+        await self.check_exit("relay_error", "other")

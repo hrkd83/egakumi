@@ -12,6 +12,8 @@ internal sealed class ResponsesSocketAudit(
     private string? auditId;
     private BodyObservation? request;
     private BodyObservation? response;
+    private bool upgraded;
+    private (string From, string Code)? firstClose;
     private bool stopped;
 
     public bool IsUpgradableRequest => original.IsUpgradableRequest;
@@ -19,19 +21,24 @@ internal sealed class ResponsesSocketAudit(
     public async Task<Stream> UpgradeAsync()
     {
         var stream = await original.UpgradeAsync();
+        upgraded = true;
         // Observe server events before delivering them. The client can send the next
         // response.create immediately upon receiving response.completed.
         return new ObservedStream(stream, onRead: new FrameReader(this, fromClient: true),
             beforeWrite: new FrameReader(this, fromClient: false));
     }
 
-    public void Finish()
+    public (string From, string Code)? Finish()
     {
         lock (sync)
         {
+            if (!upgraded)
+                return null;
             if (auditId is not null)
                 Incomplete("websocket_disconnected");
+            var end = firstClose ?? (stopped ? "unknown" : "none", "unobserved");
             stopped = true;
+            return end;
         }
     }
 
@@ -94,6 +101,9 @@ internal sealed class ResponsesSocketAudit(
         private ulong remaining;
         private int maskOffset;
         private bool control;
+        private bool close;
+        private int statusBytes;
+        private int status;
         private BodyObservation? message;
 
         public void Accept(ReadOnlySpan<byte> value)
@@ -141,10 +151,14 @@ internal sealed class ResponsesSocketAudit(
                 var length = (int)Math.Min(remaining, (ulong)bytes.Length);
                 if (!control)
                     CopyPayload(bytes[..length]);
+                else if (close)
+                    ReadCloseStatus(bytes[..length]);
                 bytes = bytes[length..];
                 remaining -= (ulong)length;
                 if (remaining != 0)
                     return;
+                if (close)
+                    owner.firstClose ??= (fromClient ? "client" : "upstream", ClassifyClose());
                 if (!control && (header[0] & 128) != 0)
                 {
                     owner.EndMessage(message!, fromClient);
@@ -169,10 +183,12 @@ internal sealed class ResponsesSocketAudit(
             };
             maskOffset = 0;
             control = opcode is 8 or 9 or 10;
+            close = opcode == 8;
             if (control)
             {
                 if (!final || remaining > 125)
                     throw new FormatException();
+                statusBytes = status = 0;
                 return;
             }
             if (opcode == 1 && message is null)
@@ -180,6 +196,31 @@ internal sealed class ResponsesSocketAudit(
             else if (opcode != 0 || message is null)
                 throw new FormatException();
         }
+
+        // Only decode the two-byte status, even across split reads. Never copy a
+        // close reason or publish an application-defined value in diagnostics.
+        private void ReadCloseStatus(ReadOnlySpan<byte> bytes)
+        {
+            for (var i = 0; i < bytes.Length && statusBytes < 2; i++, statusBytes++)
+            {
+                var value = bytes[i];
+                if (fromClient)
+                    value ^= header[needed - 4 + statusBytes];
+                status = (status << 8) | value;
+            }
+        }
+
+        private string ClassifyClose() => statusBytes switch
+        {
+            0 => "unspecified",
+            1 => "invalid",
+            _ => status switch
+            {
+                >= 1000 and <= 1003 or >= 1007 and <= 1014 => status.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                >= 3000 and <= 4999 => "application",
+                _ => "other",
+            }
+        };
 
         private void CopyPayload(ReadOnlySpan<byte> bytes)
         {

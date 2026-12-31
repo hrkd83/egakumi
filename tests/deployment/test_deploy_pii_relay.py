@@ -242,11 +242,13 @@ class DeployPiiTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             self.assertEqual(set(archive.getnames()), names)
             self.assertTrue(all(m.isfile() and m.mode == 0o600 for m in archive))
-            self.assertIn(b"--chown=10001:10001", archive.extractfile("Dockerfile").read())
+            dockerfile = archive.extractfile("Dockerfile").read()
+            self.assertIn(b"--chown=10001:10001", dockerfile)
+            self.assertIn(b'CMD ["python", "-B", "-m", "pii_relay.server"]', dockerfile)
         script = pii_image.render({"tenantId": str(UUID(int=1))}, {"registryServer": "synthetic.azurecr.io"},
                                   data, digest, "build-" + "c" * 32)
         self.assertIn("/pii-relay:build-", script)
-        self.assertIn("import os, pii_relay.app, pii_relay.pii_backend", script)
+        self.assertIn("import os, pii_relay.app, pii_relay.pii_backend, pii_relay.server", script)
         subprocess.run(["bash", "-n"], input=script.encode(), capture_output=True, check=True)
 
     @unittest.skipUnless(os.name == "posix", "Linux VM のシェル実行試験")

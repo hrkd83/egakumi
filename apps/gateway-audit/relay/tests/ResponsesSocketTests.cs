@@ -43,6 +43,7 @@ internal static class ResponsesSocketTests
         }
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await CheckCloseFramesAsync();
         await CheckIncompleteCopyAsync();
         await using var backend = LocalApp();
         backend.UseWebSockets();
@@ -52,7 +53,7 @@ internal static class ResponsesSocketTests
         await ExerciseAsync(backend.Urls.Single(), enabled: false, full: false, deadline.Token);
         await ExerciseAsync(backend.Urls.Single(), enabled: true, full: true, deadline.Token);
         await backend.StopAsync(deadline.Token);
-        Console.WriteLine("Responses WebSocket routing, disabled upgrade, HTTP/SSE, parallel turns, redaction, voice exclusion and loss handling");
+        Console.WriteLine("Responses WebSocket routing, disabled upgrade, HTTP/SSE, parallel turns, redaction, voice exclusion, close diagnostics, graceful shutdown and loss handling");
     }
 
     private static WebApplication LocalApp()
@@ -67,12 +68,14 @@ internal static class ResponsesSocketTests
     private static async Task ExerciseAsync(string origin, bool enabled, bool full, CancellationToken token)
     {
         var audit = new Queue(full);
+        var log = new EndLog();
+        var traceId = Guid.NewGuid().ToString("D");
         using var client = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, UseCookies = false });
         using var slots = new SemaphoreSlim(20);
+        await using var relay = LocalApp();
         var endpoint = new RelayEndpoint(new RelaySettings(origin, "", "", "", enabled), client,
             new ForwarderRequestConfig { Version = HttpVersion.Version11, VersionPolicy = HttpVersionPolicy.RequestVersionExact },
-            audit, slots);
-        await using var relay = LocalApp();
+            audit, slots, log, relay.Lifetime.ApplicationStopping);
         relay.UseWebSockets();
         var forwarder = relay.Services.GetRequiredService<IHttpForwarder>();
         relay.Run(context => endpoint.ForwardAsync(context, forwarder));
@@ -81,6 +84,7 @@ internal static class ResponsesSocketTests
         async Task<ClientWebSocket> Connect(string path)
         {
             var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("x-appgw-trace-id", traceId);
             ws.Options.SetRequestHeader(Marker, "forged");
             foreach (var field in new[] { "Key", "Caller", "Mask", "Expires" })
                 ws.Options.SetRequestHeader("X-Core-Pii-" + field, "forged");
@@ -100,21 +104,34 @@ internal static class ResponsesSocketTests
             await voice.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
         }
 
+        Task? draining = null;
         if (enabled)
         {
             // Keep all five sockets open before any turn starts.
             var sockets = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Connect(Public)));
             await Task.WhenAll(sockets.Select(async ws =>
             {
+                await Send(ws, Warm, token);
+                Require(await Receive(ws, token) == Done, "warmup reply");
+                await Send(ws, Next, token);
+                Require(await Receive(ws, token) == Delta, "delta mutated");
+            }));
+            if (!full)
+            {
+                // Stop the host mid-turn. Kestrel must keep upgraded connections
+                // alive for both directions while the relay drains.
+                draining = relay.StopAsync(token);
+                await Task.WhenAny(draining, Task.Delay(150, token));
+                Require(relay.Lifetime.ApplicationStopping.IsCancellationRequested && !draining.IsCompleted,
+                    "relay stopped with live upgraded connections");
+            }
+            await Task.WhenAll(sockets.Select(async ws =>
+            {
                 using (ws)
                 {
-                    await Send(ws, Warm, token);
-                    Require(await Receive(ws, token) == Done, "warmup reply");
-                    await Send(ws, Next, token);
-                    Require(await Receive(ws, token) == Delta, "delta mutated");
                     await Send(ws, Inject, token);
                     Require(await Receive(ws, token) == Error, "retryable error mutated");
-                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "synthetic-client-reason", token);
                 }
             }));
         }
@@ -146,8 +163,17 @@ internal static class ResponsesSocketTests
                     && await reply.Content.ReadAsStringAsync(token) == (sse ? Sse : Done), "HTTP fallback changed");
             }
         }
-        await relay.StopAsync(token);
+        await (draining ?? relay.StopAsync(token));
         Require(slots.CurrentCount == 20, "slot leaked");
+        Require(log.Entries.Count == (enabled ? 5 : 0), "missing or unrelated socket end log");
+        foreach (var entry in log.Entries)
+        {
+            Require(entry.StartsWith("responses_ws_end " + traceId + " ") &&
+                (entry.Contains(" client 1000 ") || entry.Contains(" upstream 1000 ")) &&
+                !entry.Contains("synthetic"), "unsafe or uncorrelated socket end log");
+            if (draining is not null)
+                Require(entry.EndsWith(" True"), "host shutdown missing from socket end log");
+        }
         if (full)
         {
             Require(audit.Losses.Contains("capture_queue_full") && audit.Losses.Contains("capture_terminal_dropped"),
@@ -166,6 +192,7 @@ internal static class ResponsesSocketTests
                 "missing rejected handshake audit");
         foreach (var connection in events)
         {
+            Require(log.Entries.Count(e => e.Contains($" {connection.Key} ")) == 1, "missing connection log");
             Require(audit.Records.Any(r => r.AuditId == connection.Key && r.StatusCode == 101), "no handshake link");
             Require(connection.Select(r => r.AuditId).Distinct().Count() == 2, "turns merged");
             foreach (var seq in new[] { 0, 1 })
@@ -225,7 +252,7 @@ internal static class ResponsesSocketTests
         }
         else
             await Send(ws, "voice", token);
-        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "synthetic-server-reason", token);
     }
 
     private static async Task Send(WebSocket ws, string text, CancellationToken token)
@@ -254,6 +281,41 @@ internal static class ResponsesSocketTests
         if (!condition) throw new InvalidOperationException(reason);
     }
 
+    private static async Task CheckCloseFramesAsync()
+    {
+        using var slots = new SemaphoreSlim(2);
+        var queue = new Queue(false);
+        var rejected = new ResponsesSocketAudit(new Upgrade(), queue, slots, "connection", null, () => null);
+        Require(rejected.Finish() is null, "reported an unsuccessful upgrade as a disconnect");
+
+        async Task Check(byte[] client, byte[] upstream, string from, string code)
+        {
+            using var wire = new MemoryStream();
+            wire.Write(client);
+            wire.Position = 0;
+            var audit = new ResponsesSocketAudit(new Upgrade(wire), queue, slots, "connection", null, () => null);
+            var stream = await audit.UpgradeAsync();
+            foreach (var value in client)
+                Require(stream.ReadByte() == value, "client control frame changed");
+            foreach (var value in upstream)
+                stream.WriteByte(value);
+            Require(wire.ToArray().SequenceEqual(client.Concat(upstream)), "server control frame changed");
+            Require(audit.Finish() == (from, code), "unexpected first close direction or code");
+        }
+
+        // Client Close 1001: status bytes 03 e9 masked by 01 02, then a masked reason.
+        await Check([0x88, 0x83, 1, 2, 3, 4, 0x02, 0xeb, 0x62], [0x88, 2, 3, 232], "client", "1001");
+        await Check([], [0x89, 2, 3, 232, 0x88, 2, 3, 244], "upstream", "1012");
+        await Check([], [0x88, 2, 0x10, 0x92], "upstream", "application");
+        await Check([], [0x88, 2, 3, 238], "upstream", "other"); // 1006 cannot be sent on the wire.
+        await Check([], [0x88, 0], "upstream", "unspecified");
+        await Check([], [0x88, 1, 0], "upstream", "invalid");
+        await Check([], [0x88, 3, 3, 232], "none", "unobserved"); // Truncated reason.
+        Require(queue.Records.IsEmpty && queue.Losses.IsEmpty, "control data entered the audit copy");
+        await Check([], [0x82, 0], "unknown", "unobserved"); // No resync after a binary frame.
+        Require(queue.Losses.Contains("websocket_capture_incomplete"), "unobserved frames not reported");
+    }
+
     private static async Task CheckIncompleteCopyAsync()
     {
         // A ping between two masked fragments must not become part of the text. Drop
@@ -276,12 +338,21 @@ internal static class ResponsesSocketTests
         var one = new byte[1];
         while (await stream.ReadAsync(one) != 0)
             forwarded.WriteByte(one[0]);
-        audit.Finish();
+        Require(audit.Finish() == ("none", "unobserved"), "missing close-free disconnect");
         Require(forwarded.ToArray().SequenceEqual(wire), "wire bytes changed");
         Require(queue.Losses.Contains("websocket_disconnected") && slots.CurrentCount == 2, "incomplete capture");
         Require(queue.Records.Count(r => r is { Kind: "terminal", Complete: false }) == 2, "incomplete turn");
         var capture = Encoding.UTF8.GetString(queue.Records.SelectMany(r => r.Body ?? []).ToArray());
         Require(capture.Contains("response.create") && !capture.Contains("ping"), "control frame captured");
+    }
+
+    private sealed class EndLog : ILogger
+    {
+        public ConcurrentQueue<string> Entries { get; } = new();
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error,
+            Func<TState, Exception?, string> formatter) => Entries.Enqueue(formatter(state, error));
     }
 
     private sealed class Upgrade(Stream? input = null) : IHttpUpgradeFeature
