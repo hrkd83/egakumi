@@ -203,7 +203,11 @@ var catalog = loadJsonContent('./metrics.json')
 var vm = '${timeScope}\nlet VmId = "{Targetvm}";\n${loadTextContent('./vm.kql')}'
 var metricGroups = map(catalog, spec => group('Kind', spec.id, concat(
   contains(fixed, spec.id) ? [] : [
-    parameters('pick-${spec.id}', [picker(subscriptionScope, 'Target${spec.id}', resourceQuery, spec.kind)])
+    parameters('pick-${spec.id}', [picker(
+      subscriptionScope, 'Target${spec.id}',
+      contains(spec, 'accountKind') ? '${resourceQuery}\n| where kind =~ "${spec.accountKind}"' : resourceQuery,
+      spec.kind
+    )])
   ],
   [note('read-${spec.id}', spec.guide)],
   map(spec.charts, (chart, i) => metric(

@@ -177,6 +177,18 @@ class HealthWorkbookContentTests(unittest.TestCase):
                          "MemoryPercentage", "sessions_percent", "DataUsageV2", "AzureOpenAIRequests",
                          "CapturedMessages", "CaptureBacklog"}.issubset(names))
 
+    def test_ai_selection_matches_the_metric_set_for_each_account_kind(self):
+        for target, kind, dimension in (("Targetai", "AIServices", "ApiName"),
+                                        ("Targetdocument", "FormRecognizer", "OperationName")):
+            self.assertIn(f'where kind =~ "{kind}"', self.params[target]["query"])
+            metrics = {metric["metric"].rsplit("-", 1)[-1]: metric
+                       for item in self.items.values() if item["type"] == 10
+                       and item["content"].get("resourceParameter") == target
+                       for metric in item["content"]["metrics"]}
+            self.assertEqual(metrics["TotalCalls"]["splitBy"], [dimension])
+            self.assertEqual("ProcessedPages" in metrics, kind == "FormRecognizer")
+            self.assertEqual("AzureOpenAIRequests" in metrics, kind == "AIServices")
+
     def test_alerts_show_fired_and_recently_changed_resolved_conditions(self):
         item = self.items["alerts"]["content"]
         self.assertEqual(item["queryType"], 1)
