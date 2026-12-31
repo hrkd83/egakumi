@@ -800,6 +800,7 @@ class FixedNsgValidationTests(unittest.TestCase):
     def test_maintenance_storage_rejects_public_or_key_access_and_unexpected_exceptions(self):
         for drift in ({'publicNetworkAccess': 'Enabled'}, {'allowSharedKeyAccess': True},
                       {'allowBlobPublicAccess': True}, {'supportsHttpsTrafficOnly': False},
+                      {'networkAcls': {'defaultAction': 'Deny', 'bypass': 'None', 'ipv6Rules': [{'value': '2001:db8::1'}]}},
                       {'networkAcls': {'defaultAction': 'Deny', 'bypass': 'AzureServices'}}):
             transport = MemoryTransport(self.config)
             transport.resources[transport.maintenance]['properties'].update(drift)
