@@ -1,12 +1,11 @@
 // 実際に読み取れる App/Job だけを対象に、実行環境と用途上の依存先を併記する。
 | where type in~ ('microsoft.app/containerapps','microsoft.app/jobs')
 | extend Env=coalesce(tostring(properties.environmentId), tostring(properties.managedEnvironmentId))
-| project ['環境']=tostring(split(Env, '/')[-1]),
-    ['種類']=iff(type =~ 'microsoft.app/jobs', 'Job', 'App'), ['名前']=name,
-    ['構築状態']=tostring(properties.provisioningState),
+| project ['環境']=replace_string(tostring(split(Env, '/')[-1]), '-<stem>', ''),
+    ['種類']=iff(type =~ 'microsoft.app/jobs', 'Job', 'App'), ['名前']=replace_string(name, '<stem>-', ''),
     ['最小']=toint(properties.template.scale.minReplicas),
     ['最大']=toint(properties.template.scale.maxReplicas),
-    ['関連するデータ・処理']=case(
+    ['関連先']=case(
         name endswith '-credentials', 'SQL 本人接続・Cosmos DB',
         name endswith '-recon' or name endswith '-schema', 'SQL 本人接続',
         name endswith '-portal' or name endswith '-psql', 'SQL 認証',

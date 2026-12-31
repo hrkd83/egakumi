@@ -147,7 +147,7 @@ PROVIDERS = (
     "Microsoft.Network", "Microsoft.ManagedIdentity", "Microsoft.KeyVault",
     "Microsoft.CognitiveServices", "Microsoft.ApiManagement",
     "Microsoft.OperationalInsights", "Microsoft.Insights", "Microsoft.Storage",
-    "Microsoft.Compute", "Microsoft.AlertsManagement",
+    "Microsoft.Compute", "Microsoft.AlertsManagement", "Microsoft.Dashboard",
     "Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.Sql", "Microsoft.EventHub", "Microsoft.DocumentDB",
     "Microsoft.Authorization", "Microsoft.Resources",
 )

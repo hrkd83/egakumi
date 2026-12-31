@@ -186,7 +186,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | --- | --- | --- |
 | `rg-<stem>-svc` | ゲートウェイのコアサービスを提供する | APIM、Foundry、Portal、Credential Broker、要求を転送する本文監査中継、サービス用の共有ACR |
 | `rg-<stem>-id` | ユーザー割り当てマネージドIDを集約する | サービス実行用、イメージ取得用、監査保存用、一時ビルド用のID |
-| `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、日次点検ブック、アラート、アクショングループ、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
+| `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、Grafana ダッシュボード、日次点検ブック、アラート、アクショングループ、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
 | `rg-<stem>-maint` | 管理VM、保守作業の実行環境と維持管理資料を管理する | Windows管理VM、一時ビルドVM、各VM専用のNIC・ディスク・拡張機能、維持管理資料専用Storage |
 | `rg-<stem>-nw` | 通信経路、名前解決、ネットワークのアクセス制御を管理する | VNet、NSG、ルートテーブル、Application Gateway、Firewall、NAT Gateway、Private Endpoint、Private DNSゾーン |
 
@@ -357,6 +357,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `id-<stem>-audit-capture` | Event Hubs Capture用マネージドID | `rg-<stem>-id` |
 | `log-<stem>` | Log Analyticsワークスペース | `rg-<stem>-monitor` |
 | `appi-<stem>` | Application Insights | `rg-<stem>-monitor` |
+| `dash-<stem>-health` | [リソース健康診断](../../operations/azure-monitor.md#daily-health)。Azure Monitor 組み込みの `Microsoft.Dashboard/dashboards` に推奨略称の記載がないため、ここでは `dash` を採用。定義は子リソース `dashboardDefinitions/default` | `rg-<stem>-monitor` |
 | 表示名 `日次点検 - <stem>` | [Azure Monitor 共有ブック](../../operations/azure-monitor.md#daily-health)。`Microsoft.Insights/workbooks` のリソース名は GUID 形式のため、配置先グループの ID と `daily-health` から固定生成 | `rg-<stem>-monitor` |
 | `dcr-<stem>-windows` | Windowsイベントと性能値のデータ収集ルール | `rg-<stem>-monitor` |
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |

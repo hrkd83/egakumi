@@ -61,10 +61,10 @@
     "kind": "microsoft.app/containerapps",
     "guide": "「構成図・共有環境」のレプリカ上限と実数を比較し、CPU・メモリのピークと再起動の増加を確認します。比率はプレビューです。欠測時は使用量も確認してください。10 億ナノコアで 1 コアです。",
     "charts": [
-      {"title": "稼働レプリカ数（平均）", "aggregation": 4, "names": ["Replicas"]},
-      {"title": "応答分類別の要求数", "aggregation": 1, "names": ["Requests"], "splitBy": ["statusCodeCategory"]},
       {"title": "CPU 最大（%）", "aggregation": 3, "names": ["CpuPercentage"]},
       {"title": "メモリ最大（%）", "aggregation": 3, "names": ["MemoryPercentage"]},
+      {"title": "稼働レプリカ数（平均）", "aggregation": 4, "names": ["Replicas"]},
+      {"title": "応答分類別の要求数", "aggregation": 1, "names": ["Requests"], "splitBy": ["statusCodeCategory"]},
       {"title": "CPU 使用量の最大（ナノコア）", "aggregation": 3, "names": ["UsageNanoCores"]},
       {"title": "メモリ常駐量の最大（バイト）", "aggregation": 3, "names": ["WorkingSetBytes"]},
       {"title": "再起動の累積値（最大）", "aggregation": 3, "names": ["RestartCount"]},
@@ -123,7 +123,8 @@
   },
   {
     "id": "ai",
-    "label": "AI｜Foundry・文書解析",
+    "label": "AI｜Foundry",
+    "accountKind": "AIServices",
     "kind": "microsoft.cognitiveservices/accounts",
     "guide": "PII 検査と推論は言語アカウントを共用します。Azure OpenAI で 429 や初回応答の遅延が増えたら、入力トークン数と配備先のクォータを確認します。初回応答は API 側の計測です。モデル別の系列には重複があり得るため合算しません。選択したアカウントで扱わない機能の系列は空欄になります。",
     "charts": [
@@ -131,14 +132,25 @@
       {"title": "Azure OpenAI｜初回応答までの平均時間（ms）", "aggregation": 4, "names": ["AzureOpenAITimeToResponse"], "categories": {"AzureOpenAITimeToResponse": "Azure OpenAI  HTTP Requests"}},
       {"title": "Azure OpenAI｜入力・生成トークン数", "aggregation": 1, "names": ["ProcessedPromptTokens", "GeneratedTokens"], "categories": {"ProcessedPromptTokens": "Azure OpenAI  Usage", "GeneratedTokens": "Azure OpenAI  Usage"}},
       {"title": "Foundry モデル API｜応答コード別の要求数", "aggregation": 1, "names": ["ModelRequests"], "splitBy": ["StatusCode"]},
-      {"title": "Azure OpenAI 以外｜呼び出し数", "aggregation": 1, "names": ["TotalCalls"], "categories": {"TotalCalls": "Cognitive Services  HTTP Requests"}},
+      {"title": "Azure OpenAI 以外｜API 別の呼び出し数", "aggregation": 1, "names": ["TotalCalls"], "splitBy": ["ApiName"], "categories": {"TotalCalls": "Cognitive Services  HTTP Requests"}},
       {"title": "Azure OpenAI 以外｜平均遅延（ms）", "aggregation": 4, "names": ["Latency"]},
       {"title": "Azure OpenAI 以外｜4xx・5xx・上限超過の件数", "aggregation": 1, "names": ["ClientErrors", "ServerErrors", "BlockedCalls"]},
-      {"title": "Language｜処理したテキストレコード数", "aggregation": 1, "names": ["ProcessedTextRecords"]},
       {"title": "音声認識の基本モデル｜同時要求数と上限（最大）", "aggregation": 3, "names": ["RequestConcurrency", "QuotaLimit"]},
       {"title": "Voice Live｜音声の入力・出力トークン数", "aggregation": 1, "names": ["VoiceLiveAudioInputTokens", "VoiceLiveAudioOutputTokens"]},
-      {"title": "画像生成｜生成した画像数", "aggregation": 1, "names": ["GeneratedImages"]},
-      {"title": "文書解析｜処理したページ数", "aggregation": 1, "names": ["ProcessedPages"]}
+      {"title": "画像生成｜生成した画像数", "aggregation": 1, "names": ["GeneratedImages"]}
+    ]
+  },
+  {
+    "id": "document",
+    "label": "AI｜文書解析",
+    "accountKind": "FormRecognizer",
+    "kind": "microsoft.cognitiveservices/accounts",
+    "guide": "文書解析の受付と結果取得は別々の呼び出しです。ページ数と呼び出し数の増え方が違う場合は、文書のページ数、結果取得の頻度、再試行を確認します。",
+    "charts": [
+      {"title": "処理したページ数", "aggregation": 1, "names": ["ProcessedPages"]},
+      {"title": "操作別の呼び出し数", "aggregation": 1, "names": ["TotalCalls"], "splitBy": ["OperationName"], "categories": {"TotalCalls": "Cognitive Services  HTTP Requests"}},
+      {"title": "平均遅延（ms）", "aggregation": 4, "names": ["Latency"]},
+      {"title": "4xx・5xx・上限超過の件数", "aggregation": 1, "names": ["ClientErrors", "ServerErrors", "BlockedCalls"]}
     ]
   },
   {
@@ -170,6 +182,8 @@
     "guide": "予定停止と欠測を分けます。ディスク空き 20% 未満は整理を計画、10% 未満は優先確認。ゲストのカウンターは収集時だけ表示されます。",
     "charts": [
       {"title": "CPU（%）", "aggregation": 4, "names": ["Percentage CPU"]},
+      {"title": "空きメモリ（%）", "aggregation": 4, "names": ["Available Memory Percentage"]},
+      {"title": "空きメモリ（バイト）", "aggregation": 4, "names": ["Available Memory Bytes"]},
       {"title": "ディスク読み書き（バイト）", "aggregation": 1, "names": ["Disk Read Bytes", "Disk Write Bytes"]},
       {"title": "ネットワーク転送（バイト）", "aggregation": 1, "names": ["Network In Total", "Network Out Total"]},
       {"title": "OS ディスクの IOPS 使用率（%）", "aggregation": 4, "names": ["OS Disk IOPS Consumed Percentage"]}

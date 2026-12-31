@@ -109,7 +109,7 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 `azd up` は `rg-<stem>-monitor` にアクショングループ `ag-<stem>-ops` を作成し、[第04章](04-params.md)の `monitoring.operatorEmailAddresses` をメール受信者に設定します。各監視規則はこのグループに直接通知します。通知はMicrosoftの標準メールです。構築中からアラートが届く場合があります。
 
-公開入口の配備で同じグループに Azure Monitor の共有ブック `日次点検 - <stem>` を作成・更新します。追加の入力はありません。[ブックの開き方と点検手順](../operations/azure-monitor.md#daily-health)に従い、対象環境と表示を確認します。個別配備前の機能は通信実績がまだ表示されない場合があります。
+公開入口の配備で監視グループに Azure Monitor 組み込みの Grafana ダッシュボード `dash-<stem>-health` と調査用の共有ブック `日次点検 - <stem>` を作成・更新します。`Microsoft.Dashboard` は既存の[プロバイダー登録](../operations/deployment.md#リソースプロバイダーの登録)に含まれます。追加の入力はありません。[開き方と点検手順](../operations/azure-monitor.md#daily-health)に従い、対象環境と表示を確認します。後続の章で配備するアプリやジョブは、配備・初回稼働まで系列が空になるか取得エラーが表示されることがあります。
 
 **配備中にメールアドレスの確認を求められたら、[第07章](07-notification-recipients.md)に従って対応します。** 受信を待つ間も基盤の配備と[第06章](06-verify-infra.md)の照合を進められます。[第08章](08-notification-test.md)で標準メールの受信を別途確認します。
 

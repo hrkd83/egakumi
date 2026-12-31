@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+from uuid import UUID
 
 from deployment import lifecycle
 from operations.common import OperationError
@@ -231,8 +232,11 @@ class HostEncryptionRegistrationTests(unittest.TestCase):
 class HostEncryptionHookIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.config = {"subscriptionId": "11111111-1111-4111-8111-111111111111",
+                       "tenantId": str(UUID(int=2)),
+                       "resourceStem": "test-fixture",
+                       "resourceGroupNames": {"svc": "rg-test-fixture-svc"},
                        "management": {"encryptionAtHost": True},
-            "environmentName": "test",
+                       "environmentName": "test",
                        "services": {"apimInstanceId": "abc123"}}
         guard = mock.patch.object(lifecycle.subprocess, "run", side_effect=AssertionError("No CLI process is permitted"))
         guard.start()
