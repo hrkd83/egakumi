@@ -41,6 +41,11 @@ def chunk(sequence, data, **values):
     return record("chunk", sequence, bodyGzipBase64=base64.b64encode(gzip.compress(data)).decode(), **values)
 
 
+def socket_terminal(turn, capture, sequence=1, direction="response", complete=False):
+    return record("terminal", sequence, direction=direction, connectionId="c" * 32, turnSequence=0,
+                  complete=complete, turnStatus=turn, captureStatus=capture)
+
+
 def avro(*events):
     result = io.BytesIO()
     schema = {"name": "EventData", "type": "record", "fields": [
@@ -75,7 +80,7 @@ class CaptureIndexTests(unittest.TestCase):
     def test_websocket_turns_are_locatable_from_handshake_even_in_a_later_blob(self):
         handshake = "c" * 32
         body = avro(chunk(0, b"synthetic", connectionId=handshake, turnSequence=0),
-                    record("terminal", 1, connectionId=handshake, turnSequence=0),
+                    socket_terminal("interrupted", "captured"),
                     record("terminal", 0, audit_id="d" * 32, connectionId=handshake, turnSequence=1))
         out = io.BytesIO()
         self.assertEqual(write_index(reader(io.BytesIO(body)), SOURCE, out), (3, 0))
@@ -107,6 +112,89 @@ class CaptureIndexTests(unittest.TestCase):
         self.assertTrue(result["response"]["sequenceComplete"])
         self.assertEqual(result["response"]["observedChunks"], 2)
         self.assertEqual(result["response"]["missingChunks"], 0)
+        self.assertIsNone(result["response"]["turnStatus"])
+        self.assertIsNone(result["response"]["captureStatus"])
+
+    def test_reconciles_turn_capture_and_chunk_gaps_independently(self):
+        for turn, capture, count, contiguous in (
+            ("interrupted", "captured", 1, True), ("interrupted", "captured", 2, False),
+            ("interrupted", "partial", 1, True), ("interrupted", "failed", 2, False),
+            ("unknown", "failed", 1, True),
+        ):
+            with self.subTest(turn=turn, capture=capture, count=count):
+                end = socket_terminal(turn, capture, count)
+                source = avro(end, chunk(0, b"fragment"), end, socket_terminal(turn, "empty", 0, "request"))
+                result = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)
+                self.assertEqual(result["request"]["captureStatus"], "empty")
+                self.assertTrue(result["request"]["chunksContiguous"])
+                self.assertFalse(result["request"]["sequenceComplete"])
+                response = result["response"]
+                self.assertEqual((response["turnStatus"], response["captureStatus"]), (turn, capture))
+                self.assertEqual(response["missingChunks"], count - 1)
+                self.assertIs(response["chunksContiguous"], contiguous)
+                self.assertFalse(response["sequenceComplete"])
+
+    def test_ended_turn_with_unfinished_request_preserves_complete_response(self):
+        source = avro(socket_terminal("ended", "partial", 0, "request"), chunk(0, b"response"),
+                      socket_terminal("ended", "captured", complete=True))
+        result = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)
+        self.assertEqual(result["request"]["turnStatus"], "ended")
+        self.assertEqual(result["request"]["captureStatus"], "partial")
+        self.assertFalse(result["request"]["sequenceComplete"])
+        self.assertTrue(result["response"]["sequenceComplete"])
+
+    def test_rejects_malformed_status_and_never_echoes_untrusted_values(self):
+        end = socket_terminal("ended", "captured", complete=True)
+        for change in (
+            {"turnStatus": "interrupted"}, {"captureStatus": "partial"}, {"captureStatus": "failed"},
+            {"captureStatus": "empty"}, {"turnStatus": "untrusted"}, {"captureStatus": ["untrusted"]},
+            {"turnStatus": None}, {"connectionId": "untrusted"}, {"turnSequence": True}, {"sequence": -1},
+        ):
+            with self.subTest(change=change):
+                source = avro(end | change, chunk(0, b"untrusted"), end)
+                response = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)["response"]
+                self.assertEqual(response["invalidRecords"], 1)
+                self.assertIsNone(response["turnStatus"])
+                self.assertIsNone(response["captureStatus"])
+                self.assertIsNone(response["chunksContiguous"])
+                self.assertFalse(response["sequenceComplete"])
+                self.assertNotIn("untrusted", json.dumps(response))
+
+    def test_status_on_a_chunk_cannot_override_a_valid_terminal(self):
+        source = avro(socket_terminal("ended", "captured", complete=True),
+                      chunk(0, b"data"), chunk(0, b"data", turnStatus="untrusted"))
+        result = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)
+        self.assertEqual(result["response"]["turnStatus"], "ended")
+        self.assertEqual(result["response"]["invalidRecords"], 1)
+        self.assertFalse(result["response"]["chunksContiguous"])
+        self.assertFalse(result["response"]["sequenceComplete"])
+        self.assertNotIn("untrusted", json.dumps(result))
+
+    def test_rejects_disagreement_with_repeated_or_opposite_terminal(self):
+        end = socket_terminal("interrupted", "captured")
+        legacy = record("terminal", 1, connectionId="c" * 32, turnSequence=0, complete=False)
+        for other in (
+            end | {"captureStatus": "failed"}, legacy,
+            socket_terminal("ended", "empty", 0, "request", True),
+            socket_terminal("interrupted", "empty", 0, "request") | {"turnSequence": 1},
+        ):
+            with self.subTest(other=other):
+                source = avro(end, chunk(0, b"data"), other)
+                result = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)
+                self.assertTrue(result["response"]["conflictingTerminal"])
+                self.assertIsNone(result["response"]["turnStatus"])
+                self.assertIsNone(result["response"]["captureStatus"])
+                self.assertIsNone(result["response"]["chunksContiguous"])
+                self.assertFalse(result["request"]["sequenceComplete"])
+
+    def test_legacy_websocket_terminal_does_not_infer_loss_from_incomplete(self):
+        source = avro(record("terminal", 0, connectionId="c" * 32, turnSequence=0, complete=False))
+        result = reconcile_sequences(reader(io.BytesIO(source)), AUDIT_ID)
+        self.assertIsNone(result["response"]["turnStatus"])
+        self.assertIsNone(result["response"]["captureStatus"])
+        self.assertTrue(result["response"]["chunksContiguous"])
+        self.assertFalse(result["response"]["sequenceComplete"])
+        self.assertIsNone(result["request"]["chunksContiguous"])
 
     def test_reports_gap_outside_terminal_and_incomplete_capture(self):
         body = avro(chunk(1, b"one"), chunk(4, b"outside"), record("terminal", 3, complete=False))
@@ -256,6 +344,19 @@ class ReconcileCliTests(unittest.TestCase):
             self.assertTrue(result["response"]["sequenceComplete"])
             self.assertNotIn(AUDIT_ID, output.getvalue())
             self.assertNotIn("synthetic", output.getvalue())
+
+    def test_incomplete_turn_is_a_reconciliation_result_not_a_command_error(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            root = Path(folder).resolve()
+            first, _ = self.capture_paths(root)
+            first.write_bytes(avro(socket_terminal("interrupted", "captured")))
+            with (patch("index_archive.__file__", str(root / "apps/gateway-audit/processor/index_archive.py")),
+                  patch("sys.argv", ["index_archive.py", "reconcile", AUDIT_ID, str(first)])):
+                self.assertEqual(main(), 0)
+            result = json.loads(output.getvalue())["response"]
+            self.assertEqual(result["turnStatus"], "interrupted")
+            self.assertFalse(result["chunksContiguous"])
+            self.assertFalse(result["sequenceComplete"])
 
     def test_rejects_exposed_alternate_and_linked_paths_without_echo(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stderr(io.StringIO()) as error:

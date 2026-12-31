@@ -95,6 +95,8 @@ sequenceDiagram
 
 再接続後は新しい応答 ID で差分送信に戻ることを確認する。縮小時の評価では、接続時間あたりの再接続回数、応答途中の切断、復旧までの時間、再送量を記録する。ツールの重複実行や監査欠落は再接続の頻度と分けて確認する。
 
+監査中継は推論の終端を観測したかを `turnStatus`、要求・応答をどこまで採取できたかを方向別の `captureStatus` に記録する。通信中断と監査障害は併発し得る。終端イベントの前に接続が終わると `responses_ws_interrupted` を出し、監査処理の異常には `audit_loss` を出す。キュー投入、Event Hubs 受領、Blob 保存の確認を分ける。[調査時の判定手順](../../operations/gateway-audit-investigation.md#responses-websocket-の判定)
+
 ## 4. 配置・容量・受入条件
 
 PII 専用 ACA は内部の Workload Profiles 環境を新設し、`Microsoft.App/environments` に委任した専用の `PiiMaskingSubnet`（設計サイズ `/26`）に置く。既存のサブネット、委任、接続先との重複を配備前に確認する。アプリと環境は `svc`、NSG・経路とサブネットは `nw`、独立したユーザー割り当て ID は `id` に配置する。業務入口を APIM に限定し、専用の実行 ID で許可済みの推論先・Language・Cosmos DB に閉域接続する。

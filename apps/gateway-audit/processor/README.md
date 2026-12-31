@@ -68,7 +68,18 @@ python3 -I -B apps/gateway-audit/processor/index_archive.py reconcile - \
 
 コマンドは所有者限定の明示パスを最大128ファイル、1ファイル128 MiB、合計4 GiBまで受け付けます。リンクや同じパスの再指定は拒否します。出力は要求・応答別の終端、欠番、終端より後の断片、矛盾する終端の件数と状態です。ファイルやレコードの順序は任意で、同じ連番の再送は件数を増やしません。
 
-`sequenceComplete` は渡されたレコードの連番と終端の照合結果です。圧縮本文の展開や比較はしません。対象時刻のCaptureが到着する前や必要なBlobを集める前は、欠番の判定を確定できません。定期索引ジョブはこの集約を実行しません。
+照合コマンドの終了コード 0 は集計の成功を示します。通信と記録の状態は、要求・応答ごとに次の項目で確認します。
+
+| 項目 | 読み方 |
+| --- | --- |
+| `turnStatus` | Responses WebSocket で `ended` は推論の終了イベントを観測済み（エラーを含む）、`interrupted` はその前に通信が終了、`unknown` は中継で判定できなかったことを示します。 |
+| `captureStatus` | `captured` は受信した完結メッセージの監査コピーを中継のキューが受理、`empty` は本文なし、`partial` はメッセージなどが途中、`failed` は監査処理の失敗やキューでの破棄を示します。 |
+| `chunksContiguous` | 選んだ Avro で終端の示す連番が揃い、範囲外の断片や不正なレコードもなければ `true` です。終端が未着、不正、矛盾の場合は `null` です。 |
+| `sequenceComplete` | 従来の終端の `complete` と `chunksContiguous` が両方とも `true` の場合だけ `true` です。 |
+
+たとえば `interrupted`、`captured`、`chunksContiguous=true` なら、推論の途中で通信が切れ、観測したメッセージの監査断片は連番どおりに揃っています。この場合も両方向の `sequenceComplete` は `false` です。`ended` でも、要求側で送信中のメッセージが途切れた場合はその方向だけ `partial` になり得ます。通信中断と `failed` が同時に発生する場合もあります。
+
+旧形式や HTTP の記録、終端が未着、不正、矛盾の場合、`turnStatus` と `captureStatus` は `null` です。`invalidRecords`、`conflictingTerminal`、方向を特定できない `unattributedRecords` も確認してください。圧縮本文の展開や比較はしません。対象時刻の Capture が到着する前や必要な Blob を集める前は、欠番の判定を確定できません。定期索引ジョブはこの集約を実行しません。
 
 ## 検査ワーカーのモック
 
