@@ -1,0 +1,81 @@
+{
+  "summary": [
+    {"title": "異常ホスト ｜ ピーク", "source": "gateway", "metric": "UnhealthyHostCount", "aggregation": "Average", "unit": "short", "guide": "App Gateway の区間平均の最大。0 を超えたらプローブ、TLS と転送先を確認。", "calc": "max", "steps": [{"value": 0.001, "color": "red"}]},
+    {"title": "Firewall ｜ 最低正常性", "source": "firewall", "metric": "FirewallHealth", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最小。100% 未満ならサービス正常性と SNAT を確認。", "calc": "min", "low": "red", "steps": [{"value": 90, "color": "orange"},{"value": 100, "color": "green"}]},
+    {"title": "SNAT ｜ 最大使用率", "source": "firewall", "metric": "SNATPortUtilization", "aggregation": "Maximum", "unit": "percent", "guide": "80% 以上が続く場合は外向き接続やリトライの集中を調査。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]},
+    {"title": "APIM ｜ ピーク容量", "source": "apim", "metric": "Capacity", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最大。Premium の警告条件は 15 分平均 80% 超。Developer は参考値。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]}
+  ],
+  "sections": [
+    {
+      "title": "常駐アプリ　｜　高負荷が続いたらレプリカ上限と再起動を確認", "y": 4, "collapsed": false,
+      "charts": [
+        {"title": "CPU 使用率 ｜ 最大", "source": "apps", "metric": "CpuPercentage", "aggregation": "Maximum", "unit": "percent", "guide": "割当量に対する割合。プレビュー指標。稼働数、再起動、応答遅延と比較。"},
+        {"title": "メモリ使用率 ｜ 最大", "source": "apps", "metric": "MemoryPercentage", "aggregation": "Maximum", "unit": "percent", "guide": "増加後に戻らない場合は常駐量と再起動を確認。プレビュー指標。"},
+        {"title": "稼働レプリカ数 ｜ 平均", "source": "apps", "metric": "Replicas", "aggregation": "Average", "unit": "short", "guide": "上限は調査ブックの「構成図・共有環境」に表示。スケールゼロと欠測を区別。", "step": true},
+        {"title": "再起動 ｜ 累積値の最大", "source": "apps", "metric": "RestartCount", "aggregation": "Maximum", "unit": "short", "guide": "増加時のシステムログ、メモリ不足、リビジョン切替を確認。期間合計ではありません。", "step": true}
+      ]
+    },
+    {
+      "title": "SQL Database　｜　使用率の上昇と接続待ちを比較", "y": 21, "collapsed": false,
+      "charts": [
+        {"title": "CPU 使用率 ｜ 平均", "source": "sql", "metric": "cpu_percent", "aggregation": "Average", "unit": "percent", "guide": "高負荷が続いたらクエリの実行時間と I/O を確認。"},
+        {"title": "データ領域使用率 ｜ 平均", "source": "sql", "metric": "storage_percent", "aggregation": "Average", "unit": "percent", "guide": "85% 以上は容量と増加速度を点検。", "steps": [{"value": 85, "color": "orange"},{"value": 95, "color": "red"}]},
+        {"title": "セッション使用率 ｜ 最大", "source": "sql", "metric": "sessions_percent", "aggregation": "Maximum", "unit": "percent", "guide": "70% 超が続いたら接続プールと長時間セッションを確認。", "steps": [{"value": 70, "color": "orange"},{"value": 90, "color": "red"}]},
+        {"title": "ワーカー使用率 ｜ 最大", "source": "sql", "metric": "workers_percent", "aggregation": "Maximum", "unit": "percent", "guide": "70% 超が続いたら処理待ちやブロックを確認。", "steps": [{"value": 70, "color": "orange"},{"value": 90, "color": "red"}]}
+      ]
+    },
+    {
+      "title": "入口とネットワーク　｜　App Gateway・Firewall・APIM・NAT", "y": 38, "collapsed": true,
+      "charts": [
+        {"title": "App Gateway ｜ 正常ホスト数", "source": "gateway", "metric": "HealthyHostCount", "aggregation": "Average", "unit": "short", "guide": "平均値の低下時はプール単位のヘルスを確認。"},
+        {"title": "App Gateway ｜ 新規接続数 / 秒", "source": "gateway", "metric": "NewConnectionsPerSecond", "aggregation": "Average", "unit": "cps", "guide": "急増とバックエンドの負荷が重なるか確認。"},
+        {"title": "App Gateway ｜ 接続数（区間合計）", "source": "gateway", "metric": "CurrentConnections", "aggregation": "Total", "unit": "short", "guide": "標準集計は Sum。集計幅によって変わるため瞬間の同時接続数と比較しないでください。"},
+        {"title": "App Gateway ｜ 容量単位", "source": "gateway", "metric": "CapacityUnits", "aggregation": "Average", "unit": "short", "guide": "使用量の変化とスケール構成を確認。"},
+        {"title": "Firewall ｜ SNAT 最大使用率", "source": "firewall", "metric": "SNATPortUtilization", "aggregation": "Maximum", "unit": "percent", "guide": "80% 以上が続いたら外向き接続先と再試行を確認。", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]},
+        {"title": "Firewall ｜ 観測容量単位", "source": "firewall", "metric": "ObservedCapacity", "aggregation": "Average", "unit": "short", "guide": "容量増加が継続する場合は処理量と遅延を比較。"},
+        {"title": "APIM ｜ 容量使用率", "source": "apim", "metric": "Capacity", "aggregation": "Average", "unit": "percent", "guide": "Premium は 15 分平均 80% 超で警告。Developer は参考値。", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]},
+        {"title": "NAT ｜ SNAT 接続数（区間合計）", "source": "nat", "metric": "TotalConnectionCount", "aggregation": "Total", "unit": "short", "guide": "CA 更新時の接続数。ポート使用率には換算できません。"}
+      ]
+    },
+    {
+      "title": "管理 VM　｜　CPU・メモリ・論理ディスク", "y": 39, "collapsed": true,
+      "charts": [
+        {"title": "CPU 使用率 ｜ 平均", "source": "vm", "metric": "Percentage CPU", "aggregation": "Average", "unit": "percent", "guide": "負荷が続いたら VM 内のプロセスを確認。"},
+        {"title": "空きメモリ ｜ 平均", "source": "vm", "metric": "Available Memory Percentage", "aggregation": "Average", "unit": "percent", "guide": "減り続ける場合はメモリ使用量の大きいプロセスを確認。"},
+        {"title": "論理ディスク空き率 ｜ 最小", "source": "disk", "metric": "% Free Space", "aggregation": "Minimum", "unit": "percent", "guide": "20% 未満で整理を計画、10% 未満は優先確認。欠測時は稼働状態、収集ルールとエージェントを確認。", "low": "red", "steps": [{"value": 10, "color": "orange"},{"value": 20, "color": "green"}]},
+        {"title": "OS ディスク ｜ IOPS 使用率", "source": "vm", "metric": "OS Disk IOPS Consumed Percentage", "aggregation": "Average", "unit": "percent", "guide": "100% に近い状態が続いたら読み書き量とディスクの性能上限を照合。"}
+      ]
+    },
+    {
+      "title": "AI　｜　Foundry・文書解析", "y": 40, "collapsed": true,
+      "charts": [
+        {"title": "言語 ｜ 入力トークン", "source": "language", "metric": "ProcessedPromptTokens", "aggregation": "Total", "unit": "short", "guide": "急増したら長い入力や再試行とモデル別クォータを確認。"},
+        {"title": "言語 ｜ 生成トークン", "source": "language", "metric": "GeneratedTokens", "aggregation": "Total", "unit": "short", "guide": "処理時間の増加や出力量を比較。"},
+        {"title": "Foundry ｜ API 呼び出し", "source": "ai", "metric": "TotalCalls", "aggregation": "Total", "unit": "short", "guide": "Azure OpenAI 以外の呼び出し数。未使用の機能は欠測の場合があります。"},
+        {"title": "文書解析 ｜ 処理ページ数", "source": "document", "metric": "ProcessedPages", "aggregation": "Total", "unit": "short", "guide": "大きな文書や再試行の集中を確認。"}
+      ]
+    },
+    {
+      "title": "保存と索引　｜　Cosmos DB・Storage・Event Hubs", "y": 41, "collapsed": true,
+      "charts": [
+        {"title": "Cosmos DB ｜ 消費 RU", "source": "cosmos", "metric": "TotalRequestUnits", "aggregation": "Total", "unit": "short", "guide": "消費量の増加とスロットリングを照合。"},
+        {"title": "Cosmos DB ｜ データ量", "source": "cosmos", "metric": "DataUsageV2", "aggregation": "Maximum", "unit": "bytes", "guide": "5 分間隔で収集。保持と増加傾向を確認。"},
+        {"title": "Storage ｜ 使用容量", "source": "storage", "metric": "UsedCapacity", "aggregation": "Average", "unit": "bytes", "guide": "アカウント単位の容量。急増したら保持期間と書き込み量を確認。"},
+        {"title": "Storage ｜ 可用性", "source": "storage", "metric": "Availability", "aggregation": "Average", "unit": "percent", "guide": "低下時は要求の失敗とアクセス制御を確認。"},
+        {"title": "Event Hubs ｜ 保存待ち", "source": "hub", "metric": "CaptureBacklog", "aggregation": "Maximum", "unit": "bytes", "guide": "保存待ちが解消しなければ Capture と保存先を確認。"},
+        {"title": "Event Hubs ｜ 接続数", "source": "hub", "metric": "ActiveConnections", "aggregation": "Maximum", "unit": "short", "guide": "増減を中継のレプリカ数と照合。"}
+      ]
+    },
+    {
+      "title": "ジョブと運用基盤　｜　実行時の負荷・鍵・レジストリ・ログ", "y": 42, "collapsed": true,
+      "charts": [
+        {"title": "ジョブ ｜ CPU 最大", "source": "jobs", "metric": "UsageNanoCores", "aggregation": "Maximum", "unit": "none", "guide": "単位はナノコア。10 億ナノコアで 1 コア。起動中のみ記録。"},
+        {"title": "ジョブ ｜ メモリ最大", "source": "jobs", "metric": "UsageBytes", "aggregation": "Maximum", "unit": "bytes", "guide": "実行時間とメモリ不足の有無を確認。手動ジョブの未実行は異常を示しません。"},
+        {"title": "ジョブ ｜ 再起動", "source": "jobs", "metric": "RestartCount", "aggregation": "Maximum", "unit": "short", "guide": "増加したら個々の実行履歴を確認。"},
+        {"title": "Key Vault ｜ 飽和度", "source": "vaults", "metric": "SaturationShoebox", "aggregation": "Average", "unit": "percent", "guide": "上昇が続いたらアクセスの集中と再試行を確認。"},
+        {"title": "Container Registry ｜ 保存量", "source": "registry", "metric": "StorageUsed", "aggregation": "Average", "unit": "bytes", "guide": "旧版の蓄積と利用中のイメージを確認。"},
+        {"title": "Log Analytics ｜ エクスポート失敗", "source": "logs", "metric": "ExportFailed", "aggregation": "Total", "unit": "short", "guide": "失敗時はデータ出力規則と保存先を確認。"}
+      ]
+    }
+  ]
+}

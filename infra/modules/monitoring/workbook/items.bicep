@@ -106,11 +106,12 @@ func picker(sub string, key string, baseQuery string, kind string) object => {
   label: 'リソース'
   type: 5
   isRequired: true
+  defaultValue: 'value::1'
   queryType: 1
   resourceType: 'microsoft.resourcegraph/resources'
   crossComponentResources: [sub]
   query: '${baseQuery}\n| where type =~ "${kind}"\n| project value=id, label=name, selected=false, group=resourceGroup\n| order by label asc'
-  typeSettings: { additionalResourceOptions: [], showDefault: false }
+  typeSettings: { additionalResourceOptions: ['value::1'], showDefault: false }
 }
 
 @export()

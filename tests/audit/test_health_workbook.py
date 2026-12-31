@@ -115,9 +115,9 @@ class HealthWorkbookContentTests(unittest.TestCase):
             body = json.loads(data)
             self.assertEqual(body["version"], "Notebook/1.0")
             items = {item["name"]: item for item in flatten(body)}
-            query = items["topology"]["content"]["query"]
-            self.assertIn(f"let WithAudit = {str(enabled).lower()};", query)
-            self.assertIn(f"let WithPii = {str(enabled).lower()};", query)
+            query = items["topology"]["content"]["json"]
+            self.assertEqual("監査中継 → APIM" in query, enabled)
+            self.assertEqual("APIM → PII 中継" in query, enabled)
             self.assertIn("Foundry", query)
             self.assertEqual("no-waf" in items, not enabled)
             self.assertEqual("hub-disabled" in items, not enabled)
@@ -127,7 +127,7 @@ class HealthWorkbookContentTests(unittest.TestCase):
     def test_tabs_and_groups_are_reachable(self):
         self.assertEqual(len(self.items), len(list(flatten(self.body))))
         self.assertEqual([link["linkLabel"] for link in self.items["Page"]["content"]["links"]],
-                         ["通信状況", "リソース", "外部攻撃・遮断"])
+                         ["リソース", "通信状況", "外部攻撃・遮断"])
         expected = set()
         actual = set()
         for item in self.items.values():

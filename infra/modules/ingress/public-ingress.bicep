@@ -106,4 +106,24 @@ module healthWorkbook '../monitoring/workbook/main.bicep' = {
   }
 }
 
+module healthDashboard '../monitoring/grafana/main.bicep' = {
+  name: '${gatewayPlan.resourceStem}-resource-health'
+  scope: resourceGroup(ingressMonitoringPlan.resourceGroup)
+  params: {
+    location: ingressMonitoringPlan.location
+    tags: ingressMonitoringPlan.tags
+    resourceStem: ingressMonitoringPlan.resourceStem
+    workspaceId: ingressMonitoringPlan.monitoring.workspaceId
+    gatewayId: gateway.outputs.applicationGateway.id
+    apimId: ingressMonitoringPlan.apimId
+    firewallId: ingressMonitoringPlan.firewallId
+    archives: map(ingressMonitoringPlan.storage.collectorKeys, key => {
+      id: ingressMonitoringPlan.storage[key].id
+      region: ingressMonitoringPlan.storage[key].location
+    })
+    audit: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
+    health: ingressMonitoringPlan.health
+  }
+}
+
 output gateway object = gateway.outputs.applicationGateway

@@ -82,7 +82,9 @@ python3 -B scripts/operations/broker_cm_update.py \
 
 ### リソースプロバイダーの登録
 
-サブスクリプションで未登録のリソースプロバイダーを登録し、登録中のものは完了を待ちます。登録要求を送ったプロバイダーと登録済みの一覧を JSON で出力します。
+`azd up` の `preprovision` は、日次点検用の Grafana ダッシュボードに必要な `Microsoft.Dashboard` を含め、[基盤で使うリソースプロバイダー](../../scripts/deployment/lifecycle.py)の登録状態を確認します。対象のサブスクリプションで未登録のものを登録し、登録中のものは完了を待ちます。
+
+次のコマンドで同じ登録処理を個別に実行できます。登録を要求したプロバイダーと登録済みの一覧を JSON で出力します。この操作ではダッシュボード自体は作成しません。
 
 ```sh
 python3 scripts/deployment/lifecycle.py register-providers --config "$DEPLOY_PARAMS_FILE"

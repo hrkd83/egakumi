@@ -910,6 +910,20 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 
 output ingressMonitoringPlan object = deployCore ? {
   piiRelayEnabled: gatewayConfig.?piiRelayEnabled ?? false
+  health: {
+    piiAvailable: piiEnabled
+    services: services!.outputs.serviceResourceIds
+    regions: union(foundryLocations, { documentIntelligence: documentIntelligenceLocation })
+    vmId: management!.outputs.managementVm.id
+    portalId: portal!.outputs.platform.applicationId
+    brokerDbId: credentialSql!.outputs.brokerDatabase.id
+    portalDbId: credentialSql!.outputs.portalDatabase.id
+    registryId: portalRegistry!.outputs.id
+    certificateVaultId: certificateStorage!.outputs.vaultId
+    certificateStorageId: certificateStorage!.outputs.storageAccountId
+    maintenanceStorageId: maintenanceStore!.outputs.storage.id
+    cosmosId: piiReceipts!.outputs.id
+  }
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location

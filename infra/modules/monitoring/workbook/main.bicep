@@ -30,10 +30,11 @@ var alertQuery = join([
   '| extend Target=tostring(Detail.targetResource), State=tostring(Detail.monitorCondition), Changed=todatetime(Detail.lastModifiedDateTime)'
   '| where tostring(split(Target, "/")[4]) in~ (dynamic(${string(groupNames)}))'
   '| where State =~ "Fired" or (State =~ "Resolved" and Changed >= ago(24h))'
+  '| summarize Hits=count(), Latest=max(Changed) by Rule=name, State, Severity=tostring(Detail.severity), Response=tostring(Detail.alertState)'
   '| extend Priority=iff(State =~ "Fired", 0, 1)'
-  '| order by Priority asc, Changed desc'
+  '| order by Priority asc, Latest desc'
   '| take 20'
-  '| project [\'監視条件\']=State, [\'重要度\']=tostring(Detail.severity), [\'対応状態\']=tostring(Detail.alertState), [\'規則\']=name, [\'対象\']=tostring(split(Target, "/")[-1]), [\'発生\']=todatetime(Detail.startDateTime), [\'最終変更\']=Changed'
+  '| project [\'規則\']=replace_string(Rule, "${resourceStem}-", ""), [\'条件\']=State, [\'重要度\']=Severity, [\'対応\']=Response, [\'件数\']=Hits, [\'最終変更\']=Latest'
 ], '\n')
 var withAudit = !empty(audit)
 
@@ -205,7 +206,7 @@ var metricGroups = map(catalog, spec => group('Kind', spec.id, concat(
   contains(fixed, spec.id) ? [] : [
     parameters('pick-${spec.id}', [picker(
       subscriptionScope, 'Target${spec.id}',
-      contains(spec, 'accountKind') ? '${resourceQuery}\n| where kind =~ "${spec.accountKind}"' : resourceQuery,
+      contains(spec, 'accountKind') ? '${resourceQuery}\n| where kind =~ "${spec.accountKind}"' : (spec.id == 'sql' ? '${resourceQuery}\n| where name !~ "master" and name !endswith "/master"' : resourceQuery),
       spec.kind
     )])
   ],
@@ -219,46 +220,37 @@ var metricGroups = map(catalog, spec => group('Kind', spec.id, concat(
   ] : []
 )))
 
-var topology = logs(workspaceId, 'topology', '資材上の主な経路と依存先', 'let WithAudit = ${toLower(string(withAudit))};\nlet WithPii = ${toLower(string(piiEnabled))};\n${loadTextContent('./relationships.kql')}', false)
-var graph = union(topology, {
-  content: {
-    visualization: 'graph'
-    size: 1
-    graphSettings: {
-      type: 0
-      nodeIdField: 'Node'
-      sourceIdField: 'FromName'
-      targetIdField: 'ToName'
-      centerContent: { columnMatch: 'Node', formatter: 1 }
-      graphOrientation: 1
-      showOrientationToggles: true
-      staticNodeSize: 100
-      nodeSize: null
-    }
-  }
-})
 var resourceItems = [
-  note('alert-guide', '対象の 5 グループで閲覧できるアラートを表示します。**Fired** は発報、**Resolved** は条件解消です。対応状態は別に確認してください。サブスクリプション全体の障害や全履歴は「モニター → アラート」で確認します。')
-  inventory(subscriptionScope, 'alerts', '発報中と直近24時間に変更された解消済みアラート（期間選択にかかわらず発報優先で20件）', alertQuery)
   tabs('ResourceView', [
-    { value: 'metrics', label: '負荷・接続・容量' }
+    { value: 'metrics', label: '種類別' }
     { value: 'map', label: '構成図・共有環境' }
-    { value: 'list', label: '配備済みリソース' }
+    { value: 'list', label: '配備一覧' }
+    { value: 'alerts', label: 'アラート' }
   ])
   group('ResourceView', 'metrics', concat([
     parameters('kind-picker', [
-      dropdown('Kind', 'カテゴリと種類', map(catalog, item => { value: item.id, label: item.label }))
+      dropdown('Kind', '種類', map(catalog, item => { value: item.id, label: item.label }))
     ])
-    note('choose-resource', '対象が複数ある種類ではリソースを選択します。過去 24 時間で増えた指標は 7 日間に広げ、同じ時間帯と比較します。未配備、権限不足、SKU 非対応、未到着は正常値と区別してください。')
   ], metricGroups))
   group('ResourceView', 'map', [
-    note('map-read', '図は第5章の構築設定に基づく論理関係です。PII 専用中継の選択と実際の切り替えは別です。下の一覧と通信実績を確認してください。言語と PII は同じ Foundry アカウント、画像の生成・編集は画像アカウントを共用します。')
-    graph
-    inventory(subscriptionScope, 'apps-inventory', '実際の実行環境とアプリ・ジョブの関係（最小・最大は設定値）', '${resourceQuery}\n${loadTextContent('./resources.kql')}')
+    note('topology', join([
+      '**API**　App Gateway → Firewall → ${withAudit ? '監査中継 → ' : ''}APIM → Foundry（言語・画像・音声・検索・判定）／文書解析'
+      '**本人接続**　APIM → Broker → SQL 本人接続 ／ Entra・Graph'
+      '**PII**　${piiEnabled ? 'APIM → PII 中継' : 'APIM → Broker'} → Cosmos DB ／ Foundry 言語・PII${piiEnabled ? '・画像' : ''}'
+      '**Portal**　App Gateway → Firewall → Portal → SQL 認証 ／ Entra'
+      withAudit ? '**監査**　監査中継 → Event Hubs → 監査 Blob ← 監査索引' : '**監査**　本文監査は構築対象外'
+      '**証明書**　公開 TLS・Firewall CA → 証明書 Blob ／ 用途別の Key Vault'
+      '**保守**　管理 VM → 維持管理資料'
+      '構築設定上の経路です。実際の開通と切り替えは通信実績で確認してください。'
+    ], '\n\n'))
+    inventory(subscriptionScope, 'apps-inventory', '実行環境とアプリ・ジョブ（共通の環境名を省略、最小・最大は設定値）', '${resourceQuery}\n${replace(loadTextContent('./resources.kql'), '<stem>', resourceStem)}')
   ])
   group('ResourceView', 'list', [
-    note('inventory-read', 'Resource Graph で閲覧できる対象環境の 5 グループを表示します。構築成功と現在の疎通は別に確認します。')
-    inventory(subscriptionScope, 'resource-inventory', '種類・所属・構築状態', '${resourceQuery}\n| project resourceGroup, type, name, location, state=tostring(properties.provisioningState)\n| order by resourceGroup asc, type asc, name asc')
+    inventory(subscriptionScope, 'resource-inventory', '対象の5グループで閲覧できる現在の構成', '${resourceQuery}\n| project resourceGroup, type, name, location, state=tostring(properties.provisioningState)\n| order by resourceGroup asc, type asc, name asc')
+  ])
+  group('ResourceView', 'alerts', [
+    note('alert-guide', '**Fired** は発報の記録です。ステートレスな規則は障害の継続を示しません。**Resolved** は条件解消です。個別の履歴は「モニター → アラート」で確認します。')
+    inventory(subscriptionScope, 'alerts', '発報と直近24時間に変更された解消済みの記録（期間選択外、発報優先で20組）', alertQuery)
   ])
 ]
 
@@ -301,15 +293,14 @@ var notebook = {
   version: 'Notebook/1.0'
   fallbackResourceIds: [workspaceId]
   items: [
-    note('header', '## ${resourceStem} ｜ 日次点検\n期間内の記録と現在の構成を表示します。空欄は成功を意味しません。直近はログの到着遅延を考慮してください。')
     parameters('period', [timeRange])
     tabs('Page', [
-      { value: 'traffic', label: '通信状況' }
       { value: 'resources', label: 'リソース' }
+      { value: 'traffic', label: '通信状況' }
       { value: 'defense', label: '外部攻撃・遮断' }
     ])
-    group('Page', 'traffic', trafficItems)
     group('Page', 'resources', resourceItems)
+    group('Page', 'traffic', trafficItems)
     group('Page', 'defense', wafEnabled ? defenseItems : concat([note('no-waf', '**この構成は WAF 対象外です。** IDPS と入口の通信実績を確認します。')], defenseItems))
   ]
 }

@@ -273,7 +273,7 @@ class ProviderRegistrationTests(unittest.TestCase):
             self.assertEqual(arguments[-2:], ["-o", "json"])
 
     def test_missing_standard_registrations_wait_until_registered(self):
-        for namespace in ("Microsoft.Network", "Microsoft.Compute", "Microsoft.EventHub"):
+        for namespace in ("Microsoft.Network", "Microsoft.Compute", "Microsoft.EventHub", "Microsoft.Dashboard"):
             for initial in ({"registrationState": "NotRegistered"}, {"registrationState": "Unregistered"}):
                 with self.subTest(namespace=namespace, initial=initial):
                     observations = iter([initial, {"registrationState": "Registering"}, {"registrationState": "Registered"}])
@@ -304,6 +304,7 @@ class ProviderRegistrationTests(unittest.TestCase):
             result = lifecycle.register_providers(config)
         self.assert_provider_commands_only(run.call_args_list)
         checked = [call.args[0][call.args[0].index("--namespace") + 1] for call in run.call_args_list]
+        self.assertIn("Microsoft.Dashboard", checked)
         self.assertEqual(result["verifiedRegistered"], list(lifecycle.PROVIDERS))
         self.assertEqual(checked, list(lifecycle.PROVIDERS))
         self.assertEqual(result["registrationRequested"], [])
