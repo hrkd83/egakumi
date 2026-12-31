@@ -10,7 +10,7 @@ MARKER = "CORE_PII_IMAGE_RESULT="
 FILES = ("Dockerfile", "requirements.txt", "pii_relay/__init__.py", "pii_relay/app.py",
          "pii_relay/masking.py", "pii_relay/pii_backend.py", "pii_relay/pii_language.py",
          "pii_relay/pii_reuse.py", "pii_relay/pii_rules.py", "pii_relay/requests.py",
-         "pii_relay/runtime.py", "pii_relay/session.py")
+         "pii_relay/runtime.py", "pii_relay/server.py", "pii_relay/session.py")
 
 
 def bundle(root=REPOSITORY):
@@ -34,7 +34,7 @@ def registry_state(config, transport):
 
 def render(config, target, data, source_hash, tag):
     check = ('docker run --rm --network none "$image" python -B -c '
-             "'import os, pii_relay.app, pii_relay.pii_backend; assert os.getuid() != 0' "
+             "'import os, pii_relay.app, pii_relay.pii_backend, pii_relay.server; assert os.getuid() != 0' "
              '>"$work/startup-check.log" 2>&1')
     return image_build.render_private_build_script(
         REPOSITORY, config, target, data, source_hash, tag, repository=REPOSITORY_NAME,

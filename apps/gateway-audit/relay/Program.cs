@@ -65,13 +65,15 @@ app.MapGet("/__egakumi_audit_downstream_health", async (HttpContext context) =>
         return Results.StatusCode(503);
     }
 });
-var relay = new RelayEndpoint(settings, client, requestConfig, audit, bodySlots);
+var relay = new RelayEndpoint(settings, client, requestConfig, audit, bodySlots,
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("GatewayAudit"), app.Lifetime.ApplicationStopping);
 app.Map("/{**path}", relay.ForwardAsync);
 
 await app.RunAsync();
 
 internal sealed class RelayEndpoint(RelaySettings settings, HttpMessageInvoker client,
-    ForwarderRequestConfig requestConfig, IAuditQueue audit, SemaphoreSlim bodySlots)
+    ForwarderRequestConfig requestConfig, IAuditQueue audit, SemaphoreSlim bodySlots, ILogger logger,
+    CancellationToken hostStopping)
 {
     private const string auditIdHeader = "X-Gateway-Audit-Id";
     private readonly ApimRequestTransformer apimTransformer = new();
@@ -144,16 +146,18 @@ internal sealed class RelayEndpoint(RelaySettings settings, HttpMessageInvoker c
         finally
         {
             if (socket is not null)
-            {
                 context.Features.Set(upgrade);
-                socket.Finish();
-            }
+            var end = socket?.Finish();
             var cancelled = context.RequestAborted.IsCancellationRequested;
             request.FinishRequest(cancelled);
             response.FinishResponse(context.Response.ContentLength, error == ForwarderError.None, cancelled,
                 HttpMethods.IsHead(context.Request.Method));
             context.Request.Body = requestBody;
             context.Response.Body = responseBody;
+            if (end is { } close)
+                logger.LogInformation("responses_ws_end {AppGatewayTraceId} {ConnectionId} {FirstCloseFrom} " +
+                    "{CloseCode} {ForwarderError} {RequestAborted} {HostStopping}",
+                    traceId, auditId, close.From, close.Code, error, cancelled, hostStopping.IsCancellationRequested);
         }
     }
 

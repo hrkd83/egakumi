@@ -16,6 +16,14 @@ REST と WebSocket は同じ [抽出・検査・置換処理](pii_relay/masking.
 
 WebSocket は上流接続に成功した後に 101 を返す。生成中の `response.inject` は実行中の応答 ID と照合し、関数結果を検査する。`response.create` はウォームアップを含めて検査し、保存を無効にする。同じ接続内の直前の成功 ID だけを次回の `previous_response_id` に使える。ID の不一致は `previous_response_not_found`、接続期限は `websocket_connection_limit_reached` を返す。上流が返したエラーはそのままクライアントへ渡す。自動で推論を再実行しない。
 
+### 割り込みと終了
+
+`response.interrupt` の後も、Foundry が処理中と同じ ID の `response.completed` で `status=completed` を明示した場合は差分送信を続けられる。キャンセル、失敗、未完了の応答や異なる接続の ID は引き継がない。
+
+コンテナーは `python -B -m pii_relay.server` で起動する。Uvicorn の受付停止時に待機中の接続を閉じ、入力検査中や生成中の接続ではその応答の終端まで最長 20 秒待ってから Close 1012 を送る。認証期限は延長しない。停止猶予を超えた検査の結果から新たな推論を開始しない。すでに送信した推論が上流で停止したかは、切断だけでは判断できない。
+
+診断ログの `PII Responses WebSocket closed` には終了理由と分類済みの詳細だけを記録する。`reason=shutdown` の場合、`detail=idle` は待機中、`terminal` は終端の転送後、`timeout` は終了待ちの時間切れを表す。`previous_response_not_found` は中継での拒否（`rejected`）と上流からのエラー（`upstream_error`）を区別する。
+
 ## 段階的な切替
 
 1. [構築入力](../../docs/reference/configuration/parameters.md)に専用サブネット `network.subnetPrefixes.pii` を指定し、`gateway.piiRelayEnabled=false` で基盤を準備する。WebSocket も採用する場合は、内部パスの競合がないことを確認し、初回の `azd up` から `gateway.responsesWebSocketEnabled=true` で監査中継の転送を準備する。既定値はどちらも無効。
