@@ -123,30 +123,12 @@ def _generic_model(name: str) -> dict:
     }
 
 
-def _router_model(name: str) -> dict:
-    # Foundry 独自の転送先。none や関数の最上位の anyOf を受け付けないモデルがある。
-    model = _generic_model(name)
-    model.update(
-        tool_mode="code_mode_only",
-        input_modalities=["text", "image"],
-        default_reasoning_level="medium",
-        supported_reasoning_levels=[
-            {"effort": "low", "description": "Lighter reasoning"},
-            {"effort": "medium", "description": "Balanced reasoning"},
-            {"effort": "high", "description": "Deeper reasoning"},
-            {"effort": "xhigh", "description": "Extra high reasoning"},
-            {"effort": "max", "description": "Maximum reasoning"},
-            {"effort": "ultra", "description": "Maximum reasoning with automatic task delegation"},
-        ],
-    )
-    return model
-
-
 def _deployment_model(item: dict) -> dict | None:
     name = item["name"]
     base = item["model"].casefold()
+    # Portal と共有する配備一覧は維持し、Codex の候補からだけ除外する。
     if base == "model-router":
-        return _router_model(name)
+        return None
     profile = _PROFILES.get(base)
     if profile is None:
         return _generic_model(name)
