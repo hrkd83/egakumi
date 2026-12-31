@@ -70,6 +70,14 @@ def audit_sequence(envelope):
     return direction, sequence
 
 
+def socket_turn(envelope):
+    connection_id, turn = envelope.get("connectionId"), envelope["turnSequence"]
+    if (not isinstance(connection_id, str) or not AUDIT_ID.fullmatch(connection_id) or connection_id == envelope["auditId"]
+            or type(turn) is not int or not 0 <= turn < 2**63):
+        raise ValueError("invalid Responses WebSocket turn")
+    return connection_id, turn
+
+
 def locator_rows(record, source_name):
     """Index Responses WebSocket turns by both their own ID and the handshake ID."""
     envelope = audit_envelope(record)
@@ -79,10 +87,7 @@ def locator_rows(record, source_name):
     row = {"observedAt": event_timestamp(envelope.get("observedAt")), "auditId": audit_id, "blob": source_name}
     if envelope["kind"] == "connection" or "turnSequence" not in envelope:
         return (row,)
-    connection_id, turn = envelope.get("connectionId"), envelope["turnSequence"]
-    if (not isinstance(connection_id, str) or not AUDIT_ID.fullmatch(connection_id) or connection_id == audit_id
-            or type(turn) is not int or not 0 <= turn < 2**63):
-        raise ValueError("invalid Responses WebSocket turn")
+    connection_id, _ = socket_turn(envelope)
     return row, {**row, "auditId": connection_id}
 
 
@@ -91,30 +96,60 @@ def locator(record, source_name):
     return locator_rows(record, source_name)[0]
 
 
+@dataclass(frozen=True)
+class Terminal:
+    sequence: int
+    complete: bool
+    turn: tuple[str, int] | None
+    turn_status: str | None = None
+    capture_status: str | None = None
+
+
+def audit_terminal(envelope, sequence):
+    complete = envelope.get("complete")
+    if sequence > MAX_RECONCILE_CHUNKS or type(complete) is not bool:
+        raise ValueError("invalid audit terminal")
+    turn = socket_turn(envelope) if "turnSequence" in envelope else None
+    if "turnStatus" not in envelope and "captureStatus" not in envelope:
+        return Terminal(sequence, complete, turn)
+    # Never echo free-form fields from a Capture. Legacy terminals carry no turn outcome.
+    status, capture = envelope.get("turnStatus"), envelope.get("captureStatus")
+    if (turn is None or status not in ("ended", "interrupted", "unknown")
+            or capture not in ("captured", "empty", "partial", "failed")
+            or (capture == "captured" and sequence == 0) or (capture == "empty" and sequence != 0)
+            or complete != (status == "ended" and capture in ("captured", "empty"))):
+        raise ValueError("invalid Responses WebSocket terminal")
+    return Terminal(sequence, complete, turn, status, capture)
+
+
 @dataclass
 class DirectionSequences:
     chunks: set[int]
-    terminal: tuple[int, bool] | None = None
+    terminal: Terminal | None = None
     conflicting_terminal: bool = False
+    invalid_terminal: bool = False
     invalid_records: int = 0
 
     def summary(self):
-        missing = outside = None
-        if self.terminal is not None and not self.conflicting_terminal:
-            expected, capture_complete = self.terminal
+        missing = outside = contiguous = None
+        terminal = None if self.conflicting_terminal or self.invalid_terminal else self.terminal
+        if terminal is not None:
+            expected = terminal.sequence
             outside = sum(sequence >= expected for sequence in self.chunks)
             missing = expected - (len(self.chunks) - outside)
-        else:
-            capture_complete = None
+            contiguous = missing == outside == self.invalid_records == 0
         return {
-            "terminalSeen": self.terminal is not None,
-            "terminalCaptureComplete": capture_complete,
-            "conflictingTerminal": self.conflicting_terminal,
+            "terminalSeen": self.terminal is not None or self.invalid_terminal,
+            "terminalCaptureComplete": terminal.complete if terminal else None,
+            "turnStatus": terminal.turn_status if terminal else None,
+            "captureStatus": terminal.capture_status if terminal else None,
+            "conflictingTerminal": self.conflicting_terminal and self.terminal is not None,
             "invalidRecords": self.invalid_records,
             "observedChunks": len(self.chunks),
             "missingChunks": missing,
             "outsideTerminal": outside,
-            "sequenceComplete": capture_complete is True and missing == outside == self.invalid_records == 0,
+            "chunksContiguous": contiguous,
+            "sequenceComplete": terminal is not None and terminal.complete and contiguous,
         }
 
 
@@ -123,6 +158,7 @@ def reconcile_sequences(records, audit_id):
     if not isinstance(audit_id, str) or not AUDIT_ID.fullmatch(audit_id):
         raise ValueError("invalid audit identifier")
     directions = {direction: DirectionSequences(set()) for direction in ("request", "response")}
+    turn = None
     unattributed = 0
     for raw in records:
         try:
@@ -132,27 +168,34 @@ def reconcile_sequences(records, audit_id):
             continue
         if envelope["auditId"] != audit_id or envelope["kind"] == "connection":
             continue
-        try:
-            direction, sequence = audit_sequence(envelope)
-        except ValueError:
+        direction = envelope.get("direction")
+        if direction not in ("request", "response"):
             unattributed += 1
             continue
         state = directions[direction]
-        if envelope["kind"] == "chunk":
-            fragment = envelope.get("bodyGzipBase64")
-            if sequence >= MAX_RECONCILE_CHUNKS or not isinstance(fragment, str) or not fragment:
-                state.invalid_records += 1
-            else:
+        try:
+            _, sequence = audit_sequence(envelope)
+            if envelope["kind"] == "chunk":
+                fragment = envelope.get("bodyGzipBase64")
+                if (sequence >= MAX_RECONCILE_CHUNKS or not isinstance(fragment, str) or not fragment
+                        or "turnStatus" in envelope or "captureStatus" in envelope):
+                    raise ValueError("invalid audit chunk")
                 state.chunks.add(sequence)
-            continue
-        complete = envelope.get("complete")
-        if sequence > MAX_RECONCILE_CHUNKS or type(complete) is not bool:
+                continue
+            terminal = audit_terminal(envelope, sequence)
+        except ValueError:
             state.invalid_records += 1
+            if envelope["kind"] == "terminal":
+                state.invalid_terminal = True
             continue
-        terminal = (sequence, complete)
         if state.terminal is not None and state.terminal != terminal:
             state.conflicting_terminal = True
         state.terminal = terminal
+        # A partial request and a captured response may describe the same turn.
+        identity = (terminal.turn, terminal.turn_status)
+        if turn is not None and turn != identity:
+            directions["request"].conflicting_terminal = directions["response"].conflicting_terminal = True
+        turn = identity
     return {**{direction: state.summary() for direction, state in directions.items()}, "unattributedRecords": unattributed}
 
 

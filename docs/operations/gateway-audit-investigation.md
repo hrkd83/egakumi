@@ -54,6 +54,22 @@
 
 オフライン照合コマンド `index_archive.py reconcile` は、ファイルの所有者と権限を POSIX の方式で確認します。Windows の管理 VM では、承認済みの実行環境を使い、Windows 上の保護ファイルをそのまま別の領域に複製しないでください。対応する実行環境がなければ、承認された読取処理で [reconcile_sequences](../../apps/gateway-audit/processor/index_archive.py) にメモリー上の Capture レコードと監査 ID を渡します。
 
+### Responses WebSocket の判定
+
+1. `responses_ws_end` の接続 ID で `responses_ws_interrupted` を探します。後者があれば、その監査 ID の推論は終端イベントを観測する前に中断しました。Close が正常コードでも推論は途中の場合があります。待機中の切断は中断件数に含めません。
+2. 推論の監査 ID ごとに `audit_loss` と `audit_response_accepted` を照合します。前者は監査側の異常、後者は Event Hubs による応答終端の受領を示します。送信バッチ全体の異常やプロセスの強制終了もあるため、同時間帯の中継ログも確認します。
+3. 原本の両方向の終端で [通信と採取の状態](../../apps/gateway-audit/relay/README.md#responses-websocket)を読み、`chunksContiguous` と併せて次のように判断します。
+
+| 観測結果 | 判断 |
+| --- | --- |
+| `interrupted` と `captured` または `empty`、連番は整合 | 通信は中断。その方向に届いた完結メッセージの断片に欠番なし |
+| `partial` | その方向のメッセージ途中で通信終了。監査コピーは完全な JSON として扱わない |
+| `failed` または監査の失敗通知 | 監査側で異常。中断も記録されていれば両方を報告 |
+| `captured` でも欠番あり | 対象範囲と着信遅延を再確認し、未着が続けば保存経路を調査 |
+| 旧形式、終端なし、矛盾、状態不明 | 判定を保留。旧形式の `websocket_disconnected` や `complete=false` だけで監査欠落を確定しない |
+
+連番の整合だけでは、受信前のデータ、利用者側の受領、本文の一致は確認できません。
+
 ## 閲覧と復元を承認された場合
 
 - **原本**　対象の方向と連番を確かめ、対象行だけを再構成します。圧縮本文や同じ Avro 内の他の要求をログ、画面、報告書へ一括出力しません。

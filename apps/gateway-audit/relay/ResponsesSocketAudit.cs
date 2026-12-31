@@ -13,10 +13,16 @@ internal sealed class ResponsesSocketAudit(
     private BodyObservation? request;
     private BodyObservation? response;
     private bool upgraded;
+    private FrameReader? client;
+    private FrameReader? upstream;
+    private bool terminalSeen;
     private (string From, string Code)? firstClose;
     private bool stopped;
 
     public bool IsUpgradableRequest => original.IsUpgradableRequest;
+    public string? InterruptedAuditId { get; private set; }
+    public string? RequestCapture { get; private set; }
+    public string? ResponseCapture { get; private set; }
 
     public async Task<Stream> UpgradeAsync()
     {
@@ -24,8 +30,9 @@ internal sealed class ResponsesSocketAudit(
         upgraded = true;
         // Observe server events before delivering them. The client can send the next
         // response.create immediately upon receiving response.completed.
-        return new ObservedStream(stream, onRead: new FrameReader(this, fromClient: true),
-            beforeWrite: new FrameReader(this, fromClient: false));
+        client = new FrameReader(this, fromClient: true);
+        upstream = new FrameReader(this, fromClient: false);
+        return new ObservedStream(stream, onRead: client, beforeWrite: upstream);
     }
 
     public (string From, string Code)? Finish()
@@ -35,14 +42,18 @@ internal sealed class ResponsesSocketAudit(
             if (!upgraded)
                 return null;
             if (auditId is not null)
-                Incomplete("websocket_disconnected");
+            {
+                if (!terminalSeen)
+                    InterruptedAuditId = auditId;
+                CloseTurn(terminalSeen ? "ended" : "interrupted");
+            }
             var end = firstClose ?? (stopped ? "unknown" : "none", "unobserved");
             stopped = true;
             return end;
         }
     }
 
-    private BodyObservation BeginMessage(bool fromClient)
+    private void EnsureTurn()
     {
         if (auditId is null)
         {
@@ -53,6 +64,11 @@ internal sealed class ResponsesSocketAudit(
             response = new BodyObservation(queue, slots, auditId, "response", traceId,
                 () => ("application/json", ""), () => (StatusCodes.Status101SwitchingProtocols, apimRequestId()), null);
         }
+    }
+
+    private BodyObservation BeginMessage(bool fromClient)
+    {
+        EnsureTurn();
         var body = fromClient ? request! : response!;
         body.BeginSocketMessage();
         return body;
@@ -64,21 +80,26 @@ internal sealed class ResponsesSocketAudit(
         // One active generation per connection. Injections and interrupts belong to that turn.
         if (!fromClient && type is "response.completed" or "response.failed" or "response.incomplete" or
             "response.cancelled" or "response.canceled" or "error")
-            CloseTurn(true, "complete");
+            terminalSeen = true;
+        // An injection can still be arriving when the upstream generation ends.
+        // Keep its observation alive until that message ends or the socket closes.
+        if (terminalSeen && (fromClient || !client!.MessageInProgress))
+            CloseTurn("ended");
     }
 
-    private void CloseTurn(bool complete, string reason)
+    private void CloseTurn(string status, FrameReader? failure = null)
     {
-        request?.FinishSocketMessages(complete, reason);
-        response?.FinishSocketMessages(complete, reason);
+        RequestCapture = request?.FinishSocketMessages(status, client!.PartialDataHeader, failure == client);
+        ResponseCapture = response?.FinishSocketMessages(status, upstream!.PartialDataHeader, failure == upstream);
         request = response = null;
         auditId = null;
+        terminalSeen = false;
     }
 
-    private void Incomplete(string reason)
+    private void CaptureFailed(FrameReader reader)
     {
-        audit.ReportLoss(reason, auditId ?? connectionId);
-        CloseTurn(false, reason);
+        audit.ReportLoss("websocket_capture_incomplete", auditId ?? connectionId);
+        CloseTurn(terminalSeen ? "ended" : "unknown", reader);
     }
 
     private sealed class TurnQueue(IAuditQueue inner, string connectionId, long turn) : IAuditQueue
@@ -106,6 +127,9 @@ internal sealed class ResponsesSocketAudit(
         private int status;
         private BodyObservation? message;
 
+        public bool PartialDataHeader => used > 0 && used < needed && (header[0] & 8) == 0;
+        public bool MessageInProgress => message is not null || PartialDataHeader;
+
         public void Accept(ReadOnlySpan<byte> value)
         {
             lock (owner.sync)
@@ -120,7 +144,7 @@ internal sealed class ResponsesSocketAudit(
                 {
                     // Resynchronizing inside a frame could capture binary or credential data.
                     owner.stopped = true;
-                    owner.Incomplete("websocket_capture_incomplete");
+                    owner.CaptureFailed(this);
                 }
             }
         }
@@ -135,6 +159,8 @@ internal sealed class ResponsesSocketAudit(
                     bytes[..count].CopyTo(header.AsSpan(used));
                     bytes = bytes[count..];
                     used += count;
+                    if (used == count && (header[0] & 15) == 1)
+                        owner.EnsureTurn();
                     if (used < needed)
                         return;
                     if (needed == 2)

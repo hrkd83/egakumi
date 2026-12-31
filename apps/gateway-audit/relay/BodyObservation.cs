@@ -33,6 +33,7 @@ internal sealed class BodyObservation : IStreamObservation
     private bool active;
     private bool finished;
     private bool socketMessages;
+    private bool messageOpen;
 
     public BodyObservation(IAuditQueue queue, SemaphoreSlim slots, string auditId, string direction,
         string? traceId, string? contentType, string contentEncoding, long? requestLength, string? bodyExcluded,
@@ -96,22 +97,33 @@ internal sealed class BodyObservation : IStreamObservation
     {
         var first = !socketMessages;
         socketMessages = true;
+        messageOpen = true;
         Accept(first ? "["u8 : ","u8);
     }
 
     public string EndSocketMessage()
     {
         var type = sanitizer?.TakeEventType() ?? throw new FormatException("Incomplete audit event.");
+        messageOpen = false;
         if (position > 0 && (lastSentAt == 0 || Stopwatch.GetElapsedTime(lastSentAt) >= TimeSpan.FromSeconds(1)))
             SendChunk();
         return type;
     }
 
-    public void FinishSocketMessages(bool complete, string reason)
+    public string FinishSocketMessages(string turnStatus, bool partialHeader, bool parseFailure)
     {
-        if (socketMessages && complete)
+        // Close the audit array at a message boundary even when the turn never ended.
+        // Never flush an unfinished JSON value: it may contain part of a credential.
+        var partial = messageOpen || partialHeader;
+        if (socketMessages && !messageOpen)
             Accept("]"u8);
-        Finish(complete, reason);
+        var reason = turnStatus switch
+        {
+            _ when parseFailure || turnStatus == "unknown" => "websocket_capture_incomplete",
+            "interrupted" => "websocket_disconnected",
+            _ => partial ? "websocket_message_incomplete" : "complete"
+        };
+        return Finish(turnStatus == "ended" && !partial && !parseFailure, reason, turnStatus, partial, parseFailure);
     }
 
     public void FinishWithoutBody()
@@ -249,16 +261,17 @@ internal sealed class BodyObservation : IStreamObservation
         }
     }
 
-    private void Finish(bool complete, string incompleteReason)
+    private string Finish(bool complete, string incompleteReason, string? turnStatus = null,
+        bool partial = false, bool parseFailure = false)
     {
         if (finished)
-            return;
+            return "unknown";
         finished = true;
         string? binarySha256 = null;
         try
         {
             // Finalize only text verified by the sanitizer. Incomplete input may end inside a credential.
-            sanitizer?.Complete(complete);
+            sanitizer?.Complete(complete || (turnStatus is not null && !messageOpen));
             if (complete && binaryHash is not null)
                 binarySha256 = Convert.ToHexStringLower(binaryHash.GetHashAndReset());
             if (encoder is not null)
@@ -285,6 +298,11 @@ internal sealed class BodyObservation : IStreamObservation
             exclusion ?? (dropped > 0 ? "capture_queue_full" : complete ?
                 observed == 0 ? "no_body" : "complete" : incompleteReason);
         var fullyCaptured = complete && dropped == 0 && exclusion is (null or "no_body" or "websocket_handshake");
+        // These describe the local copy. Event Hubs delivery and Capture continuity
+        // are checked independently; neither is known at enqueue time.
+        var capture = turnStatus is null ? null :
+            dropped > 0 || exclusion is not null || parseFailure ? "failed" :
+            partial ? "partial" : socketMessages ? "captured" : "empty";
         if (dropped > 0)
             queue.ReportLoss("capture_queue_full", auditId, dropped);
         if (exclusion is "capture_capacity_exhausted" or "body_sanitization_incomplete" or "unsupported_content_encoding")
@@ -292,7 +310,12 @@ internal sealed class BodyObservation : IStreamObservation
         if (!queue.TryEnqueue(new("terminal", auditId, direction, sequence, DateTimeOffset.UtcNow,
                 ObservedBytes: observed, CapturedBytes: captured, Complete: fullyCaptured, Reason: reason,
                 StatusCode: status, MediaType: mediaType, AppGatewayTraceId: traceId, ApimRequestId: apimId,
-                BinarySha256: binarySha256, OperationId: requestHints.OperationId, CodexClient: requestHints.CodexClient)))
+                BinarySha256: binarySha256, OperationId: requestHints.OperationId, CodexClient: requestHints.CodexClient,
+                TurnStatus: turnStatus, CaptureStatus: capture)))
+        {
             queue.ReportLoss("capture_terminal_dropped", auditId);
+            return "failed";
+        }
+        return capture ?? "unknown";
     }
 }

@@ -197,6 +197,7 @@ python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FI
 - `store=false` で同一接続の直前の応答 ID を `previous_response_id` に指定し、追加質問とツール結果が検査されることを確認する。接続を切り、古い ID が参照できない場合は、クライアントが旧 ID なしで再送した文脈にも検査が適用されることを確認する。
 - 割り込み後に同じ ID で正常完了が明示された場合は、その ID で差分送信を続けられることを確認する。再接続後は文脈を再送した次の要求から、新しい接続の直前 ID で差分送信に戻ることを確認する。
 - 監査記録を接続 ID と推論ごとの監査 ID で照合する。入力、応答、イベントの順序と欠落を確認し、音声 WebSocket の本文が含まれないことも確認する。[通信経路と受入条件](../reference/architecture/responses-websocket-and-pii.md)
+- 独立した試験接続で応答終端前に切断し、`responses_ws_interrupted` と方向別の採取状態を確認する。通信中断だけで `audit_loss` が発生しないこと、通常完了後の切断を中断に数えないことを[監査原本と照合する](../operations/gateway-audit-investigation.md#responses-websocket-の判定)。キュー飽和と中断が併発した場合の通知はローカルの合成試験で確認する。
 
 開通を取り消す場合や権限を縮小する場合は、[停止と復旧の手順](../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)に従い、`--stage websocket-stop` で新規接続を先に閉じる。既存接続の終了と HTTP/SSE の動作を確認してから、対象の権限を変更する。
 

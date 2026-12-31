@@ -154,6 +154,10 @@ internal sealed class RelayEndpoint(RelaySettings settings, HttpMessageInvoker c
                 HttpMethods.IsHead(context.Request.Method));
             context.Request.Body = requestBody;
             context.Response.Body = responseBody;
+            if (socket?.InterruptedAuditId is { } interrupted)
+                logger.LogInformation("responses_ws_interrupted {AppGatewayTraceId} {ConnectionId} {AuditId} " +
+                    "{RequestCapture} {ResponseCapture}", traceId, auditId, interrupted,
+                    socket.RequestCapture, socket.ResponseCapture);
             if (end is { } close)
                 logger.LogInformation("responses_ws_end {AppGatewayTraceId} {ConnectionId} {FirstCloseFrom} " +
                     "{CloseCode} {ForwarderError} {RequestAborted} {HostStopping}",
