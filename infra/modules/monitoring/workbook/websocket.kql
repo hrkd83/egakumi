@@ -1,0 +1,14 @@
+// APIM のハンドシェイクから終了までの記録。イベント名から接続成立・切断を推定しない。
+// 同じ要求の複数行はイベント別にまとめる。ID、送受信先、エラー本文は表示しない。
+union isfuzzy=true ApiManagementWebSocketConnectionLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, CorrelationId:string, EventName:string, Error:string)[])
+| where _ResourceId =~ ApimId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| extend Event=case(isempty(EventName), '名称なし',
+    strlen(EventName) <= 80 and EventName matches regex '^[A-Za-z][A-Za-z0-9_. -]*$', EventName, 'その他の形式'),
+    Key=trim(' +', CorrelationId)
+| summarize Rows=count(), Errors=countif(isnotempty(Error)), LastSeen=max(TimeGenerated) by Event, Key
+| summarize Records=sum(Rows), Ids=countif(isnotempty(Key)), Missing=sumif(Rows, isempty(Key)),
+    ErrorRows=sum(Errors), Last=max(LastSeen) by Event
+| order by ErrorRows desc, Records desc, Event asc
+| project ['APIM イベント名']=Event, ['記録行数']=Records, ['異なる相関ID数']=Ids,
+    ['エラー記録行数']=ErrorRows, ['IDなしの行']=Missing, ['最新の処理開始']=Last

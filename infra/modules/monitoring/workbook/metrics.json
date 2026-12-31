@@ -1,0 +1,188 @@
+[
+  {
+    "id": "gateway",
+    "label": "入口・ネットワーク｜Application Gateway",
+    "kind": "microsoft.network/applicationgateways",
+    "guide": "異常ホストがあればプールごとのプローブ、TLS、転送先を確認。API 側のプローブだけでは APIM 以降を確認できません。接続数はサービス指定の Sum です。長い集計枠を瞬間の同時数として扱わないでください。",
+    "charts": [
+      {"title": "バックエンド別の正常・異常ホスト数", "aggregation": 4, "names": ["HealthyHostCount", "UnhealthyHostCount"], "splitBy": ["BackendSettingsPool"]},
+      {"title": "現在の接続数（Sum）", "aggregation": 1, "names": ["CurrentConnections"]},
+      {"title": "新規接続数 / 秒", "aggregation": 4, "names": ["NewConnectionsPerSecond"]},
+      {"title": "使用中の容量単位", "aggregation": 4, "names": ["CapacityUnits"]},
+      {"title": "成功要求・失敗要求", "aggregation": 1, "names": ["TotalRequests", "FailedRequests"]},
+      {"title": "処理量（バイト / 秒）", "aggregation": 4, "names": ["Throughput"]},
+      {"title": "WebSocket 接続数（Sum）", "aggregation": 1, "names": ["WebSocketActiveConnections"]},
+      {"title": "所要時間と上流の初回応答（ms）", "aggregation": 4, "names": ["ApplicationGatewayTotalTime", "BackendFirstByteResponseTime"]}
+    ]
+  },
+  {
+    "id": "firewall",
+    "label": "入口・ネットワーク｜Azure Firewall",
+    "kind": "microsoft.network/azurefirewalls",
+    "guide": "正常性が 100% 未満なら原因とサービスの状態を確認。SNAT が 80% 以上で継続するときは外向き接続と再試行を確認します。",
+    "charts": [
+      {"title": "正常性（%）", "aggregation": 4, "names": ["FirewallHealth"]},
+      {"title": "SNAT 使用率の最大（%）", "aggregation": 3, "names": ["SNATPortUtilization"]},
+      {"title": "処理量（bit/s）", "aggregation": 4, "names": ["Throughput"]},
+      {"title": "処理したデータ量（バイト）", "aggregation": 1, "names": ["DataProcessed"]},
+      {"title": "観測された容量単位（平均）", "aggregation": 4, "names": ["ObservedCapacity"]},
+      {"title": "遅延プローブ（ms）", "aggregation": 4, "names": ["FirewallLatencyPng"]}
+    ]
+  },
+  {
+    "id": "apim",
+    "label": "入口・ネットワーク｜API Management",
+    "kind": "microsoft.apimanagement/service",
+    "guide": "Premium の容量は 15 分平均 80% 超が既存の警告条件です。Developer は参考値です。WS の接続試行回数と同時接続数は異なります。",
+    "charts": [
+      {"title": "容量使用率（%）", "aggregation": 4, "names": ["Capacity"]},
+      {"title": "ゲートウェイの応答分類別要求数", "aggregation": 1, "names": ["Requests"], "splitBy": ["GatewayResponseCodeCategory"], "categories": {"Requests": "Gateway Requests"}},
+      {"title": "合計時間と上流時間（ms）", "aggregation": 4, "names": ["Duration", "BackendDuration"]},
+      {"title": "WebSocket 接続試行の状態別件数（プレビュー）", "aggregation": 1, "names": ["ConnectionAttempts"], "splitBy": ["State"]}
+    ]
+  },
+  {
+    "id": "nat",
+    "label": "入口・ネットワーク｜NAT Gateway",
+    "kind": "microsoft.network/natgateways",
+    "guide": "SNAT 接続の失敗やパケット破棄が続いたら CA 関連のジョブが失敗した時刻と照合します。接続メトリックの Sum からポート占有率は算出できません。",
+    "charts": [
+      {"title": "データパス可用性", "aggregation": 4, "names": ["DatapathAvailability"]},
+      {"title": "アクティブな SNAT 接続数（Sum）", "aggregation": 1, "names": ["TotalConnectionCount"]},
+      {"title": "状態別の SNAT 接続数（Sum）", "aggregation": 1, "names": ["SNATConnectionCount"], "splitBy": ["ConnectionState"]},
+      {"title": "プロトコル別の転送パケット数", "aggregation": 1, "names": ["PacketCount"], "splitBy": ["Protocol"]},
+      {"title": "破棄パケット", "aggregation": 1, "names": ["PacketDropCount"]},
+      {"title": "転送バイト", "aggregation": 1, "names": ["ByteCount"]}
+    ]
+  },
+  {
+    "id": "apps",
+    "label": "コンテナ｜常駐アプリ",
+    "kind": "microsoft.app/containerapps",
+    "guide": "「構成図・共有環境」のレプリカ上限と実数を比較し、CPU・メモリのピークと再起動の増加を確認します。比率はプレビューです。欠測時は使用量も確認してください。10 億ナノコアで 1 コアです。",
+    "charts": [
+      {"title": "稼働レプリカ数（平均）", "aggregation": 4, "names": ["Replicas"]},
+      {"title": "応答分類別の要求数", "aggregation": 1, "names": ["Requests"], "splitBy": ["statusCodeCategory"]},
+      {"title": "CPU 最大（%）", "aggregation": 3, "names": ["CpuPercentage"]},
+      {"title": "メモリ最大（%）", "aggregation": 3, "names": ["MemoryPercentage"]},
+      {"title": "CPU 使用量の最大（ナノコア）", "aggregation": 3, "names": ["UsageNanoCores"]},
+      {"title": "メモリ常駐量の最大（バイト）", "aggregation": 3, "names": ["WorkingSetBytes"]},
+      {"title": "再起動の累積値（最大）", "aggregation": 3, "names": ["RestartCount"]},
+      {"title": "受信・送信（バイト）", "aggregation": 1, "names": ["RxBytes", "TxBytes"]}
+    ]
+  },
+  {
+    "id": "jobs",
+    "label": "コンテナ｜ジョブ",
+    "kind": "microsoft.app/jobs",
+    "guide": "定期・イベント・手動起動を分けて確認。未実行だけでは失敗と判定できません。個々の成功・失敗はジョブの実行履歴で確認します。",
+    "charts": [
+      {"title": "状態別のジョブ実行数（最大）", "aggregation": 3, "names": ["Executions"], "splitBy": ["state"]},
+      {"title": "再起動（最大）", "aggregation": 3, "names": ["RestartCount"]},
+      {"title": "CPU 最大（ナノコア）", "aggregation": 3, "names": ["UsageNanoCores"]},
+      {"title": "メモリ最大（バイト）", "aggregation": 3, "names": ["UsageBytes"]}
+    ]
+  },
+  {
+    "id": "sql",
+    "label": "データ｜SQL Database",
+    "kind": "microsoft.sql/servers/databases",
+    "guide": "セッション・ワーカー・I/O の継続的な 70% 超、保存量 85% 以上を点検。両 DB で同時に失敗したら共通の名前解決・PE・認証を確認します。",
+    "charts": [
+      {"title": "CPU・データ I/O・ログ I/O（%）", "aggregation": 4, "names": ["cpu_percent", "physical_data_read_percent", "log_write_percent"]},
+      {"title": "セッション・ワーカーの最大使用率（%）", "aggregation": 3, "names": ["sessions_percent", "workers_percent"]},
+      {"title": "アクティブなセッション数（最大）", "aggregation": 3, "names": ["sessions_count"]},
+      {"title": "データ領域使用率（%）", "aggregation": 4, "names": ["storage_percent"]},
+      {"title": "接続成功数", "aggregation": 1, "names": ["connection_successful"]},
+      {"title": "システム・利用者の接続失敗数とデッドロック数", "aggregation": 1, "names": ["connection_failed", "connection_failed_user_error", "deadlock"]}
+    ]
+  },
+  {
+    "id": "cosmos",
+    "label": "データ｜Cosmos DB",
+    "kind": "microsoft.documentdb/databaseaccounts",
+    "guide": "PII 検査記録はサーバーレスです。429 が続くときは同じ時間帯の消費 RU、処理時間、呼び出し側の再試行を確認します。SDK の再試行で回復する場合があります。",
+    "charts": [
+      {"title": "応答コード別の要求数", "aggregation": 7, "names": ["TotalRequests"], "splitBy": ["StatusCode"], "categories": {"TotalRequests": "Requests"}},
+      {"title": "消費 RU（区間合計）", "aggregation": 1, "names": ["TotalRequestUnits"], "categories": {"TotalRequestUnits": "Requests"}},
+      {"title": "Gateway 接続時のサーバー処理時間（ms）", "aggregation": 4, "names": ["ServerSideLatencyGateway"], "categories": {"ServerSideLatencyGateway": "Requests"}},
+      {"title": "データ量の最大（バイト、5 分ごとに収集）", "aggregation": 3, "names": ["DataUsageV2"]}
+    ]
+  },
+  {
+    "id": "storage",
+    "label": "データ｜Storage",
+    "kind": "microsoft.storage/storageaccounts",
+    "guide": "監査、維持管理資料、証明書で用途を分けます。ここはアカウント全体の値です。保存待ちは通信状況の Event Hubs で確認します。",
+    "charts": [
+      {"title": "使用容量（バイト）", "aggregation": 4, "names": ["UsedCapacity"], "categories": {"UsedCapacity": "Capacity"}},
+      {"title": "可用性（%）", "aggregation": 4, "names": ["Availability"], "categories": {"Availability": "Transaction"}},
+      {"title": "応答種類別のトランザクション数", "aggregation": 1, "names": ["Transactions"], "splitBy": ["ResponseType"], "categories": {"Transactions": "Transaction"}},
+      {"title": "成功時の全体・サーバー遅延（ms）", "aggregation": 4, "names": ["SuccessE2ELatency", "SuccessServerLatency"], "categories": {"SuccessE2ELatency": "Transaction", "SuccessServerLatency": "Transaction"}}
+    ]
+  },
+  {
+    "id": "ai",
+    "label": "AI｜Foundry・文書解析",
+    "kind": "microsoft.cognitiveservices/accounts",
+    "guide": "PII 検査と推論は言語アカウントを共用します。Azure OpenAI で 429 や初回応答の遅延が増えたら、入力トークン数と配備先のクォータを確認します。初回応答は API 側の計測です。モデル別の系列には重複があり得るため合算しません。選択したアカウントで扱わない機能の系列は空欄になります。",
+    "charts": [
+      {"title": "Azure OpenAI｜応答コード別の要求数", "aggregation": 1, "names": ["AzureOpenAIRequests"], "splitBy": ["StatusCode"], "categories": {"AzureOpenAIRequests": "Azure OpenAI  HTTP Requests"}},
+      {"title": "Azure OpenAI｜初回応答までの平均時間（ms）", "aggregation": 4, "names": ["AzureOpenAITimeToResponse"], "categories": {"AzureOpenAITimeToResponse": "Azure OpenAI  HTTP Requests"}},
+      {"title": "Azure OpenAI｜入力・生成トークン数", "aggregation": 1, "names": ["ProcessedPromptTokens", "GeneratedTokens"], "categories": {"ProcessedPromptTokens": "Azure OpenAI  Usage", "GeneratedTokens": "Azure OpenAI  Usage"}},
+      {"title": "Foundry モデル API｜応答コード別の要求数", "aggregation": 1, "names": ["ModelRequests"], "splitBy": ["StatusCode"]},
+      {"title": "Azure OpenAI 以外｜呼び出し数", "aggregation": 1, "names": ["TotalCalls"], "categories": {"TotalCalls": "Cognitive Services  HTTP Requests"}},
+      {"title": "Azure OpenAI 以外｜平均遅延（ms）", "aggregation": 4, "names": ["Latency"]},
+      {"title": "Azure OpenAI 以外｜4xx・5xx・上限超過の件数", "aggregation": 1, "names": ["ClientErrors", "ServerErrors", "BlockedCalls"]},
+      {"title": "Language｜処理したテキストレコード数", "aggregation": 1, "names": ["ProcessedTextRecords"]},
+      {"title": "音声認識の基本モデル｜同時要求数と上限（最大）", "aggregation": 3, "names": ["RequestConcurrency", "QuotaLimit"]},
+      {"title": "Voice Live｜音声の入力・出力トークン数", "aggregation": 1, "names": ["VoiceLiveAudioInputTokens", "VoiceLiveAudioOutputTokens"]},
+      {"title": "画像生成｜生成した画像数", "aggregation": 1, "names": ["GeneratedImages"]},
+      {"title": "文書解析｜処理したページ数", "aggregation": 1, "names": ["ProcessedPages"]}
+    ]
+  },
+  {
+    "id": "vault",
+    "label": "鍵と配備｜Key Vault",
+    "kind": "microsoft.keyvault/vaults",
+    "guide": "利用目的ごとに選択し、飽和・失敗と証明書ジョブや起動失敗の時刻を照合してください。",
+    "charts": [
+      {"title": "可用性（%）", "aggregation": 4, "names": ["Availability"]},
+      {"title": "API 待ち時間（ms）", "aggregation": 4, "names": ["ServiceApiLatency"]},
+      {"title": "API 呼び出し件数", "aggregation": 7, "names": ["ServiceApiHit"]},
+      {"title": "飽和度（%）", "aggregation": 4, "names": ["SaturationShoebox"]}
+    ]
+  },
+  {
+    "id": "registry",
+    "label": "鍵と配備｜Container Registry",
+    "kind": "microsoft.containerregistry/registries",
+    "guide": "取得の総数と成功数、レプリカ起動失敗を照合。容量は以前の版の蓄積も含みます。",
+    "charts": [
+      {"title": "保存量（バイト）", "aggregation": 4, "names": ["StorageUsed"]},
+      {"title": "取得・取得成功", "aggregation": 1, "names": ["TotalPullCount", "SuccessfulPullCount"]}
+    ]
+  },
+  {
+    "id": "vm",
+    "label": "保守｜管理 VM",
+    "kind": "microsoft.compute/virtualmachines",
+    "guide": "予定停止と欠測を分けます。ディスク空き 20% 未満は整理を計画、10% 未満は優先確認。ゲストのカウンターは収集時だけ表示されます。",
+    "charts": [
+      {"title": "CPU（%）", "aggregation": 4, "names": ["Percentage CPU"]},
+      {"title": "ディスク読み書き（バイト）", "aggregation": 1, "names": ["Disk Read Bytes", "Disk Write Bytes"]},
+      {"title": "ネットワーク転送（バイト）", "aggregation": 1, "names": ["Network In Total", "Network Out Total"]},
+      {"title": "OS ディスクの IOPS 使用率（%）", "aggregation": 4, "names": ["OS Disk IOPS Consumed Percentage"]}
+    ]
+  },
+  {
+    "id": "logs",
+    "label": "監視｜Log Analytics",
+    "kind": "microsoft.operationalinsights/workspaces",
+    "guide": "診断ログと監査本文は別経路です。エクスポートの指標はプレビューです。失敗があればデータ出力規則と保存先を確認してください。",
+    "charts": [
+      {"title": "エクスポート失敗", "aggregation": 1, "names": ["ExportFailed"]},
+      {"title": "エクスポートした記録", "aggregation": 1, "names": ["RecordsExported"]}
+    ]
+  }
+]

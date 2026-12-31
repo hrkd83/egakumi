@@ -1,0 +1,77 @@
+// 管理対象の RG と監査 Storage は配備時の ID で限定し、表示には用途だけを使う。
+let DependencyGroup = (suffix:string) {
+    toscalar(print Groups=GroupIds | mv-expand Id=Groups to typeof(string)
+        | where Id endswith suffix | project Id | take 1)
+};
+let SvcGroup = DependencyGroup('-svc');
+let Stem = extract('/resourcegroups/rg-(.+)-svc$', 1, SvcGroup);
+let Compact = replace_string(Stem, '-', '');
+let Svc = strcat(SvcGroup, '/providers/');
+let Sql = strcat(Svc, 'microsoft.sql/servers/sql-', Stem, '/databases/');
+let Vault = strcat(Svc, 'microsoft.keyvault/vaults/kv-', Stem, '-');
+let AI = strcat(Svc, 'microsoft.cognitiveservices/accounts/');
+let Foundry = strcat(AI, 'aif-', Stem, '-');
+let Registry = strcat(Svc, 'microsoft.containerregistry/registries/cr', Compact, 'app');
+let Cert = strcat(Svc, 'microsoft.storage/storageaccounts/st', Compact, 'cert');
+let Maintenance = strcat(DependencyGroup('-maint'), '/providers/microsoft.storage/storageaccounts/st', Compact, 'ops');
+let ServiceEvents = union isfuzzy=true AzureDiagnostics,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, Category:string, ResultType:string, ResultSignature:string)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime
+| where Category in ('AuditEvent','SQLSecurityAuditEvents','RequestResponse','Audit')
+| extend Id=tolower(_ResourceId)
+| where Id startswith Svc
+| extend Db=tolower(tostring(column_ifexists('database_name_s', ''))), Auth=tostring(column_ifexists('action_id_s',''))
+| extend Kind=case(Category == 'SQLSecurityAuditEvents' and Auth in~ ('DBAS','DBAF')
+        and Id in (strcat(Sql,'master'),strcat(Sql,'sqldb-',Stem,'-credentials'),strcat(Sql,'sqldb-',Stem,'-portal')), 'SQL',
+    Category == 'AuditEvent' and Id startswith Vault, 'Key Vault',
+    Category == 'RequestResponse' and Id startswith Foundry, 'Foundry',
+    Category == 'Audit' and Id == strcat(AI,'di-',Stem), '文書解析', '')
+| where isnotempty(Kind)
+| extend Purpose=case(
+    Kind == 'SQL' and Db == strcat('sqldb-',Stem,'-credentials'), '本人接続',
+    Kind == 'SQL' and Db == strcat('sqldb-',Stem,'-portal'), 'Portal',
+    Kind == 'SQL', '他の DB・不明',
+    Id == strcat(Vault,'app'), '業務', Id == strcat(Vault,'api'), 'APIM', Id == strcat(Vault,'tls'), '公開 TLS',
+    Id == strcat(Vault,'rca'), 'ルート CA', Id == strcat(Vault,'ica'), '中間 CA',
+    Id == strcat(Foundry,'language'), '言語', Id == strcat(Foundry,'audio'), '音声',
+    Id == strcat(Foundry,'creative'), '画像', Id == strcat(Foundry,'workflow'), '検索・判定',
+    Kind == '文書解析', '専用アカウント', '')
+| where isnotempty(Purpose)
+| project TimeGenerated, Kind, Purpose,
+    Task=case(Kind == 'SQL','DB 認証',Kind == '文書解析','監査の到着のみ',Category),
+    Outcome=case(Kind == 'SQL',iff(Auth =~ 'DBAS','Success','Failed'),Kind == '文書解析','',ResultType),
+    Code=iff(Kind in ('Foundry','Key Vault'),coalesce(toint(column_ifexists('httpStatusCode_d',real(null))),
+        toint(column_ifexists('httpStatusCode_s','')),toint(column_ifexists('httpStatus_d',real(null))),toint(ResultSignature)),int(null));
+let RegistryEvents = union isfuzzy=true ContainerRegistryLoginEvents, ContainerRegistryRepositoryEvents,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, Category:string, ResultType:string)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime and _ResourceId =~ Registry
+| where Category in ('ContainerRegistryLoginEvents','ContainerRegistryRepositoryEvents')
+| project TimeGenerated, Kind='ACR', Purpose='イメージ',
+    Task=iff(Category == 'ContainerRegistryLoginEvents','ログイン','リポジトリ操作'), Outcome=ResultType, Code=toint(ResultType);
+let BlobEvents = union isfuzzy=true StorageBlobLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, Category:string, StatusCode:string)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime and Category in ('StorageRead','StorageWrite','StorageDelete')
+| extend Account=replace_regex(tolower(_ResourceId), '/blobservices/default$', '')
+| where Account in (ArchiveIds) or Account in (Cert, Maintenance)
+| extend Role=substring(tostring(split(Account,'/')[-1]), strlen(Compact)+2, 1)
+| project TimeGenerated, Kind='Blob',
+    Purpose=case(Account == Cert,'証明書',Account == Maintenance,'維持管理資料',Role == 'p','基盤監査',
+        Role == 'l','言語監査',Role == 'a','音声監査',Role == 'c','画像監査',Role == 'w','検索・判定監査',
+        Role == 'd','文書解析監査','他の監査'),
+    Task=case(Category == 'StorageRead','読取',Category == 'StorageWrite','書込','削除'),
+    Outcome='', Code=toint(StatusCode);
+// 同じ用途・操作で結果が分かった記録だけを分母に使う。試行の失敗と未回復の失敗を区別する。
+let DependencyStatus = union ServiceEvents, RegistryEvents, BlobEvents
+| extend State=case(Code between (200 .. 299),'ok', Code between (400 .. 599),'error',
+    Outcome in~ ('success','succeeded'),'ok', Outcome in~ ('failed','failure','error','clienterror','servererror'),'error','unknown')
+| summarize Rows=count(), Good=countif(State == 'ok'), Bad=countif(State == 'error'),
+    KnownCodes=countif(Code between (100 .. 599)), Limited=countif(Code == 429),
+    Server=countif(Code between (500 .. 599)), LastSeen=max(TimeGenerated) by Kind, Purpose, Task
+| project ['分類']=Kind, ['用途']=Purpose, ['対象操作']=Task, ['記録']=Rows,
+    ['成功']=iff(Good+Bad > 0,Good,long(null)), ['失敗']=iff(Good+Bad > 0,Bad,long(null)),
+    ['結果不明']=Rows-Good-Bad, ['失敗率']=iff(Good+Bad > 0,100.0*Bad/(Good+Bad),real(null)),
+    ['コード判明']=KnownCodes, ['429']=iff(KnownCodes > 0,Limited,long(null)),
+    ['429率']=iff(KnownCodes > 0,100.0*Limited/KnownCodes,real(null)),
+    ['5xx']=iff(KnownCodes > 0,Server,long(null)), ['5xx率']=iff(KnownCodes > 0,100.0*Server/KnownCodes,real(null)),
+    ['最終記録']=LastSeen
+| order by ['失敗'] desc nulls last, ['分類'] asc, ['用途'] asc, ['対象操作'] asc;

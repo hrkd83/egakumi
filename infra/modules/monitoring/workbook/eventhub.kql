@@ -1,0 +1,42 @@
+// Metrics List の interval=FULL、aggregation=Total、次元の指定なし。
+// 分母は同じ名前空間・期間の管理操作を含む受信要求。成功・制限・エラーを合算しない。
+let HubResponse = parse_json(base64_decode_tostring('{HubTotals:base64}'));
+let HubValid = gettype(HubResponse.value) == 'array' and isnull(HubResponse.error);
+let Expected = datatable(MetricName:string, Label:string, Rank:int)[
+    'incomingrequests','受信要求',1,
+    'successfulrequests','成功',2,
+    'throttledrequests','制限',3,
+    'usererrors','利用側エラー',4,
+    'servererrors','サービス側エラー',5,
+    'quotaexceedederrors','クォータ超過',6];
+let Totals = materialize(Expected
+| join kind=leftouter (
+    print Metrics=HubResponse.value
+    | where HubValid
+    | mv-expand Metric=Metrics
+    | extend MetricName=tolower(tostring(Metric.name.value)), Series=Metric.timeseries[0]
+    | extend Raw=Series.data[0].total
+    | extend Value=tolong(Raw), Issue=case(
+        (isnotempty(tostring(Metric.errorCode)) and tostring(Metric.errorCode) !~ 'Success')
+            or isnotempty(tostring(Metric.errorMessage)), '取得エラー',
+        isnull(array_length(Metric.timeseries)) or array_length(Metric.timeseries) == 0, '系列なし',
+        array_length(Metric.timeseries) != 1 or array_length(Series.metadatavalues) > 0, '集計範囲を確認',
+        isnull(array_length(Series.data)) or array_length(Series.data) == 0, '測定値なし',
+        array_length(Series.data) != 1, '集計粒度を確認',
+        isnull(Raw), '測定値なし',
+        gettype(Raw) !in ('int','long','real','double') or isnull(tolong(Raw))
+            or todouble(Raw) < 0 or todouble(Raw) > 9007199254740991.0 or todouble(Raw) != tolong(Raw), '値が不正',
+        '')
+    | summarize Copies=count(), take_any(Value, Issue) by MetricName
+) on MetricName
+| extend Reason=case(not(HubValid), '応答を確認できず', isnull(Copies), '指標なし', Copies != 1, '指標の重複', Issue)
+| project Label, Rank, Reason, Hits=iff(isempty(Reason), Value, long(null)));
+let Denominator = toscalar(Totals | where Rank == 1 | project Hits);
+Totals
+| order by Rank asc
+| project ['項目']=Label, ['件数']=Hits, ['要求総数']=Denominator,
+    ['割合']=iff(Rank between (2 .. 5) and Denominator > 0 and Hits <= Denominator,
+        100.0 * Hits / Denominator, real(null)),
+    ['観測']=case(isnotempty(Reason), Reason, isnull(Denominator), '要求総数不明',
+        Rank == 6, '件数のみ', Hits > Denominator, '要求総数を超過・集計範囲を確認',
+        Denominator == 0, '要求なし', Rank == 1, '割合の分母', '受信要求に対する割合（%）');

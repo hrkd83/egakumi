@@ -351,6 +351,7 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         dedicated_modules = {
             "certificate-environment": ("certificate",),
             "broker-platform": ("broker",),
+            "pii-platform": ("pii",),
             "payload-environment": ("audit",),
             "payload-index-environment": ("audit-index",),
         }

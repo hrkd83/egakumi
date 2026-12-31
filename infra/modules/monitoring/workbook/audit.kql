@@ -1,0 +1,70 @@
+// 名前空間全体の要求は管理操作を含む。1回の送信で複数のメッセージを送れる。
+// SuccessfulRequests・制限・エラーの各メトリックは診断設定で転送できないため、ブックで直接取得する。
+let HubMetrics = union isfuzzy=true AzureMetrics,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, MetricName:string, Total:real)[])
+| where _ResourceId =~ HubId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| where MetricName in~ ('IncomingRequests', 'IncomingMessages') and isnotnull(Total)
+| project TimeGenerated, Kind=iff(MetricName =~ 'IncomingRequests', 'requests', 'messages'), Value=tolong(Total);
+// データ操作限定の1分集約。全要求とは対象が異なるため率に換算しない。
+let HubErrors = union isfuzzy=true AZMSDiagnosticErrorLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, OperationResult:string, ErrorCount:int)[])
+| where _ResourceId =~ HubId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| where isnotnull(ErrorCount)
+| project TimeGenerated, Kind=case(OperationResult =~ 'clienterror', 'client', OperationResult =~ 'serverbusy', 'busy',
+    OperationResult =~ 'quotaexceeded', 'quota', 'other'), Value=tolong(ErrorCount);
+let HubSummary = datatable(Kind:string, Label:string, Rank:int)[
+    'requests','受信要求（管理操作を含む）',1, 'messages','流入メッセージ',2,
+    'client','診断・クライアントエラー',3, 'busy','診断・サーバー混雑',4,
+    'quota','診断・クォータ超過',5, 'other','診断・その他のエラー',6]
+| join kind=leftouter (union HubMetrics, HubErrors
+    | summarize Hits=sum(Value), LastSeen=max(TimeGenerated) by Kind) on Kind
+| order by Rank asc
+| project ['項目']=Label, ['件数']=Hits, ['最終記録']=LastSeen,
+    ['観測']=case(isnotnull(Hits), '記録あり', Rank <= 2, 'メトリック未確認', '該当記録なし・収集状態を確認');
+let HubTrend = range Slot from bin(StartTime, Grain) to bin(EndTime - 1ms, Grain) step Grain
+| join kind=leftouter (HubMetrics
+    | summarize Requests=sumif(Value, Kind == 'requests'), Messages=sumif(Value, Kind == 'messages'),
+        R=countif(Kind == 'requests'), M=countif(Kind == 'messages') by Slot=bin(TimeGenerated, Grain)) on Slot
+| order by Slot asc
+| project ['時刻']=Slot, ['要求数']=iff(R > 0, Requests, long(null)), ['メッセージ数']=iff(M > 0, Messages, long(null));
+// 接続の中断・監査の異常・終端の受領は独立した記録。中断行だけで監査欠落としない。
+let AuditConsole = union isfuzzy=true ContainerAppConsoleLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, ContainerName:string, ContainerAppName:string, JobName:string, Log:string)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime;
+let RelayRecords = AuditConsole
+| where _ResourceId =~ RelayEnv and ContainerName =~ 'relay' and ContainerAppName =~ RelayApp
+| extend Kind=case(Log contains 'audit_response_accepted ', 'accepted',
+    Log contains 'responses_ws_interrupted ', 'interrupted', Log contains 'audit_loss ', 'loss', '')
+| where isnotempty(Kind)
+| project TimeGenerated, Kind, Value=iff(Kind == 'loss',
+    extract(@'audit_loss\s+\S+\s+(?:\S+\s+)?([0-9]+)(?:\s|$)', 1, Log, typeof(long)), long(null));
+let CaptureRecords = union isfuzzy=true AZMSArchiveLogs, (datatable(TimeGenerated:datetime, _ResourceId:string)[])
+| where _ResourceId =~ HubId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Kind='archive', Value=long(null);
+let IndexRecords = AuditConsole
+| where _ResourceId =~ IndexEnv and ContainerName =~ 'indexer'
+| where JobName =~ IndexJob or JobName startswith strcat(IndexJob, '-')
+| extend Rec=parse_json(Log)
+| extend Lag=tolong(Rec.primaryLagSeconds),
+    Failed=toint(Rec.auditIndexFailure) > 0,
+    DataError=toint(Rec.missingCaptureBlob) > 0 or toint(Rec.unreadableCaptureBlob) > 0 or toint(Rec.invalidAuditRecord) > 0
+| mv-expand Kind=pack_array(iff(Lag >= 0, 'lag', ''), iff(Failed, 'failed', ''), iff(DataError, 'error', '')) to typeof(string)
+| where isnotempty(Kind)
+| project TimeGenerated, Kind, Value=iff(Kind == 'lag', Lag, long(null));
+let AuditStatus = datatable(Kind:string, Label:string, Rank:int)[
+    'accepted','応答終端の受領',1, 'interrupted','Responses WS の推論中断',2,
+    'loss','監査中継の異常',3, 'archive','Capture の障害記録',4,
+    'lag','索引の最新遅延',5, 'failed','索引の実行失敗',6, 'error','索引のデータ異常',7]
+| join kind=leftouter (union RelayRecords, CaptureRecords, IndexRecords
+    | summarize Rows=count(), Records=sum(Value), Missing=countif(isnull(Value)), arg_max(TimeGenerated, Value) by Kind) on Kind
+| order by Rank asc
+| project ['段階']=Label, ['記録行数']=Rows, ['最終記録']=TimeGenerated,
+    ['観測']=case(
+        Kind == 'lag' and (isnull(Value) or TimeGenerated <= EndTime - 30m), '直近30分の遅延値を確認できず',
+        Kind == 'lag', strcat(Value, ' 秒', iff(Value > 1800, '・要確認', '')),
+        isnull(Rows), '該当記録なし',
+        Kind == 'accepted', 'Event Hubs 受領まで',
+        Kind == 'interrupted', '監査異常とは別に確認',
+        Kind == 'loss' and Missing > 0, '影響記録数に不明あり',
+        Kind == 'loss', strcat('影響記録数 ', Records, ' 件'),
+        '要確認');

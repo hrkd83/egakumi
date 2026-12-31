@@ -1,0 +1,96 @@
+// FW の記録単位で集計する。DNS はプロキシで観測できた問合せのみ。
+let PolicyEvents = union isfuzzy=true AZFWApplicationRule, AZFWNetworkRule,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, Type:string, Action:string)[])
+| where _ResourceId =~ FirewallId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Kind=iff(Type =~ 'AZFWApplicationRule', 'app', 'network'),
+    Outcome=case(Action =~ 'Allow', 'ok', Action in~ ('Deny','Drop'), 'error', 'unknown');
+let DnsEvents = union isfuzzy=true AZFWDnsQuery,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, ResponseCode:string, ErrorNumber:int)[])
+| where _ResourceId =~ FirewallId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Kind='dns', Outcome=case(ErrorNumber > 0, 'error',
+    ResponseCode in~ ('NOERROR','0'), 'ok', isnotempty(ResponseCode), 'error', 'unknown');
+// AZFWFqdnResolveFailure は診断設定のカテゴリ。内部の FQDN 解決失敗は失敗時のみ記録される。
+let FqdnErrors = union isfuzzy=true AZFWInternalFqdnResolutionFailure,
+    (datatable(TimeGenerated:datetime, _ResourceId:string)[])
+| where _ResourceId =~ FirewallId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Kind='fqdn', Outcome='error';
+let FirewallStatus = datatable(Kind:string, Label:string, Rank:int)[
+    'app','アプリケーション規則',1, 'network','ネットワーク規則',2,
+    'dns','DNS プロキシ応答',3, 'fqdn','FW 内部の FQDN 解決失敗',4]
+| join kind=leftouter (union PolicyEvents, DnsEvents, FqdnErrors
+    | summarize Rows=count(), Good=countif(Outcome == 'ok'), Bad=countif(Outcome == 'error'),
+        LastSeen=max(TimeGenerated) by Kind) on Kind
+| order by Rank asc
+| project ['観測元']=Label, ['記録']=Rows, ['許可・正常応答']=iff(Kind == 'fqdn', long(null), Good),
+    ['拒否・エラー']=Bad, ['結果不明']=Rows-Good-Bad,
+    ['拒否・エラー率']=iff(Kind != 'fqdn' and Good+Bad > 0, 100.0*Bad/(Good+Bad), real(null)),
+    ['最終記録']=LastSeen, ['観測']=case(isnull(Rows),'記録なし・収集を確認',Kind == 'fqdn','失敗の記録のみ','記録あり');
+let WorkerGroup = (suffix:string) {
+    toscalar(print Groups=GroupIds | mv-expand Id=Groups to typeof(string)
+        | where Id endswith suffix | project Id | take 1)
+};
+let WorkerStem = extract('/resourcegroups/rg-(.+)-svc$', 1, WorkerGroup('-svc'));
+let ManagementVm = strcat(WorkerGroup('-maint'), '/providers/microsoft.compute/virtualmachines/vm-', WorkerStem, '-management');
+let WorkerEnv = strcat(WorkerGroup('-svc'), '/providers/microsoft.app/managedenvironments/cae-', WorkerStem, '-');
+// runtime.bicep と同じ31文字のジョブ名制約。実行名には接尾辞が付く。
+let WorkerName = (roleName:string) {
+    let full=strcat('caj-',WorkerStem,'-ca-',roleName);
+    iff(strlen(full) <= 31, full, strcat('caj-',WorkerStem,'-',roleName))
+};
+let JobMatch = (raw:string, job:string) { raw =~ job or raw startswith strcat(job,'-') };
+let VmEvents = union isfuzzy=true Heartbeat, (datatable(TimeGenerated:datetime, _ResourceId:string)[])
+| where _ResourceId =~ ManagementVm and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Kind='vm', Result='受信';
+let CertificateEvents = union isfuzzy=true ContainerAppConsoleLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, ContainerName:string, JobName:string, Log:string)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime
+| where (_ResourceId =~ strcat(WorkerEnv,'certificate') and ContainerName =~ 'certificate-worker')
+     or (_ResourceId =~ strcat(WorkerEnv,'firewall-ca') and ContainerName =~ 'worker')
+| extend Kind=case(ContainerName =~ 'certificate-worker', iff(JobMatch(JobName,strcat('caj-',WorkerStem,'-tls')), 'tls', ''),
+    JobMatch(JobName,WorkerName('scheduler')), 'check', JobMatch(JobName,WorkerName('issuer')), 'issue',
+    JobMatch(JobName,WorkerName('applier')), 'apply', '')
+| where isnotempty(Kind)
+| extend Rec=parse_json(Log)
+| extend Check=tostring(Rec.renewalCheck), Issued=tobool(Rec.candidateIssued), Applied=tostring(Rec.status)
+| extend Result=case(
+    Log startswith 'certificate-job-failed' or Log startswith 'certificate-job-service-error:' or Log startswith 'Firewall CA execution failed.', '失敗',
+    Log startswith 'Firewall CA state is busy.', '次回再確認',
+    Kind == 'tls' and Log == 'certificate-job:succeeded', '実行成功',
+    Kind == 'check' and Check in ('renewal-requested','renewal-queued'), '更新要求',
+    Kind == 'check' and Check == 'renewal-in-progress', '更新中',
+    Kind == 'check' and Check == 'not-due', '更新時期前',
+    Kind == 'issue' and isnotnull(Issued), iff(Issued, '候補発行', '発行なし'),
+    Kind == 'apply' and Applied == 'restored', '切り戻し',
+    Kind == 'apply' and Applied in ('rotated','root-completed'), '適用',
+    Kind == 'apply' and Applied == 'idle', '適用なし',
+    Kind == 'apply' and isnotempty(Applied), 'その他の状態', '')
+| where isnotempty(Result)
+| project TimeGenerated, Kind, Result;
+let WorkerStatus = datatable(Kind:string, Label:string, Rank:int)[
+    'vm','管理 VM · Heartbeat',1, 'tls','公開 TLS · 確認・更新',2, 'check','Firewall CA · 日次確認',3,
+    'issue','Firewall CA · 発行',4, 'apply','Firewall CA · 適用',5]
+| join kind=leftouter (union VmEvents, CertificateEvents
+    | summarize Rows=count(), Errors=countif(Result in ('失敗','切り戻し')),
+        LastChange=maxif(TimeGenerated, Result in ('更新要求','候補発行','適用','切り戻し')),
+        arg_max(TimeGenerated, Result) by Kind) on Kind
+| order by Rank asc
+| project ['対象']=Label, ['結果記録']=Rows, ['最新結果']=iff(isnull(Rows),'期間内の結果未確認',Result),
+    ['失敗・切り戻し行']=iff(Kind == 'vm',long(null),Errors), ['最終記録']=TimeGenerated,
+    ['期間末までの分']=datetime_diff('minute',EndTime,TimeGenerated), ['最終要求・発行・適用等']=LastChange;
+// monitoring-bindings.bicep の取り込み量判定と同じ10表、同じ10進 GB。期間はブックの選択値。
+let AppRecords = union isfuzzy=true AppRequests, AppDependencies, AppExceptions, AppTraces, AppEvents, AppMetrics,
+    AppPageViews, AppBrowserTimings, AppAvailabilityResults, AppGenAIContent,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, Type:string, _IsBillable:string, _BilledSize:real)[])
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime and _ResourceId =~ AppInsightsId
+| project TimeGenerated, Kind=Type, Billable=_IsBillable =~ 'true', Bytes=_BilledSize;
+let InsightsStatus = datatable(Kind:string)[
+    'AppRequests','AppDependencies','AppExceptions','AppTraces','AppEvents','AppMetrics',
+    'AppPageViews','AppBrowserTimings','AppAvailabilityResults','AppGenAIContent','全体']
+| join kind=leftouter (AppRecords
+    | mv-expand Series=pack_array(Kind,'全体') to typeof(string)
+    | summarize Rows=count(), Charged=countif(Billable), SizeGB=sumif(Bytes, Billable) / 1e9,
+        LastSeen=max(TimeGenerated) by Kind=Series) on Kind
+| order by SizeGB desc nulls last, Kind asc
+| project ['対象']=Kind, ['記録']=Rows, ['課金対象行']=Charged, ['課金対象GB']=SizeGB,
+    ['最終記録']=LastSeen, ['期間末までの分']=datetime_diff('minute',EndTime,LastSeen),
+    ['観測']=iff(isnull(Rows),'記録なし・使用状況と収集を確認','記録あり');

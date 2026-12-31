@@ -1,0 +1,8 @@
+Perf
+| where TimeGenerated >= StartTime and TimeGenerated < EndTime
+| where _ResourceId =~ VmId
+| where (ObjectName =~ 'LogicalDisk' and InstanceName =~ '_Total' and CounterName =~ '% Free Space')
+     or (ObjectName =~ 'Memory' and CounterName =~ 'Available MBytes')
+| summarize ['ディスク空き率']=minif(CounterValue, CounterName =~ '% Free Space'),
+    ['空きメモリMB']=minif(CounterValue, CounterName =~ 'Available MBytes') by ['時刻']=bin(TimeGenerated, Grain)
+| order by ['時刻'] asc
