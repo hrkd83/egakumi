@@ -1,9 +1,9 @@
 {
   "summary": [
-    {"title": "異常ホスト ｜ ピーク", "source": "gateway", "metric": "UnhealthyHostCount", "aggregation": "Average", "unit": "short", "guide": "App Gateway の区間平均の最大。0 を超えたらプローブ、TLS と転送先を確認。", "calc": "max", "steps": [{"value": 0.001, "color": "red"}]},
-    {"title": "Firewall ｜ 最低正常性", "source": "firewall", "metric": "FirewallHealth", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最小。100% 未満ならサービス正常性と SNAT を確認。", "calc": "min", "low": "red", "steps": [{"value": 90, "color": "orange"},{"value": 100, "color": "green"}]},
-    {"title": "SNAT ｜ 最大使用率", "source": "firewall", "metric": "SNATPortUtilization", "aggregation": "Maximum", "unit": "percent", "guide": "80% 以上が続く場合は外向き接続やリトライの集中を調査。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]},
-    {"title": "APIM ｜ ピーク容量", "source": "apim", "metric": "Capacity", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最大。Premium の警告条件は 15 分平均 80% 超。Developer は参考値。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]}
+    {"title": "異常ホスト最大", "source": "gateway", "metric": "UnhealthyHostCount", "aggregation": "Average", "unit": "short", "guide": "App Gateway の区間平均の最大。0 を超えたらプローブ、TLS と転送先を確認。", "calc": "max", "steps": [{"value": 0.001, "color": "red"}]},
+    {"title": "FW正常性 最低", "source": "firewall", "metric": "FirewallHealth", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最小。100% 未満ならサービス正常性と SNAT を確認。", "calc": "min", "low": "red", "steps": [{"value": 90, "color": "orange"},{"value": 100, "color": "green"}]},
+    {"title": "SNAT 最大", "source": "firewall", "metric": "SNATPortUtilization", "aggregation": "Maximum", "unit": "percent", "guide": "80% 以上が続く場合は外向き接続やリトライの集中を調査。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]},
+    {"title": "APIM 容量最大", "source": "apim", "metric": "Capacity", "aggregation": "Average", "unit": "percent", "guide": "区間平均の最大。Premium の警告条件は 15 分平均 80% 超。Developer は参考値。", "calc": "max", "steps": [{"value": 80, "color": "orange"},{"value": 95, "color": "red"}]}
   ],
   "sections": [
     {
@@ -59,8 +59,8 @@
       "title": "保存と索引　｜　Cosmos DB・Storage・Event Hubs", "y": 41, "collapsed": true,
       "charts": [
         {"title": "Cosmos DB ｜ 消費 RU", "source": "cosmos", "metric": "TotalRequestUnits", "aggregation": "Total", "unit": "short", "guide": "消費量の増加とスロットリングを照合。"},
-        {"title": "Cosmos DB ｜ データ量", "source": "cosmos", "metric": "DataUsageV2", "aggregation": "Maximum", "unit": "bytes", "guide": "5 分間隔で収集。保持と増加傾向を確認。"},
-        {"title": "Storage ｜ 使用容量", "source": "storage", "metric": "UsedCapacity", "aggregation": "Average", "unit": "bytes", "guide": "アカウント単位の容量。急増したら保持期間と書き込み量を確認。"},
+        {"title": "Cosmos DB ｜ データ量", "source": "cosmos", "metric": "DataUsageV2", "timeGrain": "PT5M", "aggregation": "Maximum", "unit": "bytes", "guide": "5 分間隔で収集。保持と増加傾向を確認。"},
+        {"title": "Storage ｜ 使用容量", "source": "storage", "metric": "UsedCapacity", "timeGrain": "PT1H", "aggregation": "Average", "unit": "bytes", "guide": "1 時間ごとの使用容量。短い表示期間では欠測することがあります。急増したら保持期間と書き込み量を確認。"},
         {"title": "Storage ｜ 可用性", "source": "storage", "metric": "Availability", "aggregation": "Average", "unit": "percent", "guide": "低下時は要求の失敗とアクセス制御を確認。"},
         {"title": "Event Hubs ｜ 保存待ち", "source": "hub", "metric": "CaptureBacklog", "aggregation": "Maximum", "unit": "bytes", "guide": "保存待ちが解消しなければ Capture と保存先を確認。"},
         {"title": "Event Hubs ｜ 接続数", "source": "hub", "metric": "ActiveConnections", "aggregation": "Maximum", "unit": "short", "guide": "増減を中継のレプリカ数と照合。"}
