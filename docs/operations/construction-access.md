@@ -50,6 +50,8 @@ python -I -B scripts/operations/construction_access.py status --config "$env:DEP
 
 複数のサービスが必要な場合は、例えば `--service sql --service foundry-language` のように対象をすべて列挙します。構築中に対象を変更する場合は、一旦 `close` で回収します。SQLが既に承認済みのPrivate Endpointで使える場合は、SQLの許可を省略できます。
 
+Storageの空のIPv6規則は許可なしとして扱います。監査Blobに同一テナント・サブスクリプションのMicrosoft Defender for Storageのスキャナー用例外が1件ある場合は、既存の例外を維持して変更後に照合します。構築用の操作で例外を追加することはありません。維持管理用Blobにはこの例外を認めません。
+
 ### SQLの送信元を確認する仕組み
 
 標準の新規構築が対象です。SQLはEntra専用認証、指定のDBAグループ、TLS、Proxy接続を維持します。既存のサーバーファイアウォール規則や仮想ネットワーク規則がある場合は許可を追加しません。既設環境の転用時は、公開を有効にする前に、DB単位の許可がないことも非公開経路で確認してください。

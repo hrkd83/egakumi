@@ -1,5 +1,6 @@
 """初期構築で選んだ Foundry・監査・維持管理 Storage に承認済み IPv4 を一時許可する。"""
 from ipaddress import IPv4Network
+import re
 import time
 
 from ..arm_response import require_success
@@ -110,14 +111,31 @@ def _matches(rules, service, addresses):
     return not remaining
 
 
-def _state(account, service, addresses):
+def _resource_rules_ok(config, service, rules):
+    """既存の監査用 Defender for Storage の例外だけを維持する。例外を新たに作成しない。"""
+    if rules in (None, []):
+        return True
+    if service != _AUDIT or not isinstance(rules, list) or len(rules) != 1:
+        return False
+    rule = rules[0]
+    prefix = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Security/dataScanners/"
+    return (isinstance(rule, dict) and set(rule) == {"tenantId", "resourceId"}
+            and isinstance(rule["tenantId"], str) and rule["tenantId"].casefold() == config["tenantId"].casefold()
+            and isinstance(rule["resourceId"], str)
+            and re.fullmatch(re.escape(prefix) + r"[a-z0-9][a-z0-9_-]*", rule["resourceId"], re.I | re.ASCII) is not None)
+
+
+def _state(config, account, service, addresses):
     props = account["properties"]
     acl = props.get("networkAcls")
     audit = service == _AUDIT
     bypass = "AzureServices" if audit else "None"
+    fields = {"defaultAction", "bypass", "ipRules", "virtualNetworkRules", "resourceAccessRules"}
+    if service in (_AUDIT, MAINTENANCE):
+        fields.add("ipv6Rules")
     if (not isinstance(acl, dict) or acl.get("defaultAction") != "Deny" or acl.get("bypass") != bypass
-            or acl.get("virtualNetworkRules") not in (None, []) or acl.get("resourceAccessRules") not in (None, [])
-            or set(acl) - {"defaultAction", "bypass", "ipRules", "virtualNetworkRules", "resourceAccessRules"}):
+            or acl.get("virtualNetworkRules") not in (None, []) or acl.get("ipv6Rules", []) != []
+            or not _resource_rules_ok(config, service, acl.get("resourceAccessRules")) or set(acl) - fields):
         raise ValueError("Check unexpected network access settings before changing construction access")
     access = props.get("publicNetworkAccess")
     rules = acl.get("ipRules")
@@ -132,13 +150,13 @@ def _state(account, service, addresses):
 def inspect_service(config, transport, service, ip):
     """閉鎖状態または承認済み IP・CIDR を展開した規則と完全に一致する状態だけを受け入れる。"""
     addresses = None if ip is None else _addresses(ip, (service,))
-    return _state(_read(config, transport, service), service, addresses)
+    return _state(config, _read(config, transport, service), service, addresses)
 
 
 def _change(config, transport, service, ip, expected):
     addresses = _addresses(ip, (service,))
     account = _read(config, transport, service)
-    if _state(account, service, addresses) == expected:
+    if _state(config, account, service, addresses) == expected:
         return
     opening = expected == "open"
     audit = service == _AUDIT
@@ -146,6 +164,9 @@ def _change(config, transport, service, ip, expected):
     rules = [{"value": value, **action} for value in addresses] if opening else []
     acl = {"defaultAction": "Deny", "bypass": "AzureServices" if audit else "None",
            "virtualNetworkRules": [], "ipRules": rules}
+    resource_rules = account["properties"]["networkAcls"].get("resourceAccessRules")
+    if resource_rules:
+        acl["resourceAccessRules"] = resource_rules
     properties = {"networkAcls": acl}
     if not audit:
         properties["publicNetworkAccess"] = "Enabled" if opening else "Disabled"
@@ -161,7 +182,9 @@ def _change(config, transport, service, ip, expected):
         current = _read(config, transport, service, pending=True)
         status = current["properties"].get("provisioningState")
         if status == "Succeeded":
-            if _state(current, service, addresses) == expected:
+            if (current["properties"]["networkAcls"].get("resourceAccessRules") or []) != (resource_rules or []):
+                raise ValueError("Storage resource access rules changed during the construction update")
+            if _state(config, current, service, addresses) == expected:
                 return
         elif status not in ("Accepted", "Creating", "Updating", "ResolvingDNS"):
             break
