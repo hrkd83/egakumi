@@ -60,6 +60,7 @@ class SplitCliTests(unittest.TestCase):
         self.options["monitoring"]["auditImmutabilityMode"] = "Locked"
         self.parameters = json.loads((CORE / "params/dev.example.json").read_text())
         self.parameters.pop("capacity")
+        self.parameters.pop("constructionAccess")
         self.parameters["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.1/32"])
         self.parameters["network"]["subnetPrefixes"].pop("bastion", None)
         bind_credential_fixture_id(self.parameters)

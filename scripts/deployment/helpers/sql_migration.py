@@ -1,7 +1,7 @@
 """配備時だけ対象DBのスキーマIDを有効にし、DBA本人の接続で回収する。"""
 
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import ipaddress
 import json
 import re
@@ -36,6 +36,7 @@ class Migration:
     job_id: str
     environment_id: str
     identity: dict
+    construction: bool = False
 
     @property
     def database_id(self):
@@ -72,14 +73,33 @@ def target(config, component, transport, identity=None):
                          f'sql-{stem}.database.windows.net', f'sqldb-{stem}-{alias}',
                          group + f'/providers/Microsoft.App/jobs/caj-{stem}-{job}',
                          group + f'/providers/Microsoft.App/managedEnvironments/cae-{stem}{environment}', identity)
-    sql_foundation.verify_database(config, selected.server_id, selected.server_host,
-                                   selected.database_id, transport, checked)
-    return selected
+    construction = sql_foundation.verify_database(config, selected.server_id, selected.server_host,
+                                                  selected.database_id, transport, checked)
+    return replace(selected, construction=construction is True)
+
+
+class NetworkDenied(ValueError):
+    """指定したSQLへの暗号化接続で確認できたネットワーク拒否。生のODBC応答は保持しない。"""
+
+    def __init__(self, code, address=None):
+        super().__init__('Azure SQL rejected the selected network path')
+        self.code = code
+        self.address = address
+
+
+def _network_error(error):
+    message = str(error)
+    if '(47073)' in message:
+        return NetworkDenied(47073)
+    matches = set(re.findall(r"Client with IP address '([0-9.]+)' is not allowed", message))
+    if '(40615)' in message and len(matches) == 1:
+        return NetworkDenied(40615, matches.pop())
+    return ValueError('SQL DBA connection failed. Check TCP 1433, DNS, TLS and Entra sign-in')
 
 
 @contextmanager
 def dba_connection(config, selected):
-    """承認済みの私設経路から、同じ端末のDBA本人のトークンだけを利用する。"""
+    """通常は非公開経路。構築時も固定のSQLホストとDBA本人の認証を使う。"""
     from ..lifecycle import run
 
     try:
@@ -88,7 +108,16 @@ def dba_connection(config, selected):
         raise ValueError('Install pyodbc and Microsoft ODBC Driver 18 on the approved SQL DBA host') from None
     try:
         addresses = socket.getaddrinfo(selected.server_host, 1433, type=socket.SOCK_STREAM)
-        if not addresses or any(not ipaddress.ip_address(row[4][0]).is_private for row in addresses):
+        if selected.construction:
+            from .construction_sql import public_ipv4, server_id
+            if (selected.server_id != server_id(config)
+                    or selected.server_host != 'sql-' + config['resourceStem'] + '.database.windows.net'
+                    or selected.database not in {'sqldb-' + config['resourceStem'] + '-' + alias
+                                                 for alias in ('credentials', 'portal')} or not addresses):
+                raise ValueError('Check the selected construction SQL target')
+            for row in addresses:
+                public_ipv4(row[4][0])
+        elif not addresses or any(not ipaddress.ip_address(row[4][0]).is_private for row in addresses):
             raise ValueError('The selected SQL hostname must resolve through the approved private path')
         account = run(['az', 'account', 'show', '--subscription', config['subscriptionId'], '-o', 'json'])
         if (account.get('environmentName') != 'AzureCloud'
@@ -104,15 +133,18 @@ def dba_connection(config, selected):
         pyodbc.pooling = False
         encoded = token.encode('utf-16-le')
         attributes = {SQL_TOKEN_ATTRIBUTE: struct.pack('<I', len(encoded)) + encoded}
-        connection = pyodbc.connect(
-            f'Driver={{{SQL_DRIVER}}};Server=tcp:{selected.server_host},1433;Database={selected.database};'
-            'Encrypt=yes;TrustServerCertificate=no;ConnectRetryCount=0;',
-            attrs_before=attributes, autocommit=True, timeout=15)
+        try:
+            connection = pyodbc.connect(
+                f'Driver={{{SQL_DRIVER}}};Server=tcp:{selected.server_host},1433;Database={selected.database};'
+                'Encrypt=yes;TrustServerCertificate=no;ConnectRetryCount=0;',
+                attrs_before=attributes, autocommit=True, timeout=15)
+        except pyodbc.Error as error:
+            raise _network_error(error) from None
         with closing(connection):
             connection.timeout = 40
             yield connection
     except (pyodbc.Error, socket.gaierror):
-        raise ValueError('SQL DBA connection or operation failed on the approved private path') from None
+        raise ValueError('SQL DBA connection or operation failed on the approved path') from None
 
 
 @contextmanager

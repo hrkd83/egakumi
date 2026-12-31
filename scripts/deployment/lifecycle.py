@@ -1457,6 +1457,10 @@ def _preprovision(config: dict) -> None:
     # 第1段階: ローカルで失敗を検出する。ファイルや依存関係の不足で
     # 有料リソースを作ってから停止することを避ける。
     _assert_current_apim_instance(config)
+    # SQL の規則は公開停止後には削除できないため、切替の途中で Bicep を適用しない。
+    from .helpers.construction_sql import read_record
+    if read_record(local_paths(config, ROOT), config)["status"] not in ("new", "closed", "finalized"):
+        raise DeploymentError("Close temporary construction access before running azd up")
     _read_application_infrastructure_checkpoint(config, deploying=True)
     state = _read_core_checkpoint(config, deploying=True) or {}
     same_environment = all(state.get(key) == config[key] for key in ("subscriptionId", "tenantId", "resourceStem"))

@@ -449,7 +449,7 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
     allowed_bindings = {('ips', key) for key in ('firewallPublic', 'appGatewayPublic', 'apim', 'portal', 'broker', 'relay', 'pii', 'management')}
     allowed_bindings.update(('ipSets', key) for key in
                             ('foundry', 'piiLanguage', 'piiCreative', 'piiReceipts', 'keyVault', 'apimKeyVault', 'registry', 'sql', 'auditPlatformBlob', 'auditFoundryBlob',
-                             'certificateVault', 'certificateBlob', 'auditEventHub'))
+                             'certificateVault', 'certificateBlob', 'auditEventHub', 'maintenanceBlob'))
     allowed_bindings |= CA_VAULT_BINDINGS
     if (_required_bindings is not None and (not isinstance(_required_bindings, frozenset)
                                            or not _required_bindings <= allowed_bindings)):
@@ -621,6 +621,8 @@ def read_fixed_nsg_bindings(config, transport, *, permit_unassociated_portal=Fal
                          ['vault'], 'Microsoft.KeyVault/vaults', '2024-11-01'),
         'registry': shared_targets['registry'],
         'sql': ('sql', service_prefix+'Microsoft.Sql/servers/sql-'+stem, ['sqlServer'], 'Microsoft.Sql/servers', '2023-08-01'),
+        'maintenanceBlob': ('ops', groups['maint'] + '/providers/Microsoft.Storage/storageAccounts/st'
+                            + stem.replace('-', '') + 'ops', ['blob'], 'Microsoft.Storage/storageAccounts', '2025-01-01'),
         'piiReceipts': ('pii-receipts', service_prefix + 'Microsoft.DocumentDB/databaseAccounts/' + receipt_account_name(stem),
                         ['Sql'], 'Microsoft.DocumentDB/databaseAccounts', '2024-11-15'),
     }
@@ -683,7 +685,7 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
                 or key == 'foundryCreative' and required('ipSets', 'piiCreative')):
             continue
         pe_id = nw + 'privateEndpoints/pep-' + stem + '-' + suffix
-        pending_other = key in archive_locations or key in ('auditPlatformBlob', 'certificateVault',
+        pending_other = key in archive_locations or key in ('auditPlatformBlob', 'maintenanceBlob', 'certificateVault',
                                                              'certificateBlob', 'auditEventHub', 'piiReceipts')
         pe = _read(config, transport, pe_id, 'Microsoft.Network/privateEndpoints',
                    required=not (permit_pending_bindings and pending_other))
@@ -692,6 +694,16 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
             continue
         target = _read(config, transport, target_id, kind, api=api, state=False,
                         location=ai_account_location(config, key) if is_ai_account else archive_locations.get(key))
+        if key == 'maintenanceBlob':
+            props = target['properties']
+            acl = props.get('networkAcls')
+            if (target.get('kind') != 'StorageV2' or target['tags'].get('module') != 'maint'
+                    or props.get('publicNetworkAccess') != 'Disabled' or props.get('allowSharedKeyAccess') is not False
+                    or props.get('allowBlobPublicAccess') is not False or props.get('supportsHttpsTrafficOnly') is not True
+                    or props.get('minimumTlsVersion') != 'TLS1_2' or not isinstance(acl, dict)
+                    or acl.get('bypass') != 'None' or acl.get('defaultAction') != 'Deny'
+                    or any(acl.get(field) not in (None, []) for field in ('ipRules', 'virtualNetworkRules', 'resourceAccessRules'))):
+                raise FixedNsgError('Maintenance Blob storage must require Private Link, HTTPS and Entra authentication')
         if key == DOCUMENT_ACCOUNT_KEY and (target.get('kind') != 'FormRecognizer'
                 or target['properties'].get('publicNetworkAccess') != 'Disabled'
                 or target['properties'].get('disableLocalAuth') is not True):

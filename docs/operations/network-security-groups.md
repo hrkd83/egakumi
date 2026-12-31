@@ -122,6 +122,7 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 239 | `allow-relay-index-acr-https-ingress` | 監査中継・索引用ACAのサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ACR` |
 | 240 | `allow-broker-apim-key-vault-https-ingress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
 | 241 | `allow-broker-pii-https-ingress` | BrokerサブネットCIDR | Language と PII 検査記録用 Cosmos DB の PE 全IP /32 | TCP／443 | `N-PEP-BROKER-PII-HTTPS` |
+| 246 | `allow-management-maintenance-blob-https-ingress` | 管理VM private IP /32 | 維持管理資料専用StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-MAINTENANCE-BLOB-HTTPS` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `B-PE-14` |
 
 ### Outbound
@@ -148,6 +149,7 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 224 | `allow-sql-1433-egress` | 管理VM private IP /32 | 共有SQL PE全IP /32 | TCP／1433 | `N-MGMT-OUT-SQL` |
 | 227 | `allow-audit-platform-blob-https-egress` | 管理VM private IP /32 | 基盤監査Storage（`collectPlatform`）のBlob PE全IP /32 | TCP／443 | `N-MGMT-OUT-AUDIT-PLATFORM-BLOB-HTTPS` |
 | 228 | `allow-audit-foundry-blob-https-egress` | 管理VM private IP /32 | Document IntelligenceとFoundry各用途の構成対象監査StorageのBlob PE全IP /32 | TCP／443 | `N-MGMT-OUT-AUDIT-FOUNDRY-BLOB-HTTPS` |
+| 229 | `allow-maintenance-blob-https-egress` | 管理VM private IP /32 | 維持管理資料専用StorageのBlob PE全IP /32 | TCP／443 | `N-MGMT-OUT-MAINTENANCE-BLOB-HTTPS` |
 | 320 | `allow-azure-resource-manager-egress` | 管理VMサブネットCIDR | `AzureResourceManager`タグ | TCP／443 | `B-MGMT-06` |
 | 321 | `allow-entra-egress` | 管理VMサブネットCIDR | `AzureActiveDirectory`タグ | TCP／443 | `B-MGMT-07` |
 | 322 | `allow-monitor-egress` | 管理VMサブネットCIDR | `AzureMonitor`タグ | TCP／443 | `B-MGMT-08` |

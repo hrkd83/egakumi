@@ -87,6 +87,20 @@ class DiagnosticPreservationTests(unittest.TestCase):
             self.assertEqual(settings[key]["ownerId"], target)
             self.assertEqual(settings[key]["id"], target + "/providers/Microsoft.Insights/diagnosticSettings/gateway-audit")
 
+    def test_maintenance_blob_operations_are_recorded_in_the_platform_archive_and_workspace(self):
+        settings = diagnostics.canonical_settings(self.config, "core")
+        blob = settings["maintenance-blob-logs"]
+        account = (f"/subscriptions/{self.config['subscriptionId']}/resourceGroups/{self.config['resourceGroupNames']['maint']}"
+                   f"/providers/Microsoft.Storage/storageAccounts/st{self.config['resourceStem'].replace('-', '')}ops")
+        self.assertEqual(blob["ownerId"], account)
+        self.assertEqual(blob["parentId"], account + "/blobServices/default")
+        self.assertEqual(blob["properties"]["workspaceId"], self.workspace)
+        self.assertEqual(blob["properties"]["storageAccountId"], settings["blob-collectPlatform"]["ownerId"])
+        self.assertEqual(blob["properties"]["logAnalyticsDestinationType"], "Dedicated")
+        self.assertEqual({log["category"] for log in blob["properties"]["logs"] if log["enabled"]},
+                         {"StorageRead", "StorageWrite", "StorageDelete"})
+        self.assertNotIn("maintenance-blob-logs", diagnostics.canonical_settings(self.config, "monitoring"))
+
     def test_foundry_diagnostics_follow_their_dedicated_audit_collector(self):
         self.config.update(location="japaneast", documentIntelligenceLocation="eastus2")
         self.config["foundryLocations"].update(foundryLanguage="japaneast", foundryCreative="japaneast",

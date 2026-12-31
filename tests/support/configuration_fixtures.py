@@ -45,6 +45,7 @@ def profile_options(profile="dev", repository=CORE):
 def public_parameters(profile="dev"):
     """公開paramsの構造を保ち、置き換え必須の欄だけへ合成値を入れる。"""
     parameters = json.loads((CORE / "params" / f"{profile}.example.json").read_text(encoding="utf-8"))
+    parameters.pop("constructionAccess")  # 文書用の送信元を外し、自動検出を選ぶ。
     parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
     parameters["tenantId"] = "99999999-9999-4999-8999-999999999999"
     parameters["services"]["apimInstanceId"] = "abc123"
@@ -72,6 +73,7 @@ def public_fixture(profile="dev"):
 def fixture():
     """設定試験で使う最小の独立した設定を作る。呼出元が変更しても公開サンプルは書き換えない。"""
     value = configuration.load_configuration_source(CORE / "params/dev.example.json")
+    value.pop("constructionAccess")
     # 汎用テストではプロファイルとは別の、固定された合成アドレスと名前を使います。
     reference = json.loads((CORE / "params/prod.example.json").read_text(encoding="utf-8"))
     value.pop("capacityProfile")

@@ -712,6 +712,17 @@
             "443"
           ]
         },
+        "allow-management-maintenance-blob-https-ingress": {
+          "designRecordId": "N-PEP-IN-MGMT-MAINTENANCE-BLOB-HTTPS",
+          "direction": "Inbound",
+          "priority": 246,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": ["ip:management"],
+          "destination": ["ips:maintenanceBlob"],
+          "destinationPorts": ["443"]
+        },
         "allow-inspection-https-ingress": {
           "designRecordId": "N-PEP-IN-FIREWALL-CA-HTTPS",
           "direction": "Inbound",
@@ -873,6 +884,17 @@
           "destinationPorts": [
             "443"
           ]
+        },
+        "allow-maintenance-blob-https-egress": {
+          "designRecordId": "N-MGMT-OUT-MAINTENANCE-BLOB-HTTPS",
+          "direction": "Outbound",
+          "priority": 229,
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePort": "*",
+          "source": ["ip:management"],
+          "destination": ["ips:maintenanceBlob"],
+          "destinationPorts": ["443"]
         },
         "allow-audit-platform-blob-https-egress": {
           "designRecordId": "N-MGMT-OUT-AUDIT-PLATFORM-BLOB-HTTPS",

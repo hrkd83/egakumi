@@ -69,7 +69,7 @@ class NsgRulePriorityTests(unittest.TestCase):
         sets = {k: [prefix+'.1.'+str(i), prefix+'.1.'+str(i+1)] for k, i in
                 (('foundry', 4), ('keyVault', 6), ('registry', 8), ('sql', 10),
                  ('auditPlatformBlob', 12), ('auditFoundryBlob', 14), ('apimKeyVault', 16),
-                 ('piiLanguage', 4), ('piiReceipts', 18))}
+                 ('piiLanguage', 4), ('piiReceipts', 18), ('maintenanceBlob', 20))}
         if not multiple: sets = {k: v[:1] for k, v in sets.items()}
         ips = {'apim': prefix+'.2.68', 'portal': prefix+'.2.196', 'management': prefix+'.2.132', 'broker': prefix+'.3.4',
                'firewallPublic': '192.0.2.10', 'appGatewayPublic': '198.51.100.10'}
@@ -82,6 +82,7 @@ class NsgRulePriorityTests(unittest.TestCase):
                 'apimKeyVaultPrivateIps': sets['apimKeyVault'],
                 'auditPlatformBlobPrivateIps': sets['auditPlatformBlob'],
                 'auditFoundryBlobPrivateIps': sets['auditFoundryBlob'],
+                'maintenanceBlobPrivateIps': sets['maintenanceBlob'],
                 'managementPrivateIp': ips['management'], 'firewallPublicIpAddress': ips['firewallPublic'],
                 'appGatewayPublicIpAddress': ips['appGatewayPublic'], 'apimPrivateIp': ips['apim'],
                 'staticIp': ips['portal'], 'portalPrefix': subnets['portal'],

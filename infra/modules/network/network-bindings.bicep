@@ -47,6 +47,9 @@ param auditPlatformBlobPrivateIps array
 @minLength(1)
 @description('基盤側以外の Foundry 監査 Blob PE に割り当てられた全 NIC 実 IP。')
 param auditFoundryBlobPrivateIps array
+@minLength(1)
+@description('維持管理資料専用 Blob PE の全 NIC 実 IP。管理 VM からだけ接続します。')
+param maintenanceBlobPrivateIps array
 param auditPrivateIp string = ''
 param eventHubPrivateIps array = []
 @minLength(1)
@@ -74,6 +77,7 @@ var auditEnabled = contains(subnetPrefixes, 'relay')
 var nsgKeys = concat(['agw', 'apim', 'pep', 'management', 'portal', 'broker'], auditEnabled ? ['relay', 'index'] : [])
 var eventHubAddresses = map(eventHubPrivateIps, ip => '${ip}/32')
 var auditArchiveAddresses = map(auditPlatformBlobPrivateIps, ip => '${ip}/32')
+var maintenanceBlobAddresses = map(maintenanceBlobPrivateIps, ip => '${ip}/32')
 
 resource firewallPolicy 'Microsoft.Network/firewallPolicies@2025-01-01' existing = {
   name: firewallPolicyName
@@ -132,6 +136,7 @@ var rulesByNsg = [
     allowRule('allow-management-foundry-https-ingress', nsgPriorities.groups.pep.rules['allow-management-foundry-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-management-audit-platform-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-management-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditPlatformBlobPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-management-audit-foundry-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-management-audit-foundry-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
+    allowRule('allow-management-maintenance-blob-https-ingress', nsgPriorities.groups.pep.rules['allow-management-maintenance-blob-https-ingress'].priority, 'Inbound', 'Tcp', ['${managementPrivateIp}/32'], maintenanceBlobAddresses, ['443'])
   ], auditEnabled ? [
     allowRule('allow-relay-event-hubs-https-ingress', auditPriorities.pep['allow-relay-event-hubs-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.relay], eventHubAddresses, ['443'])
     allowRule('allow-index-audit-platform-blob-https-ingress', auditPriorities.pep['allow-index-audit-platform-blob-https-ingress'].priority, 'Inbound', 'Tcp', [subnetPrefixes.index], auditArchiveAddresses, ['443'])
@@ -143,6 +148,7 @@ var rulesByNsg = [
     allowRule('allow-foundry-https-egress', nsgPriorities.groups.management.rules['allow-foundry-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(foundryPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-audit-platform-blob-https-egress', nsgPriorities.groups.management.rules['allow-audit-platform-blob-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditPlatformBlobPrivateIps, ip => '${ip}/32'), ['443'])
     allowRule('allow-audit-foundry-blob-https-egress', nsgPriorities.groups.management.rules['allow-audit-foundry-blob-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], map(auditFoundryBlobPrivateIps, ip => '${ip}/32'), ['443'])
+    allowRule('allow-maintenance-blob-https-egress', nsgPriorities.groups.management.rules['allow-maintenance-blob-https-egress'].priority, 'Outbound', 'Tcp', ['${managementPrivateIp}/32'], maintenanceBlobAddresses, ['443'])
   ])
   [
     allowRule('allow-agw-https-egress', nsgPriorities.groups.portal.rules['allow-agw-https-egress'].priority, 'Outbound', 'Tcp', [subnetPrefixes.portal], ['${appGatewayPublicIpAddress}/32'], ['443'])

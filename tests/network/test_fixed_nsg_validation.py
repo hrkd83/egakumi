@@ -44,6 +44,8 @@ def fixture_bindings(config):
                        'registry': ['10.70.1.8', '10.70.1.9'], 'sql': ['10.70.1.10', '10.70.1.11'],
                        'auditPlatformBlob': ['10.70.1.12', '10.70.1.13'],
                        'auditFoundryBlob': ['10.70.1.14', '10.70.1.15'],
+                       'maintenanceBlob': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
+                                           for offset in (44, 45)],
                        'apimKeyVault': [str(ip_network(config['network']['subnetPrefixes']['pep'])[offset])
                                         for offset in (20, 21)]}}
     bindings['ipSets']['piiLanguage'] = bindings['ipSets']['foundry'].copy()
@@ -202,6 +204,7 @@ class MemoryTransport:
         self.add(self.nic_id, 'Microsoft.Network/networkInterfaces', {'virtualMachine': {'id': self.vm_id},
                  'ipConfigurations': [{'properties': {'subnet': {'id': self.subnets['management']}, 'privateIPAddress': self.bindings['ips']['management']}}]})
         mon = self.groups['monitor'] + '/providers/Microsoft.Storage/storageAccounts/'
+        self.maintenance = self.groups['maint'] + '/providers/Microsoft.Storage/storageAccounts/st' + self.stem.replace('-', '') + 'ops'
         foundry_type = 'Microsoft.CognitiveServices/accounts'
         foundry_targets = tuple((key, 'foundry' + suffix, svc + foundry_type + '/' + ai_account_name(self.stem, key),
                                  foundry_type, ['account']) for key, suffix in AI_ACCOUNT_SUFFIXES.items())
@@ -212,6 +215,7 @@ class MemoryTransport:
                    ('apimKeyVault', 'kv-api', svc+'Microsoft.KeyVault/vaults/kv-'+self.stem+'-api', 'Microsoft.KeyVault/vaults', ['vault']),
                    ('registry', 'acr', svc+'Microsoft.ContainerRegistry/registries/cr'+self.stem.replace('-', '')+'app', 'Microsoft.ContainerRegistry/registries', ['registry']),
                    ('sql', 'sql', svc+'Microsoft.Sql/servers/sql-'+self.stem, 'Microsoft.Sql/servers', ['sqlServer']),
+                   ('maintenanceBlob', 'ops', self.maintenance, 'Microsoft.Storage/storageAccounts', ['blob']),
                    ('auditPlatformBlob', 'audit-platform-blob', mon+'st'+self.stem.replace('-', '')+'plat', 'Microsoft.Storage/storageAccounts', ['blob']),
                    ('auditFoundryBlob', 'audit-document-intelligence-blob', mon + audit_storage_account_name(
                        self.stem, 'collectDocumentIntelligence', document_region=config['documentIntelligenceLocation']),
@@ -237,6 +241,13 @@ class MemoryTransport:
             self.add(target_id, kind, security, location=region)
             if key == DOCUMENT_ACCOUNT_KEY:
                 self.resources[target_id]['kind'] = 'FormRecognizer'
+            if key == 'maintenanceBlob':
+                self.resources[target_id]['kind'] = 'StorageV2'
+                self.resources[target_id]['tags']['module'] = 'maint'
+                self.resources[target_id]['properties'].update(
+                    publicNetworkAccess='Disabled', allowSharedKeyAccess=False, allowBlobPublicAccess=False,
+                    supportsHttpsTrafficOnly=True, minimumTlsVersion='TLS1_2',
+                    networkAcls={'defaultAction': 'Deny', 'bypass': 'None', 'ipRules': [], 'virtualNetworkRules': []})
             pe_id = self.nw+'privateEndpoints/pep-'+self.stem+'-'+suffix
             nic_id = self.nw+'networkInterfaces/nic-'+suffix+'-synthetic'
             self.add(pe_id, 'Microsoft.Network/privateEndpoints', {'subnet': {'id': self.subnets['pep']},
@@ -786,6 +797,16 @@ class FixedNsgValidationTests(unittest.TestCase):
             self.assertFalse(transport.mutations())
 
 
+    def test_maintenance_storage_rejects_public_or_key_access_and_unexpected_exceptions(self):
+        for drift in ({'publicNetworkAccess': 'Enabled'}, {'allowSharedKeyAccess': True},
+                      {'allowBlobPublicAccess': True}, {'supportsHttpsTrafficOnly': False},
+                      {'networkAcls': {'defaultAction': 'Deny', 'bypass': 'AzureServices'}}):
+            transport = MemoryTransport(self.config)
+            transport.resources[transport.maintenance]['properties'].update(drift)
+            with self.subTest(field=list(drift)), self.assertRaisesRegex(nsg.FixedNsgError, 'Maintenance Blob'):
+                nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+            self.assertFalse(transport.mutations())
+
     def test_core_can_resume_before_audit_endpoints_and_portal_terminal_rules_exist(self):
         transport = MemoryTransport(self.config)
         for group in ('management', 'pep', 'portal'):
@@ -793,9 +814,10 @@ class FixedNsgValidationTests(unittest.TestCase):
             parent['properties']['securityRules'] = [
                 rule for rule in parent['properties']['securityRules']
                 if 'audit-platform-blob-' not in rule['name'] and 'audit-foundry-blob-' not in rule['name']
+                and 'maintenance-blob-' not in rule['name']
                 and not (group == 'portal' and rule['name'] in PORTAL_TERMINAL_STAGE_RULES)]
         endpoints = {}
-        for suffix in ('audit-platform-blob', 'audit-document-intelligence-blob'):
+        for suffix in ('audit-platform-blob', 'audit-document-intelligence-blob', 'ops'):
             identity = transport.nw + 'privateEndpoints/pep-' + transport.stem + '-' + suffix
             endpoints[identity] = transport.resources.pop(identity)
 

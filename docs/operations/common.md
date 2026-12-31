@@ -4,10 +4,24 @@
 
 ## 対象環境と記録を確認する
 
-構築に使用したクローンで、同じparams・参照config・azd環境を使います。新しいターミナルでは次を設定し直します。
+初期構築では一つのローカルPCで作業し、第17章の[初回保管と一時許可の終了](../setup/17-verify-deployment.md#構築記録を保管する)を済ませます。運用移行後は[管理VMに本人で接続](management-vm-access.md#付与と接続)し、承認済みの版のチェックアウトで[維持管理資料の最新版](maintenance-records.md)を復元・照合します。環境の撤去は管理VM自体を削除するため、[撤去時の実行端末と作業用ファイル](teardown.md#撤去する)を先に確認してください。
+
+新しいPowerShellセッションでは、本人のAzure CLIでテナントとサブスクリプションを確認してから、管理VMのリポジトリ直下で次を実行します。中断からの再開時は、前回の未保存の変更を先に確認します。復元先に異なる記録があれば元のファイルを保持し、新しいチェックアウトで最新世代を復元して照合します。
+
+```powershell
+$env:DEPLOY_ENVIRONMENT = '<ENVIRONMENT_NAME>'
+$env:DEPLOY_PRODUCT = '<PRODUCT_NAME>'
+$env:DEPLOY_LOCAL_DIRECTORY = Join-Path $PWD ".local/$env:DEPLOY_ENVIRONMENT"
+$env:DEPLOY_PARAMS_FILE = Join-Path $env:DEPLOY_LOCAL_DIRECTORY 'params.local.json'
+$env:WORKFORCE_CONFIG = $env:DEPLOY_PARAMS_FILE
+python -I -B scripts/operations/maintenance_records.py restore --environment "$env:DEPLOY_ENVIRONMENT" --product "$env:DEPLOY_PRODUCT"
+python -I -B scripts/operations/maintenance_records.py verify --environment "$env:DEPLOY_ENVIRONMENT"
+```
+
+POSIXで復元済みの入力を使う場合の環境変数は次のとおりです。
 
 ```sh
-cd '<構築に使用したクローン先ディレクトリ>'
+cd '<作業用のクローン先ディレクトリ>'
 export DEPLOY_ENVIRONMENT='<ENVIRONMENT_NAME>'
 export DEPLOY_LOCAL_DIRECTORY="$(pwd)/.local/${DEPLOY_ENVIRONMENT}"
 export DEPLOY_PARAMS_FILE="$DEPLOY_LOCAL_DIRECTORY/params.local.json"
@@ -22,6 +36,8 @@ Azure CLI・azdの認証先、`.local/`内の環境名、paramsのTenant／Subsc
 | --- | --- |
 | `.azure/` | azd専用の環境と配備先の設定 |
 | `.local/<environment>/params.local.json`・`secrets/` | 対象環境の入力と参照configの指定、秘密入力 |
+| `.local/<environment>/state/construction-access.json` | 初期構築を行ったPCでの一時許可と終了の記録。管理VMへの復元対象外 |
+| `.local/<environment>/state/maintenance-generation.json` | 維持管理資料を取得・保管した世代の照合 |
 | `.local/<environment>/state/latest.json` | 共通基盤の配備ID・outputs・所有資源・監査保護・ACA管理RGの記録 |
 | `.local/<environment>/state/foundry-deployment.json` | 個別配備で読み戻したモデルの配備結果と、配備を見送った候補および理由 |
 | `.local/<environment>/state/gateway-deployment.json`・`portal-deployment.json` | 各アプリの配備結果・イメージdigest・確認範囲 |
@@ -29,7 +45,7 @@ Azure CLI・azdの認証先、`.local/`内の環境名、paramsのTenant／Subsc
 | `.local/<environment>/state/portal-api-auth-key.json` | PortalのAPI試用に使うKey Vaultの鍵の世代と版付き参照先。鍵の値は含まず、既存鍵を使う再配備時の照合に必要 |
 | `.local/<environment>/evidence/<run-id>/` | 試行ごとの実測・証跡。配備完了と業務動作の合格を分けて記録 |
 
-Gitからクローンし直しても`.azure/`・`.local/`は復元されません。構築時の環境別領域とazd環境を、別端末への引継ぎや障害に備えて保護保管します。公開用の資材コピーや配布物へ混ぜません。既存の記録を削除して再試行したり、名前からResource IDを推測してstateを作ったりしません。
+Gitからクローンし直しても`.azure/`・`.local/`は復元されません。維持管理資料に含まれない秘密入力と証跡は別途保護します。azdを使う作業では本人認証を行い、[対象のazd環境を設定・選択](../setup/05-build-infra.md#5-3-azd環境を作る)します。`.azure/` や認証キャッシュを転送しません。既存の記録を削除して再試行したり、名前からResource IDを推測してstateを作ったりしません。
 
 ## 計画してから個別に反映する
 
@@ -41,5 +57,5 @@ Gitからクローンし直しても`.azure/`・`.local/`は復元されませ�
 2. 変更対象の正常・拒否と、既存のPortalログイン・代表APIを確認する。入力・出力や認証値を通常ログへ出さない。
 3. 応答不明なら現物・配備・ジョブ履歴を読み、実行中・完了・失敗を区別する。変更要求を無条件で重ねない。
 4. 切戻しは確認済み変更前のソース・設定・digestを使う。現在のDB・鍵との互換性を確認し、同じ個別コマンドを計画から実行する。変更対象外の値を一括で巻き戻さない。
-5. 試験用の変更・追加配備・一時権限を回収する。実測と残件は`.local/<environment>/evidence/<run-id>/`へ保護保存する。画面や大容量ログの一括採取は必要ない。
-6. 構築入力や配備・復旧記録を更新した場合は、[初回構築時の保管手順](../setup/17-verify-deployment.md#構築記録を保管する)に従い、変更前の版を残して保管し、読み戻して照合する。
+5. 試験用の変更・追加配備・試験用権限を回収する。実測と残件は`.local/<environment>/evidence/<run-id>/`へ保護保存する。画面や大容量ログの一括採取は必要ない。
+6. 構築入力や配備記録を更新した場合は、[管理VMでの世代管理](maintenance-records.md)に従い `save`、`verify` の順で変更を保管・照合する。競合時は新旧の資料を保全し、対象と変更履歴を確認する。作業を終えたら専用コンテナーへの一時権限を回収する。

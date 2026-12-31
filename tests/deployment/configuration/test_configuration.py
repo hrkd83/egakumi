@@ -371,6 +371,9 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configuration.ConfigurationError, "subscriptionId"):
             self.normalize(raw)
         raw["subscriptionId"], raw["tenantId"] = fixture()["subscriptionId"], fixture()["tenantId"]
+        with self.assertRaisesRegex(configuration.ConfigurationError, r"constructionAccess\.sourceIps"):
+            self.normalize(raw)
+        raw.pop("constructionAccess")
         raw["sqlAdministration"] = fixture()["sqlAdministration"]
         bind_dns_subscription(raw["certificate"], raw["subscriptionId"])
         raw["certificate"]["azureDnsManagedIdentityResourceId"] = (

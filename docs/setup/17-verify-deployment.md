@@ -4,7 +4,70 @@
 
 [基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
-公開HTTPSの試験には、対象の公開入口への接続が許可された手元の端末または管理VMを使います。管理経路とPrivate Endpointの試験は、それぞれの経路から行います。どちらの端末で実行する場合も、同じ環境の配備記録を照合し、確認結果は使用するチェックアウトの保護領域に保存します。 [配備端末の準備と保護ファイルの引継ぎ](13-prepare-management-vm.md)
+<a id="finalize-construction"></a>
+
+## 構築記録を保管する
+
+**長時間の受入試験に入る前に、ローカルPCで構築記録を保管して一時許可を終了します。** GatewayとPortalの配備、SQL移行と一時権限の回収が終わったことを確認します。まだ配備のやり直しが必要な場合は[第05章の `close`](05-build-infra.md#construction-access)で一旦閉じます。
+
+### 保管対象と本人の権限を確認する
+
+同じチェックアウトの `.local/<environment>/` と稼働中の環境を照合します。従来の手順で複数端末に記録が分かれている場合は、[移行時の引き継ぎ](13-prepare-management-vm.md#existing-handoff)で現行版を特定します。保存する本人のAzure CLIの接続先と、専用コンテナーだけに付与した [Storage Blob Data Contributor](05-build-infra.md#maintenance-access) を確認します。
+
+| 対象 | 保管方法 |
+| --- | --- |
+| `params.local.json` と対象の `state/` | [維持管理資料の世代管理](../operations/maintenance-records.md)に従い、`constructionAccess` の指定を含む入力の原本と、基盤・Foundry・Gateway・採用時のPII専用中継・Portalの配備、ビルド、鍵の版など必要な記録を1世代として保管します。 |
+| `secrets/`、`evidence/`、個別の詳細記録 | 復旧・撤去に必要なものを選び、秘密入力は承認された秘密保管先へ、証跡は閲覧権限と保存期間を定めた別の保護領域へ保管します。 |
+| `generated/`、ロック、`.azure/`、認証キャッシュ | 維持管理資料に含めません。`.local/` 全体の同期・転送も行いません。 |
+
+### 作業PCで保存して一時許可を終了する
+
+作業PCのリポジトリ直下で `finalize` の計画を確認してから反映します。SQLにPrivate Endpointで接続した場合も実行します。[専用Blobの標準ホスト名](05-build-infra.md#maintenance-access)が公開IPに解決されることを確認してください。管理VM専用のPrivate Endpointへ常に解決される社内DNS環境では、この手順を実行できません。
+
+`finalize` が専用Blobに一時許可する送信元は、[第04章の共通の送信元一覧](04-params.md#construction-sources)で決まります。
+
+| `constructionAccess.sourceIps` | 確認すること |
+| --- | --- |
+| 指定あり | 第05章と共通の一覧に、専用Blobへの送信元が含まれていること。指定範囲だけを使い、自動検出やLog Analyticsの検索は行いません。 |
+| 省略 | Log Analyticsワークスペース `log-<stem>` で `StorageBlobLogs` を検索できること。専用Blobに対する本人の `ListBlobs` 要求と一致する拒否ログから、送信元の公開IPv4を1件取得します。ログの到着まで時間がかかる場合があります。 |
+
+`finalize` は `maintenance` コンテナーへの保存と読み戻しを行い、構築用の許可を回収して `construction-complete` コンテナーに終了を記録します。初回の `save` は不要です。終了後は `params.local.json` に送信元の指定が残っていても一時アクセスを再開できません。
+
+```powershell
+python -I -B scripts/operations/construction_access.py finalize --config "$env:DEPLOY_PARAMS_FILE"
+python -I -B scripts/operations/construction_access.py finalize --config "$env:DEPLOY_PARAMS_FILE" --execute
+python -I -B scripts/operations/construction_access.py status --config "$env:DEPLOY_PARAMS_FILE"
+```
+
+POSIXでは `python` を `python3`、`$env:DEPLOY_PARAMS_FILE` を `$DEPLOY_PARAMS_FILE` に読み替えます。
+
+**事前確認での停止を含め、中断・失敗した場合**は、同じ作業PCで `status` の各対象を確認します。終了コードが `0` でも許可が開いている場合があります。許可が残っていれば[回収手順](../operations/construction-access.md#長時間の中断通信断と回収)の `close --execute` を実行し、再度 `status` で閉鎖を確認します。保存と回収の状況を照合し、原因を解消してから `finalize` を再実行します。
+
+次を照合し、結果を `.local/<environment>/evidence/17/` に記録します。
+
+1. SQL、維持管理資料のストレージ、対象のFoundryのパブリックネットワークアクセスが無効で、構築用の許可規則が残っていないこと。監査Blobは構築用のIP許可を外し、Azure Monitorの転送に必要な例外と既定の拒否を維持します。Azureの終了印があり、作業PCの `state/construction-access.json` が `status: finalized` であることを確認します。
+2. 一時許可を使った場合は、同じ作業PC・本人・公開経路からの新規接続がネットワーク設定により拒否されること。SQLを一時許可した場合は次のコマンドで両DBへの拒否を確認します。認証切れやツールのエラーは通信経路を閉じた証明になりません。
+
+   ```powershell
+   python -I -B scripts/operations/construction_access.py check-sql --config "$env:DEPLOY_PARAMS_FILE" --expect-denied
+   ```
+
+3. 今回の保管用に付与した一時権限を回収したこと。以降の更新は[管理VM](../operations/management-vm-access.md#管理-vm-から配備する)で行い、作業PCからの一時アクセスを再開しません。
+
+### 管理VMで最新版を復元して確認する
+
+運用担当者が[管理VMに本人接続](../operations/management-vm-access.md#付与と接続)し、[配備ツール](13-prepare-management-vm.md#management-tools)と同じ版の新しいチェックアウトを用意します。本人のAzure CLIでテナントとサブスクリプションを照合し、専用コンテナーの[読み取り権限](05-build-infra.md#maintenance-access)を確認します。Blobの標準ホスト名が管理VMから対象のPrivate EndpointのIPに解決されることを確認して実行します。
+
+```powershell
+$env:DEPLOY_ENVIRONMENT = '<構築時と同じ環境名>'
+$env:DEPLOY_PRODUCT = '<構築時と同じ製品名>'
+python -I -B scripts/operations/maintenance_records.py restore --environment "$env:DEPLOY_ENVIRONMENT" --product "$env:DEPLOY_PRODUCT"
+python -I -B scripts/operations/maintenance_records.py verify --environment "$env:DEPLOY_ENVIRONMENT"
+```
+
+復元と照合が成功し、初回に保存した世代と一致することを確認します。既存のファイルに差異があれば上書きせず原本を残して調査します。運用では[最新版を取得し、変更後に新しい世代として保存](../operations/maintenance-records.md)します。公開HTTPSは接続が許可された端末から、管理VMへの本人接続とPrivate Endpointはそれぞれ実際の経路で確認します。
+
+`azd down` は管理VMと維持管理資料専用のストレージも削除します。`params` と `state` は[撤去作業](../operations/teardown.md#撤去する)が完了するまで作業端末の保護領域に保持します。撤去後の保管は不要です。
 
 ## 配備結果・公開DNS・TLS
 
@@ -95,28 +158,6 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 - 証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
 - [第07章の通知先](07-notification-recipients.md)と[第08章の受信結果](08-notification-test.md)を照合します。`params.local.json` の宛先とアクショングループの受信者、各監視規則の通知先、有効状態を再確認します。
 - 受信保留や一部の宛先への不達があれば、監視の受入は未完了です。[監視の受入試験](../testing/notification-alerts.md)で規則の評価、発報と復旧、受信を分けて確認し、結果と未確認事項を `.local/<environment>/evidence/17/` に記録します。
-
-## 構築記録を保管する
-
-構築の最後に、**ローカルPCと管理VMの両方**で作成した `.local/<environment>/` の記録を確認し、両端末を失っても復元できる保管先に保存します。Gitからクローンし直してもこれらの記録は戻りません。管理VMで作成した記録は、[第13章の手順](13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)で一時権限の回収前に確保します。
-
-1. **両端末の記録を照合します。** 配備と記録の更新が終わったことを確認し、テナント、サブスクリプション、配備先を照合します。同名のファイルで内容が異なる場合は両方を残し、配備履歴と稼働中のリソースから現行版を特定します。更新日時だけで上書きしません。
-2. **保管するファイルを選びます。** 次の表に沿って、環境ごとに承認済みの経路で個別に保管します。`.local/` 全体の同期・一括転送は行いません。
-
-   | 対象 | 保管方法 |
-   | --- | --- |
-   | `params.local.json`、`state/` | 構築入力と、基盤・Foundry・Gateway・採用時の PII 専用中継・Portal の配備、ビルド、再開・撤去に必要な記録を選びます。接続先や権限の情報を含むため、閲覧を制限します。PortalのAPI試用が有効な場合は、鍵の世代と版を照合する `state/portal-api-auth-key.json` も保管します。 |
-   | `secrets/` | 復旧に必要な秘密入力は、配備記録と閲覧権限を分けた承認済みの秘密保管先で管理します。Key Vaultの鍵を取り出して配備記録に加える必要はありません。 |
-   | `evidence/` | 必要な受入・復旧の証跡を選び、ログや画面に含まれる情報に応じて閲覧者と保持期間を定めます。 |
-   | `generated/`、ロックファイル | 秘密を含み得る一時生成入力や `.operations.lock` は配備記録に含めません。Azure CLIの認証キャッシュも収集しません。azdの `.azure/` は[共通運用手順](../operations/common.md#対象環境と記録を確認する)に従って別途保護します。 |
-
-3. **保管先の権限と復元を確認します。** 対象環境の撤去時にも残る保管先で、暗号化と世代管理を有効にします。復旧を担当する人が保管した記録を読み戻し、元のファイルと内容が一致することを確認します。既存ファイルは上書きしません。保管先、対象ファイル、採用した版、確認結果を保護された運用記録に残します。
-
-### 管理VMから Azure Blob Storage を使う場合
-
-配備記録の保管先の例です。専用ストレージアカウントのパブリックネットワークアクセスを無効にし、管理VMから Private Endpoint 経由で接続します。Microsoft Entra ID と Azure RBAC を使い、参照に必要な読み取り権限を対象環境のコンテナーに限定します。書き込みは保管を担当する人に限り、上位のスコープから余分な権限を継承していないことも確認します。
-
-配備記録のコンテナーには秘密入力や未確認のログを置きません。再配備時は必要なファイルだけを選び、[第13章の手順](13-prepare-management-vm.md#13-3-配備入力と記録を引き継ぐ)に従って管理VMの同じ環境の保護領域へ戻します。
 
 ## 構築後の運用へ進む
 

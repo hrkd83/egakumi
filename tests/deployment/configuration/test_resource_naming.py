@@ -121,6 +121,38 @@ class ResourceNamingTests(unittest.TestCase):
         expression = NetworkArmExpression("[true()]", certificate)
         self.assertEqual(expression.resolve(account["name"], {"stem": "test-egakumi"}), "sttestegakumicert")
 
+    def test_maintenance_storage_is_a_private_versioned_container_in_the_maintenance_group(self):
+        deployment = next(item for item in template_resources(self.template)
+                          if item["name"] == "[format('{0}-maintenance-storage', variables('stem'))]")
+        self.assertEqual(deployment["resourceGroup"], "[format('rg-{0}-maint', variables('stem'))]")
+        parameters = deployment["properties"]["parameters"]
+        self.assertIn("maintenance-blob-logs", parameters["diagnosticSettingProperties"]["value"])
+        self.assertIn("maint", parameters["tags"]["value"])
+        template = self.module("maintenance-storage")
+        resources = list(template_resources(template))
+        self.assertCountEqual([item["type"] for item in resources], [
+            "Microsoft.Storage/storageAccounts", "Microsoft.Storage/storageAccounts/blobServices",
+            "Microsoft.Storage/storageAccounts/blobServices/containers", "Microsoft.Insights/diagnosticSettings"])
+        account = next(item for item in resources if item["type"] == "Microsoft.Storage/storageAccounts")
+        expression = NetworkArmExpression("[true()]", template)
+        self.assertEqual(expression.resolve(account["name"], {"stem": "test-egakumi"}), "sttestegakumiops")
+        self.assertEqual(account["kind"], "StorageV2")
+        self.assertEqual(account["properties"], {
+            "publicNetworkAccess": "Disabled", "allowBlobPublicAccess": False, "allowSharedKeyAccess": False,
+            "supportsHttpsTrafficOnly": True, "minimumTlsVersion": "TLS1_2", "defaultToOAuthAuthentication": True,
+            "networkAcls": {"bypass": "None", "defaultAction": "Deny", "ipRules": [], "virtualNetworkRules": []}})
+        service = next(item for item in resources if item["type"].endswith("/blobServices"))
+        self.assertEqual(service["properties"], {
+            "isVersioningEnabled": True, "deleteRetentionPolicy": {"enabled": True, "days": 30},
+            "containerDeleteRetentionPolicy": {"enabled": True, "days": 30}})
+        container = next(item for item in resources if item["type"].endswith("/containers"))
+        self.assertEqual(container["properties"], {"publicAccess": "None"})
+        self.assertIn("maintenance", container["name"])
+        diagnostics = next(item for item in resources if item["type"].endswith("/diagnosticSettings"))
+        self.assertIn("/blobServices", diagnostics["scope"])
+        self.assertEqual(diagnostics["name"], "core-audit")
+        self.assertIn("privateEndpointId", self.template["outputs"]["maintenanceStorage"]["value"])
+
     def test_management_keeps_the_azure_resource_name_and_a_windows_length_host_name(self):
         management = self.module("management")
         vm, = [resource for resource in template_resources(management)

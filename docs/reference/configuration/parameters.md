@@ -44,6 +44,7 @@
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
 | `management.bastionAllowedSourceCidrs` | `bastion` は承認済みの公開 IPv4 CIDR を1件以上、`private` は空配列 | Azure ポータルを開くブラウザーから Bastion への HTTPS 443 の許可元 |
 | `management.rdpSourceCidrs` | `private` は既存踏み台の承認済みIPv4 CIDR、`bastion` は空配列 | Windows管理VMへのRDP送信元 |
+| `constructionAccess.sourceIps` | 任意。公開IPv4アドレスまたはIPv4 CIDRを1〜100件 | [構築時のSQL・HTTPS共通の送信元](#construction-sources) |
 | `monitoring.operatorEmailAddresses` | 架空メールの配列 | [Azure Monitorの通知先](#notification-addresses) |
 | `certificate.contactEmail` | 架空メール | ACME連絡先 |
 | `certificate.azureDnsSubscriptionId` | 非ゼロGUID | 公開ゾーンとACME検証専用ゾーンを置くDNS用Subscription |
@@ -54,6 +55,18 @@
 | `tags` | 任意の文字列map。公開例は空 | タグ対応リソースに追加するタグ。APIMの上限15個のうち4個を資材が設定するため、追加は最大11個 |
 | `portal.publicHostName` | `portal.example.com`の架空例 | Portal公開DNS名 |
 | `portal.authentication.clientId` | Portalアプリの非ゼロClient ID。基盤構築後に設定 | Portal専用のEntraアプリ。UAMIのClient IDとは区別する |
+
+<a id="construction-sources"></a>
+
+## 構築時に一時許可する送信元
+
+[第04章の入力例](../../setup/04-params.md#construction-sources)のとおり、`params.local.json` の `constructionAccess.sourceIps` にSQLとHTTPSの送信元をまとめて指定できます。第05章では選択したサービスだけにこの一覧を適用し、第17章では維持管理資料の保存先に同じ一覧を適用します。指定範囲に自動検出したIPを追加しません。`constructionAccess` を省略すると、SQLとHTTPSで別々にAzureが観測した送信元を使います。
+
+- `sourceIps` は文字列の配列です。公開IPv4アドレスとIPv4 CIDRを混在させて1〜100件まで指定できます。空配列やIPv6、私用・予約・文書用アドレスは指定できません。
+- CIDRにはネットワークの先頭アドレスとプレフィックス長を指定します。`/31` と `/32` も使用できます。範囲の途中のアドレスをネットワークの先頭に自動補正することはありません。
+- FoundryとStorageでは `/31` を単体IPの2規則に展開します。Foundryを選択したときは、[展開後の規則数](../../operations/construction-access.md#source-ips)も100件以内に収めます。
+- 重複や範囲の重なりは認めません。単体アドレスとそのアドレスを含むCIDRも重複です。SQLとHTTPSが同じ出口を使う場合は、共通の範囲を1回だけ指定します。
+- 設定は[構築用の一時アクセス](../../operations/construction-access.md)で使います。基盤や個別配備のBicepパラメーターには含めません。第17章に保管する保護済みの `params.local.json` には入力が残ります。運用時にこのファイルを復元しても一時許可は再開しません。
 
 <a id="notification-addresses"></a>
 
@@ -174,7 +187,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `rg-<stem>-svc` | ゲートウェイのコアサービスを提供する | APIM、Foundry、Portal、Credential Broker、要求を転送する本文監査中継、サービス用の共有ACR |
 | `rg-<stem>-id` | ユーザー割り当てマネージドIDを集約する | サービス実行用、イメージ取得用、監査保存用、一時ビルド用のID |
 | `rg-<stem>-monitor` | 監視、通知、監査データの保存・索引を運用する | Log Analytics、Application Insights、アラート、アクショングループ、監査用Event Hubs、監査Storage、索引ジョブと専用環境 |
-| `rg-<stem>-maint` | 管理VMと保守作業の実行環境を管理する | Windows管理VM、一時ビルドVM、各VM専用のNIC・ディスク・拡張機能 |
+| `rg-<stem>-maint` | 管理VM、保守作業の実行環境と維持管理資料を管理する | Windows管理VM、一時ビルドVM、各VM専用のNIC・ディスク・拡張機能、維持管理資料専用Storage |
 | `rg-<stem>-nw` | 通信経路、名前解決、ネットワークのアクセス制御を管理する | VNet、NSG、ルートテーブル、Application Gateway、Firewall、NAT Gateway、Private Endpoint、Private DNSゾーン |
 
 例えば、監査用の要求を中継するアプリは `svc`、保存したデータを検索用に整理するジョブは `monitor`、実行用とイメージ取得用のユーザー割り当てIDは `id`、Private Endpointは `nw` に配置します。ログ検索アラートのシステム割り当てIDは規則に付随します。
@@ -191,6 +204,9 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | リソース名 | 用途 | リソースグループ |
 | --- | --- | --- |
 | `vm-<stem>-management` | Windows管理VM | `rg-<stem>-maint` |
+| `st<compact>ops` | 維持管理資料専用Storage。Standard_LRS、Blobバージョン管理、Blobとコンテナーの30日間の論理削除、操作ログの転送を有効化 | `rg-<stem>-maint` |
+| `maintenance` | 維持管理資料を保管する非公開Blobコンテナー。担当者本人への権限は別途付与 | `rg-<stem>-maint` |
+| `construction-complete` | 第17章で構築完了を記録する専用コンテナー。第5章の再配備で内容を更新しない | `rg-<stem>-maint` |
 | `nic-<stem>-management` | Windows管理VMのNIC | `rg-<stem>-maint` |
 | `osdisk-<stem>-management` | Windows管理VMのOSディスク | `rg-<stem>-maint` |
 | `AADLoginForWindows` | Windows管理VMのEntraログイン拡張 | `rg-<stem>-maint` |
@@ -256,6 +272,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `pip-apim-<stem>-<apimInstanceId>-management` | APIMの管理用Public IP | `rg-<stem>-nw` |
 | `nic-<stem>-<用途>` | 各Private EndpointのNIC。`<用途>` は対応するPrivate Endpointと同じ | `rg-<stem>-nw` |
 | `pep-<stem>-acr` | 非公開ACRへのPrivate Endpoint | `rg-<stem>-nw` |
+| `pep-<stem>-ops` | 維持管理資料専用StorageのBlob用Private Endpoint | `rg-<stem>-nw` |
 | `pep-<stem>-kv` | アプリ用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pep-<stem>-kv-api` | APIM用Key VaultへのPrivate Endpoint | `rg-<stem>-nw` |
 | `pep-<stem>-certificate-blob` | 公開TLS証跡BlobへのPrivate Endpoint | `rg-<stem>-nw` |

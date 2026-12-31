@@ -73,6 +73,8 @@ class LocalPreparationHookTests(LifecycleFixture, unittest.TestCase):
         (self.root / "infra/config").mkdir(parents=True)
         raw = (public_parameters() if app_registrations else
                json.loads((core / "params/dev.example.json").read_text(encoding="utf-8")))
+        if not app_registrations:
+            raw.pop("constructionAccess")
         if not bastion:
             raw["management"].update(accessMode="private", rdpSourceCidrs=["192.0.2.8/32"])
             raw["network"]["subnetPrefixes"].pop("bastion", None)

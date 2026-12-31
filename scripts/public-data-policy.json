@@ -5204,6 +5204,7 @@
       "value": "api.loganalytics.azure.com",
       "reason": "Public Azure Monitor Logs HTTP API origin, independent of the Entra token resource: https://learn.microsoft.com/en-us/azure/azure-monitor/logs/api/authentication-authorization. Exact source and independent offline regression fixture only.",
       "paths": [
+        "scripts/deployment/helpers/construction_storage.py",
         "scripts/management_client.py",
         "scripts/operations/management_client.py",
         "tests/test_management_client.py",

@@ -55,12 +55,36 @@ test -f "$DEPLOY_PARAMS_FILE"
 | `management.adminUsername` | 管理VMのローカル管理者ユーザー名 |
 | `management.bastionAllowedSourceCidrs` | Azure ポータルを開くブラウザーから Bastion の HTTPS 443 へ接続する際の、承認済み公開 IPv4 CIDR を1件以上指定。固定 IP 1 件の場合は `/32` |
 | `sqlAdministration.entraDbaGroupId`、`sqlAdministration.entraDbaGroupName` | 第01章で確認したSQL管理者グループのObject IDと表示名 |
+| `constructionAccess.sourceIps` | 任意。構築時に一時許可する共通の送信元一覧。省略時はSQLとHTTPSの送信元を別々に自動検出 |
 | `capacity` | 標準値を確認し、処理量に合わせて調整が必要な項目を変更 |
 | `tags` | 任意の追加タグ。製品名は `azd-product`、環境名は `azd-env-name` に資材が設定 |
 
 [ひな型のVNet割り当て](../reference/configuration/parameters.md#公開例のvnet割り当て) · [環境別の容量入力](../reference/configuration/parameters.md#環境ごとに確定する容量)
 
 クラウドプロキシを使う場合は、Azure ポータルを開くブラウザーから Bastion 宛てに使う承認済み出口をネットワーク担当者と確認します。ブラウザーの IP 確認サイトが示す値は、そのブラウザーがサイトへ接続したときの出口です。宛先ごとに出口が変わる場合は、Bastion のホスト名に対するプロキシの通信ログで照合します。RDP 接続後は Bastion の監査ログに `ClientIpAddress` が記録されていれば、その値を照合できます。 [Bastion の接続要件](https://learn.microsoft.com/en-us/troubleshoot/azure/bastion/troubleshoot-connection-blocked-ports) · [Bastion 監査ログの列](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables/microsoftazurebastionauditlogs)
+
+<a id="construction-sources"></a>
+
+### 構築時の送信元を指定する場合
+
+`constructionAccess` を省略すると、SQLとHTTPSの各経路でAzureが観測した送信元を使います。NATやクラウドプロキシの出口が切り替わる場合は、承認済みの公開IPv4とCIDRを `constructionAccess.sourceIps` にまとめます。SQLとHTTPSの出口が異なる場合も、両方の出口を一つの一覧に含めます。
+
+公開ひな型3種の `params.local.json` には、次の文書用CIDRが2件入っています。**文書用の範囲はグローバルIPの条件を満たさないため、例のままでは入力検査に通りません。** 指定する場合はAzureから見える承認済みの公開IPv4アドレスまたはIPv4 CIDRに置き換えます。既存の入力に項目がなければトップレベルに追加します。自動検出する場合は `constructionAccess` ごと削除します。空配列は指定できません。
+
+```json
+{
+  "constructionAccess": {
+    "sourceIps": [
+      "192.0.2.8/31",
+      "198.51.100.64/31"
+    ]
+  }
+}
+```
+
+一覧は1〜100件で、重複や範囲の重なりは認めません。設定の保存や `azd up` では公開されません。第05章の `open` で選択したサービスだけに一覧を適用し、第17章の `finalize` で同じ一覧を維持管理資料専用のBlobに一時許可します。自動検出でIPを追加しません。
+
+許可範囲に含まれる出口を共有する他の端末にも接続経路が開くため、範囲は必要最小限に絞ります。Foundryでは `/31` が2規則に分かれるため、[入力条件と規則数](../reference/configuration/parameters.md#construction-sources)と[第05章の一時許可](05-build-infra.md#construction-access)を確認してください。
 
 <a id="responses-websocket-preparation"></a>
 

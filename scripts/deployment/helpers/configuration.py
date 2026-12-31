@@ -67,7 +67,7 @@ TOP_KEYS = {
     "$schema", "$comment", "capacityProfile",
     "schemaVersion", "productName", "environmentName", "subscriptionId",
     "tenantId", "location", "documentIntelligenceLocation", "foundryLocations", "tags", "network",
-    "services", "gateway", "management", "monitoring", "certificate", "authorization",
+    "services", "gateway", "management", "monitoring", "certificate", "authorization", "constructionAccess",
     "apiDefinitions", "publishApis", "credentialProviders", "portal", "credentialBroker", "portalAuthentication", "sqlAdministration", "codex",
 }
 API_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
@@ -80,7 +80,7 @@ SECRET_VALUE_KEYS = {"adminPassword", "password", "pfxPassword", "cloudflareToke
 PARAMETER_KEYS = {
     "$schema", "$comment", "configFile", "schemaVersion", "productName", "capacity",
     "environmentName", "subscriptionId", "tenantId", "services", "gateway",
-    "management", "monitoring", "certificate",
+    "management", "monitoring", "certificate", "constructionAccess",
     "credentialProviders", "portal", "sqlAdministration", "codex", "network", "location", "documentIntelligenceLocation", "foundryLocations", "tags",
 }
 # このVNet内で構築する資材のアドレスだけをNSGへ動的に渡します。
@@ -109,6 +109,7 @@ PARAMETER_SECTION_KEYS = {
     "gateway": {"publicHostName", "authentication", "piiRelayEnabled", "responsesWebSocketEnabled"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
+    "constructionAccess": {"sourceIps"},
     "monitoring": {"operatorEmailAddresses"},
     "certificate": {"contactEmail", "azureDnsSubscriptionId", "azureDnsManagedIdentityResourceId",
                     "azureDnsValidationZoneResourceId", "azureDnsChallengeAliases"},
@@ -131,7 +132,7 @@ PARAMETER_OWNED_PATHS = (
     *((section, key) for section in ("services", "management", "monitoring", "certificate", "portal")
       for key in PARAMETER_SECTION_KEYS[section]),
     ("gateway", "publicHostName"),
-    ("portal",), ("sqlAdministration",), ("codex",),
+    ("portal",), ("sqlAdministration",), ("constructionAccess",), ("codex",),
     ("gateway", "authentication", "entra", "audience"),
     ("gateway", "authentication", "credentialLogin", "identity", "clientId"),
     ("credentialProviders", "graphDelegated", "clientId"),
@@ -303,6 +304,20 @@ def _cidrs(value: Any, path: str, *, minimum: int = 0) -> list[str]:
         if parsed.version != 4:
             _fail(f"{path}[{i}]", "must be IPv4")
     return result
+
+
+def _construction_access(value: Any) -> dict:
+    """SQL と HTTPS に共通の送信元を検査する。省略時は各経路で観測する。"""
+    settings = _object(value, "constructionAccess", PARAMETER_SECTION_KEYS["constructionAccess"])
+    if "sourceIps" not in settings:
+        return {}
+    from .construction_sql import public_sources
+
+    try:
+        return {"sourceIps": public_sources(settings["sourceIps"])}
+    except ValueError:
+        raise ConfigurationError("constructionAccess.sourceIps: must contain 1 to 100 non-overlapping "
+                                 "public IPv4 addresses or IPv4 CIDRs") from None
 
 
 def normalize_bastion_source_cidrs(value: Any) -> list[str]:
@@ -1078,6 +1093,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
             _fail(key, f"must start with a lowercase letter and use lowercase letters, digits or internal hyphens (maximum {limit} characters)")
     c["subscriptionId"] = _guid(c.get("subscriptionId"), "subscriptionId")
     c["tenantId"] = _guid(c.get("tenantId"), "tenantId")
+    c["constructionAccess"] = _construction_access(c.get("constructionAccess", {}))
     if "sqlAdministration" in c:
         sql = _object(c["sqlAdministration"], "sqlAdministration", PARAMETER_SECTION_KEYS["sqlAdministration"])
         sql["entraDbaGroupId"] = _guid(sql.get("entraDbaGroupId"), "sqlAdministration.entraDbaGroupId")
@@ -1814,6 +1830,8 @@ def build_bicep_configuration(configuration: dict, *, foundry_models: list[dict]
     """
     _reject_ignored_material_overrides(configuration)
     result = copy.deepcopy(configuration)
+    # 構築用の送信元は一時許可用の CLI だけが使う。基盤・個別配備の設定には含めない。
+    result.pop("constructionAccess", None)
     # 通知先は基盤の secureObject だけで渡し、個別配備や設定の表示には含めない。
     result.get("monitoring", {}).pop("operatorEmailAddresses", None)
     network = result.get("network", {})

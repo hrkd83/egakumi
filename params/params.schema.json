@@ -62,6 +62,24 @@
     "subscriptionId": {
       "$ref": "#/$defs/guid"
     },
+    "constructionAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "構築時のSQLとHTTPSに共通の一時許可設定です。sourceIpsを省略すると各経路でAzureが観測した送信元を使います。",
+      "properties": {
+        "sourceIps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "公開IPv4アドレスまたはネットワークアドレスから始まるIPv4 CIDRを指定します。公開アドレスの判定、ネットワーク境界と範囲の重なりは配備前に検査します。",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:/(?:[1-9]|[12][0-9]|3[0-2]))?$"
+          }
+        }
+      }
+    },
     "sqlAdministration": {
       "type": "object",
       "additionalProperties": false,

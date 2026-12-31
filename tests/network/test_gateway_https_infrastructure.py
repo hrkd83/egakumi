@@ -94,11 +94,19 @@ class GatewayHttpsInfrastructureTests(unittest.TestCase):
                           foundryPrivateIps=["192.0.2.132"], keyVaultPrivateIps=["192.0.2.133"],
                           apimKeyVaultPrivateIps=["192.0.2.138"],
                           auditPlatformBlobPrivateIps=["192.0.2.134"], auditFoundryBlobPrivateIps=["192.0.2.135"],
+                          maintenanceBlobPrivateIps=["192.0.2.139", "192.0.2.140"],
                           auditPrivateIp="203.0.113.196", eventHubPrivateIps=["192.0.2.136", "192.0.2.137"],
                           firewallPrivateIp="192.0.2.252",
                           managementPrivateIp="203.0.113.4", firewallPublicIpAddress="192.0.2.250", appGatewayPublicIpAddress="192.0.2.251", apimPrivateIp="198.51.100.4")
         resolver = NetworkArmExpression("[true()]", template)
         groups = resolver.resolve("[variables('rulesByNsg')]", parameters)
+        maintenance = [(index, rule["properties"]) for index, rules in enumerate(groups) for rule in rules
+                       if "192.0.2.139/32" in str(rule["properties"])]
+        self.assertEqual([(index, rule["direction"]) for index, rule in maintenance], [(2, "Inbound"), (3, "Outbound")])
+        for _, rule in maintenance:
+            self.assertEqual(rule["sourceAddressPrefix"], "203.0.113.4/32")
+            self.assertEqual(rule["destinationAddressPrefixes"], ["192.0.2.139/32", "192.0.2.140/32"])
+            self.assertEqual((rule["protocol"], rule["destinationPortRange"], rule["access"]), ("Tcp", "443", "Allow"))
         for index, name, destination in (
             (0, "allow-relay-https-egress", "203.0.113.196/32"),
             (6, "allow-apim-https-egress", "198.51.100.4/32"),

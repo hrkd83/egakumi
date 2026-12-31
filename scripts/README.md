@@ -18,18 +18,18 @@
 
 1. [事前準備](../docs/setup/01-prerequisites.md)で環境別の保護領域を作り、共通のテナントと構築対象を確認します。
 2. [paramsの手順](../docs/setup/04-params.md)に従って入力を検査し、`azd up` で基盤を構築します。`azure.yaml` は `deployment/lifecycle.py` のhookを呼び、公開入口と本文監査を仕上げます。SQLユーザーとスキーマはGateway・Portalの配備工程で準備します。
-   [基盤の配備結果](../docs/setup/06-verify-infra.md)を照合し、[Azure Monitorの通知先の確認](../docs/setup/07-notification-recipients.md)と[標準メールの受信試験](../docs/setup/08-notification-test.md)を行います。
+   必要なときだけ[作業PCからの一時許可](../docs/setup/05-build-infra.md#construction-access)を行います。[基盤の配備結果](../docs/setup/06-verify-infra.md)を照合し、[Azure Monitorの通知先の確認](../docs/setup/07-notification-recipients.md)と[標準メールの受信試験](../docs/setup/08-notification-test.md)を行います。
 3. [APIのEntraアプリ登録](../docs/setup/09-entra-api.md)から順に進め、[Graph用アプリとAPIMの本人接続を準備](../docs/setup/12-entra-graph.md)します。
-4. [配備端末の準備](../docs/setup/13-prepare-management-vm.md)で、DBA本人の認証、保護ファイルとSQL Private Endpointへの接続を確認します。
+4. [初期構築を進めてきたローカルPC](../docs/setup/13-prepare-management-vm.md)で、同じ環境の入力と記録、DBA本人の両DBへの接続を確認します。
 5. [Foundryモデルの個別配備](../docs/setup/14-deploy-foundry.md)で `apps/foundry/deploy.py` の計画を確認し、`--apply` で反映します。
 6. [Gateway](../docs/setup/15-deploy-gateway.md)、[Portal](../docs/setup/16-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
-7. [受入確認](../docs/setup/17-verify-deployment.md)で、今回の配備記録、公開ヘルス、代表APIの実接続を確認します。発報・受信と重複の有無は[監視の受入試験](../docs/testing/notification-alerts.md)で別途確認します。
+7. [受入確認](../docs/setup/17-verify-deployment.md)の冒頭で維持管理資料の保管と一時許可の終了を行います。管理VMでの復元、公開ヘルス、代表APIの実接続を確認します。発報・受信と重複の有無は[監視の受入試験](../docs/testing/notification-alerts.md)で別途確認します。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"
 ```
 
-構築後は `python3 -B scripts/operations/release.py --config "$DEPLOY_PARAMS_FILE" --component all` で更新を計画し、`--execute` を付けてGateway、Portalの順に更新します。途中で停止した場合は同じparamsと基盤の配備記録で対象工程を再試行します。撤去は `azd down` で行い、[撤去手順](../docs/operations/teardown.md#撤去する)で所有資源と削除結果を確認します。
+構築後は管理VMで[維持管理資料の最新版](../docs/operations/maintenance-records.md)を取得し、`python -B scripts/operations/release.py --config "$env:DEPLOY_PARAMS_FILE" --component all` で計画を確認します。`--execute` を付けてGateway、Portalの順に更新し、新しい世代を保存します。途中で停止した場合は同じparamsと基盤の配備記録で対象工程を再試行します。`azd down` は資料の保管先と管理VMも削除するため、実行前に[撤去手順](../docs/operations/teardown.md#撤去する)を確認します。
 
 ## 構築コードを読む
 

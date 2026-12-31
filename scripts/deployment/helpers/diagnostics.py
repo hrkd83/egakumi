@@ -277,10 +277,11 @@ def canonical_settings(config, phase, preserve_collection=False):
             logs=["AuditEvent"], storage=platform_storage)
         if key != "certificate-vault":
             add(f"{key}-metrics", vault, "Microsoft.KeyVault/vaults", "2023-07-01", "core-metrics", metrics=["AllMetrics"])
-    certificate_storage = resource("svc", "Microsoft.Storage/storageAccounts", "st" + stem.replace("-", "") + "cert")
-    add("certificate-blob-logs", certificate_storage + "/blobServices/default", "Microsoft.Storage/storageAccounts/blobServices",
-        "2025-01-01", "core-audit", logs=BLOB_LOGS, storage=platform_storage, dedicated=True, owner=certificate_storage,
-        owner_type="Microsoft.Storage/storageAccounts")
+    for key, group, suffix in (("certificate", "svc", "cert"), ("maintenance", "maint", "ops")):
+        account = resource(group, "Microsoft.Storage/storageAccounts", "st" + stem.replace("-", "") + suffix)
+        add(f"{key}-blob-logs", account + "/blobServices/default", "Microsoft.Storage/storageAccounts/blobServices",
+            "2025-01-01", "core-audit", logs=BLOB_LOGS, storage=platform_storage, dedicated=True, owner=account,
+            owner_type="Microsoft.Storage/storageAccounts")
     registry = resource("svc", "Microsoft.ContainerRegistry/registries", registry_name(stem))
     add("acr-logs", registry, "Microsoft.ContainerRegistry/registries", "2025-11-01", "core-audit",
         logs=["ContainerRegistryLoginEvents", "ContainerRegistryRepositoryEvents"], storage=platform_storage, dedicated=True)

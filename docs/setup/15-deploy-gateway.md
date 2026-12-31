@@ -42,11 +42,11 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 APIM に修正を先行適用した場合も、今回の資材と Azure 上の定義を直接照合する。既に一致する定義は維持する。通常の配備では、前回の API 公開記録を復元する必要はない。
 
-SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLへの公開アクセスとSQLパスワード認証は無効とし、後続のジョブとアプリはマネージドIDで接続する。
+SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`には環境名とプロダクト名が入る。SQLパスワード認証は無効とし、ジョブとアプリは初回からPrivate Endpoint経由でマネージドIDを使って接続する。
 
 共有SQLの接続ポリシーはProxy固定、Private Endpointへの通信はTCP1433とする。[Proxyを採用する理由](../reference/architecture/sql-connectivity.md)に、ネットワークの制限、Portalが同じSQL接続を保持する理由、ライブラリの対応範囲と性能上のトレードオフを記載する。
 
-初回と更新の反映は、構築時に指定したEntra DBAグループの担当者が行う。[第13章の配備準備](13-prepare-management-vm.md)で確認した管理VMまたは承認済みの配備端末を使う。DBA本人のAzure CLIセッション、対象リソースへの配備権限、`pyodbc`、Microsoft ODBC Driver 18 for SQL Serverを確認する。同じ端末からPrivate DNSで対象SQL Private Endpointを解決し、暗号化されたSQL接続が成立することを確認してから反映する。
+構築時に指定したEntra DBAグループの担当者が初回配備と更新を行う。初期構築では第14章と同じローカルPCを使い、一時許可を閉じた場合は[第05章](05-build-infra.md#construction-access)に従って必要な間だけ許可する。運用移行後は[管理VM](../operations/management-vm-access.md#管理-vm-から配備する)からSQL Private Endpointを使う。どちらの場合も[第13章の配備前確認](13-prepare-management-vm.md#13-4-配備前確認を行う)でDBA本人の暗号化されたSQL接続と配備権限を確認する。
 
 ## 4. Gatewayを配備する
 

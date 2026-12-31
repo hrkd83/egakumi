@@ -46,6 +46,7 @@ def public_documents(name="prod"):
     """公開例だけを読み、実在する組織や秘密ファイルを使わない。"""
     options = profile_options(name)
     parameters = json.loads((CORE / f"params/{name}.example.json").read_text(encoding="utf-8"))
+    parameters.pop("constructionAccess")
     bind_credential_fixture_id(parameters)
     parameters["subscriptionId"] = "11111111-1111-4111-8111-111111111111"
     parameters["tenantId"] = "99999999-9999-4999-8999-999999999999"
@@ -461,6 +462,7 @@ class ParameterIpCompiledNetworkTests(unittest.TestCase):
             "foundryPrivateIps": ["10.70.1.4"], "keyVaultPrivateIps": ["10.70.1.5"],
             "apimKeyVaultPrivateIps": [str(private_endpoints[17])],
             "auditPlatformBlobPrivateIps": ["10.70.1.12"], "auditFoundryBlobPrivateIps": ["10.70.1.14"],
+            "maintenanceBlobPrivateIps": [str(private_endpoints[20])],
             "auditPrivateIp": str(audit[4]), "eventHubPrivateIps": [str(private_endpoints[16])],
             "managementPrivateIp": str(management.network_address + 4), "firewallPublicIpAddress": "192.0.2.10",
             "apimPrivateIp": "10.70.2.68", "appGatewayPublicIpAddress": "198.51.100.10",
