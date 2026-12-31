@@ -909,6 +909,7 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 
 output ingressMonitoringPlan object = deployCore ? {
+  piiRelayEnabled: gatewayConfig.?piiRelayEnabled ?? false
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location

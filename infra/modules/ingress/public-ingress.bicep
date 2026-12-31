@@ -85,4 +85,25 @@ module monitoringBindings '../monitoring/monitoring-bindings.bicep' = {
   }
 }
 
+// 公開入口の確定した ID だけをブックに渡す。証明書やシークレットは不要。
+module healthWorkbook '../monitoring/workbook/main.bicep' = {
+  name: '${gatewayPlan.resourceStem}-daily-health'
+  scope: resourceGroup(ingressMonitoringPlan.resourceGroup)
+  params: {
+    location: ingressMonitoringPlan.location
+    tags: ingressMonitoringPlan.tags
+    resourceStem: ingressMonitoringPlan.resourceStem
+    workspaceId: ingressMonitoringPlan.monitoring.workspaceId
+    appInsightsId: ingressMonitoringPlan.monitoring.appInsightsId
+    gatewayId: gateway.outputs.applicationGateway.id
+    apimId: ingressMonitoringPlan.apimId
+    firewallId: ingressMonitoringPlan.firewallId
+    resourceGroupIds: ingressMonitoringPlan.resourceGroupIds
+    archiveIds: map(ingressMonitoringPlan.storage.collectorKeys, key => ingressMonitoringPlan.storage[key].id)
+    audit: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
+    wafEnabled: gatewayPlan.skuName == 'WAF_v2'
+    piiEnabled: ingressMonitoringPlan.piiRelayEnabled
+  }
+}
+
 output gateway object = gateway.outputs.applicationGateway

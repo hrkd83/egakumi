@@ -1,0 +1,121 @@
+// 入口と APIM は別々の観測点。入力は [StartTime, EndTime)、Grain、GatewayId、ApimId、Point。
+// 未作成テーブルの警告は収集未確認。クエリの失敗や、記録のない時間を成功扱いしない。
+let HttpEdge = union isfuzzy=true AGWAccessLogs, (datatable(TimeGenerated:datetime, _ResourceId:string,
+    TransactionId:string, ListenerName:string, HttpMethod:string, RequestUri:string, HttpStatus:int, TimeTaken:real)[])
+| where _ResourceId =~ GatewayId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| extend Listener = tolower(tostring(split(ListenerName, '/')[-1]))
+| project TimeGenerated, Origin='edge', RawKey=TransactionId,
+    Site=case(Listener == 'listener-https', 'api', Listener == 'portal-https', 'portal', 'other'),
+    Verb=HttpMethod, Route=RequestUri, Api='', Status=toint(HttpStatus), Upstream=int(null),
+    Duration=1000.0 * TimeTaken, UpstreamTime=real(null);
+let HttpApi = union isfuzzy=true ApiManagementGatewayLogs, (datatable(TimeGenerated:datetime, _ResourceId:string,
+    CorrelationId:string, ApiId:string, Method:string, Url:string, ResponseCode:int, BackendResponseCode:int,
+    TotalTime:long, BackendTime:long)[])
+| where _ResourceId =~ ApimId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Origin='service', RawKey=CorrelationId, Site='apim', Verb=Method,
+    Route=iff(Url startswith '/', Url, strcat('/', trim_start('/+', tostring(parse_url(Url).Path)))), Api=tostring(split(ApiId, ';')[0]),
+    Status=toint(ResponseCode), Upstream=toint(BackendResponseCode),
+    Duration=todouble(TotalTime), UpstreamTime=todouble(BackendTime);
+// 自由入力のパスや識別子を集計結果に含めない。GET のみでは Upgrade の有無を確定できない。
+let HttpById = union HttpEdge, HttpApi
+| extend Key=tolower(replace_string(RawKey, '-', '')), Path=trim_end('/+', tostring(split(Route, '?')[0]))
+| extend Key=iff(strlen(Key) == 32 and Key matches regex '^[a-f0-9]+$' and Key matches regex '[1-9a-f]', Key, '')
+| extend Socket=case(
+    Api == 'core-responses-ws' or (Site == 'api' and Verb == 'GET' and Path == '/models/openai/v1/responses'), 'Responses',
+    Api in ('azure-voice-live-webrtc-v1', 'azure-voice-live-ws-v1', 'openai-live-ws-v1', 'openai-realtime-ws-v1',
+        'openai-realtime-observer-v1', 'openai-transcription-ws-v1') or
+    (Site == 'api' and Verb == 'GET' and Path in ('/models/voice-live/v1/webrtc', '/models/voice-live/v1/ws',
+        '/models/openai-live/v1/ws', '/models/openai-realtime/v1/ws', '/models/openai-realtime/v1/observer',
+        '/models/openai-transcription/v1/ws')), '音声・制御',
+    Status == 101 or Upstream == 101, 'その他の切替', '')
+| extend Op=case(
+    Site == 'portal' and Path startswith '/api/health', 'Portal 稼働確認',
+    Site == 'portal' and (Path startswith '/api/auth/' or Path startswith '/api/api-auth/'), 'Portal 認証',
+    Site == 'portal' and Path startswith '/api/', 'Portal API', Site == 'portal', 'Portal 画面・その他',
+    Path == '/models/openai/v1/responses', 'Responses', Path == '/models/openai/v1/chat/completions', 'Chat',
+    Path == '/models/openai/v1/codex/models', 'モデル一覧',
+    Path startswith '/models/openai-images/' or Path startswith '/models/blackforestlabs/',
+        iff(Path endswith '/edits', '画像編集', '画像生成・その他'),
+    Path startswith '/tools/documents/', iff(Verb == 'GET', '文書解析の結果取得', '文書解析の受付'),
+    Path startswith '/tools/graph/', 'Graph', Path startswith '/tools/pii/', 'PII',
+    Path endswith '/embeddings' or Path endswith '/embed', '埋め込み', Path endswith '/rerank', '再順位付け',
+    Path startswith '/models/microsoft-decision/', '判定',
+    Path startswith '/models/openai-audio/' or Path startswith '/models/azure-speech/' or
+        Path startswith '/models/openai-live/' or Path startswith '/models/openai-realtime/', '音声・制御',
+    'その他・未分類')
+| summarize First=min(TimeGenerated), Last=max(TimeGenerated), Rows=count(),
+    Sites=make_set(Site, 2), Operations=make_set(Op, 2), Sockets=make_set(Socket, 2),
+    Results=make_set(tostring(Status), 2), Backends=make_set(tostring(Upstream), 2),
+    Times=make_set(tostring(Duration), 2), BackTimes=make_set(tostring(UpstreamTime), 2) by Origin, Key
+| extend Site=iff(array_length(Sites) == 1, tostring(Sites[0]), 'other'),
+    Op=iff(array_length(Operations) == 1, tostring(Operations[0]), '分類競合'),
+    Socket=iff(array_length(Sockets) == 1, tostring(Sockets[0]), '方式不明'),
+    Status=iff(array_length(Results) == 1, toint(Results[0]), int(null)),
+    Upstream=iff(array_length(Backends) == 1, toint(Backends[0]), int(null)),
+    Duration=iff(array_length(Times) == 1, todouble(Times[0]), real(null)),
+    UpstreamTime=iff(array_length(BackTimes) == 1, todouble(BackTimes[0]), real(null)),
+    Conflict=array_length(Results) > 1 or array_length(Backends) > 1 or array_length(Sites) > 1 or array_length(Sockets) > 1;
+let HttpQuality = datatable(Origin:string, Label:string)['edge','App Gateway','service','APIM']
+| join kind=leftouter (HttpById
+    | summarize LastSeen=max(Last), Logs=sum(Rows), Missing=sumif(Rows, isempty(Key)),
+        Extra=sumif(Rows-1, isnotempty(Key)), Conflicts=countif(isnotempty(Key) and Conflict),
+        Outside=countif(isnotempty(Key) and Site == 'other'),
+        NoBackend=countif(isnotempty(Key) and Origin == 'service' and isempty(Socket) and (isnull(Upstream) or Upstream !between (100 .. 599)))
+      by Origin) on Origin
+| project ['ログ']=Label, ['最終記録']=LastSeen, ['行数']=Logs, ['ID不備の行']=Missing, ['同一IDの追加行']=Extra,
+    ['結果等の競合']=Conflicts, ['対象外・不明の入口']=Outside, ['上流応答不明']=iff(Origin == 'service', NoBackend, long(null));
+let HttpPoints = datatable(Site:string, Label:string, Rank:int)
+    ['api','入口 API',1, 'portal','入口 Portal',2, 'apim','APIM 返却',3, 'backend','APIM 上流応答',4];
+let HttpShare = (hits:long, total:long) { iff(total > 0, 100.0 * hits / total, real(null)) };
+// ID 不備・方式不明を推測加算しない。上流の未応答・未送信を上流応答の母数から外す。
+let HttpRequests = HttpById
+| where isnotempty(Key) and Site != 'other' and isempty(Socket)
+| mv-expand Target=iff(Site == 'apim' and Upstream between (100 .. 599), pack_array('apim','backend'), pack_array(Site)) to typeof(string)
+| project Site=Target, First, Op, Code=iff(Target == 'backend', Upstream, Status),
+    Elapsed=iff(Target == 'backend', UpstreamTime, Duration);
+let HttpSummary = HttpPoints
+| join kind=leftouter (HttpRequests
+    | summarize N=count(), OK=countif(Code == 200), Others=countif(Code between (201 .. 299)),
+        Limits=countif(Code == 429), Failures=countif(Code between (500 .. 599)),
+        Unknown=countif(isnull(Code) or Code !between (100 .. 599)) by Site) on Site
+| order by Rank asc
+| project ['観測点']=Label, ['要求数']=N, ['200件']=OK, ['200率']=HttpShare(OK,N), ['他2xx']=Others, ['全2xx率']=HttpShare(OK+Others,N),
+    ['429件']=Limits, ['429率']=HttpShare(Limits,N), ['5xx件']=Failures, ['5xx率']=HttpShare(Failures,N),
+    ['結果不明']=Unknown, ['観測']=iff(isnull(N), '集計対象なし・要確認', '記録あり');
+let HttpPeaks = HttpRequests
+| summarize N=count(), Limited=countif(Code == 429), Failures=countif(Code between (500 .. 599))
+    by Site, Slot=bin(First, 5m)
+| where Limited+Failures > 0
+| extend IssueCount=Limited+Failures
+| order by IssueCount desc, Slot desc
+| take 20
+| lookup kind=inner HttpPoints on Site
+| order by IssueCount desc, Slot desc
+| project ['区間開始']=Slot, ['観測点']=Label, ['要求数']=N,
+    ['429件']=Limited, ['429率']=HttpShare(Limited,N), ['5xx件']=Failures, ['5xx率']=HttpShare(Failures,N);
+let HttpSelected = HttpRequests | where Site == Point;
+let HttpBins = range Slot from bin(StartTime, Grain) to bin(EndTime - 1ms, Grain) step Grain
+| join kind=leftouter (HttpSelected
+    | summarize N=count(), OK=countif(Code == 200), Limits=countif(Code == 429),
+        Failures=countif(Code between (500 .. 599)) by Slot=bin(First, Grain)) on Slot
+| order by Slot asc;
+let HttpTrend = HttpBins | project ['時刻']=Slot, ['429率']=HttpShare(Limits,N), ['5xx率']=HttpShare(Failures,N);
+let HttpVolume = HttpBins | project ['時刻']=Slot, ['要求数']=N, ['200件']=OK, ['429件']=Limits, ['5xx件']=Failures;
+let HttpOperations = HttpSelected
+| summarize N=count(), OK=countif(Code == 200), Limits=countif(Code == 429), Failures=countif(Code between (500 .. 599)),
+    P95=percentile(iff(Elapsed >= 0, Elapsed, real(null)), 95) by Op
+| order by Failures desc, Limits desc, N desc
+| project ['操作分類']=Op, ['要求数']=N, ['200率']=HttpShare(OK,N), ['429件']=Limits, ['429率']=HttpShare(Limits,N),
+    ['5xx件']=Failures, ['5xx率']=HttpShare(Failures,N), ['所要時間p95ミリ秒']=round(P95, 1);
+let HttpCounts = materialize(HttpSelected
+| summarize Hits=count() by Result=iff(Code between (100 .. 599), tostring(Code), '結果不明'));
+let HttpCodes = HttpCounts
+| order by Result asc
+| project ['応答コード']=Result, ['件数']=Hits, ['発生率']=HttpShare(Hits, toscalar(HttpCounts | summarize sum(Hits)));
+let WsSummary = HttpById
+| where isnotempty(Key) and Site != 'other' and isnotempty(Socket) and Socket != '方式不明'
+| summarize N=count(), Opened=countif(Status == 101), Rejected=countif(Status between (400 .. 599)) by Site, Socket
+| lookup kind=inner HttpPoints on Site
+| order by Rank asc, Socket asc
+| project ['観測点']=Label, ['用途']=Socket, ['接続候補']=N, ['101成立']=Opened, ['4xxと5xx']=Rejected,
+    ['その他・不明']=N-Opened-Rejected, ['101の割合']=HttpShare(Opened,N);

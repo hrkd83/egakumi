@@ -1,0 +1,119 @@
+// 期間・資源・入口はブックが指定する。検知時だけ作られる表は未作成の場合がある。
+// 空の表を補っても、検知がなかったことや診断の正常性は保証できない。
+let DefenseKey = (raw:string) {
+    let key=tolower(replace_string(raw, '-', ''));
+    iff(strlen(key) == 32 and key matches regex '^[a-f0-9]+$' and key matches regex '[1-9a-f]', key, '')
+};
+let AccessRows = union isfuzzy=true AGWAccessLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, TransactionId:string, ListenerName:string, HttpStatus:int)[])
+| where _ResourceId =~ GatewayId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| extend Path=case(ListenerName =~ 'listener-https' or ListenerName endswith '/listener-https', 'api',
+                   ListenerName =~ 'portal-https' or ListenerName endswith '/portal-https', 'portal', 'unknown')
+| project TimeGenerated, Tx=DefenseKey(TransactionId), Path, HttpStatus;
+let AccessByRequest = AccessRows
+| where isnotempty(Tx)
+| summarize Paths=make_set(Path, 2), Codes=make_set(tostring(HttpStatus), 2) by Tx
+| project Tx, Path=iff(array_length(Paths) == 1, tostring(Paths[0]), 'unknown'),
+    Code=iff(array_length(Codes) == 1, toint(Codes[0]), int(null));
+let WafRows = union isfuzzy=true AGWFirewallLogs,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, TransactionId:string, Action:string, RuleId:string, PolicyScope:string)[])
+| where _ResourceId =~ GatewayId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, Tx=DefenseKey(TransactionId), Action, PolicyScope,
+    RuleNumber=iff(RuleId matches regex '^[0-9]+$', RuleId, 'カスタム等');
+// 判定を要求ごとに確定してから入口と照合する。規則の一致行を遮断数に加算しない。
+let WafByRequest = WafRows
+| where isnotempty(Tx)
+| summarize At=max(TimeGenerated), Blocks=countif(Action =~ 'Blocked'), Allows=countif(Action =~ 'Allowed'),
+    Detects=countif(Action =~ 'Detected'), Matches=countif(Action =~ 'Matched'),
+    Unknown=countif(Action !in~ ('Blocked','Allowed','Detected','Matched')) by Tx
+| extend Result=case(Unknown > 0 or (Blocks > 0 and Allows > 0), 'unknown',
+    Blocks > 0, 'blocked', Allows > 0, 'allowed', Detects > 0, 'detected', Matches > 0, 'matched', 'unknown')
+| join kind=leftouter (AccessByRequest | project Tx, Path) on Tx
+| project Tx, At, Result, Path=iff(Path in ('api','portal'), Path, 'unknown');
+let WafSelected = WafByRequest | where Path in ('api','portal') and (Entry == 'all' or Path == Entry);
+let WafTrend = WafSelected
+| summarize ['遮断']=countif(Result == 'blocked'), ['検知のみ']=countif(Result == 'detected'),
+    ['一致のみ']=countif(Result == 'matched') by ['時刻']=bin(At, Grain)
+| order by ['時刻'] asc;
+let WafRules = WafRows
+| where isnotempty(Tx)
+| distinct Tx, RuleNumber, PolicyScope
+| join kind=inner (WafSelected) on Tx
+| summarize ['要求']=count(), ['うち遮断']=countif(Result == 'blocked'), ['最終記録']=max(At)
+    by ['規則']=RuleNumber, ['適用範囲']=PolicyScope
+| top 50 by ['要求'] desc;
+// 入口の HTTP 応答は WS の接続試行も含む。403・504 は遮断の証拠にしない。
+let DefenseImpact = AccessByRequest
+| where Path in ('api','portal') and (Entry == 'all' or Path == Entry)
+| join kind=leftouter (WafSelected | project Tx, Result) on Tx
+| summarize Requests=count(), Observed=countif(isnotempty(Result)), Blocks=countif(Result == 'blocked'),
+    Forbidden=countif(Code == 403), Timeout=countif(Code == 504), Errors=countif(Code between (500 .. 599)),
+    Missing=countif(isnull(Code)) by Path
+| project ['入口']=iff(Path == 'api','API','Portal'), ['要求']=Requests,
+    ['WAF遮断']=iff(Observed > 0, Blocks, long(null)),
+    ['全要求比率']=iff(Observed > 0 and Requests > 0, 100.0 * Blocks / Requests, real(null)),
+    ['403']=Forbidden, ['504']=Timeout, ['5xx']=Errors, ['応答不明']=Missing;
+let IdpsRows = union isfuzzy=true AZFWIdpsSignature,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, SourceIp:string, SourcePort:int, DestinationPort:int,
+        Protocol:string, Action:string, Severity:int, Category:string, SignatureId:string)[])
+| where _ResourceId =~ FirewallId and TimeGenerated >= StartTime and TimeGenerated < EndTime
+| project TimeGenerated, SourceIp, SourcePort, DestinationPort, Protocol, Action, Severity, Category, SignatureId;
+// 通信規則に記録された区間の候補を照合する。IDPS の送信元は外部の利用者を表さない。
+let IngressRows = union isfuzzy=true AZFWApplicationRule,
+    (datatable(TimeGenerated:datetime, _ResourceId:string, SourceIp:string, SourcePort:int, DestinationPort:int,
+        RuleCollectionGroup:string, RuleCollection:string, Rule:string, Action:string, IsTlsInspected:bool)[])
+| where _ResourceId =~ FirewallId and TimeGenerated >= StartTime - 2s and TimeGenerated < EndTime + 2s
+| where RuleCollectionGroup == 'rcg-ingress' and RuleCollection == 'allow-agw-to-backends'
+| where IsTlsInspected and Action =~ 'Allow' and DestinationPort == 443 and SourcePort > 0 and isnotempty(SourceIp)
+| where Rule in ('allow-agw-portal-https','allow-agw-relay-https','allow-agw-apim-https')
+| project SourceIp, SourcePort, Candidate=iff(Rule == 'allow-agw-portal-https','portal','api'), Seen=TimeGenerated;
+// 近接した記録を時刻・接続元・ポートで突合。複数区間や候補なしを入口の実績に入れない。
+// 同一キーの署名記録は件数を保持し、許可ログの行数で増幅させない。
+let IdpsBySegment = IdpsRows
+| extend EventKind=case(Action in~ ('Deny','Drop'), 'blocked', Action =~ 'Alert', 'alert', 'unknown'),
+    CanMatch=Protocol =~ 'TCP' and DestinationPort == 443 and SourcePort > 0 and isnotempty(SourceIp)
+| summarize Hits=count() by TimeGenerated, SourceIp, SourcePort, CanMatch, EventKind, Severity, Category, SignatureId
+| extend Slot=bin(TimeGenerated, 2s)
+| join kind=leftouter (
+    IngressRows
+    | mv-expand Slot=range(bin(Seen, 2s) - 2s, bin(Seen, 2s) + 2s, 2s) to typeof(datetime)
+) on SourceIp, SourcePort, Slot
+| summarize Paths=make_set_if(Candidate, CanMatch and Seen between (TimeGenerated - 2s .. TimeGenerated + 2s), 2)
+    by TimeGenerated, SourceIp, SourcePort, CanMatch, EventKind, Severity, Category, SignatureId, Hits
+| project At=TimeGenerated, Path=iff(array_length(Paths) == 1, tostring(Paths[0]), 'unknown'),
+    EventKind, Severity, Category, SignatureId, Hits;
+let IdpsSelected = IdpsBySegment | where Path in ('api','portal') and (Entry == 'all' or Path == Entry);
+let IdpsTrend = IdpsSelected
+| summarize ['遮断']=sumif(Hits, EventKind == 'blocked'), ['警告']=sumif(Hits, EventKind == 'alert'),
+    ['その他']=sumif(Hits, EventKind == 'unknown') by ['時刻']=bin(At, Grain)
+| order by ['時刻'] asc;
+let IdpsRules = IdpsSelected
+| summarize ['遮断']=sumif(Hits, EventKind == 'blocked'), ['警告']=sumif(Hits, EventKind == 'alert'),
+    ['その他']=sumif(Hits, EventKind == 'unknown'), ['最終記録']=max(At)
+    by ['区間']=iff(Path == 'api','API 候補','Portal 候補'), ['分類']=Category, ['重要度']=Severity, ['署名']=SignatureId
+| order by ['警告'] desc, ['遮断'] desc
+| take 50;
+let DefenseSummary = union (
+    WafByRequest
+    | where Entry == 'all' or Path == Entry or Path == 'unknown'
+    | summarize Observed=countif(Result in ('blocked','detected','matched')), Blocks=countif(Result == 'blocked'),
+        Pending=countif(Result in ('detected','matched')), Allowed=countif(Result == 'allowed'), Unknown=countif(Result == 'unknown') by Path
+    | extend Kind='WAF', Unit='要求', Note='遮断未確認は検知のみ・一致のみ'
+), (
+    IdpsBySegment
+    | where Entry == 'all' or Path == Entry or Path == 'unknown'
+    | summarize Observed=sum(Hits), Blocks=sumif(Hits, EventKind == 'blocked'), Pending=sumif(Hits, EventKind == 'alert'),
+        Unknown=sumif(Hits, EventKind == 'unknown') by Path
+    | extend Kind='IDPS', Unit='記録', Note='遮断未確認は警告。区間は照合候補', Allowed=long(null)
+)
+| project ['観測点']=Kind, ['対象']=case(Path == 'api','API', Path == 'portal','Portal','全体の他方向・未照合'),
+    ['単位']=Unit, ['観測数']=Observed, ['遮断']=Blocks, ['遮断未確認']=Pending, ['許可']=Allowed, ['不明']=Unknown, ['備考']=Note
+| order by ['観測点'] desc, ['対象'] asc;
+let DefenseObservation = union
+    (AccessRows | summarize Rows=count(), Last=max(TimeGenerated), BadKey=countif(isempty(Tx)) | extend Kind='AppGW アクセス'),
+    (WafRows | summarize Rows=count(), Last=max(TimeGenerated), BadKey=countif(isempty(Tx)) | extend Kind='WAF'),
+    (IdpsRows | summarize Rows=count(), Last=max(TimeGenerated) | extend Kind='IDPS', BadKey=long(null)),
+    (IngressRows | where Seen >= StartTime and Seen < EndTime | summarize Rows=count(), Last=max(Seen)
+        | extend Kind='FW 入口許可', BadKey=long(null))
+| project ['観測元']=Kind, ['記録行数']=Rows, ['要求ID不明行']=BadKey, ['最終記録']=Last,
+    ['状態']=iff(Rows == 0, '記録なし。対象の有無・SKU・診断設定・到着を確認', '期間内に記録あり');
