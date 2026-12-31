@@ -41,6 +41,14 @@ var jobs = concat(map(['tls', 'schema', 'recon', 'psql', 'ca-scheduler', 'ca-iss
   { label: '監査索引', id: resourceId('Microsoft.App/jobs', audit.indexJobName) }
   { label: '履歴', id: resourceId('Microsoft.App/jobs', 'caj-${stem}-history') }
 ] : [])
+var archiveLabels = {
+  collectPlatform: '基盤'
+  collectDocumentIntelligence: '文書解析'
+  language: '言語'
+  audio: '音声'
+  creative: '画像'
+  workflow: '検索・判定'
+}
 var sources = {
   apps: apps
   sql: databases
@@ -55,7 +63,7 @@ var sources = {
   ai: ai
   language: [first(ai)]
   document: [{ id: health.services.documentIntelligence, region: health.regions.documentIntelligence, label: '文書解析' }]
-  storage: concat(map(archives, store => { label: last(split(store.id, '/')), id: store.id, region: store.region }), [
+  storage: concat(map(archives, store => { label: archiveLabels[store.role], id: store.id, region: store.region }), [
     { id: health.certificateStorageId, label: '証明書' }
     { id: health.maintenanceStorageId, label: '維持管理' }
   ])
@@ -70,8 +78,10 @@ var sources = {
   logs: [{ id: workspaceId, label: 'Log Analytics' }]
 }
 
+// Azure は保存時にダッシュボードのタイトルをリソース名にそろえる。
+var dashboardName = 'dash-${stem}-health'
 var dashboard = {
-  title: 'リソース健康診断 ｜ ${stem}'
+  title: dashboardName
   schemaVersion: 39
   timezone: 'browser'
   time: { from: 'now-24h', to: 'now' }
@@ -87,7 +97,7 @@ var dashboard = {
 }
 
 resource board 'Microsoft.Dashboard/dashboards@2025-09-01-preview' = {
-  name: 'dash-${stem}-health'
+  name: dashboardName
   location: location
   tags: tags
   properties: {}

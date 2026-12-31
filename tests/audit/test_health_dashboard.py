@@ -34,8 +34,8 @@ param firewallId = '${nw}/Microsoft.Network/azureFirewalls/afw-test-demo'
 param apimId = '${svc}/Microsoft.ApiManagement/service/apim-test-demo'
 param workspaceId = '${monitor}/Microsoft.OperationalInsights/workspaces/log-test-demo'
 param archives = [
-  { id: '${monitor}/Microsoft.Storage/storageAccounts/sttestdemoplat', region: 'japaneast' }
-  { id: '${monitor}/Microsoft.Storage/storageAccounts/sttestdemodfixture', region: 'japanwest' }
+  { id: '${monitor}/Microsoft.Storage/storageAccounts/sttestdemoplat', region: 'japaneast', role: 'collectPlatform' }
+  { id: '${monitor}/Microsoft.Storage/storageAccounts/sttestdemodfixture', region: 'japanwest', role: 'collectDocumentIntelligence' }
 ]
 param audit = AUDIT_ENABLED ? {
   appName: 'ca-test-demo-audit'
@@ -156,7 +156,7 @@ class HealthDashboardTests(unittest.TestCase):
                 child, = [r for r in resources if r["type"] == BOARD_TYPE + "/dashboardDefinitions"]
                 self.assertEqual(child["id"], expected_id + "/dashboardDefinitions/default")
                 body = self.dashboards[features]
-                self.assertEqual(body["title"], "リソース健康診断 ｜ test-demo")
+                self.assertEqual(body["title"], board["name"])
                 self.assertEqual(body["time"], {"from": "now-24h", "to": "now"})
 
     def assert_grid(self, panels):
@@ -286,6 +286,9 @@ class HealthDashboardTests(unittest.TestCase):
 
     def test_storage_and_ai_keep_their_own_regions(self):
         body = self.dashboards[True, True]
+        capacity = [q for q in metrics(body) if q["metricName"] == "UsedCapacity"]
+        self.assertEqual({q["timeGrain"] for q in capacity}, {"PT1H"})
+        self.assertEqual({q["alias"] for q in capacity}, {"基盤", "文書解析", "証明書", "維持管理"})
         storage = {(MONITOR_GROUP, "sttestdemoplat", "japaneast"),
                    (MONITOR_GROUP, "sttestdemodfixture", "japanwest"),
                    ("rg-test-demo-svc", "sttestdemocert", "japaneast"),

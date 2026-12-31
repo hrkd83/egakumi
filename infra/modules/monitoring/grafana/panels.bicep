@@ -21,7 +21,7 @@ func metricQuery(source object, target object, spec object, index int) object =>
     aggregation: spec.aggregation
     region: target.region
     resources: [target]
-    timeGrain: 'auto'
+    timeGrain: spec.?timeGrain ?? 'auto'
     dimensionFilters: []
     alias: source.label
   }
@@ -69,7 +69,7 @@ func fieldConfig(spec object, stat bool) object => {
         spanNulls: false
         thresholdsStyle: { mode: contains(spec, 'steps') ? 'dashed' : 'off' }
       }
-    } : { decimals: spec.unit == 'percent' ? 1 : 0 })
+    } : { decimals: 1 })
   }
   overrides: []
 }

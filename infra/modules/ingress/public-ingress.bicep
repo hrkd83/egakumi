@@ -118,6 +118,7 @@ module healthDashboard '../monitoring/grafana/main.bicep' = {
     apimId: ingressMonitoringPlan.apimId
     firewallId: ingressMonitoringPlan.firewallId
     archives: map(ingressMonitoringPlan.storage.collectorKeys, key => {
+      role: startsWith(key, 'collectFoundry-') ? split(key, '-')[1] : key
       id: ingressMonitoringPlan.storage[key].id
       region: ingressMonitoringPlan.storage[key].location
     })
