@@ -28,17 +28,16 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 - 一致したモデルは公式の推論候補と既定値、入力形式、指示、ツール設定を使います。非表示のモデルや API 非対応のモデルは候補から除きます。
 - 配備名が別名の場合は表示名にもその別名を使います。公式の移行案内 `upgrade` と初回案内 `availability_nux` は無効にします。通信方式と速度は[Gateway の条件](#高速モードの判定)に合わせます。
-- 公式にない基底モデルはテキスト専用で、推論候補は空です。`model-router` には次の専用設定を使います。
-
-基底モデルが `model-router` の場合、配備名にかかわらず、Codex に `low`、`medium`（既定）、`high`、`xhigh`、`max`、`ultra` を提示します。`none` を受け付けない転送先があるため候補から外しています。[Router の仕様](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)では、選択したモデルが推論に対応するときに Responses の `reasoning.effort` が渡ります。利用できる値は[転送先モデル](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning#reasoning-effort)によって異なります。`tool_mode` は `code_mode_only` とし、最上位に `anyOf` を含む動的ツールを個別の関数定義として送るのを避けます。
+- 基底モデル名が `model-router` の配備は、別名や通信方式にかかわらず Codex の一覧から除外します。Portal の候補と推論 API の利用可否は変わりません。
+- 公式にない他の基底モデルはテキスト専用で、推論候補は空です。
 
 ### 画像入力と推論レベル
 
-画像対応のモデルには `input_modalities` に `image` を含めます。[Model Router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works) にも画像入力を提示します。利用時には画像を扱える転送先が必要です。
+画像対応のモデルには `input_modalities` に `image` を含めます。
 
 推論レベルの既定は、例えば GPT-6.2 Astra が `low`、GPT-6 Sol が `medium` です。高速モードの配備条件は推論候補や画像入力に影響しません。
 
-[Ultra](https://developers.openai.com/codex/models/) は Codex がサブエージェントに作業を分担させるモードです。同梱版では Astra、Sol、Terra に提示し、Luna は `max`、GPT-5.5 は `xhigh` が上限です。Ultra を選んだときの Responses 要求では、Codex が `reasoning.effort` に GPT-6.2 Astra では `xhigh`、Model Router では `max` を指定します。転送先での扱いはモデルに依存します。Ultra の選択だけで高速処理は指定しません。
+[Ultra](https://developers.openai.com/codex/models/) は Codex がサブエージェントに作業を分担させるモードです。同梱版では Astra、Sol、Terra に提示し、Luna は `max`、GPT-5.5 は `xhigh` が上限です。例えば GPT-6.2 Astra で Ultra を選ぶと、Codex は `reasoning.effort` に `xhigh` を指定します。Ultra の選択だけで高速処理は指定しません。
 
 ### 高速モードの判定
 

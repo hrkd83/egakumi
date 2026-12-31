@@ -32,6 +32,7 @@ CATALOG = BROKER / "credential_broker" / "codex_models.json"
 PROFILES = {entry["slug"]: entry for entry in json.loads(CATALOG.read_text(encoding="utf-8"))["models"]}
 ASTRA = {"name": "gpt-6.3-astra", "model": "gpt-6.3-astra", "version": "1"}
 ROUTER = {"name": "model-router", "model": "model-router", "version": "1"}
+ROUTER_ALIAS = dict(ROUTER, name="synthetic-routing", model="Model-Router")
 FAST_VERSIONS = {"gpt-6-sol": "2026-09-22", "gpt-5.6-sol": "2026-07-09",
                  "gpt-5.6-terra": "2026-07-09", "gpt-5.5": "2026-04-24"}
 FAST = {"name": "synthetic-sol", "model": "gpt-6-sol", "version": FAST_VERSIONS["gpt-6-sol"],
@@ -49,9 +50,9 @@ def isolated_env(home, origin):
     return env
 
 
-def response_events(index, model):
-    """Router の場合だけ初回に合成ツールを呼び、次の要求で回答を終える。"""
-    if index == 1 and model == ROUTER["name"]:
+def response_events(index, model, *, call_tool):
+    """ツール試験では初回に合成ツールを呼び、次の要求で回答を終える。"""
+    if index == 1 and call_tool:
         item = {"id": "ct_call", "type": "custom_tool_call", "status": "completed",
                 "name": "exec", "call_id": "call_1", "input": 'text(await tools.automation_update({x:"demo"}))'}
     else:
@@ -99,7 +100,7 @@ async def run_turn(proc, send, calls, model, overrides):
     raise AssertionError("Codex closed before the synthetic turn completed")
 
 
-async def query_models(env, router_calls, model, overrides):
+async def query_models(env, tool_calls, model, overrides):
     proc = await asyncio.create_subprocess_exec(
         CODEX, "app-server", "--stdio", cwd=env["CODEX_HOME"], env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -132,7 +133,7 @@ async def query_models(env, router_calls, model, overrides):
         visible = await send("model/list", {"modelProvider": "example"}, 3)
         all_models = await send("model/list", {"modelProvider": "example", "includeHidden": True}, 4)
         if model:
-            await run_turn(proc, send, router_calls, model, overrides)
+            await run_turn(proc, send, tool_calls, model, overrides)
         return default, visible, all_models
     finally:
         proc.stdin.close()
@@ -160,42 +161,57 @@ class CatalogIntegrationTests(unittest.TestCase):
     def test_empty_inventory(self):
         self.check_model_picker([])
 
-    def test_router_new_thread_uses_medium_and_round_trips_dynamic_tool(self):
+    def test_router_and_alias_are_omitted_and_astra_becomes_default(self):
+        sol = dict(GENERIC, name="gpt-5.6-sol", model="gpt-5.6-sol")
+        for websockets in (False, True):
+            with self.subTest(websockets=websockets):
+                post, = self.check_model_picker(
+                    [ROUTER, ROUTER_ALIAS, ASTRA, sol], expected_models=[ASTRA, sol],
+                    websockets=websockets, model=ASTRA["name"], use_catalog_default=True,
+                )
+                self.assertEqual(post["model"], ASTRA["name"])
+
+    def test_router_only_inventory_has_no_candidates(self):
+        for websockets in (False, True):
+            with self.subTest(websockets=websockets):
+                self.check_model_picker([ROUTER, ROUTER_ALIAS], expected_models=[], websockets=websockets)
+
+    def test_astra_new_thread_round_trips_dynamic_tool(self):
         calls = []
-        posts = self.check_model_picker([ROUTER, ASTRA], model=ROUTER["name"], router_calls=calls)
+        posts = self.check_model_picker([ASTRA], model=ASTRA["name"], tool_calls=calls)
         self.assertEqual(calls, [("automation_update", {"x": "demo"})])
         self.assertEqual(len(posts), 2)
         self.assertTrue(any(item.get("call_id") == "call_1" and "synthetic-tool-result" in json.dumps(item)
                             for item in posts[1]["input"]))
         for body in posts:
-            self.assertEqual(body["model"], ROUTER["name"])
-            self.assertEqual(body["reasoning"]["effort"], "medium")
-            self.assertTrue(any(t["type"] == "custom" and t["name"] == "exec" for t in body["tools"]))
-            for tool in body["tools"]:
+            self.assertEqual(body["model"], ASTRA["name"])
+            self.assertEqual(body["reasoning"]["effort"], PROFILES[ASTRA["model"]]["default_reasoning_level"])
+            # Responses Lite はツール定義を入力内の additional_tools に載せる。
+            tools = list(body.get("tools", []))
+            for item in body["input"]:
+                if item["type"] == "additional_tools":
+                    tools.extend(item["tools"])
+            tools = [tool for entry in tools
+                     for tool in (entry["tools"] if entry["type"] == "namespace" else [entry])]
+            self.assertTrue(any(t["type"] == "custom" and t["name"] == "exec" for t in tools))
+            for tool in tools:
                 if tool["type"] == "function":
                     self.assertNotEqual(tool["name"], "automation_update")
                     self.assertEqual(tool["parameters"]["type"], "object")
                     self.assertFalse({"oneOf", "anyOf", "allOf", "enum", "const", "not"} & tool["parameters"].keys())
 
-    def test_unspecified_model_uses_router_even_when_sol_is_available(self):
-        sol = dict(GENERIC, name="gpt-5.6-sol", model="gpt-5.6-sol")
-        posts = self.check_model_picker([ROUTER, sol], model=ROUTER["name"], router_calls=[],
-                                        use_catalog_default=True)
-        self.assertEqual([post["model"] for post in posts], [ROUTER["name"], ROUTER["name"]])
-
-    def test_router_explicit_effort(self):
+    def test_astra_explicit_effort(self):
         for effort in ("low", "high", "xhigh", "max"):
             with self.subTest(effort=effort):
-                posts = self.check_model_picker([ROUTER], model=ROUTER["name"], router_calls=[], effort=effort)
+                posts = self.check_model_picker([ASTRA], model=ASTRA["name"], tool_calls=[], effort=effort)
                 self.assertEqual([body["reasoning"]["effort"] for body in posts], [effort, effort])
 
     def test_ultra_sends_the_model_specific_multi_agent_effort(self):
         astra = dict(GENERIC, model="gpt-6.2-astra", name="astra-alias")
-        for item, expected in ((astra, "xhigh"), (FAST, "max"), (ROUTER, "max")):
+        for item, expected in ((astra, "xhigh"), (FAST, "max")):
             with self.subTest(model=item["model"]):
                 posts = self.check_model_picker([item], model=item["name"], effort="ultra",
-                                                fast_names={FAST["name"]} if item == FAST else set(),
-                                                router_calls=[] if item == ROUTER else None)
+                                                fast_names={FAST["name"]} if item == FAST else set())
                 self.assertTrue(posts)
                 for post in posts:
                     self.assertEqual(post["model"], item["name"])
@@ -205,7 +221,7 @@ class CatalogIntegrationTests(unittest.TestCase):
     def test_reasoning_and_images_without_priority_placement(self):
         bases = ("gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
                  "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
-                 "gpt-5.6-luna", "gpt-5.5", "model-router")
+                 "gpt-5.6-luna", "gpt-5.5")
         items = [dict(GENERIC, name=f"synthetic-{i}", model=base) for i, base in enumerate(bases)]
         # 合成の赤い 1 ピクセルを PNG にする。
         def chunk(kind, data):
@@ -226,13 +242,16 @@ class CatalogIntegrationTests(unittest.TestCase):
     def test_fast_selection_sends_priority_and_preserves_standard_by_default(self):
         for overrides in ({}, {"serviceTier": "priority"}):
             with self.subTest(overrides=overrides):
-                post, = self.check_model_picker([FAST, ROUTER], fast_names={FAST["name"]},
+                post, = self.check_model_picker([FAST, ASTRA], fast_names={FAST["name"]},
                                                 model=FAST["name"], **overrides)
                 self.assertEqual(post["model"], FAST["name"])
                 self.assertEqual(post["reasoning"]["effort"], "medium")
                 self.assertEqual(post.get("service_tier"), overrides.get("serviceTier"))
 
-    def check_model_picker(self, deployments, *, fast_names=(), router_calls=None, model=None, **overrides):
+    def check_model_picker(self, deployments, *, expected_models=None, websockets=False,
+                           fast_names=(), tool_calls=None, model=None, **overrides):
+        if expected_models is None:
+            expected_models = deployments
         requests = []
         posts = []
 
@@ -256,7 +275,7 @@ class CatalogIntegrationTests(unittest.TestCase):
                     self.send_error(403)
                     return
                 posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-                self.reply("text/event-stream", response_events(len(posts), model))
+                self.reply("text/event-stream", response_events(len(posts), model, call_tool=tool_calls is not None))
 
             def reply(self, content_type, body):
                 self.send_response(200)
@@ -275,8 +294,14 @@ class CatalogIntegrationTests(unittest.TestCase):
             if tuple(map(int, client_version.split("."))) < (0, 177, 0):
                 self.skipTest("Codex CLI 0.177.0 以降で検証してください")
             inventory = json.dumps({"schemaVersion": 1, "models": deployments})
-            with patch.dict(os.environ, {"FOUNDRY_RESPONSES_CATALOG": inventory}):
-                payload = json.dumps(models_response(client_version)).encode()
+            # 両方の配信設定を検査する。合成の推論経路はループバックの HTTP に限定する。
+            with patch.dict(os.environ, {"FOUNDRY_RESPONSES_CATALOG": inventory,
+                                         "RESPONSES_WEBSOCKET_ENABLED": "true" if websockets else "false"}):
+                catalog = models_response(client_version)
+            self.assertEqual([item["slug"] for item in catalog["models"]], [item["name"] for item in expected_models])
+            for item in catalog["models"]:
+                self.assertIs(item["prefer_websockets"], websockets)
+            payload = json.dumps(catalog).encode()
             # モデルの既定値を指定せず、カタログだけで候補が決まることを確認する。
             (home / "config.toml").write_text(
                 'model_provider = "example"\n'
@@ -296,7 +321,7 @@ class CatalogIntegrationTests(unittest.TestCase):
             server = threading.Thread(target=http.serve_forever, daemon=True)
             server.start()
             try:
-                results = asyncio.run(asyncio.wait_for(query_models(env, router_calls, model, overrides), timeout=30))
+                results = asyncio.run(asyncio.wait_for(query_models(env, tool_calls, model, overrides), timeout=30))
             finally:
                 http.shutdown()
                 server.join()
@@ -306,7 +331,7 @@ class CatalogIntegrationTests(unittest.TestCase):
             self.assertEqual(request, (CATALOG_PATH, {"client_version": [client_version]}, True))
         for result in results:
             self.assertIsNone(result["nextCursor"])
-            self.assertEqual([m["model"] for m in result["data"]], [entry["name"] for entry in deployments])
+            self.assertEqual([m["model"] for m in result["data"]], [entry["name"] for entry in expected_models])
             for index, item in enumerate(result["data"]):
                 self.assertFalse(item["hidden"])
                 self.assertEqual(item["isDefault"], index == 0)
@@ -314,16 +339,13 @@ class CatalogIntegrationTests(unittest.TestCase):
                 self.assertEqual([tier["id"] for tier in item.get("serviceTiers", [])], ["priority"] if fast else [])
                 self.assertEqual(item.get("additionalSpeedTiers", []), ["fast"] if fast else [])
                 self.assertIsNone(item.get("defaultServiceTier"))
-                base = deployments[index]["model"]
-                name = deployments[index]["name"]
+                base = expected_models[index]["model"]
+                name = expected_models[index]["name"]
                 profile = PROFILES.get(base)
                 label = profile["display_name"] if profile and base == name else name
                 self.assertEqual(item["displayName"], label)
                 self.assertEqual("image" in item["inputModalities"], base != GENERIC["model"])
-                if base == ROUTER["model"]:
-                    self.assertEqual(item["defaultReasoningEffort"], "medium")
-                    expected = ["low", "medium", "high", "xhigh", "max", "ultra"]
-                elif base == GENERIC["model"]:
+                if base == GENERIC["model"]:
                     expected = []
                 else:
                     self.assertIsNotNone(profile, base)

@@ -140,7 +140,7 @@ redirect_port = 43127
 
 Gateway は言語用 Foundry アカウントで配備に成功した Responses 対応モデルを、認証付きの `GET /models/openai/v1/codex/models` で配信します。Broker は[同梱した公式カタログ](../../apps/credential-broker/README.md#配備と公式カタログの照合)を基底モデル名で照合します。Codex のプロバイダーごとにこの URL を指定します。推論要求の `model` には一覧の `slug` に入る配備名を使います。別名で配備した場合は表示名にもその別名を使います。
 
-1. [Gateway 配備](../setup/15-deploy-gateway.md)で [Broker のモデルカタログ](../../apps/credential-broker/README.md#codex-のモデルカタログ)と [APIM の GET 操作](../../apps/api-gateway/policies/snippets/request/codex-models/README.md)が同じ版になっていることを確かめます。認証後に `?client_version=0.178.0` を付けて取得し、HTTP 200 が返ることを確認します。`models` 配列の各 `slug` を同期時の配備一覧と照合します。0.177.0 未満には空配列を返します。公式の非表示・API 非対応モデルと、クライアントが個別の最低対応版に達していないモデルは一覧から外れます。
+1. [Gateway 配備](../setup/15-deploy-gateway.md)で [Broker のモデルカタログ](../../apps/credential-broker/README.md#codex-のモデルカタログ)と [APIM の GET 操作](../../apps/api-gateway/policies/snippets/request/codex-models/README.md)が同じ版になっていることを確かめます。認証後に `?client_version=0.178.0` を付けて取得し、HTTP 200 が返ることを確認します。`models` 配列の各 `slug` を同期時の配備一覧と照合します。基底モデル名が `model-router` の配備は別名や通信方式にかかわらず除外します。公式の非表示・API 非対応モデルと、クライアントが個別の最低対応版に達していないモデルも一覧から外れます。0.177.0 未満や掲載候補がない場合は空配列を返します。
 2. 対象者の既存の `[model_providers.egakumi]` テーブル内に次の 1 行を追加します。次の URL は架空の例です。推論用の `base_url` と同じオリジンにある完全な URL を指定します。Codex が `client_version` を付加します。
 
    ```toml
@@ -153,11 +153,11 @@ Gateway は言語用 Foundry アカウントで配備に成功した Responses �
 
 この一覧は選択欄の候補です。既存の Chat Completions と Responses の推論対象は変更しません。
 
-**既定モデル**　Router が配備済みなら、一覧の先頭で `model/list` の `isDefault` が `true` か確認します。上の例で `model = "model-router"` とすると、モデル未指定で開始するスレッドに Router を指定できます。配備名が異なる場合は実際の配備名を使います。Desktop の「デフォルト（おすすめのモデルセット）」は Gateway が配る一覧に含まれません。転送先を Router にするにはモデル一覧で明示的に `model-router` を選びます。[Codex のモデル指定](https://developers.openai.com/codex/models/)
+**既定モデル**　候補がある場合、`model/list` の先頭で `isDefault` が `true` か確認します。既定モデルを明示する場合は、一覧の `slug` を `model` に指定します。以前の設定で `model-router` を指定している場合は、管理設定や端末設定の値も確認してください。Desktop の「デフォルト（おすすめのモデルセット）」は Gateway が配る一覧に含まれません。[Codex のモデル指定](https://developers.openai.com/codex/models/)
 
-**推論レベル**　`model/list` の `supportedReasoningEfforts` と `defaultReasoningEffort` を基底モデルごとに確認します。例えば GPT-6.2 Astra の既定は `low` です。`model-router` には `low`、`medium`（既定）、`high`、`xhigh`、`max`、`ultra` を提示します。公式カタログにない他のモデルにはテキスト入力だけを提示します。既存スレッドや管理設定の明示値は保持される場合があります。新規スレッドで推論レベルを変えてツールの往復を試し、応答の `model` と、返された場合は `reasoning.effort` を確認します。[Router の転送先](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-how-it-works#how-parameters-and-reasoning-effort-are-handled)によっては推論指定が省略されます。
+**推論レベル**　`model/list` の `supportedReasoningEfforts` と `defaultReasoningEffort` を基底モデルごとに確認します。例えば GPT-6.2 Astra の既定は `low` です。公式カタログにないモデルにはテキスト入力だけを提示します。既存スレッドや管理設定の明示値は保持される場合があります。新規スレッドで推論レベルを変えてツールの往復を試し、応答の `model` と、返された場合は `reasoning.effort` を確認します。
 
-**Ultra**　[対応モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)で `supportedReasoningEfforts` に `ultra` がある場合、Desktop の設定で「Configuration」→「Ultra in model picker slider」を確認します。Ultra を選ぶと、Codex は GPT-6.2 Astra に `xhigh`、Router に `max` を送ります。並列作業によって利用量が増える場合があります。[Codex の Ultra](https://developers.openai.com/codex/models/)
+**Ultra**　[対応モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)で `supportedReasoningEfforts` に `ultra` がある場合、Desktop の設定で「Configuration」→「Ultra in model picker slider」を確認します。例えば GPT-6.2 Astra で Ultra を選ぶと、Codex は `xhigh` を送ります。並列作業によって利用量が増える場合があります。[Codex の Ultra](https://developers.openai.com/codex/models/)
 
 **画像入力**　[対象の基底モデル](../../apps/credential-broker/README.md#画像入力と推論レベル)ごとに `model/list` の `inputModalities` に `image` があること、`supportedReasoningEfforts` に候補があることを確認します。新規スレッドで合成画像を添付し、推論レベルを変更して送信します。
 

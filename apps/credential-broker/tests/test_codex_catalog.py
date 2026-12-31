@@ -37,7 +37,9 @@ class CodexCatalogTests(BrokerTestCase):
                     else:
                         os.environ["RESPONSES_WEBSOCKET_ENABLED"] = flag
                     models = client.get(URL, headers=[BROKER, USER]).json()["models"]
-                    self.assertEqual([entry["prefer_websockets"] for entry in models], [flag == "true"] * 3)
+                    self.assertEqual([entry["slug"] for entry in models], [ASTRA["name"], GENERIC["name"]])
+                    self.assertEqual([entry["priority"] for entry in models], [1, 2])
+                    self.assertEqual([entry["prefer_websockets"] for entry in models], [flag == "true"] * 2)
 
     @patch.dict(os.environ, {CATALOG: inventory(ASTRA)})
     def test_verified_callers_see_the_deployed_astra_profile(self):
@@ -91,29 +93,28 @@ class CodexCatalogTests(BrokerTestCase):
             self.assertTrue(entry["model_messages"]["instructions_template"])
             self.assertNotEqual(entry["model_messages"], astra["model_messages"])
 
-    def test_router_profile_depends_on_base_model_and_preserves_deployment_order(self):
+    def test_router_exclusion_uses_base_model_and_preserves_other_deployments(self):
         items = (dict(ROUTER, name="route-a"), dict(GENERIC, name="model-router"),
                  dict(ROUTER, name="route-b", model="Model-Router"), ASTRA)
         with patch.dict(os.environ, {CATALOG: inventory(*items)}), TestClient(create_app(self.service)) as client:
             response = client.get(URL, headers=[BROKER, USER])
         self.assertEqual(response.status_code, 200)
         models = response.json()["models"]
-        self.assertEqual([entry["slug"] for entry in models], [item["name"] for item in items])
-        self.assertEqual([entry["priority"] for entry in models], [1, 2, 3, 4])
-        first, generic, second, astra = models
-        for router in (first, second):
-            self.assertEqual(router["default_reasoning_level"], "medium")
-            self.assertEqual([level["effort"] for level in router["supported_reasoning_levels"]],
-                             ["low", "medium", "high", "xhigh", "max", "ultra"])
-            self.assertEqual(router["tool_mode"], "code_mode_only")
-            self.assertFalse(router.get("use_responses_lite"))
-            self.assertEqual(router["input_modalities"], ["text", "image"])
-            self.assertEqual(router["service_tiers"], [])
-            self.assertFalse(router["prefer_websockets"])
+        self.assertEqual([entry["slug"] for entry in models], ["model-router", ASTRA["name"]])
+        self.assertEqual([entry["priority"] for entry in models], [1, 2])
+        generic, astra = models
         self.assertIsNone(generic["default_reasoning_level"])
         self.assertEqual(generic["supported_reasoning_levels"], [])
         self.assertNotIn("tool_mode", generic)
         self.assertTrue(astra["use_responses_lite"])
+
+    @patch.dict(os.environ, {CATALOG: inventory(ROUTER)})
+    def test_router_only_inventory_returns_an_empty_catalog(self):
+        with TestClient(create_app(self.service)) as client:
+            for caller in (USER, SUBSCRIPTION):
+                response = client.get(URL, headers=[BROKER, caller])
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"models": []})
 
     def test_fast_uses_supported_base_version_and_placement_not_the_deployment_name(self):
         versions = {"gpt-6-sol": "2026-09-22", "gpt-5.6-sol": "2026-07-09",
@@ -132,7 +133,6 @@ class CodexCatalogTests(BrokerTestCase):
             dict(sol, name="north", location="northeurope"),
             dict(deployments[1], name="zone-other", location="eastus", sku="DataZoneStandard"),
             dict(name="no-placement", model=sol["model"], version=sol["version"]),
-            dict(ROUTER, location="eastus", sku="GlobalStandard"),
             dict(ASTRA, location="eastus", sku="GlobalStandard"),
         ]
         with patch.dict(os.environ, {CATALOG: inventory(*enabled, *disabled)}), TestClient(create_app(self.service)) as client:
