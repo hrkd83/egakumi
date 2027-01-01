@@ -77,10 +77,6 @@ public static class IntegratedProfileFixture {
  public static JObject TargetRejection(Context context) {
   // 呼出元の実XML式を、監査変数の設定から失敗応答まで元の順序で評価します。
   __TARGET_AUDIT_ASSIGNMENTS__
-  if (__IMAGE_LIMIT_CONDITION__) {
-   return new JObject(new JProperty("phase", context.Variables["gatewayAuditPhase"]),
-    new JProperty("status", __IMAGE_LIMIT_STATUS__), new JProperty("body", JObject.Parse(__IMAGE_LIMIT_BODY__)));
-  }
   return new JObject(new JProperty("phase", context.Variables["gatewayAuditPhase"]),
    new JProperty("code", context.Variables["gatewayAuditCode"]),
    new JProperty("auditStatus", context.Variables["gatewayAuditStatus"]),
@@ -543,8 +539,9 @@ class ProfilePolicyTests(unittest.TestCase):
             cases.append(case("image-replay-" + name, **{**responses_base, "body": body, "applyStatelessNormalization": True}))
         forbidden = replayed_images(48)
         forbidden[2]["output"][1]["file_id"] = "synthetic-saved-file"
-        cases.append(case("image-replay-forbidden-reference", **{**responses_base, "body": {**responses_body, "input": forbidden},
-                                                                   "applyStatelessNormalization": True}))
+        cls.forbidden_replay = {**responses_body, "input": forbidden}
+        cases.append(case("image-replay-forbidden-reference", **{**responses_base, "body": cls.forbidden_replay,
+                                                                 "applyStatelessNormalization": True}))
         cls.stateless_reference_cases = {}
         reference_variants = (
             ("absent", False, None, {}), ("string", True, "synthetic-reference", {"store": True}),
@@ -1382,14 +1379,10 @@ class ProfilePolicyTests(unittest.TestCase):
         source = source.replace('__SPEECH_GUARD__', (CORE / 'apps/api-gateway/policies/fragments/request/core-speech-ssml-guard/core-speech-ssml-guard.cs').read_text(encoding='utf-8'))
         source = source.replace("__AUTH__", actual_expression("rest.xml", "gatewayDecision")).replace("__LIMITS__", LIMIT_EXPRESSION).replace("__TARGET__", actual_expression("rest.xml", "gatewayTargetDecision"))
         cls.target_rejection = policy.find("./inbound/choose[@id='core-api-target-validation-selection']/when/choose/when")
-        image_limit = cls.target_rejection.find("./choose/when")
         assignments = '\n'.join(f'context.Variables[{json.dumps(node.get("name"))}] = {single_expression(node.get("value"))};'
                                 for node in cls.target_rejection.findall('./set-variable'))
         for marker, value in {
             '__TARGET_AUDIT_ASSIGNMENTS__': assignments,
-            '__IMAGE_LIMIT_CONDITION__': single_expression(image_limit.get('condition')),
-            '__IMAGE_LIMIT_STATUS__': image_limit.find('return-response/set-status').get('code'),
-            '__IMAGE_LIMIT_BODY__': json.dumps(image_limit.findtext('return-response/set-body')),
             '__TARGET_REJECTION_CONDITION__': single_expression(cls.target_rejection.get('condition')),
             '__TARGET_RESPONSE_STATUS__': single_expression(cls.target_rejection.find('./return-response/set-status').get('code')),
             '__TARGET_RESPONSE_REASON__': single_expression(cls.target_rejection.find('./return-response/set-status').get('reason')),
@@ -1438,41 +1431,15 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
             self.assertNotIn('chatBodyReads', result)
             self.assertEqual(result['bodyAfter'], result['bodyBeforeNormalization'])
 
-    def test_replayed_images_keep_all_attachments_and_only_omit_excess_older_tool_images(self):
-        for name, replaced in (
-                ("at-limit", []),
-                ("one-excess", [(2, 1)]),
-                ("cross-tool-boundary", [(2, 1), (2, 2), (4, 1), (4, 2)]),
-                ("native-latest", [(2, 1), (2, 2), (4, 1), (4, 2), (4, 3)])):
-            with self.subTest(case=name):
-                original = self.image_replays[name]
-                result = self.results["image-replay-" + name]
-                self.assertTrue(result["targetAllowed"])
-                self.assertEqual(json.loads(result["bodyBeforeNormalization"]), original)
-                expected = {**copy.deepcopy(original), "store": False}
-                for item, part in replaced:
-                    expected["input"][item]["output"][part] = {
-                        "type": "input_text", "text": "[Earlier tool image omitted by the gateway.]"}
-                self.assertEqual(json.loads(result["bodyAfter"]), expected)
-
-    def test_replays_that_cannot_keep_protected_images_return_400(self):
-        for name in ("user-only", "protected-latest"):
+    def test_apim_forwards_complete_image_history_to_pii_relay_with_storage_disabled(self):
+        for name, original in self.image_replays.items():
             with self.subTest(case=name):
                 result = self.results["image-replay-" + name]
-                self.assertEqual(result["targetDecision"], {"allowed": False, "status": 400,
-                                                            "code": "RESPONSES_IMAGE_LIMIT_EXCEEDED"})
-                rejection = result["targetRejection"]
-                self.assertEqual((rejection["status"], rejection["phase"]), (400, "rejected"))
-                error = rejection["body"]["error"]
-                self.assertEqual((error["code"], error["param"]), ("RESPONSES_IMAGE_LIMIT_EXCEEDED", "input"))
-                self.assertIn("split", error["message"].lower())
-                self.assertNotIn("statelessBodyReads", result)
-                self.assertEqual(json.loads(result["bodyAfter"]), self.image_replays[name])
+                self.assert_stateless_target_result(result, original, {**original, "store": False}, 200)
 
-    def test_removable_image_still_undergoes_the_shared_file_reference_check(self):
+    def test_apim_rejects_shared_file_reference_in_older_tool_image(self):
         result = self.results["image-replay-forbidden-reference"]
-        self.assertEqual(result["targetDecision"], {"allowed": False, "status": 403, "code": "AUTHORIZATION_DENIED"})
-        self.assertNotIn("statelessBodyReads", result)
+        self.assert_stateless_target_result(result, self.forbidden_replay, None, 403)
 
     def test_previous_response_selection_is_rejected_and_conversation_is_cleared_on_accepted_requests(self):
         for identifier, (original, expected, status) in self.stateless_reference_cases.items():

@@ -85,7 +85,7 @@ class HealthWorkbookDeploymentTests(unittest.TestCase):
         self.assertIn("outputs.applicationGateway.value.id", bindings["gatewayId"])
         self.assertIn(".monitoring.workspaceId", bindings["workspaceId"])
         self.assertIn(".monitoring.appInsightsId", bindings["appInsightsId"])
-        self.assertIn(".piiRelayEnabled", bindings["piiEnabled"])
+        self.assertIn(".health.piiAvailable", bindings["piiEnabled"])
         self.assertIn(".storage.collectorKeys", bindings["archiveIds"])
         self.assertNotIn("secret", json.dumps(bindings).lower())
 

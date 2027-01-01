@@ -73,12 +73,8 @@ SECTION_EXPRESSION_FILES = {
         "hosted-body": "__GATEWAY_HOSTED_BODY_CSHARP__",
         "responses-body": "__GATEWAY_RESPONSES_BODY_CSHARP__",
     },
-    "fragments/request/core-pii-masking/core-pii-masking.cs": {
-        "control": "__CORE_PII_MASKING_CONTROL_CSHARP__",
-        "prepare": "__CORE_PII_MASKING_PREPARE_CSHARP__",
-        "request": "__CORE_PII_MASKING_REQUEST_CSHARP__",
-        "apply": "__CORE_PII_MASKING_APPLY_CSHARP__",
-        "output": "__CORE_PII_MASKING_OUTPUT_CSHARP__",
+    "snippets/request/pii-relay/control.cs": {
+        "control": "__PII_RELAY_CONTROL_CSHARP__",
     },
     "operation-policies/realtime/realtime-create.cs": {
         "sdp": "__REALTIME_CREATE_SDP_CSHARP__",

@@ -68,9 +68,7 @@ public static class JsonStringBodyFixture {
       ""kind"":""statelessResponses"",""bodyFormat"":""json"",""maxRequestBytes"":524288000}}}";
     context.Variables["gatewayOperationConstraint"] = OperationConstraint(context);
     if (!(bool)JObject.Parse(CheckSize(context))["allowed"]) return false;
-    var target = CheckTarget(context);
-    if (!(bool)JObject.Parse(target)["allowed"]) return false;
-    context.Variables["gatewayTargetDecision"] = target;
+    if (!(bool)JObject.Parse(CheckTarget(context))["allowed"]) return false;
     var actual = JObject.Parse(Responses(context));
     return (string)actual["model"] == "synthetic-deployment" && (bool)actual["store"] == false
       && JToken.DeepEquals(actual["input"], input);
@@ -82,7 +80,6 @@ public static class JsonStringBodyFixture {
       context.Request.Body.Raw = (string)item["raw"];
       context.Variables["gatewayOperationConstraint"] = "{\"kind\":\"hostedAgentPost\"}";
       context.Variables["gatewayAuditSettings"] = "{\"targetAgent\":\"synthetic-agent\"}";
-      context.Variables["gatewayTargetDecision"] = "{\"allowed\":true}";
       var result = new JObject();
       try {
         var kind = (string)item["kind"];

@@ -16,7 +16,7 @@ from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
 
 from pii_relay.app import create_app
-from pii_relay.requests import Rejected
+from pii_relay.requests import ImageCounts, Rejected
 from pii_relay.runtime import Authorization, MIB, Runtime
 from pii_relay.session import Session, logger, serve
 
@@ -143,6 +143,116 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.sockets[2].received[1], CREATE | {
             "previous_response_id": resumed, "input": "next", "store": False})
 
+    def test_image_delta_refresh_then_full_replay_retains_latest_and_returns_to_deltas(self):
+        images = [{"type": "input_image", "image_url": f"https://example.invalid/{i}"} for i in range(51)]
+        user = {"role": "user", "content": images[:1]}
+        old = {"type": "function_call_output", "call_id": "old",
+               "output": [{"type": "input_text", "text": "sample"}, *images[1:49]]}
+        middle = {"type": "custom_tool_call_output", "call_id": "middle", "output": images[49:50]}
+        latest = {"type": "function_call_output", "call_id": "latest", "output": images[50:]}
+        with self.open_socket() as ws:
+            first = self.turn(ws, input=[user, old])
+            second = self.turn(ws, previous_response_id=first, input=[middle])
+            ws.send_json(CREATE | {"previous_response_id": second, "input": [latest]})
+            error = ws.receive_json()["error"]
+            self.assertEqual(error["code"], "previous_response_not_found")
+            self.assertEqual(error["param"], "previous_response_id")
+        sent = self.sockets[0].received
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]["input"][1]["output"][1:], images[1:49])
+        self.assertEqual(sent[1]["input"], [middle])
+
+        history = [user, old, middle, latest]
+        with self.open_socket() as ws:
+            resumed = self.turn(ws, input=history)
+            self.turn(ws, previous_response_id=resumed, input=[user, old])
+        replay, delta = self.sockets[1].received
+        omitted = {"type": "input_text", "text": "[Earlier image omitted by the gateway.]"}
+        masked = old | {"output": [{"type": "input_text", "text": "******"}, *[omitted] * 48]}
+        self.assertEqual(replay, CREATE | {"store": False, "input": [
+            user | {"content": [omitted]}, masked, middle | {"output": [omitted]}, latest]})
+        self.assertEqual(delta["previous_response_id"], resumed)
+        self.assertEqual(delta["input"][0], user)
+        self.assertEqual(delta["input"][1]["output"][1:], images[1:49])
+        self.assertEqual(self.post({"model": "example", "input": history}).status_code, 200)
+        self.assertEqual(json.loads(self.requests[0].content) | {"type": "response.create"}, replay)
+
+    def test_agent_message_images_count_toward_history_limit(self):
+        image = {"type": "input_image", "image_url": "https://example.invalid/image"}
+        prior = {"type": "agent_message", "content": [image] * 50}
+        latest = {"role": "user", "content": [image]}
+        with self.open_socket() as ws:
+            rid = self.turn(ws, input=[prior])
+            ws.send_json(CREATE | {"previous_response_id": rid, "input": [latest]})
+            self.assertEqual(ws.receive_json()["error"]["code"], "previous_response_not_found")
+        self.assertEqual(len(self.sockets[0].received), 1)
+        self.assertEqual(self.post({"model": "example", "input": [prior, latest]}).status_code, 200)
+        old, new = json.loads(self.requests[0].content)["input"]
+        self.assertEqual([part["type"] for part in old["content"]], ["input_text"] * 50)
+        self.assertEqual(new, latest)
+
+    def test_protected_images_and_active_injection_stop_before_forwarding(self):
+        image = {"type": "input_image", "image_url": "https://example.invalid/image"}
+        inputs = [{"role": "user", "content": [image] * 51}]
+        response = self.post({"model": "example", "input": inputs})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+        self.assertFalse(self.requests)
+        with self.open_socket() as ws:
+            ws.send_json(CREATE | {"input": inputs})
+            self.assertEqual(ws.receive_json()["error"]["code"], "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+        self.assertFalse(self.sockets[0].received)
+        session = Session(active=True, current="pending", images=ImageCounts(50))
+        with self.assertRaises(Rejected) as error:
+            session.prepare({"type": "response.inject", "response_id": "pending", "input": [
+                {"type": "function_call_output", "call_id": "test", "output": [image]}]})
+        self.assertEqual(error.exception.code, "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+
+    def test_delta_retains_latest_multi_image_item_and_required_screenshot(self):
+        image = {"type": "input_image", "image_url": "https://example.invalid/image"}
+        session = Session(previous="ok")
+        latest = {"type": "custom_tool_call_output", "call_id": "new", "output": [image.copy(), image.copy()]}
+        screenshot = {"type": "computer_call_output", "call_id": "screen",
+                      "output": {"type": "computer_screenshot", "image_url": image["image_url"]}}
+        older = {"type": "function_call_output", "call_id": "old", "output": [image.copy() for _ in range(48)]}
+        request = CREATE | {"previous_response_id": "ok", "input": [older, screenshot, latest]}
+        self.assertEqual(session.prepare(request), ImageCounts(3, 1))
+        self.assertEqual(older["output"][0]["type"], "input_text")
+        self.assertTrue(all(part["type"] == "input_text" for part in older["output"]))
+        self.assertEqual(latest["output"], [image, image])
+        self.assertEqual(screenshot["output"]["type"], "computer_screenshot")
+        self.assertEqual(request["previous_response_id"], "ok")
+
+    def test_image_refresh_for_user_attachments_with_masking_off(self):
+        images = [{"type": "input_image", "image_url": f"https://example.invalid/{i}"} for i in range(52)]
+        prior = {"type": "message", "role": "user", "content": images[:50]}
+        newest = {"role": "user", "content": [{"type": "input_text", "text": "sample"}, *images[50:]]}
+        tail = {"role": "user", "content": "sample"}
+        headers = {"X-Core-Pii-Mask": "false"}
+        with self.open_socket(**headers) as ws:
+            rid = self.turn(ws, input=[prior])
+            rid = self.turn(ws, previous_response_id=rid, input="no new image")
+            ws.send_json(CREATE | {"previous_response_id": rid, "input": [newest]})
+            self.assertEqual(ws.receive_json()["error"]["code"], "previous_response_not_found")
+        self.assertEqual(self.sockets[0].received[0]["input"], [prior])
+        self.assertEqual(len(self.sockets[0].received), 2)
+        with self.open_socket(**headers) as ws:
+            rid = self.turn(ws, input=[prior, newest, tail])
+            self.turn(ws, previous_response_id=rid, input="next")
+        replay, delta = self.sockets[1].received
+        self.assertTrue(all(x["type"] == "input_text" for x in replay["input"][0]["content"]))
+        self.assertEqual(replay["input"][1:], [newest, tail])
+        self.assertEqual(delta["previous_response_id"], rid)
+        self.assertFalse(self.backend.documents)
+
+    def test_one_message_over_limit_is_rejected_without_a_retry_loop(self):
+        session = Session(previous="ok", images=ImageCounts(50))
+        image = {"type": "input_image", "image_url": "https://example.invalid/image"}
+        with self.assertRaises(Rejected) as error:
+            session.prepare(CREATE | {"previous_response_id": "ok",
+                                      "input": [{"role": "user", "content": [image] * 51}]})
+        self.assertEqual(error.exception.code, "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+
     def test_inject_and_overlap(self):
         with self.open_socket() as ws:
             ws.send_json(CREATE | {"input": "wait"})
@@ -160,16 +270,16 @@ class RelayTests(unittest.TestCase):
     def test_cancel_terminal_allows_next_turn_but_cannot_be_referenced(self):
         for kind in ("response.cancelled", "response.canceled"):
             with self.subTest(kind=kind):
-                session = Session(active=True, current="pending", images=4)
+                session = Session(active=True, current="pending", images=ImageCounts(4))
                 cancel = {"type": "response.cancel", "response_id": "pending"}
                 session.commit(cancel["type"], cancel["response_id"], session.prepare(cancel))
                 session.observe({"type": kind, "response": {"id": "pending"}})
                 self.assertIsNone(session.current)
-                self.assertEqual(session.images, 0)
+                self.assertEqual(session.images, ImageCounts())
                 with self.assertRaises(Rejected) as error:
                     session.prepare(CREATE | {"previous_response_id": "pending"})
                 self.assertEqual(error.exception.code, "previous_response_not_found")
-                self.assertEqual(session.prepare(CREATE.copy()), 0)
+                self.assertEqual(session.prepare(CREATE.copy()), ImageCounts())
 
     def test_completed_interrupt_allows_masked_continuation_on_same_socket(self):
         with self.open_socket() as ws:
@@ -188,7 +298,7 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(sent[2], CREATE | {"previous_response_id": rid, "input": "******", "store": False})
 
     def test_interrupt_rejects_mismatched_ids_and_repeated_controls(self):
-        session = Session(active=True, current="pending", images=3)
+        session = Session(active=True, current="pending", images=ImageCounts(3))
         interrupt = {"type": "response.interrupt", "response_id": "pending", "mode": "discard_partial_items"}
         with self.assertRaises(Rejected):
             session.prepare(interrupt | {"response_id": "other"})
@@ -200,7 +310,7 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(error.exception.code, "invalid_upstream_event")
         self.assertIsNone(session.previous)
         session.observe({"type": "response.completed", "response": {"id": "pending", "status": "completed"}})
-        self.assertEqual(session.prepare(CREATE | {"previous_response_id": "pending"}), 3)
+        self.assertEqual(session.prepare(CREATE | {"previous_response_id": "pending"}), ImageCounts(3))
 
     def test_unsuccessful_interrupt_and_cancel_cannot_be_referenced(self):
         interrupt = {"type": "response.interrupt", "mode": "discard_partial_items", "response_id": "pending"}
@@ -216,17 +326,17 @@ class RelayTests(unittest.TestCase):
             (interrupt, "response.cancelled", "cancelled"),
         ):
             with self.subTest(control=control["type"], terminal=terminal, status=status):
-                session = Session(active=True, current="pending", images=4)
+                session = Session(active=True, current="pending", images=ImageCounts(4))
                 session.commit(control["type"], "pending", session.prepare(control))
                 response = {"id": "pending"}
                 if status is not None:
                     response["status"] = status
                 session.observe({"type": terminal, "response": response})
-                self.assertEqual(session.images, 0)
+                self.assertEqual(session.images, ImageCounts())
                 with self.assertRaises(Rejected) as error:
                     session.prepare(CREATE | {"previous_response_id": "pending"})
                 self.assertEqual(error.exception.code, "previous_response_not_found")
-                self.assertEqual(session.prepare(CREATE.copy()), 0)
+                self.assertEqual(session.prepare(CREATE.copy()), ImageCounts())
 
     def test_rest_and_ws_match(self):
         payload = {"input": "sample", "store": True, "model": "example"}

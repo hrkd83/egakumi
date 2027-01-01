@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-import asyncio
+import json
 import logging
 import re
-from time import monotonic
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -17,9 +16,6 @@ from .cm import CmClient
 from .codex_catalog import CatalogUnavailable, models_response
 from .identity import OidcClient
 from .obo import GraphOboClient, GraphOboError
-from .pii_language import LanguageRejected
-from .pii_stream import mask_response_stream, unique_fields
-from .pii_reuse import INSPECTION_SECONDS, PiiDetectionError, PiiLimitError, PiiUnavailable, configure_pii_logging
 from .service import BrokerError, BrokerService, COOKIE_NAME, browser_cookie
 from .settings import Settings
 
@@ -60,12 +56,18 @@ def _identity_failure_page(error):
                  "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
 
 
-def create_app(service=None, *, pii_backend=None):
+def _unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return value
+
+
+def create_app(service=None):
     @asynccontextmanager
     async def lifespan(app):
         graph_obo = None
         oidc = None
-        pii = pii_backend
         try:
             if service is None:
                 from .store import SqlStore
@@ -76,21 +78,15 @@ def create_app(service=None, *, pii_backend=None):
                     graph_obo = GraphOboClient.from_settings(settings)
                 oidc = OidcClient(settings.public_origin, managed_identity_client_id=settings.oidc_managed_identity_client_id)
                 app.state.broker = BrokerService(settings, store, oidc, CmClient(settings), graph_obo=graph_obo)
-                from .pii_backend import PiiBackend
-                pii = PiiBackend.from_environment(settings)
             else:
                 service.store.ensure_ready()
                 app.state.broker = service
-            app.state.pii = pii
-            app.state.pii_capacity = asyncio.Semaphore(4)
         except Exception:
             # 起動失敗時も、SQL接続文字列や認証処理の詳細をログへ出しません。
             raise RuntimeError("Credential broker initialization failed") from None
         try:
             yield
         finally:
-            if pii is not None and service is None:
-                pii.close()
             if oidc is not None:
                 oidc.close()
             if graph_obo is not None:
@@ -100,15 +96,12 @@ def create_app(service=None, *, pii_backend=None):
     # HTTPライブラリの詳細ログへOAuth queryや内部資格情報を出しません。
     for name in ("httpx", "httpcore", "msal", "azure"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    configure_pii_logging()
 
     @app.middleware("http")
     async def boundary(request, call_next):
         request.state.request_id = str(uuid4())
         try:
-            if request.url.path not in (
-                "/health", "/health/gateway-caller-v1", "/health/pii-masking-v1", "/health/pii-masking-v2"
-            ):
+            if request.url.path not in ("/health", "/health/gateway-caller-v1"):
                 values = [value.decode("latin-1") for key, value in request.scope["headers"] if key.lower() == b"x-core-broker-key"]
                 if len(values) != 1:
                     raise BrokerError("BrokerAuthenticationRequired", 401)
@@ -153,17 +146,14 @@ def create_app(service=None, *, pii_backend=None):
                 raise BrokerError("ConnectionNotAuthorized", 403) from None
         return one_header(request, "X-Core-Subscription-Id")
 
-    async def body(request, required, *, limit=32768):
+    async def body(request, required):
         raw = bytearray()
         async for chunk in request.stream():
-            if len(raw) + len(chunk) > limit:
-                if limit != 32768:
-                    raise BrokerError("PiiInputTooLarge", 413)
+            if len(raw) + len(chunk) > 32768:
                 raise BrokerError("InvalidRequest", 400)
             raw.extend(chunk)
         try:
-            import json
-            value = json.loads(raw, object_pairs_hook=unique_fields)
+            value = json.loads(raw, object_pairs_hook=_unique_fields)
         except (ValueError, UnicodeError):
             raise BrokerError("InvalidRequest", 400) from None
         if not isinstance(value, dict) or set(value) != set(required):
@@ -182,14 +172,6 @@ def create_app(service=None, *, pii_backend=None):
         app.state.broker.store.ensure_ready()
         return {"status": "ok"}
 
-    @app.get("/health/pii-masking-v1")
-    @app.get("/health/pii-masking-v2")
-    def pii_health():
-        if app.state.pii is None:
-            raise BrokerError("PiiMaskingUnavailable", 503)
-        app.state.pii.ensure_ready()
-        return {"status": "ok"}
-
     @app.get("/internal/codex/models")
     def codex_models(request: Request):
         # 共有鍵は boundary で照合済み。APIM が検証した主体の形式も確認する。
@@ -206,34 +188,6 @@ def create_app(service=None, *, pii_backend=None):
             raise BrokerError("CatalogUnavailable", 503) from None
         except ValueError:
             raise BrokerError("InvalidRequest", 400) from None
-
-    async def pii_slot():
-        # 鍵は共通ミドルウェアで照合済み。満杯の場合に本文を読み込んで待機しない。
-        if app.state.pii is None or app.state.pii_capacity.locked():
-            raise BrokerError("PiiMaskingUnavailable", 503)
-        async with app.state.pii_capacity:
-            yield
-
-    @app.post("/internal/pii/mask-spans")
-    @app.post("/internal/pii/mask-response-spans")
-    async def mask_spans(request: Request, _slot=Depends(pii_slot, scope="request")):
-        # 座標を読み出す spool を閉じ、送信を終えるまで request スコープが枠を保持する。
-        deadline = monotonic() + INSPECTION_SECONDS
-        try:
-            if request.url.path == "/internal/pii/mask-response-spans":
-                return await mask_response_stream(request.stream(), app.state.pii, deadline)
-            value = await body(request, ("schemaVersion", "callerId", "documents"), limit=8 * 1024 * 1024)
-            return await run_in_threadpool(app.state.pii.mask_spans, value, deadline=deadline)
-        except PiiLimitError:
-            raise BrokerError("PiiInputTooLarge", 413) from None
-        except LanguageRejected:
-            raise BrokerError("PiiDocumentRejected", 422) from None
-        except PiiUnavailable:
-            raise BrokerError("PiiMaskingUnavailable", 503) from None
-        except PiiDetectionError:
-            raise BrokerError("InvalidPiiDetectionResult", 502) from None
-        except ValueError:
-            raise BrokerError("InvalidPiiInput", 400) from None
 
     @app.post("/v1/start")
     async def start(request: Request):

@@ -102,7 +102,7 @@ module healthWorkbook '../monitoring/workbook/main.bicep' = {
     archiveIds: map(ingressMonitoringPlan.storage.collectorKeys, key => ingressMonitoringPlan.storage[key].id)
     audit: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
     wafEnabled: gatewayPlan.skuName == 'WAF_v2'
-    piiEnabled: ingressMonitoringPlan.piiRelayEnabled
+    piiEnabled: ingressMonitoringPlan.health.piiAvailable
   }
 }
 

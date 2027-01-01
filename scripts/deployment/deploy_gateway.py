@@ -27,8 +27,7 @@ from deployment.helpers import credential_oidc_identity
 from deployment.helpers.paths import REPOSITORY, local_paths
 from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.foundry_receipt import current_foundry_receipt, missing_foundry_inventory, read_foundry_receipt
-from deployment.helpers.foundry_accounts import ai_account_name, LANGUAGE_ACCOUNT_KEY
-from deployment.helpers.pii_foundation import receipt_account_name, receipt_database_name, verify_receipt_store
+from deployment.helpers.pii_foundation import verify_receipt_store
 from deployment.helpers.subnet_names import subnet_resource_id
 from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.key_vault_naming import apim_vault_name, application_vault_name
@@ -91,15 +90,6 @@ def foundation_inputs(config, state):
     for name, value in expected.items():
         if foundation.get(name) != value:
             raise ValueError('Foundation output differs from this environment: ' + name)
-    pii = foundation.get('piiMasking') or {}
-    cosmos_name = receipt_account_name(stem)
-    cosmos_host = f'https://{cosmos_name}.documents.azure.com'
-    language_endpoint = 'https://' + ai_account_name(stem, LANGUAGE_ACCOUNT_KEY) + '.cognitiveservices.azure.com'
-    if (not isinstance(pii, dict) or set(pii) != {'cosmosEndpoint', 'database', 'container', 'languageEndpoint'}
-            or pii.get('database') != receipt_database_name(stem) or pii.get('container') != 'receipts'
-            or pii.get('cosmosEndpoint') not in (cosmos_host, cosmos_host + '/', cosmos_host + ':443/', cosmos_host + ':443')
-            or pii.get('languageEndpoint') != language_endpoint):
-        raise ValueError('Update the selected Core foundation and its PII receipt output before deploying the Gateway')
     subnet_id = subnet_resource_id(config, 'broker')
     for name, value in (('brokerEnvironmentId', broker_environment_id(config)), ('brokerSubnetId', subnet_id)):
         if str(foundation.get(name, '')).casefold() != value.casefold():
@@ -443,6 +433,7 @@ def run_gateway(args, source, workspace, *, responses=None):
     templates = {'gateway': run_json(['az', 'bicep', 'build', '--file', str(MODULE), '--stdout']),
                  'apis': run_json(['az', 'bicep', 'build', '--file', str(api_publication.MODULE), '--stdout'])}
     verify_foundation(config, foundation, transport)
+    api_publication.verify_pii_dependencies(config, publication_plan, transport)
     credential_oidc_identity.verify_identity(oidc, transport)
     verify_existing_provider_registrations(config, publication_plan['apimId'], transport)
     if graph_obo:

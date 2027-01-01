@@ -179,8 +179,7 @@ def resolve_websocket_source(config, transport, source, state):
     receipt = current_foundry_receipt(config, state, transport)
     selected = resolve_publication_configuration(source, state, foundry_receipt=receipt)
     if (selected.get('publishApis') is not True or apim_instance_id(selected) != apim_instance_id(config)
-            or any(selected['gateway'].get(key) != config['gateway'].get(key)
-                   for key in ('piiRelayEnabled', 'responsesWebSocketEnabled'))):
+            or selected['gateway'].get('responsesWebSocketEnabled') != config['gateway'].get('responsesWebSocketEnabled')):
         raise ValueError('The selected Gateway changed during Responses WebSocket verification')
     return selected
 
@@ -214,7 +213,7 @@ def audit_socket_ready(config, transport):
 def prefer_websockets(config, transport, *, config_path=None):
     """認証・利用制限を含む経路全体が揃うまで、Broker では HTTP/SSE を案内する。"""
     gateway = config.get('gateway', {})
-    if gateway.get('responsesWebSocketEnabled') is not True or gateway.get('piiRelayEnabled') is not True:
+    if gateway.get('responsesWebSocketEnabled') is not True:
         return False
     from ..arm_response import DeploymentError
     from .pii_platform import verify_pii_platform

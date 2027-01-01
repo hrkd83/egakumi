@@ -153,8 +153,6 @@ def _verify_operation_model_account(api, operation, account, models_by_account):
 
 def _pii_relay_host(config, outputs, definitions):
     """専用中継の対象は固定する。任意の API や別の下流へ内部鍵を付けない。"""
-    if config["gateway"].get("piiRelayEnabled") is not True:
-        return ""
     # Foundry の配備状況で絞り込まれた操作だけを照合する。None は中継しない既知の操作。
     expected = {
         "openai-inference-v1": {"responses-create": "responses", "chat-completions": "chat", "codex-models": None},
@@ -192,6 +190,20 @@ def _pii_relay_host(config, outputs, definitions):
     return platform["backendHost"]
 
 
+def verify_pii_dependencies(config, plan, transport):
+    """対象 API の配備前に、アプリ、内部 TLS 経路、専用鍵の参照を照合する。"""
+    host = plan["parameters"].get("piiRelayHost", {}).get("value")
+    if not host:
+        return
+    from deployment.helpers.pii_platform import verify_pii_platform
+    from deployment.helpers.pii_routing import verify_routing
+
+    platform = verify_pii_platform(config, transport)
+    if platform["backendHost"] != host:
+        raise ValueError("The PII relay changed before publication")
+    verify_routing(config, transport, platform, provision_socket=False, after=True)
+
+
 def _pii_image_preflight(plan, source, transport, *, reconcile, on_plan):
     """親 API の切替後に、既存の画像生成操作が中継用 URI を上書きするのを防ぐ。"""
     params = plan["parameters"]
@@ -203,8 +215,8 @@ def _pii_image_preflight(plan, source, transport, *, reconcile, on_plan):
                   if op.get("piiMasking") == "prompt"}
     if not operations:
         return on_plan
-    message = ("Update Gateway with gateway.piiRelayEnabled=false before enabling the PII relay "
-               "to install compatible image generation policies")
+    message = ("Review the image generation operation policies before publishing. "
+               "They must preserve the selected PII relay URI.")
 
     if reconcile:
         # 通常更新は現行 XML と今回の生成元の構造比較を再利用する。新規操作は親と同時に配備できる。
@@ -1195,9 +1207,7 @@ def _has_broker_probe(containers, probe_type, path):
 def verify_credential_login(config, plan, apim, transport, *, state):
     """本人接続brokerと全CMプールを読み合わせ、準備不足のままAPIを公開しない。"""
     login = plan.get("credentialLogin")
-    definitions = plan.get("parameters", {}).get("apiDefinitions", {}).get("value", [])
-    masking = {op["piiMasking"] for api in definitions for op in api.get("operations", []) if op.get("piiMasking")}
-    if not login and not masking:
+    if not login:
         return
     names = resource_names(config)
     broker_identity_id = _scope(config, "id") + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/" + names["runtimeIdentity"]
@@ -1251,14 +1261,6 @@ def verify_credential_login(config, plan, apim, transport, *, state):
             "complete the matching SQL and broker deployment before "
             "publishing APIs"
         )
-    if masking:
-        probes = ["/health/pii-masking-v2"]
-        if "responses" not in masking:
-            probes.append("/health/pii-masking-v1")
-        matching_startup = any(_has_broker_probe(containers, "Startup", path)
-                               and _has_broker_probe(ready_containers, "Startup", path) for path in probes)
-        if app_properties.get("configuration", {}).get("activeRevisionsMode") != "Single" or not matching_startup:
-            raise ValueError("Deploy the Broker with a healthy PII masking startup probe for the selected operations")
     if login:
         from deployment.helpers.credential_manager_roles import verify_role_definitions
         from deployment.helpers.sql_foundation import identity_binding
@@ -1313,8 +1315,6 @@ def verify_credential_login(config, plan, apim, transport, *, state):
     if (properties.get("secret") is not True or properties.get("value")
             or reference.get("secretIdentifier") != expected_secret or reference.get("identityClientId") is not None):
         raise ValueError("Credential broker must use the provisioned Key Vault secret reference")
-    if not login:
-        return
     for expected in physical_providers(config):
         if expected["sourceName"] not in login["providerNames"]:
             continue
@@ -1605,14 +1605,7 @@ def execute_plan(config, state, plan, template, transport, *, sleep=time.sleep, 
     parameters = {name: item["value"] for name, item in plan["parameters"].items()}
     verify_backend_secret_access(config, parameters["apiDefinitions"], state["serviceResourceIds"]["apimVault"], apim, transport)
     secret_ids = [parameters[prefix + "SecretIdentifier"] for prefix in ("l7Ingress", "realtimeTicket")]
-    if parameters.get("piiRelayHost"):
-        from deployment.helpers.pii_platform import verify_pii_platform
-        from deployment.helpers.pii_routing import verify_routing
-        platform = verify_pii_platform(config, transport)
-        if platform["backendHost"] != parameters["piiRelayHost"]:
-            raise ValueError("The PII relay changed before publication")
-        # REST の切替前にも中継先の TLS、転送設定、専用鍵の参照を現物で照合する。
-        verify_routing(config, transport, platform, provision_socket=False, after=True)
+    verify_pii_dependencies(config, plan, transport)
     for secret_id in secret_ids:
         if not secret_id:
             continue

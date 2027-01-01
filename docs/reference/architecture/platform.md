@@ -14,7 +14,7 @@
 - 社員は `Gateway.Invoke` を持つ本人Bearerを使います。例外発行の購読キーはAPIMで管理します。GraphはBearerでOBO、購読キーでCredential Managerの本人接続を利用します。 [Entraアプリの役割](../identity/entra-apps.md) · [Gatewayの認可](../identity/gateway-authentication.md)
 - 公開URL・操作・モデルは[API契約](../gateway/api-contracts.md)と[Foundryモデル](../gateway/foundry-model-catalog.md)を参照してください。会話・ファイル音声・双方向音声の接続方式は[リアルタイム音声](../gateway/realtime-audio.md)で確認します。
 - 診断ログ、利用量集計と、取得できるFoundryのトレースを相関します。 [監査に使う識別情報](../audit/audit-identification.md) · [本文監査](../audit/request-body-audit.md) · [ログのクエリ保護](../../testing/log-privacy.md)
-- [Responses WebSocket と PII 専用中継](responses-websocket-and-pii.md)は既定で無効です。通信経路図、再接続時の処理と検証状況を確認し、[切替手順](../../../apps/pii-relay/README.md#段階的な切替)に沿って導入します。
+- Responses、Chat Completions、対象の画像生成は PII 専用中継を通ります。[Responses WebSocket](responses-websocket-and-pii.md) は任意です。[配備手順](../../../apps/pii-relay/README.md#段階的な切替)に沿って専用中継と HTTP 経路を準備し、必要に応じて WebSocket を開通します。
 
 ## 構築後の保守
 

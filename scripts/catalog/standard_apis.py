@@ -168,6 +168,11 @@ def _definitions():
     return definitions
 
 
+def standard_publication_apis(definitions: list[dict], models: list[dict]) -> list[dict]:
+    """配備と維持管理資料で同じ操作の公開範囲を使う。明示指定した API はそのまま扱う。"""
+    return definitions or project_foundry_apis(_definitions(), models)
+
+
 def infrastructure_api_definitions(definitions: list[dict], *, foundry_models: list[dict] | None = None) -> list[dict]:
     """公開先を解決せず、基盤のWAF・監査に必要な契約だけを返す。"""
     apis = definitions or _definitions()
@@ -220,7 +225,7 @@ def resolve_publication_configuration(raw_source: dict, state: dict, *, foundry_
     models = published_foundry_models(foundation, publication_inventory(foundation, state, foundry_receipt))
     result = copy.deepcopy(raw_source)
     result["services"]["modelDeployments"] = models
-    result["apiDefinitions"] = [_bind_api(api, bindings) for api in project_foundry_apis(_definitions(), models)]
+    result["apiDefinitions"] = [_bind_api(api, bindings) for api in standard_publication_apis(raw_source["apiDefinitions"], models)]
     for api in result["apiDefinitions"]:
         if api.get("credentialConnection", {}).get("mode") == "personal":
             api["credentialConnection"]["providerName"] = "graph-delegated"

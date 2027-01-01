@@ -116,12 +116,6 @@ def prepare_broker_only_update(config, state, transport, *, config_path=None):
     expected.update({target: str(session[key]) for key, target in timing.items()})
     expected.update(expected_obo)
     expected.update(credential_oidc_identity.runtime_environment(oidc_identity))
-    pii = foundation['piiMasking']
-    pii_env = {'PII_COSMOS_ENDPOINT': pii['cosmosEndpoint'], 'PII_COSMOS_DATABASE': pii['database'],
-               'PII_COSMOS_CONTAINER': pii['container'], 'PII_LANGUAGE_ENDPOINT': pii['languageEndpoint']}
-    # A full Gateway deployment installs the settings atomically. The image-only
-    # maintenance entry must preserve the settings of an already upgraded Broker.
-    expected.update(pii_env)
     # イメージ単体の保守では配備済みの一覧をそのまま保持する。
     catalog = env.get(BROKER_ENV, {}).get('value')
     if not isinstance(catalog, str) or not catalog or env[BROKER_ENV].get('secretRef'):
@@ -185,7 +179,7 @@ def prepare_broker_only_update(config, state, transport, *, config_path=None):
         'sqlServer': foundation['sqlServer'], 'database': foundation['databaseName'], 'profiles': profiles,
         'publicOrigin': expected['BROKER_PUBLIC_ORIGIN'], 'apimPrincipalId': foundation['apimPrincipalId'],
         'apimName': foundation['apimName'], 'brokerKeySecretUri': broker_uri, 'credentialOidcIdentity': oidc_identity,
-        'piiMasking': pii, 'responsesCatalog': catalog, 'responsesWebSocketEnabled': websocket,
+        'responsesCatalog': catalog, 'responsesWebSocketEnabled': websocket,
         'minReplicas': scale['minReplicas'], 'maxReplicas': scale['maxReplicas'],
         'cpu': str(cpu), 'memory': memory, 'imageDigest': '',
         'deployApplication': False, 'schemaAction': 'observe-schema', **{key: session[key] for key in timing}}

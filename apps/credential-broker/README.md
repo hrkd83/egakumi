@@ -53,7 +53,7 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 
 高速に対応する配備には `service_tiers` の `priority` と互換用の `additional_speed_tiers` の `fast` を提示します。配備情報が不足する場合は高速候補を出しません。全候補で `default_service_tier` は null です。Foundry で対応を確認できていない超高速は提示しません。更新時は [Codex のカタログ仕様](https://developers.openai.com/codex/enterprise/roll-out-a-gateway#implement-the-catalog-endpoint)と上記の資料を照合してください。
 
-`prefer_websockets` の既定は false です。`gateway.responsesWebSocketEnabled` と `gateway.piiRelayEnabled` を明示的に有効にし、PII 専用中継、APIM の Responses WebSocket 転送先、監査中継の有効なリビジョンを配備時に確認できた場合だけ、Broker の環境変数 `RESPONSES_WEBSOCKET_ENABLED=true` で全候補を true にします。初回は実経路の受入後に Broker と Portal 本体の稼働を確認し、[カタログ同期](../../scripts/operations/sync_responses_catalog.py)で最後に切り替えます。同期結果の `preferWebsockets` は設定の照合結果です。実際の通信は別途検証します。停止時は [個別配備](../../docs/setup/15-deploy-gateway.md#pii-relay) の `--stage websocket-stop` で新規接続を閉じます。Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。
+`prefer_websockets` の既定は false です。`gateway.responsesWebSocketEnabled` を明示的に有効にし、PII 専用中継、APIM の Responses WebSocket 転送先、監査中継の有効なリビジョンを配備時に確認できた場合だけ、Broker の環境変数 `RESPONSES_WEBSOCKET_ENABLED=true` で全候補を true にします。初回は実経路の受入後に Broker と Portal 本体の稼働を確認し、[カタログ同期](../../scripts/operations/sync_responses_catalog.py)で最後に切り替えます。同期結果の `preferWebsockets` は設定の照合結果です。実際の通信は別途検証します。停止時は [個別配備](../../docs/setup/15-deploy-gateway.md#pii-relay) の `--stage websocket-stop` で新規接続を閉じます。Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。
 
 ### 同梱版の更新と確認
 
@@ -61,29 +61,12 @@ Gateway 配備時に、[言語用 Foundry の配備一覧](../../scripts/deploym
 2. [Broker 試験](tests/test_codex_catalog.py)、[梱包試験](../../tests/deployment/test_credential_broker_initial_deployment.py)、[Codex CLI 結合試験](../../tests/clients/test_codex_catalog_integration.py)と[公開前検査](../../docs/public-data-guard.md)を実行します。
 3. 新しい Broker を配備します。配備一覧の再同期だけでは同梱版は変わりません。Gateway 配備で最新の一覧も反映した場合、追加の同期は不要です。[Codex での確認手順](../../docs/tips/codex-gateway-oauth.md#gatewayからresponses対応のモデル一覧を取得する場合)に沿って、配信内容と実際の選択欄を照合します。
 
-## PIIの検査記録
-
-Entra Bearer ではテナントとユーザーの組、購読キーでは APIM の購読を照合範囲に使います。同じ購読を使うクライアントは同じ範囲に属します。メモリに保持する検出範囲はプロセス全体で最大 65,536 個です。上限から外れた検査記録は Cosmos DB から再取得します。
-
-Broker は APIM が認証した呼び出し元と、モデル入力から抽出されたテキスト断片を受け取り、マスクする文字の開始位置と長さを UTF-16 単位で返します。専用の Cosmos DB コンテナーには、主体と検査条件に結び付いた鍵付き照合値、断片長、検出範囲、改変検知用の認証コードを保存します。検出ゼロ件も有効な検査結果です。会話の原文、マスク後の本文、スレッド ID はこの記録に保存しません。本文監査は別の機能です。 [Gateway の受付契約](../../docs/reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [本文監査の仕様](../../docs/reference/audit/request-body-audit.md)
-
-推論入力では Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使います。Broker は応答の `category` と `type` から保持範囲を判定します。保持対象と判定された人名、生年月日、IP アドレスなどは、ほかのマスク対象と重なる部分を除き、そのままモデルに渡ります。変更後の保持条件での実環境の受入試験は未実施です。 [推論時の検出条件](../../docs/reference/gateway/pii-masking-categories.md#推論時の検出条件) · [Broker の判定処理](credential_broker/pii_rules.py)
-
-同じ要求内では重複を除き、同じプロセスでは最大 4,096 件をメモリに保持します。プロセス再起動後は Cosmos DB からまとめて読み戻します。入力の言語、API 版、検出モデル、カテゴリと詳細分類の保持条件、分割条件が異なる場合は再検査します。照合用の鍵は `BROKER_SHARED_KEY` から専用の用途名で導出します。この秘密をローテーションすると以前の鍵で保存した記録は照合できなくなり、入力は順次再検査されます。
-
-Responses 専用の `/internal/pii/mask-response-spans` は検査用 JSON を読みながら、最大 64 断片ずつ照合します。全断片で共通の 140 秒の検査期限を使い、最後の断片と要求末尾まで確認してから全件の位置を APIM に返します。Chat Completions と画像生成が使う `/internal/pii/mask-spans` は、内部 JSON が最大 8 MiB、全体で最大 4,096 断片、このうち新規検査が最大 1,024 断片です。
-
-DB の読み取りに失敗した場合や記録の認証コード・検出範囲が不正な場合は、該当する断片を Azure Language で検査します。DB の書き込み失敗後も、今回すべて検査できた要求には結果を返します。検査期限を超えると 503 を返し、APIM はモデルへの転送を停止します。 [再利用の合成試験](tests/test_pii_reuse.py) · [Broker の受付試験](tests/test_pii_backend.py)
-
-同じ Broker プロセスに再接続が重なった場合は、同一主体・同一条件の断片ごとに進行中の検査を共有します。異なる断片の処理は並行して進みます。先行する検査が失敗した場合は待機側にも失敗を返し、次の要求で再検査できます。異なるレプリカが、まだ Cosmos DB に記録のない断片を同時に受け取った場合は、それぞれが新規検査を行うことがあります。
-
-受入では、対象 Broker の Container App でコンソールログのストリームを開き、合成要求を送って `PII reuse` の行を確認します。Responses では検査バッチごとに、Chat Completions と画像生成では要求ごとに記録します。各行の `total` はその照合で受け取った断片数、`unique` はその中の重複を除いた数です。`l1_hits` と `db_hits` はメモリと Cosmos DB で照合した数、`in_flight_hits` は同時に進んでいた検査を待って使った数、`new_documents` は Language に渡した新規断片数です。この4項目の合計が `unique` と一致します。同じ履歴を再送し全断片の検査記録が残っていれば、すべてのバッチで `new_documents=0` になります。この集計ログには、本文、利用者や断片の識別子、照合値を含めません。
+モデル入力の検査と検査記録の照合は [PII 専用中継](../pii-relay/README.md) が REST と Responses WebSocket の両方で担当します。
 
 ## 起動に必要な設定
 
 - `BROKER_PUBLIC_ORIGIN`: GatewayのHTTPS origin。
 - `BROKER_SHARED_KEY`: APIMと共有する32バイト以上の専用秘密。Key Vaultの参照から設定します。
-- `PII_COSMOS_ENDPOINT`、`PII_COSMOS_DATABASE`、`PII_COSMOS_CONTAINER`、`PII_LANGUAGE_ENDPOINT` は第05章の基盤出力から第15章の配備で設定します。データへの接続には Broker の実行 ID を使います。
 - `BROKER_PROFILES_JSON`: 論理プロファイルごとのtenantId、CredentialアプリのclientId、identityEndpoint、identityIdProperty、poolsのJSON。未設定の本人接続には空オブジェクトを渡します。
 - `BROKER_OIDC_MANAGED_IDENTITY_CLIENT_ID`: Credentialの認可コード交換に使う専用UAMIのClient ID。Credentialアプリのフェデレーション資格情報には同じUAMIのPrincipal IDを登録します。
 - `AZURE_SUBSCRIPTION_ID`、`AZURE_RESOURCE_GROUP`、`APIM_NAME`、`APIM_PRINCIPAL_ID`、`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`: 接続先APIMとbrokerのマネージドID。
@@ -132,7 +115,7 @@ SQLスキーマとpool行は、配備用IDで事前に初期化します。ア�
 
 これらは`X-Core-Broker-Key`を定数時間で照合し、その後にAPIMから渡された主体を検証します。既存のキー経路は`X-Core-Subscription-Id`とJSONの`subscriptionId`を維持します。Bearer経路はAPIMが`X-Core-Caller-Id: user:<TENANT_ID>:<OBJECT_ID>`を設定し、セッション操作のJSONでは`callerId`を使います。両ヘッダーの混在・重複、ヘッダーとJSONの主体不一致を拒否します。SQLではユーザー主体を`CallerId`へ保存し、`SubscriptionId`へユーザーIDを入れません。
 
-Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。Startup probe は `/health/pii-masking-v2` で専用 Cosmos DB コンテナーのメタデータを取得し、パーティションキー `/pk` を照合します。v2 は Responses の分割検査に対応する Broker の公開条件です。`/health/pii-masking-v1` も以前の構成向けに同じヘルスチェックに応答します。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を確認し、準備不足や到達不能時は503を返します。
+Bearerで始める取引は、Gatewayで検証したtenant/oidを初回から固定します。CMのサインイン、保存済みセッション、Graph等の本人確認結果がその本人と一致する場合だけ接続を利用できます。ブラウザーのlaunch/callbackは従来の短時間取引証明・Cookie・stateで保護します。Startup、Readiness、Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を確認し、準備不足や到達不能時は503を返します。
 
 APIだけの公開処理も、対応するReadiness probe、最新Ready revisionのactive・health・稼働状態、実imageの一致をAzureから確認します。旧runtimeや旧SQLでは、APIMとFirewallへの書込み前に停止します。
 

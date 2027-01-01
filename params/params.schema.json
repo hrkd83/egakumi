@@ -174,15 +174,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "piiRelayEnabled": {
-          "type": "boolean",
-          "default": false,
-          "description": "対象RESTの転送先を検証済みのPII専用ACAに切り替えます。専用サブネットが必要です。"
-        },
         "responsesWebSocketEnabled": {
           "type": "boolean",
           "default": false,
-          "description": "PIIと監査中継の専用サブネットを使い、監査中継でResponses WebSocketの転送を準備します。初回はpiiRelayEnabledを無効にしたまま待機でき、開通にはPIIの有効化とAPIMの専用API配備が必要です。"
+          "description": "PIIと監査中継の専用サブネットを使い、監査中継でResponses WebSocketの転送を準備します。開通にはPII専用中継とAPIMの専用APIの配備が必要です。"
         },
         "authentication": {
           "type": "object",

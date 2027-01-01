@@ -121,7 +121,7 @@ def _handshake(host, flags):
     directory = GATEWAY / "responses-internal"
     metadata = json.loads((directory / "settings.json").read_text(encoding="utf-8"))
     raw = "websocket\n" + "\n".join(json.dumps(metadata[k], separators=(",", ":")) for k in ("audit", "control"))
-    pii = source("fragments/request/core-pii-masking/core-pii-masking.cs")
+    pii = source("snippets/request/pii-relay/control.cs")
     control = source("snippets/request/pii-relay/control.xml").replace(
         "__PII_RELAY_CONTROL_CSHARP__", expression(pii.split("// BEGIN control")[1].split("// END control")[0]))
     retry = source("snippets/quota/rate-limit-error/rate-limit-error.xml")
@@ -287,7 +287,6 @@ def _verify_socket(apim, host, flags, handshake, after, closed_required):
 
 def verify_routing(config, transport, platform, *, provision_socket: bool, after: bool, closed_required=False) -> dict:
     """既存の参照を守り、配備後は準備中の状態や権限不足を許容しない。書込みは行わない。"""
-    gateway = config["gateway"]
     host = platform.get("backendHost")
     name = "ca-" + config["resourceStem"] + "-pii"
     if (platform.get("appName") != name
@@ -304,7 +303,7 @@ def verify_routing(config, transport, platform, *, provision_socket: bool, after
     entra = auth.entra_authentication_settings(config)
     flags = {"entraEnabled": entra["enabled"] and HTTP_API in entra["apiNames"],
              "released": len(selected) == 1 and selected[0].get("released") is True}
-    if (gateway.get("piiRelayEnabled") is not True or len(selected) != 1
+    if (len(selected) != 1
             or not any(flags.values()) or selected[0].get("subscriptionKeyHeader") != "api-key"
             or not any(op.get("name") == "responses-create" and op.get("method") == "POST"
                        and op.get("urlTemplate") == "/responses" and op.get("piiMasking") == "responses"

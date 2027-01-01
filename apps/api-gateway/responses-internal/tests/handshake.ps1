@@ -4,7 +4,7 @@ $directory = Split-Path -Parent $PSScriptRoot
 $policy = Join-Path (Split-Path -Parent $directory) 'policies'
 $source = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $directory 'handshake.xml')
 $control = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $policy 'snippets/request/pii-relay/control.xml')
-$pii = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $policy 'fragments/request/core-pii-masking/core-pii-masking.cs')
+$pii = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $policy 'snippets/request/pii-relay/control.cs')
 $auth = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $policy 'fragments/authentication/core-common-authentication/core-common-authentication.cs')
 function Read-PolicySection([string]$content, [string]$name) {
     $block = ($content -split "// BEGIN $name")[1] -split "// END $name"

@@ -313,9 +313,6 @@ class CertificateCoreReleaseTests(unittest.TestCase):
             with (mock.patch.dict(config, {'gateway': {'responsesWebSocketEnabled': True}, 'publishApis': True,
                                            'network': {'subnetPrefixes': {'pii': '203.0.113.0/26', 'relay': '203.0.113.64/26'}}}),
                   mock.patch('deployment.helpers.responses_endpoint.responses_socket_open', return_value=True)):
-                with self.assertRaisesRegex(ValueError, 'Enable the PII relay'):
-                    deploy()
-                config['gateway']['piiRelayEnabled'] = True
                 with (mock.patch('deployment.helpers.responses_catalog.resolve_websocket_configuration', return_value=config),
                       mock.patch('deployment.helpers.pii_platform.verify_pii_platform', return_value={'test': True}),
                       mock.patch('deployment.helpers.pii_routing.verify_routing') as verify):

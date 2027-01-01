@@ -21,12 +21,8 @@ def _fixture():
              'synthetic-services/providers/Microsoft.App/')
     app_id = scope + 'containerApps/ca-synthetic-credentials'
     probes = [
-        {'type': kind, 'httpGet': {'port': 8000, 'scheme': 'HTTP', 'path': path}}
-        for kind, path in (
-            ('Startup', '/health/pii-masking-v2'),
-            ('Readiness', '/health/gateway-caller-v1'),
-            ('Liveness', '/health/gateway-caller-v1'),
-        )
+        {'type': kind, 'httpGet': {'port': 8000, 'scheme': 'HTTP', 'path': '/health/gateway-caller-v1'}}
+        for kind in ('Startup', 'Readiness', 'Liveness')
     ]
     container = {'name': 'credential-broker', 'image': IMAGE, 'probes': probes}
     resources = {
@@ -134,7 +130,7 @@ class BrokerWorkloadTests(unittest.TestCase):
     def test_every_probe_must_be_present_once_and_point_to_its_endpoint(self):
         for role in ('app', 'revision'):
             for index, field, value in (
-                    (0, 'path', '/health/pii-masking-v1'),
+                    (0, 'path', '/health'),
                     (1, 'port', 8080), (2, 'scheme', 'HTTPS'),
                     (2, 'type', 'Readiness')):
                 with self.subTest(role=role, field=field):

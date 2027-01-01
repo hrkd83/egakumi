@@ -57,7 +57,7 @@ class CatalogTests(unittest.TestCase):
                'operations': [{'name': rc.OPERATION, 'urlTemplate': '/responses', 'method': 'POST',
                                'piiMasking': 'responses'}]}
         config = {**CONFIG, 'publishApis': True, 'apiDefinitions': [api],
-                  'gateway': {'piiRelayEnabled': True, 'responsesWebSocketEnabled': True},
+                  'gateway': {'responsesWebSocketEnabled': True},
                   'services': {'apimInstanceId': 'sample'}, 'location': 'test'}
         relay = audit_relay(config)
         props = relay['properties']
@@ -66,8 +66,7 @@ class CatalogTests(unittest.TestCase):
         arm.request.return_value = {'statusCode': 200, 'body': relay}
         with patch.object(pii_platform, 'verify_pii_platform') as pii, \
                 patch.object(pii_routing, 'verify_routing') as ws:
-            for gateway in ({}, {'responsesWebSocketEnabled': True},
-                            {'responsesWebSocketEnabled': 'true', 'piiRelayEnabled': True}):
+            for gateway in ({}, {'responsesWebSocketEnabled': False}, {'responsesWebSocketEnabled': 'true'}):
                 self.assertFalse(rc.prefer_websockets({**config, 'gateway': gateway}, arm))
             for change in ({'apiDefinitions': []}, {'publishApis': False},
                            {'apiDefinitions': [{**api, 'operations': []}]}):
@@ -296,7 +295,7 @@ class SyncTests(unittest.TestCase):
         source['network']['subnetPrefixes']['pii'] = json.loads(
             (REPOSITORY / 'params/prod.example.json').read_text(encoding='utf-8')
         )['network']['subnetPrefixes']['pii']
-        source['gateway'].update(piiRelayEnabled=True, responsesWebSocketEnabled=True)
+        source['gateway'].update(responsesWebSocketEnabled=True)
         config = self.ctx.config = configuration.normalize_configuration(source)
         self.ctx.state = current_foundation.base_state(config)
         receipt = {key: config[key] for key in ('subscriptionId', 'tenantId', 'resourceStem', 'capacityProfile',

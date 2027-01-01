@@ -182,14 +182,13 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                     self.assertEqual(reader.resolve(template["outputs"]["applicationGateway"]["value"]["wafPolicyId"], parameters), "")
                     self.assertNotIn("firewallPolicy", properties)
 
-    def test_azure_roles_are_scoped_to_the_apim_broker_and_foundry_project_identities(self):
+    def test_azure_roles_are_scoped_to_the_apim_and_foundry_project_identities(self):
         template = self.templates["bindings"]
         grants = [item for item in resources(template)
                   if item["type"] == "Microsoft.Authorization/roleAssignments"]
         parameters = {"names": {"keyVault": "synthetic-kv", "foundryLanguage": "synthetic-ai"},
                       "principalIds": {"apim": "11111111-1111-4111-8111-111111111111",
-                                       "project": "22222222-2222-4222-8222-222222222222",
-                                       "piiBroker": "33333333-3333-4333-8333-333333333333"},
+                                       "project": "22222222-2222-4222-8222-222222222222"},
                       "speechEnabled": True, "grantApimFoundryModelsAccess": True}
         reader = expression(template)
         actual = [reader.resolve(item["properties"], parameters) for item in grants]
@@ -200,7 +199,6 @@ class FixedParameterMaterialsTests(unittest.TestCase):
                                                  "f2dc8367-1007-4938-bd23-fe263f013447",
                                                  "a97b65f3-24c7-4388-baec-2e87135dc908"},
             parameters["principalIds"]["project"]: {"53ca6127-db72-4b80-b1b0-d745d6d5456d"},
-            parameters["principalIds"]["piiBroker"]: {"7628b7b8-a8b2-4cdc-b46f-e9b35248918e"},
         }
         roles = {}
         for item in actual:

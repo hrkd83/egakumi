@@ -31,6 +31,8 @@ from deployment.helpers.configuration import SECRET_VALUE_KEYS, _compose_configu
 from deployment.helpers.construction_services import MAINTENANCE, resource_id
 from deployment.helpers.construction_storage import require_sealed
 from deployment.helpers.credential_pools import physical_providers
+from catalog.standard_apis import standard_publication_apis
+from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers.foundry_receipt import publication_inventory
 from deployment.helpers.paths import (LocalPaths, PRODUCT_NAME_MAX_LENGTH, REPOSITORY, RESOURCE_NAME_COMPONENT,
                                       STANDARD_CONFIG_DIRECTORY, STANDARD_CONFIG_PROFILES, private_parent)
@@ -147,7 +149,7 @@ def _validate(workspace, files):
     foundation = docs[FOUNDATION]
     verify_state(config, foundation)
     _validate_state(config, foundation)
-    publication_inventory(config, foundation, docs["state/foundry-deployment.json"])
+    inventory = publication_inventory(config, foundation, docs["state/foundry-deployment.json"])
     for name in ("state/gateway-deployment.json", "state/portal-deployment.json"):
         _require(docs[name].get("status") == "deployed" and docs[name].get("applicationReady") is True)
     _require(docs["state/portal-deployment.json"].get("publicHealthVerified") is True)
@@ -166,10 +168,15 @@ def _validate(workspace, files):
                  and federation["tenantId"].casefold() == config["tenantId"].casefold()
                  and len(providers) == len(expected)
                  and {(item["providerName"], item["clientId"].casefold()) for item in providers} == expected)
-    for stage, setting in (("app", "piiRelayEnabled"), ("rest", "piiRelayEnabled"),
-                           ("websocket", "responsesWebSocketEnabled")):
-        if config["gateway"].get(setting):
-            receipt = docs[f"state/pii-{stage}-deployment.json"]
+    models = published_foundry_models(config, inventory)
+    selected = standard_publication_apis(config["apiDefinitions"], models)
+    websocket = config["gateway"].get("responsesWebSocketEnabled")
+    requires_relay = websocket or any("piiMasking" in op for api in selected for op in api["operations"])
+    for stage in ("app", "rest", "websocket"):
+        name = f"state/pii-{stage}-deployment.json"
+        required = websocket if stage == "websocket" else requires_relay
+        if required:
+            receipt = docs.get(name, {})
             _require(receipt.get("stage") == stage and receipt.get("targetVerified") is True)
     api = config["portal"].get("apiAuthentication", {})
     key_name = "state/portal-api-auth-key.json"

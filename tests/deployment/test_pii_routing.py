@@ -17,7 +17,7 @@ from deployment.helpers.apim_common_authentication import render_common_authenti
 CONFIG = {"environmentName": "test", "productName": "sample", "resourceStem": "test-sample",
           "subscriptionId": "<AZURE_SUBSCRIPTION_ID>", "location": "test", "tenantId": str(UUID(int=1)),
           "services": {"apimInstanceId": "sample"}, "resourceGroupNames": {"svc": "rg-test-sample-svc"},
-          "gateway": {"piiRelayEnabled": True, "responsesWebSocketEnabled": True, "authentication": {
+          "gateway": {"responsesWebSocketEnabled": True, "authentication": {
               "subscriptionKeyHeader": "api-key"}},
           "apiDefinitions": [{"name": "openai-inference-v1", "released": True, "subscriptionKeyHeader": "api-key",
                               "operations": [{"name": "responses-create", "method": "POST",
@@ -151,7 +151,7 @@ class CurrentRouting(unittest.TestCase):
             self.entries[WS + "/products"].append(PRODUCT)
 
     def test_rest_can_be_prepared_before_first_api_publication(self):
-        self.config["gateway"].update(piiRelayEnabled=False, responsesWebSocketEnabled=False)
+        self.config["gateway"].update(responsesWebSocketEnabled=False)
         self.config["apiDefinitions"] = []
         self.assertEqual(self.verify(False, False), {"entraEnabled": False, "released": False})
         self.assertNotIn(WS, self.requests)

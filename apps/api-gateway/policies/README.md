@@ -124,10 +124,6 @@ policies/
 │   │   │   ├── README.md
 │   │   │   ├── core-model-limits.cs
 │   │   │   └── core-model-limits.xml
-│   │   ├── core-pii-masking/
-│   │   │   ├── README.md
-│   │   │   ├── core-pii-masking.cs
-│   │   │   └── core-pii-masking.xml
 │   │   ├── core-query-observation/
 │   │   │   ├── README.md
 │   │   │   ├── core-query-observation.cs
@@ -235,9 +231,14 @@ policies/
     │   │   ├── README.md
     │   │   ├── codex-models.cs
     │   │   └── codex-models.xml
-    │   └── mcp-metadata-guard/
+    │   ├── mcp-metadata-guard/
+    │   │   ├── README.md
+    │   │   └── mcp-metadata-guard.xml
+    │   └── pii-relay/
     │       ├── README.md
-    │       └── mcp-metadata-guard.xml
+    │       ├── backend.xml
+    │       ├── control.cs
+    │       └── control.xml
     └── README.md
 ```
 
@@ -344,7 +345,7 @@ Hostedは登録済みAgentの指示・ツールを使う。サンプル由来の
 
 ## 生成AIの入力をマスキングする
 
-[core-pii-masking](fragments/request/core-pii-masking/README.md)は、HTTP 操作で指定した入力テキストを内部 Broker に照会し、検査済みの範囲を元の本文へ反映する。RESTテンプレートは、保存指定を反映した後、下流認証と転送の前にフラグメントを呼ぶ。
+[pii-relay](snippets/request/pii-relay/README.md) は REST と Responses WebSocket でマスキング指定の判定を共有する。REST では保存指定を反映した後、対象操作を常に専用中継へ送り、マスキングの要否を渡す。
 
 ## 本文サイズと項目条件を確認する
 

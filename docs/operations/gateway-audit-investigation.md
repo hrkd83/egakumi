@@ -2,7 +2,7 @@
 
 [管理 VM の保守操作](management-client.md) · [本文の保存と復元](../reference/audit/gateway-payload-audit-design.md) · [索引と連番の照合](../../apps/gateway-audit/processor/README.md)
 
-最初に、承認された時間帯と要求 ID で対象を一つに絞ります。本文を開かずに分かる範囲を先に報告します。監査コピーには、APIM がマスキングする前の入力や Graph のプロフィールが含まれる場合があります。
+最初に、承認された時間帯と要求 ID で対象を一つに絞ります。本文を開かずに分かる範囲を先に報告します。監査コピーには、PII 専用中継がマスキングする前の入力や Graph のプロフィールが含まれる場合があります。
 
 ## 調査範囲を決める
 

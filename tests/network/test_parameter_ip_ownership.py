@@ -89,7 +89,6 @@ class ParameterIpOwnershipTests(unittest.TestCase):
         def config():
             return normalize_configuration(load_documents(options, params))
         baseline = config()
-        self.assertFalse(baseline['gateway']['piiRelayEnabled'])
         self.assertFalse(baseline['gateway']['responsesWebSocketEnabled'])
         dedicated = ip_network(params['network']['subnetPrefixes']['pii'])
         overlap = ip_network(params['network']['subnetPrefixes']['inspection']).supernet()
@@ -99,18 +98,13 @@ class ParameterIpOwnershipTests(unittest.TestCase):
                 config()
         del params['network']['subnetPrefixes']['pii']
         self.assertNotIn('pii', config()['network']['subnetPrefixes'])
-        params['gateway']['piiRelayEnabled'] = True
-        with self.assertRaisesRegex(ConfigurationError, 'piiRelayEnabled'):
-            config()
         params['network']['subnetPrefixes']['pii'] = str(dedicated)
-        self.assertTrue(config()['gateway']['piiRelayEnabled'])
-        params['gateway'].update(piiRelayEnabled=False, responsesWebSocketEnabled=True)
+        params['gateway'].update(responsesWebSocketEnabled=True)
         self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
         del params['network']['subnetPrefixes']['pii']
         with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
             config()
         params['network']['subnetPrefixes']['pii'] = str(dedicated)
-        params['gateway']['piiRelayEnabled'] = True
         self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
         params['gateway']['responsesWebSocketEnabled'] = 'true'
         with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
@@ -306,7 +300,7 @@ class ParameterIpOwnershipTests(unittest.TestCase):
         for path in ("params/params.schema.json", "infra/config/configuration.schema.json"):
             document = json.loads((CORE / path).read_text(encoding="utf-8"))
             candidate = copy.deepcopy(parameters) if path.startswith("params/") else load_documents(options, parameters)
-            candidate["gateway"].update(responsesWebSocketEnabled=True, piiRelayEnabled=False)
+            candidate["gateway"].update(responsesWebSocketEnabled=True)
             schema = local_schema_validator(document)
             with self.subTest(schema=path):
                 self.assertTrue(schema.is_valid(candidate), list(schema.iter_errors(candidate)))

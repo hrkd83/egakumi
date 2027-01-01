@@ -24,13 +24,13 @@ python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FI
 
 | `--stage` | 実行前の状態 | `--execute` の処理 |
 | --- | --- | --- |
-| `keys` | 基盤の両 Vault を確認済み。初回作成は `gateway.piiRelayEnabled=false` で、専用 ACA と APIM の入口鍵参照が未作成のときだけ | 有効な既存鍵を保持し、不足分だけ個別に生成して作成する。対象と世代タグを読み戻す |
+| `keys` | 基盤の両 Vault を確認済み。初回作成は 専用 ACA と APIM の入口鍵参照が未作成のときだけ | 有効な既存鍵を保持し、不足分だけ個別に生成して作成する。対象と世代タグを読み戻す |
 | `app` | 基盤と 2 つの鍵を準備済み | 同じソースと ACR のビルド結果を再利用するか、許可されたファイルだけを一時 VM へ渡し、検査後に登録する。ID、権限、専用 ACA を配備し、稼働中のイメージを照合する |
-| `rest` | 専用 ACA が Ready。業務 API の公開前でも準備できる。公開済みの環境へ初めて導入する場合は Gateway の共通認証と画像生成操作を先に更新する | APIM の名前付きの値と内部バックエンドを準備する。対象 API は次の Gateway 配備で専用中継に接続する |
-| `websocket` | 両設定が有効。Responses の HTTP 経路を専用 ACA へ切替済み | 専用 API の接続先を閉じたまま、認証ポリシーと Product 所属を準備する。監査中継を含めて照合し、接続先だけを更新して開通する。既に開通している場合は照合のみ行う |
+| `rest` | 専用 ACA が Ready。初回は対象の業務 API の公開前に準備する | APIM の名前付きの値と内部バックエンドを準備する。対象 API は次の Gateway 配備で専用中継に接続する |
+| `websocket` | `gateway.responsesWebSocketEnabled=true`。Responses の HTTP 経路を専用 ACA へ切替済み | 専用 API の接続先を閉じたまま、認証ポリシーと Product 所属を準備する。監査中継を含めて照合し、接続先だけを更新して開通する。既に開通している場合は照合のみ行う |
 | `websocket-stop` | 専用 WebSocket API が配備済み | APIM の新規接続を閉じる。PII 中継、Foundry の稼働や監査中継の再配備は不要。確立済みの接続は別途終了を確認する |
 
-`rest` と `websocket` では `publishApis=true` が必要。新規構築では `gateway.piiRelayEnabled=false` のまま `keys`、`app`、`rest` を順に実行し、`true` にして Gateway を初回配備する。WebSocket を使う場合は REST の受入後に両設定が有効なことを確認し、`websocket` を実行する。既存環境への初導入や切り戻しは[切替手順](../README.md#段階的な切替)に従う。
+`rest` と `websocket` では `publishApis=true` が必要。初回は `keys`、`app`、`rest` を順に実行し、Gateway を配備する。WebSocket を使う場合のみ REST の受入後に `websocket` を実行する。既存環境の更新や WebSocket の停止は[切替手順](../README.md#段階的な切替)に従う。
 
 実行時は選択環境の共通ロックを取得する。`app`、`rest`、`websocket` の新規配備後の照合に成功すると、同じ環境の `state/pii-<stage>-deployment.json` に `targetVerified=true` と `runtimeVerified=false` を記録する。途中で停止した場合は今回の ARM 配備と稼働状況を確認し、進行中の配備が完了してから、現在の設定を維持して必要な段階から再実行する。
 
@@ -61,7 +61,7 @@ CLI は現在の基盤から接続先を取得する。CPU、レプリカ数、�
 
 内部環境の HTTPS 入口は APIM サブネットだけを許可する。コンテナーは 8080 番ポートで待ち受ける。`GET /healthz` はプロセスの起動確認に使い、Language、Cosmos DB、推論 API、入口鍵の動作は別途確認する。
 
-出力の `applicationId`、`backendHost`、`ingressSecretUri` を対象の構成と照合する。APIM の切替、既存の Broker からの PII 権限の撤去、不要になったロール割当ての削除はこのテンプレートでは実行しない。専用経路の受入後に対象を照合して切り替える。
+出力の `applicationId`、`backendHost`、`ingressSecretUri` を対象の構成と照合する。アプリの配備後に `rest` で APIM の接続を準備し、Gateway の配備で対象操作を公開する。
 
 ## アプリの更新と切り戻し
 

@@ -34,8 +34,11 @@ class CodexModelsPolicyTests(unittest.TestCase):
         pos = order.index("codex-models")
         for name in ("base", "core-api-authentication-result", "core-rate-limit"):
             self.assertLess(order.index(name), pos)
-        for name in ("core-pii-masking", "core-token-limits", "set-backend-service", "authentication-managed-identity"):
+        for name in ("core-pii-masking-control", "core-token-limits"):
             self.assertLess(pos, order.index(name))
+        routing = inbound.find("./choose/when/set-backend-service[@backend-id='core-pii-relay']/../..")
+        self.assertLess(pos, list(inbound).index(routing))
+        self.assertIsNotNone(routing.find("./otherwise/authentication-managed-identity"))
         self.assertEqual(self.route.get("condition"), '@(context.Operation.Id == "codex-models")')
         send, = self.route.findall(".//send-request")
         self.assertEqual(send.get("mode"), "new")
@@ -62,7 +65,7 @@ class CodexModelsPolicyTests(unittest.TestCase):
         api["authorization"]["operationConstraints"].pop("codex-models")
         policy = ET.fromstring(compiled_policy_value(self.template, {"apiDefinitions": [api]}))
         self.assertIsNone(policy.find("./inbound/choose[@id='codex-models']"))
-        self.assertIsNotNone(policy.find("./inbound/include-fragment[@fragment-id='core-pii-masking']"))
+        self.assertIsNotNone(policy.find("./inbound/choose/when/set-backend-service[@backend-id='core-pii-relay']"))
 
     @unittest.skipUnless(PWSH, "PowerShell is required for executing C# policy expressions")
     def test_version_and_response_expressions(self):

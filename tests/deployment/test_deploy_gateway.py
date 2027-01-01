@@ -35,12 +35,8 @@ def fixture():
         config['network']['firewall'].pop(field, None)
     state['apimInstanceId'] = apim_instance_id(config)
     stem, groups = config['resourceStem'], config['resourceGroupNames']
-    cosmos, language = f'cosno-{stem}-pii', f'aif-{stem}-language'
     state['outputs']['gatewayFoundation'] = {
         **state['outputs']['gatewayFoundation'],
-        'piiMasking': {'cosmosEndpoint': f'https://{cosmos}.documents.azure.com:443/',
-                       'database': f'cosmos-{stem}-masking', 'container': 'receipts',
-                       'languageEndpoint': f'https://{language}.cognitiveservices.azure.com'},
         'resourceGroup': groups['svc'], 'identityResourceGroup': groups['id'],
         'apimName': apim_name(config), 'vaultName': f'kv-{stem}-app',
         'apimVaultName': 'kv-' + stem + '-api',
@@ -148,6 +144,7 @@ class GatewayDeploymentTests(unittest.TestCase):
                         for name, value in replacements.items()}
             observed['publication_plan'] = patches.enter_context(
                 mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={
+                    'parameters': {},
                     'apimId': gateway.group_scope(config) + '/providers/Microsoft.ApiManagement/service/' + gateway.apim_name(config)}))
             observed['verify_oidc_identity'] = patches.enter_context(
                 mock.patch.object(gateway.credential_oidc_identity, 'verify_identity'))
@@ -464,6 +461,18 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed['run_json'].assert_not_called()
             observed['transport'].assert_not_called()
             observed['deploy_release'].assert_not_called()
+
+    def test_unready_pii_relay_stops_before_broker_key_build_or_sql(self):
+        config, state = fixture()
+        config['publishApis'] = True
+        with self.isolated_cli(config, state) as (arguments, observed):
+            observed['publication_plan'].return_value['parameters']['piiRelayHost'] = {'value': 'pii.example.invalid'}
+            with mock.patch('deployment.helpers.pii_platform.verify_pii_platform',
+                            side_effect=ValueError('relay is unavailable')):
+                with self.assertRaisesRegex(ValueError, 'relay is unavailable'):
+                    gateway.main(arguments)
+            for step in ('broker_secret', 'build_image', 'deploy_release'):
+                observed[step].assert_not_called()
 
     def test_build_failure_does_not_start_database_application_or_api_deployment(self):
         config, state = fixture()

@@ -32,20 +32,17 @@ class PiiRelayPolicyTests(unittest.TestCase):
         cls.apis = [api for api in bound_coverage()["apiDefinitions"]
                     if any("piiMasking" in op for op in api.get("operations", []))]
 
-    def test_enabled_and_legacy_routes(self):
+    def test_masking_operations_always_use_the_configured_relay_backend(self):
         selected = set()
         for definition in self.apis:
             api = definition | {"backendUrl": "https://models.example.invalid"}
             params = {"apiDefinitions": [api]}
-            legacy = ET.fromstring(compiled_policy_value(self.template, params))
-            self.assertIsNotNone(legacy.find("./inbound/include-fragment[@fragment-id='core-pii-masking']"))
-            self.assertIsNone(legacy.find(".//set-variable[@name='gatewayPiiRelaySelected']"))
-            self.assertIsNone(legacy.find(".//set-backend-service[@backend-id='core-pii-relay']"))
-            enabled = params | {"piiRelayHost": "relay.example.invalid"}
-            rendered = compiled_policy_value(self.template, enabled)
+            verified = params | {"piiRelayHost": "relay.example.invalid"}
+            rendered = compiled_policy_value(self.template, verified)
+            # 公開前に照合するホスト名の有無で、生成先を切り替えない。
+            self.assertEqual(rendered, compiled_policy_value(self.template, params))
             policy = ET.fromstring(rendered)
             self.assertNotIn("__PII_", rendered)
-            self.assertIsNone(policy.find(".//include-fragment[@fragment-id='core-pii-masking']"))
             control = policy.find("./inbound/set-variable[@name='gatewayPiiMaskStatus']")
             self.assertIn("values.Length != 1", control.get("value"))
             inbound = list(policy.find("inbound"))
@@ -75,10 +72,7 @@ class PiiRelayPolicyTests(unittest.TestCase):
             self.assertIsNone(branch.find("authentication-managed-identity"))
             self.assertIsNotNone(policy.find("./inbound/choose/otherwise/authentication-managed-identity"))
             for i, op in enumerate(api["operations"]):
-                # 事前配備と有効化後の操作は同じ。どちらの親 API と組み合わせてもよい。
-                xml = compiled_policy_value(self.template, params, index=i, resource_name="operationPolicies")
-                self.assertEqual(xml, compiled_policy_value(
-                    self.template, enabled, index=i, resource_name="operationPolicies"), op["name"])
+                xml = compiled_policy_value(self.template, verified, index=i, resource_name="operationPolicies")
                 operation = ET.fromstring(xml)
                 self.assertIsNone(operation.find(".//set-backend-service"))
                 self.assertNotIn("/internal/pii/", xml)
