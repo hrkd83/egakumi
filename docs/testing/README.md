@@ -5,6 +5,7 @@
 | 初回構築、再配備、撤去 | [構築テスト](construction-tests.md) |
 | GatewayとPortalの実接続、認証、監査 | [動作テスト](integration-tests.md) |
 | テキスト、画像、音声などの代表API | [Model Gateway](model-gateway-tests.md) |
+| Codex の入力長と応答時間、WAF・WebSocket の設計根拠 | [合成資料での7経路の比較](codex-performance.md) |
 | Graph、文書解析、REST、MCP | [Tool Gateway](tool-gateway-tests.md) |
 | Portalの認証とローカル開発 | [Portal受入](portal-authentication-tests.md)、[ローカルUIとSQL試験](portal-local-auth.md) |
 | ネットワーク、Firewall、NSG、実効権限 | [ネットワークの受入](network-security-validation.md) |

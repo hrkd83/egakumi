@@ -2,6 +2,8 @@
 
 GatewayとPortalの管理対象AI経路では、OWASP 3.2のPreventionを維持します。長い会話やバイナリ入力の検査負荷を抑えるため、Gatewayの9用途に限りWAFの要求本文検査を無効にします。Portalは同じ用途でも別の入口で本文検査を継続します。
 
+Responses での入力長と WAF 評価時間の関係は、[Codex の7経路の比較と待ち時間の内訳](codex-performance.md#待ち時間の内訳)を参照してください。
+
 コマンドはリポジトリルートで実行し、[第01章](../setup/01-prerequisites.md#1-5-環境別のローカル領域を準備する)で設定した`DEPLOY_PARAMS_FILE`と絶対パスの`DEPLOY_LOCAL_DIRECTORY`を使います。計画・実測記録は同じ環境の領域へ保存します。
 
 入力型と用途分類の正本は `apps/api-gateway/waf-input-contracts.json` です。`scripts/validation/waf_contracts.py` が再利用する内容型を各出現位置へ展開し、Azureへ渡す `apps/api-gateway/waf-data-exclusions.json` を生成・照合します。入力型、経路、通信方式で除外を決め、モデル名・世代・モデル候補の数では分岐しません。
