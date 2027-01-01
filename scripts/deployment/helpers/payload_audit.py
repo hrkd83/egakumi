@@ -180,8 +180,6 @@ def deploy_workloads(config, outputs, transport, save_json, workspace, *, reposi
         from .pii_routing import verify_routing
         from .responses_catalog import resolve_websocket_configuration, uses_responses
 
-        if config["gateway"].get("piiRelayEnabled") is not True:
-            raise ValueError("Enable the PII relay for the active Responses WebSocket API")
         selected = resolve_websocket_configuration(config, transport, workspace.checked(workspace.params))
         if not uses_responses(selected):
             raise ValueError("Publish Responses before accepting WebSocket requests")

@@ -126,20 +126,24 @@ class AuditPublicationTests(unittest.TestCase):
    with self.subTest(api=api['name'],source='protected-source'):
     self.assertEqual(len(matches),1)
     check(matches[0]['value'])
- def test_compiled_pii_masking_fragment_matches_reviewable_and_protected_source(self):
-  policy_path=CORE/'apps/api-gateway/policies/fragments/request/core-pii-masking/core-pii-masking.xml'
-  expected=render_audit_policy(policy_path.read_text(encoding='utf-8'))
-  fragment=self.template['resources']['piiMaskingFragment']
-  self.assertTrue(self.evaluate(fragment['condition']))
-  actual=self.evaluate(fragment['properties']['value'])
-  self.assertEqual(actual,expected)
-  self.assertLessEqual(len(actual.encode('utf-8')),512*1024)
-  self.assertNotRegex(actual,r'__[A-Z][A-Z0-9_]*__')
+ def test_compiled_pii_relay_control_matches_reviewable_and_protected_source(self):
+  policy_path=CORE/'apps/api-gateway/policies/snippets/request/pii-relay/control.xml'
+  expected=render_audit_policy(policy_path.read_text(encoding='utf-8')).strip()
+  self.assertNotRegex(expected,r'__[A-Z][A-Z0-9_]*__')
   params={**{name: value['defaultValue'] for name,value in self.template['parameters'].items()
               if 'defaultValue' in value}, **self.parameters}
   reader=DiscoveryExpression('[true()]',self.template['variables'],functions=self.template['functions'])
   policies=reader.resolve(self.template['outputs']['entraPublicationSource']['value']['policies'],params)
-  self.assertEqual([policy['value'] for policy in policies if policy['suffix']=='/policyFragments/core-pii-masking'],[actual])
+  for index,api in enumerate(params['apiDefinitions']):
+   if not any('piiMasking' in operation for operation in api['operations']):
+    continue
+   with self.subTest(api=api['name']):
+    actual=compiled_policy_value(self.template,params,index)
+    self.assertEqual(actual.replace('\r\n','\n').count(expected),1)
+    self.assertLessEqual(len(actual.encode('utf-8')),512*1024)
+    self.assertNotRegex(actual,r'__[A-Z][A-Z0-9_]*__')
+    suffix='/apis/'+api['name']+'/policies/policy'
+    self.assertEqual([policy['value'] for policy in policies if policy['suffix']==suffix],[actual])
  def test_every_compiled_policy_has_expanded_audit_settings_and_backend_capture_before_base(self):
   for index,api in enumerate(self.parameters['apiDefinitions']):
    value=compiled_policy_value(self.template,self.parameters,index)
@@ -170,8 +174,10 @@ class AuditPublicationTests(unittest.TestCase):
     self.assertEqual(controls['chatStoreDisabledOperationIds'],chat_store_disabled_operations(api))
     self.assertEqual(controls['piiMaskingOperations'],
       {operation['name']: operation['piiMasking'] for operation in api['operations'] if 'piiMasking' in operation})
-    masking=root.find("./inbound/include-fragment[@fragment-id='core-pii-masking']")
-    self.assertEqual(masking is not None,bool(controls['piiMaskingOperations']))
+    control=root.find("./inbound/set-variable[@name='gatewayPiiMaskStatus']")
+    relay=root.find("./inbound/choose/when/set-backend-service[@backend-id='core-pii-relay']")
+    self.assertEqual(control is not None,bool(controls['piiMaskingOperations']))
+    self.assertEqual(relay is not None,bool(controls['piiMaskingOperations']))
     self.assertEqual(controls['speechSsmlOperationIds'],['tts'] if api['name']=='azure-speech-v1' else [])
     for contract in controls['inputContracts'].values():
      self.assertEqual(contract,{})
@@ -660,7 +666,10 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'policy.cs')
      self.assertEqual(published.findall(".//choose[@id='core-credential-caller-required']"),[])
      self.assertEqual(published.findall(".//include-fragment[@fragment-id='core-credential-connection']"),[])
      self.assertEqual(published.findall(".//include-fragment[@fragment-id='core-credential-session-use']"),[])
-     authentication=published.findall('inbound/authentication-managed-identity')
+     direct='inbound'
+     if any('piiMasking' in operation for operation in api['operations']):
+      direct="inbound/choose/when/set-backend-service[@backend-id='core-pii-relay']/../../otherwise"
+     authentication=published.findall(direct+'/authentication-managed-identity')
      self.assertEqual([node.get('resource') for node in authentication],[api['backendAudience']])
      self.assertIsNotNone(published.find("inbound/set-header[@name='Authorization'][@exists-action='delete']"))
  def test_generated_mcp_preserves_existing_cm_unsupported_boundary(self):

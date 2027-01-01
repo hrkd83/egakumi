@@ -2,7 +2,7 @@
 
 [共通確認](common.md) · [基盤設定](platform-settings.md) · [NSG設計・通信対応](../reference/architecture/network-security-design.md) · [非NSG通信](../reference/architecture/platform-communications.md)
 
-AppGW、APIM、Private Endpoint、Windows管理VM、一時Linuxワーカー、Portal用ACA、Broker用ACA、証明書用ACA、監査中継用ACA、監査索引用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
+AppGW、APIM、Private Endpoint、Windows管理VM、一時Linuxワーカー、Portal用ACA、Broker用ACA、PII専用中継のACA、証明書用ACA、監査中継用ACA、監査索引用ACA、BastionでそれぞれNSGを使う。AzureFirewallSubnetにはNSGを関連付けない。通信の用途を名前と設計IDで記録する。
 サブネットの設定キーとAzureポータル上の名前は、対応表で確認できます。 [サブネット名の対応表](../reference/configuration/parameters.md#サブネットと配置先)
 
 - 120から: クライアント要求から発生する通信。
@@ -34,6 +34,7 @@ AppGWの公開クライアントの初期IPv4範囲は`0.0.0.0/0`固定。サー
 | [network-bindings.bicep](../../infra/modules/network/network-bindings.bicep) | AppGW／APIM／管理VM割当IP・Foundry／Document Intelligence／Key Vault全PE IP・監査のVIP／Event Hubs／Blob PE・終端拒否 |
 | [portal-network.bicep](../../infra/modules/network/portal-network.bicep)と[bindings](../../infra/modules/network/portal-network-bindings.bicep) | ACA VIP・ACR全PE IP・監査用ACAの終端拒否 |
 | [credential-broker-network.bicep](../../infra/modules/network/credential-broker-network.bicep) | 共有SQL全PE IP・APIMからPortal／Brokerそれぞれの内部VIPへの許可 |
+| [pii-network.bicep](../../infra/modules/network/pii-network.bicep) | APIMからPII専用中継の内部VIPへの許可と、PII専用中継から各PEへの許可 |
 | [certificate-network.bicep](../../infra/modules/certificates/certificate-network.bicep) | 証明書用ACA、公開TLS用Key Vault、証明書の状態保存BlobのPE間の許可 |
 
 ## AppGW（agw）
@@ -121,7 +122,6 @@ NTPの確認では、対象FirewallとAPIM送信元CIDRからのUDP123を全Acti
 | 238 | `allow-index-audit-platform-blob-https-ingress` | 監査索引用ACAサブネットCIDR | 基盤監査StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ARCHIVE` |
 | 239 | `allow-relay-index-acr-https-ingress` | 監査中継・索引用ACAのサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-PEP-IN-AUDIT-ACR` |
 | 240 | `allow-broker-apim-key-vault-https-ingress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
-| 241 | `allow-broker-pii-https-ingress` | BrokerサブネットCIDR | Language と PII 検査記録用 Cosmos DB の PE 全IP /32 | TCP／443 | `N-PEP-BROKER-PII-HTTPS` |
 | 246 | `allow-management-maintenance-blob-https-ingress` | 管理VM private IP /32 | 維持管理資料専用StorageのBlob PE全IP /32 | TCP／443 | `N-PEP-IN-MGMT-MAINTENANCE-BLOB-HTTPS` |
 | 4096 | `deny-any-ingress` | Any | Any | Any／Any | `B-PE-14` |
 
@@ -245,7 +245,6 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress` | BrokerサブネットCIDR | 業務用Key Vault PE全IP /32 | TCP／443 | `N-BROKER-KEY-VAULT-HTTPS-EGRESS` |
 | 225 | `allow-apim-key-vault-https-egress` | BrokerサブネットCIDR | APIM専用Key Vault PE全IP /32 | TCP／443 | [NSG規則の正本](../../infra/modules/network/nsg/core-rules.json) |
-| 226 | `allow-pii-https-egress` | BrokerサブネットCIDR | Language と PII 検査記録用 Cosmos DB の PE 全IP /32 | TCP／443 | `N-BROKER-PII-HTTPS` |
 | 221 | `allow-sql-1433-egress` | BrokerサブネットCIDR | 共有SQL PE全IP /32 | TCP／1433 | `N-BROKER-SQL-1433-EGRESS` |
 | 222 | `allow-acr-https-egress` | BrokerサブネットCIDR | ACR PE全IP /32 | TCP／443 | `N-BROKER-ACR-HTTPS-EGRESS` |
 | 223 | `allow-arm-https-egress` | BrokerサブネットCIDR | `AzureResourceManager`タグ | TCP／443 | `N-BROKER-ARM-HTTPS-EGRESS` |
@@ -255,6 +254,21 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 323 | `allow-mcr-egress` | BrokerサブネットCIDR | `MicrosoftContainerRegistry`タグ | TCP／443 | `N-BROKER-MCR-EGRESS` |
 | 324 | `allow-afd-first-party-egress` | BrokerサブネットCIDR | `AzureFrontDoor.FirstParty`タグ | TCP／443 | `N-BROKER-AFD-FIRST-PARTY-EGRESS` |
 | 4096 | `deny-any-egress` | Any | Any | Any／Any | `N-BROKER-DENY-ANY-EGRESS` |
+
+<a id="pii-relay"></a>
+## PII専用中継のACA（`pii`）
+
+APIM、PII専用中継、Private EndpointそれぞれのNSGで、下表の送信と受信を対で確認する。接続はTCP 443で、ACA側の受信規則には31443も含む。各PEの対象は全NICの全IPを `/32` で指定する。 [PII用NSG規則の正本](../../infra/modules/network/nsg/pii-rules.json)
+
+| 送信元 → 宛先 | 送信側の優先度と規則名 | 受信側の優先度と規則名 |
+| --- | --- | --- |
+| APIM → PII専用中継の内部VIP | 242 `allow-pii-https-egress` | 120 `allow-apim-https-ingress` |
+| PII専用中継 → Language・CreativeのPE | 120 `allow-foundry-https-egress` | 242 `allow-pii-foundry-https-ingress` |
+| PII専用中継 → 検査記録用Cosmos DBのPE | 121 `allow-receipts-https-egress` | 243 `allow-pii-receipts-https-ingress` |
+| PII専用中継 → 業務用・APIM専用Key VaultのPE | 122 `allow-key-vault-https-egress` | 244 `allow-pii-key-vault-https-ingress` |
+| PII専用中継 → ACRのPE | 123 `allow-acr-https-egress` | 245 `allow-pii-acr-https-ingress` |
+
+PII専用サブネットでは、ACA環境内通信とAzure Load Balancerからの受信を許可する。Entra、Azure Monitor、MCR等の基盤向け通信は既定経路でFirewallへ送り、NSGの末尾では送受信とも優先度4096で拒否する。
 
 ## 監査索引用ACA（`index`）
 

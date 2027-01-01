@@ -1,12 +1,12 @@
 # GatewayのAPI・Operation定義
 
-初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。API の経路は API 別 JSON、初期配備候補は Foundry のモデル設定、Responses の掲載候補は言語用 Foundry の実際の配備から取得する。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから Gateway と Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
+初期候補38モデルとPII・Graph・文書解析を提供する**標準19 APIの登録定義**を説明する。API の経路は API 別 JSON、初期配備候補は Foundry のモデル設定、Responses の掲載候補は言語用 Foundry の実際の配備から取得する。初回は `azd up` で共通基盤を構築し、Foundry の個別配備と Entra 登録が完了してから、[第15章](../../setup/15-deploy-gateway.md#pii-relay)で PII 専用中継と Gateway を順に配備し、第16章で Portal を配備する。登録後の実通信・受入判定は2つのテスト仕様書で記録する。 [API別JSON](../../../apps/api-gateway/apis/) · [モデル能力表](../../../apps/foundry/model-capabilities.json) · [モデル設定](../../../apps/foundry/models.json) · [APIMポリシー一覧](apim-policy-catalog.md)
 
 入口認可と本人接続の分担は[Gatewayの認証と購読キー](../identity/gateway-authentication.md)を参照する。標準19 APIの接続にはOAuthを推奨する。購読キーを提示した要求は、Bearerの併送時もAPIMの購読で検証する。
 
 ## 現在の公開定義
 
-標準構成では、Responses と Codex 用モデル一覧の経路を配備状況にかかわらず公開する。Chat や画像生成などは Foundry の個別配備で確認したモデルに対応する操作を公開する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
+標準構成では、Responses と Codex 用モデル一覧の経路を配備状況にかかわらず公開する。Chat や画像生成などは Foundry の個別配備で確認したモデルに対応する操作を公開する。Responses、Chat Completions、対象の画像生成は、マスキングを省略する場合も [PII 専用中継](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)を経由する。PII・Graph・Document Analysis など独立したサービスの API は引き続き公開する。Graphの本人情報は1つのAPIで取得する。BearerはOBO、購読キーはCredential Manager本人接続を使う。文書解析はモデル配備とは別のFoundryサービスを使う。 [Foundry の配備候補と SKU 選定](../configuration/capacity/foundry.md)
 
 | 数える対象 | 定義数 |
 |---|---:|

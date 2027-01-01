@@ -16,7 +16,7 @@
 
 | 対象 | 保管方法 |
 | --- | --- |
-| `params.local.json` と対象の `state/` | [維持管理資料の世代管理](../operations/maintenance-records.md)に従い、`constructionAccess` の指定を含む入力の原本と、基盤・Foundry・Gateway・採用時のPII専用中継・Portalの配備、ビルド、鍵の版など必要な記録を1世代として保管します。 |
+| `params.local.json` と対象の `state/` | [維持管理資料の世代管理](../operations/maintenance-records.md)に従い、`constructionAccess` の指定を含む入力の原本と、基盤・Foundry・Gateway・対象操作のPII専用中継・Portalの配備、ビルド、鍵の版など必要な記録を1世代として保管します。 |
 | `secrets/`、`evidence/`、個別の詳細記録 | 復旧・撤去に必要なものを選び、秘密入力は承認された秘密保管先へ、証跡は閲覧権限と保存期間を定めた別の保護領域へ保管します。 |
 | `generated/`、ロック、`.azure/`、認証キャッシュ | 維持管理資料に含めません。`.local/` 全体の同期・転送も行いません。 |
 
@@ -111,9 +111,9 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 
 公開可能な合成テキストを使い、選択した通信経路で結果を確認します。
 
-- **従来の経路**では、`true` で送ったテキストと同じ履歴に1断片追記して再実行し、Broker の `PII reuse` ログで新規検査がその1断片に限られ、両方の要求で検出箇所が伏せられることを確認します。新しい Broker プロセスでも、同じ履歴を送ったときに `db_hits` が増え、過去分の再検査が0件になることを確認します。`false` では検査が省略されます。[集計ログの読み方](../../apps/credential-broker/README.md#piiの検査記録) · [入力マスキングの仕様](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
-- **PII 専用中継**を使う場合は、[第15章の切替結果](15-deploy-gateway.md#pii-relay)と専用アプリのリビジョン、APIM の転送先、検査の成否を照合します。対象の REST 要求でマスキングを確認します。WebSocket も使う場合は、同じ主体・同じ条件の入力に両経路で同じマスキングが適用されることを確認します。
-- **Responses WebSocket** を使う場合は、HTTP 101、同一接続での差分送信、切断後の旧 ID を使わない文脈再送と再検査、接続と推論ごとの本文監査を照合します。[カタログ同期](15-deploy-gateway.md#responses-catalog)の結果と実際に使われた通信方式も確認します。音声 WebSocket の本文は監査対象外です。
+- **PII 専用中継**では、[第15章の配備結果](15-deploy-gateway.md#pii-relay)と専用アプリのリビジョン、APIM の転送先を照合します。`X-PII-Masking: true` で送った履歴に短い断片を一つ追記し、[検査記録の集計](../../apps/pii-relay/README.md#pii-の検査記録)で新規検査が追加分に限られること、両方の入力にマスクが適用されることを確認します。新しいプロセスで同じ履歴を送った場合は Cosmos DB の記録の再利用も確認します。
+- **マスキングを省略する要求**では、対象操作に `X-PII-Masking: false` を指定しても専用中継を通り、検査だけを省略することを確認します。Responses はどちらの設定でも[同じ画像保持条件](../reference/gateway/apim-policy-catalog.md#responsesの入力画像)を適用します。
+- **Responses WebSocket** を使う場合は、同じ条件の REST とマスキングの結果が一致することを確認します。HTTP 101、同一接続での差分送信、切断後の旧 ID を使わない文脈再送と再検査、接続と推論ごとの本文監査を照合します。[カタログ同期](15-deploy-gateway.md#responses-catalog)の結果と実際に使われた通信方式も確認します。音声 WebSocket の本文は監査対象外です。
 
 組み込み Web 検索の最終クエリの検査は受入の対象外です。受入結果と未確認事項は環境の保護領域に記録します。
 
@@ -121,7 +121,7 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 
 | 確認範囲 | 合格条件 |
 | --- | --- |
-| NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。Portal・Broker・公開TLS証明書Job・監査中継・Firewall CAの各ACA用NSGで、受信・送信の末尾Denyを確認する。App Gatewayから基盤Firewallを経由する監査中継・Portal宛と、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
+| NSG・実効ルート | Private Endpoint用NSGで証明書用の受信優先度231〜233と監査用の237〜239が併存し、同一方向の優先度が重複していない。Portal・Broker・公開TLS証明書Job・監査中継・PII 専用中継・Firewall CAの各ACA用NSGで、受信・送信の末尾Denyを確認する。App Gatewayから基盤Firewallを経由する監査中継・Portal宛と、監査中継からAPIMへの直接HTTPSを照合する。APIM業務HTTPSへの未許可元からの直通と、Portal用ACAからBrokerへの直接接続は拒否される。 |
 | TLS検査・基盤依存 | App Gatewayの監査中継・PortalのHTTPSプローブが正常。Firewallで両経路のTLS検査・IDPS設定を確認し、正規の正常通信を照合する。Private EndpointのDNS応答と、ACRからのイメージ取得、App／Jobの起動・スケール、SQL・Foundry・Document Intelligence・Event Hubsへの必要な通信を確認する。 |
 | Private EndpointとVaultの権限 | 業務用・APIM専用・公開TLS用のVaultのFQDNがそれぞれ自身のPEに解決される。APIMが専用VaultからNamed Valueを取得・更新でき、業務用・公開TLS用VaultからのSecret読取は拒否される。Brokerは専用Vaultの共有鍵で起動し、専用Vaultの他Secretの読取は拒否される。App Gatewayの証明書参照が公開TLS用Vaultを指していることも確認する。 |
 | 通常HTTP・長時間SSE | 代表 API で合成入力と実際に返った JSON を記録する。SSE を公開している場合は、標準 HTTPS 443 の実経路で240秒超と15分の配信を確認し、終端まで完走する。途中切断は正常終了と区別できる。App Gatewayが入口証明を設定して正規の要求を通すことと、APIM側のポリシー試験で入口証明が成立しない要求を403で拒否することは個別に確認する。 |

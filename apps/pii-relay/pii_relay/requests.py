@@ -1,5 +1,6 @@
 """REST と Responses WebSocket で共有する入力制約。"""
 
+from dataclasses import dataclass
 import json
 
 
@@ -8,6 +9,19 @@ class Rejected(Exception):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+class ImageHistoryRefresh(Rejected):
+    """ID 参照先の画像を省略するには、クライアントから文脈を受け直す必要がある。"""
+
+    def __init__(self):
+        super().__init__(400, "previous_response_not_found")
+
+
+@dataclass(frozen=True)
+class ImageCounts:
+    total: int = 0
+    screenshots: int = 0  # computer_call_output は専用形式の画像が必須。
 
 
 def _unique(pairs):
@@ -77,12 +91,12 @@ def _tools(declared, choice):
                 raise Rejected(403, "forbidden_tool")
 
 
-def responses(body, prior_images=0):
-    """共有資源の参照を検査してから、古いツール出力の画像だけを省略する。"""
+def responses(body, prior=ImageCounts(), *, can_refresh=False):
+    """上限を超えたときだけ、最後の画像付き入力より前の通常画像を省略する。"""
     if any(body.get(k) is not None for k in ("prompt", "agent_reference", "agent_session_id")):
         raise Rejected(403, "forbidden_reference")
     tools = list(_objects(body.get("tools")))
-    total = prior_images
+    screenshots = prior.screenshots
     replaceable = []
     latest = 0
     for item in _objects(body.get("input")):
@@ -100,25 +114,36 @@ def responses(body, prior_images=0):
         for part in (item, *_objects(content), *_objects(output), output):
             if isinstance(part, dict) and part.get("file_id") is not None:
                 raise Rejected(403, "forbidden_reference")
-        if kind == "message" or (kind is None and "role" in item):
-            total += sum(_kind(p) == "input_image" for p in _objects(content))
+        if kind in ("message", "agent_message") or (kind is None and "role" in item):
+            parts = content
         elif kind in ("function_call_output", "custom_tool_call_output"):
-            images = [p for p in _objects(output) if _kind(p) == "input_image"]
-            if images:
-                total += len(images)
-                latest = len(images)
-                replaceable.extend(images)
+            parts = output
         elif kind == "computer_call_output" and _kind(output) == "computer_screenshot":
-            total += 1
+            screenshots += 1
             latest = 0
+            continue
+        else:
+            continue
+        images = [part for part in _objects(parts) if _kind(part) == "input_image"]
+        if images:
+            latest = len(images)
+            replaceable.extend(images)
     _tools(tools, body.get("tool_choice"))
-    if total > 50:
-        if prior_images or total - 50 > len(replaceable) - latest:
-            raise Rejected(400, "RESPONSES_IMAGE_LIMIT_EXCEEDED")
-        for image in replaceable[:total - 50]:
-            image.clear()
-            image.update(type="input_text", text="[Earlier tool image omitted by the gateway.]")
-    return min(total, 50)
+    previous_images = prior.total - prior.screenshots
+    total = previous_images + screenshots + len(replaceable)
+    if total <= 50:
+        return ImageCounts(total, screenshots)
+    if screenshots + latest > 50:
+        raise Rejected(400, "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+    if previous_images:
+        if can_refresh:
+            raise ImageHistoryRefresh()
+        # response.inject の生成途中では、既に送った画像を取り消せない。
+        raise Rejected(400, "RESPONSES_IMAGE_LIMIT_EXCEEDED")
+    for image in replaceable[:len(replaceable) - latest]:
+        image.clear()
+        image.update(type="input_text", text="[Earlier image omitted by the gateway.]")
+    return ImageCounts(screenshots + latest, screenshots)
 
 
 def rest(body, profile):

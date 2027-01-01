@@ -101,6 +101,8 @@ class MaintenanceRecordsTests(unittest.TestCase):
             "skippedFoundryModels": [{"name": item["name"], "reason": "model-not-listed"}
                                       for item in config["services"]["modelDeployments"]],
         })
+        for stage in ("app", "rest"):
+            self.write(f"state/pii-{stage}-deployment.json", {"stage": stage, "targetVerified": True})
         self.write("state/gateway-deployment.json", {"status": "deployed", "applicationReady": True})
         self.write("state/portal-deployment.json", {
             "status": "deployed", "applicationReady": True, "publicHealthVerified": True,
@@ -132,9 +134,21 @@ class MaintenanceRecordsTests(unittest.TestCase):
     def restore(self, workspace):
         return records.run("restore", workspace, product=self.config["productName"])
 
+    def test_maintenance_requires_relay_receipts_even_for_http_only(self):
+        self.assertFalse(self.config["gateway"]["responsesWebSocketEnabled"])
+        records.validate_handoff(self.pc, self.config)
+        for stage in ("app", "rest"):
+            receipt = self.pc.state / f"pii-{stage}-deployment.json"
+            original = receipt.read_bytes()
+            receipt.write_bytes(records._encode({"stage": stage, "targetVerified": False}))
+            with self.subTest(stage=stage), self.assertRaises(records.RecordError):
+                records.validate_handoff(self.pc, self.config)
+            receipt.write_bytes(original)
+        self.transport.request.assert_not_called()
+
     def test_preflight_checks_actual_stage_shapes_before_any_azure_call(self):
         params = json.loads(self.pc.params.read_bytes())
-        params["gateway"].update(piiRelayEnabled=True, responsesWebSocketEnabled=True)
+        params["gateway"].update(responsesWebSocketEnabled=True)
         self.write(records.PARAMS, params)
         config = load_configuration(self.pc.params)
         digest = "sha256:" + "a" * 64

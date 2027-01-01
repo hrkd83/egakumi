@@ -4,7 +4,7 @@
 
 公開入口で、対象モデルの `POST /models/openai/v1/responses` がEntra Bearerで認可され、SSEで応答することを確認してから進みます。この経路が受入済みなら、既存のGatewayを使用できます。 [GatewayのBearer受入試験](../testing/integration-tests.md#entra-gateway-oauthと専用open-productの追加受入)
 
-入力のPIIマスキングを使うには、第05章の検査記録用 Cosmos DB と第15章の Broker・APIM ポリシーを配備し、Broker が検査記録を照合でき、新しい文章を Azure Language Text PII で検査できることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+Responses の HTTP/SSE と WebSocket は [第15章の PII 専用中継](../setup/15-deploy-gateway.md#pii-relay) を通ります。マスキング有効時に、専用中継が第05章で用意した Cosmos DB で検査記録を照合し、新しい文章を Azure Language Text PII で検査できることを確認します。 [GatewayのPIIマスキング](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
 この設定例で組み込みWeb検索を使うには、`web_search` を受け付けるResponsesポリシーを対象Gatewayに配備し、接続するモデルでWeb検索を利用できることを確認します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Azure OpenAIのWeb検索](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search)
 
@@ -124,7 +124,7 @@ redirect_port = 43127
 
 認可・トークンURLには認証用テナントIDを使います。`client_id` にはCodex専用アプリのClient ID、`scopes` にはAPI側が公開した完全なスコープ名と、更新トークンの発行を要求する `offline_access` を指定します。`redirect_port` は手順1の登録URIと一致させます。 [MicrosoftのOAuthスコープ](https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc#the-offline_access-scope)
 
-`http_headers` の `X-PII-Masking` は、Codex がこのプロバイダーに送る固定ヘッダーです。対象の Responses では `"true"` またはヘッダー未指定で、Gateway が LLM 入力をマスクします。同じ利用者が会話を再開すると、変更のない文章には保存済みの検査結果を適用します。`"false"` では、Gateway は LLM に渡す会話入力の PII 検査とマスクを省略します。既に同名の設定テーブルがある場合は、そのテーブルに1行だけ追加します。 [Gatewayのマスキング対象カテゴリ](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
+`http_headers` の `X-PII-Masking` は、Codex がこのプロバイダーに送る固定ヘッダーです。対象の Responses では `"true"` またはヘッダー未指定で、Gateway が LLM 入力をマスクします。同じ利用者が会話を再開すると、変更のない文章には保存済みの検査結果を適用します。`"false"` でも同じ専用中継を通り、会話入力の PII 検査とマスクを省略します。WebSocket の検査方針は接続時に決まるため、変更を反映するには再接続します。既に同名の設定テーブルがある場合は、そのテーブルに1行だけ追加します。 [Gatewayのマスキング対象カテゴリ](../reference/gateway/apim-policy-catalog.md#生成aiの入力に対するpiiマスキング) · [Codexの設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
 
 組み込み Web 検索では、マスキングを有効にすると、モデルはマスク済みの会話から検索語を作ります。モデルが生成した最終クエリそのものは Gateway の追加検査対象外です。
 

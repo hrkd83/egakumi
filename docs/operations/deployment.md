@@ -15,7 +15,7 @@
 
 運用時のGateway・Portalの反映は、管理VMで対象SQL Private Endpointの名前解決と到達を確認し、DBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第01章](../setup/01-prerequisites.md)から同じローカルPCで進めます。[第05章の基盤構築](../setup/05-build-infra.md)、[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、Gateway、Portalの順に配備します。[第17章](../setup/17-verify-deployment.md)の冒頭で維持管理資料を保管し、一時許可を閉じてからアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
+初回構築は[第01章](../setup/01-prerequisites.md)から同じローカルPCで進めます。[第05章の基盤構築](../setup/05-build-infra.md)、[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、標準構成では PII 専用中継、Gateway、Portal の順に配備します。[第17章](../setup/17-verify-deployment.md)の冒頭で維持管理資料を保管し、一時許可を閉じてからアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
 
 構築後のGateway・Portal更新は上表の入口を使います。計画時に保存済みの基盤記録を利用できます。通常の反映では `--execute` を付け、対象環境の入力と稼働中の基盤を照合します。APIM の更新対象は[今回の資材と Azure 上の定義の差分](apim.md#apiポリシー購読を変更する)で決まります。
 
@@ -35,25 +35,39 @@ API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認し�
 
 [第15章の個別配備](../setup/15-deploy-gateway.md#pii-relay)と[個別配備 CLI](../../apps/pii-relay/deploy/README.md)に従います。専用中継、Gateway、カタログ同期のコマンドは `--execute` なしで計画を確認し、同じ引数に `--execute` を付けて反映します。
 
-以下は対象の REST 操作に専用中継を初めて導入する手順です。新規構築では手順 2 を、HTTP/SSE だけで利用する場合は手順 5〜7 を省略します。導入済み環境の更新や中断後の再開では、現在の設定を維持して必要な段階から進めます。
+標準構成では、HTTP/SSE のみを使う場合も手順 1〜3 が必要です。Responses WebSocket を使う場合は手順 4〜6 に進みます。更新や中断後の再開では、現在の配備を確認し、変更のある段階から進めます。
 
 | 順序 | 操作と次へ進む条件 |
 | --- | --- |
-| 1. 基盤 | [専用サブネット](../reference/configuration/parameters.md)を用意し、`gateway.piiRelayEnabled=false` で基盤を配備します。WebSocket を採用する場合は内部パスの競合がないことを確認し、この時点で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。 |
-| 2. 公開済みの業務 API への初導入のみ | 第15章の手順 4 を従来の REST 経路のまま実行し、共通認証と両経路に対応する画像生成操作を先に更新します。手順 5 で本人接続を試験します。 |
-| 3. 専用中継 | Foundry の配備後、`gateway.piiRelayEnabled=false` のまま第15章の手順 6-1 に進みます。`--stage keys` で不足する鍵を初回作成し、`--stage app` で専用 ACA を配備します。`--stage rest` で APIM の名前付きの値と内部バックエンドを準備し、TLS と Key Vault 参照を確認します。 |
-| 4. REST の公開と確認 | `gateway.piiRelayEnabled=true` にします。新規構築では第15章の手順 4 で Gateway を 1 回配備し、手順 5 で本人接続を試験します。公開済みの環境では手順 6-2 で手順 4 を再実行します。どちらも手順 6-2 でマスキング、許可された検査の省略、検査失敗時の送信停止と SSE の逐次転送を確認します。 |
-| 5. WebSocket | 社員向けの明示的なトークン上限がある場合は HTTP/SSE を維持します。開通する場合は両設定を有効にし、`--stage websocket` を実行します。接続先を閉じた状態で認証、Product 所属、PII と監査の稼働版を照合し、最後に APIM で開通します。既に開通している場合は照合のみ行います。 |
-| 6. 実通信 | 実経路で HTTP 101、差分送信、切断後の文脈再送、PII 検査、本文監査を[受入条件](../reference/architecture/responses-websocket-and-pii.md#4-配置容量受入条件)に照らして確認します。 |
-| 7. カタログ | 受入後、Portal 本体と Broker が稼働していることを確認し、[Responses の一覧を同期](foundry.md#responsesの一覧を同期する)します。新規構築では第16章で Portal 本体を配備してから同期します。Codex 向けの `prefer_websockets` とクライアント側の接続設定を確認します。 |
+| 1. 基盤 | [専用サブネット](../reference/configuration/parameters.md)を用意します。WebSocket を採用する場合は内部パスの競合がないことを確認し、初回の基盤配備で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。 |
+| 2. 専用中継 | Foundry の配備後、第15章の手順 6-1 で `--stage keys`、`--stage app`、`--stage rest` を順に実行します。専用 ACA の稼働、APIM の内部バックエンド、TLS と Key Vault 参照を確認します。 |
+| 3. REST の公開と確認 | 第15章の手順 4 で Gateway を配備し、手順 5 で本人接続を試験します。手順 6-2 でマスキング、許可された検査の省略、検査失敗時の送信停止と SSE の逐次転送を確認します。 |
+| 4. WebSocket | 社員向けの明示的なトークン上限がある場合は HTTP/SSE を維持します。開通する場合は Responses の HTTP 経路と監査中継の準備を確認し、`--stage websocket` を実行します。接続先を閉じた状態で認証、Product 所属、PII と監査の稼働版を照合し、最後に APIM で開通します。既に開通している場合は照合のみ行います。 |
+| 5. 実通信 | 実経路で HTTP 101、差分送信、切断後の文脈再送、PII 検査、本文監査を[受入条件](../reference/architecture/responses-websocket-and-pii.md#4-配置容量受入条件)に照らして確認します。 |
+| 6. カタログ | 受入後、Portal 本体と Broker が稼働していることを確認し、[Responses の一覧を同期](foundry.md#responsesの一覧を同期する)します。新規構築では第16章で Portal 本体を配備してから同期します。Codex 向けの `prefer_websockets` とクライアント側の接続設定を確認します。 |
+
+**既存環境を更新する前に**、公開済みの対象操作がすべて専用中継を使っていることを確認します。旧式の画像生成ポリシーで操作側の固定 URI が内部 URI を上書きする場合など、未移行の経路があれば通常更新を止め、対象の API とリビジョンの移行を別途計画します。
 
 **中断時の復旧**では、実行中の配備がないことを独立した管理経路で確認します。初期鍵は[作成時の世代の照合](../../apps/pii-relay/deploy/README.md#初回の鍵の作成と中断時の扱い)に従います。REST は API 単位で転送先と URI をまとめて変更します。更新途中で停止した場合は対象ごとの転送経路を確認し、同じ設定での再実行で未反映分を適用します。複数の API 全体が同時に切り替わる保証はありません。
 
-**権限の縮小と切り戻し**では、WebSocket API が配備済みなら `--stage websocket-stop` で新規接続を先に停止します。停止後に Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。既存接続の終了と HTTP/SSE の動作を確認します。開通と停止は専用 API の ETag を照合し、接続先だけを変更します。更新競合や応答消失時は稼働中の接続先を読み戻してから再計画します。監査中継の転送準備を維持すれば、再開に `azd up` は不要です。
+**WebSocket の停止と権限の縮小**では、WebSocket API が配備済みなら `--stage websocket-stop` で新規接続を先に停止します。停止後に Broker と Portal 本体が両方稼働している場合だけ、カタログを同期して案内を解除します。既存接続の終了と HTTP/SSE の動作を確認します。開通と停止は専用 API の ETag を照合し、接続先だけを変更します。更新競合や応答消失時は稼働中の接続先を読み戻してから再計画します。監査中継の転送準備を維持すれば、再開に `azd up` は不要です。
 
 通常の Gateway 更新では、専用 API `core-responses-ws` と本人認証用の専用 Product `core-responses-relay-users` の関連付けを自動で削除しません。HTTP 側の公開範囲を縮小するときは、専用 Product と購読用の `released-apis` についても所有と対象を確認し、不要になった専用 API の関連付けだけを別途解除します。
 
-再開時は手順 5 の計画で、HTTP 側の公開範囲、専用 API の Product 所属、`onHandshake` の許可設定を照合します。以前の許可設定が残るなどの不一致で停止した場合は、受付を停止したまま対象の関連付けとポリシーを確認し、整合を取ってから再計画します。REST も元に戻す場合は、従来の Broker の機能と権限を確認してから `gateway.piiRelayEnabled=false` で Gateway を更新します。
+再開時は手順 4 の計画で、HTTP 側の公開範囲、専用 API の Product 所属、`onHandshake` の許可設定を照合します。以前の許可設定が残るなどの不一致で停止した場合は、受付を停止したまま対象の関連付けとポリシーを確認し、整合を取ってから再計画します。HTTP/SSE は停止中も専用中継を使います。必要に応じて[専用アプリを互換性のある版に戻します](../../apps/pii-relay/deploy/README.md#アプリの更新と切り戻し)。
+
+### 移行後に Broker の入力検査用権限と通信規則を整理する
+
+新規構築ではこの作業は不要です。旧版から更新する場合、基盤の増分配備では旧割り当てや NSG 規則を自動回収できません。旧規則が残っていると NSG の検査で停止するため、次の `azd up` や第17章に進む前に第15章の個別配備と以下の回収を済ませます。公開中の対象操作がすべて専用中継を通り、更新後の Broker が正常に起動していることを確認してから、次の項目を照合します。
+
+| 対象 | 回収する条件 |
+| --- | --- |
+| 言語用 Foundry アカウント | Broker 実行 ID への `Cognitive Services Language Reader` の直接割り当て |
+| 検査記録用 Cosmos DB | `receipts` コンテナーで Broker 実行 ID に割り当てた `PII receipt reader and writer` のデータロール |
+| Broker サブネットの NSG | 送信 226 `allow-pii-https-egress`。Broker から言語用 Foundry と検査記録用 Cosmos DB の Private Endpoint への TCP 443 |
+| Private Endpoint サブネットの NSG | 受信 241 `allow-broker-pii-https-ingress`。上記の Broker から同じ宛先への TCP 443 |
+
+所有者、割り当ての主体・スコープ、通信規則の所属・方向・送受信先を確認し、対象と一致したものだけを回収します。共有のデータロール定義、検査記録、専用中継と APIM の権限を残します。特に **APIM の NSG の送信 242 `allow-pii-https-egress` は専用中継の内部 VIP 宛のため維持します**。不一致があれば作業を止めて依存先を確認します。回収後は有効な割り当てと[専用中継の通信規則](network-security-groups.md#pii-relay)を読み戻し、本人接続、入力検査、モデル応答を再確認します。
 
 ## 稼働中の Credential Broker で CM の実装だけを更新する
 

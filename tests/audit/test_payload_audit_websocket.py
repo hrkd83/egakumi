@@ -59,17 +59,13 @@ class AuditWebSocketTests(unittest.TestCase):
     def test_standby_before_the_first_gateway_publication_does_not_require_pii_or_api_creation(self):
         self.arm.entries = {'/apis': []}
         self.arm.config.update(publishApis=False, apiDefinitions=[])
-        for active in (False, True):
-            self.arm.config['gateway']['piiRelayEnabled'] = active
-            self.arm.requests.clear()
-            self.apply()
-            self.assertEqual(self.arm.requests, ['', '/apis', routes.WS])
-            self.assertIs(self.deploy.call_args_list[-2].args[3]['plan']['responsesWebSocketEnabled'], True)
+        self.apply()
+        self.assertEqual(self.arm.requests, ['', '/apis', routes.WS])
+        self.assertIs(self.deploy.call_args_list[-2].args[3]['plan']['responsesWebSocketEnabled'], True)
         self.platform.assert_not_called()
         self.workspace.checked.assert_not_called()
 
     def test_standby_requires_both_subnets_and_the_selected_internal_apim(self):
-        self.arm.config['gateway']['piiRelayEnabled'] = False
         for name in ('pii', 'relay'):
             prefixes = self.arm.config['network']['subnetPrefixes']
             with patch.dict(prefixes), self.subTest(subnet=name), self.assertRaisesRegex(ValueError, 'subnets'):
@@ -84,10 +80,6 @@ class AuditWebSocketTests(unittest.TestCase):
         self.deploy.assert_not_called()
 
     def test_unverified_existing_route_cannot_be_treated_as_standby(self):
-        self.arm.config['gateway']['piiRelayEnabled'] = False
-        with self.assertRaisesRegex(ValueError, 'PII relay'):
-            self.apply()
-        self.arm.config['gateway']['piiRelayEnabled'] = True
         for change in ({'serviceUrl': 'wss://other.invalid/internal/responses-ws'}, {'path': 'wrong'},
                        {'type': 'http'}, {'displayName': 'Unrelated'}):
             with self.subTest(change=change), patch.dict(self.arm.entries[routes.WS], change), self.assertRaises(ValueError):
@@ -102,7 +94,6 @@ class AuditWebSocketTests(unittest.TestCase):
         self.deploy.assert_not_called()
 
     def test_closed_socket_allows_only_managed_or_unfinished_preparation(self):
-        self.arm.config['gateway']['piiRelayEnabled'] = False
         self.arm.entries[routes.WS]['serviceUrl'] = 'wss://disabled.invalid/internal/responses-ws'
         self.apply()
         self.deploy.reset_mock()

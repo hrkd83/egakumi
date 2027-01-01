@@ -1,7 +1,7 @@
 // 目的：準備済みの操作設定に従い、モデルと操作固有の本文機能を確認します。
 // この同名C#をcore-api-target-validation.xmlへ展開してAzureの同名部品を作ります。
 // 結果はgatewayTargetDecisionのallowed・status・codeへ保存し、監査と失敗応答はHTTP APIが行います。
-// JSON読取り不備とResponsesの保護画像の上限超過は400、共有資源等の利用制限は403で返します。
+// JSON読取り不備は400、共有資源等の利用制限は403で返します。
 
 // 基盤が準備した操作設定を直接読みます。形式の再検査は追加しません。
 JObject constraint;
@@ -51,9 +51,6 @@ try {
     var fileInputs = new [] { "input_file", "input_image", "input_audio", "input_video" };
     var tools = (body["tools"] as JArray ?? new JArray()).OfType<JObject>().ToList();
     var inputParts = new List<JObject>();
-    var protectedImages = 0;
-    var toolImages = 0;
-    var latestToolImages = 0;
     foreach (var item in (body["input"] as JArray ?? new JArray()).OfType<JObject>()) {
       var itemType = item["type"];
       var type = itemType?.Type == JTokenType.String ? (string)itemType : null;
@@ -65,25 +62,10 @@ try {
       }
       inputParts.Add(item);
       if (item["content"] is JArray) {
-        var content = ((JArray)item["content"]).OfType<JObject>();
-        inputParts.AddRange(content);
-        if (type == "message" || (type == null && item["role"]?.Type == JTokenType.String)) {
-          protectedImages += content.Count(p => (string)(p["type"] as JValue) == "input_image");
-        }
+        inputParts.AddRange(((JArray)item["content"]).OfType<JObject>());
       }
       if ((type == "function_call_output" || type == "custom_tool_call_output") && item["output"] is JArray) {
-        var output = ((JArray)item["output"]).OfType<JObject>();
-        inputParts.AddRange(output);
-        var images = output.Count(p => (string)(p["type"] as JValue) == "input_image");
-        if (images > 0) {
-          toolImages += images;
-          latestToolImages = images;
-        }
-      }
-      if (type == "computer_call_output" && (string)((item["output"] as JObject)?["type"] as JValue) == "computer_screenshot") {
-        // 専用形式の画面はテキストに置き換えられない。この画面より前のfunction/custom画像は省略できる。
-        protectedImages++;
-        latestToolImages = 0;
+        inputParts.AddRange(((JArray)item["output"]).OfType<JObject>());
       }
       if ((type == "tool_search_output" || type == "additional_tools") && item["tools"] is JArray) {
         tools.AddRange(((JArray)item["tools"]).OfType<JObject>());
@@ -126,17 +108,6 @@ try {
             && (environmentType?.Type != JTokenType.String || (string)environmentType != "local"))) { return rejected; }
         }
       }
-    }
-    // 元の入力をすべて検査してから、本文編集へ古いツール画像の省略数だけを渡します。
-    var excessImages = protectedImages + toolImages - 50;
-    if (excessImages > 0) {
-      if (excessImages > toolImages - latestToolImages) {
-        return new JObject(new JProperty("allowed", false), new JProperty("status", 400),
-          new JProperty("code", "RESPONSES_IMAGE_LIMIT_EXCEEDED")).ToString(Newtonsoft.Json.Formatting.None);
-      }
-      var decision = JObject.Parse(accepted);
-      decision["omitToolImages"] = excessImages;
-      return decision.ToString(Newtonsoft.Json.Formatting.None);
     }
     return accepted;
   }

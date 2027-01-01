@@ -9,7 +9,7 @@ from time import monotonic
 from fastapi import WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed
 
-from .requests import Rejected, parse, responses
+from .requests import ImageCounts, ImageHistoryRefresh, Rejected, parse, responses
 
 
 # Uvicorn の既存ハンドラーを使用。本文、応答 ID、切断理由の自由記述は記録しない。
@@ -42,7 +42,7 @@ class Session:
     active: bool = False
     current: str | None = None
     previous: str | None = None
-    images: int = 0
+    images: ImageCounts = ImageCounts()
     stop_event: str | None = None
 
     def prepare(self, body):
@@ -64,7 +64,7 @@ class Session:
             body["store"] = False
             body.pop("stream", None)
             body.pop("background", None)
-            return responses(body, self.images if prior else 0)
+            return responses(body, self.images, can_refresh=True) if prior else responses(body)
 
         if not self.current or body.get("response_id") != self.current or self.stop_event is not None:
             raise Rejected()
@@ -112,10 +112,10 @@ class Session:
                 if self.stop_event != "response.cancel" and status == "completed":
                     self.previous = rid
                 else:
-                    self.previous, self.images = None, 0
+                    self.previous, self.images = None, ImageCounts()
                 self.active, self.current = False, None
         elif kind in ("error", "response.failed", "response.incomplete", "response.cancelled", "response.canceled"):
-            self.active, self.current, self.previous, self.images = False, None, None, 0
+            self.active, self.current, self.previous, self.images = False, None, None, ImageCounts()
 
 
 async def relay(socket, upstream, auth, runtime, connection):
@@ -209,6 +209,8 @@ async def serve(socket, upstream, auth, runtime):
     except Rejected as error:
         close = 1008
         reason, detail = _rejection(error.code)
+        if isinstance(error, ImageHistoryRefresh):
+            detail = "image_history_refresh"
         payload = {"code": error.code, "message": error.code}
         if error.code == "previous_response_not_found":
             payload["param"] = "previous_response_id"

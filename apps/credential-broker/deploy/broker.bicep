@@ -17,7 +17,6 @@ param apimPrincipalId string
 param apimName string
 param brokerKeySecretUri string
 param credentialOidcIdentity object = {}
-param piiMasking object
 param graphObo object = {}
 param idleTimeoutSeconds int
 param absoluteLifetimeSeconds int
@@ -65,12 +64,6 @@ var runtimeEnvironment = union(
   { FOUNDRY_RESPONSES_CATALOG: responsesCatalog },
   responsesWebSocketEnabled ? { RESPONSES_WEBSOCKET_ENABLED: 'true' } : {}
 )
-var piiEnvironment = {
-  PII_COSMOS_ENDPOINT: piiMasking.cosmosEndpoint
-  PII_COSMOS_DATABASE: piiMasking.database
-  PII_COSMOS_CONTAINER: piiMasking.container
-  PII_LANGUAGE_ENDPOINT: piiMasking.languageEndpoint
-}
 var schemaEnvironment = {
   AZURE_SQL_SERVER: sqlServer
   AZURE_SQL_DATABASE: database
@@ -147,11 +140,11 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApplication) {
       containers: [{
         name: 'credential-broker'
         image: image
-        env: concat(map(items(union(runtimeEnvironment, oboEnvironment, oidcEnvironment, piiEnvironment)), item => { name: item.key, value: item.value }), [{ name: 'BROKER_SHARED_KEY', secretRef: 'broker-key' }])
+        env: concat(map(items(union(runtimeEnvironment, oboEnvironment, oidcEnvironment)), item => { name: item.key, value: item.value }), [{ name: 'BROKER_SHARED_KEY', secretRef: 'broker-key' }])
         resources: { cpu: json(cpu), memory: memory }
         probes: [for type in ['Startup', 'Readiness', 'Liveness']: {
           type: type
-          httpGet: { path: type == 'Startup' ? '/health/pii-masking-v2' : '/health/gateway-caller-v1', port: 8000, scheme: 'HTTP' }
+          httpGet: { path: '/health/gateway-caller-v1', port: 8000, scheme: 'HTTP' }
           initialDelaySeconds: 10
           periodSeconds: 15
           failureThreshold: 20

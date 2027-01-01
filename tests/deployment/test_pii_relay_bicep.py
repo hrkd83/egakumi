@@ -221,12 +221,19 @@ class PiiRelayBicepTests(unittest.TestCase):
         _, resources = self.deploy()
         kind = 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments'
         grant, = [item for item in resources['access'] if item['type'] == kind]
-        base, = [item for item in template_resources(self.receipts) if item['type'] == kind]
-        params = {'stem': CONFIG['resourceStem'], 'runtimePrincipalId': RUNTIME_PRINCIPAL, '__group': group('svc')}
-        for field in ('name', 'properties', 'apiVersion'):
-            self.assertEqual(grant[field], resolve(self.receipts, base[field], params))
-        self.assertEqual(grant['properties']['scope'], SVC + 'Microsoft.DocumentDB/databaseAccounts/'
-                         'cosno-sample-test-pii/dbs/cosmos-sample-test-masking/colls/receipts')
+        params = {'stem': CONFIG['resourceStem'], '__group': group('svc')}
+        names = {item['type']: resolve(self.receipts, item['name'], params)
+                 for item in template_resources(self.receipts)}
+        base = 'Microsoft.DocumentDB/databaseAccounts'
+        account, database, container = names[base + '/sqlDatabases/containers'].split('/')
+        role_account, role = names[base + '/sqlRoleDefinitions'].split('/')
+        self.assertEqual(role_account, account)
+        account_id = SVC + base + '/' + account
+        self.assertEqual(grant['properties'], {
+            'principalId': RUNTIME_PRINCIPAL,
+            'roleDefinitionId': f'{account_id}/sqlRoleDefinitions/{role}',
+            'scope': f'{account_id}/dbs/{database}/colls/{container}',
+        })
 
     def test_scaling_and_health(self):
         app, _ = self.deploy(cpu=2, minReplicas=2, maxReplicas=8, concurrentRequests=12)

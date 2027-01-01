@@ -106,7 +106,7 @@ PARAMETER_SECTION_KEYS = {
     "codex": {"clientId"},
     "network": PARAMETER_NETWORK_KEYS,
     "services": {"publisherName", "publisherEmail", "apimInstanceId"},
-    "gateway": {"publicHostName", "authentication", "piiRelayEnabled", "responsesWebSocketEnabled"},
+    "gateway": {"publicHostName", "authentication", "responsesWebSocketEnabled"},
     "management": {"adminUsername", "accessMode", "bastionAllowedSourceCidrs", "rdpSourceCidrs"},
     "sqlAdministration": {"entraDbaGroupId", "entraDbaGroupName"},
     "constructionAccess": {"sourceIps"},
@@ -1217,7 +1217,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
             _string(model["quotaUsageName"], p + ".quotaUsageName", maximum=256)
     c["services"] = s
     # AppGW本体とPublic IPのゾーンは一致させる。WAFの本文上限と検査上限も整合させる。
-    g = _object(c.get("gateway", {}), "gateway", {"publicHostName", "authentication", "skuName", "autoscaleMinCapacity", "autoscaleMaxCapacity", "zones", "existingWafPolicyId", "wafMode", "wafCustomRules", "wafExclusions", "backendRequestTimeoutSeconds", "wafMaxRequestBodySizeInKb", "wafRequestBodyInspectLimitInKb", "wafFileUploadLimitInMb", "realtimeControlEnabled", "piiRelayEnabled", "responsesWebSocketEnabled"})
+    g = _object(c.get("gateway", {}), "gateway", {"publicHostName", "authentication", "skuName", "autoscaleMinCapacity", "autoscaleMaxCapacity", "zones", "existingWafPolicyId", "wafMode", "wafCustomRules", "wafExclusions", "backendRequestTimeoutSeconds", "wafMaxRequestBodySizeInKb", "wafRequestBodyInspectLimitInKb", "wafFileUploadLimitInMb", "realtimeControlEnabled", "responsesWebSocketEnabled"})
     g["publicHostName"] = _host(g.get("publicHostName"), "gateway.publicHostName")
     # 共通入口は購読キーの提示を優先し、キーなしBearer要求にはEntra認証を使います。
     authentication = _object(g.get("authentication"), "gateway.authentication", {"subscriptionKeyHeader", "credentialLogin", "entra"})
@@ -1275,10 +1275,7 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
         _list(g.setdefault(key, []), "gateway." + key)
     g.setdefault("existingWafPolicyId", "")
     _bool(g.setdefault("realtimeControlEnabled", False), "gateway.realtimeControlEnabled")
-    masking_relay = _bool(g.setdefault("piiRelayEnabled", False), "gateway.piiRelayEnabled")
     responses_ws = _bool(g.setdefault("responsesWebSocketEnabled", False), "gateway.responsesWebSocketEnabled")
-    if masking_relay and "pii" not in audit_subnets:
-        _fail("gateway.piiRelayEnabled", "requires a dedicated network.subnetPrefixes.pii subnet")
     if responses_ws and not {"pii", "relay"} <= audit_subnets.keys():
         _fail("gateway.responsesWebSocketEnabled", "requires the PII and audit relay subnets")
     c["gateway"] = g

@@ -117,7 +117,7 @@ class InitialKeyTests(unittest.TestCase):
         self.assertFalse(self.record.exists())
 
     def test_one_existing_is_preserved_and_only_missing_key_created(self):
-        self.config["gateway"] = {"piiRelayEnabled": False, "responsesWebSocketEnabled": True}
+        self.config["gateway"] = {"responsesWebSocketEnabled": True}
         first, second = self.paths
         self.existing[first] = self.metadata(first)
         self.prepare()
@@ -135,8 +135,6 @@ class InitialKeyTests(unittest.TestCase):
         self.assertFalse(self.writes)
 
     def test_missing_key_after_use_or_unavailable_inventory_never_creates(self):
-        with patch.dict(self.config, gateway={"piiRelayEnabled": True}), self.assertRaises(ValueError):
-            self.prepare()
         self.app = True
         with self.assertRaises(ValueError):
             self.prepare()
@@ -213,7 +211,7 @@ class DeployPiiTests(unittest.TestCase):
         return self.enterContext(patch.object(release, name, **kwargs))
 
     def stub_dependencies(self):
-        self.config["gateway"] = {"piiRelayEnabled": True, "responsesWebSocketEnabled": True}
+        self.config["gateway"] = {"responsesWebSocketEnabled": True}
         self.audit = self.replace("audit_socket_ready", return_value=True)
         self.active = self.replace("responses_socket_open", return_value=False)
         self.switch = self.replace("switch_socket")

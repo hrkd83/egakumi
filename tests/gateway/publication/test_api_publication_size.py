@@ -190,6 +190,7 @@ class ApiPublicationSizeTests(unittest.TestCase):
                     operation["backendOverride"].setdefault("backendUrl", "https://aif-test-fixture.services.ai.azure.com")
         cls.parameters = {
             "apiDefinitions": definitions,
+            "piiRelayHost": "relay.example.invalid",
             "names": {"apim": "apim-test-fixture", "foundryLanguage": "language-configuration-fixture"},
             "publishApis": True,
             "l7IngressSecretIdentifier": "https://kv-test-fixture.vault.azure.net/secrets/core-l7-ingress-secret",
@@ -264,7 +265,7 @@ class ApiPublicationSizeTests(unittest.TestCase):
         # 公式4MB境界に対して、全outputs・binding・metadata込みで280万B未満に保ちます。
         self.assertEqual(sum(resource["type"] == "Microsoft.ApiManagement/service/apis" for resource in expanded["resources"]), len(self.parameters["apiDefinitions"]) + sum("mcp" in api for api in self.parameters["apiDefinitions"]))
 
-    def test_entra_with_credential_login_keeps_direct_foundry_route_and_fits_expanded_budget(self):
+    def test_entra_with_credential_login_routes_inference_via_relay_and_fits_expanded_budget(self):
         parameters = copy.deepcopy(self.parameters)
         parameters.update(entraAuthentication={"enabled": True}, credentialLogin=self.credential_login)
         definition = next(api for api in parameters["apiDefinitions"] if api["name"] == "openai-inference-v1")
@@ -283,9 +284,14 @@ class ApiPublicationSizeTests(unittest.TestCase):
         policy_suffix = "/apis/openai-inference-v1/policies/policy"
         policy, = [entry["value"] for entry in source["policies"] if entry["suffix"] == policy_suffix]
         xml = ET.fromstring(policy)
-        self.assertIsNotNone(xml.find("inbound/set-backend-service[@backend-id='openai-inference-v1-backend']"))
-        self.assertEqual(xml.find("inbound/authentication-managed-identity").get("resource"), definition["backendAudience"])
-        for name in ("Authorization", "Ocp-Apim-Subscription-Key", "api-key", "x-api-key", "Cookie"):
+        routing = xml.find("inbound/choose/when/set-backend-service[@backend-id='core-pii-relay']/../..")
+        self.assertIsNone(xml.find("inbound/authentication-managed-identity"))
+        self.assertIsNone(routing.find("when/authentication-managed-identity"))
+        self.assertIsNotNone(routing.find("otherwise/set-backend-service[@backend-id='openai-inference-v1-backend']"))
+        self.assertEqual(routing.find("otherwise/authentication-managed-identity").get("resource"), definition["backendAudience"])
+        for branch in ("when", "otherwise"):
+            self.assertIsNotNone(routing.find(f"{branch}/set-header[@name='x-api-key'][@exists-action='delete']"))
+        for name in ("Authorization", "Ocp-Apim-Subscription-Key", "api-key", "Cookie"):
             self.assertIsNotNone(xml.find(f"inbound/set-header[@name='{name}'][@exists-action='delete']"))
         self.assertEqual(xml.find("backend/forward-request").get("buffer-response"), "false")
 
@@ -490,12 +496,19 @@ class ApiPublicationSizeTests(unittest.TestCase):
                         for query in ("subscription-key", "api-key"):
                             self.assertIsNotNone(inbound.find('set-query-parameter[@name="' + query + '"][@exists-action="delete"]'))
                         if not any("backendOverride" in operation for operation in api["operations"]):
-                            self.assertIsNotNone(inbound.find('set-backend-service[@backend-id="' + api["name"] + '-backend"]'))
+                            direct = inbound
+                            if any("piiMasking" in operation for operation in api["operations"]):
+                                routing = inbound.find("./choose/when/set-backend-service[@backend-id='core-pii-relay']/../..")
+                                self.assertIsNone(inbound.find("set-backend-service"))
+                                self.assertIsNone(inbound.find("authentication-managed-identity"))
+                                self.assertIsNone(routing.find("when/authentication-managed-identity"))
+                                direct = routing.find("otherwise")
+                            self.assertIsNotNone(direct.find('set-backend-service[@backend-id="' + api["name"] + '-backend"]'))
                             if api["backendAuthentication"]["mode"] == "managedIdentity":
-                                identity = inbound.find("authentication-managed-identity")
+                                identity = direct.find("authentication-managed-identity")
                                 self.assertIsNotNone(identity)
                                 self.assertEqual(identity.get("resource"), api["backendAudience"])
-                                self.assertIsNone(root.find('./inbound/choose/otherwise/authentication-managed-identity'))
+                                self.assertEqual(inbound.findall(".//authentication-managed-identity"), [identity])
                             elif api["backendAuthentication"]["mode"] == "keyVaultHeader":
                                 authentication = api["backendAuthentication"]
                                 backend = inbound.find('set-header[@name="' + authentication["headerName"] + '"][@exists-action="override"]')
@@ -512,9 +525,9 @@ class ApiPublicationSizeTests(unittest.TestCase):
 
     def test_http_without_cm_preserves_operation_backend_selection_and_header_cleanup(self):
         parameters = copy.deepcopy(self.parameters)
-        api = next(api for api in parameters["apiDefinitions"] if api["name"] == "openai-inference-v1")
+        api = next(api for api in parameters["apiDefinitions"] if api["name"] == "blackforest-images-v1")
         api["backendHeaders"]["x-ms-client-request-id"] = "synthetic-default-request-id"
-        operation = api["operations"][0]
+        operation = next(op for op in api["operations"] if op["name"] == "flux2-flex-edit")
         operation["backendOverride"] = {name: copy.deepcopy(api[name]) for name in (
             "backendUrl", "backendService", "backendAudience", "backendAuthentication", "backendHeaders")}
         operation["backendOverride"]["backendUrl"] += "/alternate"
@@ -525,8 +538,9 @@ class ApiPublicationSizeTests(unittest.TestCase):
                       and resource["name"].endswith("/" + api["name"] + "/policy"))
         root = ET.fromstring(policy)
         inbound = root.find("inbound")
-        selection = next(node for node in inbound.findall("choose")
-                         if node.find("when/set-backend-service") is not None)
+        routing = inbound.find("./choose/when/set-backend-service[@backend-id='core-pii-relay']/../..")
+        self.assertIsNone(routing.find("when/authentication-managed-identity"))
+        selection = routing.find("otherwise/choose")
         self.assertIn(operation["name"], selection.find("when").get("condition"))
         self.assertIsNotNone(selection.find("when/authentication-managed-identity"))
         self.assertIsNotNone(selection.find("otherwise/set-backend-service"))
@@ -539,7 +553,7 @@ class ApiPublicationSizeTests(unittest.TestCase):
         preparation = inbound.find('include-fragment[@fragment-id="core-api-request-preparation"]')
         self.assertIsNotNone(preparation)
         self.assertEqual(nodes.index(preparation), nodes.index(inbound.find("base")) + 1)
-        self.assertLess(nodes.index(preparation), nodes.index(selection))
+        self.assertLess(nodes.index(preparation), nodes.index(routing))
         self.assertIsNone(inbound.find('set-header[@name="x-ms-client-request-id"]'))
         for branch, expected in ((selection.find("when"), "synthetic-operation-request-id"),
                                  (selection.find("otherwise"), "synthetic-default-request-id")):

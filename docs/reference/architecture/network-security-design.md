@@ -13,7 +13,7 @@
 - 同一NSG・同一方向の優先度は120からクライアント要求由来、220からこの基盤固有の内部・保守、320からAzure製品仕様の基盤通信を基準に採番する。撤去した規則の順位に空きがある。帯の先頭20番号を空け、終端カスタムDenyは4096とする。
 - 名称は`allow/deny-送信元-用途-ingress`、`allow/deny-宛先-用途-egress`を基本とする。300番台の基盤規則はポート・プロトコルを名称から省き、詳細を規則本体で示す。終端Denyは`deny-any-ingress`／`deny-any-egress`とする。
 - gRPC利用環境は初期要件から廃止した。8443 listener、専用TCP／TLS passthroughとgRPC専用許可を再作成しない。HTTPS保守は残す。AppGWの入口確認ヘッダー上書きとAPIMの検査は通常HTTP／HTTPS用として常設する。
-- 公開HTTPSはAppGWで終端し、監査中継とPortalへのHTTPS443をFirewall Premiumで検査する。監査中継はVNet内の直接経路でAPIMへ接続する。APIMはCredential BrokerとPrivate EndpointへHTTPSで接続する。各経路でTLSと対象サービスの認証・認可を確認する。
+- 公開HTTPSはAppGWで終端し、監査中継とPortalへのHTTPS443をFirewall Premiumで検査する。監査中継はVNet内の直接経路でAPIMへ接続する。APIMは資格情報の処理をCredential Brokerへ、対象のモデル操作をPII専用中継へ送り、その他のサービスにはPrivate Endpoint経由で接続する。各経路でTLSと対象サービスの認証・認可を確認する。
 - ACAのmanaged environmentは`internal: true`で内部VIPを持つ。Appの`external: true` ingressはその環境の外から内部VIPへ到達させる設定であり、Internet側の業務入口はAppGWで提供する。PortalのコンテナーtargetPort 3000とBrokerの8000はACA内部の転送先で、表の入口80／443やnode portとは別である。
 
 ## アドレス参照と公開入力依存
@@ -28,6 +28,8 @@
 | `ip:apim` | APIM内部VIP | 構築APIMのprivate VIP出力を`/32`化。 |
 | `ip:portal` | Portal用のACA内部VIP | Portal用環境の`staticIp`出力を`/32`化。 |
 | `ip:broker` | Broker用のACA内部VIP | Broker専用環境の`staticIp`出力を`/32`化。 |
+| `subnet:pii`／`ip:pii` | PII専用中継のサブネットCIDRと内部VIP | APIMからの送信先はPII専用環境の`staticIp`の`/32`。 |
+| `ips:piiLanguage`／`ips:piiCreative`／`ips:piiReceipts` | Language・Creative・検査記録用Cosmos DBのPE NIC全IP | PII専用中継の送信先とPE側の受信先に同じ`/32`一覧を使う。 |
 | `cidrs:rdpSources` | 配備するBastionのCIDR、または承認済み既存踏み台のCIDR | `management.accessMode` と `management.rdpSourceCidrs` に従う。 |
 | `ip:management` | 管理VM primary private IP | 構築NICの割当IP出力を`/32`化。 |
 | `ips:keyVault`／`ips:foundry`／`ips:sql`／`ips:registry` | 対応サービスのPE NIC全IP | 構築PE NICの全IPを重複除去して`/32`化。ACRはregistry／data endpointを漏らさない。 |
@@ -112,7 +114,6 @@ Portal認証とGateway OBOで、各Container AppはAzure Container Appsが提供
 | 224 | `allow-management-foundry-https-ingress`<br>`B-PE-06` | `ip:management` → `ips:foundry` | TCP／443 | [FLOW-MGMT-FOUNDRY](network-communication-requirements.md#flow-mgmt-foundry) | 管理VMからFoundryを保守・確認するprivate HTTPS。APIM業務接続と実行主体を分ける。 | `ip:management`, `ips:foundry` |
 | 225 | `allow-management-sql-1433-ingress`<br>`N-PE-IN-MGMT-SQL` | `ip:management` → `ips:sql` | TCP／1433 | [FLOW-MGMT-SQL](network-communication-requirements.md#flow-mgmt-sql) | 管理VMから構築したGateway／Portal DBを直接保守するSQL接続。保守者本人のEntra認証、対象DB内の権限、保守clientを使う。 | `ip:management`, `ips:sql` |
 | 226 | `allow-portal-broker-sql-1433-ingress`<br>`B-PE-07` | `subnet:portal`, `subnet:broker` → `ips:sql` | TCP／1433 | [FLOW-ACA-SQL](network-communication-requirements.md#flow-aca-sql) | Broker／Portal／資材が作成するJobから共有SQL PEへの接続。SQL connection policyとDB認可を別に満たす。 | `subnet:portal`, `subnet:broker`, `ips:sql` |
-| 241 | `allow-broker-pii-https-ingress`<br>`N-PEP-BROKER-PII-HTTPS` | `subnet:broker` → `ips:piiLanguage`, `ips:piiReceipts` | TCP／443 | [FLOW-BROKER-PII](network-communication-requirements.md#flow-broker-pii) | 入力検査に使う2つの PE のアドレスに限定する。 | `subnet:broker`, `ips:piiLanguage`, `ips:piiReceipts` |
 | 227 | `allow-portal-broker-acr-https-ingress`<br>`B-PE-08` | `subnet:portal`, `subnet:broker` → `ips:registry` | TCP／443 | [FLOW-ACA-ACR](network-communication-requirements.md#flow-aca-acr) | ACAのimage取得に使うACR PEへのHTTPS。registryとdata endpointを含むPE NICの全IPを使う。 | `subnet:portal`, `subnet:broker`, `ips:registry` |
 | 228 | `allow-build-acr-https-ingress`<br>`N-PEP-IN-BUILD-ACR` | `subnet:build` → `ips:registry` | TCP／443 | [FLOW-BUILD-ACR](network-communication-requirements.md#flow-build-acr) | ACR registry／dataの各PE IPへ限定する。 | `subnet:build`, `ips:registry` |
 | 229 | `allow-management-audit-platform-blob-https-ingress`<br>`N-PEP-IN-MGMT-AUDIT-PLATFORM-BLOB-HTTPS` | `ip:management` → `ips:auditPlatformBlob` | TCP／443 | [FLOW-MGMT-AUDIT-PLATFORM](network-communication-requirements.md#flow-mgmt-audit-platform) | 管理VMから基盤監査Storage（`collectPlatform`）のBlob PE全IPへのHTTPS。 | `ip:management`, `ips:auditPlatformBlob` |
@@ -198,7 +199,6 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | --- | --- | --- | --- | --- | --- | --- |
 | 220 | `allow-key-vault-https-egress`<br>`N-BROKER-KEY-VAULT-HTTPS-EGRESS` | `subnet:broker` → `ips:keyVault` | TCP／443 | [FLOW-ACA-KV](network-communication-requirements.md#flow-aca-kv) | 業務用Vaultの専用secret参照。 | `subnet:broker`, `ips:keyVault` |
 | 221 | `allow-sql-1433-egress`<br>`N-BROKER-SQL-1433-EGRESS` | `subnet:broker` → `ips:sql` | TCP／1433 | [FLOW-ACA-SQL](network-communication-requirements.md#flow-aca-sql) | credentials DBと初期化・定期照合Jobの接続。 | `subnet:broker`, `ips:sql` |
-| 226 | `allow-pii-https-egress`<br>`N-BROKER-PII-HTTPS` | `subnet:broker` → `ips:piiLanguage`, `ips:piiReceipts` | TCP／443 | [FLOW-BROKER-PII](network-communication-requirements.md#flow-broker-pii) | Broker から Language と Cosmos DB の Private Endpoint に直接接続する。 | `subnet:broker`, `ips:piiLanguage`, `ips:piiReceipts` |
 | 222 | `allow-acr-https-egress`<br>`N-BROKER-ACR-HTTPS-EGRESS` | `subnet:broker` → `ips:registry` | TCP／443 | [FLOW-ACA-ACR](network-communication-requirements.md#flow-aca-acr) | ACA App／JobのACRイメージ取得。 | `subnet:broker`, `ips:registry` |
 | 223 | `allow-arm-https-egress`<br>`N-BROKER-ARM-HTTPS-EGRESS` | `subnet:broker` → `tag:AzureResourceManager` | TCP／443 | [FLOW-ACA-ARM](network-communication-requirements.md#flow-aca-arm) | CMとBrokerの照合で使うARM API。 | `subnet:broker` |
 | 320 | `allow-broker-internal-egress`<br>`N-BROKER-ACA-INTERNAL-EGRESS` | `subnet:broker` → `subnet:broker` | Any／Any | [FLOW-ACA-INTERNAL](network-communication-requirements.md#flow-aca-internal) | 専用サブネット内に限って基盤内通信を許可。 | `subnet:broker` |
@@ -207,6 +207,18 @@ Brokerの業務入口をAPIMのサブネットに限定する。専用環境の�
 | 323 | `allow-mcr-egress`<br>`N-BROKER-MCR-EGRESS` | `subnet:broker` → `tag:MicrosoftContainerRegistry` | TCP／443 | [FLOW-ACA-MCR](network-communication-requirements.md#flow-aca-mcr) | ACA基盤のMCR依存。 | `subnet:broker` |
 | 324 | `allow-afd-first-party-egress`<br>`N-BROKER-AFD-FIRST-PARTY-EGRESS` | `subnet:broker` → `tag:AzureFrontDoor.FirstParty` | TCP／443 | [FLOW-ACA-PLATFORM-PACKAGES](network-communication-requirements.md#flow-aca-platform-packages) | ACA基盤配布に使うサービス依存。 | `subnet:broker` |
 | 4096 | `deny-any-egress`<br>`N-BROKER-DENY-ANY-EGRESS` | Any → Any | Any／Any | `POLICY-BROKER-OUT-DENY` | Portal用ACAと公開AppGWを含む未許可の送信を拒否。 | 固定literalのみ |
+
+### PII専用中継のACA（`pii`）
+
+対象のRESTとResponses WebSocketには同じ専用中継を使う。各経路の両端に[PII用NSGの規則](../../../infra/modules/network/nsg/pii-rules.json)を適用する。表の番号は送信側と受信側の優先度を示す。 [通信要件](network-communication-requirements.md) · [規則名と運用上の確認](../../operations/network-security-groups.md#pii-relay)
+
+| 通信 | 送信元 → 宛先 | 送信／受信 | 用途 |
+| --- | --- | --- | --- |
+| `FLOW-APIM-PII` | `subnet:apim` → `ip:pii` | 242／120 | APIMは内部VIPのTCP 443に接続する。ACA側はAPIMからの443とノードポート31443を受け付ける。 |
+| `FLOW-PII-FOUNDRY` | `subnet:pii` → `ips:piiLanguage`、`ips:piiCreative` | 120／242 | Languageの検査とモデル呼び出し。 |
+| `FLOW-PII-RECEIPTS` | `subnet:pii` → `ips:piiReceipts` | 121／243 | Cosmos DBの検査記録の照合と更新。 |
+| `FLOW-PII-PLATFORM` | `subnet:pii` → `ips:keyVault`、`ips:apimKeyVault` | 122／244 | 両Vaultの専用シークレットの参照。 |
+| `FLOW-PII-PLATFORM` | `subnet:pii` → `ips:registry` | 123／245 | 専用の取得用IDによるACRイメージ取得。 |
 
 ### 監査中継と索引Jobの専用ACA（`relay`、`index`）
 
@@ -272,6 +284,7 @@ Azure提供DNS、VM IMDS、DHCP、Agent host channel、ホスト時刻提供、l
 | [network-bindings.bicep](../../../infra/modules/network/network-bindings.bicep) | 割当IP・PE全IPを使う動的規則、監査Blobの4規則、終端Deny。 |
 | [portal-network.bicep](../../../infra/modules/network/portal-network.bicep)／[bindings](../../../infra/modules/network/portal-network-bindings.bicep) | ACR PE全IP、ACA VIP、ACAの終端拒否、AppGW→バックエンドのTLS検査規則。 |
 | [credential-broker-network.bicep](../../../infra/modules/network/credential-broker-network.bicep) | 共有SQL PE全IP、APIM→ACAと管理VM→SQL。 |
+| [pii-network.bicep](../../../infra/modules/network/pii-network.bicep) | APIMからPII専用中継の内部VIPへの許可と、PII専用中継から各PEへの許可 |
 | [fixed_nsg.py](../../../scripts/deployment/helpers/fixed_nsg.py) | 配備前に作成済みの規則を照合し、配備後に全規則と関連付けを検証。 |
 
 構築再開時は作成済みの現行規則と必要なアドレスだけを照合する。未知の規則や通信条件のずれを検知すると基盤のネットワーク配備に進む前に停止する。

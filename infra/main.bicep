@@ -487,7 +487,7 @@ module serviceBindings 'modules/services/service-bindings.bicep' = if (deployCor
   scope: svcGroup
   params: {
     names: serviceNames
-    principalIds: union(services!.outputs.principalIds, { piiBroker: credentialRuntimeIdentity!.outputs.identity.principalId })
+    principalIds: services!.outputs.principalIds
     speechEnabled: servicesConfig.?speechEnabled ?? false
     grantApimFoundryModelsAccess: servicesConfig.?grantApimFoundryModelsAccess ?? false
   }
@@ -775,8 +775,6 @@ module piiReceipts 'modules/services/pii-receipts.bicep' = if (deployCore) {
     stem: stem
     location: location
     tags: moduleTags.svc
-    runtimePrincipalId: credentialRuntimeIdentity!.outputs.identity.principalId
-    languageAccountName: serviceNames.foundryLanguage
     existingAccount: configuration.?existingReceiptAccount ?? false
   }
   dependsOn: [services]
@@ -808,8 +806,6 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
     apimPrefix: network!.outputs.subnetPrefixes.apim
     apimNsgName: network!.outputs.nsgNames.apim
     brokerPrivateIp: brokerEnvironment!.outputs.platform.privateIp
-    piiReceiptPrivateIps: piiEndpoint!.outputs.privateIps
-    languagePrivateIps: endpoints!.outputs.languagePrivateIps
     firewallPolicyName: network!.outputs.firewallPolicyName
     portalNsgName: network!.outputs.nsgNames.portal
     brokerNsgName: network!.outputs.nsgNames.broker
@@ -909,7 +905,6 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 
 output ingressMonitoringPlan object = deployCore ? {
-  piiRelayEnabled: gatewayConfig.?piiRelayEnabled ?? false
   health: {
     piiAvailable: piiEnabled
     services: services!.outputs.serviceResourceIds
@@ -1161,7 +1156,6 @@ output piiPlatform object = deployCore && piiEnabled ? piiEnvironment!.outputs.p
 
 // Gateway配備が参照する共通基盤の公開メタデータ。アプリ固有リソースや秘密値は含めません。
 output gatewayFoundation object = deployCore ? {
-  piiMasking: piiReceipts!.outputs.settings
   resourceGroup: svcGroup.name
   identityResourceGroup: idGroup.name
   apimName: serviceNames.apim

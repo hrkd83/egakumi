@@ -7,8 +7,8 @@
 | `apps` 配下の資材 | Gateway個別配備での役割 |
 | --- | --- |
 | [api-gateway](../../apps/api-gateway/README.md) | 統合配備のBicep、Credential Manager設定、API定義、APIMポリシー、Gateway入口のWAF設定 |
-| [credential-broker](../../apps/credential-broker/README.md) | Broker本体、credentials DB、SQL初期化、定期照合ジョブ、モデル入力のPII検査記録照合 |
-| [pii-relay](../../apps/pii-relay/README.md) | 採用時に APIM の後段で REST と Responses WebSocket の入力を検査し、Foundry へ転送 |
+| [credential-broker](../../apps/credential-broker/README.md) | Broker本体、credentials DB、SQL初期化、定期照合ジョブ、Codex 向けモデル一覧 |
+| [pii-relay](../../apps/pii-relay/README.md) | APIM の後段で対象 REST と Responses WebSocket の入力を処理し、Foundry へ転送 |
 
 対応表をAzure SQLで管理し、同じ本人には同じCM接続を再利用する。クライアントは論理名`graph-delegated`を指定し、基盤が設定されたプールから割当先を選ぶ。共通configの初期`pool.count=12`・`pool.capacity=8000`を使い、内部の物理名`graph-delegated-a`〜`graph-delegated-l`を保持する。UPNは表示と初期命名に使い、本人確認にはEntraのテナントID・オブジェクトIDを使う。
 
@@ -38,7 +38,7 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
-入力マスキングの検査記録を再利用するには、第05章で作成・更新した Cosmos DB、Private Endpoint、Broker 用のアクセス権が必要になる。Gateway 配備は Broker を先に更新し、続いて APIM のポリシーを登録する。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
+標準構成では、第05章で作成した専用サブネットと内部環境、Cosmos DB、Private Endpoint を確認する。専用中継の実行 ID に検査記録の読み書きと Azure Language の検査権限が必要になる。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
 
 APIM に修正を先行適用した場合も、今回の資材と Azure 上の定義を直接照合する。既に一致する定義は維持する。通常の配備では、前回の API 公開記録を復元する必要はない。
 
@@ -56,10 +56,11 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`�
 
 | 状況 | この章での実行順序 |
 | --- | --- |
-| 新規構築で PII 専用中継を使う | 業務 API が未公開で、Responses など対象操作を公開する場合は、先に [手順 6-1](#6-1-鍵専用アプリapim-の接続先を順に用意する) を実行する。`gateway.piiRelayEnabled=true` に変更してここに戻り、Gateway を **1 回** 配備する。手順 5 の後、手順 6-2 の REST 試験へ進む |
-| 公開済みの従来経路へ初めて PII 専用中継を導入する | `gateway.piiRelayEnabled=false` で手順 4・5 を実行し、共通認証と両経路に対応する画像生成操作を先に反映する。手順 6-1 で専用中継を用意し、手順 6-2 で設定を有効にしてもう一度 Gateway を配備する |
-| 専用中継を導入済み | 有効な設定を維持して更新する。中断した場合は[再開条件](../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)を確認し、必要な工程から進める |
-| 従来の HTTP/SSE 経路を継続する | 両設定を無効のまま手順 4・5 を実行し、第16章へ進む |
+| 新規構築で Responses、Chat Completions、対象の画像生成を公開する | 先に [手順 6-1](#6-1-鍵専用アプリapim-の接続先を順に用意する) で専用中継を準備する。ここに戻り、Gateway を 1 回配備する。手順 5 の後に手順 6-2 の REST 試験へ進む |
+| 対象操作が専用中継を利用中 | 専用中継のアプリを更新する場合は先に手順 6-1 の該当工程を実行する。Gateway の更新は手順 4・5 の後、手順 6-2 で確認する。[中断後の再開条件](../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)も参照する |
+| 対象操作がない構成 | 手順 4・5 の後に第16章へ進む |
+
+**既存環境では、反映前に公開済みの対象操作と親 API のポリシーを照合する。** 専用中継への移行が済んでいない場合は通常更新を中止する。特に画像生成で操作側の固定 URI が親 API の選んだ内部 URI を上書きすると、転送先とパスが一致しない。対象リビジョンと公開範囲を確認し、専用中継への移行を別途計画する。更新が終わったら [Broker に残る入力検査用権限と通信規則](../operations/deployment.md#移行後に-broker-の入力検査用権限と通信規則を整理する)を照合する。
 
 ```bash
 python3 scripts/deployment/deploy_gateway.py \
@@ -84,7 +85,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 2. 専用サブネットに一時LinuxビルドVMを作成し、対象リポジトリにだけ書き込めるIDで非公開ACRに登録する。実際のdigestを取得し、そのVMと一時権限を回収する。 [ACRのABACリポジトリ権限](https://learn.microsoft.com/azure/container-registry/container-registry-rbac-abac-repository-permissions)
 3. 基盤のDBとマネージドIDを参照し、第12章で準備したCMプロバイダーへ必要なアクセスを設定する。認証窓口の専用鍵とSQL初期化ジョブも配備する。
 4. DBA本人の接続で、専用スキーマIDの一時ユーザーと `db_owner` を `credentials` DB内に作成する。同じdigestのSQL初期化Jobがスキーマとプール台帳を準備し、実行用ID・照合用IDに必要なオブジェクト権限を設定する。初回はスキーマ版4まで適用し、再試行では適用済みのスキーマと既存データを引き継ぐ。
-5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Startup probe は `/health/pii-masking-v2` で Cosmos DB のコンテナーメタデータを取得し、パーティションキー `/pk` を照合する。Responses の PII マスキングを公開する前に、配備処理が Container App のテンプレートと稼働中の正常なリビジョンの両方で v2 の起動プローブを確認する。Readiness と Liveness は `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
+5. Jobの成功・失敗どちらでも、移行用ユーザーを回収する。SQL初期化と回収を確認してからContainer App、定期照合ジョブ、APIMの名前付きの値とバックエンドを配備し、認証窓口の正常起動を確認する。Broker のヘルスプローブは `/health/gateway-caller-v1` で SQL 版4とユーザー主体用の列を検査する。初期化または回収に失敗した場合はアプリ更新とAPI登録を停止する。
 6. API・バックエンド・ポリシー、OAuth用の購読不要製品 `core-entra-model-users` と購読必須製品 `Released APIs` を反映する。利用者向けの購読キーは発行しない。必要な診断ログと初期サンプルの整理も行う。
 
 **APIM への反映範囲を確認する**
@@ -143,15 +144,15 @@ API登録は手順4に含まれるため、別の登録コマンドは不要。�
 
 <a id="pii-relay"></a>
 
-## 6. PII 専用中継を配備し、Responses WebSocket を開通する（任意）
+## 6. PII 専用中継を配備し、必要に応じて Responses WebSocket を開通する
 
-新規構築では [手順 4](#4-gatewayを配備する) の前に手順 6-1 だけを実行する。既存環境への初回導入では手順 5 の後に手順 6-1 から進める。いずれも WebSocket を開通する前に、REST で専用中継の検査と転送を確認する。
+対象操作の初回公開では [手順 4](#4-gatewayを配備する) の前に手順 6-1 を実行する。HTTP/SSE だけを使う場合も専用中継が必要になる。WebSocket は REST の転送と検査を確認した後で開通する。
 
 [第04章の設定](04-params.md#responses-websocket-preparation)と[第05章の基盤](05-build-infra.md)を照合する。専用サブネット、内部環境、非公開 ACR、Key Vault、検査記録用の Cosmos DB が必要になる。Responses WebSocket を採用した場合は `gateway.responsesWebSocketEnabled=true` のまま進める。初回の基盤配備で監査中継の転送準備が済んでいれば、開通時に `azd up` を再実行する必要はない。
 
 ### 6-1. 鍵、専用アプリ、APIM の接続先を順に用意する
 
-初回の鍵の準備から `rest` まで `gateway.piiRelayEnabled=false` を維持する。[個別配備コマンド](../../scripts/deployment/deploy_pii_relay.py)を手順 4 と同じ環境で使う。各段階で最初に `--execute` なしの計画を実行し、Azure から読み取った依存先を確認する。その段階の反映には同じコマンドに `--execute` を付ける。次の例は初期鍵の準備を示す。
+[個別配備コマンド](../../scripts/deployment/deploy_pii_relay.py)を手順 4 と同じ環境で使う。各段階で最初に `--execute` なしの計画を実行し、Azure から読み取った依存先を確認する。その段階の反映には同じコマンドに `--execute` を付ける。次の例は初期鍵の準備を示す。
 
 ```powershell
 python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage keys
@@ -167,17 +168,17 @@ python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FI
 2. **`--stage app`** に替えて計画と反映を行う。専用 ACA のイメージ、実行・取得 ID、アクセス権、稼働中のリビジョンを確認する。`GET /healthz` は起動の確認に使う。推論先や検査先との通信は手順 6-2 で確認する。
 3. **`--stage rest`** で APIM から専用 ACA への内部バックエンドと入口鍵の参照を準備する。参照の成功と TLS 検証を確認する。ここでは公開済みの HTTP API の転送先は切り替わらない。
 
-新規構築の場合はここで `gateway.piiRelayEnabled=true` に変更し、[手順 4](#4-gatewayを配備する) と手順 5 を実行してから手順 6-2 へ進む。既存環境への初回導入ではそのまま手順 6-2 へ進む。
+初回はここで [手順 4](#4-gatewayを配備する) に戻り、Gateway の計画と反映、手順 5 の本人接続試験を終えてから手順 6-2 へ進む。
 
 ### 6-2. REST の転送先と動作を確認する
 
-**既存環境への初回導入時のみ**、画像生成を公開済みなら各生成操作の `inbound` で `<base />` の後に `<choose>` があり、`gatewayPiiRelaySelected` がない場合だけ従来の URI に書き換えることを確認する。親 API が専用中継を選んだときに操作側で URI を上書きしないための条件となる。同じ `params.local.json` の `gateway.piiRelayEnabled` を `true` に変更し、[手順 4 の計画と反映](#4-gatewayを配備する)を再実行する。Gateway は API ごとにバックエンドと URI を一緒に切り替える。
+対象操作の APIM バックエンドが専用中継を指し、操作ごとの内部 URI が `/internal/pii/` に操作 ID を付けたパスであることを確認する。画像生成では操作側でその URI を上書きしていないことも確認する。
 
-公開した Responses、Chat Completions、画像生成に合成入力を送り、マスキングの適用、許可された省略、検査失敗時の送信停止を確認する。SSE はイベントが逐次届くことを確認する。画像編集と音声の転送先も照合する。HTTP/SSE だけを利用する場合は[第16章](16-deploy-portal.md)へ進む。
+公開した Responses、Chat Completions、画像生成に合成入力を送り、マスキングの適用、`X-PII-Masking: false` でも同じ中継を通った上でマスキングを省略すること、検査失敗時の送信停止を確認する。SSE はイベントが逐次届くことを確認する。画像編集と音声の転送先も照合する。HTTP/SSE だけを利用する場合は[第16章](16-deploy-portal.md)へ進む。
 
 ### 6-3. Responses WebSocket を開通して試験する
 
-`gateway.responsesWebSocketEnabled` と `gateway.piiRelayEnabled` が両方とも `true` で、Responses の HTTP API が利用できることを確認する。APIM は WebSocket の接続後に各推論のトークン数を制限できないため、社員向けに明示的なトークン上限を設定している場合は HTTP/SSE を維持する。
+`gateway.responsesWebSocketEnabled=true` で、Responses の HTTP API が専用中継経由で利用できることを確認する。APIM は WebSocket の接続後に各推論のトークン数を制限できないため、社員向けに明示的なトークン上限を設定している場合は HTTP/SSE を維持する。
 
 次のコマンドで計画を確認し、REST 試験に合格したら `--execute` で反映する。初回は APIM の接続先を閉じたまま、監査中継の稼働版、専用 API、`onHandshake`、Product の所属と PII 専用 ACA を照合し、最後に接続先を切り替える。開通済みなら照合のみ行う。
 
@@ -196,6 +197,7 @@ python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FI
 - 既存の公開入口 `GET /models/openai/v1/responses` で WebSocket に接続し、HTTP 101 と最初の推論応答を確認する。無効な認証では接続できないことも確認する。
 - `store=false` で同一接続の直前の応答 ID を `previous_response_id` に指定し、追加質問とツール結果が検査されることを確認する。接続を切り、古い ID が参照できない場合は、クライアントが旧 ID なしで再送した文脈にも検査が適用されることを確認する。
 - 割り込み後に同じ ID で正常完了が明示された場合は、その ID で差分送信を続けられることを確認する。再接続後は文脈を再送した次の要求から、新しい接続の直前 ID で差分送信に戻ることを確認する。
+- [合成画像による再送試験](../testing/model-gateway-tests.md#responses-の入力画像と再送)では、通常画像が累計 50 枚に達した後、差分に 1 枚追加する。中継の終了ログで `detail=image_history_refresh` を確認し、文脈全体の再送後に新しい応答 ID で差分送信を再開できることを確認する。
 - 監査記録を接続 ID と推論ごとの監査 ID で照合する。入力、応答、イベントの順序と欠落を確認し、音声 WebSocket の本文が含まれないことも確認する。[通信経路と受入条件](../reference/architecture/responses-websocket-and-pii.md)
 - 独立した試験接続で応答終端前に切断し、`responses_ws_interrupted` と方向別の採取状態を確認する。通信中断だけで `audit_loss` が発生しないこと、通常完了後の切断を中断に数えないことを[監査原本と照合する](../operations/gateway-audit-investigation.md#responses-websocket-の判定)。キュー飽和と中断が併発した場合の通知はローカルの合成試験で確認する。
 

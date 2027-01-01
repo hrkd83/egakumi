@@ -85,6 +85,11 @@ class WebSocketPublicationTests(unittest.TestCase):
                         self.assertEqual(root.find('./inbound/set-query-parameter[@name="' + key + '"]/value').text, expected)
                     self.assertIsNotNone(root.find("./backend/forward-request"))
                     self.assertIsNotNone(root.find('./inbound/include-fragment[@fragment-id="core-gateway-telemetry"]'))
+                elif any("piiMasking" in operation for operation in api["operations"]):
+                    self.assertEqual(selection, [])
+                    routing = root.find("./inbound/choose/when/set-backend-service[@backend-id='core-pii-relay']/../..")
+                    self.assertIn('controls["piiMaskingOperations"]?[context.Operation.Id]', routing.find("when").get("condition"))
+                    self.assertEqual(routing.find("otherwise/set-backend-service").get("backend-id"), api["name"] + "-backend")
                 elif any("backendOverride" in operation for operation in api["operations"]):
                     self.assertEqual(selection, [])
                     branches = root.findall('./inbound//when/set-backend-service')

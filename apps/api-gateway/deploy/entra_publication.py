@@ -23,7 +23,7 @@ from deployment.helpers.apim_authentication import (
     ENTRA_OPEN_PRODUCT_ID, ENTRA_NAMED_VALUES, is_closed_initial_policy, is_default_initial_policy,
     validate_entra_named_values, validate_entra_named_value,
 )
-from deployment.helpers.apim_audit import AUDIT_FRAGMENT_FILES, render_audit_policy
+from deployment.helpers.apim_audit import AUDIT_FRAGMENT_FILES
 from deployment.helpers.apim_api_settings import (
     API_SETTINGS_ID, API_SETTINGS_SOURCE_VARIABLE, validate_api_settings_inheritance, validate_api_settings_scope,
     _source_settings,
@@ -370,9 +370,8 @@ def _image_limit_rest_signature(value):
     return digests, _structure(root)
 
 
-def _image_limit_sites(manifest, *, require_supported=False):
+def _image_limit_sites(manifest):
     fragment = manifest.apim_id + _IMAGE_LIMIT_FRAGMENT
-    responses_present = False
     for api_id, names in manifest.operations.items():
         if manifest.api_properties.get(api_id, {}).get("type") != "http":
             continue
@@ -389,62 +388,12 @@ def _image_limit_sites(manifest, *, require_supported=False):
                 isinstance(constraints.get(name), dict) and constraints[name].get("kind") == "statelessResponses"
                 for name in names):
             continue
-        responses_present = True
         digests, remainder = _image_limit_rest_signature(value)
         if digests == _IMAGE_LIMIT_REST_DIGESTS[0]:
             yield policy, remainder
-        elif require_supported and digests != _IMAGE_LIMIT_REST_DIGESTS[1]:
-            raise ValueError("The Responses API does not match a supported image limit patch version")
-    if not require_supported or responses_present:
-        value = manifest.policies.get(fragment)
-        digest = _policy_digest(_xml(value, fragment=True)) if value is not None else None
-        if digest == _IMAGE_LIMIT_FRAGMENT_DIGESTS[0]:
-            yield fragment, None
-        elif require_supported and digest != _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]:
-            raise ValueError("The target validation fragment does not match a supported image limit patch version")
-
-
-def responses_image_limit_patch_candidates(manifest):
-    """Render the narrowly scoped live patch from protected source, without Azure reads."""
-    directory = REPOSITORY / "apps/api-gateway/policies"
-    sites = dict(_image_limit_sites(manifest, require_supported=True))
-    candidates = {}
-    fragment = manifest.apim_id + _IMAGE_LIMIT_FRAGMENT
-    if fragment in sites:
-        filename = "fragments/request/core-api-target-validation/core-api-target-validation.xml"
-        value = render_audit_policy((directory / filename).read_text(encoding="utf-8"))
-        # 旧画像上限パッチだけ、公開時の XML 属性に含まれていた C# の説明 1 行を戻す。
-        # 通常の生成元には加えず、復元後も当時のフラグメント全体の固定値で照合する。
-        preceding = "/* この部品ではモデル値を使いません。型確認だけの本文読取りを省き、提供元へ渡します。 */\n"
-        following = "          return accepted;"
-        explanation = "          /* モデル別設定とaliasの選択が必要な場合は、先行処理が必要な確認を行います。 */\n"
-        value = value.replace(preceding + following, preceding + explanation + following, 1)
-        if _policy_digest(_xml(value, fragment=True)) != _IMAGE_LIMIT_FRAGMENT_DIGESTS[1]:
-            raise ValueError("The current target validation template differs from the pinned image limit patch")
-        candidates[fragment] = value
-        del sites[fragment]
-    if not sites:
-        return candidates
-    rest = render_audit_policy((directory / "api-templates/rest/rest.xml").read_text(encoding="utf-8"))
-    if _image_limit_rest_signature(rest)[0] != _IMAGE_LIMIT_REST_DIGESTS[1]:
-        raise ValueError("The REST template does not contain the pinned image limit branches")
-
-    def with_comments(value):
-        return ET.fromstring(value, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True)))
-
-    replacements = _image_limit_rest_branches(with_comments(rest))
-    for policy, remainder in sites.items():
-        root = with_comments(manifest.policies[policy])
-        inbound = root.find("inbound")
-        for old, new in zip(_image_limit_rest_branches(root), replacements):
-            replacement = copy.deepcopy(new)
-            replacement.tail = old.tail
-            inbound[list(inbound).index(old)] = replacement
-        value = ET.tostring(root, encoding="unicode")
-        if _image_limit_rest_signature(value) != (_IMAGE_LIMIT_REST_DIGESTS[1], remainder):
-            raise ValueError("The image limit patch changed unrelated protected REST source")
-        candidates[policy] = value
-    return candidates
+    value = manifest.policies.get(fragment)
+    if value is not None and _policy_digest(_xml(value, fragment=True)) == _IMAGE_LIMIT_FRAGMENT_DIGESTS[0]:
+        yield fragment, None
 
 
 def verified_responses_image_limit_manifest(manifest, transport):

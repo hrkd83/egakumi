@@ -15,7 +15,11 @@ from .session import serve
 
 
 def failure(status, code):
-    return JSONResponse({"error": {"code": code}}, status_code=status, headers={"Cache-Control": "no-store"})
+    error = {"code": code}
+    if code == "RESPONSES_IMAGE_LIMIT_EXCEEDED":
+        error.update(type="invalid_request_error", param="input",
+                     message="More than 50 input images must be retained. Split the images across separate requests.")
+    return JSONResponse({"error": error}, status_code=status, headers={"Cache-Control": "no-store"})
 
 
 async def read_body(request, limit, runtime):

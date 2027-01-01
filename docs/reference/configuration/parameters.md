@@ -27,7 +27,7 @@
 | `network.subnetPrefixes.acme` | VNet内IPv4 CIDR | 証明書Job専用ACA |
 | `network.subnetPrefixes.inspection` | 任意。VNet内IPv4 CIDR、/27以上 | Firewall CA専用ACA。省略時はVNetの空き範囲から/27を自動割り当て |
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
-| `network.subnetPrefixes.pii` | 任意。VNet内IPv4 CIDR、`/26` 固定 | PII専用の内部ACA環境。指定すると基盤を準備し、省略すると作成しない |
+| `network.subnetPrefixes.pii` | 標準構成で必須。VNet 内の未使用の IPv4 CIDR、`/26` 固定 | 入力マスキング対象の操作を公開する前に、PII 専用の内部 ACA 環境を用意する |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
 | `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
@@ -38,7 +38,6 @@
 | `gateway.authentication.credentialLogin.identity.clientId` | egakumi-credentialの非ゼロClient ID。基盤構築後に設定 | 独立した接続窓口アプリ |
 | `credentialProviders.graphDelegated.clientId` | egakumi-graphの非ゼロClient ID。基盤構築後に設定 | APIM Credential ManagerのGraph委任接続用アプリ |
 | `gateway.publicHostName` | `gateway.example.com`の架空例 | Gateway公開DNS名 |
-| `gateway.piiRelayEnabled` | 既定は `false` | 対象RESTをPII専用ACA経由に切り替える。専用サブネットと稼働中のアプリが必要 |
 | `gateway.responsesWebSocketEnabled` | 既定は `false` | 監査中継で Responses WebSocket の転送を準備する。`pii` と `relay` の両サブネットが必要。実際の開通は第15章で行う |
 | `management.adminUsername` | Windowsの初期ローカルアカウント名 | 初回設定時に無効化する管理者 |
 | `management.accessMode` | 標準は `bastion`、企業の既存経路は `private` | 標準経路では Azure ポータルから Bastion Basic 経由で管理 VM へ接続 |
@@ -151,9 +150,9 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 
 3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CA、Linuxビルド、PII専用中継に使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
 
-PII 専用中継を使う場合は未使用の専用 `/26` を指定します。Responses WebSocket も使う場合は、初回の `azd up` で `gateway.responsesWebSocketEnabled=true`、`gateway.piiRelayEnabled=false` にして監査中継の転送を準備します。
+Responses、Chat Completions、対象の画像生成を公開する場合は、PII 専用中継用に未使用の `/26` を指定します。Responses WebSocket も使う場合は、初回の `azd up` で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。
 
-新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵・専用 ACA・APIM の REST 接続を準備し、`gateway.piiRelayEnabled=true` にして Gateway を初回配備します。業務 API を公開済みの環境に初めて導入する場合は、準備の前に従来経路のまま Gateway を更新します。WebSocket は REST の動作を確認し、両設定を有効にしてから開通します。[設計と受入条件](../architecture/responses-websocket-and-pii.md)
+新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、専用 ACA、APIM の REST 接続を順に準備してから Gateway を初回配備します。WebSocket は REST の動作を確認してから開通します。[設計と受入条件](../architecture/responses-websocket-and-pii.md)
 
 - App Gateway v2は推奨の `/24` を確保します。自動スケール上限を変更するときは、`capacity.applicationGateway.maxInstances` 分のIPとAzure予約分5個を見積もります。Private Endpoint用の `/24` には251 IPを割り当て可能です。 [App Gatewayのサブネット要件](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure#size-of-the-subnet) · [ACRのPrivate Endpoint](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-private-endpoints)
 - Azure Firewallの `/26` は必須の最小サイズです。APIM Classicの `/26` は公開例の `prod` のPremium 12ユニット・`stg` のPremium 1ユニット・`dev` のDeveloper 1ユニットを収容します。Internalモードでは、Azure予約5個と内部VIP 1個に加え、Premiumは1ユニットあたり2個、Developerは1個のプライベートIPを使います。管理VMの `/26` は、現在のVM 1台に対して余裕を持たせています。 [Firewallのサブネット要件](https://learn.microsoft.com/en-us/azure/networking/design-guide/azure-firewall#subnet-requirements) · [APIMのサブネット要件](https://learn.microsoft.com/en-us/azure/api-management/virtual-network-injection-resources#subnet-size)

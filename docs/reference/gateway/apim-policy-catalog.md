@@ -14,7 +14,7 @@ Graphと文書解析を含む標準19 API、生成MCP、CM補助APIの登録資�
 
 Bearer認可は全業務API、生成MCP、保護されたCM共通APIを対象にする。認証用テナント、API audience、v2トークン、委任スコープ`Gateway.Invoke`を検証し、クライアントアプリIDによる許可リストは設けない。CMのブラウザー用サインイン開始・コールバックは、取引stateやCookieを照合する補助経路として別に扱う。
 
-API登録処理は、APIの配備成功を確認してから共通ポリシーを適用し、読み直して照合する。`azd up`で共通基盤を準備し、第14章でFoundryモデルを個別配備する。Entra登録とモデル配備を確認してから、Gateway個別配備でCM provider・認証窓口・名前付きの値・APIを設定する。続いてPortalを個別配備する。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md)
+API登録処理は、APIの配備成功を確認してから共通ポリシーを適用し、読み直して照合する。`azd up`で共通基盤を準備し、第14章でFoundryモデルを個別配備する。Entra 登録とモデル配備を確認し、[PII 専用中継のアプリと APIM の接続](../../setup/15-deploy-gateway.md#pii-relay)を準備する。続く Gateway 個別配備でCM provider・認証窓口・名前付きの値・APIを設定する。続いてPortalを個別配備する。 [Foundryモデルの個別配備](../../setup/14-deploy-foundry.md)
 
 ## 監査と診断
 
@@ -133,9 +133,9 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 
 ### 生成AIの入力に対するPIIマスキング
 
-以下の APIM と Broker の分担は既定の REST 経路に適用する。`gateway.piiRelayEnabled=true` で切替後は、APIM が認証・認可と検査方針を確定し、後段の [PII 専用 ACA](../../../apps/pii-relay/README.md) が抽出・検査・置換と Foundry への転送を行う。検査を明示的に省略した対象操作も専用 ACA を通る。Responses WebSocket では [接続時のポリシー](../../../apps/api-gateway/responses-internal/handshake.xml)で方針を固定し、ウォームアップと追加入力を含めて受信ごとにその方針を適用する。
+APIM が認証・認可と操作の `piiMasking` 設定に従って検査方針を決める。対象操作は `X-PII-Masking: false` でも [PII 専用 ACA](../../../apps/pii-relay/README.md) を通る。専用 ACA は検査が有効な場合にテキストを抽出し、検出範囲をマスクしてから Foundry へ転送する。Responses WebSocket では [接続時のポリシー](../../../apps/api-gateway/responses-internal/handshake.xml)で方針を固定し、ウォームアップと追加入力を含めて受信ごとにその方針を適用する。
 
-標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2-flex/generations`、`/models/blackforestlabs/v1/flux-2-pro/generations` が対象。APIM が操作の `piiMasking` に従って入力のテキストを抽出し、内部の Broker がマスクすべき文字位置を返す。APIM は今回の入力にその位置を適用してから、モデルに転送する。画像生成では `prompt` と、共通項目の `client_metadata` 直下にある文字列が対象。FLUX の編集操作では `prompt` も参照画像もマスクされない。Foundry の生成と編集は同じ転送先を使うため、ゲートウェイの操作名だけでは参照画像の有無を判定できない。
+標準APIでは、POST `/models/openai/v1/chat/completions`、`/models/openai/v1/responses`、`/models/openai-images/v1/generations`、`/models/blackforestlabs/v1/flux-2-flex/generations`、`/models/blackforestlabs/v1/flux-2-pro/generations` が対象。画像生成では `prompt` と、共通項目の `client_metadata` 直下にある文字列が対象。FLUX の編集操作では `prompt` も参照画像もマスクされない。Foundry の生成と編集は同じ転送先を使うため、ゲートウェイの操作名だけでは参照画像の有無を判定できない。
 
 | `X-PII-Masking` | 対象操作の動作 |
 | --- | --- |
@@ -143,17 +143,17 @@ Portalは通常HTTP／SSEに独自の総処理時間枠を設けない。Node HT
 | `false` | 通常の認証・認可を通過した後、モデル入力と Web 検索の双方でマスキングを省略する。PII 用の検査記録も作らない。購読キーと Entra Bearer のどちらでも指定できる。 |
 | 空、不正値、複数値 | 400を返す。 |
 
-推論入力では、Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使う。Broker は応答の `category` と `type` からマスク範囲を決める。公式の195カテゴリのうち17カテゴリと、`PersonType`、`Quantity`、`DateTime` を保持する。`Numeric` は `type` が `Age`、`Quantity`、`Number` の場合だけ保持する。保持範囲とマスク範囲が重なる箇所はマスクする。 [推論時の検出条件とマスキング一覧](pii-masking-categories.md)
+推論入力では、Azure Language Text PII の API 版とモデル版に `2026-05-01` を指定し、既定の検出条件を使う。PII 専用中継は応答の `category` と `type` からマスク範囲を決める。公式の195カテゴリのうち17カテゴリと、`PersonType`、`Quantity`、`DateTime` を保持する。`Numeric` は `type` が `Age`、`Quantity`、`Number` の場合だけ保持する。保持範囲とマスク範囲が重なる箇所はマスクする。 [推論時の検出条件とマスキング一覧](pii-masking-categories.md)
 
 `X-PII-Masking: true` でも、保持対象と判定された人名、生年月日、年齢、IP アドレスなどがそのままモデルに渡る場合がある。変更後の保持条件での実環境の受入試験は未実施。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の検出設定を使う。
 
 マスキングモードでは、JSON から会話本文、指示、ツール結果や引数、定義の説明など既知のテキスト欄を抽出して検査する。抽出対象外のプロトコル項目や拡張項目、画像・ファイル・音声の項目はPIIマスキングの対象外とする。Codex の `agent_message` 内では `input_text` のテキストを検査し、`encrypted_content` は復号せず値を保持する。暗号化された値の平文はこの Gateway の検査範囲外となる。
 
-Responses の HTTP 本文には通常の操作・モデルの受付上限を適用する。標準の操作定義は 500 MiB。PII 検査は受信した要求から対象テキストを抽出し、全断片を Broker で最大 64 件ずつ処理する。要求全体に PII 固有のバイト数や断片数の上限は設けない。提供元ではモデルのコンテキスト長や画像などの入力条件も適用される。Chat Completions と画像生成では、PII 検査対象の HTTP 本文が UTF-8 で 4 MiB、または断片数が 4,096 件を超えると 413 を返す。
+Responses の HTTP 本文には通常の操作・モデルの受付上限を適用する。標準の操作定義は 500 MiB。PII 検査は受信した要求から対象テキストを抽出し、専用中継で最大 64 件ずつ処理する。要求全体に PII 固有のバイト数や断片数の上限は設けない。提供元ではモデルのコンテキスト長や画像などの入力条件も適用される。Chat Completions と画像生成では、PII 検査対象の HTTP 本文が UTF-8 で 4 MiB、または断片数が 4,096 件を超えると 413 を返す。
 
 1断片は最大 4,800 UTF-16 単位で、長文は境界付近を重ねて分割する。かな・漢字を含む入力には日本語、それ以外には英語を指定する。JSON 以外のメディア型や圧縮された本文には 415 を返す。マスク後の関数引数を JSON として読めない場合も転送を止める。共通 REST ポリシーを使う対象外操作に `X-PII-Masking` を送ると 400 を返す。Gateway はこのヘッダーを除去して下流へ転送する。 [Azure Language の入力上限](https://learn.microsoft.com/azure/ai-services/language-service/concepts/data-limits)
 
-Broker は、APIM が検証した主体、検査ルールの版、言語、断片の正確な本文から鍵付きハッシュを計算する。Entra Bearer は利用者単位、購読キーは購読単位で照合する。メモリまたは Cosmos DB に同じ条件の検査記録があれば、検出ゼロ件を含めて再利用する。本文を編集した断片やルール更新後の断片は改めて Azure Language Text PII に送る。Chat Completions と画像生成は、重複と検査済みの断片を除いて、1要求で最大 1,024 断片を新規検査する。Responses は全バッチで検査期限を共有し、全件を確認してからモデルに転送する。Codex のスレッド ID やメッセージ ID は不要。 [Broker の検査記録](../../../apps/credential-broker/README.md#piiの検査記録)
+専用中継は、APIM が検証した主体、検査ルールの版、言語、断片の正確な本文から鍵付きハッシュを計算する。Entra Bearer は利用者単位、購読キーは購読単位で照合する。メモリまたは Cosmos DB に同じ条件の検査記録があれば、検出ゼロ件を含めて再利用する。本文を編集した断片やルール更新後の断片は改めて Azure Language Text PII に送る。Chat Completions と画像生成は、重複と検査済みの断片を除いて、1要求で最大 1,024 断片を新規検査する。Responses は全バッチで検査期限を共有し、全件を確認してからモデルに転送する。Codex のスレッド ID やメッセージ ID は不要。 [専用中継の検査記録](../../../apps/pii-relay/README.md#pii-の検査記録)
 
 Cosmos DB の読取り失敗や記録の破損時は、新規検査の上限内で Language に照会する。DB への保存だけが失敗した場合は、検査済みの結果でその要求を処理する。必要な全断片の検査を完了できない場合は、モデルへ本文を送る前にエラーを返す。
 
@@ -171,9 +171,17 @@ Azure Languageでの検出には原文を送り、`loggingOptOut=true` でサポ
 
 ### Responsesの入力画像
 
-標準のFoundry向けResponsesでは、1要求に含まれる履歴と今回の入力を合わせて画像を数える。50枚以下ならすべての画像を転送する。50枚を超えた場合は、`function_call_output` と `custom_tool_call_output` の `output` 配列にある古い `input_image` から、超過した枚数だけを省略を示すテキストに置き換える。対象はその都度Foundryへ送る本文で、クライアントは元の履歴を保持できる。 [Foundryの画像入力要件](https://learn.microsoft.com/ja-jp/azure/foundry/openai/how-to/responses#image-input-requirements)
+[Foundry の画像入力要件](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#image-input-requirements)では 1 要求あたり 50 枚までとしている。[モデル別の制限](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits#quotas-and-limits-reference)では GPT-4o と GPT-4.1 に履歴を含む条件がある。Gateway では WebSocket の `previous_response_id` が参照する文脈も含めて 50 枚を上限とする。ID 参照分の合算は Gateway の設計上の判断である。
 
-メッセージの添付画像と、入力順で最後に画像を含むツール結果の全画像を保持する。`computer_call_output` の `computer_screenshot` は枚数と最新ツール結果の判定に含め、専用形式のまま保持する。ツール呼び出しと結果を結ぶ `call_id`、既存のテキスト、項目の順序も維持する。保持対象だけで50枚を超える場合は、HTTP 400（`RESPONSES_IMAGE_LIMIT_EXCEEDED`）で画像を分けて送るよう案内する。
+PII 専用中継は REST と WebSocket の両方で、マスキング設定にかかわらず、次の条件を適用する。
+
+- **50 枚以下**なら画像を省略しない。
+- **50 枚を超えた場合**は、入力順で最後に画像を含むメッセージまたはツール結果 1 件の画像をすべて残す。後続のテキストだけの項目はこの判定に影響しない。それ以前のメッセージの `content` と、`function_call_output`・`custom_tool_call_output` の `output` にあるすべての `input_image` は、省略したことを示すテキストに置き換える。元のテキスト、項目の順序、`call_id` は維持する。例えば、添付画像 49 枚の後に通常のツール結果で 2 枚届けば、その結果の 2 枚を転送する。
+- **専用形式の画像**は例外として保持する。`computer_call_output` の `computer_screenshot` は枚数と最後の画像付き項目の判定に含め、古いものも置き換えない。
+
+WebSocket では直前の応答 ID とともに、実際に転送した文脈の画像枚数を引き継ぐ。新しい `response.create` の差分と合算して上限を超え、参照先の画像を省略する必要がある場合は、上流に転送する前に `previous_response_not_found` を返す。クライアントは再接続し、旧 ID を付けずに必要な文脈全体を再送する。中継は再送された本文にも同じ条件を適用し、次の差分からは新しい応答 ID に対応する枚数を使う。
+
+最後の画像付き項目と保護対象だけで上限を超える場合や、生成中の `response.inject` を合算すると既送の画像を取り除く必要がある場合、該当の入力を転送せず `RESPONSES_IMAGE_LIMIT_EXCEEDED` を返す。REST は HTTP 400、WebSocket は `status=400` のエラーイベントとなる。
 
 Chat Completionsの標準の `tool` メッセージはテキストを返す。ユーザーメッセージに含まれる画像はそのまま転送する。 [OpenAIのChat Completionsツール結果の型](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/chat_completion_tool_message_param.py)
 

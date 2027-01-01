@@ -3,8 +3,6 @@ targetScope = 'resourceGroup'
 param stem string
 param location string
 param tags object
-param runtimePrincipalId string
-param languageAccountName string
 param existingAccount bool = false
 
 var databaseName = 'cosmos-${stem}-masking'
@@ -59,21 +57,6 @@ resource receiptRole 'Microsoft.DocumentDB/databaseAccounts/sqlRoleDefinitions@2
     }]
   }
 }
-resource receiptGrant 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
-  parent: account
-  name: guid(container.id, receiptRole.id, runtimePrincipalId)
-  properties: {
-    principalId: runtimePrincipalId
-    roleDefinitionId: receiptRole.id
-    scope: '${account!.id}/dbs/${database.name}/colls/${container.name}'
-  }
-}
-resource language 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = { name: languageAccountName }
 
+// コンテナーへの割り当ては PII 専用中継の実行 ID を作成してから行う。
 output id string = account!.id
-output settings object = {
-  cosmosEndpoint: account!.properties.documentEndpoint
-  database: database.name
-  container: container.name
-  languageEndpoint: 'https://${language.name}.cognitiveservices.azure.com'
-}

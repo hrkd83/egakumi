@@ -29,7 +29,7 @@ var settings = base64(format('websocket\n{0}\n{1}', string(metadata.audit), stri
 
 // APIM が改行を空白に変えても行コメントでコードが隠れないようにする。
 func xmlSource(source string) string => replace(replace(replace(replace(join(filter(split(replace(source, '\r\n', '\n'), '\n'), line => !startsWith(trim(line), '//')), '\n'), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;')
-var piiSource = loadTextContent('../policies/fragments/request/core-pii-masking/core-pii-masking.cs')
+var piiSource = loadTextContent('../policies/snippets/request/pii-relay/control.cs')
 var piiControl = first(split(last(split(piiSource, '// BEGIN control')), '// END control'))
 var piiXml = replace(loadTextContent('../policies/snippets/request/pii-relay/control.xml'), '__PII_RELAY_CONTROL_CSHARP__', xmlSource(piiControl))
 var retrySource = loadTextContent('../policies/snippets/quota/rate-limit-error/rate-limit-error.cs')

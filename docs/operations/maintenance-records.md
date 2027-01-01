@@ -21,7 +21,7 @@
 | --- | --- |
 | `params.local.json`、`state/latest.json` | 配備入力・基盤記録として必須。`params.local.json` は[構築用の送信元](construction-access.md#source-ips)を指定した場合も原本全体を保管します。運用時に復元しても一時許可は再開されません。標準設定とモデル一覧は対応する版の公開資材から読み込みます。 |
 | `state/foundry-deployment.json`、`state/gateway-deployment.json`、`state/portal-deployment.json` | 配備済みの記録が必要です。Portalは公開ヘルスの確認結果も照合します。 |
-| `state/credential-provider-federation.json`、PIIの各段階の配備記録、`state/portal-api-auth-key.json` | 各機能の利用設定に応じて必須です。Portalの鍵は世代と版付き参照だけを保管します。 |
+| `state/credential-provider-federation.json`、PIIの各段階の配備記録、`state/portal-api-auth-key.json` | 対象の機能に応じて必須です。PII 専用中継の対象操作を公開する場合は `app` と `rest` の配備記録を、Responses WebSocket も使う場合は `websocket` の記録も確認します。Portalの鍵は世代と版付き参照だけを保管します。 |
 | 公開DNS・入口の初期設定、証明書・本文監査・Broker・PII・Portalのビルド、監査Capture、GatewayのAPI公開と再開、管理クライアントの記録 | CLIが列挙したファイルが存在する場合に保管します。 |
 
 秘密入力、認証キャッシュ、`.azure/`、`generated/`、ロック、構築用の一時許可と終了記録、配備計画、`state/operations/` の詳細履歴、`evidence/` は含めません。秘密は承認済みの秘密保管先で管理し、受入・復旧に必要な個別記録は閲覧権限と保存期間を定めます。構築時の `state/construction-access.json` は構築PCに残ります。

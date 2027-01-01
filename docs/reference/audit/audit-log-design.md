@@ -45,7 +45,8 @@ Foundryの配置先を変更した場合は、対象用途の新しいリージ�
 | Foundryでホストするエージェント | Connected resourcesのApplication Insights接続を通して、サーバー側トレースのプロンプトとモデル入出力を採る。初期のモデル配備とは別に、エージェントを使う段階で有効化と着信を確認する |
 | Chat Completions・Responses・Claude Messagesなどの直接REST | APIMのメタデータとFoundryの推論診断。プロンプト・生成結果・SSEの本文は、対象形式を監査中継で別途採取する |
 | 埋め込み、画像／音声、Graph、PII、Document、MCP | 各サービスとAPIMが出す診断・要求メタデータ。対象のテキスト本文は監査中継で採取し、バイナリ実体は保存対象外とする |
-| WebSocket・WebRTC | 基盤は接続・制御操作の結果を記録する。セッション内の業務テキストや文字起こしは、必要に応じて呼び出し側で記録する |
+| Responses WebSocket | 監査中継で要求と応答の本文を複製し、[接続と推論単位で照合](gateway-payload-audit-design.md)する |
+| 音声の WebSocket・WebRTC | 基盤は接続・制御操作の結果を記録する。セッション内の業務テキストや文字起こしは、必要に応じて呼び出し側で記録する |
 
 基盤資材はFoundryプロジェクトのマネージドIDへ `Monitoring Metrics Publisher` を付与する。Application Insightsへの接続は、保護テーブルまたは専用ワークスペースで本文の閲覧権限を制限してから行う。合成プロンプトで `AppGenAIContent` への着信、通常の監視担当者からの閲覧拒否、他のテーブルに本文が複製されないことを確認する。生成AIの本文テーブルはワークスペースDCRで変換できないため、認証情報をエージェントの入力やツール引数へ渡さないようにする。 [本文監査の有効化手順](../../operations/foundry-agent-audit.md) · [AppGenAIContentの仕様](https://learn.microsoft.com/azure/azure-monitor/reference/tables/appgenaicontent)
 
@@ -93,5 +94,5 @@ Foundryの配置先を変更した場合は、対象用途の新しいリージ�
 
 1. **基盤の診断設定を完成させる。** 診断設定の中央定義と各リソースのBicepで上表の分類を追加する。Gateway・Portalで後から作る対象は各配備モジュールから設定し、構築の配備段階と診断の所有者を揃える。管理VMのゲストログはDCR、Foundryのエージェント本文監査は受入を伴うApplication Insights接続で扱う。各配備の受入時に `az monitor diagnostic-settings categories list` と診断設定の読み戻しで、対応分類、送信先、対象外の理由を確認する。Activity Logのみで扱うものにも配備一覧で理由を残す。 [診断設定の中央定義](../../../scripts/deployment/helpers/diagnostics.py) · [本文監査の有効化手順](../../operations/foundry-agent-audit.md)
 2. **既存の保管基盤を使う。** [監視モジュール](../../../infra/modules/monitoring/monitoring.bicep#L49)の保持テーブル・Data Exportと、同リージョンのBlobコンテナー定義を更新する。取り込み変換は[既存の変換定義](../../../infra/modules/monitoring/log-privacy.json)に追加し、[基盤のDCR検証](../../../scripts/deployment/helpers/log_privacy.py)も同時に揃える。新規コンテナーは配備のロック・再実行・撤去判定にも追加する。WAF、APIMのGateway／LLMログ、ワークスペースのクエリ監査は変換後のレコードへ切り替え、未変換のBlob直送を止める。APIMの `core-audit` 設定にはWebSocketの並行保存を残す。既存のAPIM `gateway-request` トレースは `ApiManagementGatewayLogs.TraceRecords` とともに保全する。 [既存のAPIM監査クエリ](../../../scripts/audit/audit-usage.kql#L10)
-3. **Gatewayを標準の転送経路に戻す。** Chat CompletionsとResponsesは既存のAPIMマネージドIDとFoundry Private Endpointを使う。Claudeの手動配備ひな型もFoundry直結にする。認証・認可、既存のモデル指定、応答本文とSSEの逐次配信を回帰確認する。DocumentやPIIの公開API契約を作る処理からは監査提出部分だけを外す。 [OpenAIの定義](../../../apps/api-gateway/apis/openai-inference-v1.json) · [APIMの配備テンプレート](../../../apps/api-gateway/api-publication.bicep) · [Claudeの手動追加](../../../apps/api-gateway/policies/portal-examples/claude-messages.md)
+3. **Gatewayを標準の転送経路に戻す。** Chat Completions、Responses、対象の画像生成は APIM 後段の PII 専用中継から Foundry Private Endpoint を使う。Claudeの手動配備ひな型もFoundry直結にする。認証・認可、既存のモデル指定、応答本文とSSEの逐次配信を回帰確認する。DocumentやPIIの公開API契約を作る処理からは監査提出部分だけを外す。 [OpenAIの定義](../../../apps/api-gateway/apis/openai-inference-v1.json) · [APIMの配備テンプレート](../../../apps/api-gateway/api-publication.bicep) · [Claudeの手動追加](../../../apps/api-gateway/policies/portal-examples/claude-messages.md)
 4. **空の環境からの受入を行う。** ローカルでは各段階のBicepコンパイル、診断設定・出力先の整合、再実行、API／SSEの回帰を確認する。Azureでは、WAF遮断、Firewallの許可・拒否とTLS検査、APIMの認証・制限、Foundryの推論診断、エージェントの合成プロンプトと応答を発生させる。Log AnalyticsとBlobの実着信、要求の照合、秘密値の除外、権限の拒否、対象プロファイルの保持ポリシー、配送欠落の復旧を確認する。

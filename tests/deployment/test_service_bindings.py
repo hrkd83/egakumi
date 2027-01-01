@@ -42,19 +42,18 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         resources = list(resources.values()) if isinstance(resources, dict) else resources
         self.assertIn(LANGUAGE_READER, template["variables"]["languageReaderRoleId"])
         grants = [resource for resource in resources if resource.get("properties", {}).get("roleDefinitionId") == "[variables('languageReaderRoleId')]"]
-        self.assertCountEqual([g['properties']['principalId'] for g in grants],
-                              ["[parameters('principalIds').apim]", "[parameters('principalIds').piiBroker]"])
+        self.assertEqual([g['properties']['principalId'] for g in grants], ["[parameters('principalIds').apim]"])
         for grant in grants:
             self.assertEqual(grant["type"], "Microsoft.Authorization/roleAssignments")
             self.assertEqual(grant["scope"], "[resourceId('Microsoft.CognitiveServices/accounts', parameters('names').foundryLanguage)]")
             self.assertEqual(grant["properties"]["principalType"], "ServicePrincipal")
 
-    def test_receipt_database_is_private_and_grants_only_receipt_operations(self):
+    def test_receipt_database_is_private_and_defines_only_receipt_operations(self):
         template = compile_bicep('infra/modules/services/pii-receipts.bicep')
         rows = {resource['type'].rsplit('/', 1)[-1]: resource for resource in template['resources']}
         self.assertIs(template['parameters']['existingAccount']['defaultValue'], False)
         self.assertEqual(rows['databaseAccounts']['condition'], "[not(parameters('existingAccount'))]")
-        for child in ('sqlDatabases', 'containers', 'sqlRoleDefinitions', 'sqlRoleAssignments'):
+        for child in ('sqlDatabases', 'containers', 'sqlRoleDefinitions'):
             self.assertNotIn('condition', rows[child])
         self.assertEqual(rows['databaseAccounts']['name'], "[format('cosno-{0}-pii', parameters('stem'))]")
         self.assertEqual(template['variables']['databaseName'], "[format('cosmos-{0}-masking', parameters('stem'))]")
@@ -70,10 +69,6 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertEqual(set(role), {prefix + item for item in (
             'readMetadata', 'sqlDatabases/containers/executeQuery', 'sqlDatabases/containers/readChangeFeed',
             'sqlDatabases/containers/items/read', 'sqlDatabases/containers/items/upsert')})
-        grant = rows['sqlRoleAssignments']['properties']
-        self.assertEqual(grant['principalId'], "[parameters('runtimePrincipalId')]")
-        self.assertIn('/dbs/{1}/colls/{2}', grant['scope'])
-        self.assertIn("variables('databaseName'), 'receipts'", grant['scope'])
 
     def test_existing_receipt_account_requires_the_configured_storage_contract(self):
         from unittest.mock import Mock

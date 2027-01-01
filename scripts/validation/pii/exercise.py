@@ -1,5 +1,6 @@
-"""Exercise the shared PII expression against Azure with synthetic data only."""
+"""合成文の Language 検出と、専用中継でのローカル処理を検証する。"""
 
+import asyncio
 import json
 import os
 import re
@@ -14,13 +15,18 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from deployment.lifecycle import protected_json
 from deployment.helpers.paths import private_parent
 from deployment.helpers.private_permissions import protect_new_path
-from validation.pii.policy import PROFILES, masking_api_policy, masking_policy, pii_rules, probe_policy
+from validation.pii.policy import pii_rules, probe_policy
 from validation.pii_verification import APIM_API, REPO, VerificationError, arm_ok, group_id
+from pii_relay.pii_language import mask_ranges
+from pii_relay.pii_reuse import MAX_DOCUMENT_UNITS, PiiDetectionError
+from pii_relay.requests import Rejected, encode, parse
+from pii_relay.runtime import Authorization, Runtime
 
 
-TEST_API = "pii-validation"
-USERNAME = "pii-verification-client"
+TEST_API = "pii-language-probe"
+USERNAME = "pii-language-probe-client"
 PROBE = "language-current"
+VERIFICATION_METHOD = "local-pii-relay-v1"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -53,7 +59,7 @@ def fixture_rows():
         raise VerificationError("The category table differs from the inference policy")
     for tag, sample in cases.items():
         if (not isinstance(sample.get("text"), str) or not sample["text"].strip()
-                or len(sample["text"].encode("utf-16-le")) > 9600
+                or u16_length(sample["text"]) > MAX_DOCUMENT_UNITS
                 or ("target" in sample and sample["text"].count(sample["target"]) != 1)
                 or sample.get("status") not in (None, "no_safe_fixture")):
             raise VerificationError(f"Invalid synthetic sample shape: {tag}")
@@ -99,20 +105,14 @@ def deploy_api(arm, state, evidence):
     api = apim + "/apis/" + TEST_API
     put(api, {"properties": {"displayName": "PII verification", "path": TEST_API, "protocols": ["https"],
                              "subscriptionRequired": True}}, "Create isolated test API")
-    put(api + "/policies/policy", {"properties": {"format": "rawxml", "value": masking_api_policy()}},
-        "Install shared PII verification preparation policy")
+    operation = api + "/operations/" + PROBE
+    put(operation, {"properties": {"displayName": PROBE, "method": "POST", "urlTemplate": "/" + PROBE,
+                                   "templateParameters": [], "responses": []}}, "Create Language probe")
+    put(operation + "/policies/policy", {"properties": {"format": "rawxml", "value": probe_policy(language_name)}},
+        "Install Language probe policy")
     subscription = apim + "/subscriptions/" + USERNAME
     put(subscription, {"properties": {"displayName": "PII verification client", "scope": "/apis/" + TEST_API,
                                       "state": "active"}}, "Create dedicated API subscription")
-    for operation in (PROBE, *PROFILES):
-        operation_path = api + "/operations/" + operation
-        put(operation_path, {"properties": {"displayName": operation, "method": "POST", "urlTemplate": "/" + operation,
-                                            "templateParameters": [], "responses": []}},
-            f"Create test operation {operation}")
-        policy = (probe_policy(language_name) if operation == PROBE
-                  else masking_policy(language_name, operation_id=operation))
-        put(operation_path + "/policies/policy", {"properties": {"format": "rawxml", "value": policy}},
-            f"Install test policy {operation}")
     return connect_gateway(arm, apim, base)
 
 
@@ -121,11 +121,9 @@ class Gateway:
         self.base = base
         self.key = key
 
-    def post(self, operation, body, masking=None):
+    def post(self, body):
         headers = {"Content-Type": "application/json", "Ocp-Apim-Subscription-Key": self.key}
-        if masking is not None:
-            headers["X-PII-Masking"] = masking
-        req = Request(self.base + "/" + operation, headers=headers,
+        req = Request(self.base + "/" + PROBE, headers=headers,
                       data=json.dumps(body, ensure_ascii=False).encode(), method="POST")
         try:
             with build_opener(NoRedirect()).open(req, timeout=45) as response:
@@ -179,33 +177,71 @@ def detection_status(tag, case, entities):
     return "target_not_detected"
 
 
-def batch_run(gateway, items, masking=None):
-    request = {"input": [{"content": case["text"]} for _, case in items]}
-    response = gateway.post("responses", request, masking)
-    record = response.get("body")
-    data = record if isinstance(record, dict) else {}
-    output = data.get("body")
-    if isinstance(output, str):
-        output = json.loads(output)
-    documents = {str(doc["id"]): doc for doc in data.get("documents", [])}
-    observed_rows = {}
+def language_request(documents, *, category=None):
+    parameters = dict(pii_rules.PARAMETERS)
+    if category is not None:
+        parameters["piiCategories"] = [category]
+    return {"kind": "PiiEntityRecognition", "analysisInput": {"documents": [
+        {"id": str(index), "language": language, "text": text}
+        for index, (language, text) in enumerate(documents)]}, "parameters": parameters}
+
+
+class ProbeBackend:
+    """合成文は1件1断片。検査記録を使わず、検出範囲は専用中継と同じ方法で検証する。"""
+
+    def __init__(self, gateway, texts):
+        self.gateway = gateway
+        self.texts = texts
+        self.response = None
+        self.entities = {}
+
+    def inspect(self, caller, documents, *, deadline, budget):
+        if self.response is not None or [text for _, text in documents] != self.texts:
+            raise PiiDetectionError()
+        self.response = self.gateway.post(language_request(documents))
+        if self.response["status"] != 200:
+            raise PiiDetectionError()
+        reply = self.response.get("body")
+        ranges = mask_ranges(reply, documents)
+        self.entities = {int(doc["id"]): doc["entities"] for doc in reply["results"]["documents"]}
+        return ranges
+
+
+def batch_run(gateway, items, *, profile="responses", mask=True):
+    texts = [case["text"] for _, case in items]
+    if not 1 <= len(texts) <= 5 or (profile == "prompt" and len(texts) != 1):
+        raise VerificationError("Use one Language request per synthetic batch")
+    field = {"responses": "input", "chat": "messages", "prompt": "prompt"}[profile]
+    body = {field: texts[0] if profile == "prompt" else [{"role": "user", "content": text} for text in texts]}
+    backend = ProbeBackend(gateway, texts)
+    # 認証済みの合成主体から転送直前の本文まで。推論先や実行 ID への接続は作らない。
+    relay = Runtime(None, backend, None, None, {})
+    auth = Authorization("subscription:synthetic", mask, time.monotonic() + 180)
+    output, error = None, None
+    try:
+        prepared, *_ = asyncio.run(relay.process(encode(body), auth, profile))
+        output = parse(prepared)
+    except Rejected as exc:
+        error = exc.status
+
+    probe_status = backend.response["status"] if backend.response is not None else None
+    rows = {}
     for position, (tag, case) in enumerate(items):
-        observed = documents.get(str(position))
-        entities = observed.get("entities") if observed else None
-        masked = output["input"][position]["content"] if isinstance(output, dict) else None
-        detected = detection_status(tag, case, entities) if isinstance(entities, list) else "service_error"
-        if response["status"] != 200 or masked is None:
-            policy = "not_observed"
-        elif masking == "false":
-            policy = "passed" if not documents and masked == case["text"] else "mismatch"
+        entities = backend.entities.get(position)
+        masked = None
+        if output is not None:
+            masked = output[field] if profile == "prompt" else output[field][position]["content"]
+        detected = "document_error" if probe_status == 200 else "service_error"
+        policy = "not_observed"
+        if not mask:
             detected = "bypass"
-        elif not isinstance(entities, list):
-            policy = "not_observed"
-        else:
+            policy = "passed" if backend.response is None and masked == case["text"] else "mismatch"
+        elif entities is not None and masked is not None:
+            detected = detection_status(tag, case, entities)
             policy = "passed" if masked == expected_mask(case["text"], entities) else "mismatch"
-        observed_rows[tag] = {"gatewayStatus": response["status"], "detectorStatus": detected,
-                              "entities": entities or [], "afterMasking": masked, "policyCheck": policy}
-    return observed_rows, response
+        rows[tag] = {"probeStatus": probe_status, "relayErrorStatus": error, "detectorStatus": detected,
+                     "entities": entities or [], "afterMasking": masked, "policyCheck": policy}
+    return rows, {"languageProbe": backend.response, "localOutput": output, "relayErrorStatus": error}
 
 
 def batches(items, size=5):
@@ -234,18 +270,17 @@ def run_batches(gateway, items, report, evidence):
 
 
 def probe(gateway, tag, case):
-    request = {"kind": "PiiEntityRecognition", "analysisInput": {"documents": [
-        {"id": "0", "language": case["language"], "text": case["text"]}]},
-        "parameters": {**pii_rules.PARAMETERS, "piiCategories": [tag]}}
-    response = gateway.post(PROBE, request)
+    documents = [(case["language"], case["text"])]
+    response = gateway.post(language_request(documents, category=tag))
     if response["status"] != 200:
         return {"detectorStatus": "service_error", "response": response}
-    documents = response.get("body", {}).get("results", {}).get("documents", [])
-    if len(documents) != 1:
+    try:
+        mask_ranges(response.get("body"), documents)
+    except (PiiDetectionError, ValueError):
         return {"detectorStatus": "document_error", "response": response}
-    row = documents[0]
-    return {"detectorStatus": detection_status(tag, case, row.get("entities", [])),
-            "entities": row.get("entities", []), "providerRedactedText": row.get("redactedText"),
+    row = response["body"]["results"]["documents"][0]
+    return {"detectorStatus": detection_status(tag, case, row["entities"]),
+            "entities": row["entities"], "providerRedactedText": row.get("redactedText"),
             "response": response}
 
 
@@ -254,26 +289,34 @@ def save_summary(report, evidence):
     summary = {field: dict(Counter(row.get(field, {}).get("detectorStatus", "not_run") for row in rows.values()))
                for field in ("inference", "explicitCategoryProbe")}
     summary["policyCheck"] = dict(Counter(row["inference"]["policyCheck"] for row in rows.values()))
-    protected_json(evidence / "summary.json", summary)
+    protected_json(evidence / "summary.json", {"verificationMethod": VERIFICATION_METHOD, **summary,
+                                               "controls": {name: row["policyCheck"]
+                                                            for name, row in report["controls"].items()}})
 
-    labels = {"inference": "推論時の検出", "explicitCategoryProbe": "カテゴリ単独の追加確認",
-              "policyCheck": "推論条件での APIM 判定"}
+    labels = {"inference": "Language の既定条件での検出", "explicitCategoryProbe": "カテゴリ単独の追加確認",
+              "policyCheck": "専用中継のローカル処理"}
     outcomes = {"expected_tag_detected": "想定タグを検出", "different_tag_on_target": "別タグを検出",
                 "target_not_detected": "対象箇所を未検出", "no_safe_fixture": "安全な番号例なし",
                 "service_error": "サービスエラー", "document_error": "文書エラー", "not_run": "未実施",
-                "passed": "APIM の結果が期待どおり", "mismatch": "APIM の結果が期待と不一致",
+                "passed": "検出範囲と置換結果が一致", "mismatch": "検出範囲と置換結果が不一致",
                 "not_observed": "マスク後本文を観測できず"}
-    lines = ["# PII マスキングの実サービス検証", "",
+    lines = ["# Azure Language の検出と PII 専用中継のローカル検証", "",
              f"API `{pii_rules.API_VERSION}`、検出モデル `{pii_rules.MODEL_VERSION}`。入力は合成データです。",
+             "検証用 APIM は Language に接続します。専用中継のコードが手元で本文を処理します。"
+             "配備先の APIM・ACA・Cosmos DB・推論モデルは検証対象外です。",
              "", "| 確認項目 | 判定 | 件数 |", "| --- | --- | ---: |"]
     for phase, values in summary.items():
         for result, count in values.items():
             lines.append(f"| {labels[phase]} | {outcomes.get(result, result)} | {count} |")
+    lines.extend(["", "## 合成文による動作確認", ""])
+    for name, label in (("chat", "Chat"), ("image", "画像生成のプロンプト"), ("responsesFalse", "Responses の検査無効時")):
+        check = report["controls"][name]["policyCheck"]
+        lines.append(f"- {label}　{'合格' if check == 'passed' else '不合格'}")
     lines.extend(["", "## 現行 API でのタグ別の実測", "",
                   "検出タグ欄には `category` を示し、`type` が異なる場合は括弧内に併記します。"
                   "対象箇所に重なる検出の `category` または `type` が想定タグと一致すれば「想定タグを検出」と判定します。",
                   "追加確認の詳細、実際に返った検出範囲、比較に使った応答は [results.json](results.json) にあります。", "",
-                  "| 想定タグ | 合成文 | 検出タグ | マスキング後の本文 | 検出判定 |", "| --- | --- | --- | --- | --- |"])
+                  "| 想定タグ | 合成文 | 検出タグ | 専用中継での処理後の本文 | 検出判定 |", "| --- | --- | --- | --- | --- |"])
 
     def cell(value):
         return (str(value) if value is not None else "").replace("&", "&amp;").replace("<", "&lt;") \
@@ -308,7 +351,7 @@ def retry_unobserved(gateway, cases, report, evidence):
     retryable = {None, 408, 429, 502, 503, 504}
     for tag, result in report["results"].items():
         previous = result["inference"]
-        if previous["policyCheck"] != "not_observed" or previous["gatewayStatus"] not in retryable:
+        if previous["policyCheck"] != "not_observed" or previous["probeStatus"] not in retryable:
             continue
         for _ in range(2):
             rows, response = batch_run(gateway, [(tag, cases[tag])])
@@ -319,18 +362,19 @@ def retry_unobserved(gateway, cases, report, evidence):
             if rows[tag]["policyCheck"] != "not_observed":
                 recovered += 1
                 break
-    print(f"Recovered model-bound bodies from individual retries: {recovered}.", flush=True)
+    print(f"Recovered local relay results from individual retries: {recovered}.", flush=True)
 
 
-def verification_report(path, cases):
-    conditions = {"currentApi": pii_rules.API_VERSION, "modelVersion": pii_rules.MODEL_VERSION,
+def verification_report(path, cases, *, run_id=None):
+    conditions = {"verificationMethod": VERIFICATION_METHOD, "verificationRun": run_id,
+                  "currentApi": pii_rules.API_VERSION, "modelVersion": pii_rules.MODEL_VERSION,
                   "policy": pii_rules.POLICY}
     if not path.is_file():
         return {**conditions, "results": {tag: {"sample": case} for tag, case in cases.items()},
                 "operationResponses": []}
     report = json.loads(path.read_text(encoding="utf-8"))
     if any(report.get(key) != value for key, value in conditions.items()):
-        raise VerificationError("Stored verification results use a different inference policy")
+        raise VerificationError("Stored results require the same verification method, run and policy. Use a new verification environment")
     if {tag: row["sample"] for tag, row in report["results"].items()} != cases:
         raise VerificationError("Stored verification samples differ from the current fixtures")
     return report
@@ -338,7 +382,7 @@ def verification_report(path, cases):
 
 def verify(arm, state, evidence):
     cases = fixture_rows()
-    report = verification_report(evidence / "results.json", cases)
+    report = verification_report(evidence / "results.json", cases, run_id=state["nonce"])
     if report["operationResponses"]:
         apim, base = gateway_target(arm, state, evidence)
         gateway = connect_gateway(arm, apim, base)
@@ -359,7 +403,7 @@ def verify(arm, state, evidence):
             time.sleep(10)
     current = [(tag, case) for tag, case in cases.items() if "inference" not in report["results"][tag]]
     run_batches(gateway, current, report, evidence)
-    print(f"Inference policy runs recorded for all {len(cases)} categories.", flush=True)
+    print(f"Local relay results recorded for all {len(cases)} categories.", flush=True)
     retry_unobserved(gateway, cases, report, evidence)
     pending = []
     for tag, case in cases.items():
@@ -372,28 +416,17 @@ def verify(arm, state, evidence):
             report["results"][tag]["explicitCategoryProbe"] = outcome
             save_report(evidence, report)
     controls = {}
-    for operation, field in (("chat", "messages"), ("image", "prompt")):
-        sample = cases["Email"]["text"]
-        body = {field: [{"role": "user", "content": sample}] if operation == "chat" else sample}
-        response = gateway.post(operation, body, "true")
-        report["operationResponses"].append({"operation": operation, "tags": ["Email"], "response": response})
-        value = response.get("body") or {}
-        output = json.loads(value["body"]) if value.get("body") else {}
-        masked = output.get(field)
-        if operation == "chat" and masked:
-            masked = masked[0]["content"]
-        documents = value.get("documents", [])
-        entities = documents[0].get("entities") if documents else None
-        controls[operation] = {"status": response["status"], "afterMasking": masked,
-                               "matchesExpected": response["status"] == 200 and isinstance(entities, list)
-                               and masked == expected_mask(sample, entities)}
-    bypass_rows, bypass = batch_run(gateway, warm, "false")
-    report["operationResponses"].append({"operation": "responses", "mode": "false", "tags": ["Email"], "response": bypass})
-    report["controls"] = {**controls, "responsesFalse": bypass_rows["Email"]}
+    for name, profile, enabled in (("chat", "chat", True), ("image", "prompt", True),
+                                   ("responsesFalse", "responses", False)):
+        rows, response = batch_run(gateway, warm, profile=profile, mask=enabled)
+        report["operationResponses"].append({"operation": profile, "mask": enabled, "tags": ["Email"],
+                                             "response": response})
+        controls[name] = rows["Email"]
+    report["controls"] = controls
     save_report(evidence, report)
     save_summary(report, evidence)
     print("Verification results saved in the protected evidence directory.", flush=True)
 
     failed = any(row["inference"]["policyCheck"] != "passed" for row in report["results"].values())
-    if failed or not all(control["matchesExpected"] for control in controls.values()) or bypass_rows["Email"]["policyCheck"] != "passed":
-        raise VerificationError("APIM masking did not match the observed entities or the verification response was unavailable")
+    if failed or any(row["policyCheck"] != "passed" for row in controls.values()):
+        raise VerificationError("Local relay processing failed or differed from the observed Language entities")

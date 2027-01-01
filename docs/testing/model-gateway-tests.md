@@ -1,6 +1,6 @@
 # Model Gatewayの受入試験
 
-[Model GatewayのAPI契約](../reference/gateway/api-contracts.md)、配備済みモデル、[用途別ポリシー](../reference/gateway/apim-policy-catalog.md)と照合します。採用するカテゴリと方式について、正常応答、認証拒否、容量や未対応入力の応答を確認します。上限・形式エラーはAppGW、APIM、提供元のどこで発生したかをログで判定します。
+[Model GatewayのAPI契約](../reference/gateway/api-contracts.md)、配備済みモデル、[用途別ポリシー](../reference/gateway/apim-policy-catalog.md)と照合します。採用するカテゴリと方式について、正常応答、認証拒否、容量や未対応入力の応答を確認します。上限・形式エラーはAppGW、APIM、PII 専用中継、提供元のどこで発生したかをログで判定します。
 
 | カテゴリ | 確認する内容 |
 | --- | --- |
@@ -12,7 +12,15 @@
 | リランク | 基準文書とノイズを含む合成文書で、順位・件数・元データとの対応を確認する |
 | 意思決定 | 合成入力で使用するモデル、構造化された結果、状態の引継ぎ、API契約に沿ったエラーを確認する |
 
-Responses の入力マスキングには、8 MiB を超える画像付き要求とテキスト、4,097 断片の合成履歴を使うローカル試験があります。最後の断片のマスキング、対象外の画像の保持、Broker の途中失敗時にモデルへ転送しないことを確認します。実経路の受入では、採用モデルが扱える画像と合成テキストを送り、モデル応答と SSE の完了を確認します。エラー時は APIM の拒否理由とバックエンドの応答コードを照合します。 [APIM のポリシー試験](../../tests/gateway/policies/test_inference_pii_masking.py) · [Broker の受付試験](../../apps/credential-broker/tests/test_pii_backend.py)
+Responses の入力マスキングは、複数の検査バッチにまたがる合成履歴で最後の断片まで確認します。PII 専用中継で検査が完了しないときはモデルへ転送しません。実経路では合成入力でモデル応答と SSE の完了を確認します。 [マスキングの試験](../../apps/pii-relay/tests/test_masking.py) · [中継と再送の試験](../../apps/pii-relay/tests/test_relay.py)
+
+## Responses の入力画像と再送
+
+HTTP と WebSocket の両方で、マスキングの有無にかかわらず[入力画像の保持条件](../reference/gateway/apim-policy-catalog.md#responsesの入力画像)を適用することを合成入力で確認します。
+
+- 50 枚までは画像を省略しません。合計 51 枚の入力では、最後の画像付き項目をメッセージにした場合と、ツール結果にした場合を試します。その 1 件の全画像を残し、古い添付画像と通常のツール画像だけを省略することを確認します。後ろにテキストのみの項目を追加しても保持対象は変わりません。
+- WebSocket で通常画像を累計 50 枚まで送った後、直前の ID を指定して 1 枚追加します。上流へ転送する前に `previous_response_not_found` が返り、中継の終了ログに `detail=image_history_refresh` が残ることを確認します。再接続して旧 ID なしで文脈全体を再送し、画像の保持とマスク結果を照合します。次の要求では新しい応答 ID で差分を送ります。
+- 専用形式の `computer_screenshot` は古くても保持します。最新の 1 件だけで 51 枚以上の場合、保護対象を含めると 50 枚に収まらない場合、生成中の `response.inject` で既送画像の削除が必要になる場合は、再送を求めず `RESPONSES_IMAGE_LIMIT_EXCEEDED` で拒否することを確認します。
 
 ## Responses が 504 で終了したとき
 
@@ -22,7 +30,7 @@ Azure Portal の Log Analytics で、対象の Application Gateway と Azure Fir
 
 ## ストリーミングと音声
 
-SSEは最初のイベントが全応答終了前に届くかを測り、応答の要求IDをAPIMとFoundryのメタデータに照合します。WebSocket・WebRTCは基盤で接続・制御の記録を照合します。業務システムは送受信した業務テキストと取得できる文字起こしを記録し、利用できる基盤の接続IDと関連付けます。試用用のPortalは業務側の記録対象から外します。 [リアルタイム音声の契約](../reference/gateway/realtime-audio.md) · [本文監査](../reference/audit/request-body-audit.md)
+SSEは最初のイベントが全応答終了前に届くかを測り、応答の要求IDをAPIMとFoundryのメタデータに照合します。音声の WebSocket・WebRTC は基盤で接続・制御の記録を照合します。業務システムは送受信した業務テキストと取得できる文字起こしを記録し、利用できる基盤の接続IDと関連付けます。試用用のPortalは業務側の記録対象から外します。 [リアルタイム音声の契約](../reference/gateway/realtime-audio.md) · [本文監査](../reference/audit/request-body-audit.md)
 
 ## 確認に使うクライアント
 
@@ -40,7 +48,7 @@ python3 -I -B scripts/validation/coverage_client.py verify-tool-turn
 
 ネイティブの `exec` が処理中のセルIDだけを返した場合は、直後の `wait` が同じセルを待機したことを確認します。コールバックの完了は、最初の呼び出しから最終結果が返るまでのどこでも記録され得ます。その区間で対象のコールバックが1件だけ完了し、返却された資料が画像を含めて一致した場合に採点します。応答時間を比較する場合は、測定側で `verify_tool_turn` に `response_steps` 用の空のリストを渡します。返された `phase` と応答IDを使って待機を挟んだ各応答の時間を別々に記録し、その登録は1応答あたりの性能比較から除きます。次の資料を受け取った後の登録は通常どおり比較できます。別のセルや無関係なモデル応答が間に入ると照合に失敗します。
 
-APIMの回帰テストでは、同じ架空の在庫票を本文のみと画像付きのツール結果で渡します。検出範囲を空にした場合とメール部分だけに指定した場合のそれぞれで、転送する画像・業務値・本文全体を照合します。Azure Languageが実際に返す検出範囲は、実環境で別途確認します。[APIMポリシーのテスト](../../tests/gateway/policies/test_inference_pii_masking.py)
+同じ架空の在庫票を本文のみと画像付きのツール結果で渡し、PII 専用中継でマスク対象がない場合とメール部分だけをマスクする場合の転送内容を照合します。業務値と画像の保持、検出範囲の適用を確認します。Azure Language が実際に返す検出範囲は、実環境で別途確認します。[入力の抽出と置換](../../apps/pii-relay/pii_relay/masking.py)
 
 - [統合クライアント](../../scripts/clients/integration_client.py)で採用したHTTP／SSEの方式を選ぶ。
 - [音声クライアント](../../scripts/clients/voice_client.py)と[ブラウザー検証入口](../../scripts/clients/realtime_browser.py)で採用した音声の方式を確認する。

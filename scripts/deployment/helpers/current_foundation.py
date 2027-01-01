@@ -102,7 +102,6 @@ def _gateway(config, transport, state):
     from . import ingress
     from .cleanup import _arm_guid
     from .credential_manager_roles import ROLE_NAMES
-    from .pii_foundation import receipt_account_name, receipt_database_name
     from .subnet_names import subnet_resource_id
 
     stem = config["resourceStem"]
@@ -134,13 +133,10 @@ def _gateway(config, transport, state):
         apimVaultName=names["apimVault"], vaultName=names["keyVault"], credentialManagerRoleIds=roles,
         brokerEnvironmentName=broker["environmentName"], brokerEnvironmentId=broker["environmentId"],
         brokerSubnetId=subnet_resource_id(config, "broker"), brokerEnvironmentDomain=env["defaultDomain"],
-        brokerPrivateIp=env["staticIp"], sqlPrivateEndpointId=_prefix(config, "nw") + f"Microsoft.Network/privateEndpoints/pep-{stem}-sql",
-        piiMasking={"database": receipt_database_name(stem), "container": "receipts",
-                    "cosmosEndpoint": f"https://{receipt_account_name(stem)}.documents.azure.com:443/",
-                    "languageEndpoint": "https://" + names[LANGUAGE_ACCOUNT_KEY] + ".cognitiveservices.azure.com"})
-    if config["gateway"].get("piiRelayEnabled") is True:
-        from .pii_platform import verify_pii_platform
-        outputs["piiPlatform"] = verify_pii_platform(config, transport)
+        brokerPrivateIp=env["staticIp"], sqlPrivateEndpointId=_prefix(config, "nw") + f"Microsoft.Network/privateEndpoints/pep-{stem}-sql")
+    if "pii" in config["network"]["subnetPrefixes"]:
+        from .pii_platform import read_pii_environment
+        outputs["piiPlatform"] = read_pii_environment(config, transport)
     if "relay" in config["network"]["subnetPrefixes"]:
         identifier = _prefix(config, "svc") + f"Microsoft.App/managedEnvironments/cae-{stem}-audit"
         props = _owned(config, transport, identifier, "2025-01-01", "svc")["properties"]

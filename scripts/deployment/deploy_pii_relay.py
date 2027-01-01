@@ -122,10 +122,8 @@ def prepare_keys(config, transport, workspace, *, execute, progress, sleep=time.
     progress(f"初回作成が必要な PII 用の鍵は {len(pending)} 件です。")
     if not pending:
         return
-    gateway = config.get("gateway", {})
     target = _prefix(config, "svc") + "Microsoft.App/containerApps/ca-" + config["resourceStem"] + "-pii"
-    if (gateway.get("piiRelayEnabled")
-            or _owned(config, transport, target, "2025-07-01", "svc", ready=False, optional=True) is not None):
+    if _owned(config, transport, target, "2025-07-01", "svc", ready=False, optional=True) is not None:
         raise ValueError("Inspect missing keys for the existing PII relay before recovery")
     reference = ids["apim"] + "/namedValues/" + PII_KEY + "?api-version=2025-09-01-preview"
     result = transport.request("GET", reference)

@@ -560,41 +560,11 @@ class PublicationTests(unittest.TestCase):
                 for purpose, principal in (('broker', broker_principal), ('reconcile', reconcile['principalId']))]})
         return config,plan,apim,inventory,plan["apimId"]+"/authorizationProviders/graph-delegated-a/providers/Microsoft.Authorization/roleAssignments"
 
-    def test_masking_publication_requires_broker_startup_in_the_active_ready_revision(self):
-        config, plan, apim, inventory, _ = self.credential_role_fixture()
-        app_path = next(path for path in inventory if "/containerApps/" in path and "/revisions/" not in path)
-        targets = (app_path, app_path + "/revisions/ready-001")
-        for login in (None, plan["credentialLogin"]):
-            plan["credentialLogin"] = login
-            for profile, template_version, ready_version, mode, allowed in (
-                ("responses", None, 2, "Single", False),
-                ("responses", 2, None, "Single", False),
-                ("responses", 1, 1, "Single", False),
-                ("responses", 2, 1, "Single", False),
-                ("responses", 2, 2, "Multiple", False),
-                ("responses", 2, 2, "Single", True),
-                ("chat", 1, 1, "Single", True),
-                ("chat", 2, 2, "Single", True),
-            ):
-                with self.subTest(login=bool(login), profile=profile, template=template_version, ready=ready_version, mode=mode):
-                    plan["parameters"]["apiDefinitions"] = {"value": [{"operations": [{"piiMasking": profile}]}]}
-                    current = copy.deepcopy(inventory)
-                    current[app_path]["body"]["properties"]["configuration"]["activeRevisionsMode"] = mode
-                    for path, version in zip(targets, (template_version, ready_version)):
-                        props = current[path]["body"]["properties"]
-                        probes = list(props["template"]["containers"][0]["probes"])
-                        props["template"] = copy.deepcopy(props["template"])
-                        if version:
-                            probes.append({"type": "Startup", "httpGet": {
-                                "path": f"/health/pii-masking-v{version}", "port": 8000, "scheme": "HTTP"}})
-                        props["template"]["containers"][0]["probes"] = probes
-                    transport = Transport(current)
-                    if allowed:
-                        publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
-                    else:
-                        with self.assertRaisesRegex(ValueError, "PII masking startup"):
-                            publish.verify_credential_login(config, plan, apim, transport, state=self.credential_state)
-                    self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
+    def test_masking_uses_its_own_readiness_checks_without_credential_login(self):
+        transport = Transport({})
+        plan = {"parameters": {"apiDefinitions": {"value": [{"operations": [{"piiMasking": "responses"}]}]}}}
+        publish.verify_credential_login({}, plan, {}, transport, state={})
+        self.assertEqual(transport.calls, [])
 
     def test_personal_cm_access_uses_connection_policy_for_apim_and_provider_role_for_broker(self):
         config, plan, apim, inventory, assignment_path = self.credential_role_fixture()

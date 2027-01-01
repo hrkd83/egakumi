@@ -1,6 +1,6 @@
 # Responses WebSocket と PII 専用中継の設計
 
-**段階導入中。新経路は既定で無効**。専用中継と配備資材を実装し、合成データでローカル検証した。Azure の実経路と運用規模での容量は未検証。[実装と切替手順](../../../apps/pii-relay/README.md)に従い、稼働を確認した経路から有効化する。従来経路では [API 契約](../gateway/api-contracts.md)、[APIM の処理](../gateway/apim-policy-catalog.md)、[本文監査](../audit/gateway-payload-audit-design.md) が引き続き適用される。
+Responses、Chat Completions、対象の画像生成は、マスキングの有無にかかわらず APIM 後段の PII 専用中継を通る。Responses WebSocket は任意で、既定では HTTP/SSE を使う。[配備手順](../../../apps/pii-relay/README.md) · [API 契約](../gateway/api-contracts.md) · [APIM の処理](../gateway/apim-policy-catalog.md) · [本文監査](../audit/gateway-payload-audit-design.md)
 
 ## 検証状況と残る確認
 
@@ -42,7 +42,7 @@ flowchart TB
 - **APIM** は外部から申告された内部用の主体・適用判定ヘッダーを除去する。検証済みの主体、操作、許可した宛先とマスキング方針を、専用 ACA が APIM からの要求と確認できる経路で渡す。WebSocket のポリシー実行は `onHandshake` に限る。新規接続の頻度と推論ごとの利用量を区別する。
 - **公開範囲** は Responses の HTTP API に合わせる。専用 API `core-responses-ws` の Entra 本人認証には専用 Product `core-responses-relay-users` を使い、通常の `core-entra-model-users` と所属を分ける。購読キーは対象 API が `released-apis` に属し、その Product の購読を使う場合に許可する。HTTP API 単体の購読では接続できない。APIM は接続後の各推論のトークン数を制限できないため、社員向けの明示的なトークン上限がある場合は HTTP/SSE を維持する。
 - **適用方針** は対象 REST の現行契約を踏襲する。`X-PII-Masking` の未指定・`true` は有効。認証・認可を通過し、`false` が許される操作だけ省略する。不正値・複数値は拒否する。WebSocket は接続時に方針を固定し、変更時は再接続する。省略時も対象 API は専用 ACA を通る。
-- **PII 専用 ACA** は APIM から対象欄の抽出と置換を、Credential Broker から検査記録の照合と Language 呼び出しを引き継ぐ。既存の[検出条件](../gateway/pii-masking-categories.md)に従い、会話、指示、ツール引数・結果などの対象テキストを検査する。画像・ファイル・暗号化された値はテキスト検査の対象外。必須検査が未完了、置換後の JSON が不正、認証の有効期限切れの場合は推論先に送らない。
+- **PII 専用 ACA** は マスキング有効時に対象欄の抽出、検査記録の照合、Language 呼び出しと置換を行う。既存の[検出条件](../gateway/pii-masking-categories.md)に従い、会話、指示、ツール引数・結果などの対象テキストを検査する。画像・ファイル・暗号化された値はテキスト検査の対象外。必須検査が未完了、置換後の JSON が不正、認証の有効期限切れの場合は推論先に送らない。
 - **検査記録** は主体、検査規則の版、言語、断片の一致を条件にメモリと既存 Cosmos DB から再利用する。記録するのは照合値や検出位置等で、会話本文や応答状態は保存しない。未検査の原文断片は Language に渡す。記録の照合・保護用の鍵は Broker の共通認証鍵から分離し、移行時に照合できない断片は再検査する。
 - **本文監査** はマスク前の入力と応答から認識可能な資格情報を除去する。監査コピーには一般の PII マスクを追加しない。WebSocket の分割メッセージを復元し、接続 ID、要求ごとの監査 ID、方向、連番、終端と欠落理由を記録する。要求と応答の対応を保ったまままとめて圧縮し、非同期で保管する。監査の欠落は通知し業務転送は継続する。受信・検査拒否・推論先への送信・監査保管の成否を別々に照合する。
 
@@ -73,19 +73,20 @@ sequenceDiagram
     G->>P: 差分
     P->>F: B と検査済みの差分
     F-->>C: 中継経由で応答 ID C
-    Note over C,F: 接続上限 60 分・切断・直前 ID の参照失敗
+    Note over C,F: 接続上限 60 分・切断・直前 ID の参照失敗・画像履歴の調整
     C->>G: 再接続・再認証
     G->>P: 新しい接続
     P->>F: 新しい上流 WebSocket
     C->>G: 旧 ID なしで現在必要な文脈を再送
     G->>P: 再送された入力全体
-    P->>P: 検査記録を再利用し、未検査分を検出
+    P->>P: 画像の保持条件を適用し、検査記録を再利用して未検査分を検出
     P->>F: 検査済みの文脈（旧 ID なし）
     F-->>C: 中継経由で新しい応答 ID D
 ```
 
 - **入力の検査**はウォームアップを含む `response.create` と、対応する `response.inject` の追加入力にも適用する。ID やツール呼び出しの対応は保持する。必須検査を適用できない入力イベントは転送しない。
 - **接続中**は `store=false` を維持する。Foundry が同じ接続のメモリに保持する直前の応答だけを差分の参照先とする。クライアントから全量が届いた場合も受け付け、受信内容に検査を適用する。
+- **画像の追加時**は `previous_response_id` で参照する文脈の画像と今回の入力を合算する。[50 枚の上限](../gateway/apim-policy-catalog.md#responsesの入力画像)を超え、参照先の画像を省略する必要がある場合、PII 専用 ACA は `response.create` を転送する前に `previous_response_not_found` を返す。再送時は最後に画像を含むメッセージまたはツール結果の全画像と専用形式のスクリーンショットを保持する。生成中の `response.inject` で既送の画像を省略する必要が生じた場合や、保持対象だけで上限を超える場合は `RESPONSES_IMAGE_LIMIT_EXCEEDED` で拒否する。
 - **割り込み後**は、上流が処理中と同じ ID の `response.completed` で `status=completed` を明示したときだけ、その ID を保持する。キャンセルと失敗、未完了の ID は使えない。
 - **復旧時**は `websocket_connection_limit_reached`、`previous_response_not_found`、切断を Codex が判別できるよう伝える。Codex が再接続し、圧縮済みなら圧縮後の文脈と最新の入力を送る。中継は旧 ID を消した差分だけを送らず、推論・ツールの再実行や監査ログからの会話復元もしない。HTTP/SSE への切替時は HTTP の規則を適用する。
 
@@ -101,13 +102,13 @@ sequenceDiagram
 
 PII 専用 ACA は内部の Workload Profiles 環境を新設し、`Microsoft.App/environments` に委任した専用の `PiiMaskingSubnet`（設計サイズ `/26`）に置く。既存のサブネット、委任、接続先との重複を配備前に確認する。アプリと環境は `svc`、NSG・経路とサブネットは `nw`、独立したユーザー割り当て ID は `id` に配置する。業務入口を APIM に限定し、専用の実行 ID で許可済みの推論先・Language・Cosmos DB に閉域接続する。
 
-[段階的な配備と停止](../../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)では、初回の基盤配備で監査中継の転送を準備する。新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、PII 専用 ACA、APIM の REST 接続を順に用意し、Gateway を 1 回配備する。業務 API を公開済みの環境に初めて導入する場合だけ、この準備の前に従来経路のまま Gateway の共通認証と画像生成操作を更新する。準備後の Gateway 配備で対象 HTTP API の転送先と URI を一つの API ポリシーで切り替える。
+[段階的な配備と停止](../../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)では、初回の基盤配備で監査中継の転送を準備する。新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、PII 専用 ACA、APIM の REST 接続を順に用意し、Gateway を 1 回配備する。既存の対象操作が未移行の場合は通常更新を止め、専用中継への移行を別途計画する。
 
 REST の動作を確認後、WebSocket API は接続先を閉じた状態で認証と Product 所属を照合し、最後に APIM で開通する。実経路での受入後、Broker と Portal 本体の稼働を確認してカタログを同期する。権限を縮小する場合は WebSocket の受付を先に停止し、既存接続の終了を確認してから Product の関連付けを見直す。
 
 | 検証対象 | 合格条件 |
 | --- | --- |
-| 処理の統一 | 同じ合成入力・主体・適用条件で REST と WS の検査結果が一致する。APIM と Broker による二重検査がない。音声経路に本文が残らない |
+| 処理の統一 | 同じ合成入力・主体・適用条件で REST と WS の検査結果が一致する。マスキングを省略しても対象操作が同じ専用中継を通る。音声経路に本文が残らない |
 | 接続と検査の並列性 | 固定 4 接続・固定 4 検査の受付制限を設けない。余力がある状態で 5 件以上を並行処理し、待機接続が検査枠を占めず、検査記録の一致で Language 呼び出しが省ける |
 | 過負荷と障害 | CPU・メモリ・処理中のデータ量・待ち時間を測ってスケールさせる。Language の 429 では `Retry-After` を尊重し、期限内に限り再試行する。検査不能時の送信停止と監査欠落時の通知を個別に確認する |
 | 長時間通信 | 接続上限、途中切断、旧 ID、コンテキスト圧縮、再送集中を実経路で検証する。欠番、ツールの重複、未検査入力の流出、応答遅延を照合する |

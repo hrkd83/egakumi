@@ -15,7 +15,7 @@
 | 固定ルール集合 | NSGとFirewallの名称・優先度・用途を資材で固定 | ルール作成の条件は資材にあり、構築した資源のアドレスを設定する |
 | 公開入口 | AppGWのHTTP80とHTTPS443 | HTTPはHTTPSへのリダイレクト用。全プロファイルの初期許可元は `0.0.0.0/0`。環境ごとの制限は構築後に設定する |
 | AppGWのバックエンド | 監査中継とPortalのACA入口へHTTPS443 | AppGWで再暗号化し、Firewall PremiumでTLS検査後に再暗号化する。 |
-| APIMからの接続 | Foundry・Key Vault PE、BrokerのACA入口等へHTTPS443 | AppGWのバックエンド設定とは別接続。サービスのHTTPS契約と認証を維持する |
+| APIMからの接続 | Foundry・Key Vault PE、Broker・PII 専用中継の ACA 入口等へ HTTPS/WSS 443 | AppGWのバックエンド設定とは別接続。サービスのHTTPS契約と認証を維持する |
 | L7入口保護 | AppGWが`X-Core-L7-Ingress`を上書きし、APIMが検査 | 入口の証明は公開文書・paramsへ記載しない。業務APIの認可には別途Bearerまたは例外発行の購読キーを使う |
 | 標準DNS | VNetとFirewallの上流DNSをAzure提供DNSへ固定。Firewall DNS proxyを保持 | DNS変更入力と初期カスタムDNS用NSG規則を設けない。Azure提供DNSのNSG例外を、他のDNSや全宛先53番へ一般化しない |
 | 標準時刻 | APIMの外部NTP、Windows管理VMのAzureホスト時刻連携 | APIMはNSG328でInternet宛UDP123、FirewallでAPIMサブネットからUDP123を許可。Windowsゲストの時刻同期状態と精度は受入で確認する。 [基盤の時刻連携](platform-communications.md#管理vmのazureホスト時刻とapimの外部ntp) |
@@ -39,19 +39,18 @@ flowchart LR
     FW -->|HTTPS443| Portal["公開Portal / Portal用ACA<br/>PortalSubnet"]
     APIM -->|HTTPS443・直接| Foundry["Foundry PE<br/>PrivateEndpointSubnet"]
     APIM -->|HTTPS443・Broker内部VIP| Broker["Broker / 専用ACA<br/>CredentialBrokerSubnet"]
-    APIM -->|切替時・HTTPS/WSS 443| Relay["PII専用中継 / 内部ACA<br/>PiiMaskingSubnet"]
-    Relay -->|HTTPS443・PE| PII
+    APIM -->|対象操作・HTTPS/WSS 443| Relay["PII専用中継 / 内部ACA<br/>PiiMaskingSubnet"]
+    Relay -->|HTTPS443・PE| PII["Language・PII 検査記録用 Cosmos DB"]
     Relay -->|HTTPS/WSS 443・PE| Inference["Foundry Language・Creative 推論"]
     Admin["Windows管理VM<br/>ManagementSubnet"] -->|TCP1433・直接| SQL["SQL PE<br/>PrivateEndpointSubnet"]
     Profile -->|TCP1433・直接| SQL
     Broker -->|TCP1433・直接| SQL
-    Broker -->|HTTPS443・PE| PII["Language・PII 検査記録用 Cosmos DB"]
     Broker -->|HTTPS443・直接| KV["Key Vault PE<br/>PrivateEndpointSubnet"]
     Portal -->|HTTPS443・公開Gatewayへ| FW
     FW -->|HTTPS443・送信元変換後| GW
 ```
 
-AppGWは監査中継とPortal用ACAの内部VIPの `/32` 宛UDRでFirewallを経由する。FirewallのApplication RuleがSNATするため、監査中継のTLS応答はFirewallのIPへVNet経路で戻る。監査中継はVNet内でAPIMの内部VIPへ、APIMはBrokerの内部VIPへ直接接続する。
+AppGWは監査中継とPortal用ACAの内部VIPの `/32` 宛UDRでFirewallを経由する。FirewallのApplication RuleがSNATするため、監査中継のTLS応答はFirewallのIPへVNet経路で戻る。監査中継はVNet内でAPIMの内部VIPへ、APIM は用途に応じて Broker または PII 専用中継の内部 VIP へ直接接続する。
 
 APIM、管理VM、ビルドワーカー、ACAの外部向け通信は各デフォルトUDRでFirewallを経由する。ただしVNet内・PE宛などの、より具体的なシステム経路が優先される区間と、APIM管理用`ApiManagement → Internet`のUDRは別扱いである。PEサブネットにルートテーブルは関連付けず、`privateEndpointNetworkPolicies: NetworkSecurityGroupEnabled`で対向NSGを評価する。経路とNSGのどちらか一方だけで成立を判定しない。
 
@@ -72,13 +71,12 @@ NSGはstatefulである。許可された接続への応答に逆向きの新規
 | `FLOW-AUDIT-STORAGE` | 索引Job → プラットフォーム監査BlobのPE | TCP443 / HTTPS | Capture成果物の参照、索引と状態の入出力 | PE直接、索引Job用IDのコンテナーごとの権限 |
 | <a id="flow-appgw-aca"></a>`FLOW-APPGW-ACA` | AppGW → Portal用ACAの内部VIP | TCP443 / HTTPS。ACA NSGは443と31443 | Portal転送と`/api/health`のprobe | VIP宛UDRでFWへ送り、Portal FQDNでTLS検査。PortalのACA Inboundの送信元はFirewallサブネット |
 | <a id="flow-appgw-kv"></a>`FLOW-APPGW-KV` | AppGW → 公開TLS用Key Vault PE | TCP443 / HTTPS | 公開リスナー証明書のPFX secretを参照 | PE直接。AppGW Outbound、PE Inbound、対象secretの読取 |
-| <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | モデル、音声、PII、文書解析等の上流API | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
+| <a id="flow-apim-foundry"></a>`FLOW-APIM-FOUNDRY` | APIM → Foundry PE群 | TCP443 / HTTPS、WSS | 専用中継の対象外のモデル操作、音声、独立した PII API、文書解析等 | PE直接。APIM Outbound、PE Inbound。API認可は別条件 |
 | <a id="flow-apim-broker"></a>`FLOW-APIM-BROKER` | APIM → 専用ACA内部VIPのCredential Broker | TCP443 / HTTPS。Broker NSGは443と31443 | 本人確認、CM、本人トークンのOBO交換 | VNet直接。APIM Outboundの宛先はBroker VIP、Brokerの業務InboundはAPIMサブネット |
 | <a id="flow-apim-kv"></a>`FLOW-APIM-KV` | APIM → APIM専用Key Vault PE | TCP443 / HTTPS | Named Valueに対応する入口、Brokerと所有者チケットの秘密を参照 | PE直接。APIM Outbound、PE Inbound、専用VaultのRBAC。Brokerから同じVaultへは共有鍵のSecretだけを読める。APIMのサーバー証明書はAzure管理の標準証明書 |
 | <a id="flow-aca-kv"></a>`FLOW-ACA-KV` | ACA App/Job → 業務用Key Vault PE | TCP443 / HTTPS | Portal、Broker等の用途別の秘密と暗号化鍵 | PE直接。ACA Outbound、PE Inbound、実行IDの対象オブジェクト権限 |
 | <a id="flow-aca-sql"></a>`FLOW-ACA-SQL` | ACA App/Job → SQL PE群 | TCP1433、SQL接続時のTLS | 本人接続、Portal認証と試用、schema初期化・更新 | PE直接。ACA Outbound、PE Inbound。SQL権限は用途別の実行IDへ割り当てる |
-| <a id="flow-broker-pii"></a>`FLOW-BROKER-PII` | Broker → Language と Cosmos DB の PE | TCP443 / HTTPS | 入力断片の検査、検査済み範囲の読み書き | VNet 直接。Broker の実行 ID を使い、Cosmos DB は HTTPS の Gateway モードで接続する |
-| `FLOW-APIM-PII` | APIM → PII専用ACAの内部VIP | TCP443 / HTTPS、WSS | [切替対象のREST・Responses WebSocket](responses-websocket-and-pii.md) | 専用のPrivate DNSで解決する。送信先は内部VIPの `/32`、アプリの受信元はAPIMサブネットのみ |
+| `FLOW-APIM-PII` | APIM → PII専用ACAの内部VIP | TCP443 / HTTPS、WSS | [対象の REST・Responses WebSocket](responses-websocket-and-pii.md) | 専用のPrivate DNSで解決する。送信先は内部VIPの `/32`、アプリの受信元はAPIMサブネットのみ |
 | `FLOW-PII-FOUNDRY` | PII専用ACA → Language・CreativeのPE | TCP443 / HTTPS、WSS | Languageの検出、推論APIへの転送 | PEの全NICの実アドレスを `/32` で両端のNSGに指定する。音声系は対象外 |
 | `FLOW-PII-RECEIPTS` | PII専用ACA → 検査記録用Cosmos DBのPE | TCP443 / HTTPS | 検査記録の照合と更新 | 実行IDで対象コンテナーへ接続する |
 | `FLOW-PII-PLATFORM` | PII専用ACA → Vault・ACRのPE | TCP443 / HTTPS | API用・業務用Vaultから鍵を参照し、ACRからイメージを取得する | 実行IDとイメージ取得用IDを分離する。ACA基盤の外向き通信は専用の既定経路と `rcg-pii` で制限する |

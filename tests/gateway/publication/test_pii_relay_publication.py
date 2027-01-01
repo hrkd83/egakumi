@@ -26,7 +26,6 @@ class PiiPublicationTests(unittest.TestCase):
         self.image["backendUrl"] = publish._foundry_openai_origin(state["outputs"]["names"]["foundryCreative"])
         self.flux = next(api for api in coverage["apiDefinitions"] if api["name"] == "blackforest-images-v1")
         config["apiDefinitions"] = [self.api]
-        config["gateway"]["piiRelayEnabled"] = True
         state["outputs"]["piiPlatform"] = {"appName": app, "defaultDomain": domains, "backendHost": self.host}
 
     def test_approved_application_only(self):
@@ -35,8 +34,25 @@ class PiiPublicationTests(unittest.TestCase):
         self.state["outputs"]["piiPlatform"]["backendHost"] = "other.example.invalid"
         with self.assertRaises(ValueError):
             publish.prepare_plan(self.config, self.state)
-        self.config["gateway"]["piiRelayEnabled"] = False
-        self.assertNotIn("piiRelayHost", publish.prepare_plan(self.config, self.state)["parameters"])
+        del self.state["outputs"]["piiPlatform"]
+        with self.assertRaisesRegex(ValueError, "verified PII relay"):
+            publish.prepare_plan(self.config, self.state)
+
+    def test_publication_checks_the_active_application_and_apim_route(self):
+        plan = publish.prepare_plan(self.config, self.state)
+        transport = SyntheticTransport({})
+        with patch("deployment.helpers.pii_platform.verify_pii_platform") as app, \
+                patch("deployment.helpers.pii_routing.verify_routing") as route:
+            app.return_value = {"backendHost": "different.example.invalid"}
+            with self.assertRaisesRegex(ValueError, "changed before publication"):
+                publish.verify_pii_dependencies(self.config, plan, transport)
+            route.assert_not_called()
+            app.return_value = self.state["outputs"]["piiPlatform"]
+            publish.verify_pii_dependencies(self.config, plan, transport)
+            route.assert_called_once_with(self.config, transport, app.return_value, provision_socket=False, after=True)
+            route.side_effect = ValueError("missing relay ingress key")
+            with self.assertRaisesRegex(ValueError, "missing relay"):
+                publish.verify_pii_dependencies(self.config, plan, transport)
 
     def _prepared_connections(self, plan):
         apim = plan["apimId"]
@@ -201,7 +217,7 @@ class PiiPublicationTests(unittest.TestCase):
                    "/apis/blackforest-images-v1/operations/flux2-pro-generate"):
             policy = op + "/policies/policy"
             for action in ("create", "update"):
-                with self.subTest(op=op, action=action), self.assertRaisesRegex(ValueError, "piiRelayEnabled=false"):
+                with self.subTest(op=op, action=action), self.assertRaisesRegex(ValueError, "preserve the selected PII relay URI"):
                     check({"create": [], "update": [], "delete": []} | {action: [policy]})
             new = {"create": [op, policy], "update": [], "delete": []}
             check(new)
@@ -215,15 +231,12 @@ class PiiPublicationTests(unittest.TestCase):
         self.assertEqual(plans, [compatible])
         self.assertFalse(transport.calls)
 
-    def test_preparation_and_non_image_publication_do_not_require_image_checks(self):
-        for enabled, selected in ((True, [self.api]), (False, [self.image, self.flux])):
-            self.config["gateway"]["piiRelayEnabled"] = enabled
-            self.config["apiDefinitions"] = selected
-            plan = publish.prepare_plan(self.config, self.state)
-            transport = SyntheticTransport({})
-            for reconcile in (True, False):
-                self.assertIsNone(publish._pii_image_preflight(plan, None, transport, reconcile=reconcile, on_plan=None))
-            self.assertFalse(transport.calls)
+    def test_non_image_publication_does_not_require_image_checks(self):
+        plan = publish.prepare_plan(self.config, self.state)
+        transport = SyntheticTransport({})
+        for reconcile in (True, False):
+            self.assertIsNone(publish._pii_image_preflight(plan, None, transport, reconcile=reconcile, on_plan=None))
+        self.assertFalse(transport.calls)
 
     def test_resume_checks_only_selected_existing_image_operations(self):
         self.config["apiDefinitions"] = [self.image]
@@ -249,7 +262,7 @@ class PiiPublicationTests(unittest.TestCase):
         for value in (None, legacy, guarded.replace("!context", "context")):
             if value is not None:
                 transport.refresh(policy, {"value": value})
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "piiRelayEnabled=false"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "preserve the selected PII relay URI"):
                 check()
         transport.refresh(policy, {"value": guarded})
         check()

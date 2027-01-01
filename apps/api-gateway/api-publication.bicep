@@ -14,7 +14,8 @@ param credentialLogin object = {}
 param entraAuthentication object = {}
 @description('Graph /meのBearer経路に、準備済みの専用OBO署名鍵を使います。')
 param graphOboEnabled bool = false
-@description('配備済みの専用 PII ACA の照合済み FQDN。空欄なら従来の本文検査を使います。')
+@description('実行前に基盤の専用PII中継バックエンドと照合するFQDN。対象操作は常にそのバックエンドを使います。')
+#disable-next-line no-unused-params // The publication plan verifies the foundation-owned backend before deployment.
 param piiRelayHost string = ''
 @description('基盤と各APIで照合済みの購読キーヘッダー名。診断の秘密マスクにも使います。')
 param subscriptionKeyHeader string = 'api-key'
@@ -348,7 +349,7 @@ var apiOperationConstraintSource = loadTextContent('policies/fragments/request/c
 var apiAuthenticationResultSource = loadTextContent('policies/fragments/authentication/core-api-authentication-result/core-api-authentication-result.cs')
 var apiTargetValidationSource = loadTextContent('policies/fragments/request/core-api-target-validation/core-api-target-validation.cs')
 var chatStoreDisabledSource = loadTextContent('policies/fragments/request/core-chat-store-disabled/core-chat-store-disabled.cs')
-var piiMaskingSource = loadTextContent('policies/fragments/request/core-pii-masking/core-pii-masking.cs')
+var piiRelayControlSource = loadTextContent('policies/snippets/request/pii-relay/control.cs')
 var modelLimitsSource = loadTextContent('policies/fragments/request/core-model-limits/core-model-limits.cs')
 var rateLimitSource = loadTextContent('policies/fragments/quota/core-rate-limit/core-rate-limit.cs')
 var tokenLimitSource = loadTextContent('policies/fragments/quota/core-token-limits/core-token-limits.cs')
@@ -363,7 +364,6 @@ var apiOperationConstraintTemplate = loadTextContent('policies/fragments/request
 var apiAuthenticationResultTemplate = loadTextContent('policies/fragments/authentication/core-api-authentication-result/core-api-authentication-result.xml')
 var apiTargetValidationTemplate = loadTextContent('policies/fragments/request/core-api-target-validation/core-api-target-validation.xml')
 var chatStoreDisabledTemplate = loadTextContent('policies/fragments/request/core-chat-store-disabled/core-chat-store-disabled.xml')
-var piiMaskingTemplate = replace(loadTextContent('policies/fragments/request/core-pii-masking/core-pii-masking.xml'), '\r\n', '\n')
 var modelLimitsTemplate = loadTextContent('policies/fragments/request/core-model-limits/core-model-limits.xml')
 var rateLimitTemplate = loadTextContent('policies/fragments/quota/core-rate-limit/core-rate-limit.xml')
 var tokenLimitTemplate = loadTextContent('policies/fragments/quota/core-token-limits/core-token-limits.xml')
@@ -497,24 +497,14 @@ var apiTargetValidationFragmentSlots = [
 var chatStoreDisabledFragmentSlots = [
   { marker: '__CORE_CHAT_STORE_DISABLED_CSHARP__', section: '', body: false, trimmed: true, indent: '      ' }
 ]
-var piiMaskingFragmentSlots = [
-  { marker: '__CORE_PII_MASKING_CONTROL_CSHARP__', section: 'control', body: false, trimmed: true, indent: '      ' }
-  { marker: '__CORE_PII_MASKING_PREPARE_CSHARP__', section: 'prepare', body: false, trimmed: true, indent: '      ' }
-  { marker: '__CORE_PII_MASKING_REQUEST_CSHARP__', section: 'request', body: false, trimmed: true, indent: '      ' }
-  { marker: '__CORE_PII_MASKING_APPLY_CSHARP__', section: 'apply', body: false, trimmed: true, indent: '      ' }
-  { marker: '__CORE_PII_MASKING_OUTPUT_CSHARP__', section: 'output', body: false, trimmed: true, indent: '      ' }
-]
-var piiMaskingApis = filter(apiDefinitions, api => empty(piiRelayHost) && !empty(piiMaskingOperations(api)))
-var piiMaskingFragmentXml = empty(piiMaskingApis) ? '' : renderPolicyTemplate(piiMaskingTemplate, piiMaskingSource, piiMaskingFragmentSlots)
-// 専用中継への切替は API 単位で行います。他の API が使用中の検査部品を上書きしません。
-// 判定は既存の control 区画を共有し、中継用 XML には専用の挿入位置を持たせます。
-var piiRelayControl = renderPolicyTemplate(loadTextContent('policies/snippets/request/pii-relay/control.xml'), piiMaskingSource, [
+// 対象操作の送信先は専用中継に固定し、マスキングの要否だけをヘッダーで渡します。
+// Responses WebSocket の接続時にも同じ control 区画で指定を検査します。
+var piiRelayControl = renderPolicyTemplate(loadTextContent('policies/snippets/request/pii-relay/control.xml'), piiRelayControlSource, [
   { marker: '__PII_RELAY_CONTROL_CSHARP__', section: 'control', body: false, trimmed: true, indent: '      ' }
 ])
 var piiRelayRouting = loadTextContent('policies/snippets/request/pii-relay/backend.xml')
-func selectPiiRelay(template string, control string, routing string) string => empty(routing) ? template : replace(replace(replace(template,
+func selectPiiRelay(template string, routing string) string => empty(routing) ? template : replace(replace(template,
   '__BACKEND_AUTHENTICATION_XML__', ''),
-  '__PII_MASKING_XML__', control),
   '__DEFAULT_BACKEND_XML__', routing)
 // 本文サイズの確認部品を、同名XMLとC#から説明コメント付きで展開します。
 var modelLimitsFragmentSlots = [
@@ -664,7 +654,7 @@ func selectGraphOboPolicy(api object, policy string, enabled bool) string => ena
   '__GRAPH_OBO_ASSERTION_XML__', graphOboSection('assertion')) : replace(policy, '__GRAPH_OBO_ASSERTION_XML__', '')
 func selectHttpCredentialPolicy(api object, policy string, graphOboEnabled bool) string => api.apiType != 'http' || contains(api, 'credentialConnection') || (graphOboEnabled && graphOboApi(api)) ? policy
   : replaceCredentialBranch(replaceCredentialBranch(policy, '<!-- core-http-credential-inbound-start -->', '<!-- core-http-credential-inbound-end -->', '__BACKEND_AUTHENTICATION_XML__'), '<!-- core-http-credential-outbound-start -->', '<!-- core-http-credential-outbound-end -->', '')
-func baseApiPolicy(api object, policyTemplate string, backendAuthentication string, backendHeaders string, credentialCallerError string, graphOboEnabled bool, piiControl string, piiRoute string) string => replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(selectPiiRelay(selectGraphOboPolicy(api, selectHttpCredentialPolicy(api, policyTemplate, graphOboEnabled), graphOboEnabled), piiControl, piiRoute),
+func baseApiPolicy(api object, policyTemplate string, backendAuthentication string, backendHeaders string, credentialCallerError string, graphOboEnabled bool, piiControl string, piiRoute string) string => replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(selectPiiRelay(selectGraphOboPolicy(api, selectHttpCredentialPolicy(api, policyTemplate, graphOboEnabled), graphOboEnabled), piiRoute),
   '__AUTHORIZATION_BASE64__', base64(string(api.authorization))),
   '__WEBSOCKET_SETTINGS_BASE64__', api.apiType == 'websocket' ? base64(string(api.websocket)) : ''),
   '__KEY_HEADER__', api.subscriptionKeyHeader),
@@ -676,7 +666,7 @@ func baseApiPolicy(api object, policyTemplate string, backendAuthentication stri
   '__BACKEND_HEADERS_XML__', backendHeaders),
   '__HTTP_VERSION__', '1'),
   '__TOKEN_LIMIT_XML__', empty(tokenLimitOperations(api)) ? '' : '<include-fragment fragment-id="core-token-limits" />'),
-  '__PII_MASKING_XML__', empty(piiMaskingOperations(api)) ? '' : '<include-fragment id="core-pii-masking" fragment-id="core-pii-masking" />'),
+  '__PII_MASKING_XML__', piiControl),
   '__CREDENTIAL_CALLER_ERROR_XML__', credentialCallerError)
 
 // カタログ操作は認証・利用枠の確認後、Broker の内部窓口で完結させます。
@@ -719,8 +709,8 @@ var mcpMetadataGuardXml = loadTextContent('policies/snippets/request/mcp-metadat
 // here and again in resources/source would exceed ARM's expanded size budget.
 var policySettings = [for (api, index) in apiDefinitions: {
   graphOboEnabled: graphOboEnabled
-  piiControl: !empty(piiRelayHost) && !empty(piiMaskingOperations(api)) ? piiRelayControl : ''
-  piiRoute: !empty(piiRelayHost) && !empty(piiMaskingOperations(api)) ? piiRelayRouting : ''
+  piiControl: !empty(piiMaskingOperations(api)) ? piiRelayControl : ''
+  piiRoute: !empty(piiMaskingOperations(api)) ? piiRelayRouting : ''
   authentication: backendAuthenticationXml[index]
   headers: backendHeadersXml[index]
   cleanup: protocolRateCleanupXml[index]
@@ -914,11 +904,6 @@ resource chatStoreDisabledFragment 'Microsoft.ApiManagement/service/policyFragme
   parent: apim
   name: 'core-chat-store-disabled'
   properties: { format: 'rawxml', description: '対象Chatの本文をJSONオブジェクトとして一度だけ読み、storeをfalseへ揃える。model・messages・stream等は維持し、本文読取り不備の監査・400応答はHTTP APIへ委ねる。', value: renderPolicyTemplate(chatStoreDisabledTemplate, chatStoreDisabledSource, chatStoreDisabledFragmentSlots) }
-}
-resource piiMaskingFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = if (!empty(piiMaskingApis)) {
-  parent: apim
-  name: 'core-pii-masking'
-  properties: { format: 'rawxml', description: '内部Brokerの検査済み範囲を対象REST操作の入力テキストに適用する。', value: piiMaskingFragmentXml }
 }
 // 操作・受付が明示したラベルでクエリの概要を観測します。要求の許可・拒否は変更しません。
 resource queryObservationFragment 'Microsoft.ApiManagement/service/policyFragments@2024-05-01' = {
@@ -1120,7 +1105,7 @@ resource apiPolicies 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' 
   parent: apis[index]
   name: 'policy'
   properties: { format: 'rawxml', value: apiPolicyValue(api, configuredApiTemplate(api.apiType), rateLimitErrorXml, policySettings[index]) }
-  dependsOn: [apiSettingsFragment, apiRequestPreparationFragment, apiInputValidationFragment, apiOperationConstraintFragment, apiAuthenticationResultFragment, apiTargetValidationFragment, chatStoreDisabledFragment, piiMaskingFragment, auditContextFragment, auditBodyModelFragment, backendAuditFragment, rateLimitFragment, tokenLimitFragment, entraUserProfileFragment, backends, operationBackends, backendAudienceNamedValues, gatewayTelemetryFragment, queryObservationFragment, queryTelemetryFragment, modelLimitsFragment, speechSsmlGuardFragment, documentInputValidationFragment, credentialConnectionFragment, credentialSessionUseFragment, credentialConnectionOutboundFragment, backendSecretNamedValues, operationBackendSecretNamedValues, realtimeObserverFragment]
+  dependsOn: [apiSettingsFragment, apiRequestPreparationFragment, apiInputValidationFragment, apiOperationConstraintFragment, apiAuthenticationResultFragment, apiTargetValidationFragment, chatStoreDisabledFragment, auditContextFragment, auditBodyModelFragment, backendAuditFragment, rateLimitFragment, tokenLimitFragment, entraUserProfileFragment, backends, operationBackends, backendAudienceNamedValues, gatewayTelemetryFragment, queryObservationFragment, queryTelemetryFragment, modelLimitsFragment, speechSsmlGuardFragment, documentInputValidationFragment, credentialConnectionFragment, credentialSessionUseFragment, credentialConnectionOutboundFragment, backendSecretNamedValues, operationBackendSecretNamedValues, realtimeObserverFragment]
 }]
 // WebSocket API では API スコープの policy を作れないため、システムが自動生成する
 // onHandshake 操作へ同じ接続開始時の認証・認可を設定します。操作本体は作成・変更しません。
@@ -1192,8 +1177,7 @@ resource operations 'Microsoft.ApiManagement/service/apis/operations@2024-05-01'
   properties: operationProperties(entry)
   dependsOn: [apis, piiSchemas, documentSchemas, apiPolicies]
 }]
-// 画像生成は切替前から両経路に対応させ、親 API が選んだ中継先の URI を上書きしません。
-// 操作の書換え規則は切替時と切り戻し時で同じです。
+// 画像生成の操作ポリシーで、親 API が選んだ中継先の URI を上書きしません。
 func operationRewrite(operation object, rewrite string) string => contains(operation, 'piiMasking') && !empty(rewrite)
   ? '<choose><when condition="@(!context.Variables.ContainsKey(&quot;gatewayPiiRelaySelected&quot;))">${rewrite}</when></choose>'
   : rewrite
@@ -1427,7 +1411,6 @@ output entraPublicationSource object = {
       { suffix: '/policyFragments/core-credential-session-use', value: replace(renderCredentialLogin(replace(renderPolicyTemplate(credentialSessionUseTemplate, credentialUseResultSource, credentialSessionUseFragmentSlots), '__CREDENTIAL_CHALLENGE_XML__', credentialChallengeXml), credentialSettings), '__GATEWAY_TELEMETRY_XML__', credentialGatewayTelemetryBody) }
       { suffix: '/policyFragments/core-credential-connection-outbound', value: replace(renderCredentialLogin(replace(credentialConnectionOutboundTemplate, '__CREDENTIAL_CHALLENGE_XML__', credentialChallengeXml), credentialSettings), '__GATEWAY_TELEMETRY_XML__', credentialGatewayTelemetryBody) }
     ],
-    !empty(piiMaskingApis) ? [{ suffix: '/policyFragments/core-pii-masking', value: piiMaskingFragmentXml }] : [],
     !empty(observerApis) ? [{ suffix: '/policyFragments/core-realtime-observer', value: realtimePolicyValue(realtimeObserverTemplate, '__REALTIME_OBSERVER_OWNER_CSHARP__', realtimeObserverOwnerSource, realtimeOwnerContextTemplate, realtimeOwnerContextSource, '  ', '      ') }] : [],
     (entraAuthentication.?enabled ?? false) ? [{ suffix: '/policyFragments/core-entra-authentication-error', value: entraAuthenticationErrorFragmentValue(entraAuthenticationErrorTemplate, gatewayTelemetryTemplate, gatewayTelemetrySource) }] : []
   )

@@ -1,10 +1,10 @@
-# Azure Language Text PII の検出タグと APIM のマスキング
+# Azure Language Text PII の検出タグと専用中継でのマスキング
 
-`X-PII-Masking` が `true` または未指定のとき、Broker はモデル入力の検出範囲を判定し、APIM が今回の入力にマスクを適用します。表の `●` はマスクするカテゴリ、空欄は保持するカテゴリです。組み込み Web 検索の最終クエリは追加検査の対象外です。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
+`X-PII-Masking` が `true` または未指定のとき、PII 専用中継がモデル入力の検出範囲を判定し、今回の入力にマスクを適用します。表の `●` はマスクするカテゴリ、空欄は保持するカテゴリです。組み込み Web 検索の最終クエリは追加検査の対象外です。 [PII マスキングの受付契約](apim-policy-catalog.md#生成aiの入力に対するpiiマスキング)
 
 ## 推論時の検出条件
 
-Azure Language Text PII の API 版とモデル版には `2026-05-01` を指定します。Language の既定の検出条件を使い、Broker が応答の `category` と `type` を照合して、保持する範囲を判定します。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の設定を使います。 [PII タスクのパラメーター](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piitaskparameters)
+Azure Language Text PII の API 版とモデル版には `2026-05-01` を指定します。Language の既定の検出条件を使い、PII 専用中継が応答の `category` と `type` を照合して、保持する範囲を判定します。独立した `POST /tools/pii/v1/redact` とその生成 MCP は専用の設定を使います。 [PII タスクのパラメーター](https://learn.microsoft.com/en-us/rest/api/language/analyze-text/analyze-text/analyze-text?view=rest-language-analyze-text-2026-05-01#piitaskparameters)
 
 - 表の195カテゴリのうち、空欄の17カテゴリを保持します。これには `Date`、`DateOfBirth`、`ExpirationDate`、`IPAddress` が含まれます。
 - 表にない `category` のうち、`PersonType`、`Quantity`、`DateTime` は `type` にかかわらず保持します。たとえば `category` が `DateTime` で `type` が `DateAndTime` の場合も該当します。
@@ -230,5 +230,5 @@ Azure Language Text PII の API 版とモデル版には `2026-05-01` を指定�
 
 変更後の保持条件を使い、配備先の Gateway を経由してモデルに渡る本文を確認する受入試験は未実施です。
 
-- Broker では合成した Azure Language の応答から保持タグとマスク対象を判定し、検出範囲の再利用を試験します。APIM ではヘッダーによる切り替えと、テキスト断片から元の入力に検出範囲を戻した結果を確認します。 [Broker の検出処理](../../../apps/credential-broker/credential_broker/pii_language.py) · [検査結果の再利用試験](../../../apps/credential-broker/tests/test_pii_reuse.py) · [APIM の単体試験](../../../tests/gateway/policies/test_inference_pii_masking.py)
+- APIM ではヘッダーと操作に応じた検査方針、専用中継への転送を確認します。PII 専用中継では合成した Azure Language の応答から保持タグとマスク対象を判定し、検出範囲の再利用と元の入力への適用結果を確認します。 [専用中継の検出処理](../../../apps/pii-relay/pii_relay/pii_language.py) · [検査結果の再利用試験](../../../apps/pii-relay/tests/test_pii_reuse.py) · [入力への適用試験](../../../apps/pii-relay/tests/test_masking.py)
 - Azure Language の検出は、現行の API・モデルに合成テキストを送る結合試験で確認します。電話番号、カード番号、マイナンバーなどの入力に対して、返るタグと検出範囲を確認し、APIM 経由では Foundry への送信内容も確認します。

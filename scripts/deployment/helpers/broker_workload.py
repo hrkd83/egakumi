@@ -6,7 +6,7 @@ from .credential_pools import resource_names
 
 
 _PROBES = {
-    'Startup': '/health/pii-masking-v2',
+    'Startup': '/health/gateway-caller-v1',
     'Readiness': '/health/gateway-caller-v1',
     'Liveness': '/health/gateway-caller-v1',
 }

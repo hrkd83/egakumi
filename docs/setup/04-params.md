@@ -90,17 +90,16 @@ test -f "$DEPLOY_PARAMS_FILE"
 
 ### Responses WebSocket を使うか決める
 
-[第15章の専用中継](15-deploy-gateway.md#pii-relay)を利用する場合は、初回の `azd up` より前に `params.local.json` の `gateway` に次の真偽値を設定します。既存の公開名と認証設定は保持します。両項目は省略時に `false` です。
+標準構成の Responses、Chat Completions、画像生成は [PII 専用中継](15-deploy-gateway.md#pii-relay)を通ります。初回の `azd up` より前に `network.subnetPrefixes.pii` に専用の未使用の `/26` を指定します。マスキングを省略できる要求にも同じ経路を使います。
 
-| 利用する経路 | 初回の `gateway.responsesWebSocketEnabled` | 初回の `gateway.piiRelayEnabled` |
-| --- | --- | --- |
-| 従来の HTTP/SSE | `false` | `false` |
-| PII 専用中継で HTTP/SSE を処理 | `false` | `false` |
-| PII 専用中継で HTTP/SSE と Responses WebSocket を処理 | `true` | `false` |
+| 利用する経路 | `gateway.responsesWebSocketEnabled` |
+| --- | --- |
+| HTTP/SSE | `false`（既定） |
+| HTTP/SSE と Responses WebSocket | `true` |
 
-PII 専用中継には `network.subnetPrefixes.pii` の専用 `/26` が必要です。Responses WebSocket も使う場合は `network.subnetPrefixes.relay` も確認し、第05章で監査中継の転送を準備します。音声用 WebSocket の設定は変更しません。
+Responses WebSocket を使う場合は `network.subnetPrefixes.relay` も確認し、第05章で監査中継の転送を準備します。音声用 WebSocket の設定は変更しません。
 
-新規構築で専用中継を使う場合は、[第15章の手順 6-1](15-deploy-gateway.md#pii-relay) で専用鍵・専用アプリ・APIM の接続先を準備するまで `gateway.piiRelayEnabled=false` に保ちます。準備が済んだら `true` に変更して手順 4 で Gateway を初回配備します。
+[第15章の手順 6-1](15-deploy-gateway.md#pii-relay)で専用鍵・専用アプリ・APIM の接続先を準備してから、手順 4 で Gateway を初回配備します。
 
 ### 証明書検証の公開DNS設定
 
