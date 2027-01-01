@@ -6,6 +6,7 @@
 | 共用基盤を構築・確認する | [05. 基盤構築](setup/05-build-infra.md) · [06. 構築結果の確認と再開](setup/06-verify-infra.md) |
 | 監視とメール通知を確認する | [07. 監視の通知先を確認する](setup/07-notification-recipients.md) · [08. 標準メールの受信を試験する](setup/08-notification-test.md) · [監視の受入試験](testing/notification-alerts.md) · [Azure Monitorの運用](operations/azure-monitor.md) |
 | 構築・通信・認証・APIを確認する | [テストと受入](testing/README.md) |
+| Codex の長い会話で待ち時間が増える理由を調べる | [7経路の実測と Gateway の設計判断](testing/codex-performance.md) |
 | 配備後に更新・保守・復旧する | [運用手順](operations/README.md) |
 | Foundryのモデルを配備・更新する | [初回の個別配備](setup/14-deploy-foundry.md) · [運用TIPS](tips/foundry-model-deployment.md) |
 | 設計や設定値を調べる | [仕様と構成のリファレンス](reference/README.md) |

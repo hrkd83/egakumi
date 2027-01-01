@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1176 974" width="1176" height="974" role="img" aria-labelledby="title description">
+<title id="title">推論を除いた出力速度と入力トークン数の関係</title>
+<desc id="description">合成資料を使った Codex の7経路。入力を2.5万トークンずつに分け、折れ線で中央値、下の表で中央値と採用件数を示す。</desc>
+<rect width="1176" height="974" fill="#fff" rx="14"/>
+<g font-family="Meiryo, Yu Gothic, Hiragino Sans, Noto Sans CJK JP, sans-serif" font-size="18" fill="#162d42" style="font-variant-numeric:tabular-nums">
+<text x="34" y="49" font-size="29" font-weight="bold">推論を除いた出力速度</text>
+<text x="35" y="84" fill="#455f74">中央値（トークン / 秒）　／　高いほど高速</text>
+<text x="1140" y="49" text-anchor="end" fill="#466078" font-size="17">Codex　/　7経路の比較</text>
+<text x="1140" y="84" text-anchor="end" fill="#455f74">入力トークン数（万）</text>
+<rect x="802" y="115" width="96" height="338" fill="#edf8f6"/>
+<path d="M55 453 L898 453" stroke="#9bb1be" stroke-width="1.4"/>
+<text x="43" y="459" text-anchor="end" fill="#466078">0</text>
+<path d="M55 385.4 L898 385.4" stroke="#d5e2e9" stroke-width="1.4"/>
+<text x="43" y="391.4" text-anchor="end" fill="#466078">10</text>
+<path d="M55 317.8 L898 317.8" stroke="#d5e2e9" stroke-width="1.4"/>
+<text x="43" y="323.8" text-anchor="end" fill="#466078">20</text>
+<path d="M55 250.2 L898 250.2" stroke="#d5e2e9" stroke-width="1.4"/>
+<text x="43" y="256.2" text-anchor="end" fill="#466078">30</text>
+<path d="M55 182.6 L898 182.6" stroke="#d5e2e9" stroke-width="1.4"/>
+<text x="43" y="188.6" text-anchor="end" fill="#466078">40</text>
+<path d="M55 115 L898 115" stroke="#d5e2e9" stroke-width="1.4"/>
+<text x="43" y="121" text-anchor="end" fill="#466078">50</text>
+<text x="80" y="484" text-anchor="middle" font-size="16" fill="#31495d">0–2.5</text>
+<text x="176.25" y="484" text-anchor="middle" font-size="16" fill="#31495d">2.5–5</text>
+<text x="272.5" y="484" text-anchor="middle" font-size="16" fill="#31495d">5–7.5</text>
+<text x="368.75" y="484" text-anchor="middle" font-size="16" fill="#31495d">7.5–10</text>
+<text x="465" y="484" text-anchor="middle" font-size="16" fill="#31495d">10–12.5</text>
+<text x="561.25" y="484" text-anchor="middle" font-size="16" fill="#31495d">12.5–15</text>
+<text x="657.5" y="484" text-anchor="middle" font-size="16" fill="#31495d">15–17.5</text>
+<text x="753.75" y="484" text-anchor="middle" font-size="16" fill="#31495d">17.5–20</text>
+<text x="850" y="484" text-anchor="middle" font-size="16" fill="#31495d">20–22.5</text>
+<g fill="#91480a" stroke="white" stroke-width="1.7">
+<path d="M80 243.42 L176.25 251.35 L272.5 309.33 L368.75 347.91 L465 370.12 L561.25 373.66 L657.5 379.58 L753.75 386.05 L850 392.01" stroke="#91480a" stroke-width="3" stroke-dasharray="10 5 2 5" stroke-linejoin="round" fill="none"/>
+<path d="M80 236.42 l7 7 -7 7 -7 -7 Z"/><path d="M176.25 244.35 l7 7 -7 7 -7 -7 Z"/><path d="M272.5 302.33 l7 7 -7 7 -7 -7 Z"/><path d="M368.75 340.91 l7 7 -7 7 -7 -7 Z"/><path d="M465 363.12 l7 7 -7 7 -7 -7 Z"/><path d="M561.25 366.66 l7 7 -7 7 -7 -7 Z"/><path d="M657.5 372.58 l7 7 -7 7 -7 -7 Z"/><path d="M753.75 379.05 l7 7 -7 7 -7 -7 Z"/><path d="M850 385.01 l7 7 -7 7 -7 -7 Z"/>
+</g>
+<g fill="#7042a1" stroke="white" stroke-width="1.7">
+<path d="M80 317.64 L176.25 200.94 L272.5 291.33 L368.75 348.93 L465 371.86 L561.25 375.13 L657.5 382.28 L753.75 385.58 L850 392.5" stroke="#7042a1" stroke-width="3" stroke-dasharray="7 4" stroke-linejoin="round" fill="none"/>
+<circle cx="80" cy="317.64" r="5"/><circle cx="176.25" cy="200.94" r="5"/><circle cx="272.5" cy="291.33" r="5"/><circle cx="368.75" cy="348.93" r="5"/><circle cx="465" cy="371.86" r="5"/><circle cx="561.25" cy="375.13" r="5"/><circle cx="657.5" cy="382.28" r="5"/><circle cx="753.75" cy="385.58" r="5"/><circle cx="850" cy="392.5" r="5"/>
+</g>
+<g fill="#ad2545" stroke="white" stroke-width="1.7">
+<path d="M80 271.17 L176.25 243.85 L272.5 313.75 L368.75 351.26 L465 358.63 L561.25 375.55 L657.5 386.1 L753.75 389.28 L850 394.43" stroke="#ad2545" stroke-width="3" stroke-linejoin="round" fill="none"/>
+<rect x="75" y="266.17" width="10" height="10" rx="1"/><rect x="171.25" y="238.85" width="10" height="10" rx="1"/><rect x="267.5" y="308.75" width="10" height="10" rx="1"/><rect x="363.75" y="346.26" width="10" height="10" rx="1"/><rect x="460" y="353.63" width="10" height="10" rx="1"/><rect x="556.25" y="370.55" width="10" height="10" rx="1"/><rect x="652.5" y="381.1" width="10" height="10" rx="1"/><rect x="748.75" y="384.28" width="10" height="10" rx="1"/><rect x="845" y="389.43" width="10" height="10" rx="1"/>
+</g>
+<g fill="#a54f20" stroke="white" stroke-width="1.7">
+<path d="M80 171.02 L176.25 257.92 L272.5 255.47 L368.75 298.87 L465 303.25 L561.25 314.08 L657.5 309.3 L753.75 331.26 L850 340.77" stroke="#a54f20" stroke-width="3" stroke-dasharray="2 5" stroke-linejoin="round" fill="none"/>
+<rect x="75" y="166.02" width="10" height="10" rx="1"/><rect x="171.25" y="252.92" width="10" height="10" rx="1"/><rect x="267.5" y="250.47" width="10" height="10" rx="1"/><rect x="363.75" y="293.87" width="10" height="10" rx="1"/><rect x="460" y="298.25" width="10" height="10" rx="1"/><rect x="556.25" y="309.08" width="10" height="10" rx="1"/><rect x="652.5" y="304.3" width="10" height="10" rx="1"/><rect x="748.75" y="326.26" width="10" height="10" rx="1"/><rect x="845" y="335.77" width="10" height="10" rx="1"/>
+</g>
+<g fill="#2c51a1" stroke="white" stroke-width="1.7">
+<path d="M80 294.33 L176.25 276.97 L272.5 255.96 L368.75 248.45 L465 249.12 L561.25 252.88 L657.5 264.04 L753.75 270.02 L850 271.66" stroke="#2c51a1" stroke-width="3" stroke-dasharray="4 6" stroke-linejoin="round" fill="none"/>
+<path d="M80 287.33 l7 7 -7 7 -7 -7 Z"/><path d="M176.25 269.97 l7 7 -7 7 -7 -7 Z"/><path d="M272.5 248.96 l7 7 -7 7 -7 -7 Z"/><path d="M368.75 241.45 l7 7 -7 7 -7 -7 Z"/><path d="M465 242.12 l7 7 -7 7 -7 -7 Z"/><path d="M561.25 245.88 l7 7 -7 7 -7 -7 Z"/><path d="M657.5 257.04 l7 7 -7 7 -7 -7 Z"/><path d="M753.75 263.02 l7 7 -7 7 -7 -7 Z"/><path d="M850 264.66 l7 7 -7 7 -7 -7 Z"/>
+</g>
+<g fill="#1265b3" stroke="white" stroke-width="1.7">
+<path d="M80 236.14 L176.25 184.38 L272.5 243.99 L368.75 288.09 L465 304.86 L561.25 317.4 L657.5 331.1 L753.75 344.17 L850 350.71" stroke="#1265b3" stroke-width="3" stroke-dasharray="13 4" stroke-linejoin="round" fill="none"/>
+<circle cx="80" cy="236.14" r="5"/><circle cx="176.25" cy="184.38" r="5"/><circle cx="272.5" cy="243.99" r="5"/><circle cx="368.75" cy="288.09" r="5"/><circle cx="465" cy="304.86" r="5"/><circle cx="561.25" cy="317.4" r="5"/><circle cx="657.5" cy="331.1" r="5"/><circle cx="753.75" cy="344.17" r="5"/><circle cx="850" cy="350.71" r="5"/>
+</g>
+<g fill="#007260" stroke="white" stroke-width="1.7">
+<path d="M80 139.43 L176.25 197.63 L272.5 218.46 L368.75 222.37 L465 207.75 L561.25 217.47 L657.5 239.45 L753.75 241.11 L850 245.45" stroke="#007260" stroke-width="4.5" stroke-linejoin="round" fill="none"/>
+<circle cx="80" cy="139.43" r="6"/><circle cx="176.25" cy="197.63" r="6"/><circle cx="272.5" cy="218.46" r="6"/><circle cx="368.75" cy="222.37" r="6"/><circle cx="465" cy="207.75" r="6"/><circle cx="561.25" cy="217.47" r="6"/><circle cx="657.5" cy="239.45" r="6"/><circle cx="753.75" cy="241.11" r="6"/><circle cx="850" cy="245.45" r="6"/>
+</g>
+<path d="M860 245.45 H870 L915 245.45 H925" stroke="#007260" stroke-width="1.6" fill="none"/>
+<text x="936" y="251.45" fill="#007260" font-size="18" font-weight="bold">GW・WebSocket 有効</text>
+<path d="M860 271.66 H870 L915 277.45 H925" stroke="#2c51a1" stroke-width="1.6" fill="none"/>
+<text x="936" y="283.45" fill="#2c51a1" font-size="18" font-weight="bold">OpenAI 直結</text>
+<path d="M860 340.77 H870 L915 321 H925" stroke="#a54f20" stroke-width="1.6" fill="none"/>
+<text x="936" y="327" fill="#a54f20" font-size="18" font-weight="bold">Foundry 直結</text>
+<path d="M860 350.71 H870 L915 353 H925" stroke="#1265b3" stroke-width="1.6" fill="none"/>
+<text x="936" y="359" fill="#1265b3" font-size="18" font-weight="bold">GW・本文検査なし</text>
+<path d="M860 392.01 H870 L915 385 H925" stroke="#91480a" stroke-width="1.6" fill="none"/>
+<text x="936" y="391" fill="#91480a" font-size="18" font-weight="bold">GW・PII 無効</text>
+<path d="M860 392.5 H870 L915 417 H925" stroke="#7042a1" stroke-width="1.6" fill="none"/>
+<text x="936" y="423" fill="#7042a1" font-size="18" font-weight="bold">GW・IDPS 検知のみ</text>
+<path d="M860 394.43 H870 L915 449 H925" stroke="#ad2545" stroke-width="1.6" fill="none"/>
+<text x="936" y="455" fill="#ad2545" font-size="18" font-weight="bold">GW・PII 有効</text>
+<rect x="22" y="513" width="1132" height="46" rx="7" fill="#18384d"/>
+<text x="40" y="543" fill="white" font-size="17">入力トークン数（万）</text>
+<text x="285" y="543" text-anchor="middle" fill="white" font-size="17">0–2.5</text>
+<text x="381" y="543" text-anchor="middle" fill="white" font-size="17">2.5–5</text>
+<text x="477" y="543" text-anchor="middle" fill="white" font-size="17">5–7.5</text>
+<text x="573" y="543" text-anchor="middle" fill="white" font-size="17">7.5–10</text>
+<text x="669" y="543" text-anchor="middle" fill="white" font-size="17">10–12.5</text>
+<text x="765" y="543" text-anchor="middle" fill="white" font-size="17">12.5–15</text>
+<text x="861" y="543" text-anchor="middle" fill="white" font-size="17">15–17.5</text>
+<text x="957" y="543" text-anchor="middle" fill="white" font-size="17">17.5–20</text>
+<text x="1053" y="543" text-anchor="middle" fill="white" font-size="17">20–22.5</text>
+<g fill="#ad2545">
+<rect x="22" y="559" width="1132" height="52" fill="#ffffff"/>
+<path d="M33 585 L67 585" stroke="#ad2545" stroke-width="3"/>
+<rect x="45" y="580" width="10" height="10" rx="1"/>
+<text x="75" y="591" font-size="16" font-weight="bold">GW・PII 有効</text>
+</g>
+<text x="285" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">26.9</text>
+<text x="285" y="602" text-anchor="middle" fill="#4a6076" font-size="15">4件</text>
+<text x="381" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">30.9</text>
+<text x="381" y="602" text-anchor="middle" fill="#4a6076" font-size="15">17件</text>
+<text x="477" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">20.6</text>
+<text x="477" y="602" text-anchor="middle" fill="#4a6076" font-size="15">74件</text>
+<text x="573" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">15.1</text>
+<text x="573" y="602" text-anchor="middle" fill="#4a6076" font-size="15">64件</text>
+<text x="669" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">14.0</text>
+<text x="669" y="602" text-anchor="middle" fill="#4a6076" font-size="15">45件</text>
+<text x="765" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">11.5</text>
+<text x="765" y="602" text-anchor="middle" fill="#4a6076" font-size="15">70件</text>
+<text x="861" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">9.9</text>
+<text x="861" y="602" text-anchor="middle" fill="#4a6076" font-size="15">44件</text>
+<text x="957" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">9.4</text>
+<text x="957" y="602" text-anchor="middle" fill="#4a6076" font-size="15">83件</text>
+<text x="1053" y="582" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">8.7</text>
+<text x="1053" y="602" text-anchor="middle" fill="#4a6076" font-size="15">61件</text>
+<g fill="#7042a1">
+<rect x="22" y="611" width="1132" height="52" fill="#f0f5f8"/>
+<path d="M33 637 L67 637" stroke="#7042a1" stroke-width="3" stroke-dasharray="7 4"/>
+<circle cx="50" cy="637" r="5"/>
+<text x="75" y="643" font-size="16" font-weight="bold">GW・IDPS 検知のみ</text>
+</g>
+<text x="285" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">20.0</text>
+<text x="285" y="654" text-anchor="middle" fill="#4a6076" font-size="15">4件</text>
+<text x="381" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">37.3</text>
+<text x="381" y="654" text-anchor="middle" fill="#4a6076" font-size="15">14件</text>
+<text x="477" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">23.9</text>
+<text x="477" y="654" text-anchor="middle" fill="#4a6076" font-size="15">72件</text>
+<text x="573" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">15.4</text>
+<text x="573" y="654" text-anchor="middle" fill="#4a6076" font-size="15">68件</text>
+<text x="669" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">12.0</text>
+<text x="669" y="654" text-anchor="middle" fill="#4a6076" font-size="15">41件</text>
+<text x="765" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">11.5</text>
+<text x="765" y="654" text-anchor="middle" fill="#4a6076" font-size="15">63件</text>
+<text x="861" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">10.5</text>
+<text x="861" y="654" text-anchor="middle" fill="#4a6076" font-size="15">53件</text>
+<text x="957" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">10.0</text>
+<text x="957" y="654" text-anchor="middle" fill="#4a6076" font-size="15">81件</text>
+<text x="1053" y="634" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">8.9</text>
+<text x="1053" y="654" text-anchor="middle" fill="#4a6076" font-size="15">52件</text>
+<g fill="#91480a">
+<rect x="22" y="663" width="1132" height="52" fill="#ffffff"/>
+<path d="M33 689 L67 689" stroke="#91480a" stroke-width="3" stroke-dasharray="10 5 2 5"/>
+<path d="M50 682 l7 7 -7 7 -7 -7 Z"/>
+<text x="75" y="695" font-size="16" font-weight="bold">GW・PII 無効</text>
+</g>
+<text x="285" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">31.0</text>
+<text x="285" y="706" text-anchor="middle" fill="#4a6076" font-size="15">4件</text>
+<text x="381" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">29.8</text>
+<text x="381" y="706" text-anchor="middle" fill="#4a6076" font-size="15">14件</text>
+<text x="477" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">21.3</text>
+<text x="477" y="706" text-anchor="middle" fill="#4a6076" font-size="15">59件</text>
+<text x="573" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">15.5</text>
+<text x="573" y="706" text-anchor="middle" fill="#4a6076" font-size="15">67件</text>
+<text x="669" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">12.3</text>
+<text x="669" y="706" text-anchor="middle" fill="#4a6076" font-size="15">32件</text>
+<text x="765" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">11.7</text>
+<text x="765" y="706" text-anchor="middle" fill="#4a6076" font-size="15">64件</text>
+<text x="861" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">10.9</text>
+<text x="861" y="706" text-anchor="middle" fill="#4a6076" font-size="15">67件</text>
+<text x="957" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">9.9</text>
+<text x="957" y="706" text-anchor="middle" fill="#4a6076" font-size="15">47件</text>
+<text x="1053" y="686" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">9.0</text>
+<text x="1053" y="706" text-anchor="middle" fill="#4a6076" font-size="15">73件</text>
+<g fill="#1265b3">
+<rect x="22" y="715" width="1132" height="52" fill="#f0f5f8"/>
+<path d="M33 741 L67 741" stroke="#1265b3" stroke-width="3" stroke-dasharray="13 4"/>
+<circle cx="50" cy="741" r="5"/>
+<text x="75" y="747" font-size="16" font-weight="bold">GW・本文検査なし</text>
+</g>
+<text x="285" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">32.1</text>
+<text x="285" y="758" text-anchor="middle" fill="#4a6076" font-size="15">4件</text>
+<text x="381" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">39.7</text>
+<text x="381" y="758" text-anchor="middle" fill="#4a6076" font-size="15">15件</text>
+<text x="477" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">30.9</text>
+<text x="477" y="758" text-anchor="middle" fill="#4a6076" font-size="15">66件</text>
+<text x="573" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">24.4</text>
+<text x="573" y="758" text-anchor="middle" fill="#4a6076" font-size="15">61件</text>
+<text x="669" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">21.9</text>
+<text x="669" y="758" text-anchor="middle" fill="#4a6076" font-size="15">34件</text>
+<text x="765" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">20.1</text>
+<text x="765" y="758" text-anchor="middle" fill="#4a6076" font-size="15">70件</text>
+<text x="861" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">18.0</text>
+<text x="861" y="758" text-anchor="middle" fill="#4a6076" font-size="15">56件</text>
+<text x="957" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">16.1</text>
+<text x="957" y="758" text-anchor="middle" fill="#4a6076" font-size="15">68件</text>
+<text x="1053" y="738" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">15.1</text>
+<text x="1053" y="758" text-anchor="middle" fill="#4a6076" font-size="15">58件</text>
+<g fill="#a54f20">
+<rect x="22" y="767" width="1132" height="52" fill="#ffffff"/>
+<path d="M33 793 L67 793" stroke="#a54f20" stroke-width="3" stroke-dasharray="2 5"/>
+<rect x="45" y="788" width="10" height="10" rx="1"/>
+<text x="75" y="799" font-size="16" font-weight="bold">Foundry 直結</text>
+</g>
+<text x="285" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">41.7</text>
+<text x="285" y="810" text-anchor="middle" fill="#4a6076" font-size="15">5件</text>
+<text x="381" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">28.9</text>
+<text x="381" y="810" text-anchor="middle" fill="#4a6076" font-size="15">16件</text>
+<text x="477" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">29.2</text>
+<text x="477" y="810" text-anchor="middle" fill="#4a6076" font-size="15">69件</text>
+<text x="573" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">22.8</text>
+<text x="573" y="810" text-anchor="middle" fill="#4a6076" font-size="15">61件</text>
+<text x="669" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">22.2</text>
+<text x="669" y="810" text-anchor="middle" fill="#4a6076" font-size="15">43件</text>
+<text x="765" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">20.5</text>
+<text x="765" y="810" text-anchor="middle" fill="#4a6076" font-size="15">70件</text>
+<text x="861" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">21.3</text>
+<text x="861" y="810" text-anchor="middle" fill="#4a6076" font-size="15">42件</text>
+<text x="957" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">18.0</text>
+<text x="957" y="810" text-anchor="middle" fill="#4a6076" font-size="15">83件</text>
+<text x="1053" y="790" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">16.6</text>
+<text x="1053" y="810" text-anchor="middle" fill="#4a6076" font-size="15">59件</text>
+<g fill="#2c51a1">
+<rect x="22" y="819" width="1132" height="52" fill="#f0f5f8"/>
+<path d="M33 845 L67 845" stroke="#2c51a1" stroke-width="3" stroke-dasharray="4 6"/>
+<path d="M50 838 l7 7 -7 7 -7 -7 Z"/>
+<text x="75" y="851" font-size="16" font-weight="bold">OpenAI 直結</text>
+</g>
+<text x="285" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">23.5</text>
+<text x="285" y="862" text-anchor="middle" fill="#4a6076" font-size="15">4件</text>
+<text x="381" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">26.0</text>
+<text x="381" y="862" text-anchor="middle" fill="#4a6076" font-size="15">19件</text>
+<text x="477" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">29.1</text>
+<text x="477" y="862" text-anchor="middle" fill="#4a6076" font-size="15">80件</text>
+<text x="573" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">30.3</text>
+<text x="573" y="862" text-anchor="middle" fill="#4a6076" font-size="15">51件</text>
+<text x="669" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">30.2</text>
+<text x="669" y="862" text-anchor="middle" fill="#4a6076" font-size="15">35件</text>
+<text x="765" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">29.6</text>
+<text x="765" y="862" text-anchor="middle" fill="#4a6076" font-size="15">44件</text>
+<text x="861" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">28.0</text>
+<text x="861" y="862" text-anchor="middle" fill="#4a6076" font-size="15">37件</text>
+<text x="957" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">27.1</text>
+<text x="957" y="862" text-anchor="middle" fill="#4a6076" font-size="15">62件</text>
+<text x="1053" y="842" text-anchor="middle" font-size="19" font-weight="bold" fill="#162d42">26.8</text>
+<text x="1053" y="862" text-anchor="middle" fill="#4a6076" font-size="15">44件</text>
+<g fill="#007260">
+<rect x="22" y="871" width="1132" height="52" fill="#def4ef"/>
+<path d="M33 897 L67 897" stroke="#007260" stroke-width="4.5"/>
+<circle cx="50" cy="897" r="6"/>
+<text x="75" y="903" font-size="16" font-weight="bold">GW・WebSocket 有効</text>
+</g>
+<text x="285" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">46.4</text>
+<text x="285" y="914" text-anchor="middle" fill="#4a6076" font-size="15">7件</text>
+<text x="381" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">37.8</text>
+<text x="381" y="914" text-anchor="middle" fill="#4a6076" font-size="15">21件</text>
+<text x="477" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">34.7</text>
+<text x="477" y="914" text-anchor="middle" fill="#4a6076" font-size="15">69件</text>
+<text x="573" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">34.1</text>
+<text x="573" y="914" text-anchor="middle" fill="#4a6076" font-size="15">48件</text>
+<text x="669" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">36.3</text>
+<text x="669" y="914" text-anchor="middle" fill="#4a6076" font-size="15">47件</text>
+<text x="765" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">34.8</text>
+<text x="765" y="914" text-anchor="middle" fill="#4a6076" font-size="15">77件</text>
+<text x="861" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">31.6</text>
+<text x="861" y="914" text-anchor="middle" fill="#4a6076" font-size="15">37件</text>
+<text x="957" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">31.3</text>
+<text x="957" y="914" text-anchor="middle" fill="#4a6076" font-size="15">75件</text>
+<text x="1053" y="894" text-anchor="middle" font-size="19" font-weight="bold" fill="#007260">30.7</text>
+<text x="1053" y="914" text-anchor="middle" fill="#4a6076" font-size="15">60件</text>
+<text x="34" y="955" font-size="16" fill="#445d72">各帯は下限を含み、上限を含みません。GW は Gateway。WebSocket の最初の帯は再測定値です。</text>
+</g>
+</svg>
