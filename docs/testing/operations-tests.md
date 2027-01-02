@@ -8,6 +8,7 @@
 | [API・モデルの変更](../operations/apim.md) | ポリシーの適用先、公開操作、固定バックエンドとFirewall許可、必要なWAF、監査、元の設定への復旧 |
 | [WAF・監視の保守](../operations/platform-settings.md) | 経路・関連付けの事前照合と途中失敗時の読戻し、Prevention、9用途の本文検査OFF、Speech STT・TTS共通のポリシーとAPIMの操作別検査、正常・拒否、ストリーム切断の有無、相関ログ |
 | [Azure Monitorの監視と通知](notification-alerts.md) | 規則の評価、発報・復旧、アクショングループと宛先、実際の受信 |
+| [監視ダッシュボードの更新](../setup/17-deploy-dashboard.md) | 監視対象の容量変更前後で計画を比較し、反映後にグラフと説明の上下限を実設定と照合。通知先やアプリの構成を維持し、運用者の閲覧権限で元の指標と比較 |
 | [公開TLSとフェデレーション資格情報](../operations/secrets-and-certificates.md) | 公開TLSの版とAppGWへの反映、内部接続のSNI・証明書検証、CMの本人接続と資格情報の回収 |
 | [フェデレーション資格情報の運用](../operations/portal-authentication.md) | 対象アプリと専用UAMIの照合、切替後のログイン・API試用とGraph OBO、旧資格情報を保持した期間の復旧 |
 | [APIM購読キー](../operations/access-and-keys.md) | 必要時のみ `Released APIs` の試験用購読を手動作成し、製品の範囲、主副の切替、旧値と停止後の拒否を確認 |

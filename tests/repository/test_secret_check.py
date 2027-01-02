@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,10 @@ class SecretCheckTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        # Keep the fixture's index, author, filters, and signing independent of the caller.
+        self.environment = {key: value for key, value in os.environ.items()
+                            if not key.startswith("GIT_")}
+        self.environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.git("init", "--quiet", "--initial-branch=main")
         self.git("config", "user.name", "Example contributor")
         self.git("config", "user.email", "developer@example.com")
@@ -24,7 +29,8 @@ class SecretCheckTests(unittest.TestCase):
         self.base = self.save()
 
     def git(self, *arguments):
-        return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.DEVNULL).strip().decode()
+        return subprocess.check_output(["git", *arguments], cwd=self.root, env=self.environment,
+                                       stderr=subprocess.DEVNULL).strip().decode()
 
     def write(self, name, content):
         path = self.root / name
@@ -40,7 +46,7 @@ class SecretCheckTests(unittest.TestCase):
         arguments = [sys.executable, "-I", "-B", str(SCRIPT), "--head", head]
         if base is not None:
             arguments += ["--base", base]
-        return subprocess.run(arguments, cwd=self.root, capture_output=True, text=True, check=False)
+        return subprocess.run(arguments, cwd=self.root, env=self.environment, capture_output=True, text=True, check=False)
 
     def test_known_token_families_are_rejected_without_echoing_values_or_paths(self):
         for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-", "sk-proj-",
@@ -143,7 +149,7 @@ class SecretCheckTests(unittest.TestCase):
                           ("--invalid-private-argument",)):
             with self.subTest(arguments=arguments):
                 result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *arguments],
-                                        cwd=self.root, capture_output=True, text=True, check=False)
+                                        cwd=self.root, env=self.environment, capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "secret-check: ERROR inspection failed\n")
                 self.assertEqual(result.stderr, "")

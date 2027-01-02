@@ -1,16 +1,17 @@
 """APIM世代の更新・再開・撤去先の取り違えを、合成記録だけで検証する。"""
 import copy
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
 from tests.support.configuration_fixtures import fixture
+from tests.support.private_paths import directory_link, write_private
 from deployment.helpers import apim_generations as generations
 from deployment.helpers.apim_naming import apim_name
 from deployment.helpers.paths import LocalPaths
+from deployment.helpers.private_permissions import check_private_permissions
 from setup import prepare_local_environment
 
 
@@ -69,8 +70,7 @@ class ApimGenerationTests(unittest.TestCase):
     def test_rotation_keeps_inputs_and_secrets_and_archives_all_old_state(self):
         self.completed()
         secret = self.paths.secrets / 'fixture-secret.txt'
-        secret.write_text('synthetic-only')
-        secret.chmod(0o600)
+        write_private(secret, 'synthetic-only')
         self.write(self.paths.state / 'image-build.json', {'status': 'old-generation'})
         with mock.patch.object(generations, 'generate_apim_instance_id', return_value='def456') as generate:
             result = self.prepare_next()
@@ -82,13 +82,16 @@ class ApimGenerationTests(unittest.TestCase):
         self.assertEqual(secret.read_text(), 'synthetic-only')
         self.assertEqual(result['apimName'], apim_name(expected))
         archived = self.paths.root / 'history/apim/abc123/state'
+        check_private_permissions(archived.parent / 'preparation.json')
+        check_private_permissions(archived / 'latest.json')
         self.assertEqual(json.loads((archived / 'latest.json').read_text()), self.state)
         self.assertTrue((archived / 'image-build.json').is_file())
         self.assertEqual(list(self.paths.state.iterdir()), [])
         generations.assert_current_instance(current, self.paths)
         with self.assertRaisesRegex(ValueError, 'retired'):
             generations.assert_current_instance(self.config, self.paths)
-        self.assertEqual(os.stat(self.paths.params).st_mode & 0o777, 0o600)
+        check_private_permissions(self.paths.params)
+        check_private_permissions(secret)
 
     def test_missing_or_foreign_postdown_never_changes_parameters(self):
         original = self.paths.params.read_bytes()
@@ -174,10 +177,11 @@ class ApimGenerationTests(unittest.TestCase):
 
     def test_symlink_history_cannot_move_state_outside_the_environment(self):
         self.completed()
-        (self.paths.root / 'history').symlink_to(self.root, target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, 'symbolic links'):
-            self.prepare_next()
+        with directory_link(self.paths.root / 'history', self.root):
+            with self.assertRaisesRegex(ValueError, 'symbolic links|reparse points'):
+                self.prepare_next()
         self.assertTrue((self.paths.state / 'latest.json').exists())
+        self.assertFalse((self.root / 'apim').exists())
 
     def test_old_apim_name_cannot_be_relabelled_as_new_instance_state(self):
         self.state['serviceResourceIds']['apim'] = self.state['serviceResourceIds']['apim'].rsplit('-', 1)[0]

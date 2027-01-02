@@ -1,0 +1,7 @@
+ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{auditEnv}"
+| where ContainerName =~ "indexer" and (JobName =~ "@{indexJob}" or JobName startswith "@{indexJob}-")
+| extend lagSec=toint(parse_json(Log).primaryLagSeconds)
+| where isnotnull(lagSec)
+| summarize ['索引の遅れ']=max(lagSec) by bin(TimeGenerated,5m)
+| order by TimeGenerated asc

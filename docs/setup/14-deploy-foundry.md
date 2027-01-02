@@ -32,7 +32,7 @@ python -I -B apps/foundry/deploy.py --environment "$env:DEPLOY_ENVIRONMENT" --pa
 
 反映の終了コード `0` と、`.local/<environment>/state/foundry-deployment.json` の `status: deployed` を確認します。今回の入力と `foundryModels` の配備先・配備名・版・SKU・容量を照合します。`skippedFoundryModels` には見送りの理由が記録されます。Gateway と Portal は、通常の反映時に Azure から現在の配備を取得して公開対象を選びます。
 
-同じチェックアウトでGatewayとPortalの計画に進むと、基盤とモデルの配備記録をそのまま参照できます。初期構築では第17章で[維持管理資料の一部として保管](17-verify-deployment.md#構築記録を保管する)します。
+同じチェックアウトでGatewayとPortalの計画に進むと、基盤とモデルの配備記録をそのまま参照できます。初期構築では第18章で[維持管理資料の一部として保管](18-verify-deployment.md#構築記録を保管する)します。
 
 通常の計画でモデル配備記録だけがなく、基盤記録にもモデル一覧がない場合は、Azure にモデル配備を照会します。保存済みの記録が壊れている場合や、対象環境と一致しない場合は処理を止めます。
 

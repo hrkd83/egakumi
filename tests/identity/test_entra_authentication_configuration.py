@@ -450,6 +450,7 @@ class EntraPublicationBoundaryTests(unittest.TestCase):
         config, state = fixture_test.config, fixture_test.state
         config["tenantId"] = "55555555-5555-4555-8555-555555555555"
         state["tenantId"] = config["tenantId"]
+        fixture_test.inventory[fixture_test.pii_identity_id]["body"]["properties"]["tenantId"] = config["tenantId"]
         config["gateway"]["authentication"]["entra"] = entra_fixture()
         config["gateway"]["authentication"]["entra"]["userLimits"] = {
             "requestRate": {"calls": 1000, "renewalPeriodSeconds": 60},

@@ -1,0 +1,304 @@
+{
+  "tab": "SQL Database",
+  "panels": [
+    {
+      "id": 863,
+      "title": "CPU 使用率（1分平均）",
+      "type": "timeseries",
+      "description": "cpu_percent · Average　認証用の Broker と Portal の各データベースで、利用できる CPU に対する使用率を比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "timeseries-741",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 864,
+        "title": "処理の余力 ｜ cpu_percent",
+        "content": "認証用の Broker と Portal の各データベースで、利用できる CPU に対する使用率を比較します。\n\n**判断の目安**　橙の 80% と赤の 95% は点検の目安です。高止まりと応答時間の増加が重なれば処理の集中を疑います。\n\n**確認する場所**　クエリ パフォーマンスと実行回数を調べ、同時刻のワーカーと I/O も確認します。"
+      }
+    },
+    {
+      "id": 865,
+      "title": "データ領域の使用率（1分平均）",
+      "type": "timeseries",
+      "description": "storage_percent · Average　各データベースの最大データサイズに対する使用率です。両方の上限が同じとは限りません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "timeseries-865",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 866,
+        "title": "ディスク容量 ｜ storage_percent",
+        "content": "各データベースの最大データサイズに対する使用率です。両方の上限が同じとは限りません。\n\n**判断の目安**　85% で増加ペースを確認し、95% で拡張の要否を優先して判断します。\n\n**確認する場所**　30日推移から余裕を見積もり、テーブル、インデックスの増加と最大サイズの設定を確認します。"
+      }
+    },
+    {
+      "id": 867,
+      "title": "セッション使用率（1分最大）",
+      "type": "timeseries",
+      "description": "sessions_percent · Maximum　利用できる接続セッションの上限に対する割合です。待機中の接続も含みます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "timeseries-867",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 868,
+        "title": "接続の余力 ｜ sessions_percent",
+        "content": "利用できる接続セッションの上限に対する割合です。待機中の接続も含みます。\n\n**判断の目安**　70% を超えたら増加の継続を確認し、90% 付近では接続待ちと失敗を優先して調べます。\n\n**確認する場所**　ワーカー使用率が低ければ接続プールとアイドル接続、同時に高ければ長時間のクエリを確認します。"
+      }
+    },
+    {
+      "id": 869,
+      "title": "ワーカー使用率（1分最大）",
+      "type": "timeseries",
+      "description": "workers_percent · Maximum　クエリの実行に使うワーカー枠の使用率です。1つのセッションが複数のワーカーを使う場合があります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "workers_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "workers_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "timeseries-867",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 870,
+        "title": "処理の並列度 ｜ workers_percent",
+        "content": "クエリの実行に使うワーカー枠の使用率です。1つのセッションが複数のワーカーを使う場合があります。\n\n**判断の目安**　70% 以上が続く場合は並列処理を確認します。90% に近づいて待ち時間が伸びたら優先して調べます。\n\n**確認する場所**　ブロッキング、長時間の要求、並列クエリの実行計画と CPU 使用率を確認します。"
+      }
+    },
+    {
+      "id": 871,
+      "title": "接続失敗とデッドロック（1分合計）",
+      "type": "timeseries",
+      "description": "connection_failed · Total ／ deadlock · Total　システム側の接続失敗と、処理が相互にロック解除を待ったデッドロックの回数です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "connection_failed",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "Broker 接続失敗"
+        },
+        {
+          "ref": "B",
+          "resource": "brokerDb",
+          "metric": "deadlock",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "Broker 競合"
+        },
+        {
+          "ref": "C",
+          "resource": "portalDb",
+          "metric": "connection_failed",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "Portal 接続失敗"
+        },
+        {
+          "ref": "D",
+          "resource": "portalDb",
+          "metric": "deadlock",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "Portal 競合"
+        }
+      ],
+      "style": "timeseries-837",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 872,
+        "title": "失敗の種類 ｜ connection_failed・deadlock",
+        "content": "システム側の接続失敗と、処理が相互にロック解除を待ったデッドロックの回数です。\n\n**判断の目安**　繰り返す接続失敗は接続枠やサービス状態、デッドロックは更新処理の競合を疑います。\n\n**確認する場所**　対象の DB でセッション数、デッドロックの記録、同時に実行された処理を確認します。"
+      }
+    },
+    {
+      "id": 873,
+      "title": "データ領域の使用率（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "storage_percent · Average　各 DB の容量がどれだけ埋まったかを1時間ごとに追います。データが増えても上限の変更で割合は下がることがあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Portal"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-865",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 874,
+        "title": "容量計画 ｜ storage_percent",
+        "content": "各 DB の容量がどれだけ埋まったかを1時間ごとに追います。データが増えても上限の変更で割合は下がることがあります。\n\n**判断の目安**　直近1週間と前週の増加幅を比べ、85% に達する時期を見積もります。\n\n**確認する場所**　サイズ変更の履歴と実際のデータ量を照合し、保持期間やインデックスの増加を確認します。"
+      }
+    },
+    {
+      "id": 875,
+      "title": "データ読み取り・ログ書き込み（1時間最大・30日）",
+      "type": "timeseries",
+      "description": "physical_data_read_percent · Maximum ／ log_write_percent · Maximum　データファイルの物理読み取りとトランザクションログ書き込みを、それぞれの性能上限に対する割合で示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "physical_data_read_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "Broker 読取"
+        },
+        {
+          "ref": "B",
+          "resource": "brokerDb",
+          "metric": "log_write_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "Broker ログ"
+        },
+        {
+          "ref": "C",
+          "resource": "portalDb",
+          "metric": "physical_data_read_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "Portal 読取"
+        },
+        {
+          "ref": "D",
+          "resource": "portalDb",
+          "metric": "log_write_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "Portal ログ"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-875",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 876,
+        "title": "ディスク I/O ｜ 読み取りとログ",
+        "content": "データファイルの物理読み取りとトランザクションログ書き込みを、それぞれの性能上限に対する割合で示します。\n\n**判断の目安**　高い時間帯が何日も続けば、読み取り量や更新の集中を調べます。1時間最大には短いピークも含まれます。\n\n**確認する場所**　読み取りはスキャンと索引、書き込みは一括更新と長いトランザクションを確認します。"
+      }
+    },
+    {
+      "id": 877,
+      "title": "CPU とエンジンメモリ（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "cpu_percent · Average ／ sql_instance_memory_percent · Average　メモリは SQL インスタンス全体の指標です。提供されない構成では CPU のみ表示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Broker CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "brokerDb",
+          "metric": "sql_instance_memory_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Broker メモリ"
+        },
+        {
+          "ref": "C",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Portal CPU"
+        },
+        {
+          "ref": "D",
+          "resource": "portalDb",
+          "metric": "sql_instance_memory_percent",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "Portal メモリ"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-877",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 878,
+        "title": "長期の負荷 ｜ SQL エンジン",
+        "content": "メモリは SQL インスタンス全体の指標です。提供されない構成では CPU のみ表示します。\n\n**判断の目安**　キャッシュでメモリが高くなることがあります。CPU や物理読み取りも増えているか確認します。\n\n**確認する場所**　同じ曜日と時間帯で比較し、サービス階層、クエリ待機、処理量を調べます。"
+      }
+    }
+  ]
+}

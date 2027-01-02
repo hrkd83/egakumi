@@ -11,6 +11,8 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from clients import decision_client as probe
+from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
+from tests.support.private_paths import file_link, write_private
 import httpx2
 
 
@@ -62,15 +64,23 @@ class DecisionTests(unittest.TestCase):
 
     def test_evidence_writer_rejects_existing_files_and_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "evidence.json"
+            target = Path(directory) / "private/evidence.json"
             with probe.open_new(target) as evidence:
                 evidence.write('{"succeeded": false}\n')
-            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            check_private_permissions(target)
             with self.assertRaises(FileExistsError):
                 probe.open_new(target)
-            link = Path(directory) / "link"; link.symlink_to(target)
-            with self.assertRaisesRegex(ValueError, "symbolic links"):
-                probe.open_new(link)
+            with file_link(Path(directory) / "link", target) as link:
+                with self.assertRaisesRegex(ValueError, "symbolic links|reparse points"):
+                    probe.open_new(link)
+
+    def test_protection_failure_leaves_no_unprotected_evidence_or_open_handle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "private/evidence.json"
+            with patch.object(probe, "protect_new_path", side_effect=ValueError("unsafe")):
+                with self.assertRaisesRegex(ValueError, "unsafe"):
+                    probe.open_new(target)
+            self.assertFalse(target.exists())
 
     def test_unwritable_or_existing_output_is_detected_before_token_read(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -91,7 +101,8 @@ class CliAuthenticationTests(unittest.TestCase):
             with self.subTest(option=option), tempfile.TemporaryDirectory() as directory:
                 selected_credential = json.loads(content)["access_token"] if option == "--token-file" else content
                 credential = Path(directory) / "credential.txt"
-                credential.write_text(content); credential.chmod(0o600)
+                protect_new_path(Path(directory), directory=True)
+                write_private(credential, content)
                 output = Path(directory) / "result.json"
                 requests = []
                 def handler(request):
@@ -108,7 +119,7 @@ class CliAuthenticationTests(unittest.TestCase):
                     self.assertEqual(probe.main(), 0)
                 self.assertEqual(len(requests), 1)
                 self.assertTrue(json.loads(output.read_text())["responseChecksPassed"])
-                self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+                check_private_permissions(output)
                 for value in (output.read_text(), stdout.getvalue()):
                     self.assertNotIn("SYNTHETIC-SUBSCRIPTION-KEY", value)
                     self.assertNotIn(selected_credential, value)
@@ -135,21 +146,27 @@ class CliAuthenticationTests(unittest.TestCase):
                 "decision", "--url", "https://gateway.invalid/decision", "--model", probe.MODEL, "--case", "anonymous",
                 "--execute", "--key-file", "/not/read", "--output", str(Path(directory) / "result.json")]), patch.object(
                     probe, "auth_headers", side_effect=AssertionError("No credential read")), patch.object(probe, "probe", side_effect=send), redirect_stdout(io.StringIO()):
+            protect_new_path(Path(directory), directory=True)
             self.assertEqual(probe.main(), 0)
 
     def test_unprotected_or_invalid_key_file_stops_before_network(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "private"
+            root.mkdir()
+            protect_new_path(root, directory=True)
             public = root / "public.txt"; public.write_text("SYNTHETIC-KEY"); public.chmod(0o644)
-            invalid = root / "invalid.txt"; invalid.write_text("SYNTHETIC KEY"); invalid.chmod(0o600)
-            linked = root / "linked.txt"; linked.symlink_to(invalid)
-            for index, credential in enumerate((public, invalid, linked)):
-                with self.subTest(credential=credential.name), patch.object(sys, "argv", [
-                        "decision", "--url", "https://gateway.invalid/decision", "--model", probe.MODEL, "--execute",
-                        "--key-file", str(credential), "--output", str(root / f"result-{index}.json")]), patch.object(probe, "probe") as send:
-                    with self.assertRaises(ValueError):
-                        probe.main()
-                    send.assert_not_called()
+            invalid = root / "invalid.txt"
+            write_private(invalid, "SYNTHETIC KEY")
+            valid = root / "valid.txt"
+            write_private(valid, "SYNTHETIC-KEY")
+            with file_link(Path(directory) / "linked.txt", valid) as linked:
+                for index, credential in enumerate((public, invalid, linked)):
+                    with self.subTest(credential=credential.name), patch.object(sys, "argv", [
+                            "decision", "--url", "https://gateway.invalid/decision", "--model", probe.MODEL, "--execute",
+                            "--key-file", str(credential), "--output", str(root / f"result-{index}.json")]), patch.object(probe, "probe") as send:
+                        with self.assertRaises(ValueError):
+                            probe.main()
+                        send.assert_not_called()
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):

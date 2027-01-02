@@ -14,6 +14,8 @@ import wave
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from validation import coverage_client as probe
+from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
+from tests.support.private_paths import file_link
 try:
     import httpx2
 except ImportError:
@@ -24,6 +26,7 @@ class ContractTests(unittest.TestCase):
     """モデル・画像・音声の試験clientが、本文を残さず正否を判定することを検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
     def test_prepare_creates_small_reproducible_synthetic_assets_and_no_network(self):
         with tempfile.TemporaryDirectory() as temp:
+            protect_new_path(Path(temp), directory=True)
             data = probe.assets(Path(temp))
             self.assertEqual(data["azureRequests"], 0)
             self.assertEqual((Path(temp) / "blue.png").read_bytes(), probe.png_blue())
@@ -32,7 +35,8 @@ class ContractTests(unittest.TestCase):
             with wave.open(str(Path(temp) / "silence.wav")) as audio:
                 self.assertEqual(audio.getnframes(), 24000)
             self.assertIn("not a successful speech", data["speechNote"])
-            self.assertEqual((Path(temp) / "manifest.json").stat().st_mode & 0o777, 0o600)
+            for name in ("manifest.json", "blue.png", "marker.pdf", "silence.wav"):
+                check_private_permissions(Path(temp) / name)
 
     def test_inline_vision_and_pdf_preserve_stateless_models_contract(self):
         image = probe.request_for("vision", model="approved")
@@ -106,9 +110,12 @@ class ContractTests(unittest.TestCase):
 
     def test_artifact_writer_does_not_follow_symlinks(self):
         with tempfile.TemporaryDirectory() as temp:
-            target = Path(temp) / "source"; target.write_text("keep")
-            link = Path(temp) / "link"; link.symlink_to(target)
-            with self.assertRaisesRegex(ValueError, "symbolic links"): probe.private_bytes(link, b"replace")
+            target = Path(temp) / "outside/source"
+            target.parent.mkdir()
+            target.write_text("keep")
+            with file_link(Path(temp) / "link", target) as link:
+                with self.assertRaisesRegex(ValueError, "symbolic links|reparse points"):
+                    probe.private_bytes(link, b"replace")
             self.assertEqual(target.read_text(), "keep")
 
     def test_generated_png_is_decoded_and_truncation_or_bad_crc_is_rejected(self):
@@ -168,11 +175,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_tts_roundtrip_preserves_playable_private_wav(self):
         def handler(request): return httpx2.Response(200, content=probe.silence_wav(rate=16000), headers={"content-type": "audio/wav"})
         with tempfile.TemporaryDirectory() as temp:
+            protect_new_path(Path(temp), directory=True)
             path = Path(temp) / "audio.wav"
             result = await probe.probe("https://gateway.invalid/tts", probe.request_for("tts", voice="en-US-AvaNeural"), {}, transport=httpx2.MockTransport(handler), artifact=path)
             self.assertTrue(result["succeeded"])
             self.assertEqual(path.read_bytes(), probe.silence_wav(rate=16000))
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            check_private_permissions(path)
             # Playable audio alone does not establish spoken-content correctness.
             self.assertNotIn("recognitionSucceeded", result)
 

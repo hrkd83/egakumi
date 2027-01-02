@@ -57,26 +57,17 @@ var activeBastionRules = filter(items(bastionRules), entry => entry.key != 'allo
 var subnetNames = loadJsonContent('subnet-names.json')
 
 var addressSpaces = config.?addressSpaces ?? ['10.40.0.0/24', '10.40.1.0/24', '10.40.2.0/24', '10.40.3.0/24', '10.40.4.0/24']
-var subnetPrefixes = config.?subnetPrefixes ?? {
-  agw: '10.40.0.0/24'
-  pep: '10.40.1.0/24'
-  firewall: '10.40.2.0/26'
-  apim: '10.40.2.64/26'
-  management: '10.40.2.128/26'
-  portal: '10.40.3.0/26'
-  broker: '10.40.3.64/26'
-}
+var subnetPrefixes = config.subnetPrefixes
 // The validated infrastructure input defines the dedicated certificate subnet.
 var certificateEnabled = contains(subnetPrefixes, 'acme')
 var firewallCaEnabled = contains(subnetPrefixes, 'inspection')
 var auditEnabled = contains(subnetPrefixes, 'relay')
-var piiEnabled = contains(subnetPrefixes, 'pii')
 var buildEnabled = contains(subnetPrefixes, 'build')
 var auditSubnetGroups = auditEnabled ? [
   { key: 'relay', suffix: 'relay' }
   { key: 'index', suffix: 'index' }
 ] : []
-var acaSubnetGroups = concat(auditSubnetGroups, piiEnabled ? [{ key: 'pii', suffix: 'pii' }] : [])
+var acaSubnetGroups = concat(auditSubnetGroups, [{ key: 'pii', suffix: 'pii' }])
 var piiRouteIndex = 4 + length(auditSubnetGroups)
 var apimStorageTag = 'Storage.${location}'
 var apimSqlTag = 'Sql.${location}'
@@ -446,16 +437,16 @@ resource vnet 'Microsoft.Network/virtualNetworks@2025-01-01' = {
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
-    }] : [], piiEnabled ? [{
+    }] : [], [{
       name: subnetNames.pii
       properties: {
-        addressPrefix: endsWith(subnetPrefixes.pii, '/26') ? subnetPrefixes.pii : fail('Use a dedicated /26 for the PII environment.')
+        addressPrefix: endsWith(subnetPrefixes.?pii ?? '', '/26') ? subnetPrefixes.pii : fail('Set network.subnetPrefixes.pii to a dedicated /26 for the PII environment.')
         networkSecurityGroup: { id: resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-${resourcePrefix}-pii') }
         routeTable: { id: routeTables[piiRouteIndex].id }
         delegations: [{ name: 'containerapps', properties: { serviceName: 'Microsoft.App/environments' } }]
         defaultOutboundAccess: false
       }
-    }] : [], certificateEnabled ? [{
+    }], certificateEnabled ? [{
       name: subnetNames.acme
       properties: {
         addressPrefix: subnetPrefixes.acme
@@ -1004,7 +995,7 @@ resource auditPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGr
   dependsOn: [egressRules]
 }
 
-resource piiPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = if (piiEnabled) {
+resource piiPlatformRules 'Microsoft.Network/firewallPolicies/ruleCollectionGroups@2025-01-01' = {
   name: '${firewallPolicyName}/rcg-pii'
   properties: {
     priority: 345
@@ -1061,7 +1052,7 @@ var initialRoutes = concat([
     { tableIndex: 5, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }
   ]
   : [{ tableIndex: 1, name: 'agw-return-via-firewall', prefix: subnetPrefixes.agw, nextHopType: 'VirtualAppliance' }],
-  piiEnabled ? [{ tableIndex: piiRouteIndex, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }] : [],
+  [{ tableIndex: piiRouteIndex, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }],
   buildEnabled ? [{ tableIndex: length(routeTableDefinitions) - 1, name: 'default-egress', prefix: '0.0.0.0/0', nextHopType: 'VirtualAppliance' }] : [])
 
 // APIM と VM の外向き通信を Firewall へ送り、APIM の管理通信には必要な直接経路を残します。
@@ -1086,15 +1077,14 @@ output subnetIds object = union({
   management: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.management)
   portal: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.portal)
   broker: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.broker)
-}, piiEnabled ? {
   pii: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.pii)
-} : {}, auditEnabled ? {
+}, auditEnabled ? {
   relay: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.relay)
   index: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.index)
 } : {}, buildEnabled ? { build: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.build) } : {}, certificateEnabled ? { acme: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.acme) } : {}, firewallCaEnabled ? { inspection: resourceId('Microsoft.Network/virtualNetworks/subnets', vnet.name, subnetNames.inspection) } : {}, bastionEnabled ? { bastion: '${vnet.id}/subnets/${subnetNames.bastion}' } : {})
 output subnetPrefixes object = subnetPrefixes
-output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5] }, piiEnabled ? { pii: 'nsg-${resourcePrefix}-pii' } : {}, auditEnabled ? { relay: nsgResourceNames[6], index: nsgResourceNames[7] } : {}, buildEnabled ? { build: 'nsg-${resourcePrefix}-build' } : {}, certificateEnabled ? { acme: 'nsg-${resourcePrefix}-acme' } : {}, firewallCaEnabled ? { inspection: 'nsg-${resourcePrefix}-inspection' } : {})
-output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name }, piiEnabled ? { pii: routeTables[piiRouteIndex].name } : {}, auditEnabled ? { relay: routeTables[4].name, index: routeTables[5].name } : {}, buildEnabled ? { build: routeTables[length(routeTableDefinitions) - 1].name } : {}, certificateEnabled ? { acme: certificateRouteTable!.name } : {}, firewallCaEnabled ? { inspection: 'rt-${resourcePrefix}-inspection' } : {})
+output nsgNames object = union({ agw: nsgResourceNames[0], apim: nsgResourceNames[1], pep: nsgResourceNames[2], management: nsgResourceNames[3], portal: nsgResourceNames[4], broker: nsgResourceNames[5], pii: 'nsg-${resourcePrefix}-pii' }, auditEnabled ? { relay: nsgResourceNames[6], index: nsgResourceNames[7] } : {}, buildEnabled ? { build: 'nsg-${resourcePrefix}-build' } : {}, certificateEnabled ? { acme: 'nsg-${resourcePrefix}-acme' } : {}, firewallCaEnabled ? { inspection: 'nsg-${resourcePrefix}-inspection' } : {})
+output routeTableNames object = union({ agw: routeTables[0].name, apim: routeTables[1].name, management: routeTables[2].name, broker: routeTables[3].name, pii: routeTables[piiRouteIndex].name }, auditEnabled ? { relay: routeTables[4].name, index: routeTables[5].name } : {}, buildEnabled ? { build: routeTables[length(routeTableDefinitions) - 1].name } : {}, certificateEnabled ? { acme: certificateRouteTable!.name } : {}, firewallCaEnabled ? { inspection: 'rt-${resourcePrefix}-inspection' } : {})
 output privateDnsZoneIds object = {
   foundryCognitive: privateDnsZones[0].id
   foundryOpenAi: privateDnsZones[1].id

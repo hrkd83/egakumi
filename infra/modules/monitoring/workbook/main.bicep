@@ -15,7 +15,6 @@ param resourceGroupIds array
 param archiveIds array
 param audit object
 param wafEnabled bool
-param piiEnabled bool
 
 var workbookName = guid(resourceGroup().id, 'daily-health')
 var groups = map(resourceGroupIds, id => toLower(id))
@@ -236,7 +235,7 @@ var resourceItems = [
     note('topology', join([
       '**API**　App Gateway → Firewall → ${withAudit ? '監査中継 → ' : ''}APIM → Foundry（言語・画像・音声・検索・判定）／文書解析'
       '**本人接続**　APIM → Broker → SQL 本人接続 ／ Entra・Graph'
-      piiEnabled ? '**PII**　APIM → PII 中継 → Cosmos DB ／ Foundry 言語・PII・画像' : '**PII**　専用中継の対象操作なし'
+      '**PII**　APIM → PII 中継 → Cosmos DB ／ Foundry 言語・PII・画像'
       '**Portal**　App Gateway → Firewall → Portal → SQL 認証 ／ Entra'
       withAudit ? '**監査**　監査中継 → Event Hubs → 監査 Blob ← 監査索引' : '**監査**　本文監査は構築対象外'
       '**証明書**　公開 TLS・Firewall CA → 証明書 Blob ／ 用途別の Key Vault'

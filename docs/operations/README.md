@@ -16,6 +16,7 @@
 | 公開TLSの証明書Jobを確認 | [証明書Job](certificate-jobs.md) |
 | WAF・外向き通信・監視・サービス容量の調整 | [基盤設定](platform-settings.md) · [NSG](network-security-groups.md) |
 | Azure Monitorの監視とメール通知 | [通知先の確認](../setup/07-notification-recipients.md) · [標準メールの受信試験](../setup/08-notification-test.md) · [監視の受入試験](../testing/notification-alerts.md) · [通知条件と運用](azure-monitor.md) |
+| リソースの稼働状況と容量の点検 | [Grafana での日次点検](azure-monitor.md#daily-health) · [監視ダッシュボードの個別配備](../setup/17-deploy-dashboard.md) |
 | Windows 管理VMへの接続・権限の付与と回収・復旧 | [管理VMへの本人接続](management-vm-access.md) · [ポータルで Bastion に接続する](../tips/bastion-entra-rdp.md) |
 | Foundryエージェントの本文と長期保管 | [本文監査の有効化](foundry-agent-audit.md) |
 | 管理VMからの監査・ログ取得、ACA exec、SQL保守 | [管理VMの保守操作](management-client.md) · [SQLの権限と接続](management-sql-access.md) |

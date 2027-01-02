@@ -30,7 +30,7 @@ python -I -B apps/foundry/deploy.py --environment $env:DEPLOY_ENVIRONMENT --appl
 
 同じローカル環境の処理は `.operations.lock` で調整します。別環境やポータルから同じ利用枠を操作すると残量が変わるので、同じ枠を使う担当者と反映順を合わせます。
 
-終了コード `0` と、今回の `.local/<environment>/state/foundry-deployment.json` が `status: deployed` であることを確認します。`foundryModels` の配備先・配備名・版・SKU・容量と、`skippedFoundryModels` の見送り候補と理由を確認します。Gateway と Portal の通常の反映時には、Azure 上の配備を改めて照合します。公開 API の利用可否は両アプリの配備後に合成入力で確認します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md) · [初回構築の受入](../setup/17-verify-deployment.md)
+終了コード `0` と、今回の `.local/<environment>/state/foundry-deployment.json` が `status: deployed` であることを確認します。`foundryModels` の配備先・配備名・版・SKU・容量と、`skippedFoundryModels` の見送り候補と理由を確認します。Gateway と Portal の通常の反映時には、Azure 上の配備を改めて照合します。公開 API の利用可否は両アプリの配備後に合成入力で確認します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md) · [初回構築の受入](../setup/18-verify-deployment.md)
 
 ## 版の更新と配備の終了
 

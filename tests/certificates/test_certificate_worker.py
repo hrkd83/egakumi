@@ -40,7 +40,7 @@ class CertificateWorkerTests(unittest.TestCase):
 
     def test_worker_entry_rejects_unsupported_providers_or_missing_aliases_before_state_or_secret_access(self):
         """実入口のOS条件だけを代替し、誤った設定が副作用へ届かないことを確認する。"""
-        source = (CORE / "infra/guest/certificate.ps1").read_text()
+        source = (CORE / "infra/guest/certificate.ps1").read_text(encoding="utf-8")
         platform_gate = "if (-not $IsLinux) {throw 'Certificate job requires Linux'}"
         self.assertEqual(source.count(platform_gate), 1)
         source = source.replace(platform_gate, "# Controlled offline platform gate")
@@ -67,7 +67,7 @@ function Invoke-Json { Write-Output 'UNEXPECTED_SECRET_ACCESS'; throw 'Controlle
         }
         with tempfile.TemporaryDirectory() as temporary:
             worker = Path(temporary) / "worker.ps1"
-            worker.write_text(source)
+            worker.write_text(source, encoding="utf-8")
             for override, reaches_state in (({"dnsPlugin": "unrecognized"}, False), ({"dnsPlugin": "azure"}, False),
                                             ({"mode": "other"}, False), ({"azureDnsChallengeAliases": {}}, False),
                                             ({}, True)):
@@ -76,7 +76,7 @@ function Invoke-Json { Write-Output 'UNEXPECTED_SECRET_ACCESS'; throw 'Controlle
                     result = subprocess.run(
                         [PWSH, "-NoLogo", "-NoProfile", "-NonInteractive",
                          "-File", str(worker), "-ContainerJob", "-PublicConfigJson", json.dumps(selected)],
-                        env={**os.environ, "CERTIFICATE_ACCOUNT_EMAIL": "operator@example.invalid"},
+                        env={**os.environ, "HOME": temporary, "CERTIFICATE_ACCOUNT_EMAIL": "operator@example.invalid"},
                         capture_output=True, text=True, check=False, timeout=20,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -111,9 +111,9 @@ if($env:HOME -cne $beforeHome -or $env:PSModulePath -cne $beforeModulePath){thro
         with tempfile.TemporaryDirectory() as temporary:
             fixture = Path(temporary)
             script = fixture / "module-fixture.ps1"
-            script.write_text(fixture_source)
+            script.write_text(fixture_source, encoding="utf-8")
             for missing in (False, True):
-                environment = dict(os.environ)
+                environment = {**os.environ, "HOME": temporary}
                 if missing:
                     environment.pop("HOME", None)
                 command = [PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script), "-SourcePath", str(CORE / "infra/guest/certificate.ps1"), "-FixtureRoot", str(fixture / "private-acme-state")]

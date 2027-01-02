@@ -4,7 +4,9 @@
 
 第04章で検査したparamsを使って、`azd up` で共用基盤を作ります。ネットワーク、APIM、Foundryのアカウントとプロジェクト、Portal用の初期Container App、Portal・Broker用のDB、各用途のマネージドIDとWindows管理VMを配備します。`azd provision` でも同じ工程を実行できます。
 
-標準構成では、PII 専用中継用の内部環境を専用サブネットに作ります。[第04章で Responses WebSocket を選んだ場合](04-params.md#responses-websocket-preparation)は、`gateway.responsesWebSocketEnabled=true` で初回の `azd up` を実行し、監査中継の転送も準備します。専用アプリの配備、APIM の経路の準備、WebSocket の開通は[第15章](15-deploy-gateway.md#pii-relay)で行います。開通のために基盤を再配備する必要はありません。
+全環境で [第04章の `network.subnetPrefixes.pii`](04-params.md#responses-websocket-preparation) に指定した `/26` に PII 専用中継の内部環境を作ります。専用アプリの配備と APIM の内部接続の準備は[第15章](15-deploy-gateway.md#pii-relay)で行います。
+
+Responses WebSocket も使う場合は、`gateway.responsesWebSocketEnabled=true` で初回の `azd up` を実行し、監査中継の転送を準備します。第15章での開通時に基盤を再配備する必要はありません。
 
 この章の`azd up`から基盤リソースの作成と課金が始まります。事前準備で別途作成した公開DNS等の費用は[第02章](02-public-dns.md)で確認します。 [費用の目安](../../README.md#費用を確認する) · [構成と設定項目](../reference/configuration/config-options.md)
 
@@ -103,13 +105,23 @@ azd env set AZURE_LOCATION $env:DEPLOY_LOCATION
 
 ## 5-4. azd upを実行する
 
+進捗は `azd up` の出力か Azure ポータルの「デプロイ」で確認します。同じ環境の操作ロックを使うコマンドは、照会も含めて後処理の終了まで並行して実行しないでください。
+
+基盤配備後の `postprovision` は、別の処理が環境ロックを保持している場合だけ、約30秒を目安にロックの取得を再試行します。配備名と生成したARM入力の照合には、さらに時間がかかる場合があります。待機前後で両方が一致すれば、公開入口、DNS、Firewall CAの定期更新までを同じロック内で一度だけ処理し、成否にかかわらず生成入力を回収します。
+
+待機時間を超えた場合や待機中に配備名・入力が変わった場合は、後処理を開始せず、別の処理が使う可能性のある入力を残します。ロックファイルは削除しません。並行した作業の終了と配備履歴を確認し、今回の未使用の生成入力だけを[手順に従って回収](../operations/teardown.md)してから、同じ環境で `azd up` を再実行します。
+
+初期構築の途中で再配備する場合、`azd up` は 5-5 で開いた一時許可を構築記録と照合し、自動で回収してから基盤を配備します。SQL の構築用ファイアウォール規則を削除してから公開アクセスを無効にします。事前に手動で `close` を実行する必要はありません。再配備後も作業PCから直接接続する場合は 5-5 に進みます。配備が中断した場合も、自動で再公開しません。
+
 <a id="notification-foundation"></a>
 
 ### Azure Monitorの監視と通知を構築する
 
 `azd up` は `rg-<stem>-monitor` にアクショングループ `ag-<stem>-ops` を作成し、[第04章](04-params.md)の `monitoring.operatorEmailAddresses` をメール受信者に設定します。各監視規則はこのグループに直接通知します。通知はMicrosoftの標準メールです。構築中からアラートが届く場合があります。
 
-公開入口の配備で監視グループに Azure Monitor 組み込みの Grafana ダッシュボード `dash-<stem>-health` と調査用の共有ブック `日次点検 - <stem>` を作成・更新します。`Microsoft.Dashboard` は既存の[プロバイダー登録](../operations/deployment.md#リソースプロバイダーの登録)に含まれます。追加の入力はありません。[開き方と点検手順](../operations/azure-monitor.md#daily-health)に従い、対象環境と表示を確認します。後続の章で配備するアプリやジョブは、配備・初回稼働まで系列が空になるか取得エラーが表示されることがあります。
+`Microsoft.Dashboard` を[プロバイダー登録](../operations/deployment.md#リソースプロバイダーの登録)の対象に含め、監視グループに Azure Monitor 組み込みの Grafana ダッシュボード `dash-<stem>-health` の枠を用意します。**初回は空の状態で構いません。** Gateway と Portal の配備後に[第17章](17-deploy-dashboard.md)で画面を設定します。基盤を再配備しても既存の画面定義は上書きしません。
+
+調査用の[共有ブック](../operations/azure-monitor.md#共有ブックで調査する) `日次点検 - <stem>` はこの章で作成・更新します。後続の章で配備するアプリやジョブは、初回稼働まで系列が空になるか取得エラーが表示されることがあります。
 
 **配備中にメールアドレスの確認を求められたら、[第07章](07-notification-recipients.md)に従って対応します。** 受信を待つ間も基盤の配備と[第06章](06-verify-infra.md)の照合を進められます。[第08章](08-notification-test.md)で標準メールの受信を別途確認します。
 
@@ -193,7 +205,7 @@ python -I -B scripts/operations/construction_access.py open --config "$env:DEPLO
 python -I -B scripts/operations/construction_access.py status --config "$env:DEPLOY_PARAMS_FILE"
 ```
 
-通知やEntraの作業待ち、長時間の中断、送信元・対象サービスの変更、基盤の再配備の前には、次のコマンドで一時許可を閉じ、`status` で確認します。再開時は接続が必要になった時点でこの節の `open` からやり直します。第17章では `finalize` で[構築用アクセスを終了](17-verify-deployment.md#finalize-construction)します。
+通知やEntraの作業待ち、長時間の中断、送信元・対象サービスの変更の前には、次のコマンドで一時許可を閉じ、`status` で確認します。再開時は接続が必要になった時点でこの節の `open` からやり直します。第18章では `finalize` で[構築用アクセスを終了](18-verify-deployment.md#finalize-construction)します。
 
 ```powershell
 python -I -B scripts/operations/construction_access.py close --config "$env:DEPLOY_PARAMS_FILE" --execute
@@ -204,15 +216,15 @@ python -I -B scripts/operations/construction_access.py status --config "$env:DEP
 
 ## 5-6. 維持管理資料の保管先と担当者の権限を確認する
 
-`azd up` で `rg-<stem>-maint` に専用ストレージアカウント `st<compact>ops` と `maintenance` コンテナーを作成します。`<stem>` は環境名と製品名をハイフンで結んだ値、`<compact>` はそこからハイフンを除いた値です。標準ホスト名 `<STORAGE_ACCOUNT_NAME>.blob.core.windows.net` が作業PCでは公開IP、管理VMでは専用のPrivate EndpointのIPに解決されることを確認します。作業PCからの書き込みは[第17章の `finalize`](17-verify-deployment.md#finalize-construction)が一時的に許可して回収します。
+`azd up` で `rg-<stem>-maint` に専用ストレージアカウント `st<compact>ops` と `maintenance` コンテナーを作成します。`<stem>` は環境名と製品名をハイフンで結んだ値、`<compact>` はそこからハイフンを除いた値です。標準ホスト名 `<STORAGE_ACCOUNT_NAME>.blob.core.windows.net` が作業PCでは公開IP、管理VMでは専用のPrivate EndpointのIPに解決されることを確認します。作業PCからの書き込みは[第18章の `finalize`](18-verify-deployment.md#finalize-construction)が一時的に許可して回収します。
 
-以下は権限付与担当者の操作です。ここで対象と手順を確認し、担当者が作業する時間に合わせて権限を付与します。Blob内の資料へのアクセス権とは別に、対象ストレージアカウントとコンテナーの設定をAzure管理APIで読み取れることを確認します。第17章の実行者には、ネットワーク設定の変更と構築終了を示すコンテナーの作成権限が必要です。
+以下は権限付与担当者の操作です。ここで対象と手順を確認し、担当者が作業する時間に合わせて権限を付与します。Blob内の資料へのアクセス権とは別に、対象ストレージアカウントとコンテナーの設定をAzure管理APIで読み取れることを確認します。第18章の実行者には、ネットワーク設定の変更と構築終了を示すコンテナーの作成権限が必要です。
 
 **HTTPSの送信元を自動検出する場合だけ**、`rg-<stem>-monitor` のLog Analyticsワークスペース `log-<stem>` で `StorageBlobLogs` を検索する権限が必要です。`constructionAccess.sourceIps` を指定する場合は、この検索権限は不要です。
 
 1. Azureポータルで対象サブスクリプションと `rg-<stem>-maint` を確認し、`st<compact>ops` の **データ ストレージ → コンテナー → maintenance → アクセス制御 (IAM)** を開きます。対象スコープの末尾が `/blobServices/default/containers/maintenance` であることを確認します。
 2. **アクセスの確認** で、担当者本人の直接付与・グループ経由・上位スコープからの継承を確認します。保存する本人に必要な権限がない場合は、**追加 → ロールの割り当ての追加** で `Storage Blob Data Contributor` を選択します。**ユーザー、グループ、またはサービス プリンシパル** で対象テナントの本人を選び、Object IDを照合してこのコンテナーだけに割り当てます。復元・照合だけを行う人には `Storage Blob Data Reader` を使います。
-3. **ロールの割り当て** で対象者、ロール、スコープが **このリソース** であることを確認します。第17章で保存する本人と管理VMで復元する本人が異なる場合は、それぞれの作業に必要な権限を付与します。割り当ての反映を待ってから本人がAzure CLIでサインインします。
+3. **ロールの割り当て** で対象者、ロール、スコープが **このリソース** であることを確認します。第18章で保存する本人と管理VMで復元する本人が異なる場合は、それぞれの作業に必要な権限を付与します。割り当ての反映を待ってから本人がAzure CLIでサインインします。
 4. 保存・照合後に今回限りの付与を回収し、対象の割り当てが残っていないことを確認します。運用時も管理VMに接続する本人に必要な間だけ付与します。アカウントキーやSASは使いません。
 
 [Blobデータへのアクセス権を割り当てる](https://learn.microsoft.com/ja-jp/azure/storage/blobs/assign-azure-role-data-access) · [維持管理資料の世代管理](../operations/maintenance-records.md)

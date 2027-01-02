@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""第17章以降の維持管理資料を専用の Azure Blob Storage に世代保存し、同じ環境に復元する。"""
+"""第18章以降の維持管理資料を専用の Azure Blob Storage に世代保存し、同じ環境に復元する。"""
 from __future__ import annotations
 
 import os
@@ -31,8 +31,6 @@ from deployment.helpers.configuration import SECRET_VALUE_KEYS, _compose_configu
 from deployment.helpers.construction_services import MAINTENANCE, resource_id
 from deployment.helpers.construction_storage import require_sealed
 from deployment.helpers.credential_pools import physical_providers
-from catalog.standard_apis import standard_publication_apis
-from deployment.helpers.foundry_accounts import published_foundry_models
 from deployment.helpers.foundry_receipt import publication_inventory
 from deployment.helpers.paths import (LocalPaths, PRODUCT_NAME_MAX_LENGTH, REPOSITORY, RESOURCE_NAME_COMPONENT,
                                       STANDARD_CONFIG_DIRECTORY, STANDARD_CONFIG_PROFILES, private_parent)
@@ -47,12 +45,13 @@ from operations.firewall_ca_shared import AzureHttp, STORAGE_API, STORAGE_AUDIEN
 PARAMS = "params.local.json"
 FOUNDATION = "state/latest.json"
 REQUIRED = {PARAMS, FOUNDATION, "state/foundry-deployment.json",
-            "state/gateway-deployment.json", "state/portal-deployment.json"}
+            "state/gateway-deployment.json", "state/portal-deployment.json",
+            "state/pii-app-deployment.json", "state/pii-rest-deployment.json"}
 FILES = REQUIRED | {"state/" + name + ".json" for name in (
     "credential-provider-federation", "public-dns", "ingress-bootstrap", "certificate-image-build",
     "gateway-audit-relay-build", "gateway-audit-index-build", "payload-audit-capture",
     "credential-broker-build", "gateway-api-source", "gateway-api-closed-stage",
-    "pii-relay-build", "pii-app-deployment", "pii-rest-deployment", "pii-websocket-deployment",
+    "pii-relay-build", "pii-websocket-deployment",
     "portal-api-auth-key", "portal-build", "management-client-inventory",
 )}
 GENERATION = re.compile(r"maintenance-([0-9]{8})\.json")
@@ -149,7 +148,7 @@ def _validate(workspace, files):
     foundation = docs[FOUNDATION]
     verify_state(config, foundation)
     _validate_state(config, foundation)
-    inventory = publication_inventory(config, foundation, docs["state/foundry-deployment.json"])
+    publication_inventory(config, foundation, docs["state/foundry-deployment.json"])
     for name in ("state/gateway-deployment.json", "state/portal-deployment.json"):
         _require(docs[name].get("status") == "deployed" and docs[name].get("applicationReady") is True)
     _require(docs["state/portal-deployment.json"].get("publicHealthVerified") is True)
@@ -168,16 +167,13 @@ def _validate(workspace, files):
                  and federation["tenantId"].casefold() == config["tenantId"].casefold()
                  and len(providers) == len(expected)
                  and {(item["providerName"], item["clientId"].casefold()) for item in providers} == expected)
-    models = published_foundry_models(config, inventory)
-    selected = standard_publication_apis(config["apiDefinitions"], models)
-    websocket = config["gateway"].get("responsesWebSocketEnabled")
-    requires_relay = websocket or any("piiMasking" in op for api in selected for op in api["operations"])
-    for stage in ("app", "rest", "websocket"):
-        name = f"state/pii-{stage}-deployment.json"
-        required = websocket if stage == "websocket" else requires_relay
-        if required:
-            receipt = docs.get(name, {})
-            _require(receipt.get("stage") == stage and receipt.get("targetVerified") is True)
+    stages = ["app", "rest"]
+    if config["gateway"].get("responsesWebSocketEnabled"):
+        stages.append("websocket")
+    for stage in stages:
+        receipt = docs.get(f"state/pii-{stage}-deployment.json", {})
+        _require(receipt.get("stage") == stage and receipt.get("targetVerified") is True,
+                 "第15章の PII マスク中継の配備結果を確認してください。")
     api = config["portal"].get("apiAuthentication", {})
     key_name = "state/portal-api-auth-key.json"
     if api.get("enabled") or key_name in docs:

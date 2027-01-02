@@ -105,14 +105,15 @@ clone後は、先に`python3 -I -B scripts/install_git_hooks.py`でコミット�
 Python 3.11以上と [端末の準備条件](docs/setup/01-prerequisites.md) を使います。Azureへの変更、実際のサインイン、推論は行いません。
 
 ```sh
-# リポジトリのルートで実行します。
-python3 -m venv .venv
-.venv/bin/python -m pip install -r scripts/clients/integration-requirements.txt -r apps/credential-broker/requirements.txt
-.venv/bin/python -B -m unittest discover -s tests -t . -v
-PYTHONPATH=apps/credential-broker .venv/bin/python -B -m unittest discover -s apps/credential-broker/tests -v
+# リポジトリのルートから、チェックアウト外の試験用仮想環境を使います。
+python3 -m venv ../egakumi-test-venv
+. ../egakumi-test-venv/bin/activate
+python -m pip install -r tests/requirements.txt
+python -B -m unittest discover -s tests -t . -v
+PYTHONPATH=apps/credential-broker python -B -m unittest discover -s apps/credential-broker/tests -v
 ```
 
-Windowsでは仮想環境の `Scripts/python.exe` を使い、環境変数は利用するシェルの書式で指定します。用途別のテスト配置と個別実行例は[基盤テスト一覧](tests/README.md)を参照します。
+Windowsでは仮想環境の `Scripts/python.exe` を使い、環境変数は利用するシェルの書式で指定します。Portal のセッション試験も含める場合は、先に Node.js 24 で `npm --prefix apps/portal ci` を実行します。用途別のテスト配置と個別実行例は[基盤テスト一覧](tests/README.md)を参照します。
 
 | 対象 | 検証すること |
 | --- | --- |
@@ -129,9 +130,9 @@ PowerShellを使う試験は `WORKFORCE_PWSH` で指定した実行ファイル�
 ```sh
 mkdir -p "$DEPLOY_LOCAL_DIRECTORY/generated"
 az bicep build --file infra/main.bicep --outfile "$DEPLOY_LOCAL_DIRECTORY/generated/main.compiled.json"
-export WORKFORCE_PWSH="$(.venv/bin/python -B -c 'from scripts.deployment.helpers.powershell_runtime import locate_powershell; print(locate_powershell())')"
-.venv/bin/python -B -m unittest discover -s tests/certificates -t . -v
-.venv/bin/python -B -m unittest tests.deployment.test_application_insights_cap -v
+export WORKFORCE_PWSH="$(python -B -c 'from scripts.deployment.helpers.powershell_runtime import locate_powershell; print(locate_powershell())')"
+python -B -m unittest discover -s tests/certificates -t . -v
+python -B -m unittest tests.deployment.test_application_insights_cap -v
 ```
 
 証明書とcapのオフライン試験は合成入力・偽モジュールを使います。実際のDNS、ACME、Azureへ接続しません。生XMLの追加Razor検査には、公式の `System.Web.Razor.dll` を `WORKFORCE_RAZOR_DLL` で指定します。
@@ -145,6 +146,8 @@ npm run lint
 npx tsc --noEmit
 npm run build
 ```
+
+リポジトリのルートで行う[厳格な混入検査](docs/public-data-guard.md)（`--worktree-strict`）は、依存パッケージやビルド出力のバイナリーも検査します。Portal の試験後に実施する場合は、ローカルサーバーを停止し、`apps/portal/node_modules` と `apps/portal/.next` が再生成できる出力だけであることを確認してから片付けます。次回は `apps/portal` で `npm ci` と `npm run build` を実行すると再生成できます。
 
 SQL統合試験は通常の `npm test` ではスキップします。[SQL統合試験の単独手順](docs/testing/portal-local-auth.md#sql統合試験だけを実行する)に従い、専用ローカルSQL環境で `PORTAL_SQL_INTEGRATION_TESTS=1` と試験用資格情報を指定して実行します。管理者には試験専用DBの作成権限、権限検証には `PORTAL_SQL_RUNTIME_USER`／`PORTAL_SQL_RUNTIME_PASSWORD` の事前作成済みログインが必要です。各試験は独立したDBを作成し、終了時にそのDBだけを削除します。
 
@@ -254,6 +257,6 @@ DecisionのCLIは既定で計画表示だけです。標準Gatewayの実行に�
 
 ## 固定依存と配布物
 
-リポジトリのPython依存は[共通requirements](scripts/clients/integration-requirements.txt)、[Brokerのrequirements](apps/credential-broker/requirements.txt)で管理します。PortalのNode依存は[package.json](apps/portal/package.json)と[package-lock.json](apps/portal/package-lock.json)で管理します。変更内容に応じたローカル検査と、該当する仕様書の実環境試験で確認します。
+[基盤試験の依存一覧](tests/requirements.txt)は[共通クライアント](scripts/clients/integration-requirements.txt)と[Broker](apps/credential-broker/requirements.txt)の依存を読み込み、設定検証用の `jsonschema` を追加します。[PII 中継](apps/pii-relay/requirements.txt)は WebSocket ライブラリの固定版が異なるため、別の仮想環境で試験します。PortalのNode依存は[package.json](apps/portal/package.json)と[package-lock.json](apps/portal/package-lock.json)で管理します。変更内容に応じたローカル検査と、該当する仕様書の実環境試験で確認します。
 
 公開ソースには架空値と配布可能な素材だけを含めます。秘密・実環境の導入先設定・証明書・実行証跡は環境別のGit管理外領域`.local/<environment>/`で管理し、wheel／image／ZIP等の配布物にも混入させません。実情報の保存を認めるのはルートの`.local/`とazd専用の`.azure/`だけであり、ignore対象一般を保存・公開の許可と解釈しません。不要な生成物は個別に回収し、別用途のデータを一括削除しません。

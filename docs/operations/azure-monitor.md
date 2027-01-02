@@ -8,20 +8,41 @@
 
 ## Grafana で日々のリソースを点検する
 
-Azure ポータルの「モニター」→「Grafana を使用したダッシュボード」で、監視グループの `dash-<stem>-health` を選びます。既定の過去24時間で偏りを探し、気になる時間帯に絞ります。パネルの情報アイコンで指標の意味と調べる箇所を確認できます。色と破線は点検の目安です。発報の有無は「モニター」→「アラート」で確認します。
+Azure ポータルの **モニター** → **Grafana を使用したダッシュボード** で、監視グループの `dash-<stem>-health` を選びます。初回は[第17章](../setup/17-deploy-dashboard.md)で画面定義を反映してから開きます。
 
-| 見る場所 | 確認すること |
+1. **全体概要** で過去24時間を選び、「通信経路と稼働状況」の凡例と各リソースの色を照合します。矢印は通信の向きを示し、点線の動きは実際の通信とは連動しません。
+   - 画面幅を変えて矢印がずれたら、構成図の中にマウスポインターを移します。クリックは不要です。位置が戻らない場合は、別のタブを開いてから「全体概要」に戻ります。
+2. 「選択したリソースのサマリ」は詳細タブと同じ名前・順番です。SQL Database は Portal 用と Broker 用、Foundry は言語モデルと Language を一緒に表示します。「全リソースのサマリ」で同じ時間帯に影響のあった依存先を探し、該当するタブでピークの時刻、継続時間、普段との違いを確認します。
+3. 画面の色は点検の目安です。実際の発報は **モニター** → **アラート**、通信の成否とエラー率は[共有ブック](#共有ブックで調査する)で同じ時間帯に絞って調べます。
+
+全機能を配備した場合は全体概要と次の15タブを使います。採用した機能と表示対象を照合してください。
+
+| タブ | 日々確認すること |
 | --- | --- |
-| 上段 | App Gateway の異常ホスト、Firewall の正常性、SNAT 使用率、APIM 容量。期間内のピークや最低値を示すため、現在の状態は同時刻のグラフと照合 |
-| 常駐アプリ | CPU とメモリのピーク、稼働レプリカ数と再起動を比較。上限はブックの「リソース」→「構成図・共有環境」で確認。使用率はプレビュー指標のため、欠測時はブックで使用量を確認 |
-| SQL Database | Broker と Portal を比較。セッション・ワーカーの 70% 超が続けば接続待ちや長いクエリを調査。データ領域が 85% 以上なら容量を点検 |
-| 折り畳み行 | 入口とネットワーク、管理 VM、AI、保存と索引、ジョブと運用基盤を展開。VM のディスクは全体の空き率。20% 未満なら整理を計画し、10% 未満なら優先確認 |
+| AppGW・Firewall | Application Gateway の容量単位とスループットを比較し、負荷の上昇が続く時間を確認。Firewall では正常性と SNAT 使用率を照合 |
+| 本文監査中継・PIIマスク中継・Broker中継・Portal | CPU・メモリ、稼働レプリカ数、再起動を比較。上限に達したまま負荷が下がらない場合は依存先の応答も確認 |
+| APIM・Foundry | API の負荷上昇が上流の利用増と重なるかを確認。制限に達した疑いがあれば同時刻の 429 と割当量を照合 |
+| Event Hubs・ストレージ | 本文監査の受け入れと保存の推移を比較。遅れが続く場合は Capture と保存先の制限・エラーを確認 |
+| SQL Database・Cosmos DB | 用途ごとの消費量と上限への近さを比較。DB の負荷とアプリの待ち時間の増加が重なるかを確認 |
+| Key Vault・運用基盤 | 可用性や処理負荷の変化を保守作業、ジョブの予定時刻と照合 |
+| 管理VM | 構成図の「運用管理」で可用性を確認し、個別サマリで CPU 使用率、メモリ・ディスクの空き率を照合。詳細タブで低下時刻、OS ディスクの IOPS、エージェントの記録を確認 |
 
-空欄を正常やゼロとは判定しません。配備段階、計画停止、ジョブの実行時刻、期間、閲覧権限を確認します。管理 VM のディスク空き率には Log Analytics の `Perf`、その他のパネルには Azure Monitor メトリックを使います。
+管理VM の可用性は Azure の `VmAvailabilityMetric` の1分平均です。構成図は選択期間の最終取得値を表示します。100% は正常、0% は異常、その間は注意です。計画停止後などに収集が止まると停止前の値が残ることがあります。現在の稼働は VM の電源状態とリソース正常性で確認してください。
 
-[組み込み Grafana](https://learn.microsoft.com/ja-jp/azure/azure-monitor/visualize/visualize-grafana-overview) は閲覧者の権限でデータを参照します。ダッシュボードの Reader と、監視対象の Monitoring Reader、対象のログを照会できる権限が必要です。専用の Azure Managed Grafana は作成しません。ログの保存・照会などには通常の料金が適用されます。通知は Azure Monitor のアラート規則が担当します。
+**灰色や空欄は未取得です。** 利用の有無、計画停止、集計期間、データの反映遅延、閲覧権限を確認します。設定上の台数やレプリカ数の範囲は、稼働台数の実測と区別します。容量の判断には同じ指標・集計間隔で前日や前週と比較し、ピークの大きさと継続時間の両方を使います。
 
-[ダッシュボードの定義](../../infra/modules/monitoring/grafana/main.bicep)は、[Microsoft の配備例](https://learn.microsoft.com/azure/azure-monitor/visualize/visualize-use-grafana-dashboards#manage-a-dashboard-as-an-arm-template)に合わせてプレビュー版の親子 API を使います。配備時にはプロバイダー登録と親子リソースへの書き込み権限が必要です。再配備で定義が置き換わるため、独自の変更は別名で保存してください。
+[組み込み Grafana](https://learn.microsoft.com/ja-jp/azure/azure-monitor/visualize/visualize-grafana-overview) は閲覧者の権限でデータを参照します。ダッシュボードの Reader と、監視対象の Monitoring Reader、対象のログを照会できる権限が必要です。閲覧者への権限付与は別途行います。専用の Azure Managed Grafana は作成しません。ログの保存・照会などには通常の料金が適用されます。通知は Azure Monitor のアラート規則が担当します。
+
+グラフには Azure Monitor のメトリックと[Log Analytics のクエリ](../../infra/modules/monitoring/grafana/logs/)を使います。特定のグラフだけが空欄なら、閲覧者が同じ期間に `log-<stem>` で対象のテーブルを参照できるか確認します。
+
+| 表示内容 | 参照するテーブル |
+| --- | --- |
+| Application Gateway で要求を処理した台数 | `AGWAccessLogs` の `InstanceId`。要求を処理しなかった台は集計に含まれません。 |
+| 証明書の期限・ジョブの結果、監査索引の遅延 | `ContainerAppConsoleLogs` |
+| 管理VMのディスク空き率、エージェントからの受信 | `Perf`、`Heartbeat` |
+| 課金対象ログの取り込み量 | `Usage` |
+
+[Microsoft の配備例](https://learn.microsoft.com/azure/azure-monitor/visualize/visualize-use-grafana-dashboards#manage-a-dashboard-as-an-arm-template)に合わせてプレビュー版の親子 API を使います。`azd up` は[親リソース](../../infra/modules/monitoring/grafana/main.bicep)を配備し、既存の画面定義を維持します。監視対象、SKU、スケール設定を変更したら、[第17章](../setup/17-deploy-dashboard.md)で計画を確認して表示基準を更新します。個別配備で子の定義全体を置き換えるため、ポータルでの独自の変更は別名で保存してください。
 
 ## 共有ブックで調査する
 

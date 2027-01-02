@@ -1,0 +1,257 @@
+{
+  "tab": "PIIマスク中継",
+  "panels": [
+    {
+      "id": 755,
+      "title": "稼働レプリカ数（1分平均）",
+      "type": "timeseries",
+      "description": "Replicas · Average　本文を検査してマスクし、再検査を省けるよう照合値と検出範囲を Cosmos DB に記録します。元の本文は保存しません。",
+      "queries": [{"ref": "A", "resource": "pii", "metric": "Replicas", "aggregation": "Average", "grain": "PT1M", "alias": "レプリカ数"}],
+      "style": "timeseries-739",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 756,
+        "title": "稼働台数 ｜ Replicas",
+        "content": "本文を検査してマスクし、再検査を省けるよう照合値と検出範囲を Cosmos DB に記録します。元の本文は保存しません。\n\n**判断の目安**　このアプリの台数が最小設定を下回り続けたら稼働状況を確認します。増減中は平均が小数になります。欠測は台数ゼロと区別します。\n\n**確認する場所**　Container Apps の「リビジョンとレプリカ」と「スケール」で起動状態と最小・最大数を照合します。"
+      }
+    },
+    {
+      "id": 757,
+      "title": "CPU・メモリ使用率（1分最大）",
+      "type": "timeseries",
+      "description": "CpuPercentage · Maximum ／ MemoryPercentage · Maximum　PII マスク中継の割り当てに対する割合です。どちらもプレビュー指標で、各系列の最大値を示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "pii",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "timeseries-741",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 758,
+        "title": "割り当てに対する負荷 ｜ CPU・メモリ",
+        "content": "PII マスク中継の割り当てに対する割合です。どちらもプレビュー指標で、各系列の最大値を示します。\n\n**判断の目安**　橙の 80% と赤の 95% は点検の目安です。高い状態が続き、レプリカ数も上限付近なら増強を検討します。\n\n**確認する場所**　長文の増加や一度に検査する件数、Language の応答を確認します。レプリカごとの偏りも確認します。"
+      }
+    },
+    {
+      "id": 759,
+      "title": "再起動回数（累積値の1分最大）",
+      "type": "timeseries",
+      "description": "RestartCount · Maximum　レプリカが記録した累積回数の最大値です。選択期間に起きた回数を合計した値とは異なります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "RestartCount",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "再起動"
+        }
+      ],
+      "style": "timeseries-743",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 760,
+        "title": "再起動の見方 ｜ RestartCount",
+        "content": "レプリカが記録した累積回数の最大値です。選択期間に起きた回数を合計した値とは異なります。\n\n**判断の目安**　階段状に増える場合は要調査です。新しいレプリカへの入れ替えで値が下がることがあります。\n\n**確認する場所**　対象リビジョンのシステムログを開き、メモリ不足、ヘルスチェックの失敗、配備時刻を確認します。"
+      }
+    },
+    {
+      "id": 761,
+      "title": "受信した要求数（1分合計）",
+      "type": "timeseries",
+      "description": "Requests · Total　中継が受け付けた HTTP 要求の件数です。接続している人数や同時接続数とは異なります。",
+      "queries": [{"ref": "A", "resource": "pii", "metric": "Requests", "aggregation": "Total", "grain": "PT1M", "alias": "要求数"}],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 762,
+        "title": "処理量 ｜ Requests",
+        "content": "中継が受け付けた HTTP 要求の件数です。接続している人数や同時接続数とは異なります。\n\n**判断の目安**　件数と CPU が同時に増えるかを見ます。少ない要求で負荷が上がった場合は、1件あたりの処理量を調べます。\n\n**確認する場所**　長文の増加や一度に検査する件数、Language の応答を確認します。前後のサービスの負荷も比較します。"
+      }
+    },
+    {
+      "id": 763,
+      "title": "Cosmos DB の消費 RU（1分合計）",
+      "type": "timeseries",
+      "description": "TotalRequestUnits · Total　PII の検査記録を扱う Cosmos DB アカウント全体の消費量です。RU は処理にかかったリソース量を表します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "TotalRequestUnits",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "消費 RU"
+        }
+      ],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 764,
+        "title": "保存先の負荷 ｜ TotalRequestUnits",
+        "content": "PII の検査記録を扱う Cosmos DB アカウント全体の消費量です。RU は処理にかかったリソース量を表します。\n\n**判断の目安**　同じ要求数で RU が増えれば、記録サイズや読み書き回数の増加を疑います。1分合計を秒間上限と直接比較できません。\n\n**確認する場所**　Cosmos DB のメトリックで 429、操作別の消費 RU、要求の偏りを確認します。"
+      }
+    },
+    {
+      "id": 765,
+      "title": "CPU 使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "CpuPercentage · Maximum　1分ごとの最大使用率から日最大と日平均を計算します。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "CPU": {"aggregations": ["max", "mean"], "operation": "aggregate"},
+                "Time": {"aggregations": [], "operation": "groupby"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-749",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 766,
+        "title": "CPU の増強判断 ｜ CpuPercentage",
+        "content": "1分ごとの最大使用率から日最大と日平均を計算します。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　日最大だけが高ければ短時間の集中、日平均も上がるなら継続的な負荷増を疑います。\n\n**確認する場所**　同じ曜日の要求数とレプリカ数を比べ、CPU 割り当てやスケール設定を見直します。"
+      }
+    },
+    {
+      "id": 767,
+      "title": "メモリ使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "MemoryPercentage · Maximum　1分ごとの最大使用率から日最大と日平均を計算します。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "メモリ": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-751",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 768,
+        "title": "メモリの増強判断 ｜ MemoryPercentage",
+        "content": "1分ごとの最大使用率から日最大と日平均を計算します。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　日平均が上がり続け、利用が減っても下がらなければ常駐メモリの増加を疑います。\n\n**確認する場所**　要求サイズの変化と再起動の有無を照合します。リビジョンの切り替え前後で比較します。"
+      }
+    },
+    {
+      "id": 769,
+      "title": "稼働レプリカ数の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Replicas · Average　1分平均のレプリカ数を日別に比較します。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [{"ref": "A", "resource": "pii", "metric": "Replicas", "aggregation": "Average", "grain": "PT1M", "alias": "台数"}],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "台数": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-753",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 770,
+        "title": "スケールの傾向 ｜ Replicas",
+        "content": "1分平均のレプリカ数を日別に比較します。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　最大台数に達する日が増え、日平均も上限に近づく場合は、処理の余力を調べます。\n\n**確認する場所**　スケール設定と CPU・メモリの推移を照合します。配備に伴う一時的な台数増も考慮します。"
+      }
+    }
+  ]
+}

@@ -1170,10 +1170,8 @@ def _read_initial_pii(plan, inventories, transport, snapshot):
     named = plan["apimId"] + "/namedValues/" + key
     for kind, rid in (("backends", backend), ("namedValues", named)):
         present = any(row["id"].casefold() == rid.casefold() for row in inventories[kind])
-        if present != bool(host):
+        if not host or not present:
             raise ValueError("Initial publication requires the selected PII relay and its dedicated key together")
-    if not host:
-        return None
     stem = plan["resourceStem"]
     vault = apim_vault_name(stem)
     if (not isinstance(host, str) or not host.startswith("ca-" + stem + "-pii.")
@@ -1238,7 +1236,7 @@ def read_fresh_publication(plan, transport):
     pii_backend = _read_initial_pii(plan, inventories, transport, snapshot)
     allowed_backend = apim + "/backends/credential-broker" if plan.get("credentialLogin") else None
     for item in inventories["backends"]:
-        if pii_backend and item["id"].casefold() == pii_backend.casefold():
+        if item["id"].casefold() == pii_backend.casefold():
             continue
         if allowed_backend is None or item["id"].casefold() != allowed_backend.casefold():
             raise ValueError("Existing shared backends require their protected source before initial activation")

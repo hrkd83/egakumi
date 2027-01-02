@@ -1,0 +1,11 @@
+let tls = ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{certEnv}"
+| where ContainerName =~ "certificate-worker" and (JobName =~ "@{tlsJob}" or JobName startswith "@{tlsJob}-")
+| where Log == 'certificate-job:succeeded' | project TimeGenerated, job='tls';
+let ca = ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{firewallEnv}"
+| where ContainerName =~ "worker" and (JobName =~ "@{caJob}" or JobName startswith "@{caJob}-")
+| where isnotempty(tostring(parse_json(Log).renewalCheck)) | project TimeGenerated, job='ca';
+union tls, ca
+| summarize T=maxif(TimeGenerated,job=='tls'), C=maxif(TimeGenerated,job=='ca')
+| project TimeGenerated=$__timeTo(), ['公開 TLS']=($__timeTo()-T)/1h, ['CA 判定']=($__timeTo()-C)/1h

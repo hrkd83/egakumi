@@ -67,15 +67,16 @@ def private_text(path: str | Path) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def private_write(path: str | Path, value: str) -> None:
-    """空の一時ファイルを保護してからテキストを書き、原子的に置換する。"""
+def private_write(path: str | Path, value: str | bytes) -> None:
+    """空の一時ファイルを保護してからテキストまたはバイナリーを書き、原子的に置換する。"""
     path = private_parent(Path(path))
     check_private_permissions(path.parent, directory=True)
     if path.exists():
         check_private_permissions(path)
     descriptor, temporary = tempfile.mkstemp(prefix=".integration-", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        binary = isinstance(value, bytes)
+        with os.fdopen(descriptor, "wb" if binary else "w", encoding=None if binary else "utf-8") as stream:
             protect_new_path(Path(temporary))
             stream.write(value)
             stream.flush()

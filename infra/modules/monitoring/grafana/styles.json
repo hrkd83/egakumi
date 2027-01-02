@@ -1,0 +1,2568 @@
+{
+  "defaults": {
+    "timeseries": {
+      "min": 0,
+      "noValue": "データなし",
+      "custom": {
+        "axisBorderShow": false,
+        "axisCenteredZero": false,
+        "axisColorMode": "text",
+        "axisLabel": "",
+        "axisPlacement": "auto",
+        "barAlignment": 0,
+        "gradientMode": "none",
+        "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+        "insertNulls": false,
+        "scaleDistribution": {"type": "linear"},
+        "showValues": false,
+        "stacking": {"group": "A", "mode": "none"}
+      }
+    },
+    "stat": {
+      "mappings": [{"options": {"match": "null", "result": {"color": "gray", "index": 0, "text": "データなし"}}, "type": "special"}],
+      "min": 0
+    }
+  },
+  "fields": {
+    "stat-1016": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "suffix:台"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [
+            {"id": "unit", "value": "suffix:台"},
+            {"id": "decimals", "value": 0},
+            {"id": "displayName", "value": "異常ホスト"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "unit", "value": "suffix:台"},
+            {"id": "decimals", "value": 0},
+            {"id": "displayName", "value": "正常ホスト"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "同時接続数"}]
+        }
+      ]
+    },
+    "stat-1017": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "正常性"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "unit", "value": "percent"},
+            {"id": "decimals", "value": 1},
+            {"id": "displayName", "value": "SNAT ポート"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "bps"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "転送速度"}]
+        }
+      ]
+    },
+    "stat-1018": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "suffix:台"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [
+            {"id": "unit", "value": "suffix:台"},
+            {"id": "decimals", "value": 1},
+            {"id": "displayName", "value": "稼働レプリカ"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "CPU"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "メモリ"}]
+        }
+      ]
+    },
+    "stat-1019": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "容量使用率"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "要求数"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "処理時間"}]
+        }
+      ]
+    },
+    "stat-1021": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [
+            {"id": "unit", "value": "percent"},
+            {"id": "decimals", "value": 1},
+            {"id": "displayName", "value": "言語の可用性"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "429"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "毎分の要求"}]
+        }
+      ]
+    },
+    "stat-1023": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "CPU"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "領域使用率"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "セッション"}]
+        }
+      ]
+    },
+    "stat-1024": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "decbytes"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "保存待ち"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "処理制限"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "サーバーエラー"}]
+        }
+      ]
+    },
+    "stat-1025": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 2,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 2}, {"id": "displayName", "value": "可用性"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "使用容量"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "応答時間"}]
+        }
+      ]
+    },
+    "stat-1026": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "suffix:分"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "suffix:分"}, {"id": "decimals", "value": 1}]
+        }
+      ]
+    },
+    "stat-1029": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 0,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}, {"id": "displayName", "value": "呼び出し・合計"}]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "unit", "value": "short"},
+            {"id": "decimals", "value": 0},
+            {"id": "displayName", "value": "サーバーエラー・合計"}
+          ]
+        }
+      ]
+    },
+    "stat-1030": {
+      "defaults": {
+        "color": {"fixedColor": "#1668AC", "mode": "fixed"},
+        "decimals": 2,
+        "noValue": "未取得",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [
+            {"id": "unit", "value": "percent"},
+            {"id": "decimals", "value": 2},
+            {"id": "displayName", "value": "要求の制限率"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "unit", "value": "decbytes"},
+            {"id": "decimals", "value": 1},
+            {"id": "displayName", "value": "データ容量"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}, {"id": "displayName", "value": "索引容量"}]
+        }
+      ]
+    },
+    "stat-981": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}, {"color": "red", "value": 1e-05}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "stat-982": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": 0}, {"color": "green", "value": 100}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-983": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-984": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": []},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "stat-987": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 0,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-990": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 2,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 99}, {"color": "green", "value": 100}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-991": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 0,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 1}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "stat-992": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 0,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "stat-993": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": [{"matcher": {"id": "byRegexp", "options": ".*"}, "properties": [{"id": "unit", "value": "decbytes"}]}]
+    },
+    "stat-994": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 0,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 1e-06}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "stat-997": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 85}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-998": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 70}, {"color": "red", "value": 90}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-999": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 2,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 1e-06}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-1000": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": []
+    },
+    "stat-1004": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 10}, {"color": "green", "value": 20}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-1005": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 75}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "stat-1006": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 14}, {"color": "green", "value": 30}]
+        },
+        "unit": "suffix:日"
+      },
+      "overrides": []
+    },
+    "stat-1007": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 25}, {"color": "red", "value": 26}]
+        },
+        "unit": "suffix:時間"
+      },
+      "overrides": []
+    },
+    "stat-1008": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 20}, {"color": "red", "value": 30}]
+        },
+        "unit": "suffix:分"
+      },
+      "overrides": []
+    },
+    "stat-1009": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "s"
+      },
+      "overrides": []
+    },
+    "stat-1013": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 2,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 99}, {"color": "green", "value": 100}]
+        },
+        "unit": "percent"
+      },
+      "overrides": [{"matcher": {"id": "byRegexp", "options": ".*"}, "properties": [{"id": "unit", "value": "percent"}]}]
+    },
+    "timeseries-709": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 10,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 2,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-707": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "points",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 0,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 0,
+        "displayName": "Log Analytics ｜ 5分ごとの処理台数",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "suffix: 台"
+      },
+      "overrides": []
+    },
+    "timeseries-708": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 12,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 2,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "ComputeUnits（演算単位） (max)"},
+          "properties": [
+            {"id": "displayName", "value": "ComputeUnits 最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "ComputeUnits（演算単位） (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "ComputeUnits 平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}
+          ]
+        }
+      ]
+    },
+    "timeseries-710": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 10,
+          "lineInterpolation": "linear",
+          "lineWidth": 1,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 2,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "ComputeUnits（演算単位）"},
+          "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]
+        }
+      ]
+    },
+    "timeseries-711": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 10,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 2,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "使用量｜CapacityUnits"},
+          "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]
+        },
+        {
+          "matcher": {"id": "byName", "options": "固定分｜FixedBillableCapacityUnits"},
+          "properties": [
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.fillOpacity", "value": 0}
+          ]
+        }
+      ]
+    },
+    "timeseries-712": {
+      "defaults": {
+        "color": {"fixedColor": "purple", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 12,
+          "lineInterpolation": "linear",
+          "lineWidth": 1,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 2,
+        "displayName": "追加の課金対象（推定 CU）",
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "課金対象"},
+          "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]
+        },
+        {
+          "matcher": {"id": "byName", "options": "固定分"},
+          "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}, {"id": "custom.fillOpacity", "value": 0}]
+        }
+      ]
+    },
+    "timeseries-713": {
+      "defaults": {
+        "color": {"fixedColor": "purple", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 10,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "Bps"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "Throughput（バイト／秒）"},
+          "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]
+        }
+      ]
+    },
+    "timeseries-714": {
+      "defaults": {
+        "color": {"fixedColor": "green", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 10,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 0,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "CurrentConnections（接続数）"},
+          "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
+        }
+      ]
+    },
+    "timeseries-723": {
+      "defaults": {
+        "color": {"fixedColor": "green", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 103,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 6,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 1,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-725": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 1,
+        "max": 100,
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-727": {
+      "defaults": {
+        "color": {"fixedColor": "purple", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "ms"
+      },
+      "overrides": []
+    },
+    "timeseries-729": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "stepAfter",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": 1800000,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 0,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-731": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bps"
+      },
+      "overrides": []
+    },
+    "timeseries-733": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.72,
+          "drawStyle": "bars",
+          "fillOpacity": 80,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "never",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "decbytes"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "処理データ量 (sum)"},
+          "properties": [{"id": "displayName", "value": "日合計"}, {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]
+        }
+      ]
+    },
+    "timeseries-735": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 6,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "確保容量 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 8}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "確保容量 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-737": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bps"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "転送速度 (max)"},
+          "properties": [{"id": "displayName", "value": "日最大"}, {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]
+        },
+        {
+          "matcher": {"id": "byName", "options": "転送速度 (mean)"},
+          "properties": [{"id": "displayName", "value": "日平均"}, {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
+        }
+      ]
+    },
+    "timeseries-739": {
+      "defaults": {
+        "color": {"fixedColor": "green", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "stepAfter",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-741": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-743": {
+      "defaults": {
+        "color": {"fixedColor": "purple", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "stepAfter",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "decimals": 0,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-745": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-747": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": []
+    },
+    "timeseries-749": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "CPU (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "CPU (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-751": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "メモリ (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "メモリ (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-753": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "台数 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "台数 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-799": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-803": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "ms"
+      },
+      "overrides": []
+    },
+    "timeseries-805": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-809": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "容量使用率 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "容量使用率 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-811": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "要求数 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "要求数 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-813": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "ms"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "全体 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "全体 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-779": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-815": {
+      "defaults": {
+        "color": {"fixedColor": "green", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 103,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-817": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-825": {
+      "defaults": {
+        "color": {"fixedColor": "orange", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.75,
+          "drawStyle": "bars",
+          "fillOpacity": 78,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "never",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "429 (sum)"},
+          "properties": [
+            {"id": "displayName", "value": "日合計"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        }
+      ]
+    },
+    "timeseries-827": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "トークン (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "トークン (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-831": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": [{"matcher": {"id": "byRegexp", "options": ".*"}, "properties": [{"id": "unit", "value": "decbytes"}]}]
+    },
+    "timeseries-835": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": []
+    },
+    "timeseries-837": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-839": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "stepAfter",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-841": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.75,
+          "drawStyle": "bars",
+          "fillOpacity": 78,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "never",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "受信 (sum)"},
+          "properties": [
+            {"id": "displayName", "value": "日合計"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        }
+      ]
+    },
+    "timeseries-843": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "受信 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "受信 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-845": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "最大 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "最大 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        },
+        {"matcher": {"id": "byRegexp", "options": ".*"}, "properties": [{"id": "unit", "value": "decbytes"}]}
+      ]
+    },
+    "timeseries-847": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 102,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 99}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-851": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "ms"
+      },
+      "overrides": []
+    },
+    "timeseries-853": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-855": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 102,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-859": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "bytes"
+      },
+      "overrides": []
+    },
+    "timeseries-865": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 85}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-867": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 70}, {"color": "red", "value": 90}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-875": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-877": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-881": {
+      "defaults": {
+        "color": {"fixedColor": "orange", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-885": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "ms"
+      },
+      "overrides": []
+    },
+    "timeseries-889": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 102,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-891": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.75,
+          "drawStyle": "bars",
+          "fillOpacity": 78,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "never",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "消費 RU (sum)"},
+          "properties": [
+            {"id": "displayName", "value": "日合計"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        }
+      ]
+    },
+    "timeseries-908": {
+      "defaults": {
+        "color": {"fixedColor": "purple", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "stepAfter",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-918": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "レプリカ数 (max)"},
+          "properties": [
+            {"id": "displayName", "value": "日最大"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "レプリカ数 (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-922": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 75}]},
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-924": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "orange", "value": 1000}]},
+        "unit": "ms"
+      },
+      "overrides": []
+    },
+    "timeseries-926": {
+      "defaults": {
+        "color": {"mode": "palette-classic"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-930": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 1,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 14}]},
+        "unit": "suffix:日"
+      },
+      "overrides": []
+    },
+    "timeseries-932": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 1,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 60}]},
+        "unit": "suffix:日"
+      },
+      "overrides": []
+    },
+    "timeseries-934": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "decimals": 1,
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 850}]},
+        "unit": "suffix:日"
+      },
+      "overrides": []
+    },
+    "timeseries-938": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 10}, {"color": "orange", "value": 20}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-944": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "short"
+      },
+      "overrides": []
+    },
+    "timeseries-948": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byName", "options": "空きメモリ (min)"},
+          "properties": [
+            {"id": "displayName", "value": "日最小"},
+            {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 7}
+          ]
+        },
+        {
+          "matcher": {"id": "byName", "options": "空きメモリ (mean)"},
+          "properties": [
+            {"id": "displayName", "value": "日平均"},
+            {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}},
+            {"id": "custom.pointSize", "value": 4}
+          ]
+        }
+      ]
+    },
+    "timeseries-950": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 100,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 10}, {"color": "orange", "value": 20}]
+        },
+        "unit": "percent"
+      },
+      "overrides": []
+    },
+    "timeseries-952": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "red", "value": 1800}]},
+        "unit": "s"
+      },
+      "overrides": []
+    },
+    "timeseries-954": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "s"
+      },
+      "overrides": []
+    },
+    "timeseries-964": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "decbytes"
+      },
+      "overrides": []
+    },
+    "timeseries-966": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 102,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 0,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 4,
+          "showPoints": "always",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "off"}
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": 0}]},
+        "unit": "percent"
+      },
+      "overrides": [{"matcher": {"id": "byRegexp", "options": ".*"}, "properties": [{"id": "unit", "value": "percent"}]}]
+    },
+    "stat-1036": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "未取得",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 1e-06}, {"color": "green", "value": 1}]
+        },
+        "unit": "percentunit"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percentunit"}, {"id": "decimals", "value": 1}]
+        }
+      ]
+    },
+    "stat-1034": {
+      "defaults": {
+        "color": {"mode": "thresholds"},
+        "decimals": 1,
+        "noValue": "データなし",
+        "thresholds": {
+          "mode": "absolute",
+          "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 10}, {"color": "green", "value": 20}]
+        },
+        "unit": "percent"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [
+            {"id": "displayName", "value": "可用性"},
+            {
+              "id": "thresholds",
+              "value": {
+                "mode": "absolute",
+                "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 1e-06}, {"color": "green", "value": 1}]
+              }
+            },
+            {"id": "unit", "value": "percentunit"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "displayName", "value": "CPU 使用率"},
+            {
+              "id": "thresholds",
+              "value": {
+                "mode": "absolute",
+                "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+              }
+            },
+            {"id": "unit", "value": "percent"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "C"},
+          "properties": [
+            {"id": "displayName", "value": "空きメモリ率"},
+            {
+              "id": "thresholds",
+              "value": {
+                "mode": "absolute",
+                "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 10}, {"color": "green", "value": 20}]
+              }
+            },
+            {"id": "unit", "value": "percent"}
+          ]
+        },
+        {
+          "matcher": {"id": "byFrameRefID", "options": "D"},
+          "properties": [
+            {"id": "displayName", "value": "ディスク空き率"},
+            {
+              "id": "thresholds",
+              "value": {
+                "mode": "absolute",
+                "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 10}, {"color": "green", "value": 20}]
+              }
+            },
+            {"id": "unit", "value": "percent"}
+          ]
+        }
+      ]
+    },
+    "timeseries-1038": {
+      "defaults": {
+        "color": {"fixedColor": "blue", "mode": "fixed"},
+        "custom": {
+          "axisSoftMax": 1,
+          "barWidthFactor": 0.6,
+          "drawStyle": "line",
+          "fillOpacity": 9,
+          "lineInterpolation": "linear",
+          "lineWidth": 2,
+          "pointSize": 5,
+          "showPoints": "auto",
+          "spanNulls": false,
+          "thresholdsStyle": {"mode": "dashed"},
+          "axisSoftMin": 0
+        },
+        "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": 0}, {"color": "green", "value": 1}]},
+        "unit": "percentunit"
+      },
+      "overrides": [
+        {
+          "matcher": {"id": "byFrameRefID", "options": "A"},
+          "properties": [{"id": "unit", "value": "percentunit"}, {"id": "decimals", "value": 1}]
+        }
+      ]
+    }
+  },
+  "options": {
+    "stat-1016": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 23},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-1026": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 22},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-1029": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["sum"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 23},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-981": {
+      "colorMode": "value",
+      "graphMode": "area",
+      "justifyMode": "center",
+      "orientation": "horizontal",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["max"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 13, "valueSize": 30},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-982": {
+      "colorMode": "value",
+      "graphMode": "area",
+      "justifyMode": "center",
+      "orientation": "horizontal",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["min"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 13, "valueSize": 30},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-984": {
+      "colorMode": "value",
+      "graphMode": "area",
+      "justifyMode": "center",
+      "orientation": "horizontal",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 13, "valueSize": 30},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-987": {
+      "colorMode": "value",
+      "graphMode": "area",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["max"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 26},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-991": {
+      "colorMode": "value",
+      "graphMode": "area",
+      "justifyMode": "center",
+      "orientation": "horizontal",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["sum"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 13, "valueSize": 30},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-993": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 28},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-995": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["min"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 28},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-996": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["max"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 23},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-999": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["max"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 28},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "stat-1004": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["min"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 23},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-1007": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 13, "valueSize": 20},
+      "textMode": "value_and_name",
+      "wideLayout": false
+    },
+    "stat-1010": {
+      "colorMode": "value",
+      "graphMode": "none",
+      "justifyMode": "center",
+      "orientation": "vertical",
+      "percentChangeColorMode": "standard",
+      "reduceOptions": {"calcs": ["sum"], "fields": "", "values": false},
+      "showPercentChange": false,
+      "text": {"titleSize": 14, "valueSize": 28},
+      "textMode": "value",
+      "wideLayout": false
+    },
+    "timeseries-709": {
+      "legend": {"calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true},
+      "tooltip": {"hideZeros": false, "mode": "multi", "sort": "desc"}
+    },
+    "timeseries-707": {
+      "legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true},
+      "tooltip": {"hideZeros": false, "mode": "multi", "sort": "desc"}
+    },
+    "timeseries-723": {
+      "legend": {"calcs": ["min"], "displayMode": "list", "placement": "bottom", "showLegend": true},
+      "tooltip": {"hideZeros": false, "mode": "multi", "sort": "desc"}
+    },
+    "timeseries-857": {
+      "legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true},
+      "tooltip": {"hideZeros": false, "mode": "multi", "sort": "desc"}
+    }
+  }
+}

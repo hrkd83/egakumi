@@ -364,10 +364,11 @@
             "apim",
             "management",
             "portal",
+            "pii",
             "relay",
             "index"
           ],
-          "description": "Portal、Credential Broker、証明書Job、本文監査用の委任サブネットをVNet内へ重複なく割り当てます。",
+          "description": "Portal、Credential Broker、証明書Job、PIIマスキング、本文監査用の委任サブネットをVNet内へ重複なく割り当てます。",
           "properties": {
             "agw": {
               "type": "string",
@@ -446,7 +447,7 @@
             "pii": {
               "type": "string",
               "pattern": "/26$",
-              "description": "PIIマスキング専用ACA環境へ委任する/26。指定時のみ環境と通信経路を準備します。",
+              "description": "PIIマスキング専用ACA環境へ委任する/26。すべての構成で必須です。",
               "examples": [
                 "10.40.4.64/26"
               ]
@@ -1149,21 +1150,6 @@
     }
   },
   "allOf": [
-    {
-      "if": {
-        "properties": {
-          "gateway": {
-            "required": ["responsesWebSocketEnabled"],
-            "properties": { "responsesWebSocketEnabled": { "const": true } }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "network": { "properties": { "subnetPrefixes": { "required": ["pii", "relay"] } } }
-        }
-      }
-    },
     {
       "if": {
         "properties": {

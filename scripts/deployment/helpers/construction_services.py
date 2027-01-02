@@ -111,16 +111,19 @@ def _matches(rules, service, addresses):
     return not remaining
 
 
-def _resource_rules_ok(config, service, rules):
-    """既存の監査用 Defender for Storage の例外だけを維持する。例外を新たに作成しない。"""
+def resource_rules_ok(config, service, rules):
+    """監査・維持管理用 Storage に限り、同一テナント・サブスクリプションの既存スキャナー1件を認める。"""
     if rules in (None, []):
         return True
-    if service != _AUDIT or not isinstance(rules, list) or len(rules) != 1:
+    if service not in (_AUDIT, MAINTENANCE) or not isinstance(rules, list) or len(rules) != 1:
+        return False
+    tenant = config.get("tenantId")
+    if not isinstance(tenant, str) or not tenant:
         return False
     rule = rules[0]
     prefix = f"/subscriptions/{config['subscriptionId']}/providers/Microsoft.Security/dataScanners/"
     return (isinstance(rule, dict) and set(rule) == {"tenantId", "resourceId"}
-            and isinstance(rule["tenantId"], str) and rule["tenantId"].casefold() == config["tenantId"].casefold()
+            and isinstance(rule["tenantId"], str) and rule["tenantId"].casefold() == tenant.casefold()
             and isinstance(rule["resourceId"], str)
             and re.fullmatch(re.escape(prefix) + r"[a-z0-9][a-z0-9_-]*", rule["resourceId"], re.I | re.ASCII) is not None)
 
@@ -135,7 +138,7 @@ def _state(config, account, service, addresses):
         fields.add("ipv6Rules")
     if (not isinstance(acl, dict) or acl.get("defaultAction") != "Deny" or acl.get("bypass") != bypass
             or acl.get("virtualNetworkRules") not in (None, []) or acl.get("ipv6Rules", []) != []
-            or not _resource_rules_ok(config, service, acl.get("resourceAccessRules")) or set(acl) - fields):
+            or not resource_rules_ok(config, service, acl.get("resourceAccessRules")) or set(acl) - fields):
         raise ValueError("Check unexpected network access settings before changing construction access")
     access = props.get("publicNetworkAccess")
     rules = acl.get("ipRules")

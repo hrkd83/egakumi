@@ -1,0 +1,294 @@
+{
+  "tab": "Event Hubs",
+  "panels": [
+    {
+      "id": 831,
+      "title": "保存待ちのデータ量（1分最大・最小）",
+      "type": "timeseries",
+      "description": "CaptureBacklog · Maximum ／ CaptureBacklog · Minimum　Event Hubs から監査用 Blob への書き出しを待つ量です。Capture は時間または容量の条件でまとめて保存します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "最大"
+        },
+        {
+          "ref": "B",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Minimum",
+          "grain": "PT1M",
+          "alias": "最小"
+        }
+      ],
+      "style": "timeseries-831",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 832,
+        "title": "滞留の見方 ｜ CaptureBacklog",
+        "content": "Event Hubs から監査用 Blob への書き出しを待つ量です。Capture は時間または容量の条件でまとめて保存します。\n\n**判断の目安**　最大が一時的に上がっても最小がゼロに戻れば待ちは解消しています。30分間の最小がゼロを超えると既存監視が検知します。\n\n**確認する場所**　保存件数と保存量を確認し、Capture の設定、保存先の権限と書き込みエラーを調べます。"
+      }
+    },
+    {
+      "id": 833,
+      "title": "受信と保存の件数（1分合計）",
+      "type": "timeseries",
+      "description": "IncomingMessages · Total ／ CapturedMessages · Total　受信したメッセージ数と Capture で保存した件数です。1つの要求が複数のメッセージになることがあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "IncomingMessages",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "受信"
+        },
+        {
+          "ref": "B",
+          "resource": "hub",
+          "metric": "CapturedMessages",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "保存"
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 834,
+        "title": "書き出しの確認 ｜ メッセージ数",
+        "content": "受信したメッセージ数と Capture で保存した件数です。1つの要求が複数のメッセージになることがあります。\n\n**判断の目安**　保存はまとめて行われます。待ちが15分間残り、保存件数と保存量の合計も両方ゼロなら停止を疑います。\n\n**確認する場所**　保存待ちと同じ時間帯を拡大し、監査ストレージの可用性と Capture のエラーを確認します。"
+      }
+    },
+    {
+      "id": 835,
+      "title": "受信量と保存量（1分合計）",
+      "type": "timeseries",
+      "description": "IncomingBytes · Total ／ CapturedBytes · Total　受信量と Capture の書き出し量をバイトで示します。保存時刻と形式の違いで毎分の値は一致しません。",
+      "queries": [
+        {"ref": "A", "resource": "hub", "metric": "IncomingBytes", "aggregation": "Total", "grain": "PT1M", "alias": "受信"},
+        {"ref": "B", "resource": "hub", "metric": "CapturedBytes", "aggregation": "Total", "grain": "PT1M", "alias": "保存"}
+      ],
+      "style": "timeseries-835",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 836,
+        "title": "処理量 ｜ IncomingBytes・CapturedBytes",
+        "content": "受信量と Capture の書き出し量をバイトで示します。保存時刻と形式の違いで毎分の値は一致しません。\n\n**判断の目安**　受信件数が同じでもバイト数が増える場合は、大きな本文や添付の増加を疑います。\n\n**確認する場所**　下段の30日推移と処理制限を照合し、名前空間のスループット設定を確認します。"
+      }
+    },
+    {
+      "id": 837,
+      "title": "処理制限とエラー（1分合計）",
+      "type": "timeseries",
+      "description": "ThrottledRequests · Total ／ QuotaExceededErrors · Total ／ ServerErrors · Total ／ UserErrors · Total　処理制限、クォータ超過、サービス側と利用側のエラーです。分類が重なる場合があるため系列は合算しません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "ThrottledRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "処理制限"
+        },
+        {
+          "ref": "B",
+          "resource": "hub",
+          "metric": "QuotaExceededErrors",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "枠超過"
+        },
+        {
+          "ref": "C",
+          "resource": "hub",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "サービス側"
+        },
+        {"ref": "D", "resource": "hub", "metric": "UserErrors", "aggregation": "Total", "grain": "PT1M", "alias": "利用側"}
+      ],
+      "style": "timeseries-837",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 838,
+        "title": "制限と失敗 ｜ 要求数",
+        "content": "処理制限、クォータ超過、サービス側と利用側のエラーです。分類が重なる場合があるため系列は合算しません。\n\n**判断の目安**　制限が続けば負荷の集中、利用側だけ増えれば認証や要求の問題を疑います。\n\n**確認する場所**　受信量と接続数、本文監査中継の送信履歴、Azure のサービス正常性を確認します。"
+      }
+    },
+    {
+      "id": 839,
+      "title": "アクティブ接続数（1分最大）",
+      "type": "timeseries",
+      "description": "ActiveConnections · Maximum　名前空間への接続数です。メッセージ数やゲートウェイの同時利用者数とは異なります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "ActiveConnections",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "接続数"
+        }
+      ],
+      "style": "timeseries-839",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 840,
+        "title": "接続の見方 ｜ ActiveConnections",
+        "content": "名前空間への接続数です。メッセージ数やゲートウェイの同時利用者数とは異なります。\n\n**判断の目安**　中継の台数が変わらず接続だけ増え続ければ、再接続や接続の再利用を調べます。\n\n**確認する場所**　本文監査中継のレプリカ数と再起動、名前空間の接続上限を確認します。"
+      }
+    },
+    {
+      "id": 841,
+      "title": "受信したデータ量（日別・30日）",
+      "type": "timeseries",
+      "description": "IncomingBytes · Total　1日の受信量を示します。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [{"ref": "A", "resource": "hub", "metric": "IncomingBytes", "aggregation": "Total", "grain": "PT1M", "alias": "受信"}],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "受信": {"aggregations": ["sum"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-841",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 842,
+        "title": "監査量の増加 ｜ IncomingBytes",
+        "content": "1日の受信量を示します。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　同じ曜日で増加が続けば、保持に必要な領域と保存コストを再見積もりします。\n\n**確認する場所**　監査用 Blob の使用容量、対象の要求数や本文サイズが増えていないかを調べます。"
+      }
+    },
+    {
+      "id": 843,
+      "title": "毎分の受信件数（日別・30日）",
+      "type": "timeseries",
+      "description": "IncomingMessages · Total　毎分の受信件数から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "IncomingMessages",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "受信"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "受信": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-843",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 844,
+        "title": "受信の集中 ｜ IncomingMessages",
+        "content": "毎分の受信件数から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　最大だけ上昇すれば短時間の集中、平均も上昇すれば継続的な負荷増を疑います。\n\n**確認する場所**　処理制限の件数と比較します。毎分の合計だけでは秒単位の集中は判断できません。"
+      }
+    },
+    {
+      "id": 845,
+      "title": "保存待ちのデータ量（日別ピーク・30日）",
+      "type": "timeseries",
+      "description": "CaptureBacklog · Maximum　毎分の保存待ち最大値から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "最大"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "最大": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-845",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 846,
+        "title": "滞留の傾向 ｜ CaptureBacklog",
+        "content": "毎分の保存待ち最大値から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　日平均が上がり続ける場合は、書き出しが受信に追いついているかを確認します。\n\n**確認する場所**　先頭のグラフで最小がゼロに戻るかを見ます。監査記録の欠損有無は別途照合します。"
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{firewallEnv}"
+| where ContainerName =~ "worker" and (JobName =~ "@{caJob}" or JobName startswith "@{caJob}-")
+| extend rec=parse_json(Log)
+| where tostring(rec.firewallCa) == "root"
+| extend expiry=unixtime_seconds_todatetime(tolong(rec.expiresUnix))
+| where isnotnull(expiry)
+| project TimeGenerated, ['ルート CA'] = (expiry - TimeGenerated) / 1d
+| order by TimeGenerated asc

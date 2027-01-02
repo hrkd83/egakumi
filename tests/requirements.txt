@@ -1,0 +1,4 @@
+# 基盤のローカル試験に使う依存。配備用イメージには含めない。
+-r ../scripts/clients/integration-requirements.txt
+-r ../apps/credential-broker/requirements.txt
+jsonschema==4.26.0

@@ -1,0 +1,5 @@
+Perf
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{vm}"
+| where ObjectName =~ "LogicalDisk" and InstanceName =~ "_Total" and CounterName =~ "% Free Space"
+| summarize ['ディスク']=min(CounterValue) by bin(TimeGenerated, $__interval)
+| order by TimeGenerated asc

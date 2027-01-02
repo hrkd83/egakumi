@@ -1,13 +1,11 @@
 """環境別運用領域の分離、上書き防止、権限とbridge準備の失敗時回収を検証する。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,47 +14,13 @@ from unittest import mock
 from deployment import lifecycle
 from deployment.helpers.azd_parameters import complete_arm_parameters
 from deployment.helpers.paths import LocalPaths, configuration_path, local_paths, private_output, private_parent
-from deployment.helpers.powershell_runtime import locate_powershell
 from deployment.helpers.private_permissions import check_private_permissions
 from deployment.helpers.configuration import (
     load_configuration, load_configuration_source, normalize_configuration, require_bastion_client_sources,
 )
 from tests.support.configuration_fixtures import fixture, public_parameters
+from tests.support.private_paths import directory_link, isolated_environment
 from setup import prepare_local_environment
-
-
-def _isolated_environment():
-    """Windowsでは実際のACL検査に必要なPowerShellだけを明示して環境を隔離する。"""
-    values = {}
-    if os.name == "nt":
-        values.update(WORKFORCE_PWSH=locate_powershell(), SystemRoot=os.environ["SystemRoot"])
-    return mock.patch.dict(os.environ, values, clear=True)
-
-
-@contextmanager
-def _directory_link(link, target):
-    """Windowsでシンボリックリンクの特権がない場合も実際の再解析ポイントで検査する。"""
-    try:
-        link.symlink_to(target, target_is_directory=True)
-    except OSError as error:
-        if os.name != "nt" or error.winerror != 1314:
-            raise
-        env = dict(os.environ, EGAKUMI_TEST_LINK=str(link), EGAKUMI_TEST_TARGET=str(target))
-        result = subprocess.run(
-            [locate_powershell(), "-NoProfile", "-NonInteractive", "-Command",
-             "New-Item -ItemType Junction -Path $env:EGAKUMI_TEST_LINK "
-             "-Value $env:EGAKUMI_TEST_TARGET -ErrorAction Stop | Out-Null"],
-            env=env, capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        if result.returncode:
-            raise AssertionError("Synthetic junction creation failed")
-        remove = link.rmdir
-    else:
-        remove = link.unlink
-    try:
-        yield
-    finally:
-        remove()
 
 
 class LocalPathsTests(unittest.TestCase):
@@ -64,7 +28,7 @@ class LocalPathsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        self.environment = _isolated_environment()
+        self.environment = isolated_environment()
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
@@ -93,12 +57,12 @@ class LocalPathsTests(unittest.TestCase):
     def test_runtime_roots_and_nested_paths_cannot_be_symlinks(self):
         other = self.root / "other"
         other.mkdir()
-        with _directory_link(self.root / ".local", other):
+        with directory_link(self.root / ".local", other):
             with self.assertRaises(ValueError):
                 LocalPaths(self.root, "test")
         paths = LocalPaths(self.root, "test")
         paths.ensure()
-        with _directory_link(paths.state / "linked", other):
+        with directory_link(paths.state / "linked", other):
             with self.assertRaises(ValueError):
                 paths.checked(paths.state / "linked" / "file.json")
         self.assertEqual(list(other.iterdir()), [])
@@ -108,7 +72,7 @@ class LocalPathsTests(unittest.TestCase):
             external = Path(directory).resolve()
             target = external / "runtime-output.json"
             self.assertEqual(private_output(target, self.root), target)
-            with _directory_link(external / "linked", self.root):
+            with directory_link(external / "linked", self.root):
                 with self.assertRaises(ValueError):
                     private_output(external / "linked/.local/alfa/runtime-output.json", self.root)
 
@@ -226,7 +190,7 @@ class LocalPreparationTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        environment = _isolated_environment()
+        environment = isolated_environment()
         environment.start()
         self.addCleanup(environment.stop)
         _copy_preparation_inputs(self.root)

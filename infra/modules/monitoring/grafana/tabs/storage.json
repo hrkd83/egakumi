@@ -1,0 +1,396 @@
+{
+  "tab": "ストレージ",
+  "panels": [
+    {
+      "id": 847,
+      "title": "監査用 Blob の可用性（15分平均）",
+      "type": "timeseries",
+      "description": "Availability · Average　基盤、文書解析、言語、音声、画像、検索・判定の Blob サービスを監視します。点のない時間は欠測です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "基盤",
+          "blob": true
+        },
+        {
+          "ref": "B",
+          "resource": "collectDocumentIntelligence",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "文書解析",
+          "blob": true
+        },
+        {
+          "ref": "C",
+          "resource": "collectLanguage",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "言語",
+          "blob": true
+        },
+        {
+          "ref": "D",
+          "resource": "collectAudio",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "音声",
+          "blob": true
+        },
+        {
+          "ref": "E",
+          "resource": "collectCreative",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "画像",
+          "blob": true
+        },
+        {
+          "ref": "F",
+          "resource": "collectWorkflow",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "検索・判定",
+          "blob": true
+        }
+      ],
+      "style": "timeseries-847",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 848,
+        "title": "監査用の6保存先 ｜ Availability",
+        "content": "基盤、文書解析、言語、音声、画像、検索・判定の Blob サービスを監視します。点のない時間は欠測です。\n\n**判断の目安**　既存の監視は各保存先の15分平均が 99% を下回ると検知します。グラフの集計区間と発報時刻はずれることがあります。\n\n**確認する場所**　凡例で対象を絞り、応答の種類、書き込み失敗、アクセス権を調べます。"
+      }
+    },
+    {
+      "id": 849,
+      "title": "基盤監査の読み書き量（5分合計）",
+      "type": "timeseries",
+      "description": "Ingress · Total ／ Egress · Total　診断ログなどを保管する監査用アカウントの受信量と送信量です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "Ingress",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "受信"
+        },
+        {
+          "ref": "B",
+          "resource": "collectPlatform",
+          "metric": "Egress",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "送信"
+        }
+      ],
+      "style": "timeseries-835",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 850,
+        "title": "基盤の転送量 ｜ Ingress・Egress",
+        "content": "診断ログなどを保管する監査用アカウントの受信量と送信量です。\n\n**判断の目安**　受信の減少時は保存の遅れを、送信の急増時は監査閲覧や再処理を疑います。\n\n**確認する場所**　Log Analytics の出力状況と読み書きした API、時刻を照合します。本文監査が有効なら Event Hubs の滞留と Capture の出力も確認します。"
+      }
+    },
+    {
+      "id": 851,
+      "title": "監査 Blob の書き込み先の応答（15分平均）",
+      "type": "timeseries",
+      "description": "SuccessE2ELatency · Average　監査用 Blob で成功した読み書きなどにかかった時間です。ストレージ側で観測した通信時間も含みます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "基盤",
+          "blob": true
+        },
+        {
+          "ref": "B",
+          "resource": "collectDocumentIntelligence",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "文書解析",
+          "blob": true
+        },
+        {
+          "ref": "C",
+          "resource": "collectLanguage",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "言語",
+          "blob": true
+        },
+        {
+          "ref": "D",
+          "resource": "collectAudio",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "音声",
+          "blob": true
+        },
+        {
+          "ref": "E",
+          "resource": "collectCreative",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "画像",
+          "blob": true
+        },
+        {
+          "ref": "F",
+          "resource": "collectWorkflow",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "検索・判定",
+          "blob": true
+        }
+      ],
+      "style": "timeseries-851",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 852,
+        "title": "成功した要求 ｜ SuccessE2ELatency",
+        "content": "監査用 Blob で成功した読み書きなどにかかった時間です。ストレージ側で観測した通信時間も含みます。\n\n**判断の目安**　同じ保存先の通常時と比べ、長く上昇していないかを確認します。失敗した要求はこの平均に入りません。\n\n**確認する場所**　サービス側の処理時間と比較し、ネットワークの遅延か保存先の負荷かを切り分けます。"
+      }
+    },
+    {
+      "id": 853,
+      "title": "ストレージの操作回数（5分合計）",
+      "type": "timeseries",
+      "description": "Transactions · Total　読み書きや一覧の取得など、成功と失敗の両方を含む操作回数です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "基盤"
+        },
+        {
+          "ref": "B",
+          "resource": "collectDocumentIntelligence",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "文書解析"
+        },
+        {
+          "ref": "C",
+          "resource": "collectLanguage",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "言語"
+        },
+        {
+          "ref": "D",
+          "resource": "collectAudio",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "音声"
+        },
+        {
+          "ref": "E",
+          "resource": "collectCreative",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "画像"
+        },
+        {
+          "ref": "F",
+          "resource": "collectWorkflow",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "検索・判定"
+        },
+        {
+          "ref": "G",
+          "resource": "certStorage",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "証明書"
+        },
+        {
+          "ref": "H",
+          "resource": "maintenanceStorage",
+          "metric": "Transactions",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "維持管理"
+        }
+      ],
+      "style": "timeseries-853",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 854,
+        "title": "8アカウント ｜ Transactions",
+        "content": "読み書きや一覧の取得など、成功と失敗の両方を含む操作回数です。\n\n**判断の目安**　普段の時刻と比べた急増や、定期書き込みの途絶を確認します。凡例の名前を押すと個別に比較できます。\n\n**確認する場所**　応答の種類と API 名で絞り、再試行や定期処理の時刻を調べます。"
+      }
+    },
+    {
+      "id": 855,
+      "title": "証明書・維持管理の可用性（15分平均）",
+      "type": "timeseries",
+      "description": "Availability · Average　公開 TLS や CA の状態を保存するアカウントと管理用資料のアカウントを示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "certStorage",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "証明書"
+        },
+        {
+          "ref": "B",
+          "resource": "maintenanceStorage",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "維持管理"
+        }
+      ],
+      "style": "timeseries-855",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 856,
+        "title": "運用資料 ｜ Availability",
+        "content": "公開 TLS や CA の状態を保存するアカウントと管理用資料のアカウントを示します。\n\n**判断の目安**　利用が少ないと測定点が空きます。予定した処理の時刻に低下していれば実行履歴と合わせて確認します。\n\n**確認する場所**　証明書ジョブの結果、管理VMの操作履歴とストレージの応答の種類を照合します。"
+      }
+    },
+    {
+      "id": 857,
+      "title": "基盤監査の使用容量（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "UsedCapacity · Average　診断ログなどを保管する監査用アカウント全体の使用量です。容量の反映には時間がかかります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "基盤"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-747",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 858,
+        "title": "基盤の保存量 ｜ UsedCapacity",
+        "content": "診断ログなどを保管する監査用アカウント全体の使用量です。本文監査が有効なら本文と索引も含めます。容量の反映には時間がかかります。\n\n**判断の目安**　同じ曜日の増加量を比べ、保持期間と費用の見積もりに反映します。予期しない減少時は保持設定を確認します。\n\n**確認する場所**　ログ出力量とライフサイクル管理の実行時刻を照合します。本文監査が有効なら Event Hubs の受信量も確認します。"
+      }
+    },
+    {
+      "id": 859,
+      "title": "AI 監査の使用容量（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "UsedCapacity · Average　文書解析と Foundry の4用途を比較します。凡例を押すと小さな保存先も個別の目盛りで見られます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectLanguage",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "言語"
+        },
+        {
+          "ref": "B",
+          "resource": "collectAudio",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "音声"
+        },
+        {
+          "ref": "C",
+          "resource": "collectCreative",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "画像"
+        },
+        {
+          "ref": "D",
+          "resource": "collectWorkflow",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "検索・判定"
+        },
+        {
+          "ref": "E",
+          "resource": "collectDocumentIntelligence",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "文書解析"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-859",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 860,
+        "title": "AI の5保存先 ｜ UsedCapacity",
+        "content": "文書解析と Foundry の4用途を比較します。凡例を押すと小さな保存先も個別の目盛りで見られます。\n\n**判断の目安**　呼び出しが増えた用途で容量も増えているかを見ます。利用していない用途の横ばいは想定内です。\n\n**確認する場所**　各サービスの診断設定、書き込み失敗と保持日数を確認します。"
+      }
+    },
+    {
+      "id": 861,
+      "title": "証明書・管理資料の容量（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "UsedCapacity · Average　証明書関連の記録と管理用資料をアカウント別に表示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "certStorage",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "証明書"
+        },
+        {
+          "ref": "B",
+          "resource": "maintenanceStorage",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "維持管理"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-835",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 862,
+        "title": "運用の保存量 ｜ UsedCapacity",
+        "content": "証明書関連の記録と管理用資料をアカウント別に表示します。\n\n**判断の目安**　作業日以外の急増、意図しない減少を調べます。容量だけで証明書の有効性は判断できません。\n\n**確認する場所**　管理VMの作業内容、証明書の実行記録、保持期間を照合します。"
+      }
+    }
+  ]
+}

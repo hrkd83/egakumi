@@ -343,7 +343,7 @@ class ConfigurationTests(unittest.TestCase):
             self.normalize(raw)
         self.assertEqual(set(self.normalize()["network"]["subnetPrefixes"]),
                          {"agw", "firewall", "apim", "pep", "management", "portal", "broker",
-                          "acme", "inspection", "bastion", "build"})
+                          "acme", "inspection", "bastion", "pii", "build"})
 
     def test_names_are_derived_for_exact_five_groups(self):
         actual = self.normalize()

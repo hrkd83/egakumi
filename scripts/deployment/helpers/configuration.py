@@ -450,6 +450,8 @@ def _network(raw: Any, *, bastion: bool) -> dict:
     spaces = _cidrs(n.get("addressSpaces"), "network.addressSpaces", minimum=1)
     subnet_kinds = (*SUBNET_KINDS, "acme", "relay", "index", "inspection", "bastion", "build", "pii")
     prefixes = _object(n.get("subnetPrefixes"), "network.subnetPrefixes", set(subnet_kinds))
+    if "pii" not in prefixes:
+        _fail("network.subnetPrefixes.pii", "provide a dedicated /26 for the PII masking environment")
     if not bastion and "bastion" in prefixes:
         _fail("network.subnetPrefixes.bastion", "omit the Bastion subnet when management.accessMode is private")
     if not set(SUBNET_KINDS[:-1]) <= prefixes.keys():
@@ -1276,8 +1278,8 @@ def normalize_configuration(raw: dict, *, base_directory: Path | str = ".", tear
     g.setdefault("existingWafPolicyId", "")
     _bool(g.setdefault("realtimeControlEnabled", False), "gateway.realtimeControlEnabled")
     responses_ws = _bool(g.setdefault("responsesWebSocketEnabled", False), "gateway.responsesWebSocketEnabled")
-    if responses_ws and not {"pii", "relay"} <= audit_subnets.keys():
-        _fail("gateway.responsesWebSocketEnabled", "requires the PII and audit relay subnets")
+    if responses_ws and "relay" not in audit_subnets:
+        _fail("gateway.responsesWebSocketEnabled", "requires the audit relay subnet")
     c["gateway"] = g
     # 管理VMのWindowsイメージ、ディスク方式と復旧用管理者名を検査する。
     # latestは配備前にリージョンで解決し、具体版をBicepへ渡す。

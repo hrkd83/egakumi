@@ -1,0 +1,197 @@
+{
+  "tab": "運用基盤",
+  "panels": [
+    {
+      "id": 952,
+      "title": "監査索引の処理遅延（5分最大）",
+      "type": "timeseries",
+      "description": "primaryLagSeconds · 5分最大　監査ログを検索できるようにする索引ジョブが記録した遅延です。保存待ちとは別の指標です。",
+      "queries": [{"ref": "A", "log": "index-delay"}],
+      "style": "timeseries-952",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 953,
+        "title": "監査検索 ｜ primaryLagSeconds",
+        "content": "監査ログを検索できるようにする索引ジョブが記録した遅延です。保存待ちとは別の指標です。\n\n**判断の目安**　既存監視は直近30分に記録がない場合、または最新の遅延が30分超の場合に検知します。グラフは区間最大です。\n\n**確認する場所**　監査索引ジョブの実行履歴と Event Hubs の保存待ち、監査 Blob の書き込みを確認します。"
+      }
+    },
+    {
+      "id": 954,
+      "title": "ログの取り込み時間（5分平均）",
+      "type": "timeseries",
+      "description": "Ingestion Time · Average　Log Analytics が受け取ったデータを取り込むのにかかった時間です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "workspace",
+          "metric": "Ingestion Time",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "取り込み時間"
+        }
+      ],
+      "style": "timeseries-954",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 955,
+        "title": "監視の鮮度 ｜ Ingestion Time",
+        "content": "Log Analytics が受け取ったデータを取り込むのにかかった時間です。\n\n**判断の目安**　同じ時間帯の平常値より長い状態が続けば、アラートやブックの情報が遅れている可能性があります。\n\n**確認する場所**　ワークスペースでテーブルごとに取り込み時間を確認し、収集元の最終記録と比較します。"
+      }
+    },
+    {
+      "id": 956,
+      "title": "ログの出力実績と失敗（5分合計）",
+      "type": "timeseries",
+      "description": "RecordsExported · Total ／ ExportFailed · Total　Log Analytics から出力したレコード数と、出力失敗の数です。失敗の記録がなく、線が出ないことがあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "workspace",
+          "metric": "RecordsExported",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "出力レコード"
+        },
+        {
+          "ref": "B",
+          "resource": "workspace",
+          "metric": "ExportFailed",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "失敗"
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 957,
+        "title": "外部保存 ｜ RecordsExported・ExportFailed",
+        "content": "Log Analytics から出力したレコード数と、出力失敗の数です。失敗の記録がなく、線が出ないことがあります。\n\n**判断の目安**　出力が途切れた場合は元データの到着も確認します。監査用ルールは15分間に失敗が1件でもあれば検知します。\n\n**確認する場所**　データエクスポート規則、監査用保存先の可用性と書き込み権限を確認します。"
+      }
+    },
+    {
+      "id": 958,
+      "title": "文書解析の呼び出しと失敗（5分合計）",
+      "type": "timeseries",
+      "description": "TotalCalls · Total ／ ServerErrors · Total ／ ProcessedPages · Total　文書解析の呼び出し数、処理したページ数、サーバーエラー数です。1件で複数のページを処理できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "documentIntelligence",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "呼び出し"
+        },
+        {
+          "ref": "B",
+          "resource": "documentIntelligence",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "サーバーエラー"
+        },
+        {
+          "ref": "C",
+          "resource": "documentIntelligence",
+          "metric": "ProcessedPages",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "処理ページ"
+        }
+      ],
+      "style": "timeseries-805",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 959,
+        "title": "文書解析 ｜ 呼び出し・ページ・失敗",
+        "content": "文書解析の呼び出し数、処理したページ数、サーバーエラー数です。1件で複数のページを処理できます。\n\n**判断の目安**　未利用ならゼロや欠測になります。呼び出しがあるのにページが処理されない場合は解析結果を確認します。\n\n**確認する場所**　API ごとのエラーや入力形式、処理上限、監査ログの保存状況を調べます。"
+      }
+    },
+    {
+      "id": 960,
+      "title": "ACR のイメージ取得（1時間合計）",
+      "type": "timeseries",
+      "description": "TotalPullCount · Total ／ SuccessfulPullCount · Total　アプリやジョブがレジストリからイメージを取得する際の要求数と成功数を比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "registry",
+          "metric": "TotalPullCount",
+          "aggregation": "Total",
+          "grain": "PT1H",
+          "alias": "取得要求"
+        },
+        {
+          "ref": "B",
+          "resource": "registry",
+          "metric": "SuccessfulPullCount",
+          "aggregation": "Total",
+          "grain": "PT1H",
+          "alias": "成功"
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 961,
+        "title": "コンテナの起動 ｜ ACR",
+        "content": "アプリやジョブがレジストリからイメージを取得する際の要求数と成功数を比較します。\n\n**判断の目安**　継続して差が開けば取得の失敗を疑います。アプリの起動失敗と重なるかを確認します。\n\n**確認する場所**　Container Apps のシステムログと ACR の接続経路、イメージ参照、取得用 ID の権限を確認します。"
+      }
+    },
+    {
+      "id": 962,
+      "title": "証明書ジョブの結果（日別・30日）",
+      "type": "timeseries",
+      "description": "ContainerAppConsoleLogs · 日別結果　日本時間で公開 TLS の実行成功、Firewall CA の日次判定、両ジョブの失敗記録を数えます。更新回数とは異なります。",
+      "queries": [{"ref": "A", "log": "certificate-jobs"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-944",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 963,
+        "title": "公開 TLS と CA ｜ ジョブの記録",
+        "content": "日本時間で公開 TLS の実行成功、Firewall CA の日次判定、両ジョブの失敗記録を数えます。更新回数とは異なります。\n\n**判断の目安**　予定時刻の後に記録がない、または失敗があれば実行履歴を確認します。両方の記録がない日は空白です。\n\n**確認する場所**　Key Vault タブで有効期限を確認し、発行・適用は各ジョブの結果と利用先の証明書で照合します。"
+      }
+    },
+    {
+      "id": 964,
+      "title": "課金対象ログの取り込み量（日別・30日）",
+      "type": "timeseries",
+      "description": "Usage.Quantity · 日合計　監視ワークスペース全体で課金対象となるログ量を日本時間の日別に集計します。初日と当日は一部の時間だけです。",
+      "queries": [{"ref": "A", "log": "log-volume"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-964",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 965,
+        "title": "取り込み量 ｜ Log Analytics",
+        "content": "監視ワークスペース全体で課金対象となるログ量を日本時間の日別に集計します。初日と当日は一部の時間だけです。\n\n**判断の目安**　平常日の急増や頭打ちに注目します。集計には遅れがあり、ここから料金は確定できません。\n\n**確認する場所**　Log Analytics の「使用量と推定コスト」で、増えたテーブルと日次上限を確認します。"
+      }
+    },
+    {
+      "id": 966,
+      "title": "CA 用 NAT の経路可用性（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "DatapathAvailability · Average　Firewall CA 用サブネットから外部へ接続する NAT Gateway の経路可用性です。通常の業務通信とは経路が異なります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "nat",
+          "metric": "DatapathAvailability",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "経路の可用性"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-966",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 967,
+        "title": "証明書の外向き通信 ｜ DatapathAvailability",
+        "content": "Firewall CA 用サブネットから外部へ接続する NAT Gateway の経路可用性です。通常の業務通信とは経路が異なります。\n\n**判断の目安**　100% から低下した時刻が定期処理の失敗と重なっていないかを確認します。\n\n**確認する場所**　NAT の破棄パケット数、SNAT 接続、サブネットの関連付け、CA ジョブの履歴を照合します。"
+      }
+    }
+  ]
+}

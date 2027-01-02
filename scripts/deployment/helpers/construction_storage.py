@@ -1,4 +1,4 @@
-"""第17章の移管先を照合し、Blob の診断ログから今回の HTTPS 接続元だけを取得する。"""
+"""第18章の移管先を照合し、Blob の診断ログから今回の HTTPS 接続元だけを取得する。"""
 
 from email.utils import formatdate
 import json

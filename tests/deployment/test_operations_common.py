@@ -5,13 +5,15 @@ import io
 import json
 import os
 from pathlib import Path
-import stat
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
 from tests.support.cleanup_fixtures import CleanupFixture, FakeTransport
+from tests.support.private_paths import file_link, isolated_environment, write_private
 from deployment.helpers.paths import LocalPaths
+from deployment.helpers.private_permissions import check_private_permissions
 from operations.common import OperationContext, OperationError, poll_delay
 
 
@@ -22,40 +24,120 @@ class OperationsCommonTests(CleanupFixture, unittest.TestCase):
         self.workspace.ensure()
         for path, content in ((self.workspace.params, self.raw),
                               (self.workspace.state / "latest.json", self.state)):
-            path.write_text(json.dumps(content))
-            path.chmod(0o600)
+            write_private(path, json.dumps(content))
         self.ctx = OperationContext(self.workspace.params, self.configuration,
                                     self.state, self.workspace)
 
     def test_load_requires_matching_private_inputs_without_authentication(self):
-        with mock.patch.dict(os.environ, {}, clear=True), \
-                mock.patch("operations.common.local_paths", return_value=self.workspace), \
-                mock.patch("operations.common.ArmTransport") as transport:
-            context = OperationContext.load(self.workspace.params)
-        self.assertEqual(context.state["apimInstanceId"], "abc123")
-        transport.assert_not_called()
+        root = self.workspace.repository
+        with isolated_environment():
+            for load in (OperationContext.load, OperationContext.for_deployment):
+                for source in (self.workspace.params, self.workspace.params.relative_to(root)):
+                    with self.subTest(load=load.__name__, absolute=source.is_absolute()):
+                        context = load(source, runtime_root=root)
+                        self.assertEqual(context.workspace, self.workspace)
+                        self.assertEqual(context.config_path, self.workspace.params)
+                        self.assertEqual(context.state["apimInstanceId"], "abc123")
+                        if load == OperationContext.load:
+                            self.assertIsNone(context.transport)
+                        else:
+                            self.assertIsNone(context.transport.token)
 
-    def test_mismatched_state_and_public_inputs_stop_before_authentication(self):
-        for bad in ("state", "public", "permissions"):
-            with self.subTest(bad=bad):
-                state = copy.deepcopy(self.state)
-                state["apimInstanceId"] = "other1" if bad == "state" else "abc123"
-                self.ctx.save_private(self.ctx.state_path, state, overwrite=True)
-                self.workspace.params.chmod(0o644 if bad == "permissions" else 0o600)
-                with mock.patch.dict(os.environ, {}, clear=True), \
-                        mock.patch("operations.common.local_paths", return_value=self.workspace), \
-                        mock.patch("operations.common.ArmTransport") as transport:
-                    with self.assertRaises(OperationError):
-                        OperationContext.load(self.config_path if bad == "public" else self.workspace.params)
-                    transport.assert_not_called()
+    def test_deployment_allows_missing_state_without_creating_it(self):
+        self.ctx.state_path.unlink()
+        self.workspace.state.rmdir()
+        with isolated_environment():
+            context = OperationContext.for_deployment(self.workspace.params, runtime_root=self.workspace.repository)
+            self.assertEqual(context.workspace, self.workspace)
+            self.assertFalse(self.workspace.state.exists())
+            with self.assertRaises(OperationError):
+                OperationContext.load(self.workspace.params, runtime_root=self.workspace.repository)
+
+    def test_unselected_inputs_are_refused_before_reading_configuration(self):
+        root = self.workspace.repository
+        with tempfile.TemporaryDirectory() as external, isolated_environment():
+            outside = LocalPaths(Path(external), "test")
+            outside.ensure()
+            for target in (outside.params, root / ".azure/params.local.json", root / "public.json",
+                           self.workspace.root / "other.json", self.workspace.state / "params.local.json"):
+                write_private(target, json.dumps(self.raw))
+                for load in (OperationContext.load, OperationContext.for_deployment):
+                    with self.subTest(load=load.__name__, target=target.parent.name), \
+                            mock.patch.object(Path, "read_text", side_effect=AssertionError("unexpected read")), \
+                            self.assertRaises(OperationError):
+                        load(target, runtime_root=root)
+
+    def test_configuration_must_match_environment_directory_and_selection(self):
+        root = self.workspace.repository
+        other = LocalPaths(root, "beta")
+        other.ensure()
+        write_private(other.params, json.dumps(self.raw))
+        with isolated_environment():
+            with self.assertRaises(OperationError):
+                OperationContext.for_deployment(other.params, runtime_root=root)
+            os.environ["AZURE_ENV_NAME"] = "beta"
+            with self.assertRaises(OperationError):
+                OperationContext.load(self.workspace.params, runtime_root=root)
+
+    def test_mismatched_state_stops_before_authentication(self):
+        state = copy.deepcopy(self.state)
+        state["apimInstanceId"] = "other1"
+        self.ctx.save_private(self.ctx.state_path, state, overwrite=True)
+        with isolated_environment(), mock.patch("operations.common.ArmTransport") as transport:
+            with self.assertRaises(OperationError):
+                OperationContext.load(self.workspace.params, runtime_root=self.workspace.repository)
+            transport.assert_not_called()
+
+    def test_unprotected_parent_blocks_both_entry_points(self):
+        def configure(folder, *, protected):
+            if os.name == "nt":
+                # 匿名ユーザーへの拒否規則で、アクセス権を広げずに非標準のDACLを作る。
+                executable = Path(os.environ["SystemRoot"]) / "System32/icacls.exe"
+                action = ["/remove:d", "*S-1-5-7"] if protected else ["/deny", "*S-1-5-7:(R)"]
+                result = subprocess.run([executable, str(folder), *action], capture_output=True,
+                                        timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(result.returncode, 0, "Synthetic directory ACL update failed")
+            else:
+                folder.chmod(0o700 if protected else 0o755)
+
+        for folder in (self.workspace.state, self.workspace.root, self.workspace.root.parent):
+            with self.subTest(folder=folder.name), isolated_environment():
+                configure(folder, protected=False)
+                try:
+                    for load in (OperationContext.load, OperationContext.for_deployment):
+                        with self.assertRaises(OperationError):
+                            load(self.workspace.params, runtime_root=self.workspace.repository)
+                finally:
+                    configure(folder, protected=True)
+                check_private_permissions(folder, directory=True)
+
+    def test_unsafe_parameters_and_state_cannot_be_read_or_replaced(self):
+        for target in (self.ctx.state_path, self.workspace.params):
+            with self.subTest(target=target.name), isolated_environment():
+                original = target.read_text(encoding="utf-8")
+                target.unlink()
+                # Windowsでは保護された個別DACLがない継承ファイルを使用する。
+                target.write_text(original, encoding="utf-8")
+                if os.name != "nt":
+                    target.chmod(0o644)
+                read_text = Path.read_text
+                def guarded_read(path, *args, **kwargs):
+                    self.assertNotEqual(path, target, "Unprotected input must not be read")
+                    return read_text(path, *args, **kwargs)
+                with mock.patch.object(Path, "read_text", guarded_read):
+                    for load in (OperationContext.load, OperationContext.for_deployment):
+                        with self.assertRaises(OperationError):
+                            load(self.workspace.params, runtime_root=self.workspace.repository)
+                with self.assertRaises(OperationError):
+                    self.ctx.save_private(target, "replacement", overwrite=True)
+                self.assertEqual(target.read_text(encoding="utf-8"), original)
 
     def test_retired_instance_stops_before_operations(self):
-        with mock.patch.dict(os.environ, {}, clear=True), \
-                mock.patch("operations.common.local_paths", return_value=self.workspace), \
+        with isolated_environment(), \
                 mock.patch("operations.common.assert_current_instance", side_effect=ValueError("retired")), \
                 mock.patch("operations.common.ArmTransport") as transport:
             with self.assertRaises(OperationError):
-                OperationContext.load(self.workspace.params)
+                OperationContext.load(self.workspace.params, runtime_root=self.workspace.repository)
             transport.assert_not_called()
 
     def test_text_and_json_are_private_and_never_overwrite_existing_by_default(self):
@@ -68,20 +150,20 @@ class OperationsCommonTests(CleanupFixture, unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
         self.assertEqual(text_path.read_text(), "SYNTHETIC_PRIVATE_VALUE\n")
         for path in (text_path, record):
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            check_private_permissions(path)
+            check_private_permissions(path.parent, directory=True)
         with self.assertRaises(OperationError):
             self.ctx.save_private(text_path, "replacement")
         self.assertEqual(text_path.read_text(), "SYNTHETIC_PRIVATE_VALUE\n")
 
     def test_outputs_cannot_escape_the_environment_or_follow_links(self):
         target = self.workspace.secrets / "linked.txt"
-        public = Path(self.temp.name) / "public.txt"
+        public = self.workspace.repository / "public.txt"
         public.write_text("original")
-        target.symlink_to(public)
-        for path in (public, target, self.workspace.root.parent / "other/value.json"):
-            with self.subTest(path=path), self.assertRaises(OperationError):
-                self.ctx.save_private(path, "replacement")
+        with file_link(target, public) as linked:
+            for path in (public, linked, self.workspace.root.parent / "other/value.json"):
+                with self.subTest(path=path), self.assertRaises(OperationError):
+                    self.ctx.save_private(path, "replacement", overwrite=True)
         self.assertEqual(public.read_text(), "original")
 
     def test_failed_atomic_save_leaves_no_partial_value(self):

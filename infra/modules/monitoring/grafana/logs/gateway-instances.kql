@@ -1,0 +1,6 @@
+AGWAccessLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ '@{gateway}'
+| where isnotempty(InstanceId)
+| summarize by TimeGenerated=bin(TimeGenerated, 5m), InstanceId
+| summarize ['要求を処理した台数（5分ごと）']=count() by TimeGenerated
+| order by TimeGenerated asc

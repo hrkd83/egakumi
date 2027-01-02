@@ -1,0 +1,318 @@
+{
+  "tab": "Foundry",
+  "panels": [
+    {
+      "id": 815,
+      "title": "言語 ｜ 可用性（1分平均）",
+      "type": "timeseries",
+      "description": "AzureOpenAIAvailabilityRate · Average　言語用 Azure OpenAI の可用性です。主に 5xx の影響を示します。100% でも 429 が発生する場合があります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIAvailabilityRate",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "可用性"
+        }
+      ],
+      "style": "timeseries-815",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 816,
+        "title": "サーバーの応答 ｜ Azure OpenAI",
+        "content": "言語用 Azure OpenAI の可用性です。主に 5xx の影響を示します。100% でも 429 が発生する場合があります。\n\n**判断の目安**　平常時の 100% から下がった場合は、同じ時間の要求数とエラーを確認します。無通信や欠測からは正常性を判断できません。\n\n**確認する場所**　Foundry のメトリックで応答コードと配備名を絞り、リージョンのサービス正常性を確認します。"
+      }
+    },
+    {
+      "id": 817,
+      "title": "言語 ｜ 要求と制限（1分合計）",
+      "type": "timeseries",
+      "description": "AzureOpenAIRequests · Total ／ AzureOpenAIRequests · Total　言語用 Azure OpenAI への要求数と、そのうち応答が 429 だった件数です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "要求数"
+        },
+        {
+          "ref": "B",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "429",
+          "filters": [{"dimension": "StatusCode", "filters": ["429"], "operator": "eq"}]
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 818,
+        "title": "要求の集中 ｜ AzureOpenAIRequests",
+        "content": "言語用 Azure OpenAI への要求数と、そのうち応答が 429 だった件数です。\n\n**判断の目安**　429 が繰り返される場合は毎分の要求やトークンの制限、短い時間への集中を疑います。\n\n**確認する場所**　対象の配備名で絞り、割り当てた RPM・TPM と再試行の間隔を確認します。下段の日別 429 も比較します。"
+      }
+    },
+    {
+      "id": 819,
+      "title": "言語 ｜ 入力と生成トークン（1分合計）",
+      "type": "timeseries",
+      "description": "ProcessedPromptTokens · Total ／ GeneratedTokens · Total　言語用 Azure OpenAI で処理した入力と生成した出力のトークン数です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "ProcessedPromptTokens",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "入力"
+        },
+        {
+          "ref": "B",
+          "resource": "foundryLanguage",
+          "metric": "GeneratedTokens",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "生成"
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 820,
+        "title": "処理量 ｜ 入力・生成トークン",
+        "content": "言語用 Azure OpenAI で処理した入力と生成した出力のトークン数です。\n\n**判断の目安**　入力ばかり増えるときは履歴や添付の長さを、出力が増えるときは生成時間の伸びを調べます。\n\n**確認する場所**　配備ごとの設定と比較します。制限判定には要求時の見積もりも使われるため、実績から正確な使用率は算出できません。"
+      }
+    },
+    {
+      "id": 821,
+      "title": "言語 ｜ 初回応答時間（1分平均）",
+      "type": "timeseries",
+      "description": "AzureOpenAITimeToResponse · Average　言語用 Azure OpenAI が応答を開始するまでの時間です。クライアントから見た通信時間全体とは異なります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAITimeToResponse",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "初回応答"
+        }
+      ],
+      "style": "timeseries-727",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 822,
+        "title": "待ち時間 ｜ AzureOpenAITimeToResponse",
+        "content": "言語用 Azure OpenAI が応答を開始するまでの時間です。クライアントから見た通信時間全体とは異なります。\n\n**判断の目安**　同じモデル・同程度の入力で待ち時間が延びていれば、処理の集中や入力の増加を疑います。無通信時のゼロに注意します。\n\n**確認する場所**　モデル配備別に分け、入力トークン数、429 と APIM の転送先処理時間を比較します。"
+      }
+    },
+    {
+      "id": 823,
+      "title": "4用途 ｜ OpenAI 以外の呼び出し（1分合計）",
+      "type": "timeseries",
+      "description": "TotalCalls · Total ／ TotalCalls · Total ／ TotalCalls · Total ／ TotalCalls · Total　言語・音声・画像・検索と判定の各アカウントで、Azure OpenAI 以外の API 呼び出しを比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "言語"
+        },
+        {
+          "ref": "B",
+          "resource": "foundryAudio",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "音声"
+        },
+        {
+          "ref": "C",
+          "resource": "foundryCreative",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "画像"
+        },
+        {
+          "ref": "D",
+          "resource": "foundryWorkflow",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "検索・判定"
+        }
+      ],
+      "style": "timeseries-817",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 824,
+        "title": "用途別の負荷 ｜ TotalCalls",
+        "content": "言語・音声・画像・検索と判定の各アカウントで、Azure OpenAI 以外の API 呼び出しを比較します。\n\n**判断の目安**　未利用ならゼロや欠測になる場合があります。特定の用途だけ急増したら、その API の再試行や処理量を調べます。\n\n**確認する場所**　各アカウントで API 名別に絞り、呼び出し制限とエラーを確認します。上段の要求数とは対象が異なります。"
+      }
+    },
+    {
+      "id": 825,
+      "title": "言語 ｜ 429 の件数（日別・30日）",
+      "type": "timeseries",
+      "description": "AzureOpenAIRequests · Total　言語用 Azure OpenAI が 429 を返した件数です。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "429",
+          "filters": [{"dimension": "StatusCode", "filters": ["429"], "operator": "eq"}]
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "429": {"aggregations": ["sum"], "operation": "aggregate"},
+                "Time": {"aggregations": [], "operation": "groupby"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-825",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 826,
+        "title": "制限の頻度 ｜ StatusCode 429",
+        "content": "言語用 Azure OpenAI が 429 を返した件数です。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　日をまたいで繰り返す場合や件数が増え続ける場合は、処理を分散できるか検討します。\n\n**確認する場所**　該当日の毎分の要求数とトークン量を見比べます。モデルごとの割当量や再試行の集中を調べます。"
+      }
+    },
+    {
+      "id": 827,
+      "title": "言語 ｜ 毎分のトークン数（日別・30日）",
+      "type": "timeseries",
+      "description": "TokenTransaction · Total　言語用 Azure OpenAI で毎分処理したトークン数の日最大と日平均です。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "TokenTransaction",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "トークン"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "トークン": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-827",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 828,
+        "title": "トークンの推移 ｜ TokenTransaction",
+        "content": "言語用 Azure OpenAI で毎分処理したトークン数の日最大と日平均です。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　日最大だけ上がる場合は一時的な集中、平均も上がり続ける場合は恒常的な利用増を疑います。\n\n**確認する場所**　429 も増えていれば、モデル配備ごとに負荷とクォータ配分を確認します。"
+      }
+    },
+    {
+      "id": 829,
+      "title": "言語 ｜ 毎分の要求数（日別・30日）",
+      "type": "timeseries",
+      "description": "AzureOpenAIRequests · Total　言語用 Azure OpenAI の毎分の要求数から日最大と日平均を求めます。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "要求数"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "要求数": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-811",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 830,
+        "title": "需要の推移 ｜ AzureOpenAIRequests",
+        "content": "言語用 Azure OpenAI の毎分の要求数から日最大と日平均を求めます。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　同じ曜日で要求数が増えているかを確認します。トークンだけが増えた日は、1件あたりの処理量に注目します。\n\n**確認する場所**　上段の入出力と初回応答時間を照合し、配備別に上限の見直しや処理の分散を検討します。"
+      }
+    }
+  ]
+}

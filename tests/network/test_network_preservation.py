@@ -42,7 +42,7 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         }}
 
     def test_first_partial_and_repeated_up_only_read_owned_nsgs(self):
-        suffixes = ("agw", "apim", "pep", "management", "portal", "acme", "broker", "build")
+        suffixes = ("agw", "apim", "pep", "management", "portal", "acme", "broker", "pii", "build")
         for present in ((), ("agw", "pep"), suffixes):
             responses = [self.nsg_response(suffix) if suffix in present else {"statusCode": 404, "body": None}
                          for suffix in suffixes]
@@ -67,7 +67,7 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         config = copy.deepcopy(self.config)
         config["network"]["subnetPrefixes"]["relay"] = "203.0.113.192/26"
         config["network"]["subnetPrefixes"]["index"] = "203.0.113.32/27"
-        audit_and_build = [self.nsg_response(suffix) for suffix in ("relay", "index", "build")]
+        audit_and_build = [self.nsg_response(suffix) for suffix in ("relay", "index", "pii", "build")]
         transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 7 + audit_and_build)
         self.assertEqual(lifecycle.discover_existing_network_security_groups(config, transport),
                          [response["body"]["name"] for response in audit_and_build])
@@ -169,7 +169,7 @@ class ExistingNetworkSecurityGroupTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(json.loads(self.paths.parameters.read_text())["parameters"]["existingNetworkSecurityGroupNames"]["value"], expected)
         self.assertEqual(json.loads(self.paths.parameters.read_text())["parameters"]["existingRouteTableRoutes"]["value"],
                          {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in
-                          ("agw", "apim", "management", "portal", "acme", "broker", "build")})
+                          ("agw", "apim", "management", "portal", "acme", "broker", "pii", "build")})
         self.assertFalse(transport.responses)
 
 
@@ -194,7 +194,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                     {"name": "direct-default", "properties": {"addressPrefix": "0.0.0.0/0", "nextHopType": "Internet"}}]},
         }}
 
-        if suffix in ("acme", "broker", "relay", "index", "build"):
+        if suffix in ("acme", "broker", "relay", "index", "pii", "build"):
             result["body"]["properties"]["disableBgpRoutePropagation"] = True
             result["body"]["properties"]["routes"] = [{"name": "default-egress", "properties": {
                 "addressPrefix": "0.0.0.0/0", "nextHopType": "VirtualAppliance",
@@ -230,7 +230,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         response = self.route_table_response("portal")
         routes = response["body"]["properties"]["routes"]
         default_route = routes.pop()
-        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 3)
+        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 4)
         snapshot = lifecycle.discover_existing_route_table_routes(self.config, transport)
         self.assertEqual(len(snapshot[response["body"]["name"]]), 1)
         self.assertFalse(transport.mutations())
@@ -251,7 +251,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
                   "nextHopIpAddress": "10.40.2.4"}
         response["body"]["properties"]["routes"].append({"name": "agw-return", "properties": fields})
         prefix_responses = [{"statusCode": 404, "body": None}] * 3
-        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 3)
+        transport = ScriptedTransport(prefix_responses + [response] + [{"statusCode": 404, "body": None}] * 4)
         snapshot = lifecycle.discover_existing_route_table_routes(config, transport)
         self.assertEqual(snapshot[response["body"]["name"]][-1]["properties"], fields)
         self.assertFalse(transport.mutations())
@@ -263,7 +263,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         self.assertFalse(transport.mutations())
 
     def test_first_partial_and_repeated_up_snapshot_only_owned_tables(self):
-        suffixes = ("agw", "apim", "management", "portal", "acme", "broker", "build")
+        suffixes = ("agw", "apim", "management", "portal", "acme", "broker", "pii", "build")
         for present in ((), ("agw",), suffixes):
             responses = [self.route_table_response(suffix) if suffix in present else {"statusCode": 404, "body": None}
                          for suffix in suffixes]
@@ -293,7 +293,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         config = copy.deepcopy(self.config)
         config["network"]["subnetPrefixes"]["relay"] = "203.0.113.192/26"
         config["network"]["subnetPrefixes"]["index"] = "203.0.113.32/27"
-        audit_and_build = [self.route_table_response(suffix) for suffix in ("relay", "index", "build")]
+        audit_and_build = [self.route_table_response(suffix) for suffix in ("relay", "index", "pii", "build")]
         transport = ScriptedTransport([{"statusCode": 404, "body": None}] * 6 + audit_and_build)
         snapshots = lifecycle.discover_existing_route_table_routes(config, transport)
         for response in audit_and_build:
@@ -357,7 +357,7 @@ class ExistingRouteTableRoutesTests(LifecycleFixture, unittest.TestCase):
         properties["responseMetadata"] = "READ_METADATA_FIXTURE"
         properties["routes"][0]["responseMetadata"] = "READ_METADATA_FIXTURE"
         properties["routes"][0]["properties"]["responseMetadata"] = "READ_METADATA_FIXTURE"
-        transport = ScriptedTransport([response] + [{"statusCode": 404, "body": None}] * 6)
+        transport = ScriptedTransport([response] + [{"statusCode": 404, "body": None}] * 7)
         observed = lifecycle.discover_existing_route_table_routes(self.config, transport)
         self.assertEqual(observed[response["body"]["name"]][0]["properties"]["addressPrefix"], "10.40.2.68/32")
         self.assertNotIn("READ_METADATA_FIXTURE", json.dumps(observed))

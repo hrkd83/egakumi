@@ -1,0 +1,244 @@
+{
+  "tab": "APIM",
+  "panels": [
+    {
+      "id": 799,
+      "title": "ゲートウェイの容量使用率（1分平均）",
+      "type": "timeseries",
+      "description": "",
+      "queries": [{"ref": "A", "resource": "apim", "metric": "Capacity", "aggregation": "Average", "grain": "PT1M", "alias": "容量使用率"}],
+      "style": "timeseries-799",
+      "options": "timeseries-709",
+      "guide": {"id": 800, "title": "処理の余力 ｜ Capacity", "content": ""}
+    },
+    {
+      "id": 801,
+      "title": "受信した要求数（1分合計）",
+      "type": "timeseries",
+      "description": "Requests · Total　APIM が受け付けた要求数です。同じ要求数でも、ストリームが長いほど接続が長く残ります。",
+      "queries": [{"ref": "A", "resource": "apim", "metric": "Requests", "aggregation": "Total", "grain": "PT1M", "alias": "要求数"}],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 802,
+        "title": "要求の集中 ｜ Requests",
+        "content": "APIM が受け付けた要求数です。同じ要求数でも、ストリームが長いほど接続が長く残ります。\n\n**判断の目安**　要求数の増加と容量使用率の上昇が重なれば、処理の集中を疑います。件数だけから同時接続率は算出できません。\n\n**確認する場所**　API ごとに要求を分け、長時間の応答や再試行が増えた時間帯を確認します。"
+      }
+    },
+    {
+      "id": 803,
+      "title": "要求全体と転送先の処理時間（1分平均）",
+      "type": "timeseries",
+      "description": "Duration · Average ／ BackendDuration · Average　全体は APIM が観測した処理時間、転送先はバックエンドの処理時間です。ストリームでは生成時間も含みます。",
+      "queries": [
+        {"ref": "A", "resource": "apim", "metric": "Duration", "aggregation": "Average", "grain": "PT1M", "alias": "全体"},
+        {
+          "ref": "B",
+          "resource": "apim",
+          "metric": "BackendDuration",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "転送先"
+        }
+      ],
+      "style": "timeseries-803",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 804,
+        "title": "処理時間 ｜ Duration・BackendDuration",
+        "content": "全体は APIM が観測した処理時間、転送先はバックエンドの処理時間です。ストリームでは生成時間も含みます。\n\n**判断の目安**　両方が伸びれば転送先、全体だけならポリシーや要求の待ち時間を調べます。集計対象が異なるため単純な差は参考値です。\n\n**確認する場所**　API 別に分け、Broker、Foundry、利用中の中継アプリの負荷と比較します。"
+      }
+    },
+    {
+      "id": 805,
+      "title": "要求の制限（429）と 4xx 全体（1分合計）",
+      "type": "timeseries",
+      "description": "Requests · Total ／ Requests · Total ／ Requests · Total　4xx 全体には 429 のほか認証エラーなども含みます。429 は利用者へ返した分と転送先から受けた分を分けます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "apim",
+          "metric": "Requests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "4xx 全体",
+          "filters": [{"dimension": "GatewayResponseCodeCategory", "filters": ["4xx"], "operator": "eq"}]
+        },
+        {
+          "ref": "B",
+          "resource": "apim",
+          "metric": "Requests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "利用者へ返した 429",
+          "filters": [{"dimension": "GatewayResponseCode", "filters": ["429"], "operator": "eq"}]
+        },
+        {
+          "ref": "C",
+          "resource": "apim",
+          "metric": "Requests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "転送先からの 429",
+          "filters": [{"dimension": "BackendResponseCode", "filters": ["429"], "operator": "eq"}]
+        }
+      ],
+      "style": "timeseries-805",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 806,
+        "title": "制限の発生箇所 ｜ Requests",
+        "content": "4xx 全体には 429 のほか認証エラーなども含みます。429 は利用者へ返した分と転送先から受けた分を分けます。\n\n**判断の目安**　両方に出る場合があるため合算しません。該当系列が返らない場合は線を表示せず、ゼロと区別します。\n\n**確認する場所**　転送先でも増えたら配備別のクォータ、利用者側だけなら APIM の制限ポリシーを確認します。"
+      }
+    },
+    {
+      "id": 807,
+      "title": "処理時間のピーク（1分最大）",
+      "type": "timeseries",
+      "description": "Duration · Maximum ／ BackendDuration · Maximum　各分で最も時間がかかった要求を示します。全体と転送先の最大は同一の要求とは限りません。",
+      "queries": [
+        {"ref": "A", "resource": "apim", "metric": "Duration", "aggregation": "Maximum", "grain": "PT1M", "alias": "全体の最大"},
+        {
+          "ref": "B",
+          "resource": "apim",
+          "metric": "BackendDuration",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "転送先の最大"
+        }
+      ],
+      "style": "timeseries-803",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 808,
+        "title": "長時間処理 ｜ Duration・BackendDuration",
+        "content": "各分で最も時間がかかった要求を示します。全体と転送先の最大は同一の要求とは限りません。\n\n**判断の目安**　平均が変わらず最大だけ伸びれば一部の長時間要求を疑います。どちらも高ければ継続的な処理待ちを調べます。\n\n**確認する場所**　ストリームと通常の要求を分け、長い入力、出力量、バックエンドの応答時間を確認します。"
+      }
+    },
+    {
+      "id": 809,
+      "title": "容量使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Capacity · Average　1分平均から日最大と日平均を求めます。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [{"ref": "A", "resource": "apim", "metric": "Capacity", "aggregation": "Average", "grain": "PT1M", "alias": "容量使用率"}],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "容量使用率": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-809",
+      "options": "timeseries-709",
+      "guide": {"id": 810, "title": "増強の判断 ｜ Capacity", "content": ""}
+    },
+    {
+      "id": 811,
+      "title": "1分あたりの要求数（日別・30日）",
+      "type": "timeseries",
+      "description": "Requests · Total　1分間の要求数から日最大と日平均を求めます。日本時間で集計します。初日と当日は部分集計です。",
+      "queries": [{"ref": "A", "resource": "apim", "metric": "Requests", "aggregation": "Total", "grain": "PT1M", "alias": "要求数"}],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "要求数": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-811",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 812,
+        "title": "要求の伸び ｜ Requests",
+        "content": "1分間の要求数から日最大と日平均を求めます。日本時間で集計します。初日と当日は部分集計です。\n\n**判断の目安**　最大だけ増えればアクセスの集中、平均も上がれば恒常的な利用増を疑います。\n\n**確認する場所**　同じ曜日で容量使用率も増えているか、バックエンド側で処理の余裕があるか確認します。"
+      }
+    },
+    {
+      "id": 813,
+      "title": "処理時間の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Duration · Average　1分平均の処理時間から日最大と日平均を計算します。日平均は要求数による加重平均ではありません。",
+      "queries": [{"ref": "A", "resource": "apim", "metric": "Duration", "aggregation": "Average", "grain": "PT1M", "alias": "全体"}],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "全体": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-813",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 814,
+        "title": "応答の傾向 ｜ Duration",
+        "content": "1分平均の処理時間から日最大と日平均を計算します。日平均は要求数による加重平均ではありません。\n\n**判断の目安**　長い応答が一時的に増えたか、平常時から遅くなったかを比較します。無通信時のゼロにも注意します。\n\n**確認する場所**　日本時間で集計した同じ曜日を比較し、転送先と APIM の処理時間を調べます。初日と当日は部分集計です。"
+      }
+    }
+  ]
+}

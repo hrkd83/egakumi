@@ -178,9 +178,11 @@ class FirewallDiagnosticsDeploymentTests(unittest.TestCase):
         raw["monitoring"]["auditImmutabilityMode"] = "Locked"
         configuration = build_bicep_configuration(normalize_configuration(raw, base_directory=CORE / "infra/config"))
         prefix = configuration["resourceStem"]
-        suffixes = ("agw", "apim", "pep", "management", "portal", "broker", "acme", "relay", "index", "build")
+        suffixes = ("agw", "apim", "pep", "management", "portal", "broker", "acme", "relay", "index", "pii", "build")
         expected = {f"nsg-{prefix}-{suffix}" for suffix in suffixes}
         canonical = diagnostics.canonical_settings(configuration, "core")
+        self.assertEqual([entry["category"] for entry in canonical["pii-aca"]["properties"]["logs"]],
+                         ["ContainerAppConsoleLogs", "ContainerAppSystemLogs"])
         settings = {f"nsg-{suffix}": canonical[f"nsg-{suffix}"]["properties"] for suffix in suffixes}
         for setting in settings.values():
             self.assertEqual([entry["category"] for entry in setting["logs"]],

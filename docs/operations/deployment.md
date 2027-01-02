@@ -9,13 +9,14 @@
 | 共通基盤の設定 | [WAF・外向き通信・監視・容量](platform-settings.md)から対象を選び、変更後に現物と構築入力を合わせます |
 | Foundryのモデル | 標準候補の作成と増枠は[Foundryモデルの個別配備](../tips/foundry-model-deployment.md)。[手動の容量変更](foundry.md#容量だけを変更する)・[版の変更](foundry.md#版変更新規配備を明示する)は配備ごとに行う |
 | Gatewayのみ | `python3 -B scripts/operations/release.py --component gateway --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
-| PII 専用中継と Responses WebSocket | [段階的な切替](#pii-専用中継と-responses-websocket-を切り替える)に従い、初期鍵、専用 ACA、REST 接続、WebSocket 接続を順に確認して反映 |
+| PII 専用中継と Responses WebSocket | [段階的な切替](#pii-専用中継と-responses-websocket-を切り替える)に従い、初期鍵、専用 ACA、REST 接続を順に確認して反映。利用する場合は続いて WebSocket を開通 |
 | Portalのみ | `python3 -B scripts/operations/release.py --component portal --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`で反映 |
 | 両アプリを順に更新 | `python3 -B scripts/operations/release.py --component all --config "$DEPLOY_PARAMS_FILE"`で計画を確認し、`--execute`でGateway→Portalを実行 |
+| 監視ダッシュボード | [第17章](../setup/17-deploy-dashboard.md)で定義と参照先を確認し、差分があれば個別に反映。監視対象の追加や SKU・スケール設定の変更後にも確認 |
 
 運用時のGateway・Portalの反映は、管理VMで対象SQL Private Endpointの名前解決と到達を確認し、DBA本人が行います。Azure CLIの本人セッションとODBC Driver 18、配備用Pythonの`pyodbc`を用意します。 [Gateway配備](../setup/15-deploy-gateway.md) · [Portal配備](../setup/16-deploy-portal.md)
 
-初回構築は[第01章](../setup/01-prerequisites.md)から同じローカルPCで進めます。[第05章の基盤構築](../setup/05-build-infra.md)、[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、標準構成では PII 専用中継、Gateway、Portal の順に配備します。[第17章](../setup/17-verify-deployment.md)の冒頭で維持管理資料を保管し、一時許可を閉じてからアプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
+初回構築は[第01章](../setup/01-prerequisites.md)から同じローカルPCで進めます。[第05章の基盤構築](../setup/05-build-infra.md)、[構築結果](../setup/06-verify-infra.md)、[Azure Monitorの通知先](../setup/07-notification-recipients.md)、[標準メールの受信](../setup/08-notification-test.md)を確認します。受信試験が保留中でも第09〜13章へ進めます。[第14章のFoundry配備](../setup/14-deploy-foundry.md)でモデルを配備し、PII 専用中継、Gateway、Portal の順に配備します。[第17章](../setup/17-deploy-dashboard.md)で監視ダッシュボードを配備し、[第18章](../setup/18-verify-deployment.md)の冒頭で維持管理資料を保管して一時許可を閉じます。その後、アプリと監視の受入状況を照合します。 [監視の受入試験](../testing/notification-alerts.md)
 
 構築後のGateway・Portal更新は上表の入口を使います。計画時に保存済みの基盤記録を利用できます。通常の反映では `--execute` を付け、対象環境の入力と稼働中の基盤を照合します。APIM の更新対象は[今回の資材と Azure 上の定義の差分](apim.md#apiポリシー購読を変更する)で決まります。
 
@@ -35,7 +36,7 @@ API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認し�
 
 [第15章の個別配備](../setup/15-deploy-gateway.md#pii-relay)と[個別配備 CLI](../../apps/pii-relay/deploy/README.md)に従います。専用中継、Gateway、カタログ同期のコマンドは `--execute` なしで計画を確認し、同じ引数に `--execute` を付けて反映します。
 
-標準構成では、HTTP/SSE のみを使う場合も手順 1〜3 が必要です。Responses WebSocket を使う場合は手順 4〜6 に進みます。更新や中断後の再開では、現在の配備を確認し、変更のある段階から進めます。
+初回構築では全環境で手順 1〜3 を実行します。Responses WebSocket を使う場合は手順 4〜6 に進みます。更新や中断後の再開では、現在の配備を確認し、変更のある段階から進めます。
 
 | 順序 | 操作と次へ進む条件 |
 | --- | --- |
@@ -58,7 +59,7 @@ API・Product・WAFを変更する場合は[APIMの運用](apim.md)を確認し�
 
 ### 移行後に Broker の入力検査用権限と通信規則を整理する
 
-新規構築ではこの作業は不要です。旧版から更新する場合、基盤の増分配備では旧割り当てや NSG 規則を自動回収できません。旧規則が残っていると NSG の検査で停止するため、次の `azd up` や第17章に進む前に第15章の個別配備と以下の回収を済ませます。公開中の対象操作がすべて専用中継を通り、更新後の Broker が正常に起動していることを確認してから、次の項目を照合します。
+新規構築ではこの作業は不要です。旧版から更新する場合、基盤の増分配備では旧割り当てや NSG 規則を自動回収できません。旧規則が残っていると NSG の検査で停止するため、次の `azd up` や第18章に進む前に第15章の個別配備と以下の回収を済ませます。公開中の対象操作がすべて専用中継を通り、更新後の Broker が正常に起動していることを確認してから、次の項目を照合します。
 
 | 対象 | 回収する条件 |
 | --- | --- |
@@ -135,4 +136,4 @@ Azure の処理が終了したことを確認し、`state/gateway-api-changes.js
 python3 -B scripts/deployment/deploy_gateway.py --config "$DEPLOY_PARAMS_FILE" --execute --resume-closed-stage
 ```
 
-初回配備で APIM の子資源が部分的に作成された場合や、閉鎖配備の記録と現物を照合できない場合は、自動再開を停止します。開始記録を作り直したり、別の環境の記録を使ったりせず、Azure 側の操作と保護記録から復旧範囲を確認します。反映後は [第17章](../setup/17-verify-deployment.md) に従い、対象経路の通信・認証・監査を確認します。
+初回配備で APIM の子資源が部分的に作成された場合や、閉鎖配備の記録と現物を照合できない場合は、自動再開を停止します。開始記録を作り直したり、別の環境の記録を使ったりせず、Azure 側の操作と保護記録から復旧範囲を確認します。反映後は [第18章](../setup/18-verify-deployment.md) に従い、対象経路の通信・認証・監査を確認します。

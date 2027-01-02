@@ -3,7 +3,7 @@
 | フォルダー | 用途 | 主な入口 |
 | --- | --- | --- |
 | [setup/](setup/) | 環境別の保護入力とEntra登録情報を準備 | [prepare_local_environment.py](setup/prepare_local_environment.py)、[prepare_registration.py](setup/prepare_registration.py) |
-| [deployment/](deployment/) | 基盤の構築・撤去、GatewayとPortalの配備 | [lifecycle.py](deployment/lifecycle.py)、[deploy_gateway.py](deployment/deploy_gateway.py)、[deploy_portal.py](deployment/deploy_portal.py) |
+| [deployment/](deployment/) | 基盤の構築・撤去、Gateway・Portal・監視ダッシュボードの配備 | [lifecycle.py](deployment/lifecycle.py)、[deploy_gateway.py](deployment/deploy_gateway.py)、[deploy_portal.py](deployment/deploy_portal.py)、[deploy_dashboard.py](deployment/deploy_dashboard.py) |
 | [operations/](operations/) | 構築後の更新、証明書・モデル・監視・WAFの保守 | [運用コマンド一覧](operations/README.md) |
 | [policy/](policy/) | APIMの共通ポリシーや手動追加API用のポリシーXMLをローカル生成 | [render_apim_policy.py](policy/render_apim_policy.py)、[render_apim_portal_policy.py](policy/render_apim_portal_policy.py) |
 | [clients/](clients/) | Entra認証、REST・MCP、本人接続、音声の試験と組み込み例 | [動作テスト](../docs/testing/integration-tests.md)、[本人接続クライアント](../docs/reference/identity/connection-session-clients.md) |
@@ -23,7 +23,8 @@
 4. [初期構築を進めてきたローカルPC](../docs/setup/13-prepare-management-vm.md)で、同じ環境の入力と記録、DBA本人の両DBへの接続を確認します。
 5. [Foundryモデルの個別配備](../docs/setup/14-deploy-foundry.md)で `apps/foundry/deploy.py` の計画を確認し、`--apply` で反映します。
 6. [Gateway](../docs/setup/15-deploy-gateway.md)、[Portal](../docs/setup/16-deploy-portal.md)の順に配備します。両コマンドの既定は計画で、実行時に `--execute` を指定します。
-7. [受入確認](../docs/setup/17-verify-deployment.md)の冒頭で維持管理資料の保管と一時許可の終了を行います。管理VMでの復元、公開ヘルス、代表APIの実接続を確認します。発報・受信と重複の有無は[監視の受入試験](../docs/testing/notification-alerts.md)で別途確認します。
+7. [監視ダッシュボード](../docs/setup/17-deploy-dashboard.md)は `deploy_dashboard.py` で Azure の構成と差分を読み取り、`--execute` で Grafana の画面定義を反映します。
+8. [受入確認](../docs/setup/18-verify-deployment.md)の冒頭で維持管理資料の保管と一時許可の終了を行います。管理VMでの復元、公開ヘルス、代表APIの実接続と監視画面を確認します。発報・受信と重複の有無は[監視の受入試験](../docs/testing/notification-alerts.md)で別途確認します。
 
 ```sh
 python3 -B scripts/deployment/lifecycle.py validate --config "$DEPLOY_PARAMS_FILE"

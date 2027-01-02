@@ -32,6 +32,19 @@ class PiiRelayPolicyTests(unittest.TestCase):
         cls.apis = [api for api in bound_coverage()["apiDefinitions"]
                     if any("piiMasking" in op for op in api.get("operations", []))]
 
+    def test_provisioned_relay_does_not_receive_unmasked_operations_or_distribute_its_key(self):
+        for definition in self.apis:
+            unmasked = [op for op in definition["operations"] if "piiMasking" not in op]
+            self.assertTrue(unmasked)
+            api = definition | {"operations": unmasked, "backendUrl": "https://models.example.invalid"}
+            params = {"apiDefinitions": [api], "piiRelayHost": "relay.example.invalid"}
+            with self.subTest(api=api["name"]):
+                rendered = compiled_policy_value(self.template, params)
+                self.assertNotIn("core-pii-relay", rendered)
+                self.assertNotIn("core-pii-ingress-key", rendered)
+                self.assertNotIn("/internal/pii/", rendered)
+                self.assertEqual(rendered, compiled_policy_value(self.template, {"apiDefinitions": [api]}))
+
     def test_masking_operations_always_use_the_configured_relay_backend(self):
         selected = set()
         for definition in self.apis:

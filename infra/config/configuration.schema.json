@@ -17,7 +17,7 @@
       },
       "then": {
         "properties": {
-          "network": { "properties": { "subnetPrefixes": { "required": ["pii", "relay"] } } }
+          "network": { "properties": { "subnetPrefixes": { "required": ["relay"] } } }
         }
       }
     },
@@ -151,9 +151,10 @@
             "apim",
             "management",
             "portal",
-            "broker"
+            "broker",
+            "pii"
           ],
-          "description": "Portal、Credential Broker、証明書Job用の委任サブネットを、VNetのaddressSpaces内へ重複なく割り当てます。",
+          "description": "Portal、Credential Broker、証明書Job、PIIマスキング用の委任サブネットを、VNetのaddressSpaces内へ重複なく割り当てます。",
           "properties": {
             "agw": {
               "type": "string",
@@ -229,7 +230,7 @@
             "pii": {
               "type": "string",
               "pattern": "/26$",
-              "description": "PIIマスキング専用ACA環境へ委任する/26。指定時のみ環境と通信経路を準備します。",
+              "description": "PIIマスキング専用ACA環境へ委任する/26。すべての構成で必須です。",
               "examples": [
                 "10.40.4.64/26"
               ]

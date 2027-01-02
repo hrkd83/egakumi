@@ -1,0 +1,2254 @@
+{
+  "fieldConfig": {
+    "defaults": {
+      "color": {"mode": "thresholds"},
+      "mappings": [{"options": {"match": "null", "result": {"color": "#DCE3EB", "index": 0, "text": "未取得"}}, "type": "special"}],
+      "noValue": "未取得",
+      "thresholds": {"mode": "absolute", "steps": [{"color": "#DCE3EB"}]}
+    },
+    "overrides": [
+      {
+        "matcher": {"id": "byName", "options": "異常ホスト"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {"mode": "absolute", "steps": [{"color": "#CBF1DE"}, {"color": "#FFD3D0", "value": 1e-05}]}
+          },
+          {"id": "unit", "value": "suffix: 台"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "FW正常性"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {"mode": "absolute", "steps": [{"color": "#FFD3D0"}, {"color": "#CBF1DE", "value": 100}]}
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "監査台数"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {"id": "thresholds", "value": {"mode": "absolute", "steps": []}},
+          {"id": "unit", "value": "suffix: 台"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "APIM容量"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#CBF1DE"}, {"color": "#FFE5AE", "value": 80}, {"color": "#FFD3D0", "value": 95}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "PII台数"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {"id": "thresholds", "value": {"mode": "absolute", "steps": []}},
+          {"id": "unit", "value": "suffix: 台"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "言語可用性"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#FFD3D0"}, {"color": "#FFE5AE", "value": 99}, {"color": "#CBF1DE", "value": 100}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "Portal台数"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {"id": "thresholds", "value": {"mode": "absolute", "steps": []}},
+          {"id": "unit", "value": "suffix: 台"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "Portal領域"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#CBF1DE"}, {"color": "#FFE5AE", "value": 85}, {"color": "#FFD3D0", "value": 95}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "EHエラー"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {"mode": "absolute", "steps": [{"color": "#CBF1DE"}, {"color": "#FFD3D0", "value": 1}]}
+          },
+          {"id": "unit", "value": "suffix: 件"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "監査可用性"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#FFD3D0"}, {"color": "#FFE5AE", "value": 99}, {"color": "#CBF1DE", "value": 100}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "索引経過"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#CBF1DE"}, {"color": "#FFE5AE", "value": 20}, {"color": "#FFD3D0", "value": 30}]
+            }
+          },
+          {"id": "unit", "value": "suffix: 分"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "Broker台数"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {"id": "thresholds", "value": {"mode": "absolute", "steps": []}},
+          {"id": "unit", "value": "suffix: 台"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "Broker領域"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "#CBF1DE"}, {"color": "#FFE5AE", "value": 85}, {"color": "#FFD3D0", "value": 95}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "検査エラー"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {"mode": "absolute", "steps": [{"color": "#CBF1DE"}, {"color": "#FFD3D0", "value": 1}]}
+          },
+          {"id": "unit", "value": "suffix: 件"},
+          {"id": "decimals", "value": 0},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "要求制限率"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {"mode": "absolute", "steps": [{"color": "#CBF1DE"}, {"color": "#FFD3D0", "value": 1e-06}]}
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "appgw_1"},
+        "properties": [{"id": "unit", "value": "suffix:台"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "appgw_2"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "fw_1"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "fw_2"},
+        "properties": [{"id": "unit", "value": "bps"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "audit_1"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "audit_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "apim_1"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "apim_2"},
+        "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "pii_1"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "pii_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "foundry_1"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "foundry_2"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "portal_1"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "portal_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "portalsql_0"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "portalsql_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "hub_0"},
+        "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "hub_1"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "blob_1"},
+        "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "blob_2"},
+        "properties": [{"id": "unit", "value": "ms"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "索引遅延"},
+        "properties": [{"id": "unit", "value": "suffix:分"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "記録の経過"},
+        "properties": [{"id": "unit", "value": "suffix:分"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "broker_1"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "broker_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "brokersql_0"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "brokersql_2"},
+        "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "lang_0"},
+        "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 0}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "cosmos_1"},
+        "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "cosmos_2"},
+        "properties": [{"id": "unit", "value": "decbytes"}, {"id": "decimals", "value": 1}]
+      },
+      {
+        "matcher": {"id": "byName", "options": "管理VM可用性"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "#FFD3D0", "value": 0},
+                {"color": "#FFE5AE", "value": 1e-06},
+                {"color": "#CBF1DE", "value": 1}
+              ]
+            }
+          },
+          {"id": "unit", "value": "percentunit"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "管理VMCPU"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "green", "value": 0}, {"color": "orange", "value": 80}, {"color": "red", "value": 95}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      },
+      {
+        "matcher": {"id": "byName", "options": "管理VM空きメモリ"},
+        "properties": [
+          {"id": "color", "value": {"mode": "thresholds"}},
+          {
+            "id": "thresholds",
+            "value": {
+              "mode": "absolute",
+              "steps": [{"color": "red", "value": 0}, {"color": "orange", "value": 10}, {"color": "green", "value": 20}]
+            }
+          },
+          {"id": "unit", "value": "percent"},
+          {"id": "decimals", "value": 1},
+          {"id": "noValue", "value": "未取得"}
+        ]
+      }
+    ]
+  },
+  "options": {
+    "inlineEditing": false,
+    "panZoom": false,
+    "root": {
+      "background": {"color": {"fixed": "#F9FBFE"}},
+      "border": {"color": {"fixed": "dark-green"}},
+      "constraint": {"horizontal": "left", "vertical": "top"},
+      "elements": [
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#1A3C5E"},
+            "size": 13,
+            "text": {"fixed": "状態", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "稼働状況の凡例",
+          "placement": [4.0, 7.0, 54.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#CBF1DE"}},
+          "border": {"color": {"fixed": "#AABACA"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#143452"},
+            "size": 12,
+            "text": {"fixed": "正常", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "凡例・正常",
+          "placement": [59.0, 7.0, 67.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#FFE5AE"}},
+          "border": {"color": {"fixed": "#AABACA"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#143452"},
+            "size": 12,
+            "text": {"fixed": "注意", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "凡例・注意",
+          "placement": [134.0, 7.0, 67.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#FFD3D0"}},
+          "border": {"color": {"fixed": "#AABACA"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#143452"},
+            "size": 12,
+            "text": {"fixed": "異常", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "凡例・異常",
+          "placement": [209.0, 7.0, 67.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "#AABACA"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#143452"},
+            "size": 11.5,
+            "text": {"fixed": "未取得", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "凡例・未取得",
+          "placement": [284.0, 7.0, 67.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#415A77"},
+            "size": 12,
+            "text": {"fixed": "選択期間の最終値　｜　動く点は通信方向のイメージ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "構成図の読み方",
+          "placement": [362.0, 7.0, 626.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "left",
+            "color": {"fixed": "#254975"},
+            "size": 14,
+            "text": {"fixed": "入口・通信検査", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "上段 入口・通信検査",
+          "placement": [61.0, 41.0, 258.0, 27.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "left",
+            "color": {"fixed": "#254975"},
+            "size": 13.5,
+            "text": {"fixed": "監査・アクセス制御", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "上段 監査・アクセス制御",
+          "placement": [394.0, 41.0, 258.0, 27.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "left",
+            "color": {"fixed": "#254975"},
+            "size": 14,
+            "text": {"fixed": "マスキング・推論", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "上段 マスキング・推論",
+          "placement": [727.0, 41.0, 258.0, 27.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#EAF1F8"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Web 画面の範囲",
+          "placement": [7.0, 218.0, 320.0, 130.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#E5F6F3"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査ログの範囲",
+          "placement": [340, 218.0, 154.0, 270.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#E5F6F3"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "索引処理の範囲",
+          "placement": [173, 360, 154, 128],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#F2EEFD"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "認証の範囲",
+          "placement": [506.0, 218.0, 154.0, 270.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#FFF4E3"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII の範囲",
+          "placement": [673.0, 218.0, 320.0, 270.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#274D75"}, "path": {"fixed": "img/icons/unicons/monitor.svg", "mode": "fixed"}},
+          "name": "画面 記号",
+          "placement": [25.0, 229.0, 19.0, 19.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#274D75"},
+            "size": 13,
+            "text": {"fixed": "Web 画面", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "画面",
+          "placement": [46.0, 227.0, 119.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#00645F"}, "path": {"fixed": "img/icons/unicons/database.svg", "mode": "fixed"}},
+          "name": "ログ 記号",
+          "placement": [346.0, 229.0, 18.0, 19.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 11.75,
+            "text": {"fixed": "監査", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "ログ",
+          "placement": [364.0, 227.0, 49.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#56379A"}, "path": {"fixed": "img/icons/unicons/key-skeleton.svg", "mode": "fixed"}},
+          "name": "認証 記号",
+          "placement": [512.0, 229.0, 18.0, 19.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#56379A"},
+            "size": 11.75,
+            "text": {"fixed": "認証", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "認証",
+          "placement": [530, 227.0, 49.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#914B05"}, "path": {"fixed": "img/icons/unicons/search.svg", "mode": "fixed"}},
+          "name": "検査 記号",
+          "placement": [678.0, 229.0, 18.0, 19.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#914B05"},
+            "size": 11.75,
+            "text": {"fixed": "検査", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "検査",
+          "placement": [696.0, 227.0, 49.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 13,
+            "text": {"fixed": "監査ログの索引化", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "索引",
+          "placement": [176, 367, 148, 23],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 12,
+            "text": {"fixed": "非同期", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "非同期注釈",
+          "placement": [426.0, 194.0, 69.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#56379A"},
+            "size": 12,
+            "text": {"fixed": "必要時", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "認証注釈",
+          "placement": [591.0, 194.0, 70.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 11,
+            "text": {"fixed": "Capture", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "キャプチャ",
+          "placement": [342.0, 355.0, 72.0, 24.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#56379A"},
+            "size": 12,
+            "text": {"fixed": "接続", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "認証DB",
+          "placement": [514.0, 355.0, 57.0, 25.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#914B05"},
+            "size": 14,
+            "text": {"fixed": "検査結果の再利用", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII 処理",
+          "placement": [685.0, 365.0, 295.0, 26.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#734712"},
+            "size": 12.5,
+            "text": {"fixed": "Cosmos DB の記録で", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "検査注釈 0",
+          "placement": [676.0, 396.0, 313.0, 25.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#734712"},
+            "size": 12.5,
+            "text": {"fixed": "Language の重複検査を", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "検査注釈 1",
+          "placement": [676.0, 421.0, 313.0, 25.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#734712"},
+            "size": 12.5,
+            "text": {"fixed": "減らします。", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "検査注釈 2",
+          "placement": [676.0, 446.0, 313.0, 25.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#133F73"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "AppGW ｜ カード",
+          "placement": [16.0, 76.0, 136.0, 113.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "Firewall ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#409DF0",
+              "line": "#1D5CA3",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            }
+          ]
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/shield-check.svg", "mode": "fixed"}},
+          "name": "AppGW ｜ アイコン",
+          "placement": [69.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "異常ホスト", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "AppGW ｜ 直近の状態",
+          "placement": [21.0, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "appgw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 15,
+            "text": {"fixed": "AppGW", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "AppGW ｜ サマリ",
+          "placement": [17.0, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "appgw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "異常ホスト", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "AppGW ｜ 主な指標",
+          "placement": [21.0, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "appgw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "異常ホスト", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "AppGW ｜ 点検値",
+          "placement": [21.0, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "appgw"
+        },
+        {
+          "background": {"color": {"fixed": "#133F73"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Firewall ｜ カード",
+          "placement": [182.0, 76.0, 136.0, 113.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "本文監査中継 ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#409DF0",
+              "line": "#1D5CA3",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            },
+            {
+              "to": "Portal ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#68A1CD",
+              "line": "#385774",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/cloud-lock.svg", "mode": "fixed"}},
+          "name": "Firewall ｜ アイコン",
+          "placement": [235.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "FW正常性", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#12548F"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Firewall ｜ 直近の状態",
+          "placement": [187.0, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "fw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 15,
+            "text": {"fixed": "Firewall", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Firewall ｜ サマリ",
+          "placement": [183.0, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "fw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "正常性", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Firewall ｜ 主な指標",
+          "placement": [187.0, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "fw"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "FW正常性", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Firewall ｜ 点検値",
+          "placement": [187.0, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "fw"
+        },
+        {
+          "background": {"color": {"fixed": "#133F73"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "本文監査中継 ｜ カード",
+          "placement": [349.0, 76.0, 136.0, 113.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "APIM ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#409DF0",
+              "line": "#1D5CA3",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            },
+            {
+              "to": "Event Hubs ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#14BBAB",
+              "line": "#00685F",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/file-copy-alt.svg", "mode": "fixed"}},
+          "name": "本文監査中継 ｜ アイコン",
+          "placement": [402.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "監査台数", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#12548F"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "本文監査中継 ｜ 直近の状態",
+          "placement": [354.0, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "audit"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 12.5,
+            "text": {"fixed": "本文監査中継", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "本文監査中継 ｜ サマリ",
+          "placement": [350, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "audit"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "稼働台数", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "本文監査中継 ｜ 主な指標",
+          "placement": [354.0, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "audit"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "監査台数", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "本文監査中継 ｜ 点検値",
+          "placement": [354.0, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "audit"
+        },
+        {
+          "background": {"color": {"fixed": "#133F73"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "APIM ｜ カード",
+          "placement": [515.0, 76.0, 136.0, 113.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "PII マスク中継 ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#409DF0",
+              "line": "#1D5CA3",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            },
+            {
+              "to": "Broker ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#AD83F5",
+              "line": "#5D3A99",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/code-branch.svg", "mode": "fixed"}},
+          "name": "APIM ｜ アイコン",
+          "placement": [568.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "APIM容量", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#12548F"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "APIM ｜ 直近の状態",
+          "placement": [520, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "apim"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 15,
+            "text": {"fixed": "APIM", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "APIM ｜ サマリ",
+          "placement": [516.0, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "apim"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "容量使用率", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "APIM ｜ 主な指標",
+          "placement": [520, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "apim"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "APIM容量", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "APIM ｜ 点検値",
+          "placement": [520, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "apim"
+        },
+        {
+          "background": {"color": {"fixed": "#133F73"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII マスク中継 ｜ カード",
+          "placement": [682.0, 76.0, 136.0, 113.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "Foundry ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#409DF0",
+              "line": "#1D5CA3",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            },
+            {
+              "to": "Language ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#FAAB3B",
+              "line": "#985211",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            },
+            {
+              "to": "Cosmos DB ｜ カード",
+              "start": {"x": 0.68, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#FAAB3B",
+              "line": "#985211",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/eye-slash.svg", "mode": "fixed"}},
+          "name": "PII マスク中継 ｜ アイコン",
+          "placement": [735.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "PII台数", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#12548F"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII マスク中継 ｜ 直近の状態",
+          "placement": [687.0, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "pii"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 15,
+            "text": {"fixed": "PIIマスク中継", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII マスク中継 ｜ サマリ",
+          "placement": [683.0, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "pii"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "稼働台数", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "PII マスク中継 ｜ 主な指標",
+          "placement": [687.0, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "pii"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "PII台数", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "PII マスク中継 ｜ 点検値",
+          "placement": [687.0, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "pii"
+        },
+        {
+          "background": {"color": {"fixed": "#174DA4"}},
+          "border": {"color": {"fixed": "#194C86"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Foundry ｜ カード",
+          "placement": [848.0, 76.0, 136.0, 113.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {"fill": {"fixed": "#A7E9FF"}, "path": {"fixed": "img/icons/unicons/brain.svg", "mode": "fixed"}},
+          "name": "Foundry ｜ アイコン",
+          "placement": [901.0, 79.0, 30.0, 28.0],
+          "type": "icon"
+        },
+        {
+          "background": {"color": {"field": "言語可用性", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Foundry ｜ 直近の状態",
+          "placement": [853.0, 136.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "foundry"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#FFFFFF"},
+            "size": 15,
+            "text": {"fixed": "Foundry", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Foundry ｜ サマリ",
+          "placement": [849.0, 106.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "foundry"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "言語可用性", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Foundry ｜ 主な指標",
+          "placement": [853.0, 138.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "foundry"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "言語可用性", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Foundry ｜ 点検値",
+          "placement": [853.0, 156.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "foundry"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#BDCEE1"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Portal ｜ カード",
+          "placement": [182.0, 258.0, 136.0, 80.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "SQL（Portal） ｜ カード",
+              "start": {"x": -1, "y": 0},
+              "end": {"x": 1, "y": 0},
+              "dot": "#68A1CD",
+              "line": "#385774",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            }
+          ]
+        },
+        {
+          "background": {"color": {"field": "Portal台数", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#405874"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Portal ｜ 直近の状態",
+          "placement": [187.0, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "portal"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#274D75"},
+            "size": 14,
+            "text": {"fixed": "Portal", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Portal ｜ サマリ",
+          "placement": [183.0, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "portal"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "稼働台数", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Portal ｜ 主な指標",
+          "placement": [187.0, 289.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "portal"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "Portal台数", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Portal ｜ 点検値",
+          "placement": [187.0, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "portal"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#BDCEE1"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Portal） ｜ カード",
+          "placement": [16.0, 258.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "Portal領域", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#405874"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Portal） ｜ 直近の状態",
+          "placement": [21.0, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "portalsql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#274D75"},
+            "size": 12.5,
+            "text": {"fixed": "SQL · Portal", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Portal） ｜ サマリ",
+          "placement": [17.0, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "portalsql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "領域使用率", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Portal） ｜ 主な指標",
+          "placement": [21.0, 289.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "portalsql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "Portal領域", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "SQL（Portal） ｜ 点検値",
+          "placement": [21.0, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "portalsql"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#9CD8CE"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Event Hubs ｜ カード",
+          "placement": [349.0, 258.0, 136.0, 80.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "監査 Blob ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#14BBAB",
+              "line": "#00685F",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"field": "EHエラー", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#006B65"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Event Hubs ｜ 直近の状態",
+          "placement": [354.0, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "hub"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 13,
+            "text": {"fixed": "Event Hubs", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Event Hubs ｜ サマリ",
+          "placement": [350, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "hub"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11,
+            "text": {"fixed": "サーバーエラー", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Event Hubs ｜ 主な指標",
+          "placement": [349.0, 289.0, 136.0, 19.0],
+          "type": "text",
+          "focus": "hub"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "EHエラー", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Event Hubs ｜ 点検値",
+          "placement": [354.0, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "hub"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#9CD8CE"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査 Blob ｜ カード",
+          "placement": [349.0, 397.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "監査可用性", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#006B65"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査 Blob ｜ 直近の状態",
+          "placement": [354.0, 426.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "blob"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 12.5,
+            "text": {"fixed": "Blob Storage", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査 Blob ｜ サマリ",
+          "placement": [350, 399.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "blob"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "可用性", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査 Blob ｜ 主な指標",
+          "placement": [354.0, 428.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "blob"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "監査可用性", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "監査 Blob ｜ 点検値",
+          "placement": [354.0, 446.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "blob"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#9CD8CE"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査索引 ｜ カード",
+          "placement": [182.0, 397.0, 136.0, 80.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "監査 Blob ｜ カード",
+              "start": {"x": 1, "y": 0},
+              "end": {"x": -1, "y": 0},
+              "dot": "#14BBAB",
+              "line": "#00685F",
+              "dotWidth": 3.3,
+              "lineWidth": 1.3
+            }
+          ]
+        },
+        {
+          "background": {"color": {"field": "索引経過", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#006B65"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査索引 ｜ 直近の状態",
+          "placement": [187.0, 426.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "index"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#00645F"},
+            "size": 14,
+            "text": {"fixed": "監査索引", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査索引 ｜ サマリ",
+          "placement": [183.0, 399.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "index"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "索引の遅れ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "監査索引 ｜ 主な指標",
+          "placement": [187.0, 428.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "index"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "索引経過", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "監査索引 ｜ 点検値",
+          "placement": [187.0, 446.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "index"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#D2C2F6"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Broker ｜ カード",
+          "placement": [515.0, 258.0, 136.0, 80.0],
+          "type": "text",
+          "paths": [
+            {
+              "to": "SQL（Broker） ｜ カード",
+              "start": {"x": 0, "y": -1},
+              "end": {"x": 0, "y": 1},
+              "dot": "#AD83F5",
+              "line": "#5D3A99",
+              "dotWidth": 3.65,
+              "lineWidth": 1.42
+            }
+          ]
+        },
+        {
+          "background": {"color": {"field": "Broker台数", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#67459A"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Broker ｜ 直近の状態",
+          "placement": [520, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "broker"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#56379A"},
+            "size": 14,
+            "text": {"fixed": "Broker中継", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Broker ｜ サマリ",
+          "placement": [516.0, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "broker"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "稼働台数", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Broker ｜ 主な指標",
+          "placement": [520, 289.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "broker"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "Broker台数", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Broker ｜ 点検値",
+          "placement": [520, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "broker"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#D2C2F6"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Broker） ｜ カード",
+          "placement": [515.0, 397.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "Broker領域", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#67459A"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Broker） ｜ 直近の状態",
+          "placement": [520, 426.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "brokersql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#56379A"},
+            "size": 12.5,
+            "text": {"fixed": "SQL · Broker", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Broker） ｜ サマリ",
+          "placement": [516.0, 399.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "brokersql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "領域使用率", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "SQL（Broker） ｜ 主な指標",
+          "placement": [520, 428.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "brokersql"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "Broker領域", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "SQL（Broker） ｜ 点検値",
+          "placement": [520, 446.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "brokersql"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#EDCC92"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Language ｜ カード",
+          "placement": [682.0, 258.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "検査エラー", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#8B4C13"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Language ｜ 直近の状態",
+          "placement": [687.0, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "lang"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#914B05"},
+            "size": 14,
+            "text": {"fixed": "Language", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Language ｜ サマリ",
+          "placement": [683.0, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "lang"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11,
+            "text": {"fixed": "サーバーエラー", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Language ｜ 主な指標",
+          "placement": [682.0, 289.0, 136.0, 19.0],
+          "type": "text",
+          "focus": "lang"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "検査エラー", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Language ｜ 点検値",
+          "placement": [687.0, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "lang"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#EDCC92"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Cosmos DB ｜ カード",
+          "placement": [848.0, 258.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "要求制限率", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#8B4C13"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Cosmos DB ｜ 直近の状態",
+          "placement": [853.0, 287.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "cosmos"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#914B05"},
+            "size": 13,
+            "text": {"fixed": "Cosmos DB", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Cosmos DB ｜ サマリ",
+          "placement": [849.0, 260.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "cosmos"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "要求制限率", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "Cosmos DB ｜ 主な指標",
+          "placement": [853.0, 289.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "cosmos"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "要求制限率", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "Cosmos DB ｜ 点検値",
+          "placement": [853.0, 307.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "cosmos"
+        },
+        {
+          "background": {"color": {"fixed": "#E0EBFB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#225791"},
+            "size": 12,
+            "text": {"fixed": "01", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "経路の段階 1",
+          "placement": [16.0, 43.0, 36.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#E0EBFB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#225791"},
+            "size": 12,
+            "text": {"fixed": "02", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "経路の段階 2",
+          "placement": [349.0, 43.0, 36.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#E0EBFB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#225791"},
+            "size": 12,
+            "text": {"fixed": "03", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "経路の段階 3",
+          "placement": [682.0, 43.0, 36.0, 23.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#EAF2FD"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 13, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 1,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ 範囲",
+          "placement": [7, 360, 154, 128],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#21518D"},
+            "size": 13,
+            "text": {"fixed": "運用管理", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ 区分",
+          "placement": [10, 367, 148, 23],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"fixed": "#FFFFFF"}},
+          "border": {"color": {"fixed": "#ADCBF1"}, "radius": 10, "width": 1},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "transparent"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ カード",
+          "placement": [16.0, 397.0, 136.0, 80.0],
+          "type": "text"
+        },
+        {
+          "background": {"color": {"field": "管理VM可用性", "fixed": "#DCE3EB"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 6, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#006B65"},
+            "size": 12,
+            "text": {"fixed": " ", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ 直近の状態",
+          "placement": [21.0, 426.0, 126.0, 46.0],
+          "type": "text",
+          "focus": "vm"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#21518D"},
+            "size": 14,
+            "text": {"fixed": "管理VM", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ サマリ",
+          "placement": [17.0, 399.0, 134.0, 26.0],
+          "type": "text",
+          "focus": "vm"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 0, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#375069"},
+            "size": 11.5,
+            "text": {"fixed": "可用性", "mode": "fixed"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ 主な指標",
+          "placement": [21.0, 428.0, 126.0, 19.0],
+          "type": "text",
+          "focus": "vm"
+        },
+        {
+          "background": {"color": {"fixed": "transparent"}},
+          "border": {"color": {"fixed": "transparent"}, "radius": 5, "width": 0},
+          "config": {
+            "align": "center",
+            "color": {"fixed": "#102F46"},
+            "size": 14.5,
+            "text": {"field": "管理VM可用性", "mode": "field"},
+            "valign": "middle"
+          },
+          "name": "管理VM ｜ 点検値",
+          "placement": [21.0, 446.0, 126.0, 24.0],
+          "type": "text",
+          "focus": "vm"
+        }
+      ],
+      "name": "API",
+      "placement": {"height": 100, "left": 0, "rotation": 0, "top": 0, "width": 100},
+      "type": "frame"
+    },
+    "showAdvancedTypes": false,
+    "tooltip": {"disableForOneClick": false, "mode": "single"},
+    "zoomToContent": false
+  }
+}

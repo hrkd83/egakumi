@@ -1,0 +1,4 @@
+Usage
+| where $__timeFilter(TimeGenerated) and IsBillable == true
+| summarize ['課金対象'] = sum(Quantity) * 1000000.0 by TimeGenerated = startofday(TimeGenerated + 9h) - 9h
+| order by TimeGenerated asc

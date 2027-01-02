@@ -31,8 +31,7 @@ def discover_existing_network_security_groups(config: dict, transport: ArmTransp
     prefixes = config.get('network', {}).get('subnetPrefixes', {})
     if 'relay' in prefixes:
         suffixes += ('relay', 'index')
-    if 'pii' in prefixes:
-        suffixes += ('pii',)
+    suffixes += ('pii',)
     if 'build' in prefixes:
         suffixes += ('build',)
     for suffix in suffixes:
@@ -72,8 +71,7 @@ def discover_existing_route_table_routes(config: dict, transport: ArmTransport) 
     prefixes = config.get('network', {}).get('subnetPrefixes', {})
     if 'relay' in prefixes:
         suffixes += ('relay', 'index')
-    if 'pii' in prefixes:
-        suffixes += ('pii',)
+    suffixes += ('pii',)
     if 'build' in prefixes:
         suffixes += ('build',)
     for suffix in suffixes:

@@ -797,6 +797,25 @@ class FixedNsgValidationTests(unittest.TestCase):
             self.assertFalse(transport.mutations())
 
 
+    def test_maintenance_storage_preserves_only_one_same_scope_defender_scanner(self):
+        self.config['tenantId'] = '<ENTRA_TENANT_ID>'
+        scanner_id = (f"/subscriptions/{self.config['subscriptionId']}/providers/"
+                      "Microsoft.Security/dataScanners/scanner-example")
+        scanner = {'tenantId': self.config['tenantId'], 'resourceId': scanner_id}
+        transport = MemoryTransport(self.config)
+        acl = transport.resources[transport.maintenance]['properties']['networkAcls']
+        acl['resourceAccessRules'] = [scanner]
+        nsg.verify_fixed_nsg_before_deployment(self.config, transport)
+        nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        self.assertEqual(acl['resourceAccessRules'], [scanner])
+        for rules in ([scanner, scanner], [dict(scanner, tenantId='<OTHER_TENANT_ID>')],
+                      [dict(scanner, resourceId=scanner_id.replace(self.config['subscriptionId'], '<OTHER_SUBSCRIPTION_ID>'))],
+                      [dict(scanner, resourceId=scanner_id + '/child')], [dict(scanner, extra=True)]):
+            acl['resourceAccessRules'] = rules
+            with self.subTest(rules=rules), self.assertRaisesRegex(nsg.FixedNsgError, 'Maintenance Blob'):
+                nsg.verify_fixed_nsg_after_deployment(self.config, transport)
+        self.assertFalse(transport.mutations())
+
     def test_maintenance_storage_rejects_public_or_key_access_and_unexpected_exceptions(self):
         for drift in ({'publicNetworkAccess': 'Enabled'}, {'allowSharedKeyAccess': True},
                       {'allowBlobPublicAccess': True}, {'supportsHttpsTrafficOnly': False},

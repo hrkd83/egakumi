@@ -1,0 +1,13 @@
+let tls = ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{certEnv}"
+| where ContainerName =~ "certificate-worker" and (JobName =~ "@{tlsJob}" or JobName startswith "@{tlsJob}-")
+| where Log == 'certificate-job:succeeded' or Log startswith 'certificate-job-failed' or Log startswith 'certificate-job-service-error:'
+| project TimeGenerated, job='tls', failed=Log != 'certificate-job:succeeded';
+let ca = ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{firewallEnv}"
+| where ContainerName =~ "worker" and (JobName =~ "@{caJob}" or JobName startswith "@{caJob}-")
+| where isnotempty(tostring(parse_json(Log).renewalCheck)) or Log startswith 'Firewall CA execution failed.'
+| project TimeGenerated, job='ca', failed=Log startswith 'Firewall CA execution failed.';
+union tls, ca
+| summarize ['TLS 成功']=countif(job=='tls' and failed==false), ['CA 判定']=countif(job=='ca' and failed==false), ['失敗']=countif(failed) by TimeGenerated = startofday(TimeGenerated + 9h) - 9h
+| order by TimeGenerated asc

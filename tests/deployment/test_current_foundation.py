@@ -1,5 +1,6 @@
 """通常配備の依存確認は合成 ARM の現在値を利用し、過去の出力を要求しない。"""
 import unittest
+from ipaddress import ip_network
 from uuid import uuid5, NAMESPACE_URL
 
 from deployment import deploy_gateway, deploy_portal
@@ -43,6 +44,10 @@ class CurrentFoundationTests(unittest.TestCase):
                  "defaultDomain": self.domain, "staticIp": "192.0.2.22",
                  "storageProfile": {"osDisk": {"osType": "Windows"}}, "attributes": {"enabled": True},
                  "vnetConfiguration": {"internal": True, "infrastructureSubnetId": subnet_resource_id(config, "relay")}}
+        if name == "cae-" + config["resourceStem"] + "-pii":
+            props["vnetConfiguration"]["infrastructureSubnetId"] = subnet_resource_id(config, "pii")
+            props.update(publicNetworkAccess="Disabled", defaultDomain=f"synthetic-pii.{config['location']}.azurecontainerapps.io",
+                         staticIp=str(ip_network(config["network"]["subnetPrefixes"]["pii"])[4]))
         return {"statusCode": 200, "body": {"id": rid, "name": name, "type": kind, "properties": props,
                 "location": self.regions.get(name, config["location"]),
                 "identity": {"principalId": principal, "tenantId": config["tenantId"]},
@@ -52,6 +57,7 @@ class CurrentFoundationTests(unittest.TestCase):
     def test_selected_gateway_and_portal_resolve_without_previous_outputs(self):
         config = self.config
         gateway = application_state(config, self, "gateway")
+        self.assertEqual(gateway["outputs"]["piiPlatform"]["infrastructureSubnetId"], subnet_resource_id(config, "pii"))
         foundation = deploy_gateway.foundation_inputs(config, gateway)
         self.assertEqual(foundation["brokerEnvironmentDomain"], self.domain)
         self.assertEqual(deploy_gateway.gateway_audit_backend(config, gateway)[1], "192.0.2.22")

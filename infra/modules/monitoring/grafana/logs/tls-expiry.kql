@@ -1,0 +1,8 @@
+ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{certEnv}"
+| where ContainerName =~ "certificate-worker" and (JobName =~ "@{tlsJob}" or JobName startswith "@{tlsJob}-")
+| where Log startswith "certificate-job-expiry-unix:"
+| extend expiry=unixtime_seconds_todatetime(tolong(substring(Log, strlen("certificate-job-expiry-unix:"))))
+| where isnotnull(expiry)
+| project TimeGenerated, ['公開 TLS']=(expiry - TimeGenerated) / 1d
+| order by TimeGenerated asc

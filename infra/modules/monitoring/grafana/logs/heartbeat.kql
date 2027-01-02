@@ -1,0 +1,4 @@
+Heartbeat
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{vm}"
+| summarize ['受信件数']=count() by bin(TimeGenerated, 5m)
+| order by TimeGenerated asc

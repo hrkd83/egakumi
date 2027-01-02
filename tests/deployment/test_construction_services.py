@@ -117,7 +117,7 @@ class ConstructionServicesTests(unittest.TestCase):
         props["networkAcls"]["bypass"] = "None"
         return item
 
-    def test_storage_empty_ipv6_and_existing_audit_scanner_are_preserved(self):
+    def test_storage_empty_ipv6_and_existing_scanner_are_preserved(self):
         self.config["tenantId"] = "<ENTRA_TENANT_ID>"
         path = "/subscriptions/<AZURE_SUBSCRIPTION_ID>/providers/Microsoft.Security/dataScanners/scanner-example"
         scanner = {"tenantId": self.config["tenantId"], "resourceId": path}
@@ -125,13 +125,14 @@ class ConstructionServicesTests(unittest.TestCase):
         for service, account in ((AUDIT, audit), (access.MAINTENANCE, self.add_maintenance())):
             props = account["properties"]
             props["networkAcls"]["ipv6Rules"] = []
-            if service == AUDIT:
-                props["networkAcls"]["resourceAccessRules"] = [scanner]
+            props["networkAcls"]["resourceAccessRules"] = [scanner]
             self.assertEqual(access.inspect_service(self.config, self, service, None), "closed")
             for operation in (access.open_service, access.close_service):
                 operation(self.config, self, service, IP)
-                self.assertEqual(props["networkAcls"].get("resourceAccessRules", []),
-                                 [scanner] if service == AUDIT else [])
+                self.assertEqual(props["networkAcls"]["resourceAccessRules"], [scanner])
+            self.assertEqual(props["publicNetworkAccess"], "Enabled" if service == AUDIT else "Disabled")
+            self.assertEqual(props["networkAcls"]["bypass"], "AzureServices" if service == AUDIT else "None")
+            self.assertEqual(props["networkAcls"]["ipRules"], [])
         self.changes.clear()
         for service in (AUDIT, access.MAINTENANCE, LANGUAGE):
             acl = self.resources[access.resource_id(self.config, service)]["properties"]["networkAcls"]
@@ -142,30 +143,37 @@ class ConstructionServicesTests(unittest.TestCase):
             for target in (path.replace("SUBSCRIPTION", "OTHER"), path + "/child", path + "*",
                            path.replace("dataScanners", "other"), path.rsplit("/", 1)[0] + "/"):
                 invalid.append(dict(resourceAccessRules=[dict(scanner, resourceId=target)]))
-            if service != AUDIT:
+            if service == LANGUAGE:
                 invalid.append(dict(resourceAccessRules=[scanner]))
             for change in invalid:
                 with self.subTest(service=service, change=change), patch.dict(acl, change), self.assertRaises(ValueError):
                     access.open_service(self.config, self, service, IP)
         self.assertFalse(self.changes)
 
-    def test_storage_scanner_loss_in_readback_is_not_success(self):
+    def test_storage_scanner_change_in_open_or_close_readback_is_not_success(self):
         self.config["tenantId"] = "<ENTRA_TENANT_ID>"
-        props = self.resources[access.resource_id(self.config, AUDIT)]["properties"]
-        props["networkAcls"]["resourceAccessRules"] = [{
+        scanner = {
             "tenantId": self.config["tenantId"],
             "resourceId": "/subscriptions/<AZURE_SUBSCRIPTION_ID>/providers/Microsoft.Security/dataScanners/scanner-example",
-        }]
+        }
         request = self.request
 
-        def lose_rule(method, *args, **kwargs):
+        def change_rule(method, *args, **kwargs):
             result = request(method, *args, **kwargs)
             if method == "PATCH":
-                props["networkAcls"].pop("resourceAccessRules")
+                props["networkAcls"]["resourceAccessRules"] = changed
             return result
 
-        with patch.object(self, "request", side_effect=lose_rule), self.assertRaisesRegex(ValueError, "resource access"):
-            access.open_service(self.config, self, AUDIT, IP)
+        self.add_maintenance()
+        for service in (AUDIT, access.MAINTENANCE):
+            props = self.resources[access.resource_id(self.config, service)]["properties"]
+            for changed in ([], [dict(scanner, resourceId=scanner["resourceId"] + "-other")]):
+                for operation in (access.open_service, access.close_service):
+                    props["networkAcls"]["resourceAccessRules"] = [scanner]
+                    with self.subTest(service=service, operation=operation.__name__, changed=changed), \
+                            patch.object(self, "request", side_effect=change_rule), \
+                            self.assertRaisesRegex(ValueError, "resource access"):
+                        operation(self.config, self, service, IP)
 
     def test_final_handoff_uses_the_private_account_and_preserves_entra_only_access(self):
         service = access.MAINTENANCE

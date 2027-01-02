@@ -241,6 +241,46 @@ class ConstructionFlowTests(unittest.TestCase):
         self.assertFalse(self.permits)
         self.assertEqual(self.record()["status"], "closed")
 
+    def test_redeployment_recovers_only_recorded_access_and_keeps_construction_open(self):
+        access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.record()["status"], "new")
+        access.run(self.ctx, "open", requested=("sql", "audit-blob"), execute=True)
+        access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.record()["status"], "closed")
+        self.assertTrue(self.record()["sqlUsed"])
+        self.assertFalse(self.permits or self.events)
+        access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.arm.changes, ["Enabled", "PUT", "DELETE", "Disabled"])
+        access.run(self.ctx, "open", requested=("sql",), execute=True)
+        self.assertEqual(self.record()["status"], "open")
+        self.assertEqual(self.arm.changes[-2:], ["Enabled", "PUT"])
+
+    def test_redeployment_rejects_an_unrecorded_rule_before_any_change(self):
+        access.run(self.ctx, "open", requested=("sql", "audit-blob"), execute=True)
+        self.arm.rules.append({"id": self.arm.id + "/firewallRules/foreign", "properties": {}})
+        with self.assertRaisesRegex(ValueError, "Unexpected SQL firewall rules"):
+            access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.arm.changes, ["Enabled", "PUT"])
+        self.assertIn("audit-blob", self.permits)
+        self.assertEqual(self.record()["status"], "open")
+
+    def test_redeployment_resumes_after_lost_close_receipt_but_never_finalizes(self):
+        access.run(self.ctx, "open", requested=("sql",), execute=True)
+        with patch.object(access, "_save", side_effect=OSError), self.assertRaises(OSError):
+            access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.record()["status"], "open")
+        access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.record()["status"], "closed")
+        self.assertEqual(self.arm.changes, ["Enabled", "PUT", "DELETE", "Disabled"])
+        for stage in ("opening", "finalizing"):
+            access._save(self.ctx, stage)
+            with self.assertRaises(access.AccessError):
+                access.close_for_redeployment(self.ctx)
+        access._save(self.ctx, "finalized")
+        access.close_for_redeployment(self.ctx)
+        self.assertEqual(self.record()["status"], "finalized")
+        self.assertFalse(self.events)
+
     def test_unverified_storage_does_not_prevent_recovery_and_keeps_the_record(self):
         access.run(self.ctx, "open", requested=("sql", "audit-blob"), execute=True)
         record = self.record()
