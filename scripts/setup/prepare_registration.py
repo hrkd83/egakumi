@@ -23,7 +23,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import stat
 import tempfile
 
 
@@ -33,6 +32,7 @@ from deployment.helpers.apim_naming import apim_instance_id, apim_name
 from deployment.helpers.paths import (
     ENVIRONMENT_NAME_MAX_LENGTH, PRODUCT_NAME_MAX_LENGTH, RESOURCE_NAME_COMPONENT, LocalPaths, private_output,
 )
+from deployment.helpers.private_permissions import check_private_permissions
 
 
 def load_registration_configuration(path: Path | str, repository: Path | None = None) -> dict:
@@ -49,11 +49,9 @@ def load_registration_configuration(path: Path | str, repository: Path | None = 
         raise ValueError("Use .local/<environment>/params.local.json for registration preparation")
     paths = LocalPaths(root, relative.parts[1])
     paths.checked(target)
-    if not target.is_file() or (os.name != "nt" and stat.S_IMODE(target.stat().st_mode) != 0o600):
-        raise ValueError("Registration parameters require a regular owner-only file (chmod 600)")
-    for directory in (paths.root, root / ".local"):
-        if os.name != "nt" and stat.S_IMODE(directory.stat().st_mode) != 0o700:
-            raise ValueError("Registration parameter directories require owner-only permissions (chmod 700)")
+    for directory in (root / ".local", paths.root):
+        check_private_permissions(directory, directory=True)
+    check_private_permissions(target)
     try:
         document = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):

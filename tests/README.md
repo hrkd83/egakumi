@@ -1,8 +1,11 @@
 # 基盤テスト
 
-リポジトリルートで実行します。新規構築、同じ資材での再試行、構築後の更新・撤去を合成データで検査します。環境への反映と実接続の確認は、対象環境の受入手順で行います。 [依存関係と実行手順](../DEVELOPMENT.md#テストの実行方法) · [環境の受入確認](../docs/setup/17-verify-deployment.md)
+リポジトリルートで実行します。新規構築、同じ資材での再試行、構築後の更新・撤去を合成データで検査します。環境への反映と実接続の確認は、対象環境の受入手順で行います。 [依存関係と実行手順](../DEVELOPMENT.md#テストの実行方法) · [環境の受入確認](../docs/setup/18-verify-deployment.md)
+
+以下は仮想環境を有効にした状態で実行します。[試験用の依存一覧](requirements.txt)には、設定ファイルの検証に使う `jsonschema` も含まれます。
 
 ```sh
+python -m pip install -r tests/requirements.txt
 python -B -m unittest discover -s tests -t . -v
 python -B -m unittest discover -s tests/gateway/publication -t . -v
 python -B -m unittest tests.network.test_ingress_bootstrap -v

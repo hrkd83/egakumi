@@ -1,6 +1,6 @@
 # 16. Portalを個別配備する
 
-前：[15. Gatewayの個別配備](15-deploy-gateway.md) · [README](../../README.md) · 次：[17. 初回構築の受入確認](17-verify-deployment.md)
+前：[15. Gatewayの個別配備](15-deploy-gateway.md) · [README](../../README.md) · 次：[17. 監視ダッシュボードの個別配備](17-deploy-dashboard.md)
 
 基盤に作成済みのContainer AppをPortal本体へ更新し、公開URLでヘルスを確認します。
 
@@ -63,4 +63,4 @@ GitHub Actionsの例では、同じ `deploy_portal.py` で読み取り計画を�
 
 [第15章で Responses WebSocket を開通した場合](15-deploy-gateway.md#pii-relay)は、実経路の受入を終えてから [Responses の一覧を同期](15-deploy-gateway.md#responses-catalog)します。初回構築では、この章で Portal 本体が稼働してから Broker と Portal の一覧をそろえます。受入が保留中の場合は WebSocket の案内を保留します。
 
-初期構築では、続けて[第17章の冒頭で一時許可を終了](17-verify-deployment.md#finalize-construction)します。ここで中断する場合も[第05章の `close`](05-build-infra.md#construction-access)で一時許可を回収します。
+初期構築では、続けて[第17章で監視ダッシュボードを配備](17-deploy-dashboard.md)します。SQLなど構築用の一時許可が不要になったら[第05章の `close`](05-build-infra.md#construction-access)で回収します。中断する場合も必ず回収してください。初回の記録保管と構築終了の手続きは[第18章](18-verify-deployment.md#finalize-construction)で行います。

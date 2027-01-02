@@ -27,7 +27,7 @@
 | `network.subnetPrefixes.acme` | VNet内IPv4 CIDR | 証明書Job専用ACA |
 | `network.subnetPrefixes.inspection` | 任意。VNet内IPv4 CIDR、/27以上 | Firewall CA専用ACA。省略時はVNetの空き範囲から/27を自動割り当て |
 | `network.subnetPrefixes.relay` | VNet内IPv4 CIDR、/26以上 | 本文監査中継専用ACA |
-| `network.subnetPrefixes.pii` | 標準構成で必須。VNet 内の未使用の IPv4 CIDR、`/26` 固定 | 入力マスキング対象の操作を公開する前に、PII 専用の内部 ACA 環境を用意する |
+| `network.subnetPrefixes.pii` | 全環境で必須。VNet 内の未使用の IPv4 CIDR、`/26` 固定 | 第05章で PII 専用中継の内部 ACA 環境を用意する |
 | `network.subnetPrefixes.index` | VNet内IPv4 CIDR、/27以上 | 監査索引Job専用ACA |
 | `network.subnetPrefixes.build` | VNet内IPv4 CIDR、/27以上 | 短命LinuxビルドVM。省略時は空き範囲から割当 |
 | `network.firewallRootRotationEnabled` | 既定は `false` | FirewallルートCAの自動更新。初回発行と中間CAの定期更新は継続 |
@@ -59,13 +59,13 @@
 
 ## 構築時に一時許可する送信元
 
-[第04章の入力例](../../setup/04-params.md#construction-sources)のとおり、`params.local.json` の `constructionAccess.sourceIps` にSQLとHTTPSの送信元をまとめて指定できます。第05章では選択したサービスだけにこの一覧を適用し、第17章では維持管理資料の保存先に同じ一覧を適用します。指定範囲に自動検出したIPを追加しません。`constructionAccess` を省略すると、SQLとHTTPSで別々にAzureが観測した送信元を使います。
+[第04章の入力例](../../setup/04-params.md#construction-sources)のとおり、`params.local.json` の `constructionAccess.sourceIps` にSQLとHTTPSの送信元をまとめて指定できます。第05章では選択したサービスだけにこの一覧を適用し、第18章では維持管理資料の保存先に同じ一覧を適用します。指定範囲に自動検出したIPを追加しません。`constructionAccess` を省略すると、SQLとHTTPSで別々にAzureが観測した送信元を使います。
 
 - `sourceIps` は文字列の配列です。公開IPv4アドレスとIPv4 CIDRを混在させて1〜100件まで指定できます。空配列やIPv6、私用・予約・文書用アドレスは指定できません。
 - CIDRにはネットワークの先頭アドレスとプレフィックス長を指定します。`/31` と `/32` も使用できます。範囲の途中のアドレスをネットワークの先頭に自動補正することはありません。
 - FoundryとStorageでは `/31` を単体IPの2規則に展開します。Foundryを選択したときは、[展開後の規則数](../../operations/construction-access.md#source-ips)も100件以内に収めます。
 - 重複や範囲の重なりは認めません。単体アドレスとそのアドレスを含むCIDRも重複です。SQLとHTTPSが同じ出口を使う場合は、共通の範囲を1回だけ指定します。
-- 設定は[構築用の一時アクセス](../../operations/construction-access.md)で使います。基盤や個別配備のBicepパラメーターには含めません。第17章に保管する保護済みの `params.local.json` には入力が残ります。運用時にこのファイルを復元しても一時許可は再開しません。
+- 設定は[構築用の一時アクセス](../../operations/construction-access.md)で使います。基盤や個別配備のBicepパラメーターには含めません。第18章に保管する保護済みの `params.local.json` には入力が残ります。運用時にこのファイルを復元しても一時許可は再開しません。
 
 <a id="notification-addresses"></a>
 
@@ -144,13 +144,13 @@ Broker SQLは固定のGeneral Purpose standard-series（Gen5）と `vCores` か�
 | Firewall CA | `cae-<stem>-firewall-ca` | `FirewallCaJobSubnet` |
 | 本文監査中継 | `cae-<stem>-audit` | `AuditRelaySubnet` |
 | 監査索引Job | `cae-<stem>-audit-index` | `AuditIndexSubnet` |
-| PII専用中継（`pii` 指定時） | `cae-<stem>-pii` | `PiiMaskingSubnet` |
+| PII専用中継 | `cae-<stem>-pii` | `PiiMaskingSubnet` |
 
 監査ログは既存の監視リソースへ集約します。 [基盤の構成](../../../infra/main.bicep)
 
 3つ目はFirewall・APIM・管理VM・Bastionで使います。4つ目はPortal・Broker・公開TLS発行・監査索引・本文監査中継を配置します。5つ目はFirewallのTLS検査用CA、Linuxビルド、PII専用中継に使います。予備区画を含むVNetのアドレス空間をピアリング先と照合します。 [VNetピアリング](https://learn.microsoft.com/azure/virtual-network/virtual-network-peering-overview) · [Azure Bastion](https://learn.microsoft.com/azure/bastion/configuration-settings)
 
-Responses、Chat Completions、対象の画像生成を公開する場合は、PII 専用中継用に未使用の `/26` を指定します。Responses WebSocket も使う場合は、初回の `azd up` で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。
+HTTP/SSE だけを使う場合も、PII 専用中継用に未使用の `/26` を指定します。Responses WebSocket も使う場合は、初回の `azd up` で `gateway.responsesWebSocketEnabled=true` にして監査中継の転送を準備します。
 
 新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、専用 ACA、APIM の REST 接続を順に準備してから Gateway を初回配備します。WebSocket は REST の動作を確認してから開通します。[設計と受入条件](../architecture/responses-websocket-and-pii.md)
 
@@ -205,7 +205,7 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `vm-<stem>-management` | Windows管理VM | `rg-<stem>-maint` |
 | `st<compact>ops` | 維持管理資料専用Storage。Standard_LRS、Blobバージョン管理、Blobとコンテナーの30日間の論理削除、操作ログの転送を有効化 | `rg-<stem>-maint` |
 | `maintenance` | 維持管理資料を保管する非公開Blobコンテナー。担当者本人への権限は別途付与 | `rg-<stem>-maint` |
-| `construction-complete` | 第17章で構築完了を記録する専用コンテナー。第5章の再配備で内容を更新しない | `rg-<stem>-maint` |
+| `construction-complete` | 第18章で構築完了を記録する専用コンテナー。第5章の再配備で内容を更新しない | `rg-<stem>-maint` |
 | `nic-<stem>-management` | Windows管理VMのNIC | `rg-<stem>-maint` |
 | `osdisk-<stem>-management` | Windows管理VMのOSディスク | `rg-<stem>-maint` |
 | `AADLoginForWindows` | Windows管理VMのEntraログイン拡張 | `rg-<stem>-maint` |
@@ -356,8 +356,8 @@ Bicepと配備・運用スクリプトで作るリソースに共通の設計仕
 | `id-<stem>-audit-capture` | Event Hubs Capture用マネージドID | `rg-<stem>-id` |
 | `log-<stem>` | Log Analyticsワークスペース | `rg-<stem>-monitor` |
 | `appi-<stem>` | Application Insights | `rg-<stem>-monitor` |
-| `dash-<stem>-health` | [リソース健康診断](../../operations/azure-monitor.md#daily-health)。Azure Monitor 組み込みの `Microsoft.Dashboard/dashboards` に推奨略称の記載がないため、ここでは `dash` を採用。定義は子リソース `dashboardDefinitions/default` | `rg-<stem>-monitor` |
-| 表示名 `日次点検 - <stem>` | [Azure Monitor 共有ブック](../../operations/azure-monitor.md#daily-health)。`Microsoft.Insights/workbooks` のリソース名は GUID 形式のため、配置先グループの ID と `daily-health` から固定生成 | `rg-<stem>-monitor` |
+| `dash-<stem>-health` | [リソース健康診断](../../operations/azure-monitor.md#daily-health)。Azure Monitor 組み込みの `Microsoft.Dashboard/dashboards` に推奨略称の記載がないため、ここでは `dash` を採用。第05章で親を用意し、[第17章](../../setup/17-deploy-dashboard.md)で子リソース `dashboardDefinitions/default` に画面定義を配備 | `rg-<stem>-monitor` |
+| 表示名 `日次点検 - <stem>` | [Azure Monitor 共有ブック](../../operations/azure-monitor.md#共有ブックで調査する)。`Microsoft.Insights/workbooks` のリソース名は GUID 形式のため、配置先グループの ID と `daily-health` から固定生成 | `rg-<stem>-monitor` |
 | `dcr-<stem>-windows` | Windowsイベントと性能値のデータ収集ルール | `rg-<stem>-monitor` |
 | `dcr-<stem>-workspace` | Log Analyticsの取り込み時変換ルール | `rg-<stem>-monitor` |
 | `ag-<stem>-ops` | Azure Monitorの運用担当者向けメール通知用アクショングループ | `rg-<stem>-monitor` |

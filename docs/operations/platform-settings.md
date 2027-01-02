@@ -13,6 +13,7 @@
 | 5 NSGの通信範囲・優先度 | 対象の規則に限定した操作を決める | [共通採番と規則の用途](network-security-groups.md)、params、基盤の配備記録 |
 | APIバックエンド追加に伴う外向き許可 | Gateway個別配備（G） | API定義、対象Firewall規則、APIM実設定 |
 | 通知先・監視条件 | `scripts/operations/monitoring.py` | params・対応Bicep、実通知設定・条件・ログ |
+| 監視ダッシュボード | [第17章の個別配備](../setup/17-deploy-dashboard.md) | 参照先、SKU とスケール設定、[日次点検の表示](azure-monitor.md#daily-health) |
 | AppGW・Container Appの容量 | 対象資源の構成／スケール画面 | 対応config／Bicep、実設定・revision・稼働状態 |
 
 実ID、宛先、本文、実測結果、設定の保存物は保護した環境別領域へ置く。
@@ -208,6 +209,8 @@ WAF／API／Portalの代表要求を共用し、ログ生成のために大量�
    Brokerの設定反映にGを使う場合は、容量以外の工程も含む計画を確認する。
 5. 戻す場合は同じ正本と入口で容量だけを旧値へ戻し、正本・実設定・revision・正常要求を
    再確認する。古い資源JSON全体をPUTして他の保守内容を巻き戻さない。
+
+変更または切戻しの後は、[第17章](../setup/17-deploy-dashboard.md)の計画で表示基準を確認する。差分があれば反映し、ダッシュボードの上下限と実際の設定を照合する。
 
 AppGWのautoscaleとContainer Appのrevision変更は、
 [AppGWのスケーリング](https://learn.microsoft.com/en-us/azure/application-gateway/application-gateway-autoscaling-zone-redundant)、

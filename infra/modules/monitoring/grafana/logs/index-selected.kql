@@ -1,0 +1,8 @@
+ContainerAppConsoleLogs
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{auditEnv}"
+| where ContainerName =~ "indexer" and (JobName =~ "@{indexJob}" or JobName startswith "@{indexJob}-")
+| extend Lag = tolong(parse_json(Log).primaryLagSeconds)
+| where isnotnull(Lag)
+| summarize arg_max(TimeGenerated,Lag)
+| where isnotnull(TimeGenerated)
+| project TimeGenerated, ['索引遅延']=todouble(Lag)/60.0, ['記録の経過']= ($__timeTo()-TimeGenerated)/1m

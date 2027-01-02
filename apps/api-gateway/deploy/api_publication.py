@@ -152,7 +152,7 @@ def _verify_operation_model_account(api, operation, account, models_by_account):
 
 
 def _pii_relay_host(config, outputs, definitions):
-    """専用中継の対象は固定する。任意の API や別の下流へ内部鍵を付けない。"""
+    """中継先は必ず照合し、内部鍵を使う操作は明示した対象だけに制限する。"""
     # Foundry の配備状況で絞り込まれた操作だけを照合する。None は中継しない既知の操作。
     expected = {
         "openai-inference-v1": {"responses-create": "responses", "chat-completions": "chat", "codex-models": None},
@@ -160,7 +160,6 @@ def _pii_relay_host(config, outputs, definitions):
         "blackforest-images-v1": {"flux2-flex-generate": "prompt", "flux2-pro-generate": "prompt",
                                   "flux2-flex-edit": None, "flux2-pro-edit": None},
     }
-    active = False
     for api in definitions:
         profiles = expected.get(api["name"], {})
         selected = False
@@ -178,23 +177,20 @@ def _pii_relay_host(config, outputs, definitions):
         if selected and (api["apiType"] != "http" or "credentialConnection" in api
                          or any("backendOverride" in op for op in api["operations"])):
             raise ValueError("Unexpected PII relay operation or backend")
-        active |= selected
-    if not active:
-        return ""
     platform = outputs.get("piiPlatform") or {}
     name = "ca-" + config["resourceStem"] + "-pii"
     domain = platform.get("defaultDomain")
     if (not isinstance(domain, str) or not re.fullmatch(r"(?:[a-z0-9-]{1,63}\.)+azurecontainerapps\.io", domain)
             or platform.get("appName") != name or platform.get("backendHost") != name + "." + domain):
-        raise ValueError("A verified PII relay is required to publish masked operations")
+        raise ValueError("A verified PII relay is required before Gateway publication")
     return platform["backendHost"]
 
 
 def verify_pii_dependencies(config, plan, transport):
-    """対象 API の配備前に、アプリ、内部 TLS 経路、専用鍵の参照を照合する。"""
+    """Gateway 配備前に、アプリ、内部 TLS 経路、専用鍵の参照を照合する。"""
     host = plan["parameters"].get("piiRelayHost", {}).get("value")
     if not host:
-        return
+        raise ValueError("The Gateway publication plan must identify the PII relay")
     from deployment.helpers.pii_platform import verify_pii_platform
     from deployment.helpers.pii_routing import verify_routing
 
@@ -207,8 +203,6 @@ def verify_pii_dependencies(config, plan, transport):
 def _pii_image_preflight(plan, source, transport, *, reconcile, on_plan):
     """親 API の切替後に、既存の画像生成操作が中継用 URI を上書きするのを防ぐ。"""
     params = plan["parameters"]
-    if not params.get("piiRelayHost", {}).get("value"):
-        return on_plan
     # _pii_relay_host で検証済みのうち、固定 URI を持つ画像生成だけが先行更新を要する。
     operations = {f"/apis/{api['name']}/operations/{op['name']}"
                   for api in params["apiDefinitions"]["value"] for op in api.get("operations", [])
@@ -323,9 +317,8 @@ def prepare_plan(config: dict, state: dict, *, resume=False) -> dict:
         "credentialLogin": credential_login.settings(config) or {},
         "l7IngressSecretIdentifier": vault_base + ingress.SECRET_NAME,
         "realtimeTicketSecretIdentifier": vault_base + ingress.TICKET_NAME if ticket_on else ""}
-    relay_host = _pii_relay_host(config, outputs, resolved)
-    if relay_host:
-        params["piiRelayHost"] = relay_host
+    # 照合用のホスト名を渡す。ポリシーは各操作の piiMasking だけで経路を選ぶ。
+    params["piiRelayHost"] = _pii_relay_host(config, outputs, resolved)
     if entra["enabled"]:
         params["entraAuthentication"] = entra
         obo_configured = entra_app_separation_enabled(config)

@@ -153,13 +153,17 @@ class ProtocolGraphTests(unittest.TestCase):
 
 
 def fresh_fixture():
-    plan = {"apimId": APIM, "publishedApiIds": [APIM + "/apis/new-api"], "parameters": {
+    from tests.gateway.publication.test_publish_apis import add_pii_connections, pii_platform
+
+    plan = {"apimId": APIM, "resourceStem": "fixture", "publishedApiIds": [APIM + "/apis/new-api"], "parameters": {
         "apiDefinitions": {"value": [{"name": "new-api"}]},
+        "piiRelayHost": {"value": pii_platform("fixture")["backendHost"]},
         "names": {"value": {"apimVault": "kv-fixture-api"}}, "l7IngressSecretIdentifier": {"value": ""}}}
     _, transport = fixture()
     transport.inventory = {GLOBAL: response(GLOBAL, {"value": '<policies><inbound /><backend /><outbound /><on-error /></policies>'})}
     for kind in ("apis", "policyFragments", "backends", "products", "namedValues", "subscriptions", "loggers", "diagnostics"):
         transport.inventory[APIM + "/" + kind] = response(APIM + "/" + kind, value=[])
+    add_pii_connections(transport.inventory, plan)
     return plan, transport
 
 

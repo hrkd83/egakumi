@@ -1,14 +1,14 @@
-# 17. 初回構築の受入を確認する
+# 18. 初回構築の受入を確認する
 
-前：[16. Portalを配備](16-deploy-portal.md) · [README](../../README.md)
+前：[17. 監視ダッシュボードの個別配備](17-deploy-dashboard.md) · [README](../../README.md)
 
-[基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
+[基盤構築](05-build-infra.md)、[構築結果の確認](06-verify-infra.md)、[4アプリのフェデレーション資格情報の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)、[Foundryモデルの個別配備](14-deploy-foundry.md)、[Gateway配備](15-deploy-gateway.md)、[Portal配備](16-deploy-portal.md)、[監視ダッシュボードの個別配備](17-deploy-dashboard.md)が完了した独立VNet環境を対象にします。配備結果と実際のAPI・認証・運用の確認結果を記録します。
 
 <a id="finalize-construction"></a>
 
 ## 構築記録を保管する
 
-**長時間の受入試験に入る前に、ローカルPCで構築記録を保管して一時許可を終了します。** GatewayとPortalの配備、SQL移行と一時権限の回収が終わったことを確認します。まだ配備のやり直しが必要な場合は[第05章の `close`](05-build-infra.md#construction-access)で一旦閉じます。
+**長時間の受入試験に入る前に、ローカルPCで構築記録を保管して一時許可を終了します。** PII 専用中継、Gateway、Portal の配備、SQL 移行と一時権限の回収が終わったことを確認します。まだ配備のやり直しが必要な場合は[第05章の `close`](05-build-infra.md#construction-access)で一旦閉じます。
 
 ### 保管対象と本人の権限を確認する
 
@@ -16,13 +16,15 @@
 
 | 対象 | 保管方法 |
 | --- | --- |
-| `params.local.json` と対象の `state/` | [維持管理資料の世代管理](../operations/maintenance-records.md)に従い、`constructionAccess` の指定を含む入力の原本と、基盤・Foundry・Gateway・対象操作のPII専用中継・Portalの配備、ビルド、鍵の版など必要な記録を1世代として保管します。 |
+| `params.local.json` と対象の `state/` | [維持管理資料の世代管理](../operations/maintenance-records.md)に従い、`constructionAccess` の指定を含む入力の原本と、基盤・Foundry・PII 専用中継・Gateway・Portal の配備、ビルド、鍵の版など必要な記録を1世代として保管します。 |
 | `secrets/`、`evidence/`、個別の詳細記録 | 復旧・撤去に必要なものを選び、秘密入力は承認された秘密保管先へ、証跡は閲覧権限と保存期間を定めた別の保護領域へ保管します。 |
 | `generated/`、ロック、`.azure/`、認証キャッシュ | 維持管理資料に含めません。`.local/` 全体の同期・転送も行いません。 |
 
+全環境で [第15章の PII 専用中継](15-deploy-gateway.md#pii-relay)の `state/pii-app-deployment.json` と `state/pii-rest-deployment.json` がそろい、両方が `targetVerified: true` であることを確認します。Responses WebSocket を有効にした場合は `state/pii-websocket-deployment.json` も同様に確認します。
+
 ### 作業PCで保存して一時許可を終了する
 
-作業PCのリポジトリ直下で `finalize` の計画を確認してから反映します。SQLにPrivate Endpointで接続した場合も実行します。[専用Blobの標準ホスト名](05-build-infra.md#maintenance-access)が公開IPに解決されることを確認してください。管理VM専用のPrivate Endpointへ常に解決される社内DNS環境では、この手順を実行できません。
+作業PCのリポジトリ直下で `finalize` の計画を確認してから反映します。SQLにPrivate Endpointで接続した場合や、既に `close` で一時許可を回収した場合も実行します。[専用Blobの標準ホスト名](05-build-infra.md#maintenance-access)が公開IPに解決されることを確認してください。管理VM専用のPrivate Endpointへ常に解決される社内DNS環境では、この手順を実行できません。
 
 `finalize` が専用Blobに一時許可する送信元は、[第04章の共通の送信元一覧](04-params.md#construction-sources)で決まります。
 
@@ -43,7 +45,7 @@ POSIXでは `python` を `python3`、`$env:DEPLOY_PARAMS_FILE` を `$DEPLOY_PARA
 
 **事前確認での停止を含め、中断・失敗した場合**は、同じ作業PCで `status` の各対象を確認します。終了コードが `0` でも許可が開いている場合があります。許可が残っていれば[回収手順](../operations/construction-access.md#長時間の中断通信断と回収)の `close --execute` を実行し、再度 `status` で閉鎖を確認します。保存と回収の状況を照合し、原因を解消してから `finalize` を再実行します。
 
-次を照合し、結果を `.local/<environment>/evidence/17/` に記録します。
+次を照合し、結果を `.local/<environment>/evidence/18/` に記録します。
 
 1. SQL、維持管理資料のストレージ、対象のFoundryのパブリックネットワークアクセスが無効で、構築用の許可規則が残っていないこと。監査Blobは構築用のIP許可を外し、Azure Monitorの転送に必要な例外と既定の拒否を維持します。Azureの終了印があり、作業PCの `state/construction-access.json` が `status: finalized` であることを確認します。
 2. 一時許可を使った場合は、同じ作業PC・本人・公開経路からの新規接続がネットワーク設定により拒否されること。SQLを一時許可した場合は次のコマンドで両DBへの拒否を確認します。認証切れやツールのエラーは通信経路を閉じた証明になりません。
@@ -109,9 +111,9 @@ HTTPからHTTPSへのリダイレクトとHTTPSの正常応答を確認します
 
 ### 入力マスキング
 
-公開可能な合成テキストを使い、選択した通信経路で結果を確認します。
+全環境で公開可能な合成テキストを使い、Responses の HTTP/SSE 経路で結果を確認します。実際に公開した Chat Completions と対象の画像生成も照合します。配備記録の `targetVerified` はリソースの照合結果です。実通信の結果は別途記録します。
 
-- **PII 専用中継**では、[第15章の配備結果](15-deploy-gateway.md#pii-relay)と専用アプリのリビジョン、APIM の転送先を照合します。`X-PII-Masking: true` で送った履歴に短い断片を一つ追記し、[検査記録の集計](../../apps/pii-relay/README.md#pii-の検査記録)で新規検査が追加分に限られること、両方の入力にマスクが適用されることを確認します。新しいプロセスで同じ履歴を送った場合は Cosmos DB の記録の再利用も確認します。
+- **PII 専用中継**では、専用アプリが `Running` で最新リビジョンが `Ready` であることを確認し、APIM の転送先を照合します。`X-PII-Masking: true` で送った履歴に短い断片を一つ追記し、[検査記録の集計](../../apps/pii-relay/README.md#pii-の検査記録)で新規検査が追加分に限られること、両方の入力にマスクが適用されることを確認します。新しいプロセスで同じ履歴を送った場合は Cosmos DB の記録の再利用も確認します。
 - **マスキングを省略する要求**では、対象操作に `X-PII-Masking: false` を指定しても専用中継を通り、検査だけを省略することを確認します。Responses はどちらの設定でも[同じ画像保持条件](../reference/gateway/apim-policy-catalog.md#responsesの入力画像)を適用します。
 - **Responses WebSocket** を使う場合は、同じ条件の REST とマスキングの結果が一致することを確認します。HTTP 101、同一接続での差分送信、切断後の旧 ID を使わない文脈再送と再検査、接続と推論ごとの本文監査を照合します。[カタログ同期](15-deploy-gateway.md#responses-catalog)の結果と実際に使われた通信方式も確認します。音声 WebSocket の本文は監査対象外です。
 
@@ -155,9 +157,10 @@ Coldで90日未満のうちにArchiveへ移行する場合や、Archiveで180日
 
 ## 監視・保守の受入
 
+- [第17章の表示確認](17-deploy-dashboard.md#verify-dashboard)を運用担当者の権限で行います。実接続の試験時間を選び、全体概要、個別のグラフ、Azure Monitor の元の指標を同じ対象・集計方法で照合します。未取得の指標は理由と再確認の要否を記録します。
 - 証明書専用ACA Jobの初回発行と定期更新設定、DNS用UAMIの関連付け・DNS側RBACを確認します。 [証明書用Job](../operations/certificate-jobs.md)
 - [第07章の通知先](07-notification-recipients.md)と[第08章の受信結果](08-notification-test.md)を照合します。`params.local.json` の宛先とアクショングループの受信者、各監視規則の通知先、有効状態を再確認します。
-- 受信保留や一部の宛先への不達があれば、監視の受入は未完了です。[監視の受入試験](../testing/notification-alerts.md)で規則の評価、発報と復旧、受信を分けて確認し、結果と未確認事項を `.local/<environment>/evidence/17/` に記録します。
+- 受信保留や一部の宛先への不達があれば、監視の受入は未完了です。[監視の受入試験](../testing/notification-alerts.md)で規則の評価、発報と復旧、受信を分けて確認し、結果と未確認事項を `.local/<environment>/evidence/18/` に記録します。
 
 ## 構築後の運用へ進む
 

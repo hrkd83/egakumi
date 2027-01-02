@@ -108,11 +108,13 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
         ]
         for path in self.generated_credentials:
             lifecycle.protected_json(path, {"value": "SYNTHETIC_PRIVATE_INPUT"})
-        # Five owned RGs, five recorded service tombstones, and both inspection CA Vaults are absent.
-        return ScriptedTransport([{"statusCode": 404, "body": None, "headers": {}} for _ in range(12)])
+        # Five owned RGs, all recorded service tombstones, and both inspection CA vaults are absent.
+        expected_reads = 5 + len(self.state["serviceResourceIds"]) + 2
+        return ScriptedTransport([{"statusCode": 404, "body": None, "headers": {}} for _ in range(expected_reads)])
 
     def run_successful_postdown(self, *, credential_manager):
         transport = self.prepare_postdown(credential_manager=credential_manager)
+        expected_reads = len(transport.responses)
         receipt_path = self.paths.state / "cleanup-postdown.json"
         stdout = io.StringIO()
         warning_observed = []
@@ -148,11 +150,13 @@ class CredentialCleanupCliTests(LifecycleFixture, unittest.TestCase):
             self.assertEqual(stat.S_IMODE(receipt_path.stat().st_mode), 0o600)
         self.assertFalse(self.paths.parameters.exists())
         self.assertTrue(all(not path.exists() for path in self.generated_credentials))
-        self.assertEqual(len(transport.calls), 12)
+        self.assertEqual(len(transport.calls), expected_reads)
+        self.assertEqual(len(receipt["result"]["resourceGroups"]), 5)
         stem = self.config["resourceStem"]
         for name in (cleanup.root_ca_vault_name(stem), cleanup.intermediate_ca_vault_name(stem)):
             self.assertEqual(sum(f"/deletedVaults/{name}?" in call["path"] for call in transport.calls), 1)
         services = {item["kind"]: item for item in receipt["result"]["softDeletedServices"]}
+        self.assertEqual(services.keys(), self.state["serviceResourceIds"].keys())
         for kind, name in (("certificateVault", f"kv-{stem}-tls"), ("apimVault", f"kv-{stem}-api")):
             with self.subTest(kind=kind):
                 self.assertTrue(services[kind]["resourceId"].endswith(f"/deletedVaults/{name}"))

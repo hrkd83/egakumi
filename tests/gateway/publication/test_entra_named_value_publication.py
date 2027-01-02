@@ -28,6 +28,7 @@ def configured():
     base.setUp()
     base.config["tenantId"] = "33333333-3333-4333-8333-333333333333"
     base.state["tenantId"] = base.config["tenantId"]
+    base.inventory[base.pii_identity_id]["body"]["properties"]["tenantId"] = base.config["tenantId"]
     base.config["gateway"]["authentication"]["entra"] = {
         "audience": "44444444-4444-4444-8444-444444444444", "requiredScope": "Gateway.Invoke",
         "userLimits": {"requestRate": {"calls": 25, "renewalPeriodSeconds": 60},

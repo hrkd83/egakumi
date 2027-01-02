@@ -102,7 +102,6 @@ module healthWorkbook '../monitoring/workbook/main.bicep' = {
     archiveIds: map(ingressMonitoringPlan.storage.collectorKeys, key => ingressMonitoringPlan.storage[key].id)
     audit: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
     wafEnabled: gatewayPlan.skuName == 'WAF_v2'
-    piiEnabled: ingressMonitoringPlan.health.piiAvailable
   }
 }
 
@@ -113,17 +112,6 @@ module healthDashboard '../monitoring/grafana/main.bicep' = {
     location: ingressMonitoringPlan.location
     tags: ingressMonitoringPlan.tags
     resourceStem: ingressMonitoringPlan.resourceStem
-    workspaceId: ingressMonitoringPlan.monitoring.workspaceId
-    gatewayId: gateway.outputs.applicationGateway.id
-    apimId: ingressMonitoringPlan.apimId
-    firewallId: ingressMonitoringPlan.firewallId
-    archives: map(ingressMonitoringPlan.storage.collectorKeys, key => {
-      role: startsWith(key, 'collectFoundry-') ? split(key, '-')[1] : key
-      id: ingressMonitoringPlan.storage[key].id
-      region: ingressMonitoringPlan.storage[key].location
-    })
-    audit: ingressMonitoringPlan.?payloadAuditMonitoring ?? {}
-    health: ingressMonitoringPlan.health
   }
 }
 

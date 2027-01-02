@@ -10,12 +10,12 @@ from contextlib import contextmanager
 
 from .apim_naming import INSTANCE_ID, apim_instance_id, apim_name, generate_apim_instance_id
 from .paths import LocalPaths, private_parent
+from .private_permissions import check_private_permissions, protect_new_path
 
 
 def _read(paths: LocalPaths, path: Path) -> dict:
     target = paths.checked(path)
-    if not target.is_file() or (os.name != "nt" and stat.S_IMODE(target.stat().st_mode) != 0o600):
-        raise ValueError("APIM preparation records require regular owner-only files")
+    check_private_permissions(target)
     try:
         value = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -30,6 +30,7 @@ def _write(paths: LocalPaths, path: Path, value: dict) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=".apim-", dir=target.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            protect_new_path(Path(temporary))
             json.dump(value, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
         os.replace(temporary, target)

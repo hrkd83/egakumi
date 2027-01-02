@@ -1,0 +1,1817 @@
+{
+  "path": [
+    {
+      "id": 1032,
+      "title": "ゲートウェイの通信経路 ｜ リソース別の稼働状況",
+      "type": "canvas",
+      "description": "",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "UnhealthyHostCount",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "異常ホスト"
+        },
+        {
+          "ref": "B",
+          "resource": "firewall",
+          "metric": "FirewallHealth",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "FW正常性"
+        },
+        {
+          "ref": "C",
+          "resource": "audit",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "監査台数"
+        },
+        {
+          "ref": "D",
+          "resource": "apim",
+          "metric": "Capacity",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "APIM容量"
+        },
+        {
+          "ref": "E",
+          "resource": "pii",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "PII台数"
+        },
+        {
+          "ref": "F",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIAvailabilityRate",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "言語可用性"
+        },
+        {
+          "ref": "G",
+          "resource": "portal",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal台数"
+        },
+        {
+          "ref": "H",
+          "resource": "portalDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal領域"
+        },
+        {
+          "ref": "I",
+          "resource": "hub",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "EHエラー"
+        },
+        {
+          "ref": "J",
+          "resource": "collectPlatform",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "監査可用性",
+          "blob": true
+        },
+        {"ref": "K", "log": "index-age"},
+        {
+          "ref": "L",
+          "resource": "broker",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker台数"
+        },
+        {
+          "ref": "M",
+          "resource": "brokerDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker領域"
+        },
+        {
+          "ref": "N",
+          "resource": "foundryLanguage",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "検査エラー"
+        },
+        {
+          "ref": "O",
+          "resource": "cosmos",
+          "metric": "ThrottledRequestPercentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "要求制限率"
+        },
+        {
+          "ref": "M1",
+          "resource": "gateway",
+          "metric": "HealthyHostCount",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "appgw_1"
+        },
+        {
+          "ref": "M2",
+          "resource": "gateway",
+          "metric": "CurrentConnections",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "appgw_2"
+        },
+        {
+          "ref": "M3",
+          "resource": "firewall",
+          "metric": "SNATPortUtilization",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "fw_1"
+        },
+        {
+          "ref": "M4",
+          "resource": "firewall",
+          "metric": "Throughput",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "fw_2"
+        },
+        {
+          "ref": "M5",
+          "resource": "audit",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "audit_1"
+        },
+        {
+          "ref": "M6",
+          "resource": "audit",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "audit_2"
+        },
+        {
+          "ref": "M7",
+          "resource": "apim",
+          "metric": "Requests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "apim_1"
+        },
+        {
+          "ref": "M8",
+          "resource": "apim",
+          "metric": "Duration",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "apim_2"
+        },
+        {
+          "ref": "M9",
+          "resource": "pii",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "pii_1"
+        },
+        {
+          "ref": "M10",
+          "resource": "pii",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "pii_2"
+        },
+        {
+          "ref": "M11",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "foundry_1",
+          "filters": [{"dimension": "StatusCode", "filters": ["429"], "operator": "eq"}]
+        },
+        {
+          "ref": "M12",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "foundry_2"
+        },
+        {
+          "ref": "M13",
+          "resource": "portal",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "portal_1"
+        },
+        {
+          "ref": "M14",
+          "resource": "portal",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "portal_2"
+        },
+        {
+          "ref": "M15",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "portalsql_0"
+        },
+        {
+          "ref": "M16",
+          "resource": "portalDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "portalsql_2"
+        },
+        {
+          "ref": "M17",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "hub_0"
+        },
+        {
+          "ref": "M18",
+          "resource": "hub",
+          "metric": "ThrottledRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "hub_1"
+        },
+        {
+          "ref": "M19",
+          "resource": "collectPlatform",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "blob_1"
+        },
+        {
+          "ref": "M20",
+          "resource": "collectPlatform",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "blob_2",
+          "blob": true
+        },
+        {
+          "ref": "M21",
+          "resource": "broker",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "broker_1"
+        },
+        {
+          "ref": "M22",
+          "resource": "broker",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "broker_2"
+        },
+        {
+          "ref": "M23",
+          "resource": "brokerDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "brokersql_0"
+        },
+        {
+          "ref": "M24",
+          "resource": "brokerDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "brokersql_2"
+        },
+        {
+          "ref": "M25",
+          "resource": "foundryLanguage",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "lang_0"
+        },
+        {
+          "ref": "M26",
+          "resource": "cosmos",
+          "metric": "DataUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "cosmos_1"
+        },
+        {
+          "ref": "M27",
+          "resource": "cosmos",
+          "metric": "IndexUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "cosmos_2"
+        },
+        {
+          "ref": "V1",
+          "resource": "vm",
+          "metric": "VmAvailabilityMetric",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "管理VM可用性"
+        },
+        {
+          "ref": "V2",
+          "resource": "vm",
+          "metric": "Percentage CPU",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "管理VMCPU"
+        },
+        {
+          "ref": "V3",
+          "resource": "vm",
+          "metric": "Available Memory Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "管理VM空きメモリ"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "reduce",
+          "kind": "Transformation",
+          "spec": {"options": {"includeTimeField": false, "mode": "reduceFields", "reducers": ["lastNotNull"]}}
+        },
+        {"group": "concatenate", "kind": "Transformation", "spec": {"options": {}}}
+      ]
+    }
+  ],
+  "focus": [
+    {
+      "id": 1016,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "UnhealthyHostCount",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "異常ホスト"
+        },
+        {
+          "ref": "B",
+          "resource": "gateway",
+          "metric": "HealthyHostCount",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "正常ホスト"
+        },
+        {
+          "ref": "C",
+          "resource": "gateway",
+          "metric": "CurrentConnections",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "同時接続"
+        }
+      ],
+      "style": "stat-1016",
+      "options": "stat-1016",
+      "focus": "gateway"
+    },
+    {
+      "id": 1017,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "FirewallHealth",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "正常性"
+        },
+        {
+          "ref": "B",
+          "resource": "firewall",
+          "metric": "SNATPortUtilization",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "SNAT ポート"
+        },
+        {
+          "ref": "C",
+          "resource": "firewall",
+          "metric": "Throughput",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "転送速度"
+        }
+      ],
+      "style": "stat-1017",
+      "options": "stat-1016",
+      "focus": "firewall"
+    },
+    {
+      "id": 1018,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "audit",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "稼働レプリカ"
+        },
+        {
+          "ref": "B",
+          "resource": "audit",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "C",
+          "resource": "audit",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-1018",
+      "options": "stat-1016",
+      "focus": "audit"
+    },
+    {
+      "id": 1019,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "apim",
+          "metric": "Capacity",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "容量使用率"
+        },
+        {"ref": "B", "resource": "apim", "metric": "Requests", "aggregation": "Total", "grain": "PT1M", "alias": "要求数"},
+        {
+          "ref": "C",
+          "resource": "apim",
+          "metric": "Duration",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "処理時間"
+        }
+      ],
+      "style": "stat-1019",
+      "options": "stat-1016",
+      "focus": "apim"
+    },
+    {
+      "id": 1020,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "稼働レプリカ"
+        },
+        {
+          "ref": "B",
+          "resource": "pii",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "C",
+          "resource": "pii",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-1018",
+      "options": "stat-1016",
+      "focus": "pii"
+    },
+    {
+      "id": 1027,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "broker",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "稼働レプリカ"
+        },
+        {
+          "ref": "B",
+          "resource": "broker",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "C",
+          "resource": "broker",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-1018",
+      "options": "stat-1016",
+      "focus": "broker"
+    },
+    {
+      "id": 1021,
+      "title": "言語モデル",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIAvailabilityRate",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "言語の可用性"
+        },
+        {
+          "ref": "B",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "429",
+          "filters": [{"dimension": "StatusCode", "filters": ["429"], "operator": "eq"}]
+        },
+        {
+          "ref": "C",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "毎分の要求"
+        }
+      ],
+      "style": "stat-1021",
+      "options": "stat-1016",
+      "focus": "foundry"
+    },
+    {
+      "id": 1029,
+      "title": "Language",
+      "type": "stat",
+      "description": "言語用アカウントの OpenAI 以外の API の利用状況です。個別リクエストの PII 判定内容は含みません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "呼び出し・合計"
+        },
+        {
+          "ref": "B",
+          "resource": "foundryLanguage",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "サーバーエラー・合計"
+        }
+      ],
+      "style": "stat-1029",
+      "options": "stat-1029",
+      "focus": "foundry"
+    },
+    {
+      "id": 1024,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "保存待ち"
+        },
+        {
+          "ref": "B",
+          "resource": "hub",
+          "metric": "ThrottledRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "処理制限"
+        },
+        {
+          "ref": "C",
+          "resource": "hub",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "サーバーエラー"
+        }
+      ],
+      "style": "stat-1024",
+      "options": "stat-1016",
+      "focus": "hub"
+    },
+    {
+      "id": 1025,
+      "title": "基盤監査 Blob",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "可用性",
+          "blob": true
+        },
+        {
+          "ref": "B",
+          "resource": "collectPlatform",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "使用容量"
+        },
+        {
+          "ref": "C",
+          "resource": "collectPlatform",
+          "metric": "SuccessE2ELatency",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "応答時間",
+          "blob": true
+        }
+      ],
+      "style": "stat-1025",
+      "options": "stat-1016",
+      "focus": "storage"
+    },
+    {
+      "id": 1023,
+      "title": "Portal",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "領域使用率"
+        },
+        {
+          "ref": "C",
+          "resource": "portalDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "セッション"
+        }
+      ],
+      "style": "stat-1023",
+      "options": "stat-1016",
+      "focus": "sql"
+    },
+    {
+      "id": 1028,
+      "title": "Broker",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "brokerDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "領域使用率"
+        },
+        {
+          "ref": "C",
+          "resource": "brokerDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "セッション"
+        }
+      ],
+      "style": "stat-1023",
+      "options": "stat-1016",
+      "focus": "sql"
+    },
+    {
+      "id": 1030,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "ThrottledRequestPercentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "要求の制限率"
+        },
+        {
+          "ref": "B",
+          "resource": "cosmos",
+          "metric": "DataUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "データ容量"
+        },
+        {
+          "ref": "C",
+          "resource": "cosmos",
+          "metric": "IndexUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "索引容量"
+        }
+      ],
+      "style": "stat-1030",
+      "options": "stat-1016",
+      "focus": "cosmos"
+    },
+    {
+      "id": 1022,
+      "title": "直近の指標",
+      "type": "stat",
+      "description": "期間中に最後に得られた値です。件数は直近の集計区間の値です。最大値や期間合計は下の全リソースのサマリと個別タブで確認できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "稼働レプリカ"
+        },
+        {
+          "ref": "B",
+          "resource": "portal",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "C",
+          "resource": "portal",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-1018",
+      "options": "stat-1016",
+      "focus": "portal"
+    },
+    {
+      "id": 1033,
+      "title": "保管先別の負荷",
+      "type": "stat",
+      "description": "各保管先の処理上限に対する負荷です。直近の5分平均を比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "APIM"
+        },
+        {
+          "ref": "C",
+          "resource": "tlsVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "公開 TLS"
+        },
+        {
+          "ref": "D",
+          "resource": "rootVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "ルート CA"
+        },
+        {
+          "ref": "E",
+          "resource": "intermediateVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "中間 CA"
+        }
+      ],
+      "style": "stat-1005",
+      "options": "stat-1016",
+      "focus": "vaults"
+    },
+    {
+      "id": 1034,
+      "title": "直近の稼働状況",
+      "type": "stat",
+      "description": "Azure が 1 分ごとに記録する VM の可用性です。100% 未満なら計画停止や再起動の時刻とリソース正常性を確認します。選択期間の最終取得値です。収集が止まると停止前の値が残る場合があります。現在の電源状態は管理VMの画面で確認してください。 CPU と空きメモリは直近の1分平均、ディスクは直近の集計区間の最低空き率です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "VmAvailabilityMetric",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "可用性"
+        },
+        {
+          "ref": "B",
+          "resource": "vm",
+          "metric": "Percentage CPU",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "C",
+          "resource": "vm",
+          "metric": "Available Memory Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "空きメモリ"
+        },
+        {"log": "disk-min", "ref": "D"}
+      ],
+      "style": "stat-1034",
+      "options": "stat-1016",
+      "focus": "vm"
+    },
+    {
+      "id": 1035,
+      "title": "ログの取り込み時間",
+      "type": "stat",
+      "description": "Log Analytics に取り込まれるまでの直近5分平均です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "workspace",
+          "metric": "Ingestion Time",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "取り込み時間"
+        }
+      ],
+      "style": "stat-1009",
+      "options": "stat-1016",
+      "focus": "operations"
+    },
+    {
+      "id": 1026,
+      "title": "監査索引",
+      "type": "stat",
+      "description": "選択期間の最後の索引遅延と、最終記録から期間終了までの時間です。どちらかが30分以上、または欠測なら確認します。",
+      "queries": [{"ref": "A", "log": "index-selected"}],
+      "style": "stat-1026",
+      "options": "stat-1026",
+      "focus": "operations"
+    }
+  ],
+  "summary": [
+    {
+      "id": 981,
+      "title": "異常ホスト数・最大",
+      "type": "stat",
+      "description": "1分平均の最大値です。0 を超えたらバックエンドの正常性、プローブ、証明書を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "UnhealthyHostCount",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "異常ホスト"
+        }
+      ],
+      "style": "stat-981",
+      "options": "stat-981",
+      "tab": "gateway"
+    },
+    {
+      "id": 982,
+      "title": "正常性・最低",
+      "type": "stat",
+      "description": "1分平均の最低値です。100% 未満なら SNAT 使用率とリソース正常性を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "FirewallHealth",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "正常性"
+        }
+      ],
+      "style": "stat-982",
+      "options": "stat-982",
+      "tab": "firewall"
+    },
+    {
+      "id": 984,
+      "title": "稼働台数・直近",
+      "type": "stat",
+      "description": "選択期間の最後に取得した1分平均です。増減中は小数になります。欠測・古いデータに注意し、各中継のタブで設定と照合します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "audit",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ"
+        }
+      ],
+      "style": "stat-984",
+      "options": "stat-984",
+      "tab": "audit"
+    },
+    {
+      "id": 987,
+      "title": "使用率・最大",
+      "type": "stat",
+      "description": "割当量に対する期間最大です。80% から橙、95% から赤を表示します。瞬間的な上昇か、継続する負荷かは各中継のタブで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "audit",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "audit",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-987",
+      "options": "stat-987",
+      "tab": "audit"
+    },
+    {
+      "id": 983,
+      "title": "容量使用率・最大",
+      "type": "stat",
+      "description": "",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "apim",
+          "metric": "Capacity",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "使用率"
+        }
+      ],
+      "style": "stat-983",
+      "options": "stat-981",
+      "tab": "apim"
+    },
+    {
+      "id": 985,
+      "title": "稼働台数・直近",
+      "type": "stat",
+      "description": "選択期間の最後に取得した1分平均です。増減中は小数になります。欠測・古いデータに注意し、各中継のタブで設定と照合します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ"
+        }
+      ],
+      "style": "stat-984",
+      "options": "stat-984",
+      "tab": "pii"
+    },
+    {
+      "id": 988,
+      "title": "使用率・最大",
+      "type": "stat",
+      "description": "割当量に対する期間最大です。80% から橙、95% から赤を表示します。瞬間的な上昇か、継続する負荷かは各中継のタブで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "pii",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "pii",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-987",
+      "options": "stat-987",
+      "tab": "pii"
+    },
+    {
+      "id": 986,
+      "title": "稼働台数・直近",
+      "type": "stat",
+      "description": "選択期間の最後に取得した1分平均です。増減中は小数になります。欠測・古いデータに注意し、各中継のタブで設定と照合します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "broker",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ"
+        }
+      ],
+      "style": "stat-984",
+      "options": "stat-984",
+      "tab": "broker"
+    },
+    {
+      "id": 989,
+      "title": "使用率・最大",
+      "type": "stat",
+      "description": "割当量に対する期間最大です。80% から橙、95% から赤を表示します。瞬間的な上昇か、継続する負荷かは各中継のタブで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "broker",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "broker",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-987",
+      "options": "stat-987",
+      "tab": "broker"
+    },
+    {
+      "id": 990,
+      "title": "言語・可用性最低",
+      "type": "stat",
+      "description": "言語用 Azure OpenAI の1分平均の最低値です。主にサーバーエラーを反映します。429 や無通信は隣のカードで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIAvailabilityRate",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "可用性"
+        }
+      ],
+      "style": "stat-990",
+      "options": "stat-982",
+      "tab": "foundry"
+    },
+    {
+      "id": 991,
+      "title": "言語・429 合計",
+      "type": "stat",
+      "description": "言語用 Azure OpenAI が 429 を返した回数です。発生時は要求とトークンの集中や配備ごとのクォータを調べます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "429",
+          "filters": [{"dimension": "StatusCode", "filters": ["429"], "operator": "eq"}]
+        }
+      ],
+      "style": "stat-991",
+      "options": "stat-991",
+      "tab": "foundry"
+    },
+    {
+      "id": 992,
+      "title": "言語・要求数最大",
+      "type": "stat",
+      "description": "言語用 Azure OpenAI の1分あたりの最大要求数です。無通信と欠測を区別してください。ほかのアカウントは Foundry タブで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "foundryLanguage",
+          "metric": "AzureOpenAIRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "要求数"
+        }
+      ],
+      "style": "stat-992",
+      "options": "stat-981",
+      "tab": "foundry"
+    },
+    {
+      "id": 993,
+      "title": "保存待ち・直近",
+      "type": "stat",
+      "description": "直近の1分最大です。書き出しでゼロに戻るかは Event Hubs タブで確認します。単発の上昇だけでは異常と判定しません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "CaptureBacklog",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "最大"
+        }
+      ],
+      "style": "stat-993",
+      "options": "stat-993",
+      "tab": "hub"
+    },
+    {
+      "id": 994,
+      "title": "制限・失敗",
+      "type": "stat",
+      "description": "選択期間の合計です。制限が続いたら受信量、サービス側のエラーなら正常性と書き込みを確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "hub",
+          "metric": "ThrottledRequests",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "処理制限"
+        },
+        {
+          "ref": "B",
+          "resource": "hub",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "サービス側"
+        }
+      ],
+      "style": "stat-994",
+      "options": "stat-1029",
+      "tab": "hub"
+    },
+    {
+      "id": 995,
+      "title": "基盤監査・可用性・最低",
+      "type": "stat",
+      "description": "基盤の Blob サービスの15分平均の最低値です。Azure の監視対象は6件です。その他の保存先はストレージタブを確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT15M",
+          "alias": "基盤",
+          "blob": true
+        }
+      ],
+      "style": "stat-990",
+      "options": "stat-995",
+      "tab": "storage"
+    },
+    {
+      "id": 1001,
+      "title": "基盤監査・保存容量・直近",
+      "type": "stat",
+      "description": "診断ログなどを保存する監査用アカウントの直近の1時間平均です。ストレージタブで他のアカウントの増減も比較できます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "collectPlatform",
+          "metric": "UsedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "基盤"
+        }
+      ],
+      "style": "stat-1000",
+      "options": "stat-993",
+      "tab": "storage"
+    },
+    {
+      "id": 996,
+      "title": "CPU・最大",
+      "type": "stat",
+      "description": "各 DB の1分平均の最大です。CPU の高止まりとセッション使用率を比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "stat-983",
+      "options": "stat-996",
+      "tab": "sql"
+    },
+    {
+      "id": 997,
+      "title": "データ領域・直近",
+      "type": "stat",
+      "description": "直近の1分平均です。85% 以上は拡張の計画を、95% 以上は早急な対処を検討します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "storage_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "stat-997",
+      "options": "stat-1016",
+      "tab": "sql"
+    },
+    {
+      "id": 998,
+      "title": "セッション・最大",
+      "type": "stat",
+      "description": "接続枠の最大使用率です。ワーカー使用率と比較し、処理待ちと接続の滞留を切り分けます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "brokerDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Broker"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "sessions_percent",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "Portal"
+        }
+      ],
+      "style": "stat-998",
+      "options": "stat-996",
+      "tab": "sql"
+    },
+    {
+      "id": 999,
+      "title": "制限率・最大",
+      "type": "stat",
+      "description": "1分平均の最大です。制限が続くときは要求数と再試行の有無を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "ThrottledRequestPercentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "制限率"
+        }
+      ],
+      "style": "stat-999",
+      "options": "stat-999",
+      "tab": "cosmos"
+    },
+    {
+      "id": 1000,
+      "title": "容量・直近",
+      "type": "stat",
+      "description": "直近の5分最大です。検査記録の件数とデータ・索引の使用量の30日推移を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "DataUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "データ"
+        },
+        {
+          "ref": "B",
+          "resource": "cosmos",
+          "metric": "IndexUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "索引"
+        }
+      ],
+      "style": "stat-1000",
+      "options": "stat-1016",
+      "tab": "cosmos"
+    },
+    {
+      "id": 1002,
+      "title": "稼働台数・直近",
+      "type": "stat",
+      "description": "直近の1分平均です。ゼロならレプリカとリビジョンの稼働を確認します。増減中は小数になります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ数"
+        }
+      ],
+      "style": "stat-984",
+      "options": "stat-993",
+      "tab": "portal"
+    },
+    {
+      "id": 1003,
+      "title": "使用率・最大",
+      "type": "stat",
+      "description": "選択期間のCPUとメモリの最大です。80%と95%は点検の目安です。継続時間とレプリカ数も確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "portal",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "stat-983",
+      "options": "stat-996",
+      "tab": "portal"
+    },
+    {
+      "id": 1005,
+      "title": "負荷・最大",
+      "type": "stat",
+      "description": "アプリ用と APIM 用の処理上限に対する負荷です。5分平均の最大を表示します。証明書用を含む5か所の比較は Key Vault タブにあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "APIM"
+        }
+      ],
+      "style": "stat-1005",
+      "options": "stat-996",
+      "tab": "vaults"
+    },
+    {
+      "id": 1006,
+      "title": "公開 TLS・確認時の残日数",
+      "type": "stat",
+      "description": "直近48時間で最後に確認した時点の残日数です。30日未満は更新予定を確認し、14日未満は優先して確認します。証明書ジョブの経過も併せて見ます。",
+      "queries": [{"ref": "A", "log": "tls-expiry"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "48h"},
+      "style": "stat-1006",
+      "options": "stat-993",
+      "tab": "vaults"
+    },
+    {
+      "id": 1036,
+      "title": "可用性・直近",
+      "type": "stat",
+      "description": "Azure が 1 分ごとに記録する VM の可用性です。100% 未満なら計画停止や再起動の時刻とリソース正常性を確認します。選択期間の最終取得値です。収集が止まると停止前の値が残る場合があります。現在の電源状態は管理VMの画面で確認してください。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "VmAvailabilityMetric",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "可用性"
+        }
+      ],
+      "style": "stat-1036",
+      "options": "stat-993",
+      "tab": "vm"
+    },
+    {
+      "id": 1037,
+      "title": "CPU・IOPS 使用率の最大",
+      "type": "stat",
+      "description": "1分平均の最大です。CPU の高止まり、OS ディスクの IOPS 上限への接近が続く場合は管理VMタブで推移を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Percentage CPU",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "vm",
+          "metric": "OS Disk IOPS Consumed Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "IOPS"
+        }
+      ],
+      "style": "stat-983",
+      "options": "stat-996",
+      "tab": "vm"
+    },
+    {
+      "id": 1004,
+      "title": "メモリ・ディスク空き率の最低",
+      "type": "stat",
+      "description": "空きメモリと論理ディスクの最低値です。20%未満なら消費の推移を確認し、10%未満は優先して点検します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Available Memory Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "空きメモリ"
+        },
+        {"ref": "B", "log": "disk-min"}
+      ],
+      "style": "stat-1004",
+      "options": "stat-1004",
+      "tab": "vm"
+    },
+    {
+      "id": 1007,
+      "title": "証明書・記録からの経過",
+      "type": "stat",
+      "description": "集計終了時点で、公開 TLS の最終成功と CA の最終判定から何時間経ったかを示します。通常は直近48時間を検索します。橙の25時間と赤の26時間は日次点検の目安です。CA は日次、公開 TLS は設定した間隔で実行するため、実際のアラート条件とジョブの履歴を確認します。",
+      "queries": [{"ref": "A", "log": "certificate-age"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "48h"},
+      "style": "stat-1007",
+      "options": "stat-1007",
+      "tab": "operations"
+    },
+    {
+      "id": 1008,
+      "title": "監査索引・遅れ・記録の経過",
+      "type": "stat",
+      "description": "選択期間の最後に記録された索引処理の遅延と、その記録から期間終了までの時間です。30分以上や欠測なら、ジョブとログ取り込みを確認します。",
+      "queries": [{"ref": "A", "log": "index-selected"}],
+      "style": "stat-1008",
+      "options": "stat-1007",
+      "tab": "operations"
+    },
+    {
+      "id": 1009,
+      "title": "ログ・取り込み時間・最大",
+      "type": "stat",
+      "description": "Log Analytics の取り込み時間です。5分平均の最大を表示します。平常時から長くなっていれば通知と検索の遅れを確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "workspace",
+          "metric": "Ingestion Time",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "取り込み時間"
+        }
+      ],
+      "style": "stat-1009",
+      "options": "stat-999",
+      "tab": "operations"
+    },
+    {
+      "id": 1010,
+      "title": "ログ・出力レコード数・合計",
+      "type": "stat",
+      "description": "ワークスペースから出力されたレコード数です。急減時は元データの到着と出力エラーを運用基盤タブで確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "workspace",
+          "metric": "RecordsExported",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "出力レコード"
+        }
+      ],
+      "style": "stat-992",
+      "options": "stat-1010",
+      "tab": "operations"
+    },
+    {
+      "id": 1011,
+      "title": "文書解析・呼び出しと失敗",
+      "type": "stat",
+      "description": "選択期間の合計です。サーバーエラーが出たら、運用基盤タブで処理件数と発生時間を確認します。未利用時はゼロまたは欠測になります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "documentIntelligence",
+          "metric": "TotalCalls",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "呼び出し"
+        },
+        {
+          "ref": "B",
+          "resource": "documentIntelligence",
+          "metric": "ServerErrors",
+          "aggregation": "Total",
+          "grain": "PT5M",
+          "alias": "サーバーエラー"
+        }
+      ],
+      "style": "stat-992",
+      "options": "stat-1029",
+      "tab": "operations"
+    },
+    {
+      "id": 1012,
+      "title": "ACR・使用容量・直近",
+      "type": "stat",
+      "description": "レジストリに保管しているイメージ等の直近の容量です。増え続ける場合は保管する世代と不要なイメージを確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "registry",
+          "metric": "StorageUsed",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "使用容量"
+        }
+      ],
+      "style": "stat-1000",
+      "options": "stat-993",
+      "tab": "operations"
+    },
+    {
+      "id": 1013,
+      "title": "CA 用 NAT・可用性・最低",
+      "type": "stat",
+      "description": "CA 用 NAT Gateway の経路可用性です。1時間平均の最低が100%を下回っていれば CA ジョブの結果を確認します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "nat",
+          "metric": "DatapathAvailability",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "経路の可用性"
+        }
+      ],
+      "style": "stat-1013",
+      "options": "stat-995",
+      "tab": "operations"
+    }
+  ],
+  "details": {
+    "appgw": {
+      "tab": "gateway",
+      "lines": [
+        "異常ホスト　${__data.fields[\"異常ホスト\"]}",
+        "正常ホスト　${__data.fields[\"appgw_1\"]}",
+        "同時接続数　${__data.fields[\"appgw_2\"]}"
+      ]
+    },
+    "fw": {
+      "tab": "firewall",
+      "lines": ["正常性　${__data.fields[\"FW正常性\"]}", "SNAT 使用率　${__data.fields[\"fw_1\"]}", "転送速度　${__data.fields[\"fw_2\"]}"]
+    },
+    "audit": {
+      "tab": "audit",
+      "lines": [
+        "稼働台数　${__data.fields[\"監査台数\"]}",
+        "CPU 使用率　${__data.fields[\"audit_1\"]}",
+        "メモリ使用率　${__data.fields[\"audit_2\"]}"
+      ]
+    },
+    "apim": {
+      "tab": "apim",
+      "lines": [
+        "容量使用率　${__data.fields[\"APIM容量\"]}",
+        "要求数 / 分　${__data.fields[\"apim_1\"]}",
+        "処理時間　${__data.fields[\"apim_2\"]}"
+      ]
+    },
+    "pii": {
+      "tab": "pii",
+      "lines": ["稼働台数　${__data.fields[\"PII台数\"]}", "CPU 使用率　${__data.fields[\"pii_1\"]}", "メモリ使用率　${__data.fields[\"pii_2\"]}"]
+    },
+    "foundry": {
+      "tab": "foundry",
+      "lines": [
+        "言語の可用性　${__data.fields[\"言語可用性\"]}",
+        "429 / 分　${__data.fields[\"foundry_1\"]}",
+        "要求数 / 分　${__data.fields[\"foundry_2\"]}"
+      ]
+    },
+    "portal": {
+      "tab": "portal",
+      "lines": [
+        "稼働台数　${__data.fields[\"Portal台数\"]}",
+        "CPU 使用率　${__data.fields[\"portal_1\"]}",
+        "メモリ使用率　${__data.fields[\"portal_2\"]}"
+      ]
+    },
+    "portalsql": {
+      "tab": "sql",
+      "lines": [
+        "CPU 使用率　${__data.fields[\"portalsql_0\"]}",
+        "領域使用率　${__data.fields[\"Portal領域\"]}",
+        "セッション使用率　${__data.fields[\"portalsql_2\"]}"
+      ]
+    },
+    "hub": {
+      "tab": "hub",
+      "lines": [
+        "保存待ち　${__data.fields[\"hub_0\"]}",
+        "処理制限 / 分　${__data.fields[\"hub_1\"]}",
+        "エラー / 分　${__data.fields[\"EHエラー\"]}"
+      ]
+    },
+    "blob": {
+      "tab": "storage",
+      "lines": ["可用性　${__data.fields[\"監査可用性\"]}", "使用容量　${__data.fields[\"blob_1\"]}", "応答時間　${__data.fields[\"blob_2\"]}"]
+    },
+    "index": {"tab": "operations", "lines": ["索引遅延　${__data.fields[\"索引遅延\"]}", "記録からの経過　${__data.fields[\"記録の経過\"]}"]},
+    "broker": {
+      "tab": "broker",
+      "lines": [
+        "稼働台数　${__data.fields[\"Broker台数\"]}",
+        "CPU 使用率　${__data.fields[\"broker_1\"]}",
+        "メモリ使用率　${__data.fields[\"broker_2\"]}"
+      ]
+    },
+    "brokersql": {
+      "tab": "sql",
+      "lines": [
+        "CPU 使用率　${__data.fields[\"brokersql_0\"]}",
+        "領域使用率　${__data.fields[\"Broker領域\"]}",
+        "セッション使用率　${__data.fields[\"brokersql_2\"]}"
+      ]
+    },
+    "lang": {"tab": "foundry", "lines": ["呼び出し / 5分　${__data.fields[\"lang_0\"]}", "エラー / 5分　${__data.fields[\"検査エラー\"]}"]},
+    "cosmos": {
+      "tab": "cosmos",
+      "lines": [
+        "要求の制限率　${__data.fields[\"要求制限率\"]}",
+        "データ容量　${__data.fields[\"cosmos_1\"]}",
+        "索引容量　${__data.fields[\"cosmos_2\"]}"
+      ]
+    },
+    "vm": {
+      "tab": "vm",
+      "lines": [
+        "可用性　${__data.fields[\"管理VM可用性\"]}",
+        "CPU 使用率　${__data.fields[\"管理VMCPU\"]}",
+        "空きメモリ率　${__data.fields[\"管理VM空きメモリ\"]}"
+      ]
+    }
+  }
+}

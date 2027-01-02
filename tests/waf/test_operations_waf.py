@@ -13,7 +13,7 @@ from tests.waf.test_waf_policy import ArmMemory
 
 
 class OperationsWafTests(unittest.TestCase):
-    def test_gateway_plan_uses_only_the_recorded_model_routes(self):
+    def test_gateway_plan_keeps_responses_even_without_deployed_models(self):
         locations = dict.fromkeys(FOUNDRY_ACCOUNT_KEYS, "japaneast")
         config = {"apiDefinitions": [], "services": {"modelDeployments": []}, "foundryLocations": locations}
         context = mock.Mock(config=config, state={"foundryModels": [], "skippedFoundryModels": [],
@@ -23,7 +23,9 @@ class OperationsWafTests(unittest.TestCase):
             waf.run(context, scope="gateway")
         paths = waf.waf_policy.published_paths(reconcile.call_args.args[0])
         self.assertIn("/tools/pii/v1/redact", paths)
-        self.assertNotIn("/models/openai/v1/responses", paths)
+        # 標準の Responses は配備モデルの絞り込みに左右されない。
+        self.assertIn("/models/openai/v1/responses", paths)
+        self.assertNotIn("/models/openai/v1/chat/completions", paths)
         self.assertNotIn("infrastructureApiDefinitions", config)
 
     def test_speech_is_planned_only_for_standard_gateway_maintenance(self):

@@ -19,7 +19,7 @@ IDENTITY = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-dns/providers/Micro
 
 class AzureDnsPrerequisiteTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="azure-dns-prerequisite-", dir="/tmp")
+        self.directory = tempfile.TemporaryDirectory(prefix="azure-dns-prerequisite-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.source = self.root / "params.json"

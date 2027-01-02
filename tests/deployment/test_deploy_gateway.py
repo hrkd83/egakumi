@@ -144,8 +144,11 @@ class GatewayDeploymentTests(unittest.TestCase):
                         for name, value in replacements.items()}
             observed['publication_plan'] = patches.enter_context(
                 mock.patch.object(gateway.api_publication, 'prepare_plan', return_value={
-                    'parameters': {},
+                    'parameters': {'piiRelayHost': {'value': 'pii.example.invalid'}},
                     'apimId': gateway.group_scope(config) + '/providers/Microsoft.ApiManagement/service/' + gateway.apim_name(config)}))
+            observed['pii_platform'] = patches.enter_context(mock.patch(
+                'deployment.helpers.pii_platform.verify_pii_platform', return_value={'backendHost': 'pii.example.invalid'}))
+            observed['pii_routing'] = patches.enter_context(mock.patch('deployment.helpers.pii_routing.verify_routing'))
             observed['verify_oidc_identity'] = patches.enter_context(
                 mock.patch.object(gateway.credential_oidc_identity, 'verify_identity'))
             observed['transport'] = patches.enter_context(mock.patch.object(gateway, 'ArmTransport'))
@@ -462,17 +465,20 @@ class GatewayDeploymentTests(unittest.TestCase):
             observed['transport'].assert_not_called()
             observed['deploy_release'].assert_not_called()
 
-    def test_unready_pii_relay_stops_before_broker_key_build_or_sql(self):
+    def test_pii_prerequisites_stop_unmasked_publication_before_broker_key_build_or_sql(self):
         config, state = fixture()
         config['publishApis'] = True
-        with self.isolated_cli(config, state) as (arguments, observed):
-            observed['publication_plan'].return_value['parameters']['piiRelayHost'] = {'value': 'pii.example.invalid'}
-            with mock.patch('deployment.helpers.pii_platform.verify_pii_platform',
-                            side_effect=ValueError('relay is unavailable')):
-                with self.assertRaisesRegex(ValueError, 'relay is unavailable'):
+        config['apiDefinitions'] = [speech_fixture()]
+        for dependency in ('pii_platform', 'pii_routing', 'piiRelayHost'):
+            with self.subTest(dependency=dependency), self.isolated_cli(config, state) as (arguments, observed):
+                if dependency == 'piiRelayHost':
+                    del observed['publication_plan'].return_value['parameters'][dependency]
+                else:
+                    observed[dependency].side_effect = ValueError('PII relay is unavailable')
+                with self.assertRaisesRegex(ValueError, 'PII relay'):
                     gateway.main(arguments)
-            for step in ('broker_secret', 'build_image', 'deploy_release'):
-                observed[step].assert_not_called()
+                for step in ('broker_secret', 'build_image', 'deploy_release'):
+                    observed[step].assert_not_called()
 
     def test_build_failure_does_not_start_database_application_or_api_deployment(self):
         config, state = fixture()

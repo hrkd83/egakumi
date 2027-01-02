@@ -40,6 +40,33 @@ def ok(body, status=200, headers=None):
     return {"statusCode": status, "body": copy.deepcopy(body), "headers": headers or {}}
 
 
+def pii_platform(stem):
+    domain = ".".join(("synthetic", "japaneast", "azurecontainerapps.io"))
+    app = "ca-" + stem + "-pii"
+    return {"appName": app, "defaultDomain": domain, "backendHost": app + "." + domain}
+
+
+def add_pii_connections(inventory, plan):
+    """第15章で準備する内部バックエンドと鍵の参照。秘密の値は使わない。"""
+    params = plan["parameters"]
+    apim = plan["apimId"]
+    backend = apim + "/backends/core-pii-relay"
+    key = "core-pii-ingress-key"
+    named = apim + "/namedValues/" + key
+    vault = params["names"]["value"]["apimVault"]
+    inventory[backend] = ok({"id": backend, "etag": '"fixture-pii"', "properties": {
+        "protocol": "http", "url": "https://" + params["piiRelayHost"]["value"],
+        "tls": {"validateCertificateChain": True, "validateCertificateName": True}}})
+    inventory[named] = ok({"id": named, "etag": '"fixture-pii"', "properties": {
+        "displayName": key, "secret": True, "keyVault": {
+            "secretIdentifier": "https://" + vault + ".vault.azure.net/secrets/" + key,
+            "lastStatus": {"code": "Success"}}}})
+    for rid in (backend, named):
+        collection = rid.rsplit("/", 1)[0]
+        if collection in inventory:
+            inventory[collection]["body"]["value"].append({"id": rid})
+
+
 class Transport:
     """ネットワークの代わりに決めた応答を返し、対象ID・更新順・失敗時の停止を調べる。"""
     def __init__(self, inventory):
@@ -76,7 +103,7 @@ def publication_fixture():
         "resourceGroupNames": {layer: "rg-test-fixture-" + layer for layer in publish.LAYERS},
         "gateway": {"publicHostName": "fixture.example.com", "realtimeControlEnabled": True,
             "authentication": {"subscriptionKeyHeader": "api-key"}},
-        "network": {"subnetPrefixes": {"apim": "10.40.2.64/26"}}, "publishApis": True,
+        "network": {"subnetPrefixes": {"apim": "10.40.2.64/26", "pii": "203.0.113.64/26"}}, "publishApis": True,
         "apiDefinitions": [{"name": "model", "backendService": "foundryOpenAi"},
             {"name": "sample", "backendService": "external", "backendUrl": "https://sample.azurecontainerapps.io"}]}
     # 本番と同じ公開契約を持たせる。接続説明の生成に内部URLや試験固有IDは使わない。
@@ -96,7 +123,7 @@ def publication_fixture():
     state = {**{key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")},
         "serviceLocations": {key: ai_account_location(config, key) for key in FIXTURE_AI_ACCOUNT_NAMES},
         "apimInstanceId": "abc123", "serviceResourceIds": ids, "outputs": {"names": names, "resourceGroups": config["resourceGroupNames"],
-            "cleanup": {"serviceResourceIds": ids}, "services": ids,
+            "cleanup": {"serviceResourceIds": ids}, "services": ids, "piiPlatform": pii_platform(config["resourceStem"]),
             "endpoints": {"public": "https://fixture.example.com",
                           **{key: ai_account_endpoint(key, name) for key, name in FIXTURE_AI_ACCOUNT_NAMES.items()}},
             "ingressSecrets": {"enabled": True, "l7IngressEnabled": True, "publicHostName": "fixture.example.com", "realtimeEnabled": True}}}
@@ -346,6 +373,8 @@ class SubscriptionProductReadbackTests(unittest.TestCase):
 class PublicationTests(unittest.TestCase):
     """構築済み基盤へAPIの差分だけを反映する計画を検証するためのケースをまとめる。正常系と拒否・失敗系を分け、実機確認と混同しない。"""
     def setUp(self):
+        from tests.network.test_pii_platform import PiiPlatformTests
+
         self.config, self.state = publication_fixture()
         names = self.state["outputs"]["names"]
         ids = self.state["serviceResourceIds"]
@@ -356,9 +385,20 @@ class PublicationTests(unittest.TestCase):
             rid = publish._scope(self.config, layer)
             self.inventory[rid] = ok({"id": rid, "tags": {**self.tags, "module": layer}})
         principal = "44444444-4444-4444-8444-444444444444"
-        self.inventory[ids["apim"]] = ok({"id": ids["apim"], "tags": self.tags,
+        self.inventory[ids["apim"]] = ok({"id": ids["apim"], "tags": {**self.tags, "module": "svc"},
+            "name": names["apim"], "type": "Microsoft.ApiManagement/service", "location": self.config["location"],
             "identity": {"type": "SystemAssigned", "principalId": principal},
-            "properties": {"virtualNetworkType": "Internal", "customProperties": {publish.ingress.HTTP2: "false"}}})
+            "properties": {"virtualNetworkType": "Internal", "customProperties": {publish.ingress.HTTP2: "false"},
+                           "provisioningState": "Succeeded", "gatewayUrl": "https://" + names["apim"] + ".azure-api.net"}})
+        relay = PiiPlatformTests()
+        relay.setUp()
+        ingress = relay.app["properties"]["configuration"]["ingress"]
+        ingress["ipSecurityRestrictions"][0]["ipAddressRange"] = self.config["network"]["subnetPrefixes"]["apim"]
+        self.pii_identity_id = relay.runtime["id"]
+        relay.runtime["properties"]["tenantId"] = self.config["tenantId"]
+        for item in (relay.environment, relay.app, relay.runtime, relay.link, relay.record):
+            self.inventory[item["id"]] = ok(item)
+        add_pii_connections(self.inventory, self.plan)
         add_foundry_inventory(self.inventory, self.state, self.tags, principal)
         self.inventory[ids["apim"] + "/policies/policy"] = ok({"properties": {"format": "rawxml", "value": render_service_policy()}})
         for identifier, value in render_common_authentication_fragments(entra_enabled=False).items():

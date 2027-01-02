@@ -49,8 +49,8 @@ main.bicepによる基盤配備が成功した後、実際の構築結果を記�
   6. Azure Public DNSを選んだ場合は、DNS用Subscriptionの公開ゾーンを照合し、
      GatewayとPortalのAエイリアスを今回のApp Gateway Public IPへ接続する。
      保存した参照先を読み直し、結果を.local/<environment>/state/public-dns.jsonへ記録する。
-  7. 入口設定の処理はfinallyで.local/<environment>/generated/main.parameters.jsonを削除する。仕上げが
-     失敗しても生成した秘密入り入力は回収し、元の保護ファイルは保持する。
+  7. 同じ環境ロックの保持中に定期更新を配備し、仕上げの成否にかかわらず生成した秘密入り入力を回収する。
+     ロックを取得できない場合や待機中に別の配備に変わった場合は入力に触れない。
 正常終了すると、公開URLと基盤工程の完了を表示する。
 PortalのCAは基盤の配備で初期イメージを使って作成する。
 azd upとazd provisionは基盤工程で終了する。認証用の公開証明書をEntraへ登録してから
@@ -68,8 +68,10 @@ if __name__ == "__main__":
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 import argparse
+from contextlib import ExitStack
 import copy
 from datetime import datetime, timezone
+import hashlib
 from http.client import IncompleteRead
 import json
 from pathlib import Path
@@ -1457,10 +1459,6 @@ def _preprovision(config: dict) -> None:
     # 第1段階: ローカルで失敗を検出する。ファイルや依存関係の不足で
     # 有料リソースを作ってから停止することを避ける。
     _assert_current_apim_instance(config)
-    # SQL の規則は公開停止後には削除できないため、切替の途中で Bicep を適用しない。
-    from .helpers.construction_sql import read_record
-    if read_record(local_paths(config, ROOT), config)["status"] not in ("new", "closed", "finalized"):
-        raise DeploymentError("Close temporary construction access before running azd up")
     _read_application_infrastructure_checkpoint(config, deploying=True)
     state = _read_core_checkpoint(config, deploying=True) or {}
     same_environment = all(state.get(key) == config[key] for key in ("subscriptionId", "tenantId", "resourceStem"))
@@ -1476,6 +1474,12 @@ def _preprovision(config: dict) -> None:
     transport = ArmTransport(config)
     existing_archives = _verify_existing_foundry_locations(config, transport)
     _verify_acme_dns(config)
+    # Bicep が SQL を非公開にする前に、同じ環境の一時規則だけを削除して閉鎖を確認する。
+    from operations.common import OperationContext
+    from operations.construction_access import close_for_redeployment
+
+    workspace = local_paths(config, ROOT)
+    close_for_redeployment(OperationContext(workspace.params, config, state, workspace, transport))
     # 初めて使うサブスクでも名前照会APIを利用できるよう、無課金のRP登録を
     # 先に済ませる。RG・監視・VM等の課金資源は、以下の確認が終わるまで作らない。
     register_providers(config)
@@ -1721,64 +1725,96 @@ def _read_backend_health(config, *, timeout):
 
 
 def finish_certificate_core(config, outputs, transport, l7_secret, firewall_root_ca):
-    """基盤の依存先を記録し、初回発行・公開・DNSを同じ順序で完了する。"""
+    """後処理の環境ロック内で基盤を記録し、初回発行・公開・DNSを順に完了する。"""
     from .helpers.certificate_jobs import complete_initial_certificates
     from .helpers.payload_audit import deploy_workloads as deploy_payload_audit
     from .helpers.payload_capture import ensure_capture
-    from operations.common import OperationContext, OperationError
 
     workspace = local_paths(config, ROOT)
-    context = OperationContext(workspace.params, config, state_from_outputs(config, outputs), workspace, transport)
-    try:
-        with context.locked():
-            _save_deployment_state(config, outputs)
-            dns_path = workspace.state / "public-dns.json"
-            dns_path.unlink(missing_ok=True)
-            _require_windows_management_ready(config, outputs, transport)
-            ensure_management_patch_logs(config, outputs, transport)
-            verify_core_network_after_deployment(config, transport)
-            if outputs.get("payloadAuditBootstrap"):
-                ensure_capture(config, outputs, transport, protected_json, workspace, repository=ROOT)
-            issued = complete_initial_certificates(config, outputs, transport, protected_json,
-                                                   workspace=workspace, repository=ROOT)
-            if outputs.get("payloadAuditBootstrap"):
-                print("監査中継と索引Jobを非公開ACR経由で配備しています。", flush=True)
-                payload_audit = deploy_payload_audit(config, outputs, transport, protected_json, workspace, repository=ROOT)
-                outputs = {**outputs, "payloadAuditBootstrap": payload_audit}
-                _save_deployment_state(config, outputs)
-            pending_path = workspace.state / "public-ingress-pending.json"
-            pending = {key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
-            pending.update(apimInstanceId=apim_instance_id(config), gatewayPlan=outputs["gatewayPlan"],
-                           ingressMonitoringPlan=outputs["ingressMonitoringPlan"])
-            protected_json(pending_path, pending)
-            gateway = deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca)
-            require_appgw_backend_tls_ready(config, transport)
-            require_audit_backend_healthy(config, transport, read_health=_read_backend_health)
-            final = {**outputs, "gateway": gateway,
-                     "endpoints": {**outputs["endpoints"], "public": gateway["publicUrl"]},
-                     "certificateBootstrap": {**outputs["certificateBootstrap"], "imageDigest": issued["imageDigest"]},
-                     "ingressSecrets": {**outputs["ingressSecrets"], "enabled": True}}
-            protected_json(workspace.state / "ingress-bootstrap.json",
-                           verify_apim_endpoint(config, final, transport))
-            receipt = finish_public_dns(config, final, transport)
-            protected_json(dns_path, receipt)
-            _save_deployment_state(config, final)
-            pending_path.unlink(missing_ok=True)
-            return final, receipt
-    except OperationError as error:
-        raise DeploymentError(str(error)) from None
+    _save_deployment_state(config, outputs)
+    dns_path = workspace.state / "public-dns.json"
+    dns_path.unlink(missing_ok=True)
+    _require_windows_management_ready(config, outputs, transport)
+    ensure_management_patch_logs(config, outputs, transport)
+    verify_core_network_after_deployment(config, transport)
+    if outputs.get("payloadAuditBootstrap"):
+        ensure_capture(config, outputs, transport, protected_json, workspace, repository=ROOT)
+    issued = complete_initial_certificates(config, outputs, transport, protected_json,
+                                           workspace=workspace, repository=ROOT)
+    if outputs.get("payloadAuditBootstrap"):
+        print("監査中継と索引Jobを非公開ACR経由で配備しています。", flush=True)
+        payload_audit = deploy_payload_audit(config, outputs, transport, protected_json, workspace, repository=ROOT)
+        outputs = {**outputs, "payloadAuditBootstrap": payload_audit}
+        _save_deployment_state(config, outputs)
+    pending_path = workspace.state / "public-ingress-pending.json"
+    pending = {key: config[key] for key in ("subscriptionId", "tenantId", "resourceStem", "resourceGroupNames")}
+    pending.update(apimInstanceId=apim_instance_id(config), gatewayPlan=outputs["gatewayPlan"],
+                   ingressMonitoringPlan=outputs["ingressMonitoringPlan"])
+    protected_json(pending_path, pending)
+    gateway = deploy_public_ingress(config, outputs, transport, l7_secret, firewall_root_ca)
+    require_appgw_backend_tls_ready(config, transport)
+    require_audit_backend_healthy(config, transport, read_health=_read_backend_health)
+    final = {**outputs, "gateway": gateway,
+             "endpoints": {**outputs["endpoints"], "public": gateway["publicUrl"]},
+             "certificateBootstrap": {**outputs["certificateBootstrap"], "imageDigest": issued["imageDigest"]},
+             "ingressSecrets": {**outputs["ingressSecrets"], "enabled": True}}
+    protected_json(workspace.state / "ingress-bootstrap.json",
+                   verify_apim_endpoint(config, final, transport))
+    receipt = finish_public_dns(config, final, transport)
+    protected_json(dns_path, receipt)
+    _save_deployment_state(config, final)
+    pending_path.unlink(missing_ok=True)
+    return final, receipt
+
+
+def _core_deployment_name(config):
+    env = run(["azd", "env", "get-values", "--environment", config["environmentName"], "-o", "json"])
+    name = env.get("CORE_DEPLOYMENT_NAME")
+    if not name:
+        raise DeploymentError("CORE_DEPLOYMENT_NAME is missing; deployment outputs were not recorded")
+    return name
+
+
+def _pending_postprovision(config, workspace):
+    """待機中に別配備へ切り替わった場合は、後処理も入力の回収も行わない。"""
+    path = workspace.checked(workspace.parameters)
+    check_private_permissions(path)
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        digest = hashlib.file_digest(stream, "sha256").digest()
+    return _core_deployment_name(config), info.st_dev, info.st_ino, info.st_mtime_ns, digest
+
+
+def _acquire_postprovision_lock(stack, config, workspace):
+    """再試行するのは環境ロックの獲得だけ。Azure の処理は繰り返さない。"""
+    from operations.common import EnvironmentBusy, lock_environment
+
+    pending = None
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            stack.enter_context(lock_environment(workspace))
+            break
+        except EnvironmentBusy:
+            if pending is None:
+                pending = _pending_postprovision(config, workspace)
+                print("基盤の後処理は環境ロックの解放を最長30秒待ちます。", flush=True)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise DeploymentError("Environment still busy. Postprovision did not start. Check generated inputs.") from None
+            time.sleep(min(1, remaining))
+    if pending is not None and _pending_postprovision(config, workspace) != pending:
+        raise DeploymentError("Deployment or generated inputs changed while waiting for the environment lock")
+    return pending[0] if pending is not None else None
 
 
 def postprovision(config: dict) -> None:
-    """今回の基盤の初回発行と公開入口を仕上げる。"""
-    from operations.common import lock_environment
-
+    """今回の基盤の初回発行と公開入口、定期更新、入力回収を1回のロック内で仕上げる。"""
     workspace = local_paths(config, ROOT)
-    try:
-        env = run(["azd", "env", "get-values", "--environment", config["environmentName"], "-o", "json"])
-        deployment_name = env.get("CORE_DEPLOYMENT_NAME")
-        if not deployment_name:
-            raise DeploymentError("CORE_DEPLOYMENT_NAME is missing; deployment outputs were not recorded")
+    with ExitStack() as stack:
+        waited_name = _acquire_postprovision_lock(stack, config, workspace)
+        stack.callback(workspace.parameters.unlink, missing_ok=True)
+        deployment_name = waited_name or _core_deployment_name(config)
         response = run(["az", "deployment", "sub", "show", "--subscription", config["subscriptionId"],
                         "--name", deployment_name, "-o", "json"])
         outputs = {key: item["value"] for key, item in response["properties"]["outputs"].items()}
@@ -1794,10 +1830,7 @@ def postprovision(config: dict) -> None:
         credential = entries["l7IngressSecret"]["value"]
         firewall_root_ca = entries["firewallTlsInspection"]["value"].get("rootCaData", "")
         outputs, dns_receipt = finish_certificate_core(config, outputs, transport, credential, firewall_root_ca)
-        with lock_environment(workspace):
-            _deploy_firewall_renewal(config, state_from_outputs(config, outputs), transport)
-    finally:
-        workspace.parameters.unlink(missing_ok=True)
+        _deploy_firewall_renewal(config, state_from_outputs(config, outputs), transport)
     print(json.dumps({"deployed": True, "publicUrl": outputs["endpoints"]["public"],
                       "publicDnsStatus": dns_receipt["status"],
                       "apiPublicationStatus": "managed-separately"}))

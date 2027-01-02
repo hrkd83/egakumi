@@ -1,0 +1,236 @@
+{
+  "tab": "Cosmos DB",
+  "panels": [
+    {
+      "id": 879,
+      "title": "PII 保存先の消費 RU（1分合計）",
+      "type": "timeseries",
+      "description": "TotalRequestUnits · Total　PII の検査記録を扱うサーバーレス構成です。RU は読み書きに必要な処理量です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "TotalRequestUnits",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "消費 RU"
+        }
+      ],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 880,
+        "title": "処理量 ｜ TotalRequestUnits",
+        "content": "PII の検査記録を扱うサーバーレス構成です。RU は読み書きに必要な処理量です。\n\n**判断の目安**　予約した処理枠はありません。要求数が横ばいで RU が増えた場合は、1回あたりの処理量を調べます。\n\n**確認する場所**　メトリックを操作別に分け、記録サイズ、検索条件、パーティションへの集中を確認します。"
+      }
+    },
+    {
+      "id": 881,
+      "title": "要求の制限率（1分平均）",
+      "type": "timeseries",
+      "description": "ThrottledRequestPercentage · Average　制限された要求の割合を示します。元の要求が再試行で成功する場合もあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "ThrottledRequestPercentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "制限率"
+        }
+      ],
+      "style": "timeseries-881",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 882,
+        "title": "処理の集中 ｜ ThrottledRequestPercentage",
+        "content": "制限された要求の割合を示します。元の要求が再試行で成功する場合もあります。\n\n**判断の目安**　繰り返しゼロを超え、応答時間や再試行も増えていれば要調査です。\n\n**確認する場所**　Cosmos DB の要求数を StatusCode 429 で絞り、操作種別とパーティションごとの集中を確認します。"
+      }
+    },
+    {
+      "id": 883,
+      "title": "データベースへの要求数（1分ごと）",
+      "type": "timeseries",
+      "description": "TotalRequests · Count　データベースに届いた要求数です。中継の1件が複数の読み書きになることがあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "TotalRequests",
+          "aggregation": "Count",
+          "grain": "PT1M",
+          "alias": "要求数"
+        }
+      ],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 884,
+        "title": "読み書きの頻度 ｜ TotalRequests",
+        "content": "データベースに届いた要求数です。中継の1件が複数の読み書きになることがあります。\n\n**判断の目安**　PII の利用量が同じで要求だけ増えたときは、再試行や読み書き回数が増えていないか確認します。\n\n**確認する場所**　操作別の要求数と消費 RU を比較します。PII マスク中継の受信件数も照合します。"
+      }
+    },
+    {
+      "id": 885,
+      "title": "サーバー処理時間（1分平均）",
+      "type": "timeseries",
+      "description": "ServerSideLatencyGateway · Average　ゲートウェイ接続で Cosmos DB 内部の処理にかかった時間です。アプリと DB の間の通信は含みません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "ServerSideLatencyGateway",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "サーバー内"
+        }
+      ],
+      "style": "timeseries-885",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 886,
+        "title": "処理の遅れ ｜ ServerSideLatencyGateway",
+        "content": "ゲートウェイ接続で Cosmos DB 内部の処理にかかった時間です。アプリと DB の間の通信は含みません。\n\n**判断の目安**　同じ種類の操作で遅延の増加が続けば、負荷の集中やクエリの変化を疑います。\n\n**確認する場所**　消費 RU と制限率を照合します。PII マスク中継の処理時間も比較します。操作がない時間は点が空きます。"
+      }
+    },
+    {
+      "id": 887,
+      "title": "データとインデックス容量（5分最大）",
+      "type": "timeseries",
+      "description": "DataUsageV2 · Maximum ／ IndexUsageV2 · Maximum　検査記録のデータと検索用インデックスのサイズです。5分間隔で集計します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "DataUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "データ"
+        },
+        {
+          "ref": "B",
+          "resource": "cosmos",
+          "metric": "IndexUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT5M",
+          "alias": "インデックス"
+        }
+      ],
+      "style": "timeseries-835",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 888,
+        "title": "保存量 ｜ DataUsageV2・IndexUsageV2",
+        "content": "検査記録のデータと検索用インデックスのサイズです。5分間隔で集計します。\n\n**判断の目安**　データと索引の一方だけが増え続けたら、記録内容やインデックスの対象が変わっていないかを確認します。\n\n**確認する場所**　検査記録の件数とサイズ、コンテナーのインデックスポリシーを確認します。"
+      }
+    },
+    {
+      "id": 889,
+      "title": "サービス可用性（1時間平均・30日）",
+      "type": "timeseries",
+      "description": "ServiceAvailability · Average　Azure が報告するサービス可用性です。1時間単位で、利用状況によって測定点に空きがあります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "ServiceAvailability",
+          "aggregation": "Average",
+          "grain": "PT1H",
+          "alias": "可用性"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-889",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 890,
+        "title": "正常性 ｜ ServiceAvailability",
+        "content": "Azure が報告するサービス可用性です。1時間単位で、利用状況によって測定点に空きがあります。\n\n**判断の目安**　100% を下回った時刻はサービス側の失敗と照合します。利用制限やアプリの処理失敗は別に確認します。\n\n**確認する場所**　リソース正常性と応答コード、同じ時刻の制限率とサーバー処理時間を確認します。"
+      }
+    },
+    {
+      "id": 891,
+      "title": "消費 RU の合計（日別・30日）",
+      "type": "timeseries",
+      "description": "TotalRequestUnits · Total　日ごとの RU 消費量です。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "TotalRequestUnits",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "消費 RU"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "消費 RU": {"aggregations": ["sum"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-891",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 892,
+        "title": "費用の目安 ｜ TotalRequestUnits",
+        "content": "日ごとの RU 消費量です。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　前週の同じ曜日より継続的に増えていれば、利用件数と1件あたりの処理量のどちらが増えたかを調べます。\n\n**確認する場所**　処理量とストレージ容量を分けて、サーバーレスの料金と比較します。"
+      }
+    },
+    {
+      "id": 893,
+      "title": "保存量の推移（1時間最大・30日）",
+      "type": "timeseries",
+      "description": "DataUsageV2 · Maximum ／ IndexUsageV2 · Maximum　保存データと索引の使用量を1時間ごとに追います。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "cosmos",
+          "metric": "DataUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "データ"
+        },
+        {
+          "ref": "B",
+          "resource": "cosmos",
+          "metric": "IndexUsageV2",
+          "aggregation": "Maximum",
+          "grain": "PT1H",
+          "alias": "インデックス"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-835",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 894,
+        "title": "保持と増加 ｜ データ・インデックス",
+        "content": "保存データと索引の使用量を1時間ごとに追います。\n\n**判断の目安**　先週より増加が速い場合は、記録の件数と1件あたりのサイズを比較します。\n\n**確認する場所**　データと索引の30日推移を比較します。PII マスク中継の新規検査数と検査結果の再利用状況も確認します。"
+      }
+    }
+  ]
+}

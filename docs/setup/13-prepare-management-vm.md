@@ -68,7 +68,7 @@ python3 -I -B scripts/operations/construction_access.py check-sql --config "$DEP
 
 ## 補足　運用開始時に管理VMを準備する
 
-以下は、管理VMで初めて作業するときに使います。[第17章で保管した維持管理資料](17-verify-deployment.md#構築記録を保管する)がある場合は、ツールの準備後に[最新版を復元・照合](../operations/maintenance-records.md)し、[配備前確認](#13-4-配備前確認を行う)へ進みます。
+以下は、管理VMで初めて作業するときに使います。[第18章で保管した維持管理資料](18-verify-deployment.md#構築記録を保管する)がある場合は、ツールの準備後に[最新版を復元・照合](../operations/maintenance-records.md)し、[配備前確認](#13-4-配備前確認を行う)へ進みます。
 
 手元の端末で[第06章の手順](06-verify-infra.md#verify-infra)で確認した最新の `state/latest.json` と Azure ポータルを照合し、対象環境の管理 VM、稼働状態、VM Agent と Entra ログイン拡張を確認します。Managed Run Command を使うセットアップ担当者は VM に対する実行権限を、配備担当者は Entra RDP、対象環境の配備権限、Entra DBA グループへの所属を確認します。管理 VM の構成と SQL の非公開経路は同じ基盤の配備結果を使います。 [管理経路の確認](06-verify-infra.md#管理経路を確認する) · [担当者本人の接続](../operations/management-vm-access.md#付与と接続)
 
@@ -145,12 +145,12 @@ az rest --method get --uri "${commandUri}&%24expand=instanceView" `
 
 ## 補足　移行・復旧時に記録を引き継ぐ
 
-従来の手順で構築を始めた環境は、次の順で移行します。第17章の終了印がない段階では `maintenance_records.py restore` は使えません。
+従来の手順で構築を始めた環境は、次の順で移行します。第18章の終了印がない段階では `maintenance_records.py restore` は使えません。
 
 1. 進行中の配備がないことを確認し、各端末の原本を保持します。各端末の `.operations.lock` は他の端末の操作を排他しません。同名のファイルが異なる場合は、Azureの配備履歴と稼働中の対象から現行版を特定します。時刻だけで選んだり、別の端末の `state/` で一括上書きしたりしません。
-2. [必要な記録](../operations/maintenance-records.md#保管する記録)を作業PCに集約します。既存のPortal API認証キーを使う場合は `state/portal-api-auth-key.json`、Responses WebSocketが開通済みの場合は `state/pii-websocket-deployment.json` も確認します。開通済みの経路は[第15章の開通手順](15-deploy-gateway.md#6-3-responses-websocket-を開通して試験する)を再実行しても照合のみです。必要な記録がなければ原本の所在を調べ、鍵の再作成や記録の手入力は行いません。
+2. [必要な記録](../operations/maintenance-records.md#保管する記録)を作業PCに集約します。第15章を実施済みなら `state/pii-app-deployment.json` と `state/pii-rest-deployment.json` を確認します。既存のPortal API認証キーを使う場合は `state/portal-api-auth-key.json`、Responses WebSocketが開通済みの場合は `state/pii-websocket-deployment.json` も確認します。開通済みの経路は[第15章の開通手順](15-deploy-gateway.md#6-3-responses-websocket-を開通して試験する)を再実行しても照合のみです。必要な記録がなければ原本の所在を調べ、鍵の再作成や記録の手入力は行いません。
 3. 専用ストレージがない場合は、作業PCから新しい資材で[第05章の基盤配備](05-build-infra.md)を再実行します。[第06章の保管先](06-verify-infra.md#維持管理資料の保管先を確認する)で専用ストレージとBlobのPrivate Endpointを確認し、[管理VMとPrivate EndpointのNSG](../operations/network-security-groups.md)で両者の間のTCP 443を照合します。
-4. [第12章の認証設定の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)を行います。一致していればEntraアプリの再登録は不要です。[13-1](#13-1-配備先と接続経路を確認する)に戻り、同じ作業PCで第17章の保管と一時許可の終了まで進めます。
+4. [第12章の認証設定の照合](12-entra-graph.md#12-5-照合担当がentraとapimの設定を確認する)を行います。一致していればEntraアプリの再登録は不要です。[13-1](#13-1-配備先と接続経路を確認する)に戻り、同じ作業PCで第18章の保管と一時許可の終了まで進めます。
 
 管理VMから作業PCへ戻すときは[既存の承認済み経路](#既存の承認済み経路で引き継ぐ)を使います。逆に作業PCから管理VMへ個別に送る場合は、Bastion BasicのRDPで受取人がログインし、Managed Run Commandで次の対象を転送できます。 [Bastionのファイル転送要件](https://learn.microsoft.com/azure/bastion/vm-upload-download-native)
 
@@ -160,7 +160,7 @@ az rest --method get --uri "${commandUri}&%24expand=instanceView" `
 | `foundation` | `state/latest.json` | [第06章](06-verify-infra.md)で照合した[第05章](05-build-infra.md)の最新の基盤配備記録 |
 | `foundry` | `state/foundry-deployment.json` | [第14章の配備記録確認](14-deploy-foundry.md#14-3-配備記録を確認して引き継ぐ)で照合した `status: deployed` の記録 |
 | `federation` | `state/credential-provider-federation.json` | 第12章 12-5 の実行出力で `status: verified` を確認し、ファイル内で `entraFederationVerified: true` を確認したもの |
-| `public-dns` | `state/public-dns.json` | 第17章の公開 DNS の照合も VM で行う場合。公開 TLS の証跡は別途照合する |
+| `public-dns` | `state/public-dns.json` | 第18章の公開 DNS の照合も VM で行う場合。公開 TLS の証跡は別途照合する |
 
 ### Managed Run Command で指定したファイルを送る
 

@@ -12,11 +12,13 @@
 | [container-apps](modules/container-apps/) | PortalとCredential Brokerの実行環境、共用ACR、内部DNS |
 | [certificates](modules/certificates/) | 証明書用ID、Vault、実行環境、ネットワーク、[初回発行と更新のJob](modules/certificates/certificate-jobs.bicep) |
 | [management](modules/management/) | 管理VM、保守時のロール、OS監査、シリアル接続と保守クライアントの準備 |
-| [monitoring](modules/monitoring/) | ログ送信、監査BlobとそのPrivate Endpoint、アラート |
+| [monitoring](modules/monitoring/) | ログ送信、監査BlobとそのPrivate Endpoint、アラート、調査用の共有ブック、[Grafana の親リソース](modules/monitoring/grafana/main.bicep) |
 | [guest](guest/) | 管理VMで実行するスクリプトと証明書Jobイメージに入れるワーカー |
 
 空のAzure環境に[第05章](../docs/setup/05-build-infra.md)で基盤を構築し、[第06章](../docs/setup/06-verify-infra.md)で結果を照合します。第05章で監視規則とAzure Monitorのアクショングループも作成します。[第07章](../docs/setup/07-notification-recipients.md)で宛先を照合し、[第08章](../docs/setup/08-notification-test.md)で受信を試験します。この資材での構築を再開するときは、NSGカタログが対象とするサブネットの作成済みルールを読み取り、現行の定義と照合します。規則名・通信条件が一致しない場合は、基盤のネットワーク配備に進む前に停止します。
 
 導入先固有の設定は[paramsの例とSchema](../params/)を基に、環境別の保護paramsに記入します。 [入力手順](../docs/setup/04-params.md)
 
-GatewayのAPI・ポリシー・アプリ配備は [apps/api-gateway/deploy](../apps/api-gateway/deploy/)、Portal本体の配備は [apps/portal/deploy](../apps/portal/deploy/) にあります。
+GatewayのAPI・ポリシー・アプリ配備は [apps/api-gateway/deploy](../apps/api-gateway/deploy/)、Portal本体の配備は [apps/portal/deploy](../apps/portal/deploy/) にあります。両アプリの配備後に[第17章](../docs/setup/17-deploy-dashboard.md)で Grafana の画面定義を反映します。基盤の再配備では画面定義を更新しません。
+
+画面を修正するときは [grafana](modules/monitoring/grafana/) の `overview.json`（全体概要）、`canvas.json`（構成図）、`tabs/`（個別タブ）、`styles.json`（表示形式）、`logs/`（KQL）を編集します。[画面の生成処理](../scripts/deployment/helpers/dashboard_definition.py)が監視先の役割を各環境のリソースに対応付け、[容量の表示処理](../scripts/deployment/helpers/dashboard_capacity.py)がパネル番号に対応する説明と参考線を設定します。パネルの追加や番号変更時は、[合成環境での試験](../tests/audit/test_dashboard_definition.py)で表示先と参照先を確認します。

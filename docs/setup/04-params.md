@@ -82,15 +82,17 @@ test -f "$DEPLOY_PARAMS_FILE"
 }
 ```
 
-一覧は1〜100件で、重複や範囲の重なりは認めません。設定の保存や `azd up` では公開されません。第05章の `open` で選択したサービスだけに一覧を適用し、第17章の `finalize` で同じ一覧を維持管理資料専用のBlobに一時許可します。自動検出でIPを追加しません。
+一覧は1〜100件で、重複や範囲の重なりは認めません。設定の保存や `azd up` では公開されません。第05章の `open` で選択したサービスだけに一覧を適用し、第18章の `finalize` で同じ一覧を維持管理資料専用のBlobに一時許可します。自動検出でIPを追加しません。
 
 許可範囲に含まれる出口を共有する他の端末にも接続経路が開くため、範囲は必要最小限に絞ります。Foundryでは `/31` が2規則に分かれるため、[入力条件と規則数](../reference/configuration/parameters.md#construction-sources)と[第05章の一時許可](05-build-infra.md#construction-access)を確認してください。
 
 <a id="responses-websocket-preparation"></a>
 
-### Responses WebSocket を使うか決める
+### PII 専用サブネットを確保し、Responses WebSocket を使うか決める
 
-標準構成の Responses、Chat Completions、画像生成は [PII 専用中継](15-deploy-gateway.md#pii-relay)を通ります。初回の `azd up` より前に `network.subnetPrefixes.pii` に専用の未使用の `/26` を指定します。マスキングを省略できる要求にも同じ経路を使います。
+**全環境で `network.subnetPrefixes.pii` は必須です。** 初回の `azd up` より前に、VNet 内で他のサブネットと重複しない未使用の `/26` を指定します。Responses、Chat Completions、対象の画像生成は [PII 専用中継](15-deploy-gateway.md#pii-relay)を通ります。`X-PII-Masking: false` で検査を省略できる要求にも同じ経路を使います。
+
+次の設定で Responses WebSocket を利用するか選びます。どちらでも専用中継を配備します。
 
 | 利用する経路 | `gateway.responsesWebSocketEnabled` |
 | --- | --- |

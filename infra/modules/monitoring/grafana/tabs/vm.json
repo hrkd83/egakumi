@@ -1,0 +1,266 @@
+{
+  "tab": "管理VM",
+  "panels": [
+    {
+      "id": 1038,
+      "title": "管理VMの可用性（1分平均）",
+      "type": "timeseries",
+      "description": "VmAvailabilityMetric · Average　Azure が 1 分ごとに記録する VM の可用性です。100% 未満なら計画停止や再起動の時刻とリソース正常性を確認します。選択期間の最終取得値です。収集が止まると停止前の値が残る場合があります。現在の電源状態は管理VMの画面で確認してください。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "VmAvailabilityMetric",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "可用性"
+        }
+      ],
+      "style": "timeseries-1038",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 1039,
+        "title": "可用性 ｜ VmAvailabilityMetric",
+        "content": "Azure が記録した管理VMの可用性です。全体概要で表示した最終取得値までの推移を確認できます。\n\n**判断の目安**　100% 未満の時刻は計画停止や再起動と照合します。欠測区間は稼働を判断できません。\n\n**確認する場所**　管理VMの電源状態、リソース正常性、アクティビティログを確認します。可用性が正常でもエージェントの記録が途切れた場合は、監視エージェントと収集設定を調べます。"
+      }
+    },
+    {
+      "id": 936,
+      "title": "CPU 使用率（1分平均）",
+      "type": "timeseries",
+      "description": "Percentage CPU · Average　管理VMが使用している CPU の割合です。対話操作や保守作業が重なると上がります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Percentage CPU",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        }
+      ],
+      "style": "timeseries-799",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 937,
+        "title": "処理負荷 ｜ Percentage CPU",
+        "content": "管理VMが使用している CPU の割合です。対話操作や保守作業が重なると上がります。\n\n**判断の目安**　80% 以上が続き、操作の遅さと重なる場合は負荷を確認します。95% は優先点検の目安です。\n\n**確認する場所**　保守・配備の時刻と OS 内のプロセス別 CPU、メモリ、ディスク負荷を比較します。"
+      }
+    },
+    {
+      "id": 938,
+      "title": "空きメモリ率（1分平均）",
+      "type": "timeseries",
+      "description": "Available Memory Percentage · Average　管理VM が使用できるメモリの割合です。低いほど余裕が少なくなります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Available Memory Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "空きメモリ"
+        }
+      ],
+      "style": "timeseries-938",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 939,
+        "title": "メモリの余裕 ｜ Available Memory",
+        "content": "管理VM が使用できるメモリの割合です。低いほど余裕が少なくなります。\n\n**判断の目安**　20% を下回る状態が続けばメモリ消費を調べます。10% 未満は優先点検の目安です。\n\n**確認する場所**　利用中のアプリとバックグラウンド処理、ページングの有無を確認します。"
+      }
+    },
+    {
+      "id": 940,
+      "title": "論理ディスクの空き率（区間最小）",
+      "type": "timeseries",
+      "description": "Perf · 空き率の最小　管理VM 内で収集した論理ディスク全体の空き率です。表示期間に応じた区間ごとの最低値を示します。",
+      "queries": [{"ref": "A", "log": "disk-free"}],
+      "style": "timeseries-938",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 941,
+        "title": "ディスク容量 ｜ Perf",
+        "content": "管理VM 内で収集した論理ディスク全体の空き率です。表示期間に応じた区間ごとの最低値を示します。\n\n**判断の目安**　20% 未満なら整理や拡張を計画し、10% 未満なら優先して確認します。個々のドライブで偏る場合があります。\n\n**確認する場所**　VM 内の各ドライブ、作業資材、更新用ファイルを調べます。欠測時は Heartbeat と収集設定を確認します。"
+      }
+    },
+    {
+      "id": 942,
+      "title": "OS ディスクの I/O 上限使用率（1分平均）",
+      "type": "timeseries",
+      "description": "OS Disk IOPS Consumed Percentage · Average ／ OS Disk Bandwidth Consumed Percentage · Average　OS ディスクの秒間操作回数と転送帯域が、それぞれの性能上限にどこまで近づいたかを示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "OS Disk IOPS Consumed Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "IOPS"
+        },
+        {
+          "ref": "B",
+          "resource": "vm",
+          "metric": "OS Disk Bandwidth Consumed Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "帯域"
+        }
+      ],
+      "style": "timeseries-741",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 943,
+        "title": "I/O の余力 ｜ IOPS・帯域",
+        "content": "OS ディスクの秒間操作回数と転送帯域が、それぞれの性能上限にどこまで近づいたかを示します。\n\n**判断の目安**　上限付近が続くと読み書きが待たされます。空き容量が多くても発生します。\n\n**確認する場所**　ディスクの性能設定と VM サイズ、配備や更新ファイルの読み書きが集中した時刻を確認します。"
+      }
+    },
+    {
+      "id": 944,
+      "title": "監視エージェントの稼働記録（5分ごと）",
+      "type": "timeseries",
+      "description": "Heartbeat · 5分ごと　管理VM の監視エージェントから受信した記録の件数です。記録のない区間は空白にします。",
+      "queries": [{"ref": "A", "log": "heartbeat"}],
+      "style": "timeseries-944",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 945,
+        "title": "記録の到着 ｜ Heartbeat",
+        "content": "管理VM の監視エージェントから受信した記録の件数です。記録のない区間は空白にします。\n\n**判断の目安**　利用中に途切れたら VM の停止、エージェント異常や収集の遅れを疑います。計画停止中の空白は想定内です。\n\n**確認する場所**　VM の電源状態と拡張機能、Log Analytics への接続と収集ルールを照合します。"
+      }
+    },
+    {
+      "id": 946,
+      "title": "CPU 使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Percentage CPU · Average　1分平均から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Percentage CPU",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "CPU": {"aggregations": ["max", "mean"], "operation": "aggregate"},
+                "Time": {"aggregations": [], "operation": "groupby"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [
+                {
+                  "dateFormat": "YYYY-MM-DD",
+                  "destinationType": "time",
+                  "targetField": "Time",
+                  "timezone": "Asia/Tokyo"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-749",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 947,
+        "title": "サイズの見直し ｜ CPU",
+        "content": "1分平均から日最大と日平均を求めます。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　定期作業で最大が一時上がるだけか、通常時にも余裕が減っているかを比較します。\n\n**確認する場所**　同じ曜日の作業内容と処理時間を確認し、並行作業の分散や VM サイズを検討します。"
+      }
+    },
+    {
+      "id": 948,
+      "title": "空きメモリ率の最低と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Available Memory Percentage · Average　1分平均の空きメモリ率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "vm",
+          "metric": "Available Memory Percentage",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "空きメモリ"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "空きメモリ": {"aggregations": ["min", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [
+                {
+                  "dateFormat": "YYYY-MM-DD",
+                  "destinationType": "time",
+                  "targetField": "Time",
+                  "timezone": "Asia/Tokyo"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-948",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 949,
+        "title": "メモリの見直し ｜ 空き率",
+        "content": "1分平均の空きメモリ率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　最低だけでなく平均も下がり続ける場合は、常駐プロセスによるメモリ消費の増加を疑います。\n\n**確認する場所**　VM 内のアプリ別使用量と再起動履歴を確認します。"
+      }
+    },
+    {
+      "id": 950,
+      "title": "論理ディスク空き率（日別最低・30日）",
+      "type": "timeseries",
+      "description": "Perf · 日別最低　日本時間で日ごとの最低空き率を示します。初日と当日は部分集計です。",
+      "queries": [{"ref": "A", "log": "disk-daily"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-950",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 951,
+        "title": "ディスク拡張の判断 ｜ 空き率",
+        "content": "日本時間で日ごとの最低空き率を示します。初日と当日は部分集計です。\n\n**判断の目安**　同じ曜日の値を比較し、更新や配備作業の後も空きが戻らない場合は増加量を調べます。\n\n**確認する場所**　ドライブごとの残容量と増加したファイルを確認します。監視記録のない日は空白です。"
+      }
+    }
+  ]
+}

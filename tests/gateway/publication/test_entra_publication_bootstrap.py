@@ -112,6 +112,7 @@ def controller_fixture():
     inventory[apim + "/policies/policy"] = response(apim + "/policies/policy", {"format": "rawxml", "value": prior_global})
     for kind in ("apis", "policyFragments", "backends", "products", "namedValues", "loggers", "diagnostics"):
         inventory[apim + "/" + kind] = response(apim + "/" + kind, value=[])
+    legacy.add_pii_connections(inventory, plan)
     source = {"schemaVersion": 2, "apis": [], "policies": [], "backends": [], "namedValues": [], "apiChildren": []}
     for api in plan["parameters"]["apiDefinitions"]["value"]:
         api["released"] = True
@@ -267,6 +268,7 @@ class BootstrapControllerTests(unittest.TestCase):
         original[global_id] = response(global_id, {"format": "rawxml", "value": publish.CLOSED_INITIAL_POLICY})
         for kind in ("apis", "policyFragments", "backends", "products", "namedValues", "loggers", "diagnostics"):
             original[apim + "/" + kind] = response(apim + "/" + kind, value=[])
+        legacy.add_pii_connections(original, plan)
         for resource_id in plan["publishedApiIds"]:
             original[resource_id] = legacy.ok({}, 404)
         original.pop(apim + "/policyFragments/core-common-authentication")

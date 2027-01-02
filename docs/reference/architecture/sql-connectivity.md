@@ -4,7 +4,7 @@
 
 対象はPortal、Credential BrokerとそのJob、SQL初期化Job、管理VMが利用する共有SQLサーバーである。APIM製品自身のSqlサービスタグ向け通信は別の経路として定義する。 [APIMのSQL基盤通信](network-communication-requirements.md#flow-apim-sql-platform)
 
-初期構築で作業PCからのDBA本人接続が必要な期間だけ、[第05章の一時許可](../../operations/construction-access.md)で `constructionAccess.sourceIps` の公開IPv4とCIDRを許可する。省略時はAzure SQLが観測した送信元1件だけを使う。ProxyのTCP 1433、TLSとEntra専用認証は維持する。第17章で構築規則を回収してパブリックアクセスを無効にし、運用中は管理VMからPrivate Endpointを使う。
+初期構築で作業PCからのDBA本人接続が必要な期間だけ、[第05章の一時許可](../../operations/construction-access.md)で `constructionAccess.sourceIps` の公開IPv4とCIDRを許可する。省略時はAzure SQLが観測した送信元1件だけを使う。ProxyのTCP 1433、TLSとEntra専用認証は維持する。接続が不要になれば構築規則を回収してパブリックアクセスを無効にし、[第18章](../../setup/18-verify-deployment.md#finalize-construction)で閉鎖を確認する。運用中は管理VMからPrivate Endpointを使う。
 
 ## ネットワーク上の採用理由
 

@@ -1,0 +1,285 @@
+{
+  "tab": "Key Vault",
+  "panels": [
+    {
+      "id": 920,
+      "title": "保管先の可用性（5分平均）",
+      "type": "timeseries",
+      "description": "Availability · Average　アプリ、APIM、公開 TLS、ルート CA、中間 CA の5つを比較します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "APIM"
+        },
+        {
+          "ref": "C",
+          "resource": "tlsVault",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "公開 TLS"
+        },
+        {
+          "ref": "D",
+          "resource": "rootVault",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "ルート CA"
+        },
+        {
+          "ref": "E",
+          "resource": "intermediateVault",
+          "metric": "Availability",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "中間 CA"
+        }
+      ],
+      "style": "timeseries-855",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 921,
+        "title": "鍵・証明書の保管先 ｜ Availability",
+        "content": "アプリ、APIM、公開 TLS、ルート CA、中間 CA の5つを比較します。\n\n**判断の目安**　100% から低下した保管先を確認します。アクセス許可の不足や証明書の期限切れは可用性だけでは判断できません。\n\n**確認する場所**　対象のリソース正常性と要求の応答コード、利用側の認証エラーを確認します。"
+      }
+    },
+    {
+      "id": 922,
+      "title": "処理上限に対する負荷（5分平均）",
+      "type": "timeseries",
+      "description": "SaturationShoebox · Average　各保管先で操作の制限にどれだけ近づいているかを示します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "APIM"
+        },
+        {
+          "ref": "C",
+          "resource": "tlsVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "公開 TLS"
+        },
+        {
+          "ref": "D",
+          "resource": "rootVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "ルート CA"
+        },
+        {
+          "ref": "E",
+          "resource": "intermediateVault",
+          "metric": "SaturationShoebox",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "中間 CA"
+        }
+      ],
+      "style": "timeseries-922",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 923,
+        "title": "処理制限の余裕 ｜ SaturationShoebox",
+        "content": "各保管先で操作の制限にどれだけ近づいているかを示します。\n\n**判断の目安**　75% 超を早めに確認する目安とします。短い急増が隠れる場合は1分間隔で調べます。\n\n**確認する場所**　API 操作別の要求と 429、再試行、鍵の取得頻度やキャッシュを確認します。"
+      }
+    },
+    {
+      "id": 924,
+      "title": "API 応答時間（5分平均）",
+      "type": "timeseries",
+      "description": "ServiceApiLatency · Average　Key Vault の API で観測した応答時間です。操作のない時間は点が空きます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "ServiceApiLatency",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "ServiceApiLatency",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "APIM"
+        },
+        {
+          "ref": "C",
+          "resource": "tlsVault",
+          "metric": "ServiceApiLatency",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "公開 TLS"
+        },
+        {
+          "ref": "D",
+          "resource": "rootVault",
+          "metric": "ServiceApiLatency",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "ルート CA"
+        },
+        {
+          "ref": "E",
+          "resource": "intermediateVault",
+          "metric": "ServiceApiLatency",
+          "aggregation": "Average",
+          "grain": "PT5M",
+          "alias": "中間 CA"
+        }
+      ],
+      "style": "timeseries-924",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 925,
+        "title": "読み書きの遅れ ｜ ServiceApiLatency",
+        "content": "Key Vault の API で観測した応答時間です。操作のない時間は点が空きます。\n\n**判断の目安**　平常時からの上昇や 1 秒を超える応答が続く場合は要調査です。\n\n**確認する場所**　処理上限への接近と操作の集中、利用側の再試行、リソース正常性を確認します。"
+      }
+    },
+    {
+      "id": 926,
+      "title": "アプリと APIM の操作数（5分ごと）",
+      "type": "timeseries",
+      "description": "ServiceApiHit · Count　アプリ用と APIM 用の Key Vault で受けた操作回数です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "keyVault",
+          "metric": "ServiceApiHit",
+          "aggregation": "Count",
+          "grain": "PT5M",
+          "alias": "アプリ"
+        },
+        {
+          "ref": "B",
+          "resource": "apimVault",
+          "metric": "ServiceApiHit",
+          "aggregation": "Count",
+          "grain": "PT5M",
+          "alias": "APIM"
+        }
+      ],
+      "style": "timeseries-926",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 927,
+        "title": "アプリ利用 ｜ ServiceApiHit",
+        "content": "アプリ用と APIM 用の Key Vault で受けた操作回数です。\n\n**判断の目安**　業務の要求数が同じでも取得回数だけ増えれば、再起動や設定の再読み込みを疑います。\n\n**確認する場所**　操作の種類と呼び出し元、APIM の変更やアプリの配備時刻を照合します。"
+      }
+    },
+    {
+      "id": 928,
+      "title": "証明書関連の操作数（5分ごと）",
+      "type": "timeseries",
+      "description": "ServiceApiHit · Count　公開 TLS、ルート CA、中間 CA の保管先に対する操作を分けます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "tlsVault",
+          "metric": "ServiceApiHit",
+          "aggregation": "Count",
+          "grain": "PT5M",
+          "alias": "公開 TLS"
+        },
+        {
+          "ref": "B",
+          "resource": "rootVault",
+          "metric": "ServiceApiHit",
+          "aggregation": "Count",
+          "grain": "PT5M",
+          "alias": "ルート CA"
+        },
+        {
+          "ref": "C",
+          "resource": "intermediateVault",
+          "metric": "ServiceApiHit",
+          "aggregation": "Count",
+          "grain": "PT5M",
+          "alias": "中間 CA"
+        }
+      ],
+      "style": "timeseries-926",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 929,
+        "title": "証明書の利用 ｜ ServiceApiHit",
+        "content": "公開 TLS、ルート CA、中間 CA の保管先に対する操作を分けます。\n\n**判断の目安**　定期処理や証明書の取得に合わせて増える場合があります。操作回数だけでは更新成功と判定できません。\n\n**確認する場所**　証明書の確認・発行・適用の実行履歴と、下段の有効期限を比較します。"
+      }
+    },
+    {
+      "id": 930,
+      "title": "公開 TLS の残日数（確認時・30日）",
+      "type": "timeseries",
+      "description": "certificate-job-expiry-unix · 記録時の残日数　App Gateway が使う公開証明書の確認ジョブの記録です。 直近30日の確認時点での残日数を示します。",
+      "queries": [{"ref": "A", "log": "tls-expiry"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-930",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 931,
+        "title": "公開 TLS ｜ 有効期限",
+        "content": "App Gateway が使う公開証明書の確認ジョブの記録です。 直近30日の確認時点での残日数を示します。\n\n**判断の目安**　既存監視の目安は残り14日未満です。グラフの最後の点が古い場合は期限と併せて確認ジョブの停止を疑います。\n\n**確認する場所**　確認ジョブの実行履歴と対象の有効期限を照合します。新しい版への切り替えは利用側でも確認します。"
+      }
+    },
+    {
+      "id": 932,
+      "title": "中間 CA の残日数（確認時・30日）",
+      "type": "timeseries",
+      "description": "expiresUnix · 記録時の残日数　Firewall の TLS 検査用中間 CA を日次で点検した記録です。 直近30日の確認時点での残日数を示します。",
+      "queries": [{"ref": "A", "log": "issuing-ca-expiry"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-932",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 933,
+        "title": "中間 CA ｜ 有効期限",
+        "content": "Firewall の TLS 検査用中間 CA を日次で点検した記録です。 直近30日の確認時点での残日数を示します。\n\n**判断の目安**　既存監視の目安は残り60日以下です。グラフの最後の点が古い場合は期限と併せて確認ジョブの停止を疑います。\n\n**確認する場所**　確認ジョブの実行履歴と対象の有効期限を照合します。新しい版への切り替えは利用側でも確認します。"
+      }
+    },
+    {
+      "id": 934,
+      "title": "ルート CA の残日数（確認時・30日）",
+      "type": "timeseries",
+      "description": "expiresUnix · 記録時の残日数　Firewall の信頼チェーンを支えるルート CA の日次記録です。 直近30日の確認時点での残日数を示します。",
+      "queries": [{"ref": "A", "log": "root-ca-expiry"}],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-934",
+      "options": "timeseries-857",
+      "guide": {
+        "id": 935,
+        "title": "ルート CA ｜ 有効期限",
+        "content": "Firewall の信頼チェーンを支えるルート CA の日次記録です。 直近30日の確認時点での残日数を示します。\n\n**判断の目安**　既存監視の目安は残り850日以下です。グラフの最後の点が古い場合は期限と併せて確認ジョブの停止を疑います。\n\n**確認する場所**　確認ジョブの実行履歴と対象の有効期限を照合します。新しい版への切り替えは利用側でも確認します。"
+      }
+    }
+  ]
+}

@@ -18,7 +18,7 @@
 
 ## 管理 VM から配備する
 
-初期構築の配備は[第13章](../setup/13-prepare-management-vm.md)までと同じローカルPCで続けます。以下は[第17章の初回保管](../setup/17-verify-deployment.md#構築記録を保管する)以降の運用手順です。管理VMを初めて使う場合は[ツールの準備](../setup/13-prepare-management-vm.md#management-tools)を済ませます。作業端末ごとにロックは独立しています。同じ環境への書き込みは一度に一台に絞り、担当を切り替えるときに進行中の操作を確認します。
+初期構築の配備は[第13章](../setup/13-prepare-management-vm.md)までと同じローカルPCで続けます。以下は[第18章の初回保管](../setup/18-verify-deployment.md#構築記録を保管する)以降の運用手順です。管理VMを初めて使う場合は[ツールの準備](../setup/13-prepare-management-vm.md#management-tools)を済ませます。作業端末ごとにロックは独立しています。同じ環境への書き込みは一度に一台に絞り、担当を切り替えるときに進行中の操作を確認します。
 
 | 順序 | 場所 | 作業と確認 |
 | --- | --- | --- |

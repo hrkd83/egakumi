@@ -1,0 +1,239 @@
+{
+  "tab": "AppGW",
+  "panels": [
+    {
+      "id": 709,
+      "title": "暗号化・WAF 検査の演算量（1分平均）",
+      "type": "timeseries",
+      "description": "",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "ComputeUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "ComputeUnits（演算単位）",
+          "grains": [60000, 300000, 900000, 1800000, 3600000, 21600000, 43200000, 86400000]
+        }
+      ],
+      "style": "timeseries-709",
+      "options": "timeseries-709",
+      "guide": {"id": 715, "title": "演算量の見方 ｜ ComputeUnits", "content": ""}
+    },
+    {
+      "id": 707,
+      "title": "要求を処理したインスタンス数（5分）",
+      "type": "timeseries",
+      "description": "",
+      "queries": [{"ref": "A", "log": "gateway-instances", "dashboardTime": false}],
+      "queryOptions": {"maxDataPoints": 10000},
+      "style": "timeseries-707",
+      "options": "timeseries-707",
+      "guide": {"id": 716, "title": "処理台数の見方 ｜ InstanceId", "content": ""}
+    },
+    {
+      "id": 708,
+      "title": "演算量の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "ComputeUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "ComputeUnits（演算単位）"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "ComputeUnits（演算単位）": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-708",
+      "options": "timeseries-707",
+      "guide": {
+        "id": 717,
+        "title": "日ごとの比較 ｜ ComputeUnits",
+        "content": "青は 1 分平均のうち、その日の最大値。緑は同じ日の平均値です。日本時間で日ごとに集計します。\n\n**判断の目安**　青だけが上がった日は短い集中、緑も上がった日は長い負荷を疑います。初日と当日は一日分に満たない場合があります。\n\n**確認する場所**　同じ曜日の平均も上がり続けるなら、利用量の増加と最小台数を確認します。"
+      }
+    },
+    {
+      "id": 710,
+      "title": "演算量の推移（30日）",
+      "type": "timeseries",
+      "description": "",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "ComputeUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "ComputeUnits（演算単位）"
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-710",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 718,
+        "title": "ピークの見方 ｜ ComputeUnits",
+        "content": "1 分平均を 30 日分並べます。日平均では隠れる短い集中と、その繰り返しを確認できます。\n\n**判断の目安**　参考線は設定台数から求めた目安です。孤立した山と、毎日同じ時間に続く山を区別します。\n\n**確認する場所**　山の時間帯に絞り、処理台数とスループットを照合します。増設に通常 3〜5 分かかる点も考慮します。"
+      }
+    },
+    {
+      "id": 711,
+      "title": "処理容量の使用量と固定課金分（CU）",
+      "type": "timeseries",
+      "description": "Azure Monitor メトリック。青の CapacityUnits は、演算・持続接続・スループットの負荷を同じ単位に換算し、最も大きい値を採ったものです。緑の FixedBillableCapacityUnits は最小台数 × 10 の固定課金分です。CU は Azure の容量単位で、ストレージ容量・稼働台数・使用率は表しません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "CapacityUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "使用量｜CapacityUnits"
+        },
+        {
+          "ref": "B",
+          "resource": "gateway",
+          "metric": "FixedBillableCapacityUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "固定分｜FixedBillableCapacityUnits"
+        }
+      ],
+      "style": "timeseries-711",
+      "options": "timeseries-707",
+      "guide": {
+        "id": 719,
+        "title": "容量単位の見方 ｜ CU",
+        "content": "演算・持続接続・転送量を共通の単位に換算し、最大の値を青で表示します。緑は最小台数 × 10 の固定課金分です。\n\n**判断の目安**　青が緑を下回る時間は固定分の範囲です。上回ると追加課金の対象になります。緑は処理の上限を表しません。\n\n**確認する場所**　増加時は演算量、接続数、スループットを比較し、どの負荷が伸びたか確認します。"
+      }
+    },
+    {
+      "id": 712,
+      "title": "固定課金分を超えた処理容量（30日）",
+      "type": "timeseries",
+      "description": "Azure Monitor メトリックの EstimatedBilledCapacityUnits（課金対象の推定値）から FixedBillableCapacityUnits（最小台数の固定分）を引いた容量単位（CU）です。固定分を超えた処理容量の傾向を見ます。金額はコスト分析で確認します。絶対日時指定時は選択期間を使います。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "EstimatedBilledCapacityUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "課金対象"
+        },
+        {
+          "ref": "B",
+          "resource": "gateway",
+          "metric": "FixedBillableCapacityUnits",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "固定分"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "calculateField",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "alias": "追加の課金対象（推定 CU）",
+              "binary": {
+                "left": {"matcher": {"id": "byName", "options": "課金対象"}},
+                "operator": "-",
+                "right": {"matcher": {"id": "byName", "options": "固定分"}}
+              },
+              "mode": "binary",
+              "replaceFields": true
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-712",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 720,
+        "title": "追加課金分の見方 ｜ CU",
+        "content": "推定課金容量から固定分を引いた値です。単位は CU です。金額や追加された台数は直接読み取れません。\n\n**判断の目安**　0 は固定分の範囲です。短い山と、毎日のように長く続く山を区別します。\n\n**確認する場所**　長時間続く場合はコスト分析で実際の料金を確認し、最小台数を増やす費用と増設待ちを減らす効果を比べます。"
+      }
+    },
+    {
+      "id": 713,
+      "title": "ネットワークスループット（B/s）",
+      "type": "timeseries",
+      "description": "Azure Monitor メトリックの Throughput。App Gateway が処理した1秒あたりのバイト数を1分平均で示します。普段より大きな値が続くときは、ファイルの送受信や大きな応答の増加と容量単位の推移を照合します。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "Throughput",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "Throughput（バイト／秒）"
+        }
+      ],
+      "style": "timeseries-713",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 721,
+        "title": "転送量の見方 ｜ Throughput",
+        "content": "1 秒あたりに転送したバイト数の 1 分平均です。データ量に合わせて kB/s や MB/s に表示が変わります。\n\n**判断の目安**　同じ曜日・時間帯と比較します。転送量の増加だけで異常とは判断しません。\n\n**確認する場所**　接続数が同じで転送量だけが増えたら、ファイル転送や応答サイズを確認します。演算量と処理容量の増加も照合します。"
+      }
+    },
+    {
+      "id": 714,
+      "title": "クライアント接続数（1分単位）",
+      "type": "timeseries",
+      "description": "Azure Monitor メトリックの CurrentConnections。クライアントからの接続数にヘルスプローブなども含みます。Azure の集計方式は合計のため1分間隔に固定しています。継続的な増加は、接続の長期化や再接続の増加と照合します。持続接続だけを数えた値ではありません。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "gateway",
+          "metric": "CurrentConnections",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "CurrentConnections（接続数）"
+        }
+      ],
+      "style": "timeseries-714",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 722,
+        "title": "接続数の見方 ｜ CurrentConnections",
+        "content": "クライアント側の接続数を 1 分単位で表示します。ヘルスプローブなども含みます。\n\n**判断の目安**　普段の時間帯別の範囲に戻るかを見ます。接続数だけで台数や上限に対する利用率は計算できません。\n\n**確認する場所**　利用が落ち着いても高いままなら、同じ時間帯の要求数を確認し、長時間の応答や再接続を調べます。"
+      }
+    }
+  ]
+}

@@ -65,7 +65,10 @@ def public_fixture(profile="dev"):
     parameters["configFile"] = "options.json"
     parameters.pop("capacity")
     options = profile_options(profile)
-    # この独立したconfigは標準プロファイルを指定しない。
+    # 独立した options.json では標準プロファイルの SKU・版の解決を行わない。
+    for model in options["services"]["modelDeployments"]:
+        model.setdefault("skuName", "GlobalStandard")
+        model.setdefault("modelVersion", "2026-01-01")
     options["monitoring"]["auditImmutabilityMode"] = "Locked"
     return parameters, options
 
@@ -82,7 +85,6 @@ def fixture():
     value["network"].update(reference["network"])
     value["network"]["subnetPrefixes"].pop("relay", None)
     value["network"]["subnetPrefixes"].pop("index", None)
-    value["network"]["subnetPrefixes"].pop("pii", None)
     for key in ("snatPrivateRanges", "idpsPrivateRanges"):
         value["network"]["firewall"].pop(key, None)
     value["gateway"]["publicHostName"] = reference["gateway"]["publicHostName"]

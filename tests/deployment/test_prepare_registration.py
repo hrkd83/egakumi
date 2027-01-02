@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 from tests import REPOSITORY
+from tests.support.private_paths import directory_link, file_link, write_private
+from deployment.helpers.paths import private_parent
 
 CORE = REPOSITORY
 spec = importlib.util.spec_from_file_location("prepare_registration", CORE / "scripts/setup/prepare_registration.py")
@@ -79,11 +81,9 @@ class RegistrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             path = root / ".local/test/params.local.json"
-            path.parent.mkdir(parents=True, mode=0o700)
-            (root / ".local").chmod(0o700)
-            path.write_text(json.dumps({**INPUT, "configFile": "unread-config.json",
+            private_parent(path, root)
+            write_private(path, json.dumps({**INPUT, "configFile": "unread-config.json",
                 "credentialProviders": {"graphDelegated": {"clientId": "<GRAPH_APP_CLIENT_ID>"}}}))
-            path.chmod(0o600)
             with mock.patch.object(registration, "ROOT", root), \
                  mock.patch.dict(os.environ, {"PRIVATE_SENTINEL": "DO_NOT_PRINT", "WORKFORCE_REGISTRATION_RESOURCE_STEM": "old-value"}), \
                  mock.patch.object(registration, "bicep_executable", return_value="/mock/bicep"), \
@@ -104,26 +104,34 @@ class RegistrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             path = root / ".local/test/params.local.json"
-            path.parent.mkdir(parents=True, mode=0o700)
-            (root / ".local").chmod(0o700)
-            path.write_text(json.dumps(INPUT))
-            path.chmod(0o600)
+            private_parent(path, root)
+            write_private(path, json.dumps(INPUT))
             self.assertEqual(registration.load_registration_configuration(path, root), INPUT)
-            for mode in (0o644, 0o666):
-                path.chmod(mode)
-                with self.subTest(mode=mode), self.assertRaises(ValueError):
+            path.unlink()
+            # Windowsの既定の継承DACLは、ファイル自身の所有者限定DACLと異なる。
+            path.write_text(json.dumps(INPUT))
+            modes = (None,) if os.name == "nt" else (0o644, 0o666)
+            for mode in modes:
+                if mode is not None:
+                    path.chmod(mode)
+                with self.subTest(mode=mode), self.assertRaises(ValueError), \
+                        mock.patch.object(Path, "read_text", side_effect=AssertionError("unsafe read")):
                     registration.load_registration_configuration(path, root)
-            path.chmod(0o600)
-            path.write_text(json.dumps({**INPUT, "environmentName": "other"}))
+            path.unlink()
+            write_private(path, json.dumps({**INPUT, "environmentName": "other"}))
             with self.assertRaises(ValueError):
                 registration.load_registration_configuration(path, root)
             path.unlink()
-            (root / "outside.json").write_text(json.dumps(INPUT))
-            path.symlink_to(root / "outside.json")
-            with self.assertRaises(ValueError):
+            outside = root / "outside"
+            outside.mkdir()
+            write_private(outside / path.name, json.dumps(INPUT))
+            with file_link(path, outside / path.name) as linked, self.assertRaisesRegex(ValueError, "symbolic links|reparse points"):
+                registration.load_registration_configuration(linked, root)
+            path.parent.rmdir()
+            with directory_link(path.parent, outside), self.assertRaisesRegex(ValueError, "symbolic links|reparse points"):
                 registration.load_registration_configuration(path, root)
             with self.assertRaises(ValueError):
-                registration.load_registration_configuration(root / "outside.json", root)
+                registration.load_registration_configuration(outside / path.name, root)
 
     def test_cli_failures_do_not_echo_parameters_or_private_process_output(self):
         for result in (subprocess.CompletedProcess([], 1, "PRIVATE_STDOUT", "PRIVATE_STDERR"), subprocess.CompletedProcess([], 0, "PRIVATE_STDOUT", "")):

@@ -146,6 +146,19 @@ class MaintenanceRecordsTests(unittest.TestCase):
             receipt.write_bytes(original)
         self.transport.request.assert_not_called()
 
+    def test_handoff_requires_both_pii_records_before_contacting_azure(self):
+        for stage in ("app", "rest"):
+            name = f"state/pii-{stage}-deployment.json"
+            with self.subTest(stage=stage):
+                self.assertIn(name, records.REQUIRED)
+                path = self.pc.root / name
+                original = path.read_bytes()
+                path.unlink()
+                with self.assertRaises(records.RecordError):
+                    records.validate_handoff(self.pc, self.config)
+                self.write(name, json.loads(original))
+        self.transport.request.assert_not_called()
+
     def test_preflight_checks_actual_stage_shapes_before_any_azure_call(self):
         params = json.loads(self.pc.params.read_bytes())
         params["gateway"].update(responsesWebSocketEnabled=True)
@@ -216,7 +229,7 @@ class MaintenanceRecordsTests(unittest.TestCase):
 
     def test_fresh_restore_and_idempotent_retry_do_not_transfer_unselected_files(self):
         for name in ("secrets/password.txt", "state/gateway-plan.json", "state/operations/action.json",
-                     "generated/main.parameters.json", "evidence/17/test.json"):
+                     "generated/main.parameters.json", "evidence/17/dashboard.json", "evidence/18/test.json"):
             self.write(name, {"password": "<SYNTHETIC_PRIVATE_DATA>"})
         self.write("state/portal-build.json", {"status": "built", "label": "合成データ"})
         self.assertEqual(records.run("save", self.pc), 1)

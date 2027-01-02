@@ -89,10 +89,7 @@ def silence_wav(seconds=1, rate=24000) -> bytes:
 
 def private_bytes(path: Path, data: bytes):
     """生成資材を所有者だけが読めるバイナリーファイルとして保存する。"""
-    path = private_parent(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        os.fchmod(stream.fileno(), 0o600); stream.write(data)
+    private_write(path, data)
 
 
 def assets(directory: Path) -> dict:

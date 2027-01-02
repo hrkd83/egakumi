@@ -30,6 +30,7 @@ import uuid
 
 from clients.integration_client import auth_headers, correlations, endpoint, usage_numbers
 from deployment.helpers.paths import private_parent
+from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
 
 
 CASES = ("normal", "invalid-question", "anonymous", "unregistered", "disallowed-model", "missing-model", "oversized")
@@ -187,9 +188,16 @@ async def probe(url, model, case, headers, *, transport=None, timeout=60):
 def open_new(path):
     """要求を送る前に証跡を確保し、既存ファイルやリンクは上書きしない。"""
     path = private_parent(Path(path))
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    os.fchmod(descriptor, 0o600)
-    return os.fdopen(descriptor, "w")
+    check_private_permissions(path.parent, directory=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        protect_new_path(path)
+        return os.fdopen(descriptor, "w", encoding="utf-8")
+    except BaseException:
+        os.close(descriptor)
+        path.unlink(missing_ok=True)
+        raise
 
 
 def main():

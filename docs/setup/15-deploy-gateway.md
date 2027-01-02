@@ -2,7 +2,7 @@
 
 前：[14. Foundryモデルを個別配備](14-deploy-foundry.md) · [README](../../README.md) · 次：[16. Portalの個別配備](16-deploy-portal.md)
 
-第14章で確認した Foundry の配備結果を使って Gateway の公開対象を決める。基盤のAPIM、共通SQL、非公開ACR、ACA環境を使い、BrokerとCredential Managerの本人接続基盤を配備する。その後、APIMのAPI定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
+第14章で確認した Foundry の配備結果を使って Gateway の公開対象を決める。**新規構築では手順 1〜3 の後、[手順 6-1](#6-1-鍵専用アプリapim-の接続先を順に用意する) で PII 専用中継を配備する。** 続いて手順 4 で Broker と Credential Manager の本人接続基盤を配備し、APIM の API 定義、バックエンド、ポリシー、製品を登録する。 [監査の構成と受入条件](../reference/audit/request-body-audit.md)
 
 | `apps` 配下の資材 | Gateway個別配備での役割 |
 | --- | --- |
@@ -38,7 +38,7 @@ Broker SQLのvCore数・最大データ容量はparamsの `capacity.brokerSql` �
 
 共通基盤とGatewayの設定は同じparams・保護stateを使う。Gateway工程は基盤にあるcredentials DBのスキーマ、本人接続に必要なCM権限、Broker、照合ジョブ、APIM APIを配備する。
 
-標準構成では、第05章で作成した専用サブネットと内部環境、Cosmos DB、Private Endpoint を確認する。専用中継の実行 ID に検査記録の読み書きと Azure Language の検査権限が必要になる。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
+第05章で作成した PII 専用のサブネットと内部環境、Cosmos DB、Private Endpoint を確認する。専用中継の実行 ID に検査記録の読み書きと Azure Language の検査権限が必要になる。 [第05章の基盤配備](05-build-infra.md#5-4-azd-upを実行する)
 
 APIM に修正を先行適用した場合も、今回の資材と Azure 上の定義を直接照合する。既に一致する定義は維持する。通常の配備では、前回の API 公開記録を復元する必要はない。
 
@@ -56,9 +56,8 @@ SQLサーバーは`sql-<stem>`、Private Endpointは`pep-<stem>-sql`。`<stem>`�
 
 | 状況 | この章での実行順序 |
 | --- | --- |
-| 新規構築で Responses、Chat Completions、対象の画像生成を公開する | 先に [手順 6-1](#6-1-鍵専用アプリapim-の接続先を順に用意する) で専用中継を準備する。ここに戻り、Gateway を 1 回配備する。手順 5 の後に手順 6-2 の REST 試験へ進む |
-| 対象操作が専用中継を利用中 | 専用中継のアプリを更新する場合は先に手順 6-1 の該当工程を実行する。Gateway の更新は手順 4・5 の後、手順 6-2 で確認する。[中断後の再開条件](../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)も参照する |
-| 対象操作がない構成 | 手順 4・5 の後に第16章へ進む |
+| 新規構築（全環境） | 先に [手順 6-1](#6-1-鍵専用アプリapim-の接続先を順に用意する) の `keys` → `app` → `rest` を完了する。ここに戻り Gateway を 1 回配備し、手順 5 の本人接続試験、手順 6-2 の REST 試験へ進む |
+| 更新・再試行 | 専用中継を更新する場合は先に手順 6-1 の該当工程を実行する。Gateway の更新は手順 4・5 の後、手順 6-2 で確認する。[中断後の再開条件](../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)も参照する |
 
 **既存環境では、反映前に公開済みの対象操作と親 API のポリシーを照合する。** 専用中継への移行が済んでいない場合は通常更新を中止する。特に画像生成で操作側の固定 URI が親 API の選んだ内部 URI を上書きすると、転送先とパスが一致しない。対象リビジョンと公開範囲を確認し、専用中継への移行を別途計画する。更新が終わったら [Broker に残る入力検査用権限と通信規則](../operations/deployment.md#移行後に-broker-の入力検査用権限と通信規則を整理する)を照合する。
 
@@ -98,7 +97,7 @@ python -B scripts/deployment/deploy_gateway.py --config "$env:DEPLOY_PARAMS_FILE
 
 初回配備とステージ開始前の再試行では、APIMが作成した既定のEcho APIを読み取りで確認する。対象APIMの初期リビジョンだけを許容し、業務APIの配備が確認できてから既存のサンプル整理処理を実行する。[Microsoft Learnの既定Echo APIの例](https://learn.microsoft.com/en-us/azure/api-management/how-to-deploy-self-hosted-gateway-kubernetes-opentelemetry#generate-and-consume-the-opentelemetry-metrics)
 
-標準 API 定義とモデル能力表から、対象の Foundry アカウントに配備済みのモデルに対応する操作を選ぶ。候補が一つもないモデル操作は計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。通常の反映では、公開前にモデルの配備先・版・SKU を Azure から読み戻す。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
+標準 API 定義には Responses が含まれる。利用できる Responses のモデル候補は言語用 Foundry から取得する。Chat Completions や画像生成など、モデル能力表と配備済みモデルを照合して選ぶ操作は、候補が一つもなければ計画から外れる。Graph・Speech・文書解析など独立したサービスの操作は残る。通常の反映では、公開前にモデルの配備先・版・SKU を Azure から読み戻す。 [操作ごとのモデル候補](../reference/gateway/api-definitions.md#操作ごとのモデル候補)
 
 本人接続のDB名は`sqldb-<stem>-credentials`、SQL初期化ジョブ名は`caj-<stem>-schema`、定期照合ジョブ名は`caj-<stem>-recon`。SQLの容量・バックアップ・ゾーン冗長化は`credentialBroker`設定を使う。保存データの暗号化はAzure SQL Databaseのサービス管理TDEを使う。[MicrosoftのTDE仕様](https://learn.microsoft.com/azure/azure-sql/database/transparent-data-encryption-tde-overview)
 
@@ -146,29 +145,41 @@ API登録は手順4に含まれるため、別の登録コマンドは不要。�
 
 ## 6. PII 専用中継を配備し、必要に応じて Responses WebSocket を開通する
 
-対象操作の初回公開では [手順 4](#4-gatewayを配備する) の前に手順 6-1 を実行する。HTTP/SSE だけを使う場合も専用中継が必要になる。WebSocket は REST の転送と検査を確認した後で開通する。
+新規構築では、HTTP/SSE だけを使う場合も [手順 4](#4-gatewayを配備する) の前に手順 6-1 を実行する。Responses、Chat Completions、対象の画像生成は、要求ごとのマスキング設定にかかわらず専用中継を通る。Responses WebSocket を使う場合だけ、REST の転送と検査を確認した後で開通する。
 
 [第04章の設定](04-params.md#responses-websocket-preparation)と[第05章の基盤](05-build-infra.md)を照合する。専用サブネット、内部環境、非公開 ACR、Key Vault、検査記録用の Cosmos DB が必要になる。Responses WebSocket を採用した場合は `gateway.responsesWebSocketEnabled=true` のまま進める。初回の基盤配備で監査中継の転送準備が済んでいれば、開通時に `azd up` を再実行する必要はない。
 
 ### 6-1. 鍵、専用アプリ、APIM の接続先を順に用意する
 
-[個別配備コマンド](../../scripts/deployment/deploy_pii_relay.py)を手順 4 と同じ環境で使う。各段階で最初に `--execute` なしの計画を実行し、Azure から読み取った依存先を確認する。その段階の反映には同じコマンドに `--execute` を付ける。次の例は初期鍵の準備を示す。
+[個別配備コマンド](../../scripts/deployment/deploy_pii_relay.py)を手順 4 と同じ環境で使う。次の 3 段階を順に実行する。各段階で先に `--execute` なしの計画を確認し、依存先が一致したら `--execute` を付けて反映する。終了コードが `0` であることと各段階の確認結果を照合してから次へ進む。
 
 ```powershell
 python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage keys
 python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage keys --execute
+
+python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage app
+python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage app --execute
+
+python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage rest
+python -I -B scripts/deployment/deploy_pii_relay.py --config "$env:DEPLOY_PARAMS_FILE" --stage rest --execute
 ```
 
 ```sh
 python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage keys
 python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage keys --execute
+
+python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage app
+python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage app --execute
+
+python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage rest
+python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FILE" --stage rest --execute
 ```
 
 1. **`--stage keys`** で API 用 Key Vault の入口鍵とアプリ用 Key Vault の検査記録用鍵を確認する。初回の反映時に限り、不足した鍵を別々に生成する。Broker の鍵は流用しない。有効な既存鍵は保持する。期限切れや無効な鍵、既存アプリの鍵の欠落、作成途中の記録と現物の不一致で停止した場合は、記録を残して [鍵の確認手順](../../apps/pii-relay/deploy/README.md)に従う。
-2. **`--stage app`** に替えて計画と反映を行う。専用 ACA のイメージ、実行・取得 ID、アクセス権、稼働中のリビジョンを確認する。`GET /healthz` は起動の確認に使う。推論先や検査先との通信は手順 6-2 で確認する。
+2. **`--stage app`** で専用 ACA を配備する。イメージ、実行・取得 ID、アクセス権を照合し、アプリが `Running` で最新リビジョンが `Ready` であることを確認する。`GET /healthz` は起動の確認に使う。推論先や検査先との通信は手順 6-2 で確認する。
 3. **`--stage rest`** で APIM から専用 ACA への内部バックエンドと入口鍵の参照を準備する。参照の成功と TLS 検証を確認する。ここでは公開済みの HTTP API の転送先は切り替わらない。
 
-初回はここで [手順 4](#4-gatewayを配備する) に戻り、Gateway の計画と反映、手順 5 の本人接続試験を終えてから手順 6-2 へ進む。
+初回は同じ環境の `state/pii-app-deployment.json` と `state/pii-rest-deployment.json` の両方で `targetVerified: true` を確認する。`runtimeVerified: false` は実通信の確認が別工程であることを示す。ここで [手順 4](#4-gatewayを配備する) に戻り、Gateway の計画と反映、手順 5 の本人接続試験を終えてから手順 6-2 へ進む。
 
 ### 6-2. REST の転送先と動作を確認する
 
@@ -209,4 +220,4 @@ python3 -I -B scripts/deployment/deploy_pii_relay.py --config "$DEPLOY_PARAMS_FI
 
 **初回構築では[第16章](16-deploy-portal.md)で Portal 本体を配備してから同期する。** 配備済みの環境では、手順 6-3 の受入後に進む。同期処理は既存の Broker と Portal の設定を照合するため、基盤の初期イメージだけの段階では実行しない。
 
-[Responses の一覧を同期する手順](../operations/foundry.md#responsesの一覧を同期する)に従い、計画を確認してから反映する。Codex 向けの `prefer_websockets` とクライアント側の WebSocket 設定を確認し、実際の接続方式を[第17章](17-verify-deployment.md#入力マスキング)で照合する。
+[Responses の一覧を同期する手順](../operations/foundry.md#responsesの一覧を同期する)に従い、計画を確認してから反映する。Codex 向けの `prefer_websockets` とクライアント側の WebSocket 設定を確認し、実際の接続方式を[第18章](18-verify-deployment.md#入力マスキング)で照合する。

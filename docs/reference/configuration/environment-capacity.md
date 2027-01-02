@@ -28,9 +28,9 @@
 | [Broker SQL](capacity/azure-sql.md) | `GP_Gen5_4`、4 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 | `GP_Gen5_2`、2 vCore、32 GiB、ゾーン冗長は自動判定、Geo、PITR 35日 |
 | [Portal認証SQL](capacity/azure-sql.md) | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 14日 | `GP_Gen5_2`、2 vCore、32 GiB、非ゾーン冗長、Geo、PITR 7日 | Basic 5 DTU、2 GiB、非ゾーン冗長、Geo、PITR 7日 |
 | [Graph委任接続](capacity/credential-manager.md) | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 | 12プール、1プールあたり8,000件の登録枠 |
-| [Key Vault](capacity/key-vault.md) | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 | Standard、4用途、削除保持90日、消去保護 |
+| [Key Vault](capacity/key-vault.md) | Standard、5用途、削除保持90日、消去保護 | Standard、5用途、削除保持90日、消去保護 | Standard、5用途、削除保持90日、消去保護 |
 | [ACR](capacity/acr.md) | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 | Premium 1個、Private Endpoint、公開アクセス無効 |
-| [標準監査ストレージ](capacity/storage.md) | StorageV2 `Standard_GRS` 2個、保持ポリシー `Locked` 2,557日 | StorageV2 `Standard_GRS` 2個、保持ポリシー `Unlocked` 21日 | StorageV2 `Standard_GRS` 2個、保持ポリシー `Unlocked` 21日 |
+| [標準監査ストレージ](capacity/storage.md) | StorageV2 `Standard_GRS` 6個、保持ポリシー `Locked` 2,557日 | StorageV2 `Standard_GRS` 6個、保持ポリシー `Unlocked` 21日 | StorageV2 `Standard_GRS` 6個、保持ポリシー `Unlocked` 21日 |
 | [証明書Jobの状態Blob](capacity/storage.md) | `Standard_LRS` | `Standard_LRS` | `Standard_LRS` |
 | [本文監査 Event Hubs](capacity/event-hubs.md) | Premium 6 PU、64パーティション、保持90日 | Premium 1 PU、16パーティション、保持7日 | Standard 1 TU、8パーティション、保持7日 |
 | [Event Hubsの実行時監査ログ](capacity/event-hubs.md) | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` を収集 | `RuntimeAuditLogs` は収集対象外 |
@@ -41,7 +41,7 @@
 | 短命LinuxビルドVM | 作業時のみ `Standard_D2as_v6` | 同左 | 同左 |
 | [ネットワークとDNS](capacity/network.md) | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン | VNet、NSG、UDR、Standard Public IP、Private Endpoint、Private DNS、事前準備した公開Azure DNSゾーン |
 
-保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/17-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
+保持期間は新規構築の初期値。`stg` と `dev` では、初回受入で層移行・復元・削除の試験を開始できる。撤去時は設定と実状態が一致する `Unlocked` ポリシーを解除する。 [短期ライフサイクルの受入](../../setup/18-verify-deployment.md#本文監査の短期ライフサイクル) · [Blobの保持ポリシー](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies)
 
 ## 環境の選択と公開入口
 

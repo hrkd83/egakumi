@@ -1,0 +1,5 @@
+Perf
+| where $__timeFilter(TimeGenerated) and _ResourceId =~ "@{vm}"
+| where ObjectName =~ "LogicalDisk" and InstanceName =~ "_Total" and CounterName =~ "% Free Space"
+| summarize ['空き率']=min(CounterValue) by TimeGenerated = startofday(TimeGenerated + 9h) - 9h
+| order by TimeGenerated asc

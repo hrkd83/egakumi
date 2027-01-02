@@ -102,6 +102,7 @@ def _gateway(config, transport, state):
     from . import ingress
     from .cleanup import _arm_guid
     from .credential_manager_roles import ROLE_NAMES
+    from .pii_platform import read_pii_environment
     from .subnet_names import subnet_resource_id
 
     stem = config["resourceStem"]
@@ -134,9 +135,7 @@ def _gateway(config, transport, state):
         brokerEnvironmentName=broker["environmentName"], brokerEnvironmentId=broker["environmentId"],
         brokerSubnetId=subnet_resource_id(config, "broker"), brokerEnvironmentDomain=env["defaultDomain"],
         brokerPrivateIp=env["staticIp"], sqlPrivateEndpointId=_prefix(config, "nw") + f"Microsoft.Network/privateEndpoints/pep-{stem}-sql")
-    if "pii" in config["network"]["subnetPrefixes"]:
-        from .pii_platform import read_pii_environment
-        outputs["piiPlatform"] = read_pii_environment(config, transport)
+    outputs["piiPlatform"] = read_pii_environment(config, transport)
     if "relay" in config["network"]["subnetPrefixes"]:
         identifier = _prefix(config, "svc") + f"Microsoft.App/managedEnvironments/cae-{stem}-audit"
         props = _owned(config, transport, identifier, "2025-01-01", "svc")["properties"]

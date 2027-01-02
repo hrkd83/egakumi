@@ -1,0 +1,278 @@
+{
+  "tab": "Firewall",
+  "panels": [
+    {
+      "id": 723,
+      "title": "Firewall の正常性（1分平均・%）",
+      "type": "timeseries",
+      "description": "FirewallHealth ｜ Azure が報告する正常性です。通常は 100% です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "FirewallHealth",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "正常性"
+        }
+      ],
+      "style": "timeseries-723",
+      "options": "timeseries-723",
+      "guide": {
+        "id": 724,
+        "title": "正常性の見方 ｜ FirewallHealth",
+        "content": "Azure が報告する正常性です。通常は 100% です。\n\n**判断の目安**　5分平均が 100% 未満、または1分平均が 0% になると、既存の監視ルールが検知します。欠測時は状態を判断できません。\n\n**確認する場所**　Firewall の「リソース正常性」とメトリックの Status・Reason を開き、同時刻の SNAT 使用率も確認します。"
+      }
+    },
+    {
+      "id": 725,
+      "title": "送信元ポート使用率（SNAT・1分最大）",
+      "type": "timeseries",
+      "description": "SNATPortUtilization ｜ 外向き通信で送信元アドレスを変換するためのポート使用率です。全接続の使用率とは異なります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "SNATPortUtilization",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "SNAT 使用率"
+        }
+      ],
+      "style": "timeseries-725",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 726,
+        "title": "ポート枯渇の見方 ｜ SNATPortUtilization",
+        "content": "外向き通信で送信元アドレスを変換するためのポート使用率です。全接続の使用率とは異なります。\n\n**判断の目安**　橙の 80% は早めに調べる目安です。赤の 95% を超えると新規接続に影響する恐れがあります。\n\n**確認する場所**　メトリックを Protocol 別に分け、同一宛先への接続集中、接続の再利用、送信に使うパブリック IP 数を確認します。"
+      }
+    },
+    {
+      "id": 727,
+      "title": "Firewall 通過遅延（1分平均・ms）",
+      "type": "timeseries",
+      "description": "FirewallLatencyPng ｜ Azure の TCP プローブで測る Firewall 内部の遅延です。アプリの応答時間とは別です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "FirewallLatencyPng",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "通過遅延",
+          "grains": [60000, 300000, 900000, 1800000, 3600000, 21600000, 43200000, 86400000]
+        }
+      ],
+      "style": "timeseries-727",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 728,
+        "title": "遅延の見方 ｜ FirewallLatencyPng",
+        "content": "Azure の TCP プローブで測る Firewall 内部の遅延です。アプリの応答時間とは別です。\n\n**判断の目安**　低負荷時の3倍を超える状態が続けば要調査です。0 ms が続くときはプローブの異常も疑います。\n\n**確認する場所**　同時刻の転送速度と確保容量を確認します。負荷が低い場合はリソース正常性と Azure のサービス正常性を調べます。"
+      }
+    },
+    {
+      "id": 729,
+      "title": "確保された処理容量（容量単位）",
+      "type": "timeseries",
+      "description": "ObservedCapacity ｜ Azure が確保した処理能力を容量単位で示します。CPU 使用率や稼働台数には換算できません。点は実測値です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "ObservedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "確保容量",
+          "grains": [60000, 300000, 900000, 1800000, 3600000, 21600000, 43200000, 86400000]
+        }
+      ],
+      "style": "timeseries-729",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 730,
+        "title": "自動スケールの見方 ｜ ObservedCapacity",
+        "content": "Azure が確保した処理能力を容量単位で示します。CPU 使用率や稼働台数には換算できません。点は実測値です。\n\n**判断の目安**　負荷に応じた増減は正常です。反映には最大30分かかります。容量の増加と遅延の上昇が続く場合は要調査です。\n\n**確認する場所**　同時刻の転送速度と通過遅延を照合し、Firewall のスケール設定を確認します。"
+      }
+    },
+    {
+      "id": 731,
+      "title": "ネットワーク転送速度（1分平均・bit/s）",
+      "type": "timeseries",
+      "description": "Throughput ｜ Firewall が毎秒処理したデータ量をビット単位で示します。1バイトは8ビットです。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "Throughput",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "転送速度"
+        }
+      ],
+      "style": "timeseries-731",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 732,
+        "title": "帯域の見方 ｜ Throughput",
+        "content": "Firewall が毎秒処理したデータ量をビット単位で示します。1バイトは8ビットです。\n\n**判断の目安**　同じ時間帯の平常値と比べます。転送速度が頭打ちになり、通過遅延が伸びる場合は処理能力の不足を疑います。\n\n**確認する場所**　確保容量の推移とアプリ側の負荷を照合します。TLS 検査や侵入防止の設定で処理できる帯域は変わります。"
+      }
+    },
+    {
+      "id": 733,
+      "title": "処理データ量の合計（日別・30日）",
+      "type": "timeseries",
+      "description": "DataProcessed ｜ Firewall が処理したバイト数を日本時間で日別に合計します。初日と当日、欠測のある日は少なく見えます。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "DataProcessed",
+          "aggregation": "Total",
+          "grain": "PT1M",
+          "alias": "処理データ量"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "処理データ量": {"aggregations": ["sum"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-733",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 734,
+        "title": "通信量の見方 ｜ DataProcessed",
+        "content": "Firewall が処理したバイト数を日本時間で日別に合計します。初日と当日、欠測のある日は少なく見えます。\n\n**判断の目安**　同じ曜日と比べ、増加が続く場合は処理量と費用の見積もりを見直します。急減時は経路変更や欠測も疑います。\n\n**確認する場所**　転送速度とアプリの利用量を照合し、Firewall の規則ログで通信元や宛先の変化を調べます。"
+      }
+    },
+    {
+      "id": 735,
+      "title": "確保容量の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "ObservedCapacity ｜ 各日の確保容量の最大と平均を比較します。日本時間で集計し、初日と当日は一部の時間のみです。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "ObservedCapacity",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "確保容量"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "確保容量": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-735",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 736,
+        "title": "増強判断 ｜ ObservedCapacity",
+        "content": "各日の確保容量の最大と平均を比較します。日本時間で集計し、初日と当日は一部の時間のみです。\n\n**判断の目安**　最大だけ上がれば一時的な増加、平均も上がり続ければ恒常的な負荷増を疑います。\n\n**確認する場所**　遅延も増えた日の転送速度を確認します。急増を繰り返す場合は事前に確保する最小容量を、上限付近が続く場合は最大容量を見直します。"
+      }
+    },
+    {
+      "id": 737,
+      "title": "転送速度の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Throughput ｜ 1分平均の転送速度を日ごとに最大と平均で示します。日本時間の初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "firewall",
+          "metric": "Throughput",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "転送速度"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "転送速度": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-737",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 738,
+        "title": "ピークの見方 ｜ Throughput",
+        "content": "1分平均の転送速度を日ごとに最大と平均で示します。日本時間の初日と当日は部分集計です。\n\n**判断の目安**　最大だけが上がる場合は短時間の集中、平均も上がる場合は継続的な通信量の増加を疑います。\n\n**確認する場所**　同じ曜日の傾向と確保容量を比べます。遅延を伴う場合は、定期処理の時刻や TLS 検査の対象を確認します。"
+      }
+    }
+  ]
+}

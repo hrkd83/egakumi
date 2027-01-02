@@ -1,0 +1,283 @@
+{
+  "tab": "Portal",
+  "panels": [
+    {
+      "id": 904,
+      "title": "稼働レプリカ数（1分平均）",
+      "type": "timeseries",
+      "description": "Replicas · Average　Portal の画面や管理用の要求を処理するコンテナアプリです。稼働数は1分平均なので増減中は小数になります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ数"
+        }
+      ],
+      "style": "timeseries-739",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 905,
+        "title": "稼働台数 ｜ Replicas",
+        "content": "Portal の画面や管理用の要求を処理するコンテナアプリです。稼働数は1分平均なので増減中は小数になります。\n\n**判断の目安**　最小数を下回る状態が続く場合は起動失敗を疑います。欠測をゼロと読み替えないでください。\n\n**確認する場所**　Portal の「リビジョンとレプリカ」で稼働状態を確認し、「スケール」の設定と比較します。"
+      }
+    },
+    {
+      "id": 906,
+      "title": "CPU・メモリ使用率（1分最大）",
+      "type": "timeseries",
+      "description": "CpuPercentage · Maximum ／ MemoryPercentage · Maximum　Portal の割り当てに対する CPU とメモリの使用率です。どちらもプレビュー指標の1分最大です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "portal",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "style": "timeseries-741",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 907,
+        "title": "割り当てに対する負荷 ｜ CPU・メモリ",
+        "content": "Portal の割り当てに対する CPU とメモリの使用率です。どちらもプレビュー指標の1分最大です。\n\n**判断の目安**　80% と 95% は点検の目安です。高止まりと利用者の待ち時間が重なる場合は増強を検討します。\n\n**確認する場所**　レプリカ単位の負荷を比較し、一覧の取得や更新処理の集中、Portal 用 SQL の負荷を調べます。"
+      }
+    },
+    {
+      "id": 908,
+      "title": "再起動回数（累積値の1分最大）",
+      "type": "timeseries",
+      "description": "RestartCount · Maximum　レプリカが記録した累積回数の最大値です。配備や入れ替えで値が下がる場合があります。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "RestartCount",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "再起動"
+        }
+      ],
+      "style": "timeseries-908",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 909,
+        "title": "再起動の見方 ｜ RestartCount",
+        "content": "レプリカが記録した累積回数の最大値です。配備や入れ替えで値が下がる場合があります。\n\n**判断の目安**　配備がない時間に階段状に増えていれば要調査です。\n\n**確認する場所**　Portal のシステムログでメモリ不足、起動失敗、ヘルスチェックを確認します。"
+      }
+    },
+    {
+      "id": 910,
+      "title": "受信した要求数（1分合計）",
+      "type": "timeseries",
+      "description": "Requests · Total　Portal が受け付けた HTTP 要求数です。自動更新や定期的な確認も含むため、利用者数とは異なります。",
+      "queries": [{"ref": "A", "resource": "portal", "metric": "Requests", "aggregation": "Total", "grain": "PT1M", "alias": "要求数"}],
+      "style": "timeseries-745",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 911,
+        "title": "処理量 ｜ Requests",
+        "content": "Portal が受け付けた HTTP 要求数です。自動更新や定期的な確認も含むため、利用者数とは異なります。\n\n**判断の目安**　同じ利用状況で件数が急増したら再試行や更新間隔を確認します。\n\n**確認する場所**　CPU と SQL のセッションを照合し、Portal の画面操作や処理待ちが増えた時刻を調べます。"
+      }
+    },
+    {
+      "id": 912,
+      "title": "Portal 用 SQL の負荷（1分平均）",
+      "type": "timeseries",
+      "description": "cpu_percent · Average ／ sessions_percent · Average　Portal が使うデータベースの CPU とセッションの使用率です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portalDb",
+          "metric": "cpu_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "CPU"
+        },
+        {
+          "ref": "B",
+          "resource": "portalDb",
+          "metric": "sessions_percent",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "セッション"
+        }
+      ],
+      "style": "timeseries-779",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 913,
+        "title": "データベース ｜ CPU・セッション",
+        "content": "Portal が使うデータベースの CPU とセッションの使用率です。\n\n**判断の目安**　セッションだけ高ければ滞留、CPU も高ければ処理の集中を疑います。\n\n**確認する場所**　SQL Database タブでワーカー枠、接続失敗、ディスク I/O を確認し、Portal からのクエリと突き合わせます。"
+      }
+    },
+    {
+      "id": 914,
+      "title": "CPU 使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "CpuPercentage · Maximum　1分最大の CPU 使用率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "CpuPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "CPU"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "CPU": {"aggregations": ["max", "mean"], "operation": "aggregate"},
+                "Time": {"aggregations": [], "operation": "groupby"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-749",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 915,
+        "title": "CPU の増強判断 ｜ CpuPercentage",
+        "content": "1分最大の CPU 使用率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　日平均も上がる場合は、通常時の処理が重くなっている可能性があります。\n\n**確認する場所**　同じ曜日の要求数、レプリカ数、CPU とメモリを比較し、配備や SQL の変化を確認します。"
+      }
+    },
+    {
+      "id": 916,
+      "title": "メモリ使用率の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "MemoryPercentage · Maximum　1分最大のメモリ使用率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "MemoryPercentage",
+          "aggregation": "Maximum",
+          "grain": "PT1M",
+          "alias": "メモリ"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "メモリ": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-751",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 917,
+        "title": "メモリの増強判断 ｜ MemoryPercentage",
+        "content": "1分最大のメモリ使用率を日別に比較します。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　利用が減ってもメモリが下がらなければ常駐量の増加を疑います。\n\n**確認する場所**　同じ曜日の要求数、レプリカ数、CPU とメモリを比較し、配備や SQL の変化を確認します。"
+      }
+    },
+    {
+      "id": 918,
+      "title": "稼働レプリカ数の最大と平均（日別・30日）",
+      "type": "timeseries",
+      "description": "Replicas · Average　1分平均の稼働数を日別に比較します。日本時間で集計し、初日と当日は部分集計です。",
+      "queries": [
+        {
+          "ref": "A",
+          "resource": "portal",
+          "metric": "Replicas",
+          "aggregation": "Average",
+          "grain": "PT1M",
+          "alias": "レプリカ数"
+        }
+      ],
+      "transformations": [
+        {
+          "group": "formatTime",
+          "kind": "Transformation",
+          "spec": {"options": {"outputFormat": "YYYY-MM-DD", "timeField": "Time", "timezone": "Asia/Tokyo"}}
+        },
+        {
+          "group": "groupBy",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "fields": {
+                "Time": {"aggregations": [], "operation": "groupby"},
+                "レプリカ数": {"aggregations": ["max", "mean"], "operation": "aggregate"}
+              }
+            }
+          }
+        },
+        {
+          "group": "convertFieldType",
+          "kind": "Transformation",
+          "spec": {
+            "options": {
+              "conversions": [{"dateFormat": "YYYY-MM-DD", "destinationType": "time", "targetField": "Time", "timezone": "Asia/Tokyo"}]
+            }
+          }
+        }
+      ],
+      "queryOptions": {"hideTimeOverride": true, "maxDataPoints": 45000, "timeFrom": "30d"},
+      "style": "timeseries-918",
+      "options": "timeseries-709",
+      "guide": {
+        "id": 919,
+        "title": "スケールの傾向 ｜ Replicas",
+        "content": "1分平均の稼働数を日別に比較します。日本時間で集計し、初日と当日は部分集計です。\n\n**判断の目安**　最大レプリカ数付近の稼働が続く場合は能力の余裕を確認します。\n\n**確認する場所**　同じ曜日の要求数、レプリカ数、CPU とメモリを比較し、配備や SQL の変化を確認します。"
+      }
+    }
+  ]
+}

@@ -41,12 +41,13 @@ def powershell_environment(powershell: str | Path | None = None) -> dict[str, st
     """
     executable = Path(powershell if powershell is not None else locate_powershell()).resolve()
     environment = os.environ.copy()
-    if not environment.get("PSModulePath"):
+    # Windows の os.environ はキーを大文字にする。子に同名の変数を二重に渡さない。
+    module_path = environment.pop("PSMODULEPATH" if os.name == "nt" else "PSModulePath", "")
+    if not module_path:
         # 通常導入ではpwsh自身がCurrentUser/AllUsersの標準検索先を構成する。
-        environment.pop("PSModulePath", None)
         return environment
     candidates = [str(executable.parent / "Modules")]
-    candidates.extend(environment.get("PSModulePath", "").split(os.pathsep))
+    candidates.extend(module_path.split(os.pathsep))
     unique: list[str] = []
     seen: set[str] = set()
     for candidate in candidates:

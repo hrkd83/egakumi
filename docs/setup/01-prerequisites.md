@@ -6,13 +6,13 @@
 
 ## 1-1. 実行する端末を用意する
 
-初期構築の配備と記録の更新は、第17章まで同じローカルPCの一つのチェックアウトで行います。作業PCからSQL Private Endpointへ到達できない場合は、第05章でSQLへの一時アクセスを許可し、第17章の冒頭で閉じます。組織がSQLの一時許可を認めない場合は、最初からSQL Private Endpointへ接続できる承認済み端末を使います。 [構築用の一時アクセス](../operations/construction-access.md)
+初期構築の配備と記録の更新は、第18章まで同じローカルPCの一つのチェックアウトで行います。作業PCからSQL Private Endpointへ到達できない場合は、第05章の手順で必要な期間だけSQLへの一時アクセスを許可し、第18章の冒頭で閉鎖を確認します。組織がSQLの一時許可を認めない場合は、最初からSQL Private Endpointへ接続できる承認済み端末を使います。 [構築用の一時アクセス](../operations/construction-access.md)
 
 作業PCが複数の出口を使う場合は、ネットワーク担当者とSQL・HTTPSの出口を確認し、[第04章](04-params.md#construction-sources)の `constructionAccess.sourceIps` に共通の一覧を指定できます。省略時はSQLとHTTPSの送信元を別々に自動検出します。HTTPSを自動検出する場合だけ、送信元の確認にLog Analyticsの `StorageBlobLogs` を検索する権限が必要です。 [自動検出と送信元の指定](../operations/construction-access.md#source-ips)
 
-第05章で作成する維持管理資料専用のAzure Blob Storageへ、第17章で構築記録を保管します。構築担当者と運用担当者の本人確認・アクセス権の付与と回収を担当する人を決めます。 [維持管理資料の世代管理](../operations/maintenance-records.md)
+第05章で作成する維持管理資料専用のAzure Blob Storageへ、第18章で構築記録を保管します。構築担当者と運用担当者の本人確認・アクセス権の付与と回収を担当する人を決めます。 [維持管理資料の世代管理](../operations/maintenance-records.md)
 
-**作業PCから専用Blobの公開経路を使えることが前提です。** SQLへの接続方式にかかわらず、専用Blobの標準ホスト名が作業PCから公開IPに解決され、HTTPSで到達できる経路が必要です。専用BlobのPrivate Endpointは管理VM専用です。社内DNSが常にこのPrivate EndpointのIPを返す場合は第17章の一時許可を使えないため、事前にネットワーク担当者と承認済みの構築経路を確認してください。
+**作業PCから専用Blobの公開経路を使えることが前提です。** SQLへの接続方式にかかわらず、専用Blobの標準ホスト名が作業PCから公開IPに解決され、HTTPSで到達できる経路が必要です。専用BlobのPrivate Endpointは管理VM専用です。社内DNSが常にこのPrivate EndpointのIPを返す場合は第18章の一時許可を使えないため、事前にネットワーク担当者と承認済みの構築経路を確認してください。
 
 WindowsではPowerShell 7の `pwsh` とWindows版のAzure CLI・Azure Developer CLI・Pythonを使います。macOS・Linux・WSLではPOSIX `sh` を使います。条件付きアクセスでLinux上のサインインが許可されない場合は、会社の承認済みWindows端末から基盤を配備します。 [Azure Developer CLIのOS別フック](https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema#hook-definition)
 
@@ -115,6 +115,7 @@ Azureポータルでは対象Subscriptionの「アクセス制御 (IAM)」→「
 - リソース名や障害内容を受信してよい担当者と、[標準メールの受信試験](08-notification-test.md)を行う時間帯を決めます。通知先の指定はAzureの閲覧権限を付与しません。
 - [アクショングループ](https://learn.microsoft.com/ja-jp/azure/azure-monitor/alerts/action-groups)を保存すると、メールアドレスの確認を求められることがあります。[第07章](07-notification-recipients.md)を先に読み、配備中も確認メールに対応できるようにします。設定が有効になると、構築中も実際のアラートが届く場合があります。
 - Service Healthに対応するためアクショングループは `Global` です。地理的な境界を越えてデータが処理される可能性があるため、処理地域の要件と[Azure Monitorの利用料金](https://azure.microsoft.com/pricing/details/monitor/)を確認します。
+- [第17章の監視ダッシュボード](17-deploy-dashboard.md)を配備する担当者と、[日次点検](../operations/azure-monitor.md#daily-health)を行う担当者を決めます。閲覧者本人が監視対象のメトリックとログを参照できるように権限を準備します。
 
 FirewallのルートCAを自動更新する構成では、[署名・適用ジョブに追加する権限](../reference/architecture/firewall-ca-lifecycle.md#job-と権限)とAPI・Portalの確認経路を事前に確認します。適用ジョブには対象のApplication Gateway全体への書き込み権限が必要です。
 

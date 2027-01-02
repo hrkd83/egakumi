@@ -26,7 +26,6 @@ param firewallId = '${prefix}-nw/providers/Microsoft.Network/azureFirewalls/afw-
 param apimId = '${prefix}-svc/providers/Microsoft.ApiManagement/service/apim-test-demo'
 param archiveIds = ['${prefix}-monitor/providers/Microsoft.Storage/storageAccounts/sttestdemoplat']
 param resourceGroupIds = map(['nw','id','maint','svc','monitor'], k => '${prefix}-${k}')
-param piiEnabled = enabled
 param wafEnabled = enabled
 param audit = enabled ? {
   eventHubNamespaceId: '${prefix}-monitor/providers/Microsoft.EventHub/namespaces/evhns-test-demo-audit'
@@ -85,7 +84,6 @@ class HealthWorkbookDeploymentTests(unittest.TestCase):
         self.assertIn("outputs.applicationGateway.value.id", bindings["gatewayId"])
         self.assertIn(".monitoring.workspaceId", bindings["workspaceId"])
         self.assertIn(".monitoring.appInsightsId", bindings["appInsightsId"])
-        self.assertIn(".health.piiAvailable", bindings["piiEnabled"])
         self.assertIn(".storage.collectorKeys", bindings["archiveIds"])
         self.assertNotIn("secret", json.dumps(bindings).lower())
 
@@ -117,7 +115,7 @@ class HealthWorkbookContentTests(unittest.TestCase):
             items = {item["name"]: item for item in flatten(body)}
             query = items["topology"]["content"]["json"]
             self.assertEqual("監査中継 → APIM" in query, enabled)
-            self.assertEqual("APIM → PII 中継" in query, enabled)
+            self.assertIn("APIM → PII 中継", query)
             self.assertIn("Foundry", query)
             self.assertEqual("no-waf" in items, not enabled)
             self.assertEqual("hub-disabled" in items, not enabled)

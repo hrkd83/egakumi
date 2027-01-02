@@ -103,7 +103,7 @@ sequenceDiagram
 
 PII 専用 ACA は内部の Workload Profiles 環境を新設し、`Microsoft.App/environments` に委任した専用の `PiiMaskingSubnet`（設計サイズ `/26`）に置く。既存のサブネット、委任、接続先との重複を配備前に確認する。アプリと環境は `svc`、NSG・経路とサブネットは `nw`、独立したユーザー割り当て ID は `id` に配置する。業務入口を APIM に限定し、専用の実行 ID で許可済みの推論先・Language・Cosmos DB に閉域接続する。
 
-[段階的な配備と停止](../../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)では、初回の基盤配備で監査中継の転送を準備する。新規構築では[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、PII 専用 ACA、APIM の REST 接続を順に用意し、Gateway を 1 回配備する。既存の対象操作が未移行の場合は通常更新を止め、専用中継への移行を別途計画する。
+[段階的な配備と停止](../../operations/deployment.md#pii-専用中継と-responses-websocket-を切り替える)では、全環境で初回の基盤配備時に PII 専用の内部環境を作成する。Responses WebSocket を使う場合は監査中継の転送も準備する。[第15章](../../setup/15-deploy-gateway.md#pii-relay)で専用鍵、PII 専用 ACA、APIM の REST 接続を順に用意し、Gateway を 1 回配備する。既存の対象操作が未移行の場合は通常更新を止め、専用中継への移行を別途計画する。
 
 REST の動作を確認後、WebSocket API は接続先を閉じた状態で認証と Product 所属を照合し、最後に APIM で開通する。実経路での受入後、Broker と Portal 本体の稼働を確認してカタログを同期する。権限を縮小する場合は WebSocket の受付を先に停止し、既存接続の終了を確認してから Product の関連付けを見直す。
 

@@ -19,6 +19,7 @@ from deployment.helpers import cleanup
 from deployment.helpers.configuration import normalize_configuration
 from deployment.helpers.foundry_accounts import ai_account_ids
 from deployment.helpers.monitoring_checkpoint import audit_storage
+from operations.common import EnvironmentBusy, OperationError, lock_environment
 from tests.support.configuration_fixtures import connection_fixture, fixture, profile_options, ssh_fixture_key
 
 
@@ -133,6 +134,74 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
             self.assertTrue((self.paths.state / "latest.json").exists())
             self.assertFalse(self.paths.parameters.exists())
             self.assertEqual(json.loads(receipt.read_text(encoding="utf-8")), {"status": "explicit-api-publication"})
+
+    def test_postprovision_waits_for_lock_then_finishes_once_under_one_lock(self):
+        response = self.core_completion_response(self.outputs())
+        selected = {"CORE_DEPLOYMENT_NAME": "owned-core"}
+
+        def require_lock(*args):
+            with self.assertRaises(EnvironmentBusy), lock_environment(self.paths):
+                self.fail("Postprovision released the environment lock")
+
+        self.firewall_ca.deploy_renewal.side_effect = require_lock
+        with contextlib.ExitStack() as other, \
+             mock.patch.object(lifecycle.time, "sleep", side_effect=lambda seconds: other.close()) as wait, \
+             mock.patch.object(lifecycle, "run", side_effect=[selected, selected, response]), \
+             mock.patch.object(lifecycle, "ArmTransport"), \
+             mock.patch.object(lifecycle, "verify_apim_endpoint", return_value={"enabled": True}) as verify, \
+             contextlib.redirect_stdout(io.StringIO()):
+            other.enter_context(lock_environment(self.paths))
+            lifecycle.postprovision(self.config)
+        wait.assert_called_once()
+        verify.assert_called_once()
+        self.public_dns.assert_called_once()
+        self.firewall_ca.deploy_renewal.assert_called_once()
+        self.assertFalse(self.paths.parameters.exists())
+
+    def test_postprovision_leaves_inputs_if_contention_persists_or_target_changes(self):
+        for condition in ("timeout", "deployment", "parameters"):
+            with self.subTest(condition=condition), contextlib.ExitStack() as other:
+                self.core_completion_response(self.outputs())
+                original = self.paths.parameters.read_bytes()
+                selected = {"CORE_DEPLOYMENT_NAME": "owned-core"}
+                after = {"CORE_DEPLOYMENT_NAME": "another-core"} if condition == "deployment" else selected
+                other.enter_context(lock_environment(self.paths))
+
+                def release(seconds):
+                    if condition == "parameters":
+                        lifecycle.protected_json(self.paths.parameters, {"synthetic": "other inputs"})
+                    if condition != "timeout":
+                        other.close()
+
+                with mock.patch.object(lifecycle.time, "sleep", side_effect=release) as wait, \
+                     mock.patch.object(lifecycle.time, "monotonic", side_effect=[0, 1, 31]), \
+                     mock.patch.object(lifecycle, "run", side_effect=[selected, after]), \
+                     mock.patch.object(lifecycle, "ArmTransport") as transport, \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(lifecycle.DeploymentError, "still busy|changed while waiting"):
+                    lifecycle.postprovision(self.config)
+                wait.assert_called_once()
+                transport.assert_not_called()
+                if condition == "parameters":
+                    self.assertEqual(json.loads(self.paths.parameters.read_bytes()), {"synthetic": "other inputs"})
+                else:
+                    self.assertEqual(self.paths.parameters.read_bytes(), original)
+
+    def test_postprovision_does_not_retry_unsafe_locks_or_started_work(self):
+        response = self.core_completion_response(self.outputs())
+        with mock.patch("operations.common.lock_environment", side_effect=OperationError("unsafe")), \
+             mock.patch.object(lifecycle.time, "sleep") as wait, self.assertRaisesRegex(OperationError, "unsafe"):
+            lifecycle.postprovision(self.config)
+        wait.assert_not_called()
+        self.assertTrue(self.paths.parameters.exists())
+        with mock.patch.object(lifecycle, "run", side_effect=[{"CORE_DEPLOYMENT_NAME": "owned-core"}, response]), \
+             mock.patch.object(lifecycle, "ArmTransport"), \
+             mock.patch.object(lifecycle, "finish_certificate_core", side_effect=EnvironmentBusy("nested")) as finish, \
+             mock.patch.object(lifecycle.time, "sleep") as wait, self.assertRaisesRegex(EnvironmentBusy, "nested"):
+            lifecycle.postprovision(self.config)
+        wait.assert_not_called()
+        finish.assert_called_once()
+        self.assertFalse(self.paths.parameters.exists())
 
     def test_postprovision_scopes_public_dns_to_its_subscription_and_keeps_azure_tenant(self):
         """DNSを別Subscriptionへ設定し、CMの認証テナントへ接続しない。"""
@@ -538,7 +607,7 @@ class LifecycleTests(LifecycleFixture, unittest.TestCase):
         self.assertEqual(parameters["managementAdminPassword"]["value"], "LOCAL_ONLY_FIXTURE")
         self.assertEqual(parameters["existingNetworkSecurityGroupNames"]["value"], [])
         self.assertEqual(parameters["existingRouteTableRoutes"]["value"],
-                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in ("agw", "apim", "management", "portal", "acme", "broker", "build")})
+                         {f"rt-{self.config['resourceStem']}-{suffix}": [] for suffix in ("agw", "apim", "management", "portal", "acme", "broker", "pii", "build")})
         self.assertEqual(transport.responses, [])
 
     def test_retry_with_disabled_deleted_zero_policies_reaches_core_parameters(self):

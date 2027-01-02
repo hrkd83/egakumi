@@ -1,5 +1,6 @@
 """公開手順のPowerShellだけを選び、旧repo内ツールを自動流用しない。"""
 import os
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -26,11 +27,16 @@ class PowerShellRuntimeTests(unittest.TestCase):
             self.assertEqual(environment, dict(os.environ))
 
     def test_explicit_module_path_removes_relative_entries_without_mutating_caller(self):
-        value = os.pathsep.join(("/fixture/modules", "", "relative", "/fixture/modules"))
+        root = Path.cwd().resolve() / "fixture"
+        extra = str(root / "extra")
+        value = os.pathsep.join((extra, "", "relative", extra, str(root / "modules")))
         with mock.patch.dict(os.environ, {"PSModulePath": value}, clear=True):
-            environment = runtime.powershell_environment("/fixture/pwsh")
+            environment = runtime.powershell_environment(root / "pwsh")
             self.assertEqual(os.environ["PSModulePath"], value)
-        self.assertEqual(environment["PSModulePath"].split(os.pathsep), ["/fixture/Modules", "/fixture/modules"])
+        expected = [str(root / "Modules"), extra]
+        if os.name != "nt":
+            expected.append(str(root / "modules"))
+        self.assertEqual(environment, {"PSModulePath": os.pathsep.join(expected)})
 
 
 if __name__ == "__main__":

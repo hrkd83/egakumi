@@ -1,6 +1,6 @@
 # 初期構築用の一時アクセス
 
-[第05章の初期配備](../setup/05-build-infra.md#construction-access) · [第13章の接続確認](../setup/13-prepare-management-vm.md) · [第17章の運用移管](../setup/17-verify-deployment.md#finalize-construction)
+[第05章の初期配備](../setup/05-build-infra.md#construction-access) · [第13章の接続確認](../setup/13-prepare-management-vm.md) · [第18章の運用移管](../setup/18-verify-deployment.md#finalize-construction)
 
 初期構築の入力と配備記録は、同じ作業PCの同じチェックアウトで管理します。通常の `azd up` はSQL、Foundry、維持管理用ストレージを非公開で配備します。アプリとジョブの通信は構築中もPrivate Endpointを使います。
 
@@ -29,7 +29,7 @@
 
 `constructionAccess` を省略すると、SQLとHTTPSの送信元を別々に自動検出します。`sourceIps` を指定した場合、送信元の確認にLog Analyticsの検索権限は不要です。
 
-**設定を保存しただけではアクセスは開きません。** `azd up` でも一時許可は作成されません。以下の `open --execute` と第17章の `finalize --execute` が、操作対象の経路だけに設定を使います。指定範囲内の全ての出口を利用する端末から通信できるため、作業に必要な範囲だけを選びます。本人認証と各サービスのアクセス権は引き続き必要です。
+**設定を保存しただけではアクセスは開きません。** `azd up` でも一時許可は作成されません。以下の `open --execute` と第18章の `finalize --execute` が、操作対象の経路だけに設定を使います。指定範囲内の全ての出口を利用する端末から通信できるため、作業に必要な範囲だけを選びます。本人認証と各サービスのアクセス権は引き続き必要です。
 
 ## 第05章で対象を選ぶ
 
@@ -46,11 +46,11 @@ python -I -B scripts/operations/construction_access.py status --config "$env:DEP
 | 省略または `--service sql` | SQLのDBA本人が両DBの移行を行う場合。`sourceIps` の指定またはSQLの自動検出を使います。 |
 | `--service foundry-language`、`foundry-audio`、`foundry-creative`、`foundry-workflow` | 作業PCから該当アカウントで推論を直接試す場合だけ指定します。管理APIでのモデル配備には不要です。 |
 | `--service audit-blob` | 作業PCで基盤側の監査Blobへの直接接続が必要な場合に使います。監査データの閲覧権限は別途必要です。 |
-| 維持管理資料の専用Blob | 第17章の `finalize` だけが書き込みのために一時許可します。通常の `open` では選択できません。 |
+| 維持管理資料の専用Blob | 第18章の `finalize` だけが書き込みのために一時許可します。通常の `open` では選択できません。 |
 
 複数のサービスが必要な場合は、例えば `--service sql --service foundry-language` のように対象をすべて列挙します。構築中に対象を変更する場合は、一旦 `close` で回収します。SQLが既に承認済みのPrivate Endpointで使える場合は、SQLの許可を省略できます。
 
-Storageの空のIPv6規則は許可なしとして扱います。監査Blobに同一テナント・サブスクリプションのMicrosoft Defender for Storageのスキャナー用例外が1件ある場合は、既存の例外を維持して変更後に照合します。構築用の操作で例外を追加することはありません。維持管理用Blobにはこの例外を認めません。
+Storageの空のIPv6規則は許可なしとして扱います。監査用と維持管理用のBlobでは、同一テナント・サブスクリプションのMicrosoft Defender for Storageのスキャナー（`Microsoft.Security/dataScanners`）に対する既存の規則を、ストレージアカウントごとに1件まで維持します。構築用の操作で規則を新たに追加しません。作業PCの一時許可を開くときと閉じるときに、変更前後でスキャナーの規則が同じか照合します。別のリソースへの規則や複数の規則があれば処理を停止します。維持管理用Blobは、一時許可を閉じると公開ネットワークアクセスが無効に戻り、信頼されたAzureサービス全体への例外も許可しません。
 
 ### SQLの送信元を確認する仕組み
 
@@ -68,11 +68,11 @@ python -I -B scripts/operations/construction_access.py check-sql --config "$env:
 
 ### HTTPSの送信元を確認する仕組み
 
-**`sourceIps` を指定した場合**は、選択した各HTTPSサービスにSQLと共通の一覧を使います。第17章でもこの一覧だけを専用Blobに一時許可します。送信元の自動検出と `StorageBlobLogs` の検索を省きます。専用Blobへの本人のアクセス権、作業PCからの公開経路、保存後の読み戻しと閉鎖後の拒否確認は必要です。
+**`sourceIps` を指定した場合**は、選択した各HTTPSサービスにSQLと共通の一覧を使います。第18章でもこの一覧だけを専用Blobに一時許可します。送信元の自動検出と `StorageBlobLogs` の検索を省きます。専用Blobへの本人のアクセス権、作業PCからの公開経路、保存後の読み戻しと閉鎖後の拒否確認は必要です。
 
 **`constructionAccess` を省略した場合**は、[専用Blobと診断ログの権限](../setup/05-build-infra.md#maintenance-access)を確認してください。作業PCの既定のプロキシ設定を使って専用Blobの `maintenance` コンテナーで `ListBlobs` を実行し、その要求が拒否された際の `StorageBlobLogs` を最長約10分間照会します。アカウント、今回生成した要求ID、操作、HTTP状態が一致する `CallerIpAddress` だけを採用します。IP確認サイトは利用しません。
 
-- 第17章では実際の保管先で送信元を再取得し、許可後の一覧取得と保存後の読み戻しを確認します。
+- 第18章では実際の保管先で送信元を再取得し、許可後の一覧取得と保存後の読み戻しを確認します。
 - 任意のFoundryと監査Blobの許可には、専用Blobで観測したHTTPSの出口を使います。接続先別にプロキシやNATが変わる環境では同じIPで到達できる保証がありません。許可を閉じて送信元を確認し、必要に応じて `sourceIps` を指定します。
 - 診断ログに該当要求が現れない場合、IPv6のみの場合や複数候補がある場合は許可しません。ログの有効化、取り込み状況、検索権限、作業PCのDNSと経路を確認して再実行します。IP範囲を拡大しません。
 
@@ -83,14 +83,15 @@ python -I -B scripts/operations/construction_access.py close --config "$env:DEPL
 python -I -B scripts/operations/construction_access.py status --config "$env:DEPLOY_PARAMS_FILE"
 ```
 
-- 長時間の中断、送信元の変更、再度の `azd up` の前に閉じます。設定変更時は `close` と `status` で旧規則の回収を確認してから `params.local.json` を変更し、再度 `open` の計画から進めます。**Azure側に自動失効タイマーはありません。** 強制終了や通信断で回収できなかった場合は、復旧後ただちに同じPCから状態を確認し、`close` をやり直します。
+- `azd up` と `azd provision` は、初期構築中の `open` の記録と Azure の設定を照合し、一時許可を自動回収してから再配備します。作業PCからの接続が引き続き必要なら、配備後に[第05章の 5-5](../setup/05-build-infra.md#construction-access)で再開します。`finalize` は初期構築を終了するときだけ実行します。
+- 長時間の中断や送信元の変更の前には手動で閉じます。設定変更時は `close` と `status` で旧規則の回収を確認してから `params.local.json` を変更し、再度 `open` の計画から進めます。**Azure側に自動失効タイマーはありません。** 強制終了や通信断で回収できなかった場合は、復旧後ただちに同じPCから状態を確認し、`close` をやり直します。
 - 変更前に `.local/<environment>/state/construction-access.json` に対象と途中状態を記録します。手作業で消したり、他の環境の記録をコピーしたりしません。構築中のIPを画面や公開ログに転記しません。
 - SQLは構築規則を削除してから公開を無効にします。既に公開が無効で規則だけが残った場合、自動で公開を再開しません。管理担当者が規則の所有・影響と再閉鎖方法を確認し、回収を完了するまで移管を保留します。監査BlobはAzure Monitorの例外を維持します。
 - 記録を確認できない場合は、Azureで対象ごとの公開状態、IP規則、既定拒否と本人権限を直接照合します。関係のない規則を削除しません。
 
-## 第17章で構築を終了する
+## 第18章で構築を終了する
 
-[第17章](../setup/17-verify-deployment.md#finalize-construction)の `finalize` で、保管対象、ストレージの保護と管理VMの通信規則を確認します。専用Blobへ保存して読み戻した後、作業PCの許可を回収し、公開経路の拒否を確認して専用ストレージの `construction-complete` に終了を記録します。閉鎖を確認できない場合や保存に失敗した場合は終了印を作りません。保存途中の失敗でも一時許可の回収を試みます。確認後に同じPCで再実行すると、同じ内容の世代を再利用できます。
+[第18章](../setup/18-verify-deployment.md#finalize-construction)の `finalize` で、保管対象、ストレージの保護と管理VMの通信規則を確認します。専用Blobへ保存して読み戻した後、作業PCの許可を回収し、公開経路の拒否を確認して専用ストレージの `construction-complete` に終了を記録します。閉鎖を確認できない場合や保存に失敗した場合は終了印を作りません。保存途中の失敗でも一時許可の回収を試みます。確認後に同じPCで再実行すると、同じ内容の世代を再利用できます。
 
 終了後は `constructionAccess` を指定しても一時許可を再開できません。管理VMで[維持管理資料の復元と更新](maintenance-records.md)を行います。管理VMでの復元・照合と、作業PCから接続できないことの確認をもって引き継ぎを完了します。Private EndpointとNSGが制限するのはデータ通信です。Azure管理APIの操作元も制限する場合は、組織の権限管理と条件付きアクセスを別途適用します。
 

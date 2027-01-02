@@ -1,6 +1,7 @@
 """通常保守の対象照合・ARM通信・秘密を表示しない実行と保護保存。"""
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -21,7 +22,7 @@ from deployment.helpers.cleanup import CleanupError, _validate_state
 from deployment.helpers.apim_generations import assert_current_instance
 from deployment.helpers.configuration import load_configuration
 from deployment.helpers.foundry_accounts import AI_ACCOUNT_KEYS
-from deployment.helpers.paths import LocalPaths, local_paths, private_parent
+from deployment.helpers.paths import REPOSITORY, LocalPaths, private_output, private_parent
 from deployment.helpers.private_permissions import check_private_permissions, protect_new_path
 from deployment.lifecycle import ArmTransport
 
@@ -32,6 +33,10 @@ class OperationError(RuntimeError):
     def __init__(self, message: str, *, exit_code: int | None = None):
         super().__init__(message)
         self.exit_code = exit_code
+
+
+class EnvironmentBusy(OperationError):
+    """環境ロックを別の処理が保持中。ファイルや権限の異常とは区別する。"""
 
 
 def poll_delay(response: dict, default: float = 5) -> float:
@@ -82,21 +87,59 @@ def lock_environment(workspace: LocalPaths):
                 or os.name != "nt" and (stat.S_IMODE(info.st_mode) != 0o600
                                        or info.st_uid != os.geteuid())):
             raise OperationError("The operation lock is not an owner-only regular file")
-        try:
-            if os.name == "nt":
-                import msvcrt
+        if os.name == "nt":
+            import msvcrt
+            try:
                 if info.st_size == 0:
                     os.write(descriptor, b"\0")
                 os.lseek(descriptor, 0, os.SEEK_SET)
+            except OSError:
+                raise OperationError("The operation lock could not be initialized") from None
+        try:
+            if os.name == "nt":
                 msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise OperationError("Another operation is already running for this environment") from None
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                raise EnvironmentBusy("Another operation is already running for this environment") from None
+            raise OperationError("The operation lock could not be acquired") from None
         yield
     finally:
         os.close(descriptor)
+
+
+def _load_workspace(config_path, runtime_root):
+    """設定の読取り前にリンクと権限を検査し、明示された環境に限定する。"""
+    root = REPOSITORY if runtime_root is None else Path(runtime_root).expanduser().resolve()
+    source = Path(config_path).expanduser()
+    checked = private_output(source if source.is_absolute() else root / source, root)
+    relative = checked.relative_to(root / ".local")
+    if len(relative.parts) != 2 or relative.name != "params.local.json":
+        raise ValueError("Select .local/<environment>/params.local.json")
+    workspace = LocalPaths(root, relative.parts[0])
+    for directory in (root / ".local", workspace.root):
+        check_private_permissions(directory, directory=True)
+    check_private_permissions(checked)
+    config = load_configuration(checked)
+    if config["environmentName"] != workspace.environment:
+        raise ValueError("The configuration must match its environment directory")
+    workspace.check_selection(config)
+    return checked, config, workspace
+
+
+def _check_state_files(workspace: LocalPaths, *, required: bool) -> Path:
+    """世代確認が参照する記録も保護し、初回配備では未作成を許容する。"""
+    latest = workspace.checked(workspace.state / "latest.json")
+    if required or workspace.state.exists():
+        check_private_permissions(workspace.state, directory=True)
+        if required or latest.exists():
+            check_private_permissions(latest)
+        receipt = workspace.checked(workspace.state / "cleanup-postdown.json")
+        if receipt.exists():
+            check_private_permissions(receipt)
+    return latest
 
 
 @dataclass
@@ -118,20 +161,8 @@ class OperationContext:
     def load(cls, config_path: str | Path, *, runtime_root: str | Path | None = None) -> OperationContext:
         """保護入力と基盤の配備記録をローカルで照合する。"""
         try:
-            config = load_configuration(config_path)
-            # An isolated source checkout may use another explicitly selected
-            # checkout's protected runtime. Never discover or copy inputs/state.
-            workspace = (local_paths(config) if runtime_root is None
-                         else local_paths(config, Path(runtime_root)))
-            checked = workspace.checked(Path(config_path))
-            workspace.check_selection(config)
-            state_path = workspace.checked(workspace.state / "latest.json")
-            for path in (checked, state_path):
-                info = path.lstat()
-                if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
-                        or os.name != "nt" and (stat.S_IMODE(info.st_mode) != 0o600
-                                               or info.st_uid != os.geteuid())):
-                    raise ValueError("Protected input requires owner-only regular files")
+            checked, config, workspace = _load_workspace(config_path, runtime_root)
+            state_path = _check_state_files(workspace, required=True)
             state = json.loads(state_path.read_text(encoding="utf-8"))
             _validate_state(config, state)
             assert_current_instance(config, workspace)
@@ -147,11 +178,8 @@ class OperationContext:
         from deployment.helpers.current_foundation import base_state
 
         try:
-            config = load_configuration(config_path)
-            workspace = local_paths(config) if runtime_root is None else local_paths(config, Path(runtime_root))
-            checked = workspace.checked(Path(config_path))
-            workspace.check_selection(config)
-            check_private_permissions(checked)
+            checked, config, workspace = _load_workspace(config_path, runtime_root)
+            _check_state_files(workspace, required=False)
             assert_current_instance(config, workspace)
             transport = ArmTransport(config)
             state = base_state(config)
@@ -248,11 +276,9 @@ class OperationContext:
         try:
             private_parent(target, self.workspace.repository)
             if target.exists():
-                info = target.lstat()
-                if (not overwrite or not stat.S_ISREG(info.st_mode)
-                        or os.name != "nt" and (stat.S_IMODE(info.st_mode) != 0o600
-                                               or info.st_uid != os.geteuid())):
+                if not overwrite:
                     raise OperationError("Protected output already exists or has unsafe permissions")
+                check_private_permissions(target)
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2) + "\n"
             descriptor, name = tempfile.mkstemp(prefix=".operation-", dir=target.parent)
             temporary = Path(name)

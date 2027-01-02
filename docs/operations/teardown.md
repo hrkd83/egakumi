@@ -60,7 +60,8 @@ Gateway／Portalの配備成功記録がなくても、固定IDと実資源の�
 3. [第04章](../setup/04-params.md)で `monitoring.operatorEmailAddresses` に今回の監視通知を受け取る宛先を設定する。
 4. 同じ環境で[基盤構築](../setup/05-build-infra.md)を実行し、[第06章](../setup/06-verify-infra.md)で新しいマネージドIDとAPIMの配備結果を照合する。[第07章](../setup/07-notification-recipients.md)でアクショングループの登録状態、[第08章](../setup/08-notification-test.md)で受信を確認する。
 5. [第09章](../setup/09-entra-api.md)から[第12章](../setup/12-entra-graph.md)に従ってアプリ登録、APIMプロバイダー準備、信頼設定を行う。Entraアプリを再利用する場合は、旧リソースのフェデレーション資格情報を照合して回収し、Graph用アプリのWeb戻り先を[新しいAPIMのURI](../setup/12-entra-graph.md#12-1-構築担当が登録に使う値を確認する)へ置き換える。[第13章](../setup/13-prepare-management-vm.md)で配備端末を確認する。新しい基盤の配備記録を使って[第14章でFoundryモデルを配備](../setup/14-deploy-foundry.md)し、Gateway と Portal の順にアプリを配備する。アプリごとの配備でSQLユーザーとスキーマを初期化する。 [Gateway配備](../setup/15-deploy-gateway.md#4-gatewayを配備する) · [Portal配備](../setup/16-deploy-portal.md)
-6. [第17章](../setup/17-verify-deployment.md)でアプリの受入確認と通知設定の照合を行い、更新後の入力と配備記録を保管する。発報と受信は[監視の受入試験](../testing/notification-alerts.md)で別途確認する。
+6. [第17章](../setup/17-deploy-dashboard.md)で監視ダッシュボードを配備し、新しい環境の参照先と表示を確認する。
+7. [第18章](../setup/18-verify-deployment.md)で更新後の入力と配備記録を保管し、アプリの受入確認と監視・通知設定の照合を行う。発報と受信は[監視の受入試験](../testing/notification-alerts.md)で別途確認する。
 
 APIMと用途別WAFポリシーが、新しい共通の識別子を使います。環境名、公開ホスト名、その他の資源名は維持します。
 

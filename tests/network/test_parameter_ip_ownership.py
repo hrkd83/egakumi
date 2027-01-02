@@ -96,16 +96,14 @@ class ParameterIpOwnershipTests(unittest.TestCase):
             params['network']['subnetPrefixes']['pii'] = invalid
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ConfigurationError, 'subnetPrefixes'):
                 config()
-        del params['network']['subnetPrefixes']['pii']
-        self.assertNotIn('pii', config()['network']['subnetPrefixes'])
-        params['network']['subnetPrefixes']['pii'] = str(dedicated)
-        params['gateway'].update(responsesWebSocketEnabled=True)
-        self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
-        del params['network']['subnetPrefixes']['pii']
-        with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
-            config()
-        params['network']['subnetPrefixes']['pii'] = str(dedicated)
-        self.assertTrue(config()['gateway']['responsesWebSocketEnabled'])
+        for websocket in (False, True):
+            params['gateway']['responsesWebSocketEnabled'] = websocket
+            del params['network']['subnetPrefixes']['pii']
+            with self.subTest(websocket=websocket), self.assertRaisesRegex(
+                    ConfigurationError, r'network\.subnetPrefixes\.pii.*/26'):
+                config()
+            params['network']['subnetPrefixes']['pii'] = str(dedicated)
+            self.assertEqual(config()['gateway']['responsesWebSocketEnabled'], websocket)
         params['gateway']['responsesWebSocketEnabled'] = 'true'
         with self.assertRaisesRegex(ConfigurationError, 'responsesWebSocketEnabled'):
             config()
@@ -300,9 +298,14 @@ class ParameterIpOwnershipTests(unittest.TestCase):
         for path in ("params/params.schema.json", "infra/config/configuration.schema.json"):
             document = json.loads((CORE / path).read_text(encoding="utf-8"))
             candidate = copy.deepcopy(parameters) if path.startswith("params/") else load_documents(options, parameters)
-            candidate["gateway"].update(responsesWebSocketEnabled=True)
             schema = local_schema_validator(document)
             with self.subTest(schema=path):
+                candidate["gateway"]["responsesWebSocketEnabled"] = False
+                self.assertTrue(schema.is_valid(candidate), list(schema.iter_errors(candidate)))
+                invalid = copy.deepcopy(candidate)
+                del invalid["network"]["subnetPrefixes"]["pii"]
+                self.assertFalse(schema.is_valid(invalid))
+                candidate["gateway"]["responsesWebSocketEnabled"] = True
                 self.assertTrue(schema.is_valid(candidate), list(schema.iter_errors(candidate)))
                 for subnet in ("relay", "pii"):
                     invalid = copy.deepcopy(candidate)

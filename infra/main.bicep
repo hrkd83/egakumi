@@ -75,7 +75,6 @@ var groupKinds = ['id', 'nw', 'monitor', 'svc', 'maint']
 var deployCore = phase == 'core'
 var capacityProfile = configuration.?capacityProfile ?? 'dev'
 var payloadAuditEnabled = contains(configuration.network.subnetPrefixes, 'relay')
-var piiEnabled = contains(configuration.network.subnetPrefixes, 'pii')
 var eventHubCapacity = loadJsonContent('config/capacity/event-hubs.json').profiles[capacityProfile].auditEventHubs
 var auditRelayCapacity = loadJsonContent('config/capacity/audit-relay.json').profiles[capacityProfile].auditRelay
 var servicesConfig = configuration.services
@@ -663,7 +662,7 @@ module brokerEnvironment 'modules/container-apps/broker-platform.bicep' = if (de
   dependsOn: [monitoring, portalNetwork]
 }
 
-module piiEnvironment 'modules/container-apps/pii-platform.bicep' = if (deployCore && piiEnabled) {
+module piiEnvironment 'modules/container-apps/pii-platform.bicep' = if (deployCore) {
   name: '${stem}-pii-platform'
   scope: svcGroup
   params: {
@@ -675,7 +674,7 @@ module piiEnvironment 'modules/container-apps/pii-platform.bicep' = if (deployCo
   }
 }
 
-module piiDns 'modules/container-apps/container-app-private-dns.bicep' = if (deployCore && piiEnabled) {
+module piiDns 'modules/container-apps/container-app-private-dns.bicep' = if (deployCore) {
   name: '${stem}-pii-dns'
   scope: nwGroup
   params: {
@@ -816,7 +815,7 @@ module credentialNetwork 'modules/network/credential-broker-network.bicep' = if 
   dependsOn: [portalNetworkBindings, brokerDns]
 }
 
-module piiNetwork 'modules/network/pii-network.bicep' = if (deployCore && piiEnabled) {
+module piiNetwork 'modules/network/pii-network.bicep' = if (deployCore) {
   name: '${stem}-pii-network'
   scope: nwGroup
   params: {
@@ -905,20 +904,6 @@ output gatewayPlan object = deployCore ? union(gatewayPlan, {
 }) : {}
 
 output ingressMonitoringPlan object = deployCore ? {
-  health: {
-    piiAvailable: piiEnabled
-    services: services!.outputs.serviceResourceIds
-    regions: union(foundryLocations, { documentIntelligence: documentIntelligenceLocation })
-    vmId: management!.outputs.managementVm.id
-    portalId: portal!.outputs.platform.applicationId
-    brokerDbId: credentialSql!.outputs.brokerDatabase.id
-    portalDbId: credentialSql!.outputs.portalDatabase.id
-    registryId: portalRegistry!.outputs.id
-    certificateVaultId: certificateStorage!.outputs.vaultId
-    certificateStorageId: certificateStorage!.outputs.storageAccountId
-    maintenanceStorageId: maintenanceStore!.outputs.storage.id
-    cosmosId: piiReceipts!.outputs.id
-  }
   resourceGroup: monitorGroup.name
   resourceStem: stem
   location: location
@@ -1152,7 +1137,7 @@ output portal object = deployCore ? union(portal!.outputs.platform, {
 }) : {}
 
 output brokerPlatform object = deployCore ? brokerEnvironment!.outputs.platform : {}
-output piiPlatform object = deployCore && piiEnabled ? piiEnvironment!.outputs.platform : {}
+output piiPlatform object = deployCore ? piiEnvironment!.outputs.platform : {}
 
 // Gateway配備が参照する共通基盤の公開メタデータ。アプリ固有リソースや秘密値は含めません。
 output gatewayFoundation object = deployCore ? {

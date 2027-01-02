@@ -1,14 +1,14 @@
 # 維持管理資料の世代管理
 
-[初回保管と非公開化](../setup/17-verify-deployment.md#finalize-construction) · [変更前後の共通確認](common.md) · [管理VMへの接続](management-vm-access.md#付与と接続)
+[初回保管と非公開化](../setup/18-verify-deployment.md#finalize-construction) · [変更前後の共通確認](common.md) · [管理VMへの接続](management-vm-access.md#付与と接続)
 
-第17章の `finalize` が、構築に使用したローカルPCから維持管理資料を保存し、読み戻して照合します。構築用アクセスを終了した後は、管理VMで最新世代を復元してから作業します。作業後に入力や配備記録が変わったら、新しい世代を保存して照合します。
+第18章の `finalize` が、構築に使用したローカルPCから維持管理資料を保存し、読み戻して照合します。構築用アクセスを終了した後は、管理VMで最新世代を復元してから作業します。作業後に入力や配備記録が変わったら、新しい世代を保存して照合します。
 
 ## 保管先と権限
 
 基盤配備で作成する `rg-<stem>-maint` の専用ストレージアカウント `st<compact>ops` に、`maintenance` コンテナーがあります。`<stem>` は環境名と製品名をハイフンで結び、`<compact>` はそこからハイフンを除いた値です。1世代を1個のBlobに保存します。このコンテナーは維持管理資料だけに使います。
 
-- [第05章の権限設定](../setup/05-build-infra.md#maintenance-access)に従い、本人に対象Storageアカウントと子の `construction-complete` コンテナーの設定をAzure管理APIから読み取る権限を付与します。運用時はこのコンテナーのメタデータで第17章の終了とAPIMの世代を確認します。
+- [第05章の権限設定](../setup/05-build-infra.md#maintenance-access)に従い、本人に対象Storageアカウントと子の `construction-complete` コンテナーの設定をAzure管理APIから読み取る権限を付与します。運用時はこのコンテナーのメタデータで第18章の終了とAPIMの世代を確認します。
 - Blobデータの権限は `maintenance` コンテナーに限定します。復元・照合を担当する人には `Storage Blob Data Reader`、新しい世代を書き込む人には `Storage Blob Data Contributor` を付与します。
 - 本人のAzure CLIでテナントとサブスクリプションを選択します。運用時はStorageのパブリックネットワークアクセスが無効で、標準のBlobホスト名が管理VMから対象のPrivate EndpointのIPに解決されることを確認します。CLIはMicrosoft Entra IDで認証し、HTTPSで接続します。
 - 書き込み権限を持つ担当者はCLIの外からBlobを変更・削除できるため、権限の付与期間と対象者を制限します。SHA-256による照合は破損・世代差異の検出に使います。基盤配備でBlobのバージョン管理と、Blob・コンテナーの30日間の論理削除を有効にします。[環境の撤去](teardown.md#撤去する)ではこのStorageも削除されます。撤去完了まで作業に必要なファイルを保持します。撤去後の `params` と `state` の退避は不要です。
@@ -21,7 +21,8 @@
 | --- | --- |
 | `params.local.json`、`state/latest.json` | 配備入力・基盤記録として必須。`params.local.json` は[構築用の送信元](construction-access.md#source-ips)を指定した場合も原本全体を保管します。運用時に復元しても一時許可は再開されません。標準設定とモデル一覧は対応する版の公開資材から読み込みます。 |
 | `state/foundry-deployment.json`、`state/gateway-deployment.json`、`state/portal-deployment.json` | 配備済みの記録が必要です。Portalは公開ヘルスの確認結果も照合します。 |
-| `state/credential-provider-federation.json`、PIIの各段階の配備記録、`state/portal-api-auth-key.json` | 対象の機能に応じて必須です。PII 専用中継の対象操作を公開する場合は `app` と `rest` の配備記録を、Responses WebSocket も使う場合は `websocket` の記録も確認します。Portalの鍵は世代と版付き参照だけを保管します。 |
+| `state/pii-app-deployment.json`、`state/pii-rest-deployment.json` | [PII 専用中継](../setup/15-deploy-gateway.md#pii-relay)のアプリと APIM の接続設定の記録は全環境で必須です。両方の `targetVerified: true` を確認します。 |
+| `state/credential-provider-federation.json`、`state/pii-websocket-deployment.json`、`state/portal-api-auth-key.json` | 対象の機能に応じて必須です。Responses WebSocket を有効にした場合は `websocket` の配備記録も確認します。Portalの鍵は世代と版付き参照だけを保管します。 |
 | 公開DNS・入口の初期設定、証明書・本文監査・Broker・PII・Portalのビルド、監査Capture、GatewayのAPI公開と再開、管理クライアントの記録 | CLIが列挙したファイルが存在する場合に保管します。 |
 
 秘密入力、認証キャッシュ、`.azure/`、`generated/`、ロック、構築用の一時許可と終了記録、配備計画、`state/operations/` の詳細履歴、`evidence/` は含めません。秘密は承認済みの秘密保管先で管理し、受入・復旧に必要な個別記録は閲覧権限と保存期間を定めます。構築時の `state/construction-access.json` は構築PCに残ります。

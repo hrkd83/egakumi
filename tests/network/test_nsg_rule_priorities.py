@@ -63,7 +63,7 @@ class NsgRulePriorityTests(unittest.TestCase):
     def parameters(self, multiple=True, prefix='10.70', *, bastion=False):
         subnets = {'agw': prefix+'.0.0/24', 'pep': prefix+'.1.0/24', 'firewall': prefix+'.2.0/26',
                    'apim': prefix+'.2.64/26', 'management': prefix+'.2.128/26', 'portal': prefix+'.2.192/26',
-                   'broker': prefix+'.3.0/26'}
+                   'broker': prefix+'.3.0/26', 'pii': prefix+'.3.64/26'}
         if bastion:
             subnets['bastion'] = prefix+'.4.0/26'
         sets = {k: [prefix+'.1.'+str(i), prefix+'.1.'+str(i+1)] for k, i in
@@ -126,7 +126,21 @@ class NsgRulePriorityTests(unittest.TestCase):
                 self.assertEqual(rule['source'], [subnet])
                 self.assertCountEqual(rule['destination'], [ip + '/32' for ip in ips])
                 self.assertEqual(rule['destinationPorts'], ['443'])
-        collections = self.templates['network']['resources']['piiPlatformRules']['properties']['ruleCollections']
+        resource = self.templates['network']['resources']['piiPlatformRules']
+        self.assertNotIn('condition', resource)
+        groups = self.resolve('network', "[variables('activeNsgDefinitions')]", parameters)
+        pii, = [group for group in groups if group['key'] == 'pii']
+        rules = {item['name']: canonical(item['properties']) for item in pii['rules']}
+        manifest = json.loads((ROOT / 'infra/modules/network/nsg/pii-rules.json').read_text())['groups']['pii']
+        # 初回の固定規則。PE のアドレスを使う許可と末尾の拒否は pii-network で後から適用する。
+        expected = {key: item for key, item in manifest.items() if item['access'] == 'Allow'
+                    and not any(value.startswith('ips:') for value in item['destination'])}
+        self.assertEqual(rules.keys(), expected.keys())
+        for name, item in expected.items():
+            self.assertEqual(rules[name], {
+                **{k: item[k] for k in ('direction', 'priority', 'access', 'protocol', 'sourcePort', 'destinationPorts')},
+                'source': self.bind(item['source'], parameters), 'destination': self.bind(item['destination'], parameters)})
+        collections = resource['properties']['ruleCollections']
         for group in self.resolve('network', collections, parameters):
             self.assertTrue(group['rules'])
             for rule in group['rules']:
@@ -335,7 +349,11 @@ class NsgRulePriorityTests(unittest.TestCase):
         for module, variable in (('network', 'staticNsgRules'), ('network-bindings', 'dynamicRules'),
                                  ('network-bindings', 'terminalRules')):
             for e in self.resolve(module, "[variables('"+variable+"')]", parameters):
-                g = GROUPS[e['nsgIndex']]; r = e['rule']
+                # PII の規則は専用カタログで定義し、別途その経路と照合する。
+                g = (*GROUPS, 'pii')[e['nsgIndex']]
+                if g == 'pii':
+                    continue
+                r = e['rule']
                 self.assertNotIn(r['name'], result[g]); result[g][r['name']] = r['properties']
         additional = (
             ('portal-network', 'registryIn', 'pep', 'allow-portal-broker-acr-https-ingress'),
@@ -699,7 +717,8 @@ class NsgRulePriorityTests(unittest.TestCase):
         for g, directions in (('agw', ('Outbound',)), ('pep', ('Outbound',))):
             self.assertFalse(any(r['access']=='Deny' and r['direction'] in directions for r in actual[g].values()))
         names = self.resolve('network', "[variables('nsgResourceNames')]", p)
-        self.assertEqual(names, ['nsg-test-fixture-'+self.contract['groups'][g]['suffix'] for g in GROUPS])
+        expected = ['nsg-test-fixture-'+self.contract['groups'][g]['suffix'] for g in GROUPS]
+        self.assertEqual(names, [*expected, 'nsg-test-fixture-pii'])
         p['existingNetworkSecurityGroupNames'] = names
         self.assertEqual(self.resolve('network', "[variables('newNsgResourceNames')]", p), [])
         self.assertEqual(network['resources']['createdNsgs']['properties'], {})

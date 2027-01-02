@@ -16,7 +16,7 @@ egakumiは、AIを企業・組織の「働き手」として迎え、既存の�
 
 Application Gateway・Azure Firewall・API Management・Private Endpointを使い、AIモデル・テキストPII・文書解析とCMによる本人OAuth接続の正式APIを公開するAzure基盤です。BicepとAzure Developer CLIで構築・撤去し、外部サービス向けの汎用protocol中継も備えます。
 
-初回構築は、共用基盤、Entraアプリ登録とAPIMの本人接続の準備、Gateway、Portalの順に進みます。GatewayとPortalは、それぞれ初回配備・更新・再試行ができます。
+初回構築は、共用基盤、Entraアプリ登録とAPIMの本人接続の準備、Foundryモデル、Gateway、Portal、監視ダッシュボードの順に進みます。個別配備は対象ごとに更新・再試行できます。
 
 APIM名は`apim-<environment>-<product>-<apimInstanceId>`です。公開例の`<AUTO_GENERATED_APIM_INSTANCE_ID>`は初回自動生成のマーカーです。第01章の準備コマンドが6文字の英小文字・数字へ置換してローカルparamsへ保存します。基盤構築後、[第12章](docs/setup/12-entra-graph.md)でこの値から得たEntraのCM戻り先を実際のAPIM名と照合します。構築・更新・途中再開では識別子を保持し、撤去後の新規構築は[新しいAPIM識別子の準備](docs/operations/teardown.md#撤去後に新しく構築する)から進めます。
 
@@ -30,18 +30,20 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 
 ## 新規クローンから構築する
 
-**初期構築の第01〜17章は、同じローカルPCで進めます。** 一つのチェックアウトで `params.local.json` と `state/` を更新します。管理VMへの本人接続など、実際の経路を確かめる試験は対象の端末で行います。
+**初期構築の第01〜18章は、同じローカルPCで進めます。** 一つのチェックアウトで `params.local.json` と `state/` を更新します。管理VMへの本人接続など、実際の経路を確かめる試験は対象の端末で行います。
 
 第05章の `azd up` は独立したVNetに共用基盤とPrivate Endpoint、維持管理資料専用のAzure Blob Storageを作ります。このリポジトリでは `azd provision` と同じ処理です。作業PCからの[構築用の一時アクセス](docs/operations/construction-access.md)は基盤の配備後に必要なサービスだけに許可します。`params.local.json` の [`constructionAccess.sourceIps`](docs/operations/construction-access.md#source-ips) に複数の公開IPv4やCIDRを指定すると、選択したサービスだけに共通の一覧を適用します。省略時はSQLとHTTPSの送信元を別々に自動検出します。
 
-第17章の冒頭で[維持管理資料を保管](docs/operations/maintenance-records.md)し、一時アクセスを終了します。運用時は管理VMで最新版を取得し、更新後に新しい世代として保存します。構築用の送信元を指定したまま再配備しても、一時アクセスは再開されません。
+日次点検には Azure Monitor 組み込みの Grafana を使います。第05章でダッシュボードの枠を用意し、第17章で配備先の構成に合わせて画面を設定します。再度 `azd up` を実行しても、既存の画面定義は維持します。
+
+第18章の冒頭で[維持管理資料を保管](docs/operations/maintenance-records.md)し、一時アクセスを終了します。運用時は管理VMで最新版を取得し、更新後に新しい世代として保存します。構築用の送信元を指定したまま再配備しても、一時アクセスは再開されません。
 
 | 順番 | 手順 | この段階で行うこと |
 | --- | --- | --- |
 | 01 | [事前準備](docs/setup/01-prerequisites.md) | 端末・Azure権限・命名・IP計画を確認し、paramsのひな型とAPIM識別子を用意 |
 | 02 | [公開DNSの準備](docs/setup/02-public-dns.md) | 公開ゾーンとACME検証専用ゾーンを用意し、NS委任とチャレンジ用CNAME 2件を確認 |
 | 03 | [DNS用マネージドIDの準備](docs/setup/03-dns-identity.md) | 証明書用IDに検証専用ゾーンのTXT操作権限を付与 |
-| 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入し、Responses WebSocket の利用予定に合わせて監査中継を設定 |
+| 04 | [基盤用paramsの準備](docs/setup/04-params.md) | 導入先のID・公開名・IP、DNS情報、SQL管理者グループ、容量を記入。PII 専用の `/26` を確保し、Responses WebSocket の利用有無を設定 |
 | 05 | [基盤を構築](docs/setup/05-build-infra.md) | `azd up` で共用基盤を構築し、作業PCから必要な接続だけを一時許可 |
 | 06 | [構築結果を確認](docs/setup/06-verify-infra.md) | 配備記録・診断設定・管理経路・一時権限の回収を照合し、失敗時は状態を確認して再開 |
 | 07 | [監視の通知先を確認](docs/setup/07-notification-recipients.md) | Azure Monitorのアクショングループと受信者を照合し、必要なメールアドレスの確認を完了 |
@@ -52,13 +54,16 @@ PortalはEntraサインインと本人のBearerによるAPI試用を提供しま
 | 12 | [Graph用アプリとAPIMの本人接続を準備](docs/setup/12-entra-graph.md) | Graph用のEntraアプリを登録し、APIMのCMプロバイダーを作成。Entraにフェデレーション資格情報を登録し、4アプリを照合 |
 | 13 | [ローカルPCでアプリ配備を準備する](docs/setup/13-prepare-management-vm.md) | 同じ環境の入力と記録、配備ツール、DBA本人の両DBへの接続を確認 |
 | 14 | [Foundryモデルを個別配備する](docs/setup/14-deploy-foundry.md) | モデルを計画・配備し、GatewayとPortalが参照する配備記録を確認 |
-| 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | 採用時は [PII 専用中継](docs/setup/15-deploy-gateway.md#pii-relay) を準備。`deploy_gateway.py` で Broker、CM 接続、APIM の API とポリシーを配備。REST の確認後、必要に応じて Responses WebSocket を開通 |
+| 15 | [Gatewayを個別配備する](docs/setup/15-deploy-gateway.md) | [PII 専用中継](docs/setup/15-deploy-gateway.md#pii-relay)を配備し、稼働と APIM の接続設定を確認。`deploy_gateway.py` で Broker、CM 接続、APIM の API とポリシーを配備。REST の確認後、必要に応じて Responses WebSocket を開通 |
 | 16 | [Portalを個別配備する](docs/setup/16-deploy-portal.md) | `deploy_portal.py` でPortal用DBのスキーマを適用し、Portal本体で初期サンプルを置き換え。WebSocket の実経路を確認済みの場合は [Responses の一覧を同期](docs/setup/15-deploy-gateway.md#responses-catalog) |
-| 17 | [初回構築を受け入れる](docs/setup/17-verify-deployment.md) | [構築記録の保管と一時許可の終了](docs/setup/17-verify-deployment.md#finalize-construction)を実施し、管理VMでの復元、非公開経路と公開DNS・TLS、Gateway・Portalの動作を確認 |
+| 17 | [監視ダッシュボードを個別配備する](docs/setup/17-deploy-dashboard.md) | `deploy_dashboard.py` で対象環境の構成を照合し、Grafana の全体概要とリソース別のタブを配備 |
+| 18 | [初回構築を受け入れる](docs/setup/18-verify-deployment.md) | [構築記録の保管と一時許可の終了](docs/setup/18-verify-deployment.md#finalize-construction)を実施し、管理VMでの復元、非公開経路と公開DNS・TLS、Gateway・Portalの動作と監視を確認 |
 
 環境別の公開paramsには容量の標準値を記入しています。準備コマンドで作成した保護paramsで全項目を確認し、必要な容量を設定します。SKU・ゾーン・冗長化は標準configで管理します。 [容量の入力項目](docs/reference/configuration/parameters.md#環境ごとに確定する容量) · [configリファレンス](docs/reference/configuration/config-options.md)
 
-**Responses WebSocket を使う場合**は、[第04章](docs/setup/04-params.md#responses-websocket-preparation)で設定し、第05章の初回 `azd up` で監査中継の転送を準備します。新規構築では第15章で専用鍵・PII 専用アプリ・APIM の接続先を先に用意し、Gateway を 1 回配備します。REST の動作を確認してから WebSocket を開通します。従来の HTTP/SSE 経路を使う場合は専用中継の手順を省略できます。
+**PII 専用中継は全環境で必須です。** HTTP/SSE だけを使う場合も、第05章の `azd up` で専用の内部環境を作ります。第15章で専用鍵・アプリ・APIM の接続先を順に用意し、Gateway を 1 回配備します。
+
+**Responses WebSocket は任意です。** 利用する場合は[第04章](docs/setup/04-params.md#responses-websocket-preparation)で設定し、第05章の初回 `azd up` で監査中継の転送を準備します。第15章で REST の動作を確認してから WebSocket を開通します。
 
 基盤構築の完了からPortal本体の配備までは、App GatewayでPortalバックエンドが異常表示でも進めます。Portalの `/api/health` が HTTP 200 を返すことは、第16章の配備後に確認します。
 
@@ -72,7 +77,7 @@ Azure基盤・Entraアプリ登録・利用者認証には、同じ `tenantId` �
 
 | 用途 | 通信経路・配置 |
 | --- | --- |
-| APIのHTTPS入口 | 利用端末またはPortalサーバー → AppGW:443 → Firewall → 監査中継 → Internal APIM → Foundry・Document IntelligenceのPE／登録済みbackend。PII 専用中継を採用した対象操作は APIM から専用中継へ転送 |
+| APIのHTTPS入口 | 利用端末またはPortalサーバー → AppGW:443 → Firewall → 監査中継 → Internal APIM → Foundry・Document IntelligenceのPE／登録済みbackend。Responses、Chat Completions、対象の画像生成はマスキングの有無にかかわらず APIM → PII 専用中継 → Foundry |
 | PortalのHTTPS入口 | 利用端末 → AppGW:443 → 基盤内Portal。API実行はPortalサーバーがGatewayを呼び出す |
 | 汎用外部中継（個別連携時） | APIM → 許可した外向き経路 → 外部REST／MCP／A2A。サンプル入口はGatewayの標準APIに含めない |
 | Responses WebSocket（採用時） | AppGW → Firewall → 監査中継 → APIM → PII 専用中継 → Foundry |
@@ -86,7 +91,7 @@ gRPCは基盤の提供要件から廃止しました。専用TCP入口と新規g
 | --- | --- |
 | `rg-<environment>-<product>-id` | 基盤、アプリ、監査が使うユーザー割り当てマネージドID |
 | `rg-<environment>-<product>-nw` | VNet、NSG、ルート、Firewall、AppGW、PE、Private DNS |
-| `rg-<environment>-<product>-monitor` | 監視規則、通知用アクショングループ、監査ログの保存・索引と索引用の実行環境 |
+| `rg-<environment>-<product>-monitor` | 監視規則、通知用アクショングループ、Grafana ダッシュボード、共有ブック、監査ログの保存・索引と索引用の実行環境 |
 | `rg-<environment>-<product>-svc` | APIM、Foundry・Project・モデル、Document Intelligence、Key Vault、共用SQL、Gateway・Portal・監査中継、証明書処理、ACR |
 | `rg-<environment>-<product>-maint` | Windows管理VM、維持管理資料専用のStorage、保守と非公開ACR向けの一時ビルド環境 |
 

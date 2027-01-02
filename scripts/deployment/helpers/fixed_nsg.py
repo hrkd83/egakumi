@@ -11,6 +11,7 @@ from uuid import UUID
 from .aca_egress import validate_aca_route_snapshot
 from .apim_naming import apim_name
 from .configuration import ConfigurationError, normalize_bastion_source_cidrs
+from .construction_services import MAINTENANCE, resource_rules_ok
 from .foundry_accounts import AI_ACCOUNT_SUFFIXES, DOCUMENT_ACCOUNT_KEY, LANGUAGE_ACCOUNT_KEY, ai_account_location, ai_account_name
 from .log_privacy import ARCHIVE_COLLECTORS, audit_storage_account_name, foundry_audit_collectors
 from .key_vault_naming import (apim_vault_name, application_vault_name, intermediate_ca_vault_name,
@@ -702,7 +703,8 @@ def _read_private_endpoint_sets(config, transport, nw, stem, pep_id, pep_prefix,
                     or props.get('allowBlobPublicAccess') is not False or props.get('supportsHttpsTrafficOnly') is not True
                     or props.get('minimumTlsVersion') != 'TLS1_2' or not isinstance(acl, dict)
                     or acl.get('bypass') != 'None' or acl.get('defaultAction') != 'Deny'
-                    or any(acl.get(field) not in (None, []) for field in ('ipRules', 'ipv6Rules', 'virtualNetworkRules', 'resourceAccessRules'))):
+                    or any(acl.get(field) not in (None, []) for field in ('ipRules', 'ipv6Rules', 'virtualNetworkRules'))
+                    or not resource_rules_ok(config, MAINTENANCE, acl.get('resourceAccessRules'))):
                 raise FixedNsgError('Maintenance Blob storage must require Private Link, HTTPS and Entra authentication')
         if key == DOCUMENT_ACCOUNT_KEY and (target.get('kind') != 'FormRecognizer'
                 or target['properties'].get('publicNetworkAccess') != 'Disabled'

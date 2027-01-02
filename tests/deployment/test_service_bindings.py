@@ -366,6 +366,16 @@ class ServiceBindingDeploymentTests(unittest.TestCase):
         self.assertIn(("Microsoft.App/containerApps", "[format('ca-{0}-credentials', parameters('stem'))]"),
                       hosts(self.templates["gateway"]))
 
+    def test_core_deploys_pii_environment_dns_and_network_together(self):
+        template = self.templates["main"]
+        for suffix, group in (("platform", "svc"), ("dns", "nw"), ("network", "nw")):
+            with self.subTest(suffix=suffix):
+                module, = [item for item in template["resources"]
+                           if item["name"] == f"[format('{{0}}-pii-{suffix}', variables('stem'))]"]
+                self.assertEqual(module["condition"], "[variables('deployCore')]")
+                self.assertEqual(module["resourceGroup"], f"[format('rg-{{0}}-{group}', variables('stem'))]")
+        self.assertIn("if(variables('deployCore'),", template["outputs"]["piiPlatform"]["value"])
+
     def test_vaults_remain_separate_and_private(self):
         """用途別Vaultの公開アクセス、管理面例外とRBACを確認する。"""
         services_template = self.templates["services"]

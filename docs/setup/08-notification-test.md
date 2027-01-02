@@ -21,7 +21,7 @@
 
 実行と受信の結果、受信時刻、未確認の宛先と再確認の予定を `.local/<environment>/evidence/08/` に保管します。ポータルの成功表示だけで受信済みにはしません。届かない場合は[不達時の確認](../operations/azure-monitor.md#メールが届かないとき)に進みます。受信待ちを理由に `azd up` を繰り返す必要はありません。
 
-テストは通知経路を確認します。実際の規則の評価、発報、復旧は[監視の受入試験](../testing/notification-alerts.md)で確認し、[第17章](17-verify-deployment.md#監視保守の受入)で結果と保留事項を照合します。
+テストは通知経路を確認します。実際の規則の評価、発報、復旧は[監視の受入試験](../testing/notification-alerts.md)で確認し、[第18章](18-verify-deployment.md#監視保守の受入)で結果と保留事項を照合します。
 
 [Microsoft Learn のアクショングループのテスト](https://learn.microsoft.com/ja-jp/azure/azure-monitor/alerts/action-groups)
 

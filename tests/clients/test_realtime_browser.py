@@ -23,6 +23,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from clients import realtime_browser as browser
+from deployment.helpers.private_permissions import protect_new_path
+from tests.support.private_paths import write_private
 
 
 class RealtimeBrowserTests(unittest.IsolatedAsyncioTestCase):
@@ -34,7 +36,7 @@ class RealtimeBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.ticket = "PRIVATE_OWNERSHIP.TICKET"
         self.answer = "v=0\r\ns=PRIVATE_ANSWER\r\n"
         token = self.root / "token"
-        token.write_text(self.token); token.chmod(0o600)
+        write_private(token, self.token)
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "loopback-fixture")])
         cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
@@ -44,8 +46,10 @@ class RealtimeBrowserTests(unittest.IsolatedAsyncioTestCase):
             .sign(key, hashes.SHA256()))
         cert_path, key_path = self.root / "fixture.crt", self.root / "fixture.key"
         cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        key_path.touch()
+        protect_new_path(key_path)
         key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                               serialization.NoEncryption())); key_path.chmod(0o600)
+                                               serialization.NoEncryption()))
         server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); server_ssl.load_cert_chain(cert_path, key_path)
         self.client_ssl = ssl.create_default_context(cafile=str(cert_path))
         self.calls = []

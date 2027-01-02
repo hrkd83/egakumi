@@ -6,17 +6,14 @@ from unittest.mock import patch
 
 from catalog.foundry_projection import project_foundry_apis
 from tests.gateway.publication.test_api_protocols import bound_coverage
-from tests.gateway.publication.test_publish_apis import publication_fixture, publish
+from tests.gateway.publication.test_publish_apis import add_pii_connections, publication_fixture, publish
 from tests.gateway.publication.test_entra_publication import SyntheticTransport, publication, response
 
 
 class PiiPublicationTests(unittest.TestCase):
     def setUp(self):
         config, state = publication_fixture()
-        # 合成のアプリ名とサービス共通の DNS サフィックスで組み立てる。
-        domains = ".".join(("synthetic", "example", "azurecontainerapps.io"))
-        app = "ca-test-fixture-pii"
-        self.host = app + "." + domains
+        self.host = state["outputs"]["piiPlatform"]["backendHost"]
         self.config = config
         self.state = state
         coverage = bound_coverage()
@@ -26,7 +23,6 @@ class PiiPublicationTests(unittest.TestCase):
         self.image["backendUrl"] = publish._foundry_openai_origin(state["outputs"]["names"]["foundryCreative"])
         self.flux = next(api for api in coverage["apiDefinitions"] if api["name"] == "blackforest-images-v1")
         config["apiDefinitions"] = [self.api]
-        state["outputs"]["piiPlatform"] = {"appName": app, "defaultDomain": domains, "backendHost": self.host}
 
     def test_approved_application_only(self):
         plan = publish.prepare_plan(self.config, self.state)
@@ -55,17 +51,12 @@ class PiiPublicationTests(unittest.TestCase):
                 publish.verify_pii_dependencies(self.config, plan, transport)
 
     def _prepared_connections(self, plan):
+        inventory = {}
+        add_pii_connections(inventory, plan)
         apim = plan["apimId"]
         backend = apim + "/backends/core-pii-relay"
-        props = {"protocol": "http", "url": "https://" + self.host,
-                 "tls": {"validateCertificateChain": True, "validateCertificateName": True}}
-        key = "core-pii-ingress-key"
-        secret = apim + "/namedValues/" + key
-        vault = plan["parameters"]["names"]["value"]["apimVault"]
-        named = {"displayName": key, "secret": True, "keyVault": {
-            "secretIdentifier": "https://" + vault + ".vault.azure.net/secrets/" + key,
-            "lastStatus": {"code": "Success"}}}
-        return backend, props, secret, named
+        secret = apim + "/namedValues/core-pii-ingress-key"
+        return backend, inventory[backend]["body"]["properties"], secret, inventory[secret]["body"]["properties"]
 
     def _fresh(self):
         plan = publish.prepare_plan(self.config, self.state)
@@ -200,11 +191,33 @@ class PiiPublicationTests(unittest.TestCase):
                 plan = publish.prepare_plan(self.config, self.state)
                 self.assertEqual(plan["parameters"]["piiRelayHost"]["value"], self.host)
 
-    def test_only_unmasked_operations_need_no_relay(self):
+    def test_unmasked_operations_still_verify_the_relay_without_selecting_it(self):
         for api in (self.api, self.flux):
             unmasked = [op for op in api["operations"] if "piiMasking" not in op]
             self.assertTrue(unmasked)
-            self.assertEqual(publish._pii_relay_host(self.config, {}, [api | {"operations": unmasked}]), "")
+            definitions = [api | {"operations": unmasked}]
+            with self.assertRaisesRegex(ValueError, "verified PII relay"):
+                publish._pii_relay_host(self.config, {}, definitions)
+            self.assertEqual(publish._pii_relay_host(self.config, self.state["outputs"], definitions), self.host)
+            self.assertTrue(all("piiMasking" not in op for op in definitions[0]["operations"]))
+
+    def test_unmasked_publication_stops_before_writes_if_app_or_rest_dependency_is_missing(self):
+        from tests.gateway.publication import test_publish_apis as fixtures
+
+        fixture = fixtures.PublicationTests()
+        fixture.setUp()
+        plan = fixture.plan
+        self.assertFalse(any("piiMasking" in op for api in plan["parameters"]["apiDefinitions"]["value"]
+                             for op in api["operations"]))
+        backend, _, secret, _ = self._prepared_connections(plan)
+        app = publish._scope(fixture.config, "svc") + "/providers/Microsoft.App/containerApps/ca-test-fixture-pii"
+        for rid in (app, backend, secret):
+            transport = fixtures.Transport({**fixture.inventory, rid: fixtures.ok({}, 404)})
+            with self.subTest(resource=rid):
+                with self.assertRaises((publish.DeploymentError, ValueError)):
+                    publish.execute_plan(fixture.config, fixture.state, plan, fixture.template, transport)
+                self.assertEqual(transport.calls[-1][1].split("?")[0], rid)
+                self.assertTrue(all(method == "GET" for method, *_ in transport.calls))
 
     def test_image_cutover_uses_existing_xml_diff_before_writes(self):
         self.config["apiDefinitions"] = [self.api, self.image, self.flux]

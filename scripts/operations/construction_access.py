@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""初期構築での一時接続と第17章の維持管理資料の移管を管理する。"""
+"""初期構築での一時接続と第18章の維持管理資料の移管を管理する。"""
 from __future__ import annotations
 
 import os
@@ -75,6 +75,23 @@ def _release(ctx, record):
     _save(ctx, "closed", sqlUsed=record.get("sqlUsed", False) or "sql" in sources)
 
 
+def close_for_redeployment(ctx):
+    """環境ロック内で、通常の構築中に開いた許可を基盤の再配備前に回収する。"""
+    record = sql.read_record(ctx.workspace, ctx.config)
+    if record["status"] in ("new", "closed", "finalized"):
+        return
+    _require(record["status"] == "open",
+             "構築用アクセスの変更が中断されています。status で確認し、close で回収してください。")
+    # 閉鎖後の記録保存だけが失敗した場合も再開できる。未知の規則は変更しない。
+    states = _inspect(ctx, record)
+    for name, state in states.items():
+        _require(state == "closed" or (name in record["sources"] and state == "open"),
+                 "構築記録と一時許可が一致しません。status で対象を確認してください。")
+    print("再配備の前に、記録済みの構築用アクセスを回収します。", flush=True)
+    _release(ctx, record)
+    print("構築用アクセスを閉じました。作業PCから接続する場合は第5章 5-5 で再開してください。", flush=True)
+
+
 def _plan_sources(ctx, requested, execute):
     """指定した対象にだけ共通リストを適用する。自動検出時のSQL接続は許可準備後に行う。"""
     configured = sql.configured_sources(ctx.config)
@@ -132,7 +149,7 @@ def _prepare_handoff(ctx, record, execute):
     states = _inspect(ctx, record)
     _require(states[services.MAINTENANCE] == "closed" and states["sql"] in ("open", "closed"),
              "移管の前に残存する一時許可を確認してください。")
-    print("第17章の維持管理資料、保存先の保護、管理VMの通信規則を確認しています。", flush=True)
+    print("第18章の維持管理資料、保存先の保護、管理VMの通信規則を確認しています。", flush=True)
     maintenance_records.validate_handoff(ctx.workspace, ctx.config)
     storage.verify_store(ctx.config, ctx.transport)
     verify_fixed_nsg_after_deployment(ctx.config, ctx.transport)
